@@ -108,7 +108,7 @@ pub struct ProjectGroupRow {
     pub(crate) image_zoom: i64,
     /// Whether the image shows instead of the initials.
     pub(crate) image_enabled: i64,
-    /// Name of the chosen Lucide icon.
+    /// Chosen icon: a Lucide name, or `emoji:` followed by an emoji.
     pub(crate) icon_name: Option<String>,
     /// Whether the icon shows instead of the initials while no image does.
     pub(crate) icon_enabled: i64,
@@ -151,7 +151,7 @@ pub struct ProjectRow {
     pub(crate) image_zoom: i64,
     /// Whether the image shows instead of the initials.
     pub(crate) image_enabled: i64,
-    /// Name of the chosen Lucide icon.
+    /// Chosen icon: a Lucide name, or `emoji:` followed by an emoji.
     pub(crate) icon_name: Option<String>,
     /// Whether the icon shows instead of the initials while no image does.
     pub(crate) icon_enabled: i64,
@@ -1095,7 +1095,7 @@ pub struct ProjectImage {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectPictureIcon {
-    /// Name of the chosen Lucide icon, `None` for none.
+    /// A Lucide name, or `emoji:` followed by an emoji; `None` for none.
     pub(crate) name: Option<String>,
     /// Whether the icon shows instead of the initials.
     pub(crate) enabled: bool,

@@ -8,7 +8,7 @@
   import { cn } from "$lib/utils";
 
   /**
-   * Chooses the icon of a picture from the Lucide icons. The picker loads on first use, and it stays inside the panel or
+   * Chooses the icon of a picture from the Lucide icons and the emoji. The picker loads on first use, and it stays inside the panel or
    * sheet that hosts the button, so choosing an icon does not dismiss it.
    */
   let {
@@ -17,7 +17,7 @@
     onChange,
     onOpenChange,
   }: {
-    /** Slug of the chosen icon, or null before one is chosen. */
+    /** Name of the chosen icon, or null before one is chosen. */
     icon: string | null;
     /** Styles the button. */
     class?: string;
@@ -80,7 +80,6 @@
     value={pictureIconPickerValue(icon)}
     onChange={choose}
     ariaLabel={t("settings.profileIdentity.chooseIcon")}
-    showEmoji={false}
     showUpload={false}
     showRemove={false}
     showCustomEmoji={false}

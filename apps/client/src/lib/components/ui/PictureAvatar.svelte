@@ -8,6 +8,7 @@
     profileInitials,
     type ProfileImageCrop,
   } from "$lib/profile/identity";
+  import { pictureIconEmoji } from "$lib/profile/picture-icon";
   import { loadLucideIconNode, readyLucideIconNode, type LucideIconDrawing } from "$lib/projects/icons/lucide-node";
   import { getTheme } from "$lib/stores/theme.svelte";
 
@@ -30,7 +31,7 @@
     name: string;
     /** Managed path of the image, or none to draw the icon or the initials. */
     imagePath?: string | null;
-    /** Slug of the Lucide icon drawn instead of the initials. */
+    /** Name of the icon drawn instead of the initials: a Lucide slug, or `emoji:` followed by an emoji. */
     icon?: string | null;
     /** Reads the image bytes as a URL the page can show. */
     loadImageUrl: (path: string) => Promise<string>;
@@ -61,9 +62,10 @@
     return size < TWO_LETTER_MIN_SIZE ? Array.from(all)[0] ?? all : all;
   });
   const fontSize = $derived(size < TWO_LETTER_MIN_SIZE ? Math.round(size * 0.62) : Math.max(10, Math.round(size * 0.34)));
+  const emoji = $derived(icon === null ? null : pictureIconEmoji(icon));
   let iconRequestId = 0;
   let loadedIcon = $state.raw<{ slug: string; drawing: LucideIconDrawing } | null>(null);
-  /** The icon to draw: undefined while it loads, and null for the initials. */
+  /** The Lucide icon to draw: undefined while it loads, and null for the initials. */
   const iconDrawing = $derived.by((): LucideIconDrawing | undefined => {
     if (icon === null) return null;
     return loadedIcon?.slug === icon ? loadedIcon.drawing : readyLucideIconNode(icon);
@@ -94,7 +96,7 @@
   $effect(() => {
     const slug = icon;
     const requestId = ++iconRequestId;
-    if (slug === null || readyLucideIconNode(slug) !== undefined) return;
+    if (slug === null || emoji !== null || readyLucideIconNode(slug) !== undefined) return;
     void loadLucideIconNode(slug)
       .then((drawing) => {
         if (requestId === iconRequestId) loadedIcon = { slug, drawing };
@@ -134,6 +136,8 @@
         imageSize = { width: image.naturalWidth, height: image.naturalHeight };
       }}
     />
+  {:else if emoji !== null}
+    <span class="emoji" style:font-size={`${Math.round(size * ICON_SHARE)}px`} aria-hidden="true">{emoji}</span>
   {:else if iconDrawing}
     <LucideNodeIcon iconNode={iconDrawing} size={Math.round(size * ICON_SHARE)} strokeWidth={2} />
   {:else if iconDrawing === null}
@@ -160,6 +164,11 @@
   /* A picture paints no color, so subpixel gaps at the rounded edge show the surface instead of the palette slot. */
   .picture-avatar.has-image {
     background: transparent;
+  }
+
+  .picture-avatar .emoji {
+    font-weight: 400;
+    white-space: nowrap;
   }
 
   .picture-avatar img {

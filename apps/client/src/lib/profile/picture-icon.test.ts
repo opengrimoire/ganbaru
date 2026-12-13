@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { PROJECT_EMOJI_ENTRIES } from "$lib/projects/icons/emoji-catalog.generated";
 import {
   drawnPictureIcon,
   isPictureIconName,
+  pictureIconEmoji,
   pictureIconFromPickerValue,
   pictureIconPickerValue,
   pictureIconsEqual,
@@ -21,11 +23,27 @@ describe("picture icons", () => {
     expect(pictureIconFromPickerValue("lucide:rocket:4")).toBe("rocket");
     expect(pictureIconFromPickerValue(pictureIconPickerValue(null))).toBeNull();
     expect(pictureIconFromPickerValue("emoji:x")).toBeNull();
+    expect(pictureIconFromPickerValue("custom-emoji:party")).toBeNull();
   });
 
-  it("accepts only slugs as names, not what the picker would replace with a default", () => {
+  it("passes every emoji of the picker through unchanged", () => {
+    const refused = PROJECT_EMOJI_ENTRIES.filter(({ emoji }) => {
+      const name = pictureIconFromPickerValue(`emoji:${emoji}`);
+      return name === null || pictureIconPickerValue(name) !== `emoji:${emoji}` || pictureIconEmoji(name) !== emoji;
+    });
+    expect(refused).toEqual([]);
+    expect(isPictureIconName("emoji:👩🏽‍🚀")).toBe(true);
+  });
+
+  it("reads no emoji from a slug or from other text", () => {
+    for (const name of ["rocket", "emoji:", "emoji:7", "emoji:hi 🎧", `emoji:${"🎧".repeat(30)}`]) {
+      expect(pictureIconEmoji(name)).toBeNull();
+    }
+  });
+
+  it("accepts only slugs and emoji as names, not what the picker would replace with a default", () => {
     expect(isPictureIconName("folder")).toBe(true);
-    for (const value of ["", "Book Open", "rocket:4", "../x", 4, null, undefined]) {
+    for (const value of ["", "Book Open", "rocket:4", "../x", "emoji:", 4, null, undefined]) {
       expect(isPictureIconName(value)).toBe(false);
     }
   });

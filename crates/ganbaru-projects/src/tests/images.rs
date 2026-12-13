@@ -260,8 +260,26 @@ fn an_icon_stays_chosen_next_to_the_image_while_either_is_switched_off() {
 }
 
 #[test]
-fn an_icon_name_that_is_not_a_lucide_name_is_refused() {
-    for name in ["", "Rocket", "lucide:rocket", "-rocket", &"a".repeat(65)] {
+fn an_icon_name_that_is_neither_a_lucide_name_nor_an_emoji_is_refused() {
+    for name in ["emoji:🎧", "emoji:1️⃣", "emoji:👩🏽‍🚀", "emoji:🇲🇽"] {
+        let update = ProjectGroupUpdate {
+            icon: chosen(name, true),
+            ..group_update(no_image())
+        };
+        assert!(validate_group_update(&update).is_ok(), "{name:?}");
+    }
+    for name in [
+        "",
+        "Rocket",
+        "lucide:rocket",
+        "-rocket",
+        "🎧",
+        "emoji:",
+        "emoji:7",
+        "emoji:hi 🎧",
+        &"a".repeat(65),
+        &format!("emoji:{}", "🎧".repeat(60)),
+    ] {
         let update = ProjectGroupUpdate {
             icon: chosen(name, true),
             ..group_update(no_image())

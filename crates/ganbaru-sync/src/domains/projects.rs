@@ -42,7 +42,7 @@ pub const MAX_NAME_CHARS: usize = 1_000;
 
 /// Characters in an image or emoji asset path.
 pub const MAX_ICON_CHARS: usize = 500;
-/// Longest name of a Lucide icon a project or group shows, in characters.
+/// Longest name of the icon a project or group shows (a Lucide name or `emoji:` and an emoji), in characters.
 pub const MAX_ICON_NAME_CHARS: usize = 64;
 
 /// Characters in a task or checklist title.

@@ -78,15 +78,27 @@ fn validate_image(image: &ProjectImage) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks a picture icon: a name must have the form of a Lucide icon name. The interface shows the initials for a
-/// name its catalog lacks.
+/// Returns true for text shaped like an emoji: not only ASCII, since keycaps start with a digit, and without letters,
+/// spaces, or control characters.
+fn is_emoji_like(value: &str) -> bool {
+    !value.is_ascii()
+        && !value.chars().any(|character| {
+            character.is_ascii_alphabetic() || character.is_whitespace() || character.is_control()
+        })
+}
+
+/// Checks a picture icon: a name must have the form of a Lucide icon name or be `emoji:` followed by an emoji. The
+/// interface shows the initials for a name it cannot draw.
 fn validate_picture_icon(icon: &ProjectPictureIcon) -> Result<(), String> {
-    if icon
-        .name
-        .as_deref()
-        .is_some_and(|name| !is_valid_lucide_slug(name) || name.len() > MAX_ICON_NAME_CHARS)
-    {
-        return Err("icon name must be a Lucide icon name".to_string());
+    let Some(name) = icon.name.as_deref() else {
+        return Ok(());
+    };
+    let drawable = match name.strip_prefix("emoji:") {
+        Some(emoji) => is_emoji_like(emoji),
+        None => is_valid_lucide_slug(name),
+    };
+    if !drawable || name.chars().count() > MAX_ICON_NAME_CHARS {
+        return Err("icon name must be a Lucide icon name or an emoji".to_string());
     }
     Ok(())
 }

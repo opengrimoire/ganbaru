@@ -18,6 +18,12 @@ export interface ChatChannelNavigationControllerOptions {
   onChanged: (channelId: ChatChannelId) => void;
 }
 
+/** The projects whose channels navigation holds, and the read adding more. Replaced whole when the listing is. */
+interface NavigationCoverage {
+  projectIds: Set<string>;
+  request: Promise<void> | null;
+}
+
 /** Owns project channel collections, archive loading, and channel mutations. */
 export class ChatChannelNavigationController {
   activeChannels = $state<ChatChannelRead[]>([]);
@@ -29,7 +35,8 @@ export class ChatChannelNavigationController {
   /** The picker eye choice once set this session; until then the saved choice applies. */
   private showArchivedInPickersChoice = $state<boolean | null>(null);
 
-  private navigationChannels: ChatChannelRead[] = [];
+  private navigationChannels = $state.raw<ChatChannelRead[]>([]);
+  private coverage: NavigationCoverage = { projectIds: new Set(), request: null };
   /** Archived channels per project for pickers, independent of the current project archive view. */
   private archivedNavigation = $state<Record<string, ChatChannelRead[]>>({});
   private archivedNavigationRequests = new Map<string, Promise<void>>();
@@ -53,7 +60,7 @@ export class ChatChannelNavigationController {
 
   reset(): void {
     this.loadRequest += 1;
-    this.navigationChannels = [];
+    this.replaceNavigation([]);
     this.activeChannels = [];
     this.archivedChannels = [];
     this.archivedProjectId = null;
@@ -65,13 +72,37 @@ export class ChatChannelNavigationController {
   }
 
   hydrateNavigation(channels: ChatChannelRead[]): void {
-    this.navigationChannels = channels;
+    this.replaceNavigation(channels);
     this.activeChannels = [];
     this.archivedChannels = [];
     this.archivedProjectId = null;
     this.abandonArchivedLoad();
     this.archivedChannelsError = null;
     this.clearArchivedNavigation();
+  }
+
+  /**
+   * Lists the channels of any of `projectIds` navigation has not read yet, such as a project created after Chat loaded,
+   * whose default channel the read creates. A project read once is not read again, even when it has no active channel.
+   */
+  async ensureProjects(projectIds: readonly string[]): Promise<void> {
+    const coverage = this.coverage;
+    if (coverage.request) await coverage.request.catch(() => undefined);
+    if (coverage !== this.coverage) return;
+    const missing = new Set(projectIds.filter((projectId) => !coverage.projectIds.has(projectId)));
+    if (missing.size === 0) return;
+    if (coverage.request) return this.ensureProjects(projectIds);
+    const request = chatApi.listChatNavigationChannels()
+      .then((channels) => {
+        if (coverage !== this.coverage) return;
+        this.mergeNavigation(channels.filter((channel) => missing.has(channel.projectId)));
+        for (const projectId of missing) coverage.projectIds.add(projectId);
+      })
+      .finally(() => {
+        coverage.request = null;
+      });
+    coverage.request = request;
+    return request;
   }
 
   /** Archived channels of a project known to pickers, sorted by name; empty until loaded. */
@@ -140,6 +171,7 @@ export class ChatChannelNavigationController {
       if (request !== this.loadRequest) return false;
       this.activeChannels = active;
       if (cached.length === 0) this.mergeNavigation(active);
+      this.coverage.projectIds.add(projectId);
       return true;
     } finally {
       if (request === this.loadRequest) this.channelsLoading = false;
@@ -235,7 +267,7 @@ export class ChatChannelNavigationController {
    * this window leave navigation. Loaded archives stay, since the listing does not include archived channels.
    */
   refreshNavigation(channels: readonly ChatChannelRead[]): void {
-    this.navigationChannels = channels.filter((channel) => !channel.archivedAt);
+    this.replaceNavigation(channels.filter((channel) => !channel.archivedAt));
     const projectId = this.options.currentProjectId();
     this.activeChannels = this.navigationChannels
       .filter((channel) => channel.projectId === projectId)
@@ -264,6 +296,12 @@ export class ChatChannelNavigationController {
   private commit(channel: ChatChannelRead): void {
     this.upsert(channel);
     this.options.onChanged(channel.id);
+  }
+
+  /** Takes a whole listing, which covers every project it names a channel of. */
+  private replaceNavigation(channels: ChatChannelRead[]): void {
+    this.navigationChannels = channels;
+    this.coverage = { projectIds: new Set(channels.map((channel) => channel.projectId)), request: null };
   }
 
   private mergeNavigation(channels: readonly ChatChannelRead[]): void {

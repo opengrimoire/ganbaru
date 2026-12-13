@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import Hash from "@lucide/svelte/icons/hash";
   import { chatChannelSearchGroups } from "$lib/chat/channel-search";
   import type { ChatChannelRead } from "$lib/chat/contracts";
@@ -87,6 +87,12 @@
   const channelPanelDelay = createHoverDelay();
   $effect(() => () => channelPanelDelay.cancel());
   let previousPanelMode = $state<ProjectNavigatorPanelMode | null>(null);
+
+  $effect(() => {
+    if (!chat.loaded) return;
+    const projectIds = projects.projects.map((project) => project.id);
+    untrack(() => void chat.ensureProjectChannels(projectIds));
+  });
 
   const activeProjectChannels = $derived(
     activeProjectId ? chatSidebarOrder.sortChannels(activeProjectId, chat.listedChannelsForProject(activeProjectId)) : [],

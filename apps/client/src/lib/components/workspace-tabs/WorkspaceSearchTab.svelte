@@ -113,6 +113,11 @@
       )
       : [],
   );
+  $effect(() => {
+    if (!chatAvailable || !chat.loaded) return;
+    const projectIds = projects.projects.map((project) => project.id);
+    untrack(() => void chat.ensureProjectChannels(projectIds));
+  });
   /** Calendar is a place wherever tabs can show it; the Projects area is one only while there is no project to land in instead. */
   const apps = $derived<SearchAppSource[]>(
     tabs.kinds

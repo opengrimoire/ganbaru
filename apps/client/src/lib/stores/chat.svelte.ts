@@ -599,6 +599,16 @@ export class ChatStore {
     return this.channelNavigationController.channelsForProject(projectId);
   }
 
+  /** Reads the channels of any of `projectIds` this pane does not know yet, for views that list several projects. */
+  async ensureProjectChannels(projectIds: readonly string[]): Promise<void> {
+    if (!this.loaded) return;
+    try {
+      await this.channelNavigationController.ensureProjects(projectIds);
+    } catch (error: unknown) {
+      console.error("Chat could not list the channels of new projects", error);
+    }
+  }
+
   archivedChannelsForProject(projectId: string): ChatChannelRead[] {
     return this.channelNavigationController.archivedChannelsForProject(projectId);
   }

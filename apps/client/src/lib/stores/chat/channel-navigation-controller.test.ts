@@ -4,9 +4,12 @@ import { ChatChannelNavigationController } from "./channel-navigation-controller
 
 vi.mock("$lib/vault/config", () => ({ getConfigKey: () => undefined, setConfigKey: () => undefined }));
 
-const api = vi.hoisted(() => ({ listChatChannels: vi.fn() }));
+const api = vi.hoisted(() => ({ listChatChannels: vi.fn(), listChatNavigationChannels: vi.fn() }));
 
-vi.mock("$lib/api/chat", () => ({ listChatChannels: api.listChatChannels }));
+vi.mock("$lib/api/chat", () => ({
+  listChatChannels: api.listChatChannels,
+  listChatNavigationChannels: api.listChatNavigationChannels,
+}));
 
 function channel(id: string, projectId: string, name: string, archivedAt: string | null = null): ChatChannelRead {
   return {
@@ -171,5 +174,58 @@ describe("ChatChannelNavigationController archive loading for another project", 
 
     expect(controller.archivedChannelsLoading).toBe(false);
     expect(controller.archivedChannels).toEqual([]);
+  });
+});
+
+describe("ChatChannelNavigationController projects created after loading", () => {
+  const general = (projectId: string) => channel(`general-${projectId}`, projectId, "general");
+
+  beforeEach(() => {
+    api.listChatNavigationChannels.mockReset();
+  });
+
+  it("reads the channels of a project navigation does not know, once for every caller", async () => {
+    const controller = createController("project-a");
+    controller.hydrateNavigation([general("project-a")]);
+    api.listChatNavigationChannels.mockResolvedValue([general("project-a"), general("project-b")]);
+
+    await controller.ensureProjects(["project-a"]);
+    expect(api.listChatNavigationChannels).not.toHaveBeenCalled();
+
+    await Promise.all([
+      controller.ensureProjects(["project-a", "project-b"]),
+      controller.ensureProjects(["project-a", "project-b"]),
+    ]);
+
+    expect(api.listChatNavigationChannels).toHaveBeenCalledTimes(1);
+    expect(controller.channelsForProject("project-b").map(({ id }) => id)).toEqual(["general-project-b"]);
+  });
+
+  it("does not read a project with no active channel again", async () => {
+    const controller = createController("project-a");
+    controller.hydrateNavigation([general("project-a")]);
+    api.listChatNavigationChannels.mockResolvedValue([general("project-a")]);
+
+    await controller.ensureProjects(["project-a", "project-b"]);
+    await controller.ensureProjects(["project-a", "project-b"]);
+
+    expect(api.listChatNavigationChannels).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a read the vault left behind and reads again after a failure", async () => {
+    const controller = createController(null);
+    let resolve: (channels: ChatChannelRead[]) => void = () => undefined;
+    api.listChatNavigationChannels.mockReturnValueOnce(new Promise<ChatChannelRead[]>((settle) => { resolve = settle; }));
+    const late = controller.ensureProjects(["project-a"]);
+    await Promise.resolve();
+    controller.reset();
+    resolve([general("project-a")]);
+    await late;
+    expect(controller.channelsForProject("project-a")).toEqual([]);
+
+    api.listChatNavigationChannels.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([general("project-a")]);
+    await expect(controller.ensureProjects(["project-a"])).rejects.toThrow("offline");
+    await controller.ensureProjects(["project-a"]);
+    expect(controller.channelsForProject("project-a")).toHaveLength(1);
   });
 });

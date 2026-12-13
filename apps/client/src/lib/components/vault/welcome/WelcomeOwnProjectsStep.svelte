@@ -3,6 +3,7 @@
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
+  import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
   import { deleteProjectIconAssetsIfUnreferenced, projectIconAssetUrl } from "$lib/api/project-icons";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
@@ -29,7 +30,9 @@
   /**
    * The welcome screen where the person adds the projects they work on and, if they want, groups them. It is a list to
    * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on the empty
-   * last one moves on. The picture of a project opens its picture and group to edit, in a panel or, on touch, in a sheet.
+   * last one moves on. Touch draws boxed sections with large rows; desktop draws one outline of compact rows, with the
+   * projects of a group indented under it. The picture of a project opens its picture and group to edit, in a panel or,
+   * on touch, in a sheet.
    * Nothing is required, so an empty list simply creates nothing. The host keeps `editor` while the screens change and
    * saves it when the person moves on.
    */
@@ -45,9 +48,34 @@
   const { t } = getLocalization();
   const fieldId = $props.id();
   const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
-  const AVATAR_SIZE = 40;
-  const LIST_CLASS = "flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-xl border border-border";
-  const PICTURE_CLASS = "grid size-14 shrink-0 place-items-center";
+  const LAYOUT = touch
+    ? {
+        avatarSize: 40,
+        list: "gap-4",
+        section: "flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-xl border border-border",
+        groupSection: "",
+        groupRows: "flex min-w-0 flex-col divide-y divide-border",
+        row: "",
+        groupRow: "bg-accent/50",
+        picture: "grid size-14 shrink-0 place-items-center",
+        field: "min-h-14 pr-3",
+        remove: "mr-1.5 size-11",
+        problem: "pr-3 pb-3 pl-14",
+      }
+    : {
+        avatarSize: 24,
+        list: "",
+        section: "flex min-w-0 flex-col",
+        groupSection: "mt-6",
+        // Under the name of the group, past its picture.
+        groupRows: "flex min-w-0 flex-col pl-9",
+        row: "group/row border-b border-border",
+        groupRow: "group/row border-b border-border",
+        picture: "mr-3 grid h-11 w-6 shrink-0 place-items-center",
+        field: "min-h-11 pr-3",
+        remove: "size-8 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100",
+        problem: "pb-2.5 pl-9",
+      };
 
   const list = editor ?? createOwnProjectsEditor(getProjects(), deletePicture);
   let root = $state<HTMLElement | null>(null);
@@ -183,9 +211,10 @@
 </script>
 
 {#snippet pictureButton(place: OwnProjectRow | OwnGroupRow)}
+  {@const picking = picture.picking && pictureKey === place.key}
   <button
     type="button"
-    class={cn(PICTURE_CLASS, "group outline-none")}
+    class={cn(LAYOUT.picture, "group outline-none")}
     data-own-project-picture={place.key}
     data-app-tooltip-disabled="true"
     aria-label={t("projects.picture.edit", placeLabel(place))}
@@ -194,15 +223,20 @@
     onclick={() => togglePicture(place.key)}
   >
     <span class="relative flex rounded-[22%] ring-offset-2 ring-offset-background group-focus-visible:ring-2 group-focus-visible:ring-ring">
-      <OwnPlaceAvatar {place} size={AVATAR_SIZE} />
+      <OwnPlaceAvatar {place} size={LAYOUT.avatarSize} />
       <span
-        class={cn(
-          "absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
-          openedPlace?.key === place.key && "bg-accent",
-        )}
+        class={touch
+          ? cn(
+              "absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border border-border bg-card text-foreground transition-colors group-hover:bg-accent group-active:bg-accent",
+              openedPlace?.key === place.key && "bg-accent",
+            )
+          : cn(
+              "absolute inset-0 grid place-items-center rounded-[22%] bg-background/75 text-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+              (openedPlace?.key === place.key || picking) && "opacity-100",
+            )}
         aria-hidden="true"
       >
-        {#if picture.picking && pictureKey === place.key}
+        {#if picking}
           <LoaderCircle size={11} strokeWidth={2} class="animate-spin motion-reduce:animate-none" />
         {:else}
           <Pencil size={10} strokeWidth={2} />
@@ -215,28 +249,35 @@
 {#snippet removeButton(label: string, onRemove: () => void)}
   <button
     type="button"
-    class="mr-1.5 grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent"
+    class={cn(
+      "grid shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-accent",
+      LAYOUT.remove,
+    )}
     aria-label={label}
     onclick={onRemove}
   >
-    <X size={18} strokeWidth={1.75} aria-hidden="true" />
+    <X size={touch ? 18 : 16} strokeWidth={1.75} aria-hidden="true" />
   </button>
 {/snippet}
 
 {#snippet problemText(key: string, message: string | null)}
   {#if message}
-    <p id="{fieldId}-{key}" role="alert" class="pr-3 pb-3 pl-14 text-sm text-destructive">{message}</p>
+    <p id="{fieldId}-{key}" role="alert" class={cn("text-sm text-destructive", LAYOUT.problem)}>{message}</p>
   {/if}
 {/snippet}
 
 {#snippet projectRow(row: OwnProjectRow)}
   {@const blank = list.isBlank(row)}
   {@const message = problemMessage(row)}
-  <li class="min-w-0">
+  <li class={cn("min-w-0", LAYOUT.row)}>
     <div class="flex min-w-0 items-center">
       {#if blank}
-        <label for="{fieldId}-{row.key}-name" class={cn(PICTURE_CLASS, "cursor-text")}>
-          <OwnPlaceAvatar place={row} size={AVATAR_SIZE} outlined={!row.pictureEdited} />
+        <label for="{fieldId}-{row.key}-name" class={cn(LAYOUT.picture, "cursor-text")}>
+          {#if touch || row.pictureEdited}
+            <OwnPlaceAvatar place={row} size={LAYOUT.avatarSize} outlined={!row.pictureEdited} />
+          {:else}
+            <Plus size={16} strokeWidth={1.75} class="text-muted-foreground" aria-hidden="true" />
+          {/if}
         </label>
       {:else}
         {@render pictureButton(row)}
@@ -245,7 +286,7 @@
         id="{fieldId}-{row.key}-name"
         bind:value={() => row.name, (name) => list.setProjectName(row.key, name)}
         data-own-project-field={row.key}
-        class="field-bare min-h-14 pr-3 text-base text-foreground"
+        class={cn("field-bare text-base text-foreground", LAYOUT.field)}
         placeholder={t("projects.navigator.projectNamePlaceholder")}
         aria-label={t("projects.navigator.projectNamePlaceholder")}
         aria-invalid={message ? "true" : undefined}
@@ -274,13 +315,13 @@
 
 {#snippet groupHeader(group: OwnGroupRow)}
   {@const message = problemMessage(group)}
-  <div class="min-w-0 bg-accent/50">
+  <div class={cn("min-w-0", LAYOUT.groupRow)}>
     <div class="flex min-w-0 items-center">
       {@render pictureButton(group)}
       <input
         bind:value={() => group.name, (name) => list.setGroupName(group.key, name)}
         data-own-project-field={group.key}
-        class="field-bare min-h-14 pr-3 text-base font-semibold text-foreground"
+        class={cn("field-bare text-base font-semibold text-foreground", LAYOUT.field)}
         placeholder={t("projects.navigator.groupNamePlaceholder")}
         aria-label={t("projects.navigator.groupName")}
         aria-invalid={message ? "true" : undefined}
@@ -314,17 +355,17 @@
     >
       <WelcomeStepHeader headline={t("vaultSetup.ownProjects.headline")} />
 
-      <div class="flex min-w-0 flex-col gap-4">
-        <ul class={LIST_CLASS} aria-label={t("vaultSetup.ownProjects.ungrouped")}>
+      <div class={cn("flex min-w-0 flex-col", LAYOUT.list)}>
+        <ul class={LAYOUT.section} aria-label={t("vaultSetup.ownProjects.ungrouped")}>
           {#each list.rowsOf(null) as row (row.key)}
             {@render projectRow(row)}
           {/each}
         </ul>
 
         {#each list.groups as group (group.key)}
-          <div role="group" aria-label={placeLabel(group)} class={LIST_CLASS}>
+          <div role="group" aria-label={placeLabel(group)} class={cn(LAYOUT.section, LAYOUT.groupSection)}>
             {@render groupHeader(group)}
-            <ul class="flex min-w-0 flex-col divide-y divide-border">
+            <ul class={LAYOUT.groupRows}>
               {#each list.rowsOf(group.key) as row (row.key)}
                 {@render projectRow(row)}
               {/each}
@@ -332,15 +373,29 @@
           </div>
         {/each}
 
-        <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
-          <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
-          {t("vaultSetup.ownProjects.newGroup")}
-        </button>
+        {#if touch}
+          <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
+            <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
+            {t("vaultSetup.ownProjects.newGroup")}
+          </button>
+        {:else}
+          <button
+            type="button"
+            class={cn(
+              "flex min-h-11 min-w-0 items-center gap-3 text-left text-base text-muted-foreground transition-colors hover:text-foreground",
+              list.groups.length > 0 && LAYOUT.groupSection,
+            )}
+            onclick={() => addGroup()}
+          >
+            <span class="grid w-6 shrink-0 place-items-center" aria-hidden="true"><FolderPlus size={16} strokeWidth={1.75} /></span>
+            {t("vaultSetup.ownProjects.newGroup")}
+          </button>
+        {/if}
 
         {#if loadFailed}
-          <Notice message={t("projects.loadFailed")} onRetry={load} />
+          <Notice class={LAYOUT.groupSection} message={t("projects.loadFailed")} onRetry={load} />
         {:else if list.saveFailed}
-          <Notice message={t("vaultSetup.ownProjects.saveFailed")} />
+          <Notice class={LAYOUT.groupSection} message={t("vaultSetup.ownProjects.saveFailed")} />
         {/if}
       </div>
     </div>

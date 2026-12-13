@@ -12,7 +12,7 @@
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.music.headline")} body={t("vaultSetup.music.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.music.headline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={MUSIC_SCENE_MIN_WIDTH}

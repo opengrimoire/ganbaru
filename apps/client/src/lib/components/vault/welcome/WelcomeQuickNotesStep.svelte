@@ -16,7 +16,7 @@
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.quickNotes.headline")} body={t("vaultSetup.quickNotes.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.quickNotes.headline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={QUICK_NOTES_SCENE_MIN_WIDTH}

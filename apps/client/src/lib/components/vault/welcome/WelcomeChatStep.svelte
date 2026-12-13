@@ -14,7 +14,7 @@
   const { t } = getLocalization();
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.chat.headline")} body={t("vaultSetup.chat.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.chat.headline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={CHAT_SCENE_MIN_WIDTH}

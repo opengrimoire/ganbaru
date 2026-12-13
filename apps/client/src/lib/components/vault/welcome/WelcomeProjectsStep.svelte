@@ -17,7 +17,7 @@
   let timeline = $state<WelcomeTimeline>(PROJECTS_TIMELINE);
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.projects.headline")} body={t("vaultSetup.projects.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.projects.headline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={PROJECTS_SCENE_MIN_WIDTH}

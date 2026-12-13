@@ -20,9 +20,9 @@
   <div class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "shrink-0")}>
     <WelcomeStepHeader {headline} {body}>{@render details?.()}</WelcomeStepHeader>
   </div>
-  <!-- The text's last line already leaves room under its letters, so the scene starts a little closer to it than it ends
-       above the navigation, and both gaps look the same. -->
-  <div class={cn(WELCOME_COLUMN_CLASS, "flex min-h-0 flex-1 flex-col pt-5 pb-6")}>
+  <!-- The gap above the scene looks the same as the one under it: the text's last line leaves room under its letters, so
+       the scene starts closer to it than it ends above the navigation, while a title alone leaves almost none. -->
+  <div class={cn(WELCOME_COLUMN_CLASS, "flex min-h-0 flex-1 flex-col pt-5", body === undefined ? "pb-5" : "pb-6")}>
     {@render children()}
   </div>
 </section>

@@ -8,7 +8,6 @@ import type { MessageShape } from "../types";
 
 export const vaultSetup = {
   welcomeHeadline: "Pomodoro guiado por tu calendario",
-  welcomeBody: "Planea tu día como siempre y el Pomodoro correrá solo.",
   film: {
     description:
       "Una breve animación de un día en la app: se dibuja en el calendario una sesión larga justo antes de otra ya planeada con el Pomodoro Creativo, y el panel del evento se abre sobre ella. Al elegir el proyecto Tesis del grupo Universidad, la sesión toma el color del proyecto y su Pomodoro Extendido, así que solo se escribe el título antes de guardar. Las dos sesiones comparten un riel de enfoque que lleva un solo ritmo por ambas, así que los descansos de la segunda sesión se mueven cuando la primera se une a ella y toma el ritmo de su proyecto. La primera sesión pasa por un descanso hasta su final, la segunda continúa hasta completar el día, y luego ambas aparecen junto a los demás eventos de la semana, donde unos íconos marcan las comidas que se repiten, las sesiones con música y las reuniones.",
@@ -37,27 +36,23 @@ export const vaultSetup = {
   },
   blocking: {
     headline: "Sin distracciones mientras trabajas",
-    body: "Los sitios y apps que elijas se bloquean durante el Pomodoro y se desbloquean al terminar.",
     sceneDescription:
       "Una breve animación de un evento del Calendario con Pomodoro, sobre el navegador de una laptop y un teléfono. Bluedit está abierto en el navegador hasta que empieza el evento; entonces la página de bloqueo de Ganbaru lo reemplaza, y Y escrito en la barra de direcciones recibe la misma página. Egogram abierto en el teléfono vuelve a la pantalla de inicio con una notificación, y lo mismo pasa en cada intento. Cuando termina el evento, Y abre en el navegador y Egogram abre como siempre.",
   },
   limits: {
     headline: "Límites compartidos en cada dispositivo",
-    body: "Pon un límite diario o semanal a los sitios y apps que elijas, compartido entre todos tus dispositivos.",
     sceneDescription:
       "Una breve animación de un límite diario de una hora para redes sociales que incluye los sitios de Y y Egogram y la app de Egogram. El tiempo en Y en el navegador de una laptop llena parte de una barra; luego se cierra la pestaña de Y y Egogram en un teléfono llena el resto, cada uno con su color. Al agotarse la hora, Egogram vuelve a la pantalla de inicio con una notificación, y cada vez que se abre de nuevo vuelve ahí al instante. De vuelta en la laptop, Y escrito en una pestaña nueva abre la página de bloqueo de Ganbaru, y lo mismo pasa con el sitio de Egogram.",
     limitName: "Redes sociales",
   },
   music: {
     headline: "Tus playlists empiezan automáticamente",
-    body: "Mezcla música local y de YouTube en tus playlists, y se reproducirán solas.",
     sceneDescription:
       "Una breve animación del creador de playlists: una canción de Música local se agrega a la playlist Trabajo (concentración) y luego un video de YouTube a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción local de Trabajo (concentración), y cuando empieza el descanso, otra muestra el video de YouTube de Descanso (tranquilo).",
     playingNotice: (track: string, playlist: string) => `Reproduciendo ${track} de ${playlist}`,
   },
   projects: {
     headline: "Configúralo una vez, úsalo a diario",
-    body: "Define el Pomodoro y las playlists predeterminados de un proyecto, y sus eventos los usarán automáticamente.",
     sceneDescription:
       "Una breve animación de la configuración del proyecto Novela, abierta desde su vista de lista en los valores predeterminados de eventos, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y la configuración se guarda y se cierra. En el Calendario, se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
     project: "Novela",
@@ -82,11 +77,9 @@ export const vaultSetup = {
   },
   profile: {
     headline: "Crea tu perfil",
-    body: "Tu nombre y tu foto aparecen en tus mensajes y comentarios.",
   },
   ownProjects: {
     headline: "¿En qué trabajas?",
-    body: "Agrega un proyecto por cada cosa en la que trabajas y agrúpalos si quieres.",
     ungrouped: "Proyectos sin grupo",
     addProject: "Agregar un proyecto",
     newGroup: "Nuevo grupo",
@@ -97,13 +90,11 @@ export const vaultSetup = {
   },
   tasks: {
     headline: "Organiza tu trabajo en proyectos",
-    body: "Divide una meta grande en tareas pequeñas y sigue cada una de principio a fin.",
     sceneDescription:
       "Una breve animación de la vista de lista del proyecto Novela. La tarea Escribir el capítulo 2 se escribe al final de la lista y se agrega, luego se expande para agregarle las subtareas Esbozar las escenas y Escribir el primer borrador. Después, su estado y el de su primera subtarea se cambian a En progreso y su prioridad a Alta desde sus celdas en la tabla.",
   },
   notes: {
     headline: "Notas para cada proyecto",
-    body: "Dale formato a tus páginas con Markdown o comandos (/).",
     sceneDescription:
       "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Llain, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Llain en la estación. Más abajo, una fila llamada Finnar V. Llain se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, un clic derecho en la primera línea abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego el puntero se detiene en Personajes, en la barra superior, para listar las notas y carpetas del proyecto, y en la carpeta Ambientación para mostrar la carpeta y las notas que contiene.",
     sceneDescriptionTouch:
@@ -144,7 +135,6 @@ export const vaultSetup = {
   },
   quickNotes: {
     headline: "Anótalo antes de que se te escape",
-    body: "Toma notas, dibujos y grabaciones de voz en segundos, y ordénalos con etiquetas.",
     sceneDescription:
       "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Citas, Diario y Referencias, con fotos de flores para dibujar, una idea nueva se escribe, recibe la etiqueta Ideas y un boceto rápido de la interfaz, y el filtro Diario deja solo las entradas del diario, donde una entrada nueva con el color y el fondo de Diario se titula con la fecha de hoy y recibe una breve grabación de voz antes de que el panel se cierre.",
     notes: {
@@ -161,7 +151,6 @@ export const vaultSetup = {
   },
   chat: {
     headline: "Suma la IA solo cuando la quieras",
-    body: "Conversa con agentes de IA como Claude, Codex o Cursor que trabajan dentro de la carpeta de tu proyecto.",
     sceneDescription:
       "Una breve animación del chat en el proyecto Novela, donde se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain.",
     channel: "general",

@@ -23,7 +23,7 @@
   let timeline = $state(NOTES_TIMELINE);
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.notes.headline")} body={t("vaultSetup.notes.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.notes.headline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={NOTES_SCENE_MIN_WIDTH}

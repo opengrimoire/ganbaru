@@ -85,7 +85,7 @@
 <section class="relative flex h-full flex-col">
   <div use:scrollEdgeFadeAction={{ edges: "bottom" }} class="onboarding-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
     <div class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-6 pb-4 @min-[860px]:gap-10 @min-[860px]:pb-6")}>
-      <WelcomeStepHeader headline={t("vaultSetup.profile.headline")} body={t("vaultSetup.profile.body")} />
+      <WelcomeStepHeader headline={t("vaultSetup.profile.headline")} />
 
       <div class="grid gap-6 @min-[760px]:grid-cols-2 @min-[760px]:gap-12">
         <div class="flex min-w-0 flex-col gap-4 @min-[760px]:gap-5">

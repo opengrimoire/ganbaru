@@ -162,7 +162,7 @@
       class={cn(WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS, "flex flex-col gap-6 pb-4 @min-[860px]:gap-10 @min-[860px]:pb-6")}
       inert={list.saving}
     >
-      <WelcomeStepHeader headline={t("vaultSetup.ownProjects.headline")} body={t("vaultSetup.ownProjects.body")} />
+      <WelcomeStepHeader headline={t("vaultSetup.ownProjects.headline")} />
 
       <div class="grid items-start gap-x-12 gap-y-6 @min-[760px]:grid-cols-2">
         <ul class="flex min-w-0 flex-col gap-2" aria-label={t("vaultSetup.ownProjects.ungrouped")}>

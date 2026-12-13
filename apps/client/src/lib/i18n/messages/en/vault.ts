@@ -1,6 +1,5 @@
 export const vaultSetup = {
   welcomeHeadline: "Calendar-driven Pomodoro",
-  welcomeBody: "Plan your day as usual and the Pomodoro will run by itself.",
   film: {
     description:
       "A short animation of a day in the app: a long session is drawn in the calendar right before one already planned with the Creative Pomodoro, and the event panel opens on it. Picking the Thesis project from the University group gives the session the project's color and its Extended Pomodoro, so only the title is typed before saving. The two sessions share one Focus rail that carries one rhythm through both, so the second session's breaks move as the first one joins it and takes its project's rhythm. The first session runs through a break to its finish, the second carries on to complete the day, and both then sit among the week's other events as the view pulls back, where icons mark the repeating lunches, the sessions with music, and the meetings.",
@@ -29,27 +28,23 @@ export const vaultSetup = {
   },
   blocking: {
     headline: "No distractions while you work",
-    body: "The sites and apps you pick stay closed while the Pomodoro runs, and reopen when it ends.",
     sceneDescription:
       "A short animation of a Calendar event that runs the Pomodoro, above a laptop's browser and a phone. Bluedit is open in the browser until the event starts; then Ganbaru's block page replaces it, and Y typed into the address bar gets the same page. Egogram opened on the phone returns to the home screen with a notification, and so does each try after. When the event ends, Y opens in the browser and Egogram opens as usual.",
   },
   limits: {
     headline: "Shared limits on every device",
-    body: "Set a daily or weekly limit for the sites and apps you pick, shared by all your devices.",
     sceneDescription:
       "A short animation of a one hour daily limit for social media that holds the Y and Egogram websites and the Egogram app. Time on Y in a laptop's browser fills part of one bar, then the Y tab is closed and Egogram on a phone fills the rest, each in its own color. When the hour is used up, Egogram returns to the home screen with a notification, and each time it is opened again it returns there at once. Back on the laptop, Y typed into a new tab opens Ganbaru's block page instead, and so does Egogram's website.",
     limitName: "Social media",
   },
   music: {
     headline: "Your playlists start automatically",
-    body: "Mix YouTube and local music in your playlists, and they'll play on their own.",
     sceneDescription:
       "A short animation of the playlist builder: a track from Local music is added to the Work (focus) playlist, then a video from YouTube to Break (calm). In the Calendar, an event gets the Thesis project, which has no music of its own, and its Music section sets Work (focus) for focus and Break (calm) for short breaks. When the event's Pomodoro starts on its own, a notification shows a local track from Work (focus) playing automatically, and when the break starts, another shows the YouTube video from Break (calm).",
     playingNotice: (track: string, playlist: string) => `Playing ${track} from ${playlist}`,
   },
   projects: {
     headline: "Set up once, use every day",
-    body: "Set a project's default Pomodoro and playlists, and its events will use them automatically.",
     sceneDescription:
       "A short animation of the Novel project's settings, opened from its List view on Event defaults, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, a playlist is picked for focus, short breaks, and long breaks, and the settings are saved and closed. In the Calendar, an event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
     project: "Novel",
@@ -74,11 +69,9 @@ export const vaultSetup = {
   },
   profile: {
     headline: "Set up your profile",
-    body: "Your name and picture appear on your messages and comments.",
   },
   ownProjects: {
     headline: "What are you working on?",
-    body: "Add a project for each thing you work on, and group them if you like.",
     ungrouped: "Projects without a group",
     addProject: "Add a project",
     newGroup: "New group",
@@ -89,13 +82,11 @@ export const vaultSetup = {
   },
   tasks: {
     headline: "Organize your work in projects",
-    body: "Split a big goal into small tasks and follow each one from start to finish.",
     sceneDescription:
       "A short animation of the Novel project's List view. The task Write chapter 2 is typed into the bottom of the list and added, then expanded to add the subtasks Outline the scenes and Write the first draft. The task's status and its first subtask's are then set to In progress and the task's priority to High from their cells in the table.",
   },
   notes: {
     headline: "Notes for each project",
-    body: "Format your pages with Markdown or slash commands.",
     sceneDescription:
       "A short animation of the Characters page in the Novel project's Notes, which starts with a line of text, the heading Open threads, and a bullet. Typing three number signs and a space on the next line turns it into the heading Llain's secret, and a paragraph is typed below it. A slash on the next line then opens the slash menu, a short query narrows it to Callout, and Callout is chosen to add the callout Decide what Llain saw at the station. Further down, a row named Finnar V. Llain is added to the page's Cast database and given the role Ally, then the database switches to its Board view, which shows a column for each role and scrolls sideways to the Ally column. Back at the top of the page, a right click on the first line opens its menu, where Quote under Paragraph turns the line into a quote. The pointer then rests on Characters in the top bar to list the project's notes and folders, and on the Worldbuilding folder to show the folder and notes inside it.",
     sceneDescriptionTouch:
@@ -136,7 +127,6 @@ export const vaultSetup = {
   },
   quickNotes: {
     headline: "Write it down before it slips away",
-    body: "Jot down notes, sketches, and voice recordings in seconds, and sort them with tags.",
     sceneDescription:
       "A short animation of Quick notes, opened from the Calendar, where a grocery list is pinned above notes tagged Quotes, Journal, and References, with flower photos to draw from, a new idea is typed, tagged Ideas, and given a rough wireframe sketch, and the Journal filter then shows only journal entries, where a new entry in the Journal color and background is titled with today's date and given a short voice recording before the panel closes.",
     notes: {
@@ -153,7 +143,6 @@ export const vaultSetup = {
   },
   chat: {
     headline: "Bring in AI only when you want it",
-    body: "Chat with AI agents like Claude, Codex, or Cursor that work right inside your project's folder.",
     sceneDescription:
       "A short animation of Chat in the Novel project, where Opus is mentioned in a question about what Llain knows about Unnde and answers in the message's thread after reading chapter 2 and searching for Llain.",
     channel: "general",

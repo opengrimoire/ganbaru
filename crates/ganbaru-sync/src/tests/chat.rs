@@ -2249,11 +2249,17 @@ fn chat_a_deleted_channel_stays_deleted_against_an_offline_post_and_restore() {
             .await
             .unwrap();
             assert_eq!(left, 0);
-            // The channel is listed too, by name without a preview, because it was restored offline.
             assert_eq!(
                 offer_unseen(replica, CONVERSATIONS_TABLE, CONVERSATION).await,
-                (vec![String::new(), "Offline post".to_string()], 0)
+                (vec!["Offline post".to_string()], 0)
             );
+            let entries = replica
+                .engine
+                .recovery_entries(&mut replica.conn, &replica.ctx)
+                .await
+                .unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].presentation.title, "design");
         }
     });
 }

@@ -152,6 +152,13 @@ pub trait DomainAdapter: Send + Sync {
     /// Presentation of a retained row from its winning group values.
     fn presentation(&self, table: TableId, values: &[(GroupId, Value)]) -> Presentation;
 
+    /// The table whose row, deleted with a row of `table`, presents it in a recovery offer, for a
+    /// row that names itself only through that one, such as a conversation through its channel.
+    fn presented_by(&self, table: TableId) -> Option<TableId> {
+        let _ = table;
+        None
+    }
+
     /// Whether a deleted row offered for recovery is superseded by another row of the same offer,
     /// read through `offered`, so the offer leaves its presentation out of the unseen text.
     fn superseded_in_offer<'o>(

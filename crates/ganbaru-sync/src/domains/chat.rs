@@ -1881,6 +1881,11 @@ impl DomainAdapter for ChatAdapter {
         }
     }
 
+    /// A conversation holds no name, so an offer of a deleted channel carries the channel's.
+    fn presented_by(&self, table: TableId) -> Option<TableId> {
+        (table == CONVERSATIONS_TABLE).then_some(CHANNELS_TABLE)
+    }
+
     /// A message revision is superseded when its message, deleted with it, names another revision
     /// as current or was itself deleted: an offer shows a post's newest text, and never the text
     /// of a post its author deleted.

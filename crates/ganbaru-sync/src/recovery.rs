@@ -47,7 +47,8 @@ pub struct RecoveryEntry {
     pub table: TableId,
     /// Row key.
     pub row_key: String,
-    /// Title and preview from the retained values.
+    /// Title and preview from the retained values, of the row itself or of the one its adapter names
+    /// as presenting it.
     pub presentation: Presentation,
     /// Deleted descendants that restoring the row brings back with it.
     pub descendants: usize,
@@ -532,13 +533,14 @@ impl Engine {
     /// coverage does not cover, such as a message revision posted while the deletion was unseen,
     /// nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`], with the count of the ones past that cap. Rows that present nothing, that come back with
     /// the root, or that their adapter finds superseded by another row of the offer, are left out
-    /// and not counted.
+    /// and not counted, and so is `presenter`, the row the offer itself already shows.
     async fn unseen_presentations(
         &self,
         conn: &mut SqliteConnection,
         batch: &mut Batch,
         visibility: &mut Visibility,
         root: &RowRef,
+        presenter: &RowRef,
         descendants: &[RowRef],
     ) -> SyncResult<(Vec<Presentation>, usize)> {
         let root_domain = self.domain_name(root.0)?;
@@ -559,7 +561,7 @@ impl Engine {
             }
             let versions = merge::versions(self, conn, row.0, &row.1).await?;
             let covering = coverage(self, conn, batch, visibility, row.0, &row.1).await?;
-            if versions.iter().any(|version| uncovered(version, &covering)) {
+            if row != presenter && versions.iter().any(|version| uncovered(version, &covering)) {
                 candidates.push(row);
             }
             offered.insert(row.clone(), retained_values(self, spec, &versions));
@@ -692,11 +694,23 @@ impl Engine {
             let Some((clock, writer)) = newest else {
                 continue;
             };
+            let presenter = self
+                .adapter(table_spec(self, root.0)?)
+                .and_then(|adapter| adapter.presented_by(root.0))
+                .and_then(|table| descendants.iter().find(|row| row.0 == table))
+                .unwrap_or(&root);
             let (unseen, unseen_omitted) = self
-                .unseen_presentations(conn, &mut batch, &mut visibility, &root, &descendants)
+                .unseen_presentations(
+                    conn,
+                    &mut batch,
+                    &mut visibility,
+                    &root,
+                    presenter,
+                    &descendants,
+                )
                 .await?;
-            let spec = table_spec(self, root.0)?;
-            let versions = merge::versions(self, conn, root.0, &root.1).await?;
+            let spec = table_spec(self, presenter.0)?;
+            let versions = merge::versions(self, conn, presenter.0, &presenter.1).await?;
             let values = retained_values(self, spec, &versions);
             let presentation = self
                 .adapter(spec)

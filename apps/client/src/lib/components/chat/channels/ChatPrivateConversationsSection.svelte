@@ -158,12 +158,13 @@ channelId: string;
   const startRows = $derived(view
     ? privateStartRows(view, t("collaboration.privateChat.unknownPerson")).filter((row) => row.start.kind === kind)
     : []);
-  /** Why this device cannot start a private conversation here, shown in place of the entry it disables. */
+  /**
+   * Why this device cannot start a private conversation here, shown in place of the entry it disables. A project that
+   * is not shared is the ordinary case, so only the disabled entry's tooltip says it.
+   */
   const unavailable = $derived.by((): string | null => {
     if (read.phase === "failed" && read.code === "desktop_only") return t("collaboration.share.block.desktop_only");
-    if (view === null) return null;
-    if (!view.projectShared) return t("collaboration.privateChat.notShared");
-    return view.block === null ? null : t(`collaboration.share.block.${view.block}`);
+    return view === null || !view.projectShared || view.block === null ? null : t(`collaboration.share.block.${view.block}`);
   });
   /** A device that never holds private conversations has nothing to retry, only the reason. */
   const desktopOnly = $derived(read.phase === "failed" && read.code === "desktop_only");

@@ -157,6 +157,8 @@
     : null);
   /** Whether this device can start a direct conversation in the selected project. */
   const canStartDirect = $derived(directView !== null && canStartPrivateConversation(directView));
+  /** Whether the selected project is not shared, which the start button's tooltip says in place of its action. */
+  const directNotShared = $derived(directView !== null && !directView.projectShared);
   let SetupDialog = $state<ChatChannelSetupDialogComponent | null>(null);
   let setupDialogLoad: Promise<void> | null = null;
   let sections = $state<ChatSidebarSection[]>([]);
@@ -1091,7 +1093,8 @@
                 <span use:overflowTooltip={t("collaboration.privateChat.section")}>{t("collaboration.privateChat.section")}</span>
                 {#if directCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
               </button>
-              <button bind:this={directAddButton} type="button" class="section-create-action" aria-label={t("collaboration.privateChat.openDirect")} aria-haspopup="dialog" aria-describedby={canStartDirect ? undefined : directUnavailableId} data-app-tooltip={t("collaboration.privateChat.openDirect")} aria-expanded={canStartDirect ? directPickerAnchor !== null : undefined} disabled={!canStartDirect} onclick={(event) => { if (directPickerAnchor) directPickerAnchor = null; else openNewDirect(event.currentTarget); }}><Plus size={13} /></button>
+              <button bind:this={directAddButton} type="button" class="section-create-action" class:cursor-not-allowed={directNotShared} aria-label={t("collaboration.privateChat.openDirect")} aria-haspopup="dialog" aria-describedby={canStartDirect ? undefined : directUnavailableId} data-app-tooltip={t(directNotShared ? "collaboration.privateChat.notShared" : "collaboration.privateChat.openDirect")} aria-expanded={canStartDirect ? directPickerAnchor !== null : undefined} aria-disabled={directNotShared || undefined} disabled={!canStartDirect && !directNotShared} onclick={(event) => { if (!canStartDirect) return; if (directPickerAnchor) directPickerAnchor = null; else openNewDirect(event.currentTarget); }}><Plus size={13} /></button>
+              {#if directNotShared}<span id={directUnavailableId} class="sr-only">{t("collaboration.privateChat.notShared")}</span>{/if}
               <button type="button" class="explorer-icon explorer-row-action" aria-label={`${t("chat.moreActions")}: ${t("collaboration.privateChat.section")}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={sectionContextMenu?.target.kind === "direct"} onclick={(event) => void toggleSectionContextMenu(event, { kind: "direct" })}><EllipsisVertical size={14} /></button>
             </div>
             <ChatPrivateConversationsSection part="direct" projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} collapsed={directCollapsed} setupReport={directSetupReport} onSetupReportUsed={() => { directSetupReport = null; }} unavailableId={directUnavailableId} privateRow={PrivateRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />

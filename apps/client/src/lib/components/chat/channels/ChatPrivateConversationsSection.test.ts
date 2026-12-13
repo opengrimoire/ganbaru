@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrivateConversations, PrivateStartAnswer } from "$lib/api/collaboration";
 import * as contactsApi from "$lib/api/contacts";
 import type { Contact } from "$lib/api/contacts";
+import { collaboration } from "$lib/i18n/messages/en/collaboration";
 import type { ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
 import { getContacts } from "$lib/stores/contacts.svelte";
 import type { PrivateSetupReport } from "$lib/chat/private-conversations";
@@ -145,6 +146,16 @@ describe("ChatPrivateConversationsSection", () => {
 
     await mountSection({ selectedDirectConversationId: "conversation:bob" });
     expect(target.querySelector("[data-direct-unread]")).toBeNull();
+  });
+
+  it("says nothing under direct messages of a project that is not shared, and why when sharing is blocked", async () => {
+    api.listPrivateConversations.mockResolvedValue({ ...view, projectShared: false, conversations: [] });
+    await mountSection();
+    expect(target.querySelector(".private-detail")).toBeNull();
+
+    api.listPrivateConversations.mockResolvedValue({ ...view, block: "desktop_only", conversations: [] });
+    await mountSection();
+    expect(target.querySelector(".private-detail")?.textContent).toBe(collaboration.share.block.desktop_only);
   });
 
   it("offers blocking the other person from a direct conversation's actions and confirms first", async () => {

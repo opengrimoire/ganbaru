@@ -81,6 +81,19 @@ export const vaultSetup = {
   ownProjects: {
     headline: "¿En qué trabajas?",
     ungrouped: "Proyectos sin grupo",
+    projectPlaceholders: {
+      thesis: "Proyecto (p. ej. Tesis)",
+      portfolio: "Proyecto (p. ej. Portafolio)",
+      novel: "Proyecto (p. ej. Novela)",
+      biology: "Proyecto (p. ej. Biología)",
+      website: "Proyecto (p. ej. Sitio web)",
+      trip: "Proyecto (p. ej. Viaje a Japón)",
+    },
+    groupPlaceholders: {
+      university: "Grupo (p. ej. Universidad)",
+      company: "Grupo (p. ej. Empresa)",
+      personal: "Grupo (p. ej. Personal)",
+    },
     newGroup: "Nuevo grupo",
     removeProject: (project: string) => project ? `Quitar ${project}` : "Quitar el proyecto",
     removeGroup: (group: string) => group ? `Quitar el grupo ${group}` : "Quitar el grupo",

@@ -77,6 +77,23 @@
         problem: "pb-2.5 pl-9",
       };
 
+  /** Names suggested in the empty rows. The projects outside every group start with the first ones. */
+  const PROJECT_PLACEHOLDERS = [
+    "vaultSetup.ownProjects.projectPlaceholders.thesis",
+    "vaultSetup.ownProjects.projectPlaceholders.portfolio",
+    "vaultSetup.ownProjects.projectPlaceholders.novel",
+    "vaultSetup.ownProjects.projectPlaceholders.biology",
+    "vaultSetup.ownProjects.projectPlaceholders.website",
+    "vaultSetup.ownProjects.projectPlaceholders.trip",
+  ] as const;
+  /** Where the groups start in {@link PROJECT_PLACEHOLDERS}, each one further than the last, so they suggest other names. */
+  const GROUPED_PLACEHOLDER_START = 3;
+  const GROUP_PLACEHOLDERS = [
+    "vaultSetup.ownProjects.groupPlaceholders.university",
+    "vaultSetup.ownProjects.groupPlaceholders.company",
+    "vaultSetup.ownProjects.groupPlaceholders.personal",
+  ] as const;
+
   const list = editor ?? createOwnProjectsEditor(getProjects(), deletePicture);
   let root = $state<HTMLElement | null>(null);
   /** The field being typed in, whose name is not judged until the person leaves it or moves on. */
@@ -266,7 +283,7 @@
   {/if}
 {/snippet}
 
-{#snippet projectRow(row: OwnProjectRow)}
+{#snippet projectRow(row: OwnProjectRow, placeholderIndex: number)}
   {@const blank = list.isBlank(row)}
   {@const message = problemMessage(row)}
   <li class={cn("min-w-0", LAYOUT.row)}>
@@ -286,8 +303,8 @@
         id="{fieldId}-{row.key}-name"
         bind:value={() => row.name, (name) => list.setProjectName(row.key, name)}
         data-own-project-field={row.key}
-        class={cn("field-bare text-base text-foreground", LAYOUT.field)}
-        placeholder={t("projects.navigator.projectNamePlaceholder")}
+        class={cn("field-bare text-base text-ellipsis text-foreground", LAYOUT.field)}
+        placeholder={t(PROJECT_PLACEHOLDERS[placeholderIndex % PROJECT_PLACEHOLDERS.length])}
         aria-label={t("projects.navigator.projectNamePlaceholder")}
         aria-invalid={message ? "true" : undefined}
         aria-describedby={message ? `${fieldId}-${row.key}` : undefined}
@@ -313,7 +330,7 @@
   </li>
 {/snippet}
 
-{#snippet groupHeader(group: OwnGroupRow)}
+{#snippet groupHeader(group: OwnGroupRow, index: number)}
   {@const message = problemMessage(group)}
   <div class={cn("min-w-0", LAYOUT.groupRow)}>
     <div class="flex min-w-0 items-center">
@@ -321,8 +338,8 @@
       <input
         bind:value={() => group.name, (name) => list.setGroupName(group.key, name)}
         data-own-project-field={group.key}
-        class={cn("field-bare text-base font-semibold text-foreground", LAYOUT.field)}
-        placeholder={t("projects.navigator.groupNamePlaceholder")}
+        class={cn("field-bare text-base font-semibold text-ellipsis text-foreground", LAYOUT.field)}
+        placeholder={t(GROUP_PLACEHOLDERS[index % GROUP_PLACEHOLDERS.length])}
         aria-label={t("projects.navigator.groupName")}
         aria-invalid={message ? "true" : undefined}
         aria-describedby={message ? `${fieldId}-${group.key}` : undefined}
@@ -357,17 +374,17 @@
 
       <div class={cn("flex min-w-0 flex-col", LAYOUT.list)}>
         <ul class={LAYOUT.section} aria-label={t("vaultSetup.ownProjects.ungrouped")}>
-          {#each list.rowsOf(null) as row (row.key)}
-            {@render projectRow(row)}
+          {#each list.rowsOf(null) as row, index (row.key)}
+            {@render projectRow(row, index)}
           {/each}
         </ul>
 
-        {#each list.groups as group (group.key)}
+        {#each list.groups as group, groupIndex (group.key)}
           <div role="group" aria-label={placeLabel(group)} class={cn(LAYOUT.section, LAYOUT.groupSection)}>
-            {@render groupHeader(group)}
+            {@render groupHeader(group, groupIndex)}
             <ul class={LAYOUT.groupRows}>
-              {#each list.rowsOf(group.key) as row (row.key)}
-                {@render projectRow(row)}
+              {#each list.rowsOf(group.key) as row, index (row.key)}
+                {@render projectRow(row, GROUPED_PLACEHOLDER_START + groupIndex + index)}
               {/each}
             </ul>
           </div>

@@ -18,6 +18,7 @@ import {
   KEYBOARD_REVEAL_MARGIN_PX,
   KEYBOARD_SHIFT_PROPERTY,
   KEYBOARD_SURFACE_ATTRIBUTE,
+  followsKeyboard,
   keyboardSurfaceMode,
   keyboardSurfaceOf,
   keyboardSurfaceShift,
@@ -177,11 +178,12 @@ function applyKeyboardShift(keyboardTop: number, safeTop: number): void {
 /**
  * Read the viewport and publish it as CSS variables. While the soft keyboard is open, the surface holding focus
  * follows it: `--keyboard-inset` is how far the keyboard reaches above the bottom safe area, the page shrinks by
- * `--page-keyboard-inset` when it holds focus once the keyboard covers the bottom chrome, a lifted modal surface takes `--keyboard-surface-height` as its
- * `--visual-viewport-height`, and a shifted one moves up by its `--keyboard-shift`. Everything behind that surface
- * keeps its size. `--visual-viewport-full-height` ignores the keyboard, so a sheet can paint the space under it and
- * stay solid when the keyboard hides before the shell reports it. On Android the keyboard height comes from the shell
- * alone, which reports it on every frame of the keyboard slide.
+ * `--page-keyboard-inset` when it holds focus once the keyboard covers the bottom chrome, a lifted modal surface takes
+ * `--keyboard-surface-height` as its `--visual-viewport-height`, and a shifted one moves up by its `--keyboard-shift`.
+ * Everything behind that surface keeps its size, and so does a modal surface that takes focus without a text field
+ * while the keyboard hides. `--visual-viewport-full-height` ignores the keyboard, so a sheet can paint the space under
+ * it and stay solid when the keyboard hides before the shell reports it. On Android the keyboard height comes from the
+ * shell alone, which reports it on every frame of the keyboard slide.
  */
 function refreshViewport(): void {
   const next = readViewport();
@@ -204,8 +206,10 @@ function refreshViewport(): void {
   hoverAvailable = next.hoverAvailable;
 
   const keyboardIsOpen = nextKeyboardInset > 0 || androidKeyboard > 0;
+  const focused = document.activeElement;
+  const focusedSurface = keyboardIsOpen ? keyboardSurfaceOf(focused) : null;
   applyKeyboardSurface(
-    keyboardIsOpen ? keyboardSurfaceOf(document.activeElement) : null,
+    focusedSurface && followsKeyboard(focused, focusedSurface, keyboardSurface?.layer ?? null) ? focusedSurface : null,
     next.layoutHeight,
     systemBars?.bottom ?? 0,
   );
@@ -213,13 +217,13 @@ function refreshViewport(): void {
 
   const root = document.documentElement;
   root.style.setProperty("--visual-viewport-width", `${next.width}px`);
-  root.style.setProperty("--visual-viewport-height", `${keyboardSurface ? next.height : surfaceHeight}px`);
+  root.style.setProperty("--visual-viewport-height", `${focusedSurface ? next.height : surfaceHeight}px`);
   root.style.setProperty("--visual-viewport-full-height", `${next.height}px`);
   root.style.setProperty("--visual-viewport-offset-top", `${next.offsetTop}px`);
   root.style.setProperty("--visual-viewport-offset-left", `${next.offsetLeft}px`);
   root.style.setProperty("--keyboard-inset", `${nextKeyboardInset}px`);
   root.style.setProperty("--keyboard-surface-height", `${surfaceHeight}px`);
-  const pageFollows = keyboardSurface === null && keyboardIsOpen && nextKeyboardInset >= bottomChromeHeight;
+  const pageFollows = focusedSurface === null && keyboardIsOpen && nextKeyboardInset >= bottomChromeHeight;
   root.style.setProperty("--page-keyboard-inset", `${pageFollows ? nextKeyboardInset : 0}px`);
   applyAndroidSystemBarInsets(root, systemBars);
   if (systemBars !== null) systemBarInsets = systemBars;

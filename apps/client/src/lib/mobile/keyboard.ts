@@ -91,6 +91,16 @@ export function keyboardSurfaceOf(element: Element | null): HTMLElement | null {
 }
 
 /**
+ * Return whether `surface`, the layer holding `focused`, follows an open soft keyboard, where `following` is the layer
+ * that already does. Only a text field makes a surface start to follow: one that opens while the keyboard hides, such as
+ * a sheet opened by a button next to the field, rests at its final place under the keyboard. A surface that already
+ * follows keeps doing so when focus moves to another of its controls.
+ */
+export function followsKeyboard(focused: Element | null, surface: HTMLElement, following: HTMLElement | null): boolean {
+  return surface === following || isTextEntryElement(focused);
+}
+
+/**
  * Return how the surface holding `dialog` follows the keyboard, measured before it follows: `lift` when the dialog
  * reaches the bottom safe area of a viewport `viewportHeight` tall, and `shift` otherwise.
  */

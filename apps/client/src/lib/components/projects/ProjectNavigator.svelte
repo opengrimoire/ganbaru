@@ -83,7 +83,7 @@
   {onClose}
 >
   {#snippet groupsFooter()}
-    <div class="explorer-sidebar mt-1 px-1" style="background: transparent" data-project-navigator-shared>
+    <div class="explorer-sidebar mt-1 px-1 empty:hidden" style="background: transparent" data-project-navigator-shared>
       <SharedWithMeSection
         kinds={["project"]}
         isHere={(row) => Boolean(projects.projectById(row.rootKey))}

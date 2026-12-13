@@ -997,7 +997,7 @@
       )}
       onscroll={handleGroupScroll}
     >
-      <div bind:this={groupScrollContentElement}>
+      <div bind:this={groupScrollContentElement} class="flow-root">
         {#if projects.loading && !projects.loaded}
           <Loading layout="rows" rows={3} label={t("projects.loading")} />
         {:else if projects.loadError}
@@ -1193,7 +1193,7 @@
         )}
         onscroll={handleProjectScroll}
       >
-        <div bind:this={projectScrollContentElement}>
+        <div bind:this={projectScrollContentElement} class="flow-root">
           {#if activeGroupProjects.length === 0}
             <div class="px-3 py-2 text-popover-foreground/60">
               {t("calendar.eventPanel.noProjectsFound")}

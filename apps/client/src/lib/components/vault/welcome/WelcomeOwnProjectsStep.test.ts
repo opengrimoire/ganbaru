@@ -93,6 +93,20 @@ describe("own projects picture panel", () => {
     expect(document.activeElement).toBe(pictureOf(novel));
   });
 
+  it("asks for the name of a group only once the person tries to move on", async () => {
+    const group = editor.groups[0].key;
+    editor.setGroupName(group, "");
+    editor.setProjectName(editor.rowsOf(group)[0].key, "Thesis");
+    await tick();
+    expect(root.querySelector("[role='alert']")).toBeNull();
+    expect(await editor.save()).toBe(false);
+    await tick();
+    expect(root.querySelector("[role='alert']")?.id.endsWith(group)).toBe(true);
+    editor.setGroupName(group, "University");
+    await tick();
+    expect(root.querySelector("[role='alert']")).toBeNull();
+  });
+
   it("offers no group for a group", async () => {
     pictureOf(editor.groups[0].key).click();
     await tick();

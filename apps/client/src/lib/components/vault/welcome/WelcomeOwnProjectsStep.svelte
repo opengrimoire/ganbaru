@@ -195,9 +195,10 @@
     return !pictureOpen && pictureKey === key ? pictureError : null;
   }
 
+  /** A missing name waits until the person tries to move on, since they can fill the list in any order. */
   function problemMessage(row: OwnProjectRow | OwnGroupRow): string | null {
     const problem = list.problem(row.key);
-    if (problem === null || (activeKey === row.key && !list.attempted)) return null;
+    if (problem === null || (!list.attempted && (problem !== "nameTaken" || activeKey === row.key))) return null;
     if (problem === "groupUnnamed") return t("projects.navigator.groupNameRequired");
     if (problem === "projectUnnamed") return t("projects.settings.nameRequired");
     return t("groupKey" in row && row.groupKey !== null
@@ -388,10 +389,13 @@
         {/each}
 
         {#if touch}
-          <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
-            <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
-            {t("vaultSetup.ownProjects.newGroup")}
-          </button>
+          <!-- A new button for each group, since the pressed one would stay highlighted while the keyboard opens. -->
+          {#key list.groups.length}
+            <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
+              <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
+              {t("vaultSetup.ownProjects.newGroup")}
+            </button>
+          {/key}
         {:else}
           <button
             type="button"

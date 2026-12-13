@@ -73,7 +73,6 @@ export const vaultSetup = {
   ownProjects: {
     headline: "What are you working on?",
     ungrouped: "Projects without a group",
-    addProject: "Add a project",
     newGroup: "New group",
     removeProject: (project: string) => project ? `Remove ${project}` : "Remove project",
     removeGroup: (group: string) => group ? `Remove group ${group}` : "Remove group",

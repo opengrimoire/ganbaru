@@ -246,7 +246,7 @@
         bind:value={() => row.name, (name) => list.setProjectName(row.key, name)}
         data-own-project-field={row.key}
         class="field-bare min-h-14 pr-3 text-base text-foreground"
-        placeholder={t("vaultSetup.ownProjects.addProject")}
+        placeholder={t("projects.navigator.projectNamePlaceholder")}
         aria-label={t("projects.navigator.projectNamePlaceholder")}
         aria-invalid={message ? "true" : undefined}
         aria-describedby={message ? `${fieldId}-${row.key}` : undefined}

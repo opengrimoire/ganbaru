@@ -374,10 +374,11 @@
   let invitationNoticeClaims: NoticeClaimRunner | null = null;
 
   onMount(() => {
+    // Every window reads it, since a new tab checks whether anything is shared.
+    getSharedScopes().start();
     if (!isMainWindow) return;
     const invitations = getInvitations();
     invitations.start();
-    getSharedScopes().start();
     const stopNotifications = getNotifications().start();
     const claims = createNoticeClaimRunner({
       claim: claimInvitationNotices,

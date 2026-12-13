@@ -49,7 +49,7 @@ export const mobile = {
     stepProgress: (current: number, total: number) => `Paso ${current} de ${total}`,
   },
   focusOnboarding: {
-    permissionProgress: (current: number, total: number) => `Permiso ${current} de ${total}`,
+    permissionProgress: (current: number, total: number) => `Permiso ${current}/${total}`,
     openSettings: "Abrir ajustes",
     actionCountdown: (action: string, seconds: number) => `${action} (${seconds})`,
     openAgain: "Abrir ajustes de nuevo",
@@ -60,24 +60,18 @@ export const mobile = {
     stillOffAction: (action: string) => `${action} (sigue desactivado)`,
     openError: "No se pudieron abrir los ajustes de Android.",
     privacyPoint: "Tus datos se quedan en tus dispositivos.",
-    notificationsTitle: "No te pierdas tus descansos",
     notificationsBody: (app: string) =>
       `Sin notificaciones, ${app} no puede avisarte cuándo tomar un descanso ni cuándo toca una sesión planeada.`,
     notificationsAction: "Permitir notificaciones",
-    exactAlarmTitle: "Recibe recordatorios a tiempo",
     exactAlarmBody: "Sin este permiso, Android puede retrasar varios minutos los recordatorios de tus sesiones planeadas, sobre todo con el teléfono en reposo.",
-    autostartTitle: "Recibe recordatorios aunque la app esté cerrada",
     autostartBody: (app: string) =>
       `Tu teléfono impide que las apps cerradas se inicien solas. Sin este permiso, los recordatorios de sesiones y descansos podrían no llegar mientras ${app} esté cerrada.`,
-    batteryTitle: "Mantén la app funcionando con el ahorro de batería",
     batteryBody: (app: string) =>
       `Cuando usas el ahorro de batería, Android pausa las apps en segundo plano. Sin este permiso, ${app} también se pausa, así que las notificaciones podrían llegar tarde o no llegar y la sincronización con tus otros dispositivos podría retrasarse.`,
-    usageAccessTitle: "Pon límites a las apps que te distraen",
     usageAccessBody: (app: string) =>
       `${app} puede limitar cuánto tiempo usas cada día las apps que te distraen. Sin este permiso, no puede medir ese tiempo, así que los límites no funcionarán.`,
     usageAccessSees: "La app solo mide tu tiempo en las apps.",
     usageAccessNeverSees: "La app nunca ve lo que haces en ellas.",
-    appBlockingTitle: "Deja de procrastinar",
     appBlockingBody: (app: string) =>
       `${app} puede bloquear las apps que elijas mientras trabajas o cuando llegas a un límite, y te lleva a la pantalla de inicio. Sin este permiso, no puede bloquear nada.`,
     appBlockingSees: "La app solo ve qué app está abierta.",

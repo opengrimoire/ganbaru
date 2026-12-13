@@ -78,7 +78,18 @@ async function mountMobileVaultError(error: unknown) {
   });
 }
 
+/** Starts counting the permission screens ahead for the onboarding's progress bar, which every screen of it shows. */
+async function countOnboardingPermissions(): Promise<void> {
+  try {
+    const { loadOnboardingPermissionCount } = await import("$lib/mobile/onboarding-permissions.svelte");
+    await loadOnboardingPermissionCount(safeStorage());
+  } catch (error) {
+    console.warn("Could not count the permission screens of the onboarding:", error);
+  }
+}
+
 async function mountMobileVaultSetup(initialError: string | null) {
+  void countOnboardingPermissions();
   const { default: MobileVaultSetupView } = await import(
     "$lib/components/mobile/MobileVaultSetupView.svelte"
   );
@@ -104,6 +115,7 @@ async function mountMobileSetupOnboarding(
   vaultId: string,
   pending: { tourPending: boolean; accessPending: boolean; addDevicePending: boolean },
 ) {
+  void countOnboardingPermissions();
   const target = document.getElementById("app")!;
   const mobileAppModulePromise = import("./MobileApp.svelte");
   void mobileAppModulePromise.catch(() => undefined);

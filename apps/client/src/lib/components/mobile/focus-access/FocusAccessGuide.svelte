@@ -32,7 +32,7 @@
   const PHONE_WIDTH_PX = cssLengthToPixels("13.75rem", document.documentElement, 220);
   /** How far the phone shrinks on short screens and grows into spare room before it stops looking like a guide. */
   const MIN_ZOOM = 0.7;
-  const MAX_ZOOM = 1.6;
+  const MAX_ZOOM = 1.75;
 
   let availableWidth = $state(0);
   let availableHeight = $state(0);

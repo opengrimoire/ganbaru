@@ -46,7 +46,7 @@ export const mobile = {
     stepProgress: (current: number, total: number) => `Step ${current} of ${total}`,
   },
   focusOnboarding: {
-    permissionProgress: (current: number, total: number) => `Permission ${current} of ${total}`,
+    permissionProgress: (current: number, total: number) => `Permission ${current}/${total}`,
     openSettings: "Open settings",
     actionCountdown: (action: string, seconds: number) => `${action} (${seconds})`,
     openAgain: "Open settings again",
@@ -57,24 +57,18 @@ export const mobile = {
     stillOffAction: (action: string) => `${action} (still off)`,
     openError: "Android settings could not be opened.",
     privacyPoint: "Your data stays on your devices.",
-    notificationsTitle: "Don't miss your breaks",
     notificationsBody: (app: string) =>
       `Without notifications, ${app} can't tell you when to take a break or when a planned session is due.`,
     notificationsAction: "Allow notifications",
-    exactAlarmTitle: "Get reminders on time",
     exactAlarmBody: "Without this permission, Android can delay reminders for your planned sessions by several minutes, especially while your phone sleeps.",
-    autostartTitle: "Get reminders even when the app is closed",
     autostartBody: (app: string) =>
       `Your phone stops closed apps from starting on their own. Without this permission, reminders for sessions and breaks may never arrive while ${app} is closed.`,
-    batteryTitle: "Keep the app working with battery saver on",
     batteryBody: (app: string) =>
       `When you use battery saver, Android pauses apps in the background. Without this permission, ${app} gets paused too, so notifications may arrive late or not at all and sync with your other devices may be delayed.`,
-    usageAccessTitle: "Set limits for distracting apps",
     usageAccessBody: (app: string) =>
       `${app} can limit how long you use the apps that distract you each day. Without this permission, it can't measure that time, so limits won't work.`,
     usageAccessSees: "The app only counts time spent in apps.",
     usageAccessNeverSees: "The app never sees what you do in them.",
-    appBlockingTitle: "Stop procrastinating",
     appBlockingBody: (app: string) =>
       `${app} can block the apps you choose while you work or once you reach a limit, taking you back to the Home screen. Without this permission, it can't block anything.`,
     appBlockingSees: "The app only sees which app is open.",

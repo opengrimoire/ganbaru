@@ -2,11 +2,12 @@
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
-    MOBILE_ONBOARDING_SCREEN_COUNT,
+    onboardingScreenCount,
     onboardingScreenPosition,
     onboardingSegmentFills,
     type MobileOnboardingStage,
   } from "$lib/mobile/onboarding-progress";
+  import { onboardingPermissionCount } from "$lib/mobile/onboarding-permissions.svelte";
   import { cn } from "$lib/utils";
 
   /**
@@ -30,13 +31,14 @@
   }: { stage: MobileOnboardingStage; screen?: number; class?: string; children?: Snippet; replayCount?: number } = $props();
 
   const { t } = getLocalization();
+  const permissions = $derived(onboardingPermissionCount());
   const fills = $derived(
     replayCount === undefined
-      ? onboardingSegmentFills(stage, screen)
+      ? onboardingSegmentFills(stage, screen, permissions)
       : Array.from({ length: replayCount }, (_, index) => index <= screen),
   );
-  const position = $derived(replayCount === undefined ? onboardingScreenPosition(stage, screen) : screen);
-  const total = $derived(replayCount ?? MOBILE_ONBOARDING_SCREEN_COUNT);
+  const position = $derived(replayCount === undefined ? onboardingScreenPosition(stage, screen, permissions) : screen);
+  const total = $derived(replayCount ?? onboardingScreenCount(permissions));
 </script>
 
 {#snippet bar(placement: string)}

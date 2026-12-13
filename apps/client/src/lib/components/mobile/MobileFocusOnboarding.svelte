@@ -20,34 +20,33 @@
     type FocusStepState,
   } from "./focus-access-review";
   import {
-    FOCUS_ACCESS_STEP_ORDER,
     focusAccessGranted,
     focusAccessSensitive,
     focusAccessSteps,
     type FocusAccessStatuses,
     type FocusAccessStep,
   } from "$lib/mobile/focus-access-steps";
+  import { readFocusAccessStatuses, UNREAD_FOCUS_ACCESS_STATUSES } from "$lib/mobile/focus-access-statuses";
+  import { setOnboardingPermissionCount } from "$lib/mobile/onboarding-permissions.svelte";
   import {
-    mobileDistractionsAccessStatus,
     openMobileDistractionsAccessibilitySettings,
     openMobileDistractionsUsageAccessSettings,
   } from "$lib/scheduling/mobile-distractions";
   import {
     completeMobileFocusOnboarding,
     markMobileFocusAccessReviewed,
-    mobileBackgroundExecutionStatus,
     openMobileBackgroundExecutionSettings,
   } from "$lib/scheduling/mobile-background-execution";
   import {
-    mobileNotificationAccessStatus,
     openMobileExactAlarmSettings,
     requestMobileNotificationPermission,
     resolveMobileNotificationAccess,
   } from "$lib/scheduling/mobile-notification-access";
 
   /**
-   * Android Focus access onboarding: one screen per access Android does not already report as on, each with why it
-   * matters, a drawing of the system screens it opens, and, for sensitive access, what Ganbaru sees and never sees.
+   * Android Focus access onboarding: one screen per access Android does not already report as on, each titled by
+   * its place among them, with why it matters, a drawing of the system screens it opens, and, for sensitive access,
+   * what Ganbaru sees and never sees.
    * The screen for sensitive access is its disclosure, shown immediately before the system settings open. The screens
    * share the welcome screens' navigation, with Back between them, and a screen whose access is already on, reached by
    * going back or forward, says so and only continues. The settings open only after a short countdown the first time a
@@ -61,7 +60,7 @@
   const { t } = getLocalization();
   const storage = safeStorage();
 
-  let statuses = $state<FocusAccessStatuses>({ background: null, notifications: null, distractions: null });
+  let statuses = $state<FocusAccessStatuses>(UNREAD_FOCUS_ACCESS_STATUSES);
   let steps = $state<FocusAccessStep[] | null>(null);
   let stepState = $state.raw<FocusStepState>(FIRST_FOCUS_STEP);
   const index = $derived(stepState.index);
@@ -97,19 +96,9 @@
   }
 
   async function refresh(): Promise<void> {
-    const [background, notifications, distractions] = await Promise.allSettled([
-      mobileBackgroundExecutionStatus(),
-      mobileNotificationAccessStatus(),
-      mobileDistractionsAccessStatus(),
-    ]);
-    const failures = [background, notifications, distractions].filter((result) => result.status === "rejected");
-    for (const failure of failures) console.warn("Android Focus access status failed", failure.reason);
-    unavailable = failures.length > 0;
-    statuses = {
-      background: background.status === "fulfilled" ? background.value : statuses.background,
-      notifications: notifications.status === "fulfilled" ? notifications.value : statuses.notifications,
-      distractions: distractions.status === "fulfilled" ? distractions.value : statuses.distractions,
-    };
+    const read = await readFocusAccessStatuses(statuses);
+    unavailable = !read.complete;
+    statuses = read.statuses;
   }
 
   /** Rereads every access status for the error notice and reports whether all of them are readable now. */
@@ -221,17 +210,6 @@
     }
   }
 
-  function stepTitle(step: FocusAccessStep): string {
-    switch (step) {
-      case "notifications": return t("mobile.focusOnboarding.notificationsTitle");
-      case "exact-alarm": return t("mobile.focusOnboarding.exactAlarmTitle");
-      case "autostart": return t("mobile.focusOnboarding.autostartTitle");
-      case "battery": return t("mobile.focusOnboarding.batteryTitle");
-      case "usage-access": return t("mobile.focusOnboarding.usageAccessTitle");
-      case "app-blocking": return t("mobile.focusOnboarding.appBlockingTitle");
-    }
-  }
-
   function stepBody(step: FocusAccessStep): string {
     switch (step) {
       case "notifications": return t("mobile.focusOnboarding.notificationsBody", appLabel);
@@ -294,6 +272,7 @@
     void refresh().then(() => {
       steps = focusAccessSteps(statuses);
       if (steps.length === 0) complete();
+      else setOnboardingPermissionCount(steps.length);
     });
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("blur", handleBlur);
@@ -312,7 +291,7 @@
   class="flex h-dvh w-screen flex-col overflow-hidden bg-background pb-(--safe-area-bottom) pt-(--safe-area-top) text-foreground"
   style="padding-left: var(--safe-area-left); padding-right: var(--safe-area-right);"
 >
-  <MobileOnboardingProgress stage="permissions" screen={current ? FOCUS_ACCESS_STEP_ORDER.indexOf(current) : 0}>
+  <MobileOnboardingProgress stage="permissions" screen={index}>
     {#if steps === null || current === null}
       <div class="flex h-full items-center justify-center text-sm">
         <Loading layout="inline" showLabel label={t("mobile.focusOnboarding.checkingAccess")} />
@@ -321,13 +300,10 @@
       {@const step = current}
       {@const boundary = stepBoundary(step)}
       <div class="@container flex h-full flex-col">
-        {#if steps.length > 1}
-          <p class="sr-only">{t("mobile.focusOnboarding.permissionProgress", index + 1, steps.length)}</p>
-        {/if}
         <div class="relative min-h-0 flex-1 overflow-hidden">
           <div class="absolute inset-0">
             {#key step}
-              <WelcomeSceneStep headline={stepTitle(step)} body={stepBody(step)} asideBelow>
+              <WelcomeSceneStep headline={t("mobile.focusOnboarding.permissionProgress", index + 1, steps.length)} body={stepBody(step)} asideBelow>
                 {#snippet details()}
                   {#if boundary}
                     <!-- The data line comes last so the two lines about what the app does follow its description. -->

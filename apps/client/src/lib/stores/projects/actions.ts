@@ -81,7 +81,6 @@ import { applyProjectMutation } from "$lib/projects/snapshot/mutations";
 import { notifyCalendarSyncChanged } from "$lib/calendar/sync-events";
 import { notifyChatSyncChanged } from "$lib/chat/sync-events";
 import { notifyNotesSyncChanged } from "$lib/notes/sync-events";
-import { parseProjectIcon } from "$lib/projects/icons/values";
 import {
   checklistItemUpdatePayload,
   customFieldOptionUpdatePayload,
@@ -99,8 +98,6 @@ import {
   taskListColumnsPreferenceValue,
 } from "$lib/projects/tasks/list-columns";
 import {
-  DEFAULT_PROJECT_GROUP_ICON,
-  DEFAULT_PROJECT_ICON,
   PROJECT_CREATE_DEFAULTS,
   PROJECT_TAG_DEFAULT_COLOR,
   type Project,
@@ -113,6 +110,8 @@ import {
   type ProjectCustomFieldValueUpdate,
   type ProjectDraftIdentity,
   type ProjectGroup,
+  type ProjectImage,
+  type ProjectImageUpdate,
   type ProjectLifecycleStatus,
   type ProjectLinkableEvent,
   type ProjectMutation,
@@ -287,15 +286,9 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     return value;
   }
 
-  function projectAssetPath(icon: string): string | null {
-    const parsed = parseProjectIcon(icon);
-    return parsed.kind === "asset" ? parsed.relativePath : null;
-  }
-
-  function invalidateReplacedProjectIcon(previousIcon: string, nextIcon: string): void {
-    const previousPath = projectAssetPath(previousIcon);
-    if (!previousPath || previousPath === projectAssetPath(nextIcon)) return;
-    invalidateAssetUrl("project-icon", previousPath);
+  /** Drop the cached image of a file that a project or group stopped using. */
+  function invalidateReplacedImage(previous: ProjectImage | undefined, next: ProjectImageUpdate): void {
+    if (previous && previous.path !== next.path) invalidateAssetUrl("project-icon", previous.path);
   }
 
   /** The color a new group or project starts with: the one the sidebar uses least. */
@@ -312,7 +305,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     await commitMutation(`group:${id}`, () => createProjectGroup({
       id,
       name: displayName,
-      icon: DEFAULT_PROJECT_GROUP_ICON,
       color,
     }));
     return id;
@@ -373,13 +365,13 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
 
   async function updateGroup(
     group: ProjectGroup,
-    patch: Partial<Pick<ProjectGroup, "name" | "icon" | "color" | "collapsed">> & PlacementPatch,
+    patch: Partial<Pick<ProjectGroup, "name" | "image" | "color" | "collapsed">> & PlacementPatch,
   ): Promise<void> {
     const nextName = normalizeProjectName(patch.name ?? group.name);
     if (!nextName) return;
     const update = groupUpdatePayload(group, { ...patch, name: nextName });
     await commitMutation(`group:${group.id}`, () => updateProjectGroup(update));
-    invalidateReplacedProjectIcon(group.icon, update.icon);
+    invalidateReplacedImage(group.image, update.image);
   }
 
   /** Delete a group; its projects stay and move outside every group. */
@@ -404,7 +396,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       id: crypto.randomUUID(),
       groupId,
       name: displayName,
-      icon: DEFAULT_PROJECT_ICON,
       color,
     };
     await commitMutation(`project:${project.id}`, () => createProjectBackend(project));
@@ -424,9 +415,9 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   async function updateProject(project: ProjectUpdate): Promise<void> {
-    const previousIcon = selectors.projectById(project.id)?.icon ?? project.icon;
+    const previousImage = selectors.projectById(project.id)?.image;
     await commitMutation(`project:${project.id}`, () => updateProjectBackend(project));
-    invalidateReplacedProjectIcon(previousIcon, project.icon);
+    invalidateReplacedImage(previousImage, project.image);
   }
 
   async function setNotesSettings(

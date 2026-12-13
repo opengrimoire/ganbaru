@@ -13,6 +13,7 @@ import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment"
 import type { ProjectDefaultEventTimeMode } from "$lib/projects/settings/duration";
 import type { NotesPageOpenMode } from "$lib/notes/pages/open-mode";
 import type { NotesHistoryRetentionDays } from "$lib/notes/history/retention";
+import type { ProfileImageCrop } from "$lib/profile/identity";
 
 /** One step toward the start (-1) or the end (1) of a manual order. */
 export type MoveDirection = -1 | 1;
@@ -140,10 +141,31 @@ export interface ProjectChatIntegration {
   openProject: (projectId: string, workingFolderId?: string) => Promise<void>;
 }
 
+/**
+ * The image that stands for a project or a project group. Without one, or while it is not shown, the initials of the name
+ * stand on its color.
+ */
+export interface ProjectImage {
+  /** Managed path, `project-icons/{file}`. */
+  path: string;
+  crop: ProfileImageCrop;
+  /** Whether the image shows instead of the initials. */
+  shown: boolean;
+}
+
+/** An image as Rust stores it, with the crop in ten thousandths; `path` is `null` for no image. */
+export interface ProjectImageUpdate {
+  path: string | null;
+  centerX: number;
+  centerY: number;
+  zoom: number;
+  enabled: boolean;
+}
+
 export interface ProjectGroup {
   id: string;
   name: string;
-  icon: string;
+  image?: ProjectImage;
   color?: EventColor;
   orderKey: string;
   collapsed: boolean;
@@ -156,7 +178,7 @@ export interface Project {
   /** The group the project belongs to, or `null` when it is outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
+  image?: ProjectImage;
   color?: EventColor;
   orderKey: string;
   /** False while the person has not arranged the project, which sorts it after every arranged one; absent means arranged. */
@@ -184,9 +206,6 @@ export interface Project {
   updatedAt: string;
 }
 
-export const DEFAULT_PROJECT_ICON = "lucide:briefcase-business";
-export const DEFAULT_PROJECT_GROUP_ICON = "lucide:layers";
-
 /** Settings every new project starts with; the person chooses only its name at creation. */
 export const PROJECT_CREATE_DEFAULTS = {
   color: null,
@@ -202,7 +221,7 @@ export const PROJECT_CREATE_DEFAULTS = {
   defaultIdleSettingsSource: "global",
   defaultIdlePauseEnabled: DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   defaultIdleThresholdMinutes: DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
-} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "icon" | "placement">;
+} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "placement">;
 
 export interface ProjectSection {
   id: string;
@@ -814,7 +833,6 @@ export interface ProjectsOptionalData {
 export interface ProjectGroupCreate {
   id: string;
   name: string;
-  icon: string;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
 }
@@ -822,7 +840,7 @@ export interface ProjectGroupCreate {
 export interface ProjectGroupUpdate {
   id: string;
   name: string;
-  icon: string;
+  image: ProjectImageUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   collapsed: boolean;
@@ -833,7 +851,6 @@ export interface ProjectCreate {
   /** The group to create the project in, or `null` to create it outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   defaultEventName: string | null;
@@ -862,7 +879,7 @@ export interface ProjectUpdate {
   /** The group the project moves to or stays in, or `null` for outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
+  image: ProjectImageUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   defaultEventName: string | null;

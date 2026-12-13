@@ -24,7 +24,6 @@ function project(overrides: Partial<Project> = {}): Project {
     id: "project-a",
     groupId: "group-a",
     name: "Project",
-    icon: "lucide:folder",
     orderKey: "a0",
     status: "active",
     defaultEventName: "Project focus",

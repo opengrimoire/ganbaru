@@ -1907,8 +1907,8 @@ async fn set_icon(device: &Device, project: &str, bytes: &[u8]) -> AssetRef {
     let file = asset.path(&device.host.vault());
     std::fs::create_dir_all(file.parent().expect("icon folder")).expect("create icon folder");
     std::fs::write(&file, bytes).expect("write icon");
-    sqlx::query("UPDATE projects SET icon = ?, icon_byte_size = ? WHERE id = ?")
-        .bind(format!("asset:{path}"))
+    sqlx::query("UPDATE projects SET image_path = ?, image_byte_size = ? WHERE id = ?")
+        .bind(&path)
         .bind(i64::try_from(bytes.len()).expect("icon size"))
         .bind(project)
         .execute(&device.pool)

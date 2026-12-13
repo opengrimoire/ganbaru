@@ -611,11 +611,12 @@ async fn download_project_icon_url(url: &str) -> Result<Vec<u8>, String> {
 #[tauri::command]
 pub async fn projects_icon_pick_image_file<R: Runtime>(
     app: AppHandle<R>,
+    title: String,
 ) -> Result<Option<ProjectIconAsset>, String> {
     let mut picker = app
         .dialog()
         .file()
-        .set_title("Upload project icon")
+        .set_title(title)
         .add_filter("Image", PROJECT_ICON_ALLOWED_EXTENSIONS);
     if let Some(directory) = project_icon_start_directory(&app) {
         picker = picker.set_directory(directory);

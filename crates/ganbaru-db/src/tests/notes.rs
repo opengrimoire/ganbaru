@@ -217,14 +217,14 @@ fn schema_validates_project_notes_default_open_mode() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key)
-             VALUES ('group-notes-mode', 'Notes mode', 'lucide:folder', 'a0')",
+            "INSERT INTO project_groups (id, name, order_key)
+             VALUES ('group-notes-mode', 'Notes mode', 'a0')",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-notes-mode', 'Notes mode', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-notes-mode', 'group-notes-mode', 'a0')",
+            "INSERT INTO projects (id, name) VALUES ('project-notes-mode', 'Notes mode'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-notes-mode', 'group-notes-mode', 'a0')",
         )
         .execute(&pool)
         .await

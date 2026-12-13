@@ -73,7 +73,6 @@ function emptySnapshot(): ProjectsSnapshot {
     groups: [{
       id: "group-1",
       name: "Group",
-      icon: "lucide:folder",
       orderKey: "0",
       collapsed: false,
       createdAt: "2026-01-01T00:00:00Z",
@@ -83,7 +82,6 @@ function emptySnapshot(): ProjectsSnapshot {
       id: "project-1",
       groupId: "group-1",
       name: "Project",
-      icon: "lucide:folder",
       color: 8,
       orderKey: "0",
       status: "active",

@@ -95,7 +95,6 @@ export const shell = {
     noGroup: "Sin grupo",
     groupColor: "Color del grupo",
     selectGroupColor: "Seleccionar color del grupo",
-    selectGroupIcon: (icon: string) => `Seleccionar icono ${icon} del grupo`,
     groupNameRequired: "El nombre del grupo es obligatorio.",
     groupSaveFailed: "No se pudo guardar el grupo.",
     projectCreateFailed: "No se pudo crear el proyecto.",

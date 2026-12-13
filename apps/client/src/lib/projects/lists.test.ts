@@ -3,7 +3,7 @@ import { buildProjectLists, filterProjectLists, projectListGroupId, projectListK
 import type { ProjectGroup } from "./types";
 
 function group(id: string): ProjectGroup {
-  return { id, name: id, icon: "lucide:folder", orderKey: "a0", collapsed: false, createdAt: "c", updatedAt: "u" };
+  return { id, name: id, orderKey: "a0", collapsed: false, createdAt: "c", updatedAt: "u" };
 }
 
 describe("project list keys", () => {

@@ -13,17 +13,19 @@ use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::assets::AssetClass;
 use crate::domains::projects::{
-    MAX_DATE_CHARS, MAX_ENUM_CHARS, MAX_FOLDER_ID_CHARS, MAX_FOLDER_NAME_CHARS, MAX_ICON_BYTES,
-    MAX_ICON_CHARS, MAX_ICON_FILE_BYTES, MAX_ID_CHARS, MAX_LONG_TEXT_CHARS, MAX_NAME_CHARS,
-    MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS, MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS,
-    MAX_REPOSITORY_IDENTITY_CHARS, MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
+    IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_DATE_CHARS, MAX_ENUM_CHARS, MAX_FOLDER_ID_CHARS,
+    MAX_FOLDER_NAME_CHARS, MAX_ICON_BYTES, MAX_ICON_CHARS, MAX_ICON_FILE_BYTES, MAX_ID_CHARS,
+    MAX_LONG_TEXT_CHARS, MAX_NAME_CHARS, MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS,
+    MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS, MAX_REPOSITORY_IDENTITY_CHARS,
+    MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
 };
 use crate::manifest::AcyclicSpec;
 use crate::manifest::{
-    ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
-    GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MergeKind, OnDelete, OwnedBound,
-    OwnedCodec, OwnedOrder, OwnedReference, OwnedTable, ReferenceColumn, Resolution, RowKeyRule,
-    RowRetention, SYNC_KEY_COLUMN, TableIdRange, TableSpec, TreeSpec, TriggerPolicy, group_id,
+    ColumnSpec, ColumnType, DefaultField, Deletion, DerivedKey, DeviceTable, DomainManifest,
+    DomainTrigger, GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MergeKind, OnDelete,
+    OwnedBound, OwnedCodec, OwnedOrder, OwnedReference, OwnedTable, ReferenceColumn, Resolution,
+    Retired, RetiredField, RetiredGroup, Retirement, RowKeyRule, RowRetention, SYNC_KEY_COLUMN,
+    TableIdRange, TableSpec, TreeSpec, TriggerPolicy, group_id,
 };
 
 /// Domain name for Projects.
@@ -32,7 +34,7 @@ pub const DOMAIN_NAME: &str = "projects";
 /// Domain adapter name for Projects.
 pub const ADAPTER: &str = "projects";
 
-/// Project group and project icon files and custom emoji images, at most 3 MiB each.
+/// Project group and project image files and custom emoji images, at most 3 MiB each.
 pub const ICON_CLASS: AssetClass = AssetClass {
     name: "project-icons",
     max_bytes: MAX_ICON_FILE_BYTES,
@@ -119,14 +121,15 @@ pub mod group_group {
     pub const CREATED: GroupId = group_id(0);
     /// `name`.
     pub const NAME: GroupId = group_id(1);
-    /// `icon` and `icon_byte_size`.
-    pub const ICON: GroupId = group_id(2);
     /// `color`.
     pub const COLOR: GroupId = group_id(3);
     /// `order_key`.
     pub const ORDER: GroupId = group_id(4);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(5);
+    /// The image shown instead of the name on a color, with its crop and switch. Id 2 is retired
+    /// (see [`GROUP_ICON_RETIREMENT`](super::GROUP_ICON_RETIREMENT)).
+    pub const IMAGE: GroupId = group_id(6);
 }
 
 /// Project field groups.
@@ -137,8 +140,6 @@ pub mod project_group {
     pub const CREATED: GroupId = group_id(0);
     /// `name`.
     pub const NAME: GroupId = group_id(2);
-    /// `icon` and `icon_byte_size`.
-    pub const ICON: GroupId = group_id(3);
     /// `color`.
     pub const COLOR: GroupId = group_id(4);
     /// `status`, either active or archived.
@@ -161,6 +162,9 @@ pub mod project_group {
     pub const NOTES_SETTINGS: GroupId = group_id(14);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(15);
+    /// The image shown instead of the name on a color, with its crop and switch. Id 3 is retired
+    /// (see [`PROJECT_ICON_RETIREMENT`](super::PROJECT_ICON_RETIREMENT)).
+    pub const IMAGE: GroupId = group_id(16);
 }
 
 /// Working folder field groups.
@@ -735,6 +739,63 @@ const BASE: TableSpec = TableSpec {
     creator_bound: false,
 };
 
+/// The image of a project or group: the managed file and its size, the crop center and zoom in
+/// ten thousandths, and whether the image shows instead of the name on the color. The file and
+/// its crop stay when the image is switched off.
+const IMAGE_COLUMNS: &[ColumnSpec] = &[
+    optional_text("image_path", MAX_ICON_CHARS),
+    optional_integer("image_byte_size", 1, MAX_ICON_BYTES),
+    integer("image_center_x", 0, IMAGE_UNIT),
+    integer("image_center_y", 0, IMAGE_UNIT),
+    integer("image_zoom", IMAGE_UNIT, IMAGE_MAX_ZOOM),
+    flag("image_enabled"),
+];
+
+/// Values of [`IMAGE_COLUMNS`] in rows written before projects and groups had images.
+pub const IMAGE_DEFAULTS: &[DefaultField] = &[
+    DefaultField::Null,
+    DefaultField::Null,
+    DefaultField::Integer(IMAGE_UNIT / 2),
+    DefaultField::Integer(IMAGE_UNIT / 2),
+    DefaultField::Integer(IMAGE_UNIT),
+    DefaultField::Integer(1),
+];
+
+/// The icon of a project or group, an icon name, emoji, or managed file reference, and the size
+/// of the file it names.
+const RETIRED_ICON_FIELDS: &[RetiredField] = &[
+    RetiredField::Column(ColumnType::TrimmedText {
+        min_chars: 1,
+        max_chars: MAX_ICON_CHARS,
+    }),
+    RetiredField::Column(ColumnType::OptionalInteger {
+        min: 1,
+        max: MAX_ICON_BYTES,
+    }),
+];
+
+/// `icon` and `icon_byte_size` of `project_groups`, retired in manifest version 31: groups show
+/// their name on their color or an image.
+pub const GROUP_ICON_RETIREMENT: Retirement = Retirement {
+    table: GROUPS_TABLE,
+    retired: Retired::Group(RetiredGroup {
+        id: group_id(2),
+        fields: RETIRED_ICON_FIELDS,
+    }),
+    since: 31,
+};
+
+/// `icon` and `icon_byte_size` of `projects`, retired in manifest version 31: projects show
+/// their name on their color or an image.
+pub const PROJECT_ICON_RETIREMENT: Retirement = Retirement {
+    table: PROJECTS_TABLE,
+    retired: Retired::Group(RetiredGroup {
+        id: group_id(3),
+        fields: RETIRED_ICON_FIELDS,
+    }),
+    since: 31,
+};
+
 /// `project_groups`.
 pub const GROUPS: TableSpec = TableSpec {
     id: GROUPS_TABLE,
@@ -751,23 +812,17 @@ pub const GROUPS: TableSpec = TableSpec {
             "name",
             &[trimmed("name", MAX_NAME_CHARS)],
         ),
-        register(
-            group_group::ICON,
-            "icon",
-            &[
-                trimmed("icon", MAX_ICON_CHARS),
-                optional_integer("icon_byte_size", 1, MAX_ICON_BYTES),
-            ],
-        ),
         register(group_group::COLOR, "color", &[optional_color("color")]),
         order(group_group::ORDER),
         updated(group_group::UPDATED),
+        register(group_group::IMAGE, "image", IMAGE_COLUMNS),
     ],
     local_columns: &[COLLAPSED],
-    resolutions: &[within(&["icon", "icon_byte_size"], group_group::ICON)],
+    resolutions: &[within(
+        &["image_path", "image_byte_size"],
+        group_group::IMAGE,
+    )],
     triggers: &[
-        applier_visible("project_groups_icon_size_insert"),
-        applier_visible("project_groups_icon_size_update"),
         applier_visible("project_groups_order_key_insert"),
         applier_visible("project_groups_order_key_update"),
     ],
@@ -791,14 +846,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             "name",
             &[trimmed("name", MAX_NAME_CHARS)],
         )),
-        register(
-            project_group::ICON,
-            "icon",
-            &[
-                trimmed("icon", MAX_ICON_CHARS),
-                optional_integer("icon_byte_size", 1, MAX_ICON_BYTES),
-            ],
-        ),
         register(project_group::COLOR, "color", &[optional_color("color")]),
         register(
             project_group::STATUS,
@@ -868,9 +915,10 @@ pub const PROJECTS: TableSpec = TableSpec {
             ],
         ),
         updated(project_group::UPDATED),
+        register(project_group::IMAGE, "image", IMAGE_COLUMNS),
     ],
     resolutions: &[
-        within(&["icon", "icon_byte_size"], project_group::ICON),
+        within(&["image_path", "image_byte_size"], project_group::IMAGE),
         within(
             &[
                 "default_pomodoro_mode",
@@ -882,10 +930,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             ],
             project_group::POMODORO_DEFAULTS,
         ),
-    ],
-    triggers: &[
-        applier_visible("projects_icon_size_insert"),
-        applier_visible("projects_icon_size_update"),
     ],
     ..BASE
 };

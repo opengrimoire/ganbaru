@@ -335,6 +335,12 @@ export default defineConfig({
           ? "src/lib/api/profile-image-picker.mobile.ts"
           : "src/lib/api/profile-image-picker.ts",
       ),
+      "$lib/api/project-picture-picker": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/api/project-picture-picker.mobile.ts"
+          : "src/lib/api/project-picture-picker.ts",
+      ),
       "$lib/components/settings/SettingsSectionRenderer.svelte": path.resolve(
         configDir,
         isMobileBuild

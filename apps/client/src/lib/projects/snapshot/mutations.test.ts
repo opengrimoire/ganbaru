@@ -56,7 +56,7 @@ describe("applyProjectMutation", () => {
     const initial = emptySnapshot();
     const result = applyProjectMutation(initial, mutation({
       groups: [{
-        id: "group-1", name: "Work", icon: "lucide:folder", orderKey: "1000", collapsed: false,
+        id: "group-1", name: "Work", orderKey: "1000", collapsed: false,
         createdAt: "created", updatedAt: "updated",
       }],
       taskTagLinks: [{ taskId: "task-1", tagId: "tag-1", createdAt: "created" }],
@@ -73,9 +73,9 @@ describe("applyProjectMutation", () => {
 
   it("applies removals and their local cascade before replacement rows", () => {
     const initial = mutation({
-      groups: [{ id: "group-1", name: "Work", icon: "lucide:folder", orderKey: "1000", collapsed: false, createdAt: "c", updatedAt: "u" }],
+      groups: [{ id: "group-1", name: "Work", orderKey: "1000", collapsed: false, createdAt: "c", updatedAt: "u" }],
       projects: [{
-        id: "project-1", groupId: "group-1", name: "Project", icon: "lucide:folder", orderKey: "1000",
+        id: "project-1", groupId: "group-1", name: "Project", orderKey: "1000",
         status: "active", defaultEventName: null, defaultEventTimeMode: "timed",
         defaultEventDurationMinutes: null, defaultPomodoroMode: "preset", defaultIdleSettingsSource: "global",
         defaultIdlePauseEnabled: true, defaultIdleThresholdMinutes: 5, createdAt: "c", updatedAt: "u",

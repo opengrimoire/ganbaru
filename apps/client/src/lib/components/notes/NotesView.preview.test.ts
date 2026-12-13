@@ -93,10 +93,10 @@ vi.mock("$lib/api/notes", async (importOriginal) => ({
 }));
 vi.mock("$lib/stores/projects.svelte", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
-  const group = { id: "group", name: "Group", icon: "folder" };
-  const otherGroup = { id: "other-group", name: "Other group", icon: "folder" };
-  const project = { id: "project", groupId: group.id, name: "Project", icon: "folder", status: "active" };
-  const otherProject = { id: "other-project", groupId: otherGroup.id, name: "Other project", icon: "folder", status: "active" };
+  const group = { id: "group", name: "Group" };
+  const otherGroup = { id: "other-group", name: "Other group" };
+  const project = { id: "project", groupId: group.id, name: "Project", status: "active" };
+  const otherProject = { id: "other-project", groupId: otherGroup.id, name: "Other project", status: "active" };
   const selection = new SvelteMap([["projectId", project.id]]);
   const projects = [project, otherProject];
   const groups = [group, otherGroup];

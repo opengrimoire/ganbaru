@@ -1,6 +1,11 @@
 import { pluralCategory } from "$lib/i18n/formatters";
 
 export const configuration = {
+  picture: {
+    edit: (name: string) => `Edit the picture of ${name}`,
+    pickerTitle: "Choose an image",
+    updateFailed: "The picture could not be updated.",
+  },
   settings: {
     title: "Project settings",
     close: "Close project settings",
@@ -12,7 +17,7 @@ export const configuration = {
     name: "Project name",
     group: "Group",
     lifecycle: "Lifecycle",
-    icon: "Project icon",
+    picture: "Project picture",
     members: {
       heading: "Members",
       invite: "Invite",
@@ -89,9 +94,6 @@ export const configuration = {
       trustGrant: "Trust folder",
       trustRevoke: "Revoke trust",
     },
-    color: "Color",
-    selectIcon: (icon: string) => `Select ${icon} icon`,
-    selectColor: "Select default event color",
     defaults: "Event defaults",
     defaultEventName: "Event name",
     defaultDuration: "Duration",

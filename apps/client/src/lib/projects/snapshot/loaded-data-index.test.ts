@@ -28,7 +28,7 @@ function emptySnapshot(): ProjectsSnapshot {
 
 function project(id: string, groupId: string, status: Project["status"], orderKey: string): Project {
   return {
-    id, groupId, name: id, icon: "lucide:folder", orderKey, status,
+    id, groupId, name: id, orderKey, status,
     defaultEventName: null, defaultEventTimeMode: "timed", defaultEventDurationMinutes: null,
     defaultPomodoroMode: "preset", defaultIdleSettingsSource: "global",
     defaultIdlePauseEnabled: true, defaultIdleThresholdMinutes: 5, createdAt, updatedAt,
@@ -54,8 +54,8 @@ function task(
 function nestedFixture(): ProjectsSnapshot {
   return {
     groups: [
-      { id: "group-b", name: "B", icon: "lucide:folder", orderKey: "2000", collapsed: false, createdAt, updatedAt },
-      { id: "group-a", name: "A", icon: "lucide:folder", orderKey: "1000", collapsed: false, createdAt, updatedAt },
+      { id: "group-b", name: "B", orderKey: "2000", collapsed: false, createdAt, updatedAt },
+      { id: "group-a", name: "A", orderKey: "1000", collapsed: false, createdAt, updatedAt },
     ],
     projects: [
       project("project-b", "group-a", "archived", "0500"),

@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ensureConfigLoaded, flushConfig, startConfigWindowSync } from "./lib/vault/config";
 import { listenSyncApplied } from "./lib/api/sync";
 import { startProfileImageFileSync } from "./lib/stores/profile-image-files.svelte";
+import { startProjectPictureFileSync } from "./lib/stores/project-picture-files.svelte";
 import { getActiveVaultInfo } from "./lib/vault/state";
 import {
   getLocalization,
@@ -163,6 +164,7 @@ const appPromise = (async () => {
             reloadSavedPreferences();
             startConfigWindowSync(listenSyncApplied);
             startProfileImageFileSync();
+            startProjectPictureFileSync();
             await initializeLocalizationFromConfig();
             await applyPreVaultLanguagePreference();
             await hydrateUserThemes();
@@ -323,6 +325,7 @@ const appPromise = (async () => {
     await ensureConfigLoaded();
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
+    startProjectPictureFileSync();
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
     benchmarkResumePending = await hasFreshBenchmarkResumeState();

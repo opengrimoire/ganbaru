@@ -3,10 +3,11 @@
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Trash2 from "@lucide/svelte/icons/trash";
+  import { profileImageAssetUrl } from "$lib/api/profile-image";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
-  import ProfileImageCropDialog from "$lib/components/profile/ProfileImageCropDialog.svelte";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { createProfileEditor } from "$lib/profile/profile-editor.svelte";
@@ -203,8 +204,9 @@
 {#if profile.cropEditor}
   {@const editor = profile.cropEditor}
   {#key editor.image.path}
-    <ProfileImageCropDialog
+    <PictureCropDialog
       imagePath={editor.image.path}
+      loadImageUrl={profileImageAssetUrl}
       initialCrop={editor.crop}
       onApply={profile.applyCrop}
       onCancel={profile.cancelCrop}

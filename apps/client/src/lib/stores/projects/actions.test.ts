@@ -386,12 +386,12 @@ describe("project identity and lifecycle actions", () => {
   const dates = { createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
 
   function group(id: string, orderKey: string): ProjectGroup {
-    return { id, name: id, icon: "lucide:folder", orderKey, collapsed: false, ...dates };
+    return { id, name: id, orderKey, collapsed: false, ...dates };
   }
 
   function project(overrides: Partial<Project> = {}): Project {
     return {
-      id: "project-1", groupId: "work", name: "Launch", icon: "lucide:folder", color: 8, orderKey: "a1",
+      id: "project-1", groupId: "work", name: "Launch", color: 8, orderKey: "a1",
       status: "active", defaultEventName: null, defaultEventTimeMode: "timed", defaultEventDurationMinutes: 60,
       defaultPomodoroMode: "preset", defaultPomodoroPresetKey: "adaptive", defaultIdleSettingsSource: "global",
       defaultIdlePauseEnabled: true, defaultIdleThresholdMinutes: 5, ...dates, ...overrides,

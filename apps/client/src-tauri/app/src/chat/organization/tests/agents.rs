@@ -235,9 +235,9 @@ fn removing_a_agent_from_a_channel_keeps_the_rows_and_hides_them_from_readers() 
         let agent_id = ChatParticipantId::new("participant:design-agent").unwrap();
         seed_unused_agent(&pool, agent_id.as_str(), "policy:design-agent").await;
         sqlx::raw_sql(
-            "INSERT INTO project_groups (id, name, icon, order_key)
-             VALUES ('group-design', 'Design', 'lucide:folder', 'a0');
-             INSERT INTO projects (id, name, icon) VALUES ('project-design', 'Design', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-design', 'group-design', 'a0');
+            "INSERT INTO project_groups (id, name, order_key)
+             VALUES ('group-design', 'Design', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project-design', 'Design'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-design', 'group-design', 'a0');
              INSERT INTO chat_conversations
                  (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
              VALUES ('conversation-design', 'project-design', 'channel',

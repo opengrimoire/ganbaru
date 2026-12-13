@@ -1,4 +1,4 @@
-//! Exact sizes of managed project icon files referenced by groups, projects, and custom emoji.
+//! Exact sizes of the managed image files referenced by groups, projects, and custom emojis.
 //!
 //! A reference to a `project-icons` file records the file size beside it, so the file can be transferred and
 //! checked as a managed asset. Paths follow the sync asset class exactly, `project-icons/{sha256}.{ext}`.
@@ -7,23 +7,22 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use ganbaru_sync::domains::projects::{
-    ICON_REFERENCE_PREFIX, MAX_ICON_FILE_BYTES, parse_icon_path,
-};
+use ganbaru_sync::domains::projects::{MAX_ICON_FILE_BYTES, parse_icon_path};
 use ganbaru_sync::manifest::vault::projects::ICON_CLASS;
+use sqlx::{AssertSqlSafe, SqliteConnection};
+
+use crate::models::ProjectImage;
 
 /// Largest project icon file, in bytes.
 pub const PROJECT_ICON_MAX_BYTES: u64 = MAX_ICON_FILE_BYTES as u64;
 /// Folder under the vault `assets` folder that holds project icon files.
 pub const PROJECT_ICON_DIR: &str = ICON_CLASS.name;
-/// Prefix of a group or project icon that references a managed icon file.
-pub const PROJECT_ICON_REFERENCE_PREFIX: &str = ICON_REFERENCE_PREFIX;
-/// Icon a group or project falls back to when its icon file is gone: the canonical encoding for no icon.
-pub const MISSING_ICON_FALLBACK: &str = "none";
+/// Prefix of an icon that references a managed icon file.
+const ICON_REFERENCE_PREFIX: &str = "asset:";
 
-/// Relative asset path such as `project-icons/<file>` named by a group or project icon, when it names one exactly.
+/// Relative asset path such as `project-icons/<file>` named by an icon, when it names one exactly.
 pub fn icon_asset_path(icon: &str) -> Option<&str> {
-    icon.strip_prefix(PROJECT_ICON_REFERENCE_PREFIX)
+    icon.strip_prefix(ICON_REFERENCE_PREFIX)
         .filter(|path| is_project_icon_path(path))
 }
 
@@ -84,19 +83,33 @@ pub(crate) fn inspect_project_icon(
         .map_err(|_| "project icon size is out of range".to_string())
 }
 
-/// Size to store beside a group or project icon. Icons that name no file store no size, and a named file that
-/// cannot be stored is refused.
-pub(crate) fn required_icon_byte_size(
+/// Size to store beside the image of the group or project `id` of `table`, or `None` without an image. An image the
+/// row already has keeps its size, so a row whose image has yet to arrive from another device stays editable.
+pub(crate) async fn stored_image_byte_size(
+    conn: &mut SqliteConnection,
+    table: &'static str,
+    id: &str,
     vault_root: &Path,
-    icon: &str,
+    image: &ProjectImage,
 ) -> Result<Option<i64>, String> {
-    match icon_asset_path(icon) {
-        None => Ok(None),
-        Some(relative_path) => required_asset_byte_size(vault_root, relative_path).map(Some),
+    let Some(path) = image.path.as_deref() else {
+        return Ok(None);
+    };
+    let current: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT image_byte_size FROM {table} WHERE id = ? AND image_path = ?"
+    )))
+    .bind(id)
+    .bind(path)
+    .fetch_optional(conn)
+    .await
+    .map_err(|e| format!("load {table} image size: {e}"))?;
+    match current {
+        Some(size) => Ok(Some(size)),
+        None => required_asset_byte_size(vault_root, path).map(Some),
     }
 }
 
-/// Size to store beside a custom emoji asset path. A missing or oversized file is refused.
+/// Size to store beside a managed image path. A missing or oversized file is refused.
 pub(crate) fn required_asset_byte_size(
     vault_root: &Path,
     relative_path: &str,
@@ -158,10 +171,6 @@ mod tests {
         );
         assert!(project_icon_byte_size(&root, "project-icons/../icon.png").is_err());
         assert!(required_asset_byte_size(&root, &format!("project-icons/{missing}")).is_err());
-        assert_eq!(
-            required_icon_byte_size(&root, "lucide:folder").unwrap(),
-            None
-        );
         fs::remove_dir_all(&root).unwrap();
     }
 }

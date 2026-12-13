@@ -3,6 +3,7 @@ import { mount, unmount } from "svelte";
 import { ensureConfigLoaded, flushConfig, startConfigWindowSync } from "$lib/vault/config";
 import { listenSyncApplied } from "$lib/api/sync";
 import { startProfileImageFileSync } from "$lib/stores/profile-image-files.svelte";
+import { startProjectPictureFileSync } from "$lib/stores/project-picture-files.svelte";
 import {
   formatVaultError,
   getActiveVaultInfo,
@@ -150,6 +151,7 @@ const appPromise = (async () => {
     await ensureConfigLoaded();
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
+    startProjectPictureFileSync();
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
     await hydrateUserThemes();

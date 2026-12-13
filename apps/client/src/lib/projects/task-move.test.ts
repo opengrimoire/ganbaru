@@ -22,7 +22,6 @@ function project(id: string, status: Project["status"] = "active"): Project {
     id,
     groupId: null,
     name: id,
-    icon: "lucide:folder",
     color: 8,
     orderKey: "1000",
     status,

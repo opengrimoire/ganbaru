@@ -1,17 +1,19 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import type { EventColor } from "$lib/calendar/types";
+  import ProjectPicturePicker from "$lib/components/projects/ProjectPicturePicker.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
   import { normalizeProjectName } from "$lib/projects/text";
-  import type { ProjectGroup } from "$lib/projects/types";
+  import type { ProjectGroup, ProjectImage } from "$lib/projects/types";
   import { getProjects } from "$lib/stores/projects.svelte";
 
   /**
-   * Visible project groups in sidebar order, each renamed in place or deleted after a confirmation that names how many
-   * projects move outside every group.
+   * Visible project groups in sidebar order, each with its picture, renamed in place or deleted after a confirmation
+   * that names how many projects move outside every group.
    */
   const { t } = getLocalization();
   const projects = getProjects();
@@ -74,6 +76,22 @@
     }
   }
 
+  /** Saves a new picture as soon as it changes. */
+  async function savePicture(
+    group: ProjectGroup,
+    picture: { color: EventColor | null; image: ProjectImage | undefined },
+  ): Promise<void> {
+    setGroupPending(group.id, true);
+    actionError = null;
+    try {
+      await projects.updateGroup(group, { color: picture.color ?? undefined, image: picture.image });
+    } catch (error: unknown) {
+      actionError = userErrorMessage(error, t("projects.picture.updateFailed"));
+    } finally {
+      setGroupPending(group.id, false);
+    }
+  }
+
   function handleNameKeydown(event: KeyboardEvent, group: ProjectGroup): void {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -119,6 +137,16 @@
       {#each groups as group (group.id)}
         {@const count = projectCount(group)}
         <li class="flex items-center justify-between gap-4 px-1 py-1">
+          <ProjectPicturePicker
+            name={group.name}
+            color={group.color ?? null}
+            image={group.image}
+            label={t("projects.picture.edit", group.name)}
+            size={32}
+            saving={pendingGroupIds.has(group.id)}
+            onChange={(picture) => void savePicture(group, picture)}
+            onError={(message) => { actionError = message; }}
+          />
           <div class="min-w-0 flex-1">
             {#if renamingGroupId === group.id}
               <input

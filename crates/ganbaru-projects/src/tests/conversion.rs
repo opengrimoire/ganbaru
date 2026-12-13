@@ -1,6 +1,5 @@
 use super::*;
 use crate::conversion::{ConversionReport, assert_converted, convert};
-use crate::icons::MISSING_ICON_FALLBACK;
 use crate::keys::{dependency_key, task_event_key, task_person_key, task_tag_key};
 use std::fs;
 
@@ -15,13 +14,11 @@ fn conversion_vault(name: &str) -> std::path::PathBuf {
     vault_root
 }
 
-/// Writes rows the way the order keys migration leaves them. The size triggers refuse new writes without a size, so
-/// they are dropped while the migrated state is staged.
+/// Writes rows the way the order keys migration leaves them. The size trigger refuses a new emoji without a size, so
+/// it is dropped while the migrated state is staged.
 async fn insert_placeholder_rows(pool: &SqlitePool) {
     sqlx::raw_sql(
-        "DROP TRIGGER project_groups_icon_size_update;
-         DROP TRIGGER projects_icon_size_update;
-         DROP TRIGGER project_custom_emojis_asset_size_insert;
+        "DROP TRIGGER project_custom_emojis_asset_size_insert;
          INSERT INTO project_tags (id, project_id, name, order_key) VALUES ('tag-a', 'project-a', 'Backend', 'a1');
          INSERT INTO project_task_dependencies (id, sync_key, blocking_task_id, blocked_task_id, dependency_type)
              VALUES ('pending:1', 'pending:1', 'task-a', 'task-b', 'blocks');
@@ -34,8 +31,6 @@ async fn insert_placeholder_rows(pool: &SqlitePool) {
                     ('task-a', 'reviewer', 'person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'pending:reviewer:1');
          INSERT INTO project_agents (project_id, agent_id, sync_key)
              VALUES ('project-a', 'agent:0123456789abcdef0123456789abcdef', 'pending:project-agent:1');
-         UPDATE project_groups SET icon = 'asset:project-icons/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.png', icon_byte_size = NULL WHERE id = 'group-a';
-         UPDATE projects SET icon = 'asset:project-icons/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.png', icon_byte_size = NULL WHERE id = 'project-a';
          INSERT INTO project_custom_emojis (id, name, asset_path, order_key)
              VALUES ('emoji-kept', 'Kept', 'project-icons/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.png', 'a1'),
                     ('emoji-gone', 'Gone', 'project-icons/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.png', 'a2');",
@@ -46,7 +41,7 @@ async fn insert_placeholder_rows(pool: &SqlitePool) {
 }
 
 #[test]
-fn conversion_rewrites_placeholder_keys_and_icon_sizes_and_a_second_pass_changes_nothing() {
+fn conversion_rewrites_placeholder_keys_and_emoji_sizes_and_a_second_pass_changes_nothing() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
@@ -58,8 +53,7 @@ fn conversion_rewrites_placeholder_keys_and_icon_sizes_and_a_second_pass_changes
 
         let first = convert(&pool, &vault_root).await.unwrap();
         assert!(first.rekeyed_rows >= 6, "{first:?}");
-        assert_eq!(first.sized_icons, 2);
-        assert_eq!(first.reset_icons, 1);
+        assert_eq!(first.sized_emojis, 1);
         assert_eq!(first.removed_emojis, 1);
         assert_converted(&pool).await.unwrap();
 
@@ -100,21 +94,6 @@ fn conversion_rewrites_placeholder_keys_and_icon_sizes_and_a_second_pass_changes
             crate::keys::project_agent_key("project-a", "agent:0123456789abcdef0123456789abcdef")
                 .unwrap()
         );
-        let group: (String, Option<i64>) =
-            sqlx::query_as("SELECT icon, icon_byte_size FROM project_groups WHERE id = 'group-a'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(
-            group,
-            ("asset:project-icons/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.png".to_string(), Some(12))
-        );
-        let project: (String, Option<i64>) =
-            sqlx::query_as("SELECT icon, icon_byte_size FROM projects WHERE id = 'project-a'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(project, (MISSING_ICON_FALLBACK.to_string(), None));
         let emojis: Vec<(String, Option<i64>)> =
             sqlx::query_as("SELECT id, asset_byte_size FROM project_custom_emojis ORDER BY id")
                 .fetch_all(&pool)

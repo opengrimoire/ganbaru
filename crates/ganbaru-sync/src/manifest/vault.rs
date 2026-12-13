@@ -20,7 +20,7 @@ pub mod quick_notes;
 pub mod themes;
 
 /// Current vault manifest version.
-pub const VAULT_MANIFEST_VERSION: u16 = 30;
+pub const VAULT_MANIFEST_VERSION: u16 = 31;
 
 /// Oldest vault manifest version whose operations this build applies. Versions before it changed
 /// in place, so their operations would not validate against it. It never rises to get past a
@@ -38,11 +38,28 @@ pub const VAULT_GROUP_ADDITIONS: &[GroupAddition] = &[
         since: 25,
         defaults: &[DefaultField::Null],
     },
+    // Project and group images; rows created before them have none.
+    GroupAddition {
+        table: projects::GROUPS_TABLE,
+        group: projects::group_group::IMAGE,
+        since: 31,
+        defaults: projects::IMAGE_DEFAULTS,
+    },
+    GroupAddition {
+        table: projects::PROJECTS_TABLE,
+        group: projects::project_group::IMAGE,
+        since: 31,
+        defaults: projects::IMAGE_DEFAULTS,
+    },
 ];
 
 /// Tables and groups vault manifest versions after the minimum retire, in table and group order.
 /// Removing a replicated table or group adds an entry here under a version bump.
-pub const VAULT_RETIREMENTS: &[Retirement] = &[music::INTENDED_USES_RETIREMENT];
+pub const VAULT_RETIREMENTS: &[Retirement] = &[
+    music::INTENDED_USES_RETIREMENT,
+    projects::GROUP_ICON_RETIREMENT,
+    projects::PROJECT_ICON_RETIREMENT,
+];
 
 /// Registered vault domains in dependency order, one line per domain.
 pub const VAULT_DOMAINS: &[&DomainManifest] = &[

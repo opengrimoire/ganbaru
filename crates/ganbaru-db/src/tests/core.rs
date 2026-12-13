@@ -145,12 +145,6 @@ fn fresh_database_applies_clean_baseline() {
         .await
         .unwrap();
         assert_eq!(removed_idle_column, None);
-        let noncanonical_icons: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE icon NOT GLOB '*:*'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(noncanonical_icons, 0);
         assert!(!BASELINE_SCHEMA.contains("ALTER TABLE"));
         assert!(!BASELINE_SCHEMA.contains("DROP TABLE"));
         assert!(!BASELINE_SCHEMA.contains("legacy"));

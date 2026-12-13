@@ -4,7 +4,6 @@ import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered, w
 import { FILM_SHEET_RISE_MS, FILM_TAP_MS, filmPress, filmTap } from "./welcome-film";
 import {
   PROJECTS_BEATS,
-  PROJECTS_COLOR,
   PROJECTS_CREATE_PRESS_MS,
   PROJECTS_CURSOR,
   PROJECTS_DEFAULT_MINUTES,
@@ -25,7 +24,6 @@ import {
   PROJECTS_TOUCH,
   projectsCalendarShown,
   projectsCalendarTabActive,
-  projectsDefaultColor,
   projectsDefaultMinutes,
   projectsDefaultPreset,
   projectsEventCreating,
@@ -83,8 +81,6 @@ function moments(step = 10): number[] {
 const TAP_BEATS: readonly number[] = [
   B.settingsTap,
   B.nameTap,
-  B.colorTap,
-  B.colorPick,
   B.durationTap,
   B.durationPick,
   B.pomodoroTap,
@@ -135,7 +131,6 @@ describe("welcome projects scene", () => {
     expect(projectsSettingsScroll(B.settingsTap)).toEqual({ from: null, to: null, progress: 0 });
     expect(projectsSettingsScroll(B.nameTap)).toEqual({ from: null, to: "name", progress: 1 });
     const taps: readonly [ProjectsSettingsTarget, number][] = [
-      ["color", B.colorTap],
       ["duration", B.durationTap],
       ["pomodoro", B.pomodoroTap],
       ["focus", B.focusTap],
@@ -147,17 +142,16 @@ describe("welcome projects scene", () => {
       expect(projectsSettingsScroll(tap)).toEqual({ from: previous, to: target, progress: 1 });
       previous = target;
     }
-    const color = PROJECTS_SETTINGS_SCROLLS[1];
-    const midColor = projectsSettingsScroll((color.wheel.start + color.wheel.end) / 2);
-    expect(midColor.progress).toBeGreaterThan(0);
-    expect(midColor.progress).toBeLessThan(1);
+    const duration = PROJECTS_SETTINGS_SCROLLS[1];
+    const midDuration = projectsSettingsScroll((duration.wheel.start + duration.wheel.end) / 2);
+    expect(midDuration.progress).toBeGreaterThan(0);
+    expect(midDuration.progress).toBeLessThan(1);
     expect(projectsSettingsScroll(B.end)).toEqual({ from: "short-break", to: "long-break", progress: 1 });
   });
 
   it("drags the settings once to each control on a phone, done before its tap, while the desktop wheel scrolls them as the drag starts", () => {
     const scrolls: readonly [ProjectsSettingsTarget, number, number][] = [
       ["name", B.nameScrollStart, B.nameScrollEnd],
-      ["color", B.colorScrollStart, B.colorScrollEnd],
       ["duration", B.durationScrollStart, B.durationScrollEnd],
       ["pomodoro", B.pomodoroScrollStart, B.pomodoroScrollEnd],
       ["focus", B.focusScrollStart, B.focusScrollEnd],
@@ -178,7 +172,7 @@ describe("welcome projects scene", () => {
   });
 
   it("skips the scrolls a layout has no need of, tapping each control sooner, on desktop and on a phone", () => {
-    const skipped: readonly ProjectsSettingsTarget[] = ["name", "color", "pomodoro"];
+    const skipped: readonly ProjectsSettingsTarget[] = ["name", "pomodoro"];
     const timeline = projectsTimeline(Object.fromEntries(skipped.map((target) => [target, { kind: "skip" }])));
     const lost = skipped.reduce((sum, target) => {
       const slot = welcomeTimelineSlot(timeline, target);
@@ -205,17 +199,9 @@ describe("welcome projects scene", () => {
     expect(projectsEventName(B.nameTypeStart, NAME)).toBe("");
     expect(projectsEventName(B.nameTypeEnd, NAME)).toBe(NAME);
     expect(projectsEventNameCaretOn(B.nameTypeEnd - 1)).toBe(true);
-    expect(projectsEventNameFocused(B.colorTap)).toBe(false);
-    expect(projectsEventNameCaretOn(B.colorTap)).toBe(false);
+    expect(projectsEventNameFocused(B.durationTap)).toBe(false);
+    expect(projectsEventNameCaretOn(B.durationTap)).toBe(false);
     expect(projectsEventName(B.end, NAME)).toBe(NAME);
-  });
-
-  it("opens the color palette whole on the tap of its select, with no animation, and closes it as its swatch is picked", () => {
-    expect(projectsSettingsPicker(B.colorTap - 1)).not.toBe("color");
-    expect(projectsSettingsPicker(B.colorTap)).toBe("color");
-    expect(projectsSettingsPicker(B.colorPick)).toBeNull();
-    expect(projectsDefaultColor(B.colorPick - 1)).toBeNull();
-    expect(projectsDefaultColor(B.colorPick)).toBe(PROJECTS_COLOR);
   });
 
   it("opens one picker at a time and sets each value as its option is picked", () => {
@@ -312,7 +298,6 @@ describe("welcome projects scene", () => {
     expect(frame.picked).toBe(true);
     expect(frame.music).toMatchObject({ enabled: true, expanded: 0 });
     expect(frame.sheetExpand).toBe(0);
-    expect(projectsDefaultColor(PROJECTS_STILL)).toBe(PROJECTS_COLOR);
     expect(projectsDefaultPreset(PROJECTS_STILL)).toBe(PROJECTS_PRESET);
   });
 
@@ -322,8 +307,6 @@ describe("welcome projects scene", () => {
     expect(clicks.map((stop) => [stop.target, stop.press?.end])).toEqual([
       ["projects-settings", B.settingsTap],
       ["projects-name", B.nameTap],
-      ["projects-color", B.colorTap],
-      ["projects-color-option", B.colorPick],
       ["projects-duration", B.durationTap],
       ["projects-duration-option", B.durationPick],
       ["projects-pomodoro", B.pomodoroTap],
@@ -371,7 +354,7 @@ describe("welcome projects scene", () => {
   it("reaches the event name under a text beam, and each picker only once the settings have scrolled to it", () => {
     expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-name")?.glyph).toBe("text");
     expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-name")?.depart).toBeGreaterThan(B.nameScrollStart);
-    expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-color")?.depart).toBeGreaterThan(B.colorScrollStart);
+    expect(PROJECTS_CURSOR.find((stop) => stop.target === "projects-duration")?.depart).toBeGreaterThan(B.durationScrollStart);
     for (const phase of PROJECTS_PHASES) {
       expect(PROJECTS_CURSOR.find((stop) => stop.target === `projects-${phase}`)?.depart).toBeGreaterThan(B.focusScrollStart);
     }
@@ -382,7 +365,7 @@ describe("welcome projects scene", () => {
       expect(welcomeCursorScriptOrdered(PROJECTS_TOUCH)).toBe(true);
     });
 
-    it("drops out of view to the keyboard while the event name is typed and comes back up for the color", () => {
+    it("drops out of view to the keyboard while the event name is typed and comes back up for the duration", () => {
       expectTouchLeavesForTyping(PROJECTS_TOUCH, [{ start: B.nameTypeStart, end: B.nameTypeEnd }]);
     });
 

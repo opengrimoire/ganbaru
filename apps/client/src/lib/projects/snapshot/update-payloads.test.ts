@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ProjectTask } from "$lib/projects/types";
-import { taskUpdatePayload } from "./update-payloads";
+import type { ProjectGroup, ProjectTask } from "$lib/projects/types";
+import { groupUpdatePayload, taskUpdatePayload } from "./update-payloads";
 
 function task(overrides: Partial<ProjectTask> = {}): ProjectTask {
   return {
@@ -49,5 +49,32 @@ describe("taskUpdatePayload reminders", () => {
 
   it("sends no reminder for a date that never had one", () => {
     expect(taskUpdatePayload(task({ dueReminderMinutes: undefined }), {}).dueReminderMinutes).toBeNull();
+  });
+});
+
+describe("groupUpdatePayload pictures", () => {
+  const group: ProjectGroup = {
+    id: "group-a",
+    name: "Work",
+    color: 4,
+    image: { path: "project-icons/a.png", crop: { x: 0.5, y: 0.5, zoom: 1 }, shown: true },
+    orderKey: "a0",
+    collapsed: false,
+    createdAt: "2026-10-11T00:00:00Z",
+    updatedAt: "2026-10-11T00:00:00Z",
+  };
+
+  it("keeps the picture when only the name changes", () => {
+    expect(groupUpdatePayload(group, { name: "Office" })).toMatchObject({
+      name: "Office",
+      color: 4,
+      image: { path: "project-icons/a.png", enabled: true },
+    });
+  });
+
+  it("removes the image and keeps the color", () => {
+    const payload = groupUpdatePayload(group, { color: 4, image: undefined });
+    expect(payload.color).toBe(4);
+    expect(payload.image.path).toBeNull();
   });
 });

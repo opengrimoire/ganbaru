@@ -10,9 +10,10 @@ import {
   PROJECT_MAX_DURATION_MINUTES,
   type ProjectDefaultEventTimeMode,
 } from "./duration";
+import { projectImagesEqual, projectImageUpdate } from "$lib/projects/image";
 import {
-  DEFAULT_PROJECT_ICON,
   type Project,
+  type ProjectImage,
   type ProjectLifecycleChange,
   type ProjectLifecycleStatus,
   type ProjectUpdate,
@@ -37,7 +38,7 @@ export interface ProjectDraft {
   /** The chosen group, or `null` to keep the project outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
+  image: ProjectImage | undefined;
   status: ProjectLifecycleStatus;
   /** The status the draft was opened with, which a status change expects the project still has. */
   openedStatus: ProjectLifecycleStatus;
@@ -68,7 +69,7 @@ export function emptyProjectDraft(): ProjectDraft {
   return {
     groupId: null,
     name: "",
-    icon: DEFAULT_PROJECT_ICON,
+    image: undefined,
     status: "active",
     openedStatus: "active",
     color: undefined,
@@ -94,7 +95,7 @@ export function projectDraftFromProject(project: Project): ProjectDraft {
   return {
     groupId: project.groupId,
     name: project.name,
-    icon: project.icon,
+    image: project.image,
     status: project.status,
     openedStatus: project.status,
     color: project.color,
@@ -121,7 +122,7 @@ export function projectDraftDirty(
 ): boolean {
   return draft.name !== project.name
     || draft.groupId !== project.groupId
-    || draft.icon !== project.icon
+    || !projectImagesEqual(draft.image, project.image)
     || draft.status !== draft.openedStatus
     || draft.color !== project.color
     || draft.defaultEventName !== (project.defaultEventName ?? "")
@@ -159,7 +160,7 @@ export function projectUpdateFromDraft(
       id: input.project.id,
       groupId,
       name,
-      icon: input.draft.icon,
+      image: projectImageUpdate(input.draft.image),
       color: input.draft.color ?? null,
       placement: groupId === input.project.groupId ? undefined : { kind: "end" },
       defaultEventName: normalizeOptionalText(input.draft.defaultEventName),

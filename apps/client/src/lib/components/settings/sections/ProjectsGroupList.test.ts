@@ -29,7 +29,6 @@ function group(id: string, name: string): ProjectGroup {
   return {
     id,
     name,
-    icon: "lucide:folder",
     orderKey: "0",
     collapsed: false,
     createdAt: "2026-01-01T00:00:00Z",
@@ -121,6 +120,19 @@ describe("Settings list of project groups", () => {
     press("Enter");
     await Promise.resolve();
     expect(store.updateGroup).toHaveBeenCalledExactlyOnceWith(work, { name: "Office" });
+  });
+
+  it("saves a color picked in a group's picture panel and keeps its image", async () => {
+    const image = { path: "project-icons/a.png", crop: { x: 0.5, y: 0.5, zoom: 1 }, shown: false };
+    const pictured: ProjectGroup = { ...work, color: 2, image };
+    store.groups = [pictured];
+    render();
+
+    buttonLabeled("Edit the picture of Work")?.click();
+    flushSync();
+    buttonLabeled("Select color 8")?.click();
+    await Promise.resolve();
+    expect(store.updateGroup).toHaveBeenCalledExactlyOnceWith(pictured, { color: 7, image });
   });
 
   it("deletes a group only after a confirmation that names how many projects leave it", async () => {

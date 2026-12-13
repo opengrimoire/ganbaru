@@ -97,8 +97,17 @@ pub struct CalendarEventProjectAssignment {
 pub struct ProjectGroupRow {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    /// Managed file of the image, `None` while the initials show on the color.
+    pub(crate) image_path: Option<String>,
+    /// Center of the shown square, in ten thousandths of the image width.
+    pub(crate) image_center_x: i64,
+    /// Center of the shown square, in ten thousandths of the image height.
+    pub(crate) image_center_y: i64,
+    /// Zoom of the shown square, in ten thousandths.
+    pub(crate) image_zoom: i64,
+    /// Whether the image shows instead of the initials.
+    pub(crate) image_enabled: i64,
     pub(crate) order_key: String,
     pub(crate) collapsed: i64,
     pub(crate) created_at: String,
@@ -107,8 +116,12 @@ pub struct ProjectGroupRow {
 impl_sqlite_from_row!(ProjectGroupRow {
     id,
     name,
-    icon,
     color,
+    image_path,
+    image_center_x,
+    image_center_y,
+    image_zoom,
+    image_enabled,
     order_key,
     collapsed,
     created_at,
@@ -121,8 +134,17 @@ pub struct ProjectRow {
     /// The group the project belongs to, or `None` for a project outside every group.
     pub(crate) group_id: Option<String>,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    /// Managed file of the image, `None` while the initials show on the color.
+    pub(crate) image_path: Option<String>,
+    /// Center of the shown square, in ten thousandths of the image width.
+    pub(crate) image_center_x: i64,
+    /// Center of the shown square, in ten thousandths of the image height.
+    pub(crate) image_center_y: i64,
+    /// Zoom of the shown square, in ten thousandths.
+    pub(crate) image_zoom: i64,
+    /// Whether the image shows instead of the initials.
+    pub(crate) image_enabled: i64,
     pub(crate) order_key: String,
     /// Whether the caller has a placement row for the project; an unplaced project sorts after every placed one.
     pub(crate) placed: bool,
@@ -152,8 +174,12 @@ impl_sqlite_from_row!(ProjectRow {
     id,
     group_id,
     name,
-    icon,
     color,
+    image_path,
+    image_center_x,
+    image_center_y,
+    image_zoom,
+    image_enabled,
     order_key,
     placed,
     status,
@@ -1036,12 +1062,28 @@ pub struct ProjectsOptionalData {
     pub(crate) custom_emojis: Vec<ProjectCustomEmojiRow>,
 }
 
+/// The image of a project or group and the square shown from it. A new project or group has none, and shows its
+/// initials on its color.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectImage {
+    /// Managed file of the image, `None` for no image.
+    pub(crate) path: Option<String>,
+    /// Center of the shown square, in ten thousandths of the image width.
+    pub(crate) center_x: i64,
+    /// Center of the shown square, in ten thousandths of the image height.
+    pub(crate) center_y: i64,
+    /// Zoom of the shown square, in ten thousandths; one fills the square with the image.
+    pub(crate) zoom: i64,
+    /// Whether the image shows instead of the initials.
+    pub(crate) enabled: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectGroupCreate {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
     #[serde(default)]
     pub(crate) placement: OrderPlacement,
@@ -1052,8 +1094,8 @@ pub struct ProjectGroupCreate {
 pub struct ProjectGroupUpdate {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    pub(crate) image: ProjectImage,
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
     pub(crate) collapsed: bool,
@@ -1066,7 +1108,6 @@ pub struct ProjectCreate {
     /// The group of the new project, or `None` to create it outside every group.
     pub(crate) group_id: Option<String>,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
     #[serde(default)]
     pub(crate) placement: OrderPlacement,
@@ -1093,8 +1134,8 @@ pub struct ProjectUpdate {
     /// The group the project belongs to after the update, or `None` for no group.
     pub(crate) group_id: Option<String>,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    pub(crate) image: ProjectImage,
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
     pub(crate) default_event_name: Option<String>,

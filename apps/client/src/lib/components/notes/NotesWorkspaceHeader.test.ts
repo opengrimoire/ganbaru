@@ -69,7 +69,6 @@ vi.mock("$lib/stores/projects.svelte", () => {
 const group = {
   id: "group-1",
   name: "Routine",
-  icon: "repeat",
   orderKey: "a0",
   collapsed: false,
   createdAt: "2026-07-26T12:00:00.000Z",
@@ -80,7 +79,6 @@ const project = {
   id: "project-1",
   groupId: group.id,
   name: "Learning",
-  icon: "graduation-cap",
   orderKey: "a0",
   status: "active" as const,
   defaultEventName: null,

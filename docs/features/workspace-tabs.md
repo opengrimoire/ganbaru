@@ -10,7 +10,7 @@ Tabs follow navigation: the address field and every link take the tab they are u
 
 On a project, project view, note, or Chat channel row, a middle click or Ctrl+click opens it in a new tab behind the current one, and adding Shift brings the new tab to the front. Row menus that have one also offer "Open in new tab". A background open always adds a tab, even when another already shows the place, and several from the same tab line up in the order they were opened, as in a browser.
 
-Each tab shows one icon and one name. A tab is named after the place it shows, such as the page or channel, and shows its project's icon when it is inside a project; Calendar and tabs outside a project show the icon of what they show. Tooltips, the address field, and screen readers still give the full name, such as the note or channel with its project. Names and icons stay current across renames. The same place can be open in several tabs when the user asks for it.
+Each tab shows one icon and one name. A tab is named after the place it shows, such as the page or channel, and shows its project's picture when it is inside a project; Calendar and tabs outside a project show the icon of what they show. Tooltips, the address field, and screen readers still give the full name, such as the note or channel with its project. Names, icons, and pictures stay current across renames. The same place can be open in several tabs when the user asks for it.
 
 A fresh vault opens with Calendar only. Closing the last tab of a window closes that window, and in the last window open it asks to close the app, the same confirmation as closing the window, so the app is never left without a tab.
 

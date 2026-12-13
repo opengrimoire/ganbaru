@@ -1,11 +1,12 @@
 <script lang="ts">
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
+  import { profileImageAssetUrl } from "$lib/api/profile-image";
   import ContactCodeSettings from "$lib/components/settings/contacts/ContactCodeSettings.svelte";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
-  import ProfileAvatarPanel from "$lib/components/profile/ProfileAvatarPanel.svelte";
-  import ProfileImageCropDialog from "$lib/components/profile/ProfileImageCropDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
+  import PicturePanel from "$lib/components/ui/PicturePanel.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { createProfileEditor } from "$lib/profile/profile-editor.svelte";
   import {
@@ -137,8 +138,9 @@
           </button>
         </div>
         {#if avatarPanelOpen && avatarTrigger}
-          <ProfileAvatarPanel
+          <PicturePanel
             anchor={avatarTrigger}
+            label={t("settings.profileIdentity.editPicture")}
             hasImage={profile.hasImage}
             useImage={profile.useImage}
             color={profile.color}
@@ -154,8 +156,9 @@
         {#if profile.cropEditor}
           {@const editor = profile.cropEditor}
           {#key editor.image.path}
-            <ProfileImageCropDialog
+            <PictureCropDialog
               imagePath={editor.image.path}
+              loadImageUrl={profileImageAssetUrl}
               initialCrop={editor.crop}
               onApply={profile.applyCrop}
               onCancel={profile.cancelCrop}

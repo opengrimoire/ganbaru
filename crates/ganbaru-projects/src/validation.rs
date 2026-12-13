@@ -1,5 +1,7 @@
 use super::models::*;
-use ganbaru_sync::domains::projects::{MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS};
+use ganbaru_sync::domains::projects::{
+    IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS,
+};
 
 const PALETTE_SIZE: i64 = 32;
 const MAX_PROJECT_EVENT_DURATION_MINUTES: i64 = 24 * 60;
@@ -53,14 +55,32 @@ pub fn validate_project_icon(icon: &str) -> Result<(), String> {
     if valid {
         Ok(())
     } else {
-        Err("icon must use a canonical project icon encoding".to_string())
+        Err("icon must use a canonical icon encoding".to_string())
     }
+}
+
+/// Checks an image: a path must name a managed file exactly, since sync transfers the file it names.
+fn validate_image(image: &ProjectImage) -> Result<(), String> {
+    if let Some(path) = &image.path
+        && !crate::icons::is_project_icon_path(path)
+    {
+        return Err("image path must name a managed image file".to_string());
+    }
+    if ![image.center_x, image.center_y]
+        .iter()
+        .all(|center| (0..=IMAGE_UNIT).contains(center))
+    {
+        return Err("image center must be inside the image".to_string());
+    }
+    if !(IMAGE_UNIT..=IMAGE_MAX_ZOOM).contains(&image.zoom) {
+        return Err("image zoom is out of range".to_string());
+    }
+    Ok(())
 }
 
 pub(super) fn validate_group_create(group: &ProjectGroupCreate) -> Result<(), String> {
     require_non_empty(&group.id, "id")?;
     require_non_empty(&group.name, "name")?;
-    validate_project_icon(&group.icon)?;
     validate_color(group.color)?;
     Ok(())
 }
@@ -68,8 +88,8 @@ pub(super) fn validate_group_create(group: &ProjectGroupCreate) -> Result<(), St
 pub(super) fn validate_group_update(group: &ProjectGroupUpdate) -> Result<(), String> {
     require_non_empty(&group.id, "id")?;
     require_non_empty(&group.name, "name")?;
-    validate_project_icon(&group.icon)?;
     validate_color(group.color)?;
+    validate_image(&group.image)?;
     Ok(())
 }
 
@@ -78,7 +98,6 @@ pub(super) fn validate_project_create(project: &ProjectCreate) -> Result<(), Str
     ganbaru_working_folders::validate_managed_folder_name(&project.id)?;
     validate_optional_group_id(project.group_id.as_deref())?;
     require_non_empty(&project.name, "name")?;
-    validate_project_icon(&project.icon)?;
     validate_color(project.color)?;
     validate_optional_text(&project.default_event_name, "default_event_name")?;
     validate_project_event_time_defaults(
@@ -104,8 +123,8 @@ pub(super) fn validate_project_update(project: &ProjectUpdate) -> Result<(), Str
     require_non_empty(&project.id, "id")?;
     validate_optional_group_id(project.group_id.as_deref())?;
     require_non_empty(&project.name, "name")?;
-    validate_project_icon(&project.icon)?;
     validate_color(project.color)?;
+    validate_image(&project.image)?;
     validate_optional_text(&project.default_event_name, "default_event_name")?;
     validate_project_event_time_defaults(
         &project.default_event_time_mode,

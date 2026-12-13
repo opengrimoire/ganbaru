@@ -15,6 +15,7 @@ use super::replica::{Replica, converge, forge_changes};
 use crate::domains::{vault_adapters, vault_hooks};
 use crate::manifest::scopes::TableScope;
 use crate::manifest::vault::music::{INTENDED_USES_RETIREMENT, PLAYLISTS_TABLE};
+use crate::manifest::vault::projects::PROJECT_ICON_RETIREMENT;
 use crate::manifest::vault::quick_notes::{self, ITEMS_TABLE, TAGS_TABLE, tag_group};
 use crate::manifest::vault::{
     VAULT_MANIFEST, VAULT_MANIFEST_VERSION, VAULT_MINIMUM_MANIFEST_VERSION,
@@ -784,4 +785,99 @@ fn a_retired_id_is_never_used_again() {
         ]))))
         .contains("the table is retired twice")
     );
+}
+
+/// The migration that retires the icon groups of project groups and projects, whose bookkeeping
+/// cleanup every retirement of a group repeats.
+const RETIRE_PROJECT_ICONS: &str =
+    include_str!("../../../ganbaru-db/migrations/20261212230500_retire_project_icon_versions.sql");
+
+/// Updates `replica` to [`RETIRED_COLOR`] as a migration that drops the tag color would: what the
+/// engine keeps about the group goes away, while the rows and the stored operations stay.
+async fn drop_color(replica: &mut Replica) {
+    let table = TAGS_TABLE.0;
+    let group = tag_group::COLOR.get();
+    let bit = 1_u64 << group;
+    let retired = PROJECT_ICON_RETIREMENT.table.0;
+    let cleanup = RETIRE_PROJECT_ICONS
+        .replace(&format!("({retired}, 3)"), &format!("({table}, {group})"))
+        .replace(&format!("IN (96, {retired})"), &format!("IN (96, {table})"))
+        .replace(
+            &format!("table_id = {retired}"),
+            &format!("table_id = {table}"),
+        )
+        .replace("& 8", &format!("& {bit}"))
+        .replace("~8", &format!("~{bit}"));
+    assert!(!cleanup.contains(&format!("{retired},")), "{cleanup}");
+    replica.exec(&cleanup).await;
+    replica.engine = test_engine_of(&RETIRED_COLOR);
+}
+
+#[test]
+fn an_upgraded_replica_seals_and_converges_without_what_it_kept_of_a_retired_group() {
+    block_on(async {
+        let mut replicas = replicas(2).await;
+        let [origin, receiver] = replicas.as_mut_slice() else {
+            unreachable!("two replicas");
+        };
+        seed_note(origin).await;
+        origin.seal().await.unwrap();
+        receiver.pull(origin).await;
+        // Both replicas write the color at once, so each keeps versions of it.
+        origin
+            .exec("UPDATE quick_note_tags SET color = 3 WHERE id = 'tag-1'")
+            .await;
+        receiver
+            .exec("UPDATE quick_note_tags SET color = 5 WHERE id = 'tag-1'")
+            .await;
+        origin.seal().await.unwrap();
+        receiver.seal().await.unwrap();
+        receiver.pull(origin).await;
+        origin.pull(receiver).await;
+        let versions = format!(
+            "SELECT count(*) FROM sync_register_versions WHERE table_id = {} AND group_id = {}",
+            TAGS_TABLE.0,
+            tag_group::COLOR.get()
+        );
+        assert!(origin.count(&versions).await > 0);
+
+        // The update arrives with a color written alone, and with a new tag, both unsealed.
+        origin
+            .exec(
+                "UPDATE quick_note_tags SET color = 7 WHERE id = 'tag-1';
+                 INSERT INTO quick_note_tags (id, name, color, order_key)
+                     VALUES ('tag-2', 'Later', 2, 'a5');",
+            )
+            .await;
+        for replica in [&mut *origin, &mut *receiver] {
+            drop_color(replica).await;
+            assert_eq!(replica.count(&versions).await, 0);
+            replica.check_invariants().await;
+        }
+        assert_eq!(
+            origin.count("SELECT count(*) FROM sync_capture").await,
+            1,
+            "only the new tag is left to seal"
+        );
+
+        origin.seal().await.unwrap();
+        receiver
+            .exec("UPDATE quick_note_tags SET name = 'Home' WHERE id = 'tag-1'")
+            .await;
+        receiver.seal().await.unwrap();
+        receiver.pull(origin).await;
+        origin.pull(receiver).await;
+        for replica in [&mut *origin, &mut *receiver] {
+            for sql in [
+                "SELECT count(*) FROM quick_note_tags WHERE id = 'tag-1' AND name = 'Home'",
+                "SELECT count(*) FROM quick_note_tags WHERE id = 'tag-2' AND name = 'Later'",
+            ] {
+                assert_eq!(replica.count(sql).await, 1, "{sql}");
+            }
+            compact_settled(replica).await;
+            // A real update drops the column, which stands here with the last value of each replica.
+            replica.exec("UPDATE quick_note_tags SET color = 0").await;
+        }
+        assert_eq!(origin.domain_dump().await, receiver.domain_dump().await);
+    });
 }

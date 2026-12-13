@@ -14,7 +14,7 @@ use super::validation::{
     require_non_empty, validate_enum, validate_project_create, validate_project_update,
 };
 use super::views::load_project_views;
-use crate::icons::required_icon_byte_size;
+use crate::icons::stored_image_byte_size;
 use crate::order::OrderPlacement;
 use crate::placement::{insert_placement, load_placement, materialize_missing, project_order};
 
@@ -71,7 +71,6 @@ pub async fn create_project(
     project: ProjectCreate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_project_create(&project)?;
-    let icon_byte_size = required_icon_byte_size(vault_root, &project.icon)?;
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
@@ -84,7 +83,7 @@ pub async fn create_project(
         .await?;
     sqlx::query(
         "INSERT INTO projects (
-            id, name, icon, icon_byte_size, color,
+            id, name, color,
             default_event_name, default_event_time_mode,
             default_event_duration_minutes,
             default_pomodoro_mode, default_pomodoro_preset_key,
@@ -92,12 +91,10 @@ pub async fn create_project(
             default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count,
             default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&project.id)
     .bind(project.name.trim())
-    .bind(project.icon.trim())
-    .bind(icon_byte_size)
     .bind(project.color)
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
@@ -158,7 +155,7 @@ pub async fn create_project(
 }
 
 /// Updates a project. A project moved to another group goes to the end of that group unless a placement names a
-/// sibling there; icon files under `vault_root` are sized. The managed working folder keeps its name when the project is renamed.
+/// sibling there; an image file under `vault_root` is sized. The managed working folder keeps its name when the project is renamed.
 ///
 /// # Errors
 ///
@@ -173,11 +170,18 @@ pub async fn update_project(
     validate_project_update(&project)?;
     let group_id = project.group_id.as_deref();
     let name = project.name.trim();
-    let icon_byte_size = required_icon_byte_size(vault_root, &project.icon)?;
     let mut transaction = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|e| format!("begin project update: {e}"))?;
+    let image_byte_size = stored_image_byte_size(
+        &mut transaction,
+        "projects",
+        &project.id,
+        vault_root,
+        &project.image,
+    )
+    .await?;
     let current_name: Option<String> = sqlx::query_scalar("SELECT name FROM projects WHERE id = ?")
         .bind(&project.id)
         .fetch_optional(&mut *transaction)
@@ -209,9 +213,13 @@ pub async fn update_project(
     let result = sqlx::query(
         "UPDATE projects
          SET name = ?,
-             icon = ?,
-             icon_byte_size = ?,
              color = ?,
+             image_path = ?,
+             image_byte_size = ?,
+             image_center_x = ?,
+             image_center_y = ?,
+             image_zoom = ?,
+             image_enabled = ?,
              default_event_name = ?,
              default_event_time_mode = ?,
              default_event_duration_minutes = ?,
@@ -232,9 +240,13 @@ pub async fn update_project(
          WHERE id = ?",
     )
     .bind(name)
-    .bind(project.icon.trim())
-    .bind(icon_byte_size)
     .bind(project.color)
+    .bind(&project.image.path)
+    .bind(image_byte_size)
+    .bind(project.image.center_x)
+    .bind(project.image.center_y)
+    .bind(project.image.zoom)
+    .bind(i64::from(project.image.enabled))
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
     ))

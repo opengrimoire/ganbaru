@@ -14,8 +14,10 @@
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
+  /** The choices behind a picture: an image with its crop, and the color shown without one. */
   let {
     anchor,
+    label,
     hasImage,
     useImage,
     color,
@@ -28,9 +30,12 @@
     onClose,
   }: {
     anchor: HTMLElement;
+    /** Names the panel, such as whose picture it edits. */
+    label: string;
     hasImage: boolean;
     useImage: boolean;
-    color: EventColor;
+    /** The current color, or null while the picture keeps the neutral surface. */
+    color: EventColor | null;
     busy?: boolean;
     onUpload: () => void;
     onAdjust: () => void;
@@ -59,7 +64,7 @@
     onUpload();
   }
 
-  /** Anchor the panel to the avatar and close it on outside pointer or Escape. */
+  /** Anchor the panel to the picture and close it on outside pointer or Escape. */
   function floatPanel(node: HTMLDivElement) {
     const portaled = portal(node, anchor.closest<HTMLElement>("[data-floating-root]") ?? document.body);
     const place = () => {
@@ -111,7 +116,7 @@
   use:floatPanel
   role="dialog"
   tabindex="-1"
-  aria-label={t("settings.profileIdentity.editPicture")}
+  aria-label={label}
   aria-busy={busy}
   data-app-floating-surface
   class="surface-floating z-80 flex flex-col overflow-hidden focus:outline-none"

@@ -13,7 +13,6 @@ function project(overrides: Partial<Project> = {}): Project {
     id: "project-1",
     groupId: "group-1",
     name: "Project",
-    icon: "lucide:folder",
     color: 8,
     orderKey: "a0",
     status: "active",
@@ -110,6 +109,29 @@ describe("projectUpdateFromDraft", () => {
         breakPlaylistId: null,
       },
     });
+  });
+
+  it("saves a new color and image together, and drops the image once it is removed", () => {
+    const image = { path: "project-icons/a.png", crop: { x: 0.25, y: 0.5, zoom: 2 }, shown: true };
+    const current = project({ image });
+    const saved = (draft: ProjectDraft) => projectUpdateFromDraft({ project: current, draft, visibleGroupIds: new Set(["group-1"]) });
+    const opened = projectDraftFromProject(current);
+    expect(projectDraftDirty(current, opened)).toBe(false);
+
+    const recolored = updateDraft(opened, { color: 3 });
+    expect(projectDraftDirty(current, recolored)).toBe(true);
+    expect(saved(recolored)).toMatchObject({
+      ok: true,
+      value: { color: 3, image: { path: "project-icons/a.png", centerX: 2500, centerY: 5000, zoom: 20000, enabled: true } },
+    });
+
+    const hidden = updateDraft(opened, { image: { ...image, shown: false } });
+    expect(projectDraftDirty(current, hidden)).toBe(true);
+    expect(saved(hidden)).toMatchObject({ ok: true, value: { color: 8, image: { path: "project-icons/a.png", enabled: false } } });
+
+    const removed = updateDraft(opened, { image: undefined });
+    expect(projectDraftDirty(current, removed)).toBe(true);
+    expect(saved(removed)).toMatchObject({ ok: true, value: { color: 8, image: { path: null } } });
   });
 
   it("appends the project to the end of a new group", () => {

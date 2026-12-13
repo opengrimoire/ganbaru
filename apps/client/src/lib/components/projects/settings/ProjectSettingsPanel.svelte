@@ -889,7 +889,8 @@
             bind:projectNameDraft={sessionState.projectDraft.name}
             bind:projectGroupDraft={sessionState.projectDraft.groupId}
             bind:projectStatusDraft={sessionState.projectDraft.status}
-            bind:projectIconDraft={sessionState.projectDraft.icon}
+            bind:projectColorDraft={sessionState.projectDraft.color}
+            bind:projectImageDraft={sessionState.projectDraft.image}
             {projectGroupOptions}
             {lifecycleOptions}
             projectEditable={settingsAccess.structure}
@@ -921,10 +922,8 @@
           {/if}
 
           <ProjectSettingsDefaultsSection
-            theme={theme.current}
             {pomodoroOptions}
             {pomodoroPresetLabel}
-            bind:projectColorDraft={sessionState.projectDraft.color}
             bind:projectDefaultEventNameDraft={sessionState.projectDraft.defaultEventName}
             bind:projectEventTimeModeDraft={sessionState.projectDraft.defaultEventTimeMode}
             bind:projectDurationDraft={sessionState.projectDraft.defaultEventDurationMinutes}

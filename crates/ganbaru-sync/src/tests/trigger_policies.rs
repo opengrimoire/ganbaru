@@ -406,8 +406,6 @@ impl TriggerClass {
 
 const ORDER_KEY: TriggerClass = TriggerClass::Stateless("the order key grammar refuses empty text");
 const SYNC_KEY: TriggerClass = TriggerClass::Stateless("the row key grammar refuses empty text");
-const ICON_SIZE: TriggerClass =
-    TriggerClass::Stateless("an icon group naming a managed file requires its size");
 const EMOJI_SIZE: TriggerClass =
     TriggerClass::Stateless("the custom emoji asset group requires its size");
 const FOLDER_PATH: TriggerClass =
@@ -506,8 +504,6 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ("project_custom_field_options_order_key_update", ORDER_KEY),
     ("project_custom_fields_order_key_insert", ORDER_KEY),
     ("project_custom_fields_order_key_update", ORDER_KEY),
-    ("project_groups_icon_size_insert", ICON_SIZE),
-    ("project_groups_icon_size_update", ICON_SIZE),
     ("project_groups_order_key_insert", ORDER_KEY),
     ("project_groups_order_key_update", ORDER_KEY),
     ("project_priorities_order_key_insert", ORDER_KEY),
@@ -538,8 +534,6 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
         "project_working_folders_managed_relative_path_shape_update",
         FOLDER_PATH,
     ),
-    ("projects_icon_size_insert", ICON_SIZE),
-    ("projects_icon_size_update", ICON_SIZE),
 ];
 
 fn aborts(sql: &str) -> bool {

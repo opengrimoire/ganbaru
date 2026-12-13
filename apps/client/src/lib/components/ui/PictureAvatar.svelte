@@ -48,6 +48,7 @@
   let imageUrl = $state<string | null>(null);
   let imageSize = $state({ width: 0, height: 0 });
   let imageRequestId = 0;
+  let requestedPath: string | null = null;
   const initials = $derived.by(() => {
     const all = profileInitials(name);
     return size < TWO_LETTER_MIN_SIZE ? Array.from(all)[0] ?? all : all;
@@ -60,8 +61,12 @@
     const path = imagePath;
     void imageRevision;
     const requestId = ++imageRequestId;
-    imageUrl = null;
-    imageSize = { width: 0, height: 0 };
+    // A picture read again keeps showing until the new bytes are ready.
+    if (path !== requestedPath) {
+      requestedPath = path;
+      imageUrl = null;
+      imageSize = { width: 0, height: 0 };
+    }
     if (!path) return;
     void loadImageUrl(path)
       .then((url) => {

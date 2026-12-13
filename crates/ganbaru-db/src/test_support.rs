@@ -126,8 +126,8 @@ pub fn test_project_sql(id: &str, name: &str) -> String {
     let folder = format!("working-folder:{id}");
     let folder_key = name.to_lowercase();
     format!(
-        "INSERT INTO projects (id, name, icon, created_at, updated_at)
-         VALUES ('{id}', '{name}', 'lucide:folder', {at}, {at});
+        "INSERT INTO projects (id, name, created_at, updated_at)
+         VALUES ('{id}', '{name}', {at}, {at});
          INSERT INTO collab_placements (id, group_id, order_key, created_at, updated_at)
          VALUES ('{id}', NULL, 'c000', {at}, {at});
          INSERT INTO project_sections (id, project_id, name, order_key, created_at, updated_at)

@@ -44,6 +44,7 @@
   import Bot from "@lucide/svelte/icons/bot";
   import PanelLeft from "@lucide/svelte/icons/panel-left";
   import PanelRight from "@lucide/svelte/icons/panel-right";
+  import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Save from "@lucide/svelte/icons/save";
@@ -85,11 +86,10 @@
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { CALENDAR_SCROLLBAR_TRACK_PX, calendarScrollbarThumb } from "$lib/calendar/timeline-scroll";
   import { GUTTER_WIDTH_PER_TIMEZONE } from "$lib/calendar/timezone-utils";
-  import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
+  import type { EventColor } from "$lib/calendar/types";
   import {
     CALENDAR_EVENT_RIGHT_GUTTER_PCT,
     dayNameFormatForWidth,
-    EVENT_COLOR_OPTIONS,
     formatTimeRange,
     getEventColor,
     getHourInTimezone,
@@ -97,7 +97,6 @@
     getPastEventColor,
     getTimezoneInfo,
   } from "$lib/calendar/utils";
-  import { SWATCH_GRID_POINTER, SWATCH_GRID_TOUCH, swatchGridMaxColumns } from "$lib/color/swatch-grid";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -118,7 +117,7 @@
   import type { ProjectCoreTaskListColumn, ProjectStatus, ProjectStatusCategory } from "$lib/projects/types";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
-  import { isThemeCalendarDark, resolveCalendarTokens } from "$lib/themes";
+  import { isThemeCalendarDark } from "$lib/themes";
   import { cn } from "$lib/utils";
   import type { EventPanelAnchor } from "$lib/utils/responsive";
   import { pickSelectPopoverGeometry, type SelectPopoverRect } from "$lib/utils/select-popover-position";
@@ -129,7 +128,6 @@
     projectsCellMenuPlace,
     projectsListScrollPx,
     projectsListScrollTargets,
-    projectsPalettePlace,
     projectsSettingsOffsets,
     projectsSettingsPlays,
     type Box,
@@ -161,7 +159,6 @@
     PROJECTS_TASKS,
     projectsCalendarShown,
     projectsCalendarTabActive,
-    projectsDefaultColor,
     projectsDefaultMinutes,
     projectsDefaultPreset,
     projectsEventCreating,
@@ -227,8 +224,8 @@
 
   /**
    * One frame of a welcome scene on the Novel project, drawn with the app's own surfaces. With `part` on `defaults`,
-   * project settings open from the header in the List view on Event defaults, where the event name is typed, a color, a
-   * duration, and a Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, each
+   * project settings open from the header in the List view on Event defaults, where the event name is typed, a
+   * duration and a Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, each
    * control scrolled into view before its tap. In the Calendar, an event is then dragged out, and picking Novel in its
    * panel gives it every default just saved. With `part` on `tasks`, a task is typed into the list's add row and added,
    * expanded, and given two subtasks from its add-subtask row, then its status and priority are changed from their cells'
@@ -301,7 +298,7 @@
   /** The icon of a section heading's text action, such as Add people. */
   const ROW_ACTION_ICON_SIZE = 13;
   /** The project picture in its settings row. */
-  const ICON_PICKER_AVATAR_SIZE = 20;
+  const PICTURE_AVATAR_SIZE = 40;
   /** The avatar size of the members section's rows. */
   const MEMBER_AVATAR_SIZE = 26;
   /** The avatar size of the list's assignee and reviewer cells, as the people picker draws them there. */
@@ -430,7 +427,6 @@
   const settingsOpen = $derived(projectsSettingsOpen(defaultsElapsed));
   const settingsScroll = $derived(projectsSettingsScroll(realDefaultsElapsed, mobileShell, defaultsPlayed));
   const picker = $derived(projectsSettingsPicker(defaultsElapsed));
-  const defaultColor = $derived(projectsDefaultColor(defaultsElapsed));
   const defaultMinutes = $derived(projectsDefaultMinutes(defaultsElapsed));
   const defaultPreset = $derived(projectsDefaultPreset(defaultsElapsed));
   const dirty = $derived(projectsSettingsDirty(defaultsElapsed));
@@ -529,7 +525,6 @@
   let settingsContent = $state<HTMLDivElement>();
   let defaultsSection = $state<HTMLElement>();
   let eventNameTrigger = $state<HTMLSpanElement>();
-  let colorTrigger = $state<HTMLDivElement>();
   let durationTrigger = $state<HTMLDivElement>();
   let pomodoroTrigger = $state<HTMLDivElement>();
   let playlistTriggers = $state<Record<ProjectsScenePhase, HTMLDivElement | undefined>>({
@@ -537,7 +532,6 @@
     "short-break": undefined,
     "long-break": undefined,
   });
-  let palette = $state<HTMLDivElement>();
   let durationMenu = $state<HTMLDivElement>();
   let pomodoroMenu = $state<HTMLDivElement>();
   let playlistMenu = $state<HTMLDivElement>();
@@ -639,8 +633,8 @@
     }
     const { focus, "short-break": shortBreak, "long-break": longBreak } = playlistTriggers;
     if (
-      settingsPanel && settingsViewport && settingsContent && defaultsSection && eventNameTrigger && colorTrigger && durationTrigger
-      && pomodoroTrigger && focus && shortBreak && longBreak && palette && durationMenu && pomodoroMenu && playlistMenu
+      settingsPanel && settingsViewport && settingsContent && defaultsSection && eventNameTrigger && durationTrigger
+      && pomodoroTrigger && focus && shortBreak && longBreak && durationMenu && pomodoroMenu && playlistMenu
     ) {
       const content = settingsContent;
       settingsLayout = {
@@ -649,21 +643,17 @@
         defaultsTop: relBox(defaultsSection, content).top,
         controls: {
           name: relBox(eventNameTrigger, content),
-          color: relBox(colorTrigger, content),
           duration: relBox(durationTrigger, content),
           pomodoro: relBox(pomodoroTrigger, content),
           focus: relBox(focus, content),
           "short-break": relBox(shortBreak, content),
           "long-break": relBox(longBreak, content),
         },
-        paletteWidth: palette.offsetWidth,
-        paletteHeight: palette.offsetHeight,
         durationMenuHeight: durationMenu.offsetHeight,
         pomodoroMenuHeight: pomodoroMenu.offsetHeight,
         durationMenuWidth: durationMenu.scrollWidth,
         pomodoroMenuWidth: pomodoroMenu.scrollWidth,
         playlistMenuHeight: Math.min(playlistMenu.scrollHeight, PLAYLIST_POPOVER_MAX_H),
-        rem: rootRemPx(),
       };
     }
   });
@@ -765,7 +755,7 @@
 
   /** Where the settings rest for each control, once the settings have laid themselves out. */
   const settingsOffsets = $derived<Record<ProjectsSettingsTarget, number> | null>(
-    settingsLayout ? projectsSettingsOffsets(settingsLayout, panel.top, canvasH, mobileShell) : null,
+    settingsLayout ? projectsSettingsOffsets(settingsLayout, mobileShell) : null,
   );
 
   /** How far the settings have scrolled, easing from one control's rest to the next as each comes up. */
@@ -811,12 +801,6 @@
     });
   });
 
-  /** The color palette's place: below its trigger when it fits, above it otherwise, and kept on the canvas. */
-  const palettePlace = $derived.by(() => {
-    if (!settingsLayout || picker !== "color") return null;
-    return projectsPalettePlace(settingsRect(settingsLayout.controls.color), settingsLayout, canvasW, canvasH);
-  });
-
   const durationOptions = $derived<DurationOption[]>([
     { value: "default", label: t("projects.settings.defaultDurationNone") },
     { value: "10", label: t("projects.settings.durationMinutes", 10) },
@@ -832,12 +816,6 @@
   const durationValue = $derived(defaultMinutes === null ? "default" : String(defaultMinutes));
   const durationLabel = $derived(durationOptions.find((option) => option.value === durationValue)?.label ?? "");
   const pomodoroLabel = $derived(defaultPreset === null ? t("common.none") : presetLabel(defaultPreset));
-  const selectedColor = $derived(defaultColor ?? FALLBACK_COLOR_INDEX);
-  const calendarTokens = $derived(resolveCalendarTokens(theme.current));
-  const paletteBg = $derived(calendarTokens["--cal-bg"]);
-  /** Swatch size and gap of the palette, as the color picker sizes them for a pointer or a touch. */
-  const swatchMetrics = mobileShell ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER;
-  const paletteColumns = swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length);
 
   /** The project's only member, as the members section names the person using this device. */
   const memberName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
@@ -1204,12 +1182,12 @@
   <span class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>{@render selectTrigger(t("projects.lifecycle.active"), false)}</span>
 {/snippet}
 
-{#snippet iconControl()}
-  <span class={cn("flex h-(--control-height) min-w-0 items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent", stackedRows ? "w-full" : "w-44")}>
-    <span class="flex min-w-0 items-center gap-2">
-      <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={ICON_PICKER_AVATAR_SIZE} class="shrink-0" />
+{#snippet pictureControl()}
+  <span class="relative flex shrink-0">
+    <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={PICTURE_AVATAR_SIZE} />
+    <span class="absolute -right-1 -bottom-1 flex size-5 items-center justify-center rounded-full border border-border bg-card text-foreground">
+      <Pencil size={10} strokeWidth={2} />
     </span>
-    {@render chevron(false)}
   </span>
 {/snippet}
 
@@ -1294,20 +1272,6 @@
       {#if eventName}{eventName}{#if focused && caretOn}{@render caret()}{/if}{:else}{@render placeholder(t("common.none"), focused && caretOn)}{/if}
     </span>
   </span>
-{/snippet}
-
-{#snippet colorControl()}
-  <div bind:this={colorTrigger} data-cursor="projects-color" class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>
-    <span
-      class="flex h-(--control-height) w-full max-w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground dark:bg-transparent"
-    >
-      <span class="flex min-w-0 items-center gap-2">
-        <span class="h-3.5 w-3.5 shrink-0 rounded-[3px] border border-transparent" style:background-color={getEventColor(selectedColor, theme.current).bg}></span>
-        <span class="truncate">{t("calendar.color.eventColorNumber", selectedColor + 1)}</span>
-      </span>
-      {@render chevron(picker === "color")}
-    </span>
-  </div>
 {/snippet}
 
 {#snippet durationControl()}
@@ -1701,7 +1665,10 @@
                   </div>
                   <div class="flex flex-col gap-1.5">
                     {@render settingsRow(t("projects.settings.name"), nameControl)}
-                    {@render settingsRow(t("projects.settings.icon"), iconControl)}
+                    <div class="flex items-center justify-between gap-4 px-1 py-1">
+                      <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.picture")}</span>
+                      {@render pictureControl()}
+                    </div>
                     {@render settingsRow(t("projects.settings.group"), groupControl)}
                     {@render settingsRow(t("projects.settings.lifecycle"), lifecycleControl)}
                   </div>
@@ -1769,7 +1736,6 @@
                 {@render sectionHeading(t("projects.settings.defaults"))}
                 <div class="flex flex-col gap-1.5">
                   {@render settingsRow(t("projects.settings.defaultEventName"), eventNameControl)}
-                  {@render settingsRow(t("projects.settings.color"), colorControl)}
                   {@render settingsRow(t("projects.settings.defaultDuration"), durationControl)}
                   {@render settingsRow(t("projects.settings.defaultPomodoro"), pomodoroControl)}
                   {#if idleDetectionAvailable}
@@ -1833,32 +1799,6 @@
             </span>
           </div>
         </div>
-      </div>
-
-      <!-- The color palette, as the color picker draws it over the settings. It stays laid out while hidden so its size is known. -->
-      <div
-        bind:this={palette}
-        data-scene-cover
-        class="surface-floating absolute z-60 grid p-2"
-        style:left={`${palettePlace?.left ?? 0}px`}
-        style:top={`${palettePlace?.top ?? 0}px`}
-        style:grid-template-columns={`repeat(${paletteColumns}, ${swatchMetrics.swatchRem}rem)`}
-        style:gap={`${swatchMetrics.gapRem}rem`}
-        style:background-color={paletteBg}
-        style:color={calendarTokens["--cal-time-label"]}
-        style:visibility={palettePlace ? undefined : "hidden"}
-      >
-        {#each EVENT_COLOR_OPTIONS as option (option)}
-          {@const swatch = getEventColor(option, theme.current)}
-          <span
-            data-cursor={option === PROJECTS_COLOR ? "projects-color-option" : undefined}
-            class="flex aspect-square items-center justify-center rounded-full"
-            style:background-color={swatch.bg}
-            style:color={swatch.text}
-          >
-            {#if selectedColor === option}<Check size={mobileShell ? 16 : 12} strokeWidth={2.5} />{/if}
-          </span>
-        {/each}
       </div>
 
       <!-- The Duration and Pomodoro options. Both stay laid out while hidden so their size is known before they open. -->

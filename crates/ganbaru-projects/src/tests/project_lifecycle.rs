@@ -6,8 +6,8 @@ fn project_update_rejects_blank_automation_default_ids() {
         id: "project-a".to_string(),
         group_id: Some("group-a".to_string()),
         name: "Project A".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
+        image: no_image(),
         placement: None,
         default_event_name: None,
         default_event_time_mode: "timed".to_string(),
@@ -41,8 +41,8 @@ fn project_update_rejects_blank_default_event_name() {
         id: "project-a".to_string(),
         group_id: Some("group-a".to_string()),
         name: "Project A".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
+        image: no_image(),
         placement: None,
         default_event_name: Some(" ".to_string()),
         default_event_time_mode: "timed".to_string(),
@@ -70,13 +70,13 @@ fn project_update_rejects_blank_default_event_name() {
     );
 }
 
-fn valid_project_update() -> ProjectUpdate {
+pub(super) fn valid_project_update() -> ProjectUpdate {
     ProjectUpdate {
         id: "project-a".to_string(),
         group_id: Some("group-a".to_string()),
         name: "Renamed project".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
+        image: no_image(),
         placement: None,
         default_event_name: None,
         default_event_time_mode: "timed".to_string(),
@@ -115,14 +115,14 @@ fn project_settings_and_soundtrack_defaults_commit_atomically() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key)
-         VALUES ('group-a', 'Group A', 'lucide:folder', 'a1')",
+            "INSERT INTO project_groups (id, name, order_key)
+         VALUES ('group-a', 'Group A', 'a1')",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Original project', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project-a', 'Original project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
         )
         .execute(&pool)
         .await
@@ -185,10 +185,10 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key) VALUES
-                ('group-a', 'Group A', 'lucide:folder', 'a1'),
-                ('group-b', 'Group B', 'lucide:folder', 'a2');
-             INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Draft', 'lucide:folder'), ('project-b', 'Thesis', 'lucide:folder'), ('project-c', 'draft', 'lucide:folder'), ('project-d', 'Draft', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1'), ('project-b', 'group-a', 'a2'), ('project-c', 'group-b', 'a1'), ('project-d', 'group-b', 'a2');",
+            "INSERT INTO project_groups (id, name, order_key) VALUES
+                ('group-a', 'Group A', 'a1'),
+                ('group-b', 'Group B', 'a2');
+             INSERT INTO projects (id, name) VALUES ('project-a', 'Draft'), ('project-b', 'Thesis'), ('project-c', 'draft'), ('project-d', 'Draft'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1'), ('project-b', 'group-a', 'a2'), ('project-c', 'group-b', 'a1'), ('project-d', 'group-b', 'a2');",
         )
         .execute(&pool)
         .await

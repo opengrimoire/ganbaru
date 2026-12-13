@@ -57,7 +57,7 @@ use task_views::{load_task_detail, load_task_view};
 #[cfg(test)]
 use validation::{
     MAX_TASK_CHANGE_REASON_LENGTH, normalize_optional_date_filter, sql_like_contains_pattern,
-    validate_project_update, validate_task_update,
+    validate_group_update, validate_project_update, validate_task_update,
 };
 #[cfg(test)]
 use workspace::load_project_custom_emojis;

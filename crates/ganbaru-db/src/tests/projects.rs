@@ -103,59 +103,54 @@ fn schema_creates_project_custom_emojis() {
 }
 
 #[test]
-fn project_icons_require_their_size_only_for_managed_files() {
+fn project_images_need_a_managed_file_with_its_size_and_a_bounded_crop() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let reference = format!("asset:project-icons/{ICON_FILE}");
-        sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, icon_byte_size, order_key)
-             VALUES ('group-1', 'Work', ?, 64, 'a0')",
-        )
-        .bind(&reference)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        for (icon, size) in [
-            (reference.as_str(), None),
-            (reference.as_str(), Some(0)),
-            (reference.as_str(), Some(3_145_729)),
-            ("lucide:folder", Some(64)),
+        let path = format!("project-icons/{ICON_FILE}");
+        for (table, columns, values) in [
+            (
+                "project_groups",
+                "id, name, order_key",
+                "'row-1', 'Work', 'a0'",
+            ),
+            ("projects", "id, name", "'row-1', 'Work'"),
         ] {
-            let result = sqlx::query(
-                "UPDATE project_groups SET icon = ?, icon_byte_size = ? WHERE id = 'group-1'",
-            )
-            .bind(icon)
-            .bind(size)
-            .execute(&pool)
-            .await;
-            assert!(result.is_err(), "{icon} {size:?}");
-        }
-        for (icon, size) in [
-            (reference.as_str(), Some(3_145_728)),
-            ("lucide:folder", None),
-        ] {
-            sqlx::query(
-                "UPDATE project_groups SET icon = ?, icon_byte_size = ? WHERE id = 'group-1'",
-            )
-            .bind(icon)
-            .bind(size)
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} ({columns}) VALUES ({values})"
+            )))
             .execute(&pool)
             .await
             .unwrap();
+            let update = |set: String| {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE {table} SET {set} WHERE id = 'row-1'"
+                )))
+            };
+            for refused in [
+                format!("image_path = '{path}'"),
+                format!("image_path = '{path}', image_byte_size = 0"),
+                format!("image_path = '{path}', image_byte_size = 3145729"),
+                format!("image_path = 'asset:{path}', image_byte_size = 64"),
+                "image_byte_size = 64".to_string(),
+                "image_center_x = -1".to_string(),
+                "image_center_y = 10001".to_string(),
+                "image_zoom = 9999".to_string(),
+                "image_zoom = 40001".to_string(),
+                "image_enabled = 2".to_string(),
+            ] {
+                let message = format!("{table} {refused}");
+                assert!(update(refused).execute(&pool).await.is_err(), "{message}");
+            }
+            for accepted in [
+                format!(
+                    "image_path = '{path}', image_byte_size = 3145728, image_center_x = 0,
+                     image_center_y = 10000, image_zoom = 40000, image_enabled = 0"
+                ),
+                "image_path = NULL, image_byte_size = NULL".to_string(),
+            ] {
+                update(accepted).execute(&pool).await.unwrap();
+            }
         }
-
-        let missing_size = sqlx::query(
-            "INSERT INTO projects (id, name, icon)
-             VALUES ('project-1', 'Launch', ?)",
-        )
-        .bind(&reference)
-        .execute(&pool)
-        .await;
-        assert!(
-            missing_size.is_err(),
-            "a managed project icon needs its size"
-        );
     });
 }
 
@@ -164,8 +159,8 @@ fn project_views_allow_merged_content_views_and_cascade_their_preferences() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
-            "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group-1', 'Work', 'lucide:folder', 'a0');
-             INSERT INTO projects (id, name, icon) VALUES ('project-1', 'Launch', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
+            "INSERT INTO project_groups (id, name, order_key) VALUES ('group-1', 'Work', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
              INSERT INTO project_views (id, project_id, view_type, order_key) VALUES
                 ('view-list-a', 'project-1', 'list', 'a0'),
                 ('view-list-b', 'project-1', 'list', 'a1'),
@@ -408,8 +403,8 @@ fn project_tables_store_order_keys_and_exact_numbers() {
 
 async fn insert_project_with_task(pool: &sqlx::SqlitePool) {
     sqlx::raw_sql(
-        "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group-1', 'Work', 'lucide:folder', 'a0');
-         INSERT INTO projects (id, name, icon) VALUES ('project-1', 'Launch', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
+        "INSERT INTO project_groups (id, name, order_key) VALUES ('group-1', 'Work', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
          INSERT INTO project_sections (id, project_id, name, order_key)
          VALUES ('section-1', 'project-1', 'Now', 'a0');
          INSERT INTO project_statuses (id, project_id, name, category, order_key)
@@ -540,8 +535,8 @@ fn project_agents_start_with_the_agents_personal_projects_already_use() {
         crate::MIGRATOR.run_to(BEFORE, &pool).await.unwrap();
         let at = "2026-12-01T00:00:00.000Z";
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group', 'G', 'lucide:folder', 'a0');
-             INSERT INTO projects (id, name, icon) VALUES ('solo', 'Solo', 'lucide:folder'), ('shared', 'Shared', 'lucide:folder');
+            "INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'G', 'a0');
+             INSERT INTO projects (id, name) VALUES ('solo', 'Solo'), ('shared', 'Shared');
              INSERT INTO collab_placements (id, group_id, order_key) VALUES ('solo', 'group', 'a0'), ('shared', 'group', 'a1');
              INSERT INTO project_sections (id, project_id, name, order_key) VALUES ('section', 'solo', 'S', 'a0'), ('section-shared', 'shared', 'S', 'a0');
              INSERT INTO project_statuses (id, project_id, name, category, order_key) VALUES ('status', 'solo', 'To do', 'not_started', 'a0'), ('status-shared', 'shared', 'To do', 'not_started', 'a0');

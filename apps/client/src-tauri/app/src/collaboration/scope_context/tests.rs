@@ -56,21 +56,14 @@ async fn shared_root(pool: &SqlitePool, tag: u8, kind: &str, root: &str) -> Spac
     space(tag)
 }
 
-async fn insert_project(pool: &SqlitePool, id: &str, name: &str, icon: &str, color: i64) {
-    sqlx::query(
-        "INSERT INTO projects (id, name, icon, color, icon_byte_size) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(id)
-    .bind(name)
-    .bind(icon)
-    .bind(color)
-    .bind(
-        icon.starts_with(PROJECT_ICON_REFERENCE_PREFIX)
-            .then_some(64_i64),
-    )
-    .execute(pool)
-    .await
-    .unwrap();
+async fn insert_project(pool: &SqlitePool, id: &str, name: &str, color: Option<i64>) {
+    sqlx::query("INSERT INTO projects (id, name, color) VALUES (?, ?, ?)")
+        .bind(id)
+        .bind(name)
+        .bind(color)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn insert_channel(pool: &SqlitePool, project: &str, channel: &str) {
@@ -136,11 +129,11 @@ async fn insert_joined(pool: &SqlitePool, id: SpaceId) {
         .unwrap();
 }
 
-fn project(title: &str, icon: Option<&str>, color: Option<u8>) -> ScopeContextAncestor {
+fn project(title: &str, color: Option<u8>) -> ScopeContextAncestor {
     ScopeContextAncestor {
         kind: ScopeContextKind::Project,
         title: title.to_string(),
-        icon: icon.map(str::to_string),
+        icon: None,
         color,
     }
 }
@@ -152,14 +145,14 @@ async fn context(pool: &SqlitePool, id: &SpaceId) -> Vec<ScopeContextAncestor> {
 #[tokio::test]
 async fn a_channel_shows_its_project_and_follows_a_rename() {
     let pool = migrated_memory_pool().await;
-    insert_project(&pool, "project:a", "  Launch  ", "rocket", 4).await;
+    insert_project(&pool, "project:a", "  Launch  ", Some(4)).await;
     insert_channel(&pool, "project:a", "channel:a").await;
     let shared = shared_channel(&pool, 2, "channel:a").await;
 
     assert!(publish_space_context(&pool, &shared).await.unwrap());
     assert_eq!(
         context(&pool, &shared).await,
-        vec![project("Launch", Some("rocket"), Some(4))]
+        vec![project("Launch", Some(4))]
     );
     assert!(
         !publish_space_context(&pool, &shared).await.unwrap(),
@@ -173,16 +166,15 @@ async fn a_channel_shows_its_project_and_follows_a_rename() {
     assert!(publish_space_context(&pool, &shared).await.unwrap());
     assert_eq!(
         context(&pool, &shared).await,
-        vec![project("Launch 2", Some("rocket"), Some(4))]
+        vec![project("Launch 2", Some(4))]
     );
 }
 
 #[tokio::test]
-async fn an_icon_past_its_bound_is_omitted_and_a_long_title_is_cut() {
+async fn a_long_title_is_cut() {
     let pool = migrated_memory_pool().await;
-    let long_icon = "i".repeat(MAX_SCOPE_CONTEXT_ICON_CHARS + 1);
     let long_name = "n".repeat(MAX_SCOPE_CONTEXT_TITLE_CHARS + 20);
-    insert_project(&pool, "project:a", &long_name, &long_icon, 9).await;
+    insert_project(&pool, "project:a", &long_name, Some(9)).await;
     insert_channel(&pool, "project:a", "channel:a").await;
     let shared = shared_channel(&pool, 2, "channel:a").await;
 
@@ -198,32 +190,21 @@ async fn an_icon_past_its_bound_is_omitted_and_a_long_title_is_cut() {
 }
 
 #[tokio::test]
-async fn a_managed_icon_file_or_no_icon_is_omitted() {
+async fn a_project_without_a_color_shows_only_its_title() {
     let pool = migrated_memory_pool().await;
-    let file = format!(
-        "{PROJECT_ICON_REFERENCE_PREFIX}project-icons/{}.png",
-        "a".repeat(64)
-    );
-    for (tag, icon) in [(2, file.as_str()), (3, MISSING_ICON_FALLBACK)] {
-        let project_id = format!("project:{tag}");
-        let channel = format!("channel:{tag}");
-        insert_project(&pool, &project_id, "Launch", icon, 4).await;
-        insert_channel(&pool, &project_id, &channel).await;
-        let shared = shared_channel(&pool, tag, &channel).await;
-        assert!(publish_space_context(&pool, &shared).await.unwrap());
-        assert_eq!(
-            context(&pool, &shared).await,
-            vec![project("Launch", None, Some(4))],
-            "icon {icon}"
-        );
-    }
+    insert_project(&pool, "project:a", "Launch", None).await;
+    insert_channel(&pool, "project:a", "channel:a").await;
+    let shared = shared_channel(&pool, 2, "channel:a").await;
+
+    assert!(publish_space_context(&pool, &shared).await.unwrap());
+    assert_eq!(context(&pool, &shared).await, vec![project("Launch", None)]);
 }
 
 #[tokio::test]
 async fn a_device_without_the_root_leaves_the_published_context_alone() {
     let pool = migrated_memory_pool().await;
     let shared = shared_channel(&pool, 2, "channel:elsewhere").await;
-    let published = vec![project("Launch", None, Some(1))];
+    let published = vec![project("Launch", Some(1))];
     write_scope_context(&pool, &shared, &published)
         .await
         .unwrap();
@@ -235,7 +216,7 @@ async fn a_device_without_the_root_leaves_the_published_context_alone() {
 #[tokio::test]
 async fn only_a_person_who_manages_the_space_refreshes_its_context() {
     let pool = migrated_memory_pool().await;
-    insert_project(&pool, "project:a", "Launch", "rocket", 4).await;
+    insert_project(&pool, "project:a", "Launch", Some(4)).await;
     insert_channel(&pool, "project:a", "channel:a").await;
     let shared = shared_channel(&pool, 2, "channel:a").await;
     insert_member(&pool, shared, &person(2), Capabilities::COMMENT.bits()).await;
@@ -257,10 +238,10 @@ async fn a_joined_channel_without_its_project_gets_a_shell_that_follows_the_cont
     insert_joined(&pool, joined).await;
     // A founded space has no join record, and a joined channel whose project this device
     // holds sits in its own tree: neither gets a shell.
-    insert_project(&pool, "project:own", "Own", "folder", 0).await;
+    insert_project(&pool, "project:own", "Own", Some(0)).await;
     insert_channel(&pool, "project:own", "channel:own").await;
     let founded = shared_channel(&pool, 3, "channel:own").await;
-    write_scope_context(&pool, &founded, &[project("Own", None, None)])
+    write_scope_context(&pool, &founded, &[project("Own", None)])
         .await
         .unwrap();
     let held = shared_channel(&pool, 4, "channel:held").await;
@@ -276,13 +257,9 @@ async fn a_joined_channel_without_its_project_gets_a_shell_that_follows_the_cont
     assert_eq!(shells[0].context, None);
     drop(conn);
 
-    write_scope_context(
-        &pool,
-        &joined,
-        &[project("Launch", Some("rocket"), Some(4))],
-    )
-    .await
-    .unwrap();
+    write_scope_context(&pool, &joined, &[project("Launch", Some(4))])
+        .await
+        .unwrap();
     assert!(applied_scope_context(&[SCOPE_CONTEXT_TABLE.to_string()]));
     assert!(fill_member_shells(&pool).await.unwrap());
     assert!(
@@ -297,7 +274,7 @@ async fn a_joined_channel_without_its_project_gets_a_shell_that_follows_the_cont
 #[tokio::test]
 async fn joined_notes_roots_get_a_shell_unless_their_project_is_held() {
     let pool = migrated_memory_pool().await;
-    insert_project(&pool, "project:own", "Own", "folder", 0).await;
+    insert_project(&pool, "project:own", "Own", Some(0)).await;
     sqlx::query("INSERT INTO notes_folders (id, project_id, name) VALUES ('folder:held', 'project:own', 'Held')")
         .execute(&pool)
         .await

@@ -3,6 +3,11 @@ import type { configuration as enConfiguration } from "../../en/projects/configu
 import type { MessageShape } from "../../types";
 
 export const configuration = {
+  picture: {
+    edit: (name: string) => `Editar la imagen de ${name}`,
+    pickerTitle: "Elegir una imagen",
+    updateFailed: "No se pudo actualizar la imagen.",
+  },
   settings: {
     title: "Configuración del proyecto",
     close: "Cerrar configuración del proyecto",
@@ -14,7 +19,7 @@ export const configuration = {
     name: "Nombre del proyecto",
     group: "Grupo",
     lifecycle: "Ciclo de vida",
-    icon: "Icono del proyecto",
+    picture: "Imagen del proyecto",
     members: {
       heading: "Miembros",
       invite: "Invitar",
@@ -91,9 +96,6 @@ export const configuration = {
       trustGrant: "Confiar en la carpeta",
       trustRevoke: "Revocar confianza",
     },
-    color: "Color",
-    selectIcon: (icon: string) => `Seleccionar icono ${icon}`,
-    selectColor: "Seleccionar color predeterminado de eventos",
     defaults: "Predeterminados de eventos",
     defaultEventName: "Nombre del evento",
     defaultDuration: "Duración",

@@ -27,16 +27,27 @@ pub(super) async fn migrated_memory_pool() -> SqlitePool {
     pool
 }
 
+/// The image value of a project or group that has none.
+pub(super) fn no_image() -> ProjectImage {
+    ProjectImage {
+        path: None,
+        center_x: 5_000,
+        center_y: 5_000,
+        zoom: 10_000,
+        enabled: true,
+    }
+}
+
 pub(super) async fn insert_project_graph_fixture(pool: &SqlitePool) {
     sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, order_key)
-         VALUES ('group-a', 'Group A', 'lucide:folder', 'a1')",
+        "INSERT INTO project_groups (id, name, order_key)
+         VALUES ('group-a', 'Group A', 'a1')",
     )
     .execute(pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Project A', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
+        "INSERT INTO projects (id, name) VALUES ('project-a', 'Project A'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
     )
     .execute(pool)
     .await
@@ -146,6 +157,7 @@ mod conversion;
 mod custom_fields;
 mod dependency_cascade;
 mod emojis;
+mod images;
 mod placement;
 mod project_agents;
 mod project_lifecycle;

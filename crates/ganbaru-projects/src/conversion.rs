@@ -2,8 +2,8 @@
 //!
 //! The order keys, Calendar replication, task people, and project agents migrations leave `'pending:' || rowid` placeholders in every `sync_key`
 //! and dependency id, task event links included, and the order keys migration leaves
-//! icon references without the file size they now carry. This pass rewrites each placeholder to the key every device
-//! derives from the same row, and fills icon sizes from the vault files. It is idempotent, so a vault that is
+//! custom emojis without the file size they now carry. This pass rewrites each placeholder to the key every device
+//! derives from the same row, and fills emoji sizes from the vault files. It is idempotent, so a vault that is
 //! already converted is left unchanged.
 
 use std::path::Path;
@@ -11,10 +11,7 @@ use std::path::Path;
 use ganbaru_sync_contracts::PENDING_KEY_PREFIX;
 use sqlx::{AssertSqlSafe, Row, SqliteConnection, SqlitePool};
 
-use crate::icons::{
-    IconFile, MISSING_ICON_FALLBACK, PROJECT_ICON_REFERENCE_PREFIX, icon_asset_path,
-    inspect_project_icon, is_project_icon_path, project_icon_byte_size,
-};
+use crate::icons::{IconFile, inspect_project_icon, is_project_icon_path};
 use crate::keys::{
     custom_field_value_key, dependency_key, priority_key, project_agent_key, task_event_key,
     task_person_key, task_tag_key, view_preference_key,
@@ -25,11 +22,8 @@ use crate::keys::{
 pub struct ConversionReport {
     /// Placeholder keys rewritten to derived keys.
     pub rekeyed_rows: u64,
-    /// Icon and emoji references that received their file size.
-    pub sized_icons: u64,
-    /// Group and project icons reset because their reference is not a managed icon file or the file is missing or
-    /// too large.
-    pub reset_icons: u64,
+    /// Custom emojis that received their file size.
+    pub sized_emojis: u64,
     /// Custom emojis removed because their path is not a managed icon file or the file is missing or too large.
     pub removed_emojis: u64,
 }
@@ -120,14 +114,9 @@ pub async fn convert(pool: &SqlitePool, vault_root: &Path) -> Result<ConversionR
     for table in &KEYED_TABLES {
         report.rekeyed_rows += rekey_table(&mut tx, table).await?;
     }
-    for table in ["project_groups", "projects"] {
-        let (sized, reset) = size_icons(&mut tx, table, vault_root).await?;
-        report.sized_icons += sized;
-        report.reset_icons += reset;
-    }
     let (sized, removed) = size_emojis(&mut tx, vault_root).await?;
-    report.sized_icons += sized;
-    report.removed_emojis += removed;
+    report.sized_emojis = sized;
+    report.removed_emojis = removed;
     tx.commit()
         .await
         .map_err(|error| format!("commit projects conversion: {error}"))?;
@@ -236,54 +225,6 @@ async fn replace_dependency(
     .await
     .map_err(|error| format!("write project_task_dependencies key: {error}"))?;
     Ok(())
-}
-
-/// Fills icon sizes of groups or projects, resetting icons whose file cannot be stored. Returns the sized and reset
-/// counts.
-async fn size_icons(
-    conn: &mut SqliteConnection,
-    table: &'static str,
-    vault_root: &Path,
-) -> Result<(u64, u64), String> {
-    let rows = sqlx::query_as::<_, (String, String)>(AssertSqlSafe(format!(
-        "SELECT id, icon FROM {table} WHERE icon_byte_size IS NULL AND substr(icon, 1, ?) = ? ORDER BY id"
-    )))
-    .bind(PROJECT_ICON_REFERENCE_PREFIX.len() as i64)
-    .bind(PROJECT_ICON_REFERENCE_PREFIX)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(|error| format!("load {table} icons: {error}"))?;
-    let (mut sized, mut reset) = (0, 0);
-    for (id, icon) in rows {
-        let size = match icon_asset_path(&icon) {
-            Some(relative_path) => project_icon_byte_size(vault_root, relative_path)?,
-            None => None,
-        };
-        let result = match size {
-            Some(size) => {
-                sized += 1;
-                sqlx::query(AssertSqlSafe(format!(
-                    "UPDATE {table} SET icon_byte_size = ? WHERE id = ?"
-                )))
-                .bind(size)
-                .bind(&id)
-                .execute(&mut *conn)
-                .await
-            }
-            None => {
-                reset += 1;
-                sqlx::query(AssertSqlSafe(format!(
-                    "UPDATE {table} SET icon = ?, icon_byte_size = NULL WHERE id = ?"
-                )))
-                .bind(MISSING_ICON_FALLBACK)
-                .bind(&id)
-                .execute(&mut *conn)
-                .await
-            }
-        };
-        result.map_err(|error| format!("write {table} icon size: {error}"))?;
-    }
-    Ok((sized, reset))
 }
 
 /// Fills custom emoji sizes, removing emojis whose path is not a managed icon file or whose file cannot be stored.

@@ -90,14 +90,14 @@ import type {
   ProjectView,
   ProjectViewCreate,
 } from "$lib/projects/types";
+import { projectImageFromRow, type ProjectImageColumns } from "$lib/projects/image";
 import { isProjectViewType } from "$lib/projects/views";
 import { PROJECT_CUSTOM_FIELD_TYPES } from "$lib/projects/types";
 import { withLocalizedProjectsRefusal } from "$lib/projects/refusals";
 
-interface ProjectGroupRow {
+interface ProjectGroupRow extends ProjectImageColumns {
   id: string;
   name: string;
-  icon: string;
   color: number | null;
   order_key: string;
   collapsed: number;
@@ -105,11 +105,10 @@ interface ProjectGroupRow {
   updated_at: string;
 }
 
-interface ProjectRow {
+interface ProjectRow extends ProjectImageColumns {
   id: string;
   group_id: string | null;
   name: string;
-  icon: string;
   color: number | null;
   order_key: string;
   placed: boolean;
@@ -508,7 +507,7 @@ function mapGroup(row: ProjectGroupRow): ProjectGroup {
   return {
     id: row.id,
     name: row.name,
-    icon: row.icon,
+    image: projectImageFromRow(row),
     color: optionalNumber(row.color),
     orderKey: row.order_key,
     collapsed: row.collapsed !== 0,
@@ -522,7 +521,7 @@ function mapProject(row: ProjectRow): Project {
     id: row.id,
     groupId: row.group_id,
     name: row.name,
-    icon: row.icon,
+    image: projectImageFromRow(row),
     color: optionalNumber(row.color),
     orderKey: row.order_key,
     placed: row.placed,

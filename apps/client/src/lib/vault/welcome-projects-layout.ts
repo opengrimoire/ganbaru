@@ -1,7 +1,6 @@
 /**
  * Layout math of the welcome Projects scene: how far the task list scrolls sideways, where an open cell menu
- * sits, where the project settings rest for each control, and where the color palette opens, all from
- * measured boxes in logical canvas pixels.
+ * sits, and where the project settings rest for each control, all from measured boxes in logical canvas pixels.
  */
 import { welcomeSwipeReach } from "./welcome-cursor";
 import { PROJECTS_DESKTOP_SETTINGS_PLAYS, PROJECTS_SETTINGS_TARGETS, type ProjectsSettingsTarget } from "./welcome-projects-scene";
@@ -11,17 +10,12 @@ import { welcomeSwipePlay, type WelcomeScrollPlay } from "./welcome-timeline";
 const DEFAULTS_SCROLL_PAD = 4;
 /** Room kept above or below a settings control once the settings scroll it into view. */
 const CONTROL_SCROLL_PAD = 8;
-/** Room kept so a popover that just fits by measure still fits after rounding. */
-const FIT_SLACK_PX = 1;
 
 /** A cell menu's edge margin and its gap from the cell, as the list's cell menus place themselves. */
 const CELL_MENU_MARGIN = 8;
 const CELL_MENU_GAP = 6;
 /** Room kept beside a cell once the list scrolls it into view. */
 const CELL_SCROLL_PAD = 12;
-/** The color palette's edge margin and its padding, whose half is its gap from the trigger, as the picker places it. */
-const PALETTE_EDGE = 8;
-const PALETTE_PADDING_REM = 0.5;
 
 /** A trigger, a viewport, or a section measured within its positioned parent or the canvas, in logical pixels. */
 export interface Box {
@@ -53,14 +47,11 @@ export interface SettingsLayout {
   contentHeight: number;
   defaultsTop: number;
   controls: Record<ProjectsSettingsTarget, Box>;
-  paletteWidth: number;
-  paletteHeight: number;
   durationMenuHeight: number;
   pomodoroMenuHeight: number;
   durationMenuWidth: number;
   pomodoroMenuWidth: number;
   playlistMenuHeight: number;
-  rem: number;
 }
 
 /** A placed popover's top left corner on the canvas. */
@@ -123,24 +114,18 @@ export function projectsCellMenuPlace(input: {
 
 /**
  * Where the settings rest for each control: the Defaults heading at the top for the event name, then for every other
- * control the least scroll from the one before that brings it into view. The color also keeps room for its palette
- * below or above it on the canvas, so the palette never covers its own trigger on a short canvas. A control that
- * already shows whole where the settings rest, with room for the color's palette, keeps them there, so its scroll has
- * nowhere to go. `panelTop` is the settings panel's top on the canvas. A phone's finger, with `touch`, swipes past the
- * least scroll by its reach of the settings' height when that keeps the control in view, as a person's stroke goes past
- * the least it needs.
+ * control the least scroll from the one before that brings it into view. A control that already shows whole where the
+ * settings rest keeps them there, so its scroll has nowhere to go. A phone's finger, with `touch`, swipes past the
+ * least scroll by its reach of the settings' height when that keeps the control in view, as a person's stroke goes
+ * past the least it needs.
  */
 export function projectsSettingsOffsets(
   layout: SettingsLayout,
-  panelTop: number,
-  canvasH: number,
   touch = false,
 ): Record<ProjectsSettingsTarget, number> {
   const viewportHeight = layout.viewport.height;
   const maxScroll = Math.max(0, layout.contentHeight - viewportHeight);
   const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
-  const base = panelTop + layout.viewport.top;
-  const paletteGap = (PALETTE_PADDING_REM / 2) * layout.rem;
   const offsets = {} as Record<ProjectsSettingsTarget, number>;
   let previous = 0;
   for (const target of PROJECTS_SETTINGS_TARGETS) {
@@ -151,25 +136,9 @@ export function projectsSettingsOffsets(
       offset = shows ? previous : clamp(layout.defaultsTop - DEFAULTS_SCROLL_PAD);
     } else {
       const pad = CONTROL_SCROLL_PAD;
-      let low = clamp(box.top + box.height + pad - viewportHeight);
-      let high = Math.max(low, clamp(box.top - pad));
-      let paletteFits = true;
-      if (target === "color") {
-        const belowLow = base + box.top + box.height + paletteGap + layout.paletteHeight + PALETTE_EDGE - canvasH + FIT_SLACK_PX;
-        const aboveHigh = base + box.top - paletteGap - layout.paletteHeight - PALETTE_EDGE - FIT_SLACK_PX;
-        const nearest = (from: number, to: number) => Math.min(to, Math.max(from, previous));
-        const below = belowLow <= high ? { low: Math.max(low, belowLow), high } : null;
-        const above = aboveHigh >= low ? { low, high: Math.min(high, aboveHigh) } : null;
-        const fits = [below, above].filter((range): range is { low: number; high: number } => range !== null && range.low <= range.high);
-        if (fits.length > 0) {
-          const best = fits.reduce((chosen, range) =>
-            Math.abs(nearest(range.low, range.high) - previous) < Math.abs(nearest(chosen.low, chosen.high) - previous) ? range : chosen);
-          low = best.low;
-          high = best.high;
-          paletteFits = fits.some((range) => previous >= range.low && previous <= range.high);
-        }
-      }
-      if (shows && paletteFits) offset = previous;
+      const low = clamp(box.top + box.height + pad - viewportHeight);
+      const high = Math.max(low, clamp(box.top - pad));
+      if (shows) offset = previous;
       else offset = touch ? welcomeSwipeReach({ low, high }, previous, viewportHeight) : Math.min(high, Math.max(low, previous));
     }
     offsets[target] = offset;
@@ -204,28 +173,4 @@ export function projectsSettingsPlays(
     previous = next;
   }
   return plays;
-}
-
-/**
- * The color palette's place: below its trigger when it fits, above it otherwise, and kept on the canvas. The trigger
- * is on the canvas at the settings' current scroll.
- */
-export function projectsPalettePlace(
-  trigger: { top: number; left: number; bottom: number },
-  layout: Pick<SettingsLayout, "paletteWidth" | "paletteHeight" | "rem">,
-  canvasW: number,
-  canvasH: number,
-): CanvasPlace {
-  const { paletteWidth, paletteHeight } = layout;
-  const offset = (PALETTE_PADDING_REM / 2) * layout.rem;
-  const maxLeft = Math.max(PALETTE_EDGE, canvasW - paletteWidth - PALETTE_EDGE);
-  const left = Math.min(Math.max(PALETTE_EDGE, trigger.left), maxLeft);
-  const belowTop = trigger.bottom + offset;
-  const aboveTop = trigger.top - paletteHeight - offset;
-  const top = belowTop + paletteHeight + PALETTE_EDGE <= canvasH
-    ? belowTop
-    : aboveTop >= PALETTE_EDGE
-      ? aboveTop
-      : Math.max(PALETTE_EDGE, canvasH - paletteHeight - PALETTE_EDGE);
-  return { left, top };
 }

@@ -836,7 +836,7 @@
     try {
       const asset = uploadAdapter
         ? await uploadAdapter.pickImageFile()
-        : await pickProjectIconImageFile();
+        : await pickProjectIconImageFile(t("projects.iconPicker.uploadImage"));
       if (asset && uploadAdapter?.selectPickedAssetImmediately) {
         await uploadAdapter.selectAsset(asset);
         if (session === pickerSession) closePicker(pickerInteractionSource);
@@ -932,7 +932,7 @@
     }
     customEmojiError = null;
     try {
-      customEmojiDraft = await pickProjectIconImageFile();
+      customEmojiDraft = await pickProjectIconImageFile(t("projects.iconPicker.uploadImage"));
     } catch (error) {
       customEmojiError = userErrorMessage(error, t("projects.iconPicker.uploadSaveFailed"));
     }

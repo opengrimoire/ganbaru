@@ -26,7 +26,7 @@ Groups organize projects, and a project may also stand outside every group. Sett
 | Project views that can be added, renamed, reordered, and removed, with autosaved filters per view | Implemented |
 | Embedded web page views | Planned |
 | Filters, sorting, grouping, selection, bulk actions, and custom columns | Implemented |
-| Project defaults, statuses, priorities, tags, custom fields, and icons | Implemented |
+| Project defaults, statuses, priorities, tags, custom fields, and pictures | Implemented |
 | User-defined project templates | Planned |
 | Task scheduling and task-event links | Implemented |
 | Focus and break playlist defaults | Implemented |

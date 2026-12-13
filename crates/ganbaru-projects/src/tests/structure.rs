@@ -130,14 +130,14 @@ fn delete_status_rejects_last_project_status() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key)
-             VALUES ('group-empty', 'Group Empty', 'lucide:folder', 'a1')",
+            "INSERT INTO project_groups (id, name, order_key)
+             VALUES ('group-empty', 'Group Empty', 'a1')",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-empty', 'Project Empty', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project-empty', 'Project Empty'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
         )
         .execute(&pool)
         .await
@@ -305,8 +305,8 @@ fn reordering_groups_requires_every_group_and_keeps_modified_times() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key, updated_at)
-             VALUES ('group-b', 'Group B', 'lucide:folder', 'a2', '2026-01-01T00:00:00.000Z')",
+            "INSERT INTO project_groups (id, name, order_key, updated_at)
+             VALUES ('group-b', 'Group B', 'a2', '2026-01-01T00:00:00.000Z')",
         )
         .execute(&pool)
         .await
@@ -358,8 +358,8 @@ fn reordering_group_projects_covers_inactive_projects_of_that_group_only() {
         insert_project_graph_fixture(&pool).await;
         for (id, status, hidden) in [("project-b", "active", 1), ("project-c", "archived", 0)] {
             sqlx::query(
-                "INSERT INTO projects (id, name, icon, status, updated_at)
-                 VALUES (?1, ?1, 'lucide:folder', ?2, '2026-01-01T00:00:00.000Z');
+                "INSERT INTO projects (id, name, status, updated_at)
+                 VALUES (?1, ?1, ?2, '2026-01-01T00:00:00.000Z');
                  INSERT INTO collab_placements (id, group_id, order_key, hidden)
                  VALUES (?1, 'group-a', 'a1', ?3)",
             )
@@ -430,7 +430,7 @@ fn reordering_ungrouped_projects_leaves_grouped_ones_alone() {
         insert_project_graph_fixture(&pool).await;
         for (id, order_key) in [("loose-a", "a1"), ("loose-b", "a2")] {
             sqlx::query(
-                "INSERT INTO projects (id, name, icon) VALUES (?1, ?1, 'lucide:folder');
+                "INSERT INTO projects (id, name) VALUES (?1, ?1);
                  INSERT INTO collab_placements (id, group_id, order_key) VALUES (?1, NULL, ?2)",
             )
             .bind(id)

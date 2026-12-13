@@ -1,10 +1,10 @@
-//! Projects value rules shared by the manifest and the engine: column bounds, the managed icon
-//! file reference, and the adapter checking values the column types cannot express.
+//! Projects value rules shared by the manifest and the engine: column bounds, the managed image
+//! file path, and the adapter checking values the column types cannot express.
 //!
-//! A managed icon file is stored as `project-icons/{sha256}.{ext}`, the class name of
-//! [`ICON_CLASS`] followed by the engine's asset file name. Group and project icons prefix it with
-//! `asset:` and custom emojis store it bare, so a reference names exactly one content-addressed
-//! file and never an arbitrary path.
+//! A managed image file is stored as `project-icons/{sha256}.{ext}`, the class name of
+//! [`ICON_CLASS`] followed by the engine's asset file name. Group and project images and custom
+//! emojis store that path, so a value names exactly one content-addressed file and never an
+//! arbitrary path.
 
 use std::fmt;
 
@@ -40,7 +40,7 @@ pub const MAX_ID_CHARS: usize = 128;
 /// Characters in a name.
 pub const MAX_NAME_CHARS: usize = 1_000;
 
-/// Characters in an icon reference or emoji asset path.
+/// Characters in an image or emoji asset path.
 pub const MAX_ICON_CHARS: usize = 500;
 
 /// Characters in a task or checklist title.
@@ -70,10 +70,10 @@ pub const MAX_RELATIVE_PATH_CHARS: usize = 2_048;
 /// Characters in a repository identity, the schema bound.
 pub const MAX_REPOSITORY_IDENTITY_CHARS: usize = 1_024;
 
-/// Bytes in a project icon or custom emoji file, the asset class bound.
+/// Bytes in a project image or custom emoji file, the asset class bound.
 pub const MAX_ICON_FILE_BYTES: u32 = 3 * 1024 * 1024;
 
-/// Bytes in a project icon or custom emoji file, the schema bound.
+/// Bytes in a project image or custom emoji file, the schema bound.
 pub const MAX_ICON_BYTES: i64 = MAX_ICON_FILE_BYTES as i64;
 
 /// Selected options in one multi-select value.
@@ -85,13 +85,17 @@ pub const MAX_PERSON_ENTRIES: usize = 100;
 /// Characters in the outside name of a person custom field entry.
 pub const MAX_PERSON_NAME_CHARS: usize = 200;
 
-/// Prefix of a group or project icon that references a managed icon file.
-pub const ICON_REFERENCE_PREFIX: &str = "asset:";
+/// One in the fixed point of image crops: a center of ten thousand is the far edge of the image,
+/// and a zoom of ten thousand fills the square with it.
+pub const IMAGE_UNIT: i64 = 10_000;
 
-/// Content types a project icon or custom emoji file may have.
+/// Largest zoom of an image crop, in ten thousandths.
+pub const IMAGE_MAX_ZOOM: i64 = 4 * IMAGE_UNIT;
+
+/// Content types a project image or custom emoji file may have.
 pub const ICON_CONTENT_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 
-/// A path that is not a managed project icon file, or that cannot name an asset.
+/// A path that is not a managed project image file, or that cannot name an asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidIconPath;
 
@@ -99,7 +103,7 @@ impl fmt::Display for InvalidIconPath {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "project icon must be a managed {} file of a supported image",
+            "project image must be a managed {} file of a supported image",
             ICON_CLASS.name
         )
     }
@@ -107,7 +111,7 @@ impl fmt::Display for InvalidIconPath {
 
 impl std::error::Error for InvalidIconPath {}
 
-/// The file a managed project icon path names.
+/// The file a managed project image path names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IconFile {
     /// Lowercase hex SHA-256 of the file bytes.
@@ -164,14 +168,6 @@ pub fn parse_icon_path(path: &str) -> Result<IconFile, InvalidIconPath> {
         return Err(InvalidIconPath);
     }
     Ok(file)
-}
-
-/// The file a group or project icon names: `None` for an icon that is not a managed file
-/// reference, and an error for an `asset:` reference that is not exactly a managed icon path.
-pub fn parse_icon_reference(icon: &str) -> Result<Option<IconFile>, InvalidIconPath> {
-    icon.strip_prefix(ICON_REFERENCE_PREFIX)
-        .map(parse_icon_path)
-        .transpose()
 }
 
 /// Prefix of a custom field icon.
@@ -283,17 +279,16 @@ fn required_identity(value: &Value, what: &'static str) -> Result<(), AdapterErr
     })
 }
 
-/// The managed file asset a group or project icon value names, or `None` for an icon that names
-/// no file. A size belongs only to a managed icon reference, and a reference needs its size.
-fn icon_asset(value: &Value, what: &'static str) -> Result<Option<AssetRef>, AdapterError> {
-    let (icon, size) = match fields(value, what)? {
-        [Field::Text(icon), Field::Null] => (icon, None),
-        [Field::Text(icon), Field::Integer(size)] => (icon, Some(*size)),
-        _ => return Err(AdapterError(what)),
-    };
-    match (parse_icon_reference(icon), size) {
-        (Ok(None), None) => Ok(None),
-        (Ok(Some(file)), Some(size)) => sized_icon_asset(&file, size, what).map(Some),
+/// The managed file asset a group or project image value names, or `None` without an image. The
+/// path and its size are present together.
+fn image_asset(value: &Value, what: &'static str) -> Result<Option<AssetRef>, AdapterError> {
+    let [path, size, _center_x, _center_y, _zoom, _enabled] = fields(value, what)?;
+    match (path, size) {
+        (Field::Null, Field::Null) => Ok(None),
+        (Field::Text(path), Field::Integer(size)) => {
+            let file = parse_icon_path(path).map_err(|_| AdapterError(what))?;
+            sized_icon_asset(&file, *size, what).map(Some)
+        }
         _ => Err(AdapterError(what)),
     }
 }
@@ -395,8 +390,8 @@ fn validate_pomodoro_defaults(value: &Value) -> Result<(), AdapterError> {
 }
 
 fn validate_project(group: GroupId, value: &Value) -> Result<(), AdapterError> {
-    if group == project_group::ICON {
-        icon_asset(value, "project icon").map(|_| ())
+    if group == project_group::IMAGE {
+        image_asset(value, "project image").map(|_| ())
     } else if group == project_group::STATUS {
         let [status] = fields(value, "project status")?;
         one_of(status, allowed::PROJECT_STATUSES, "project status")
@@ -699,8 +694,8 @@ impl DomainAdapter for ProjectsAdapter {
 
     fn asset_groups(&self, table: TableId) -> &'static [GroupId] {
         match table {
-            GROUPS_TABLE => &[group_group::ICON],
-            PROJECTS_TABLE => &[project_group::ICON],
+            GROUPS_TABLE => &[group_group::IMAGE],
+            PROJECTS_TABLE => &[project_group::IMAGE],
             EMOJIS_TABLE => &[emoji_group::ASSET],
             _ => &[],
         }
@@ -713,8 +708,10 @@ impl DomainAdapter for ProjectsAdapter {
         value: &Value,
     ) -> Result<Vec<AssetRef>, AdapterError> {
         let asset = match table {
-            GROUPS_TABLE if group == group_group::ICON => icon_asset(value, "project group icon")?,
-            PROJECTS_TABLE if group == project_group::ICON => icon_asset(value, "project icon")?,
+            GROUPS_TABLE if group == group_group::IMAGE => {
+                image_asset(value, "project group image")?
+            }
+            PROJECTS_TABLE if group == project_group::IMAGE => image_asset(value, "project image")?,
             EMOJIS_TABLE if group == emoji_group::ASSET => Some(emoji_asset(value)?),
             _ => None,
         };
@@ -759,8 +756,8 @@ impl DomainAdapter for ProjectsAdapter {
 
     fn validate(&self, table: TableId, group: GroupId, value: &Value) -> Result<(), AdapterError> {
         match table {
-            GROUPS_TABLE if group == group_group::ICON => {
-                icon_asset(value, "project group icon").map(|_| ())
+            GROUPS_TABLE if group == group_group::IMAGE => {
+                image_asset(value, "project group image").map(|_| ())
             }
             PROJECTS_TABLE => validate_project(group, value),
             FOLDERS_TABLE => validate_folder(group, value),
@@ -1464,34 +1461,44 @@ mod tests {
         );
     }
 
-    #[test]
-    fn icon_sizes_belong_only_to_managed_icons() {
-        let adapter = ProjectsAdapter;
-        let managed = value(vec![
-            text(&format!("asset:project-icons/{DIGEST}.png")),
-            Field::Integer(10),
-        ]);
-        assert!(
-            adapter
-                .validate(PROJECTS_TABLE, project_group::ICON, &managed)
-                .is_ok()
-        );
-        for invalid in [
-            value(vec![text("folder"), Field::Integer(10)]),
-            value(vec![
-                text(&format!("asset:project-icons/{DIGEST}.png")),
-                Field::Null,
-            ]),
-        ] {
-            assert!(
-                adapter
-                    .validate(PROJECTS_TABLE, project_group::ICON, &invalid)
-                    .is_err()
-            );
-        }
+    const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// An image group value of `path` and `size` with the crop that fills the square.
+    fn image(path: Field, size: Field) -> Value {
+        value(vec![
+            path,
+            size,
+            Field::Integer(IMAGE_UNIT / 2),
+            Field::Integer(IMAGE_UNIT / 2),
+            Field::Integer(IMAGE_UNIT),
+            Field::Integer(1),
+        ])
     }
 
-    const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    #[test]
+    fn an_image_has_its_path_and_size_together() {
+        let adapter = ProjectsAdapter;
+        let path = text(&icon_path(DIGEST, "image/png").unwrap());
+        for (table, group) in [
+            (GROUPS_TABLE, group_group::IMAGE),
+            (PROJECTS_TABLE, project_group::IMAGE),
+        ] {
+            for valid in [
+                image(path.clone(), Field::Integer(10)),
+                image(Field::Null, Field::Null),
+            ] {
+                assert!(adapter.validate(table, group, &valid).is_ok());
+            }
+            for invalid in [
+                image(path.clone(), Field::Null),
+                image(Field::Null, Field::Integer(10)),
+                image(text("lucide:folder"), Field::Integer(10)),
+                value(vec![path.clone(), Field::Integer(10)]),
+            ] {
+                assert!(adapter.validate(table, group, &invalid).is_err());
+            }
+        }
+    }
 
     #[test]
     fn icon_paths_round_trip_every_content_type() {
@@ -1500,10 +1507,6 @@ mod tests {
             let file = parse_icon_path(&path).unwrap();
             assert_eq!(file.sha256, DIGEST);
             assert_eq!(file.content_type, content_type);
-            assert_eq!(
-                parse_icon_reference(&format!("asset:{path}")).unwrap(),
-                Some(file)
-            );
         }
         assert!(icon_path(DIGEST, "image/gif").is_err());
     }
@@ -1520,44 +1523,37 @@ mod tests {
             format!("music/artwork/{DIGEST}.png"),
             format!("/project-icons/{DIGEST}.png"),
             format!(" project-icons/{DIGEST}.png"),
+            format!("asset:project-icons/{DIGEST}.png"),
             "project-icons/abcdef.png".to_string(),
             "project-icons/".to_string(),
         ] {
             assert!(parse_icon_path(&path).is_err(), "{path} parsed");
         }
-        assert_eq!(parse_icon_reference("lucide:folder"), Ok(None));
-        assert_eq!(parse_icon_reference("none"), Ok(None));
-        assert!(parse_icon_reference("asset:quick-notes/images/a.png").is_err());
     }
 
     #[test]
-    fn asset_refs_parse_each_icon_column_form() {
+    fn asset_refs_name_the_image_and_emoji_files() {
         let adapter = ProjectsAdapter;
-        let reference = |path: &str| text(&format!("asset:{path}"));
         let path = icon_path(DIGEST, "image/webp").unwrap();
         for (table, group) in [
-            (GROUPS_TABLE, group_group::ICON),
-            (PROJECTS_TABLE, project_group::ICON),
+            (GROUPS_TABLE, group_group::IMAGE),
+            (PROJECTS_TABLE, project_group::IMAGE),
         ] {
             assert_eq!(adapter.asset_groups(table), &[group]);
             let refs = adapter
-                .asset_refs(
-                    table,
-                    group,
-                    &value(vec![reference(&path), Field::Integer(42)]),
-                )
+                .asset_refs(table, group, &image(text(&path), Field::Integer(42)))
                 .unwrap();
             assert_eq!(refs.len(), 1);
             assert_eq!(refs[0].class(), &ICON_CLASS);
             assert_eq!(refs[0].sha256(), DIGEST);
             assert_eq!(refs[0].content_type(), "image/webp");
             assert_eq!(refs[0].byte_size(), 42);
-            let named = value(vec![text("lucide:folder"), Field::Null]);
-            assert!(adapter.asset_refs(table, group, &named).unwrap().is_empty());
-            let foreign = value(vec![
-                reference(&format!("music/artwork/{DIGEST}.png")),
+            let none = image(Field::Null, Field::Null);
+            assert!(adapter.asset_refs(table, group, &none).unwrap().is_empty());
+            let foreign = image(
+                text(&format!("music/artwork/{DIGEST}.png")),
                 Field::Integer(42),
-            ]);
+            );
             assert!(adapter.asset_refs(table, group, &foreign).is_err());
             assert!(adapter.validate(table, group, &foreign).is_err());
         }
@@ -1589,24 +1585,23 @@ mod tests {
     }
 
     #[test]
-    fn icon_assets_respect_the_class_bound() {
+    fn image_files_respect_the_class_bound() {
         let adapter = ProjectsAdapter;
-        let path = icon_path(DIGEST, "image/png").unwrap();
-        let reference = text(&format!("asset:{path}"));
-        let largest = value(vec![
-            reference.clone(),
+        let path = text(&icon_path(DIGEST, "image/png").unwrap());
+        let largest = image(
+            path.clone(),
             Field::Integer(i64::from(ICON_CLASS.max_bytes)),
-        ]);
+        );
         assert!(
             adapter
-                .asset_refs(PROJECTS_TABLE, project_group::ICON, &largest)
+                .asset_refs(PROJECTS_TABLE, project_group::IMAGE, &largest)
                 .is_ok()
         );
         for size in [0, i64::from(ICON_CLASS.max_bytes) + 1, -1] {
-            let invalid = value(vec![reference.clone(), Field::Integer(size)]);
+            let invalid = image(path.clone(), Field::Integer(size));
             assert!(
                 adapter
-                    .asset_refs(PROJECTS_TABLE, project_group::ICON, &invalid)
+                    .asset_refs(PROJECTS_TABLE, project_group::IMAGE, &invalid)
                     .is_err()
             );
         }

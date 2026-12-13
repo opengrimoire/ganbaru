@@ -15,7 +15,7 @@ async fn insert_destination(pool: &SqlitePool) {
     let statements = [
         (
             "project",
-            "INSERT INTO projects (id, name, icon) VALUES ('project-b', 'Project B', 'lucide:folder');
+            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B');
              INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
         ),
         (

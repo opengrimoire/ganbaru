@@ -2,7 +2,6 @@
   import { onMount, tick } from "svelte";
   import ZoomIn from "@lucide/svelte/icons/zoom-in";
   import ZoomOut from "@lucide/svelte/icons/zoom-out";
-  import { profileImageAssetUrl } from "$lib/api/profile-image";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     activateModalFocus,
@@ -26,16 +25,19 @@
   import { portal } from "$lib/utils/portal";
 
   /**
-   * Positions and zooms a profile picture inside its frame. It leaves its place in the page for the nearest floating root,
+   * Positions and zooms a picture inside its frame. It leaves its place in the page for the nearest floating root,
    * or the body, so a container around the caller neither clips it nor offsets it.
    */
   let {
     imagePath,
+    loadImageUrl,
     initialCrop,
     onApply,
     onCancel,
   }: {
     imagePath: string;
+    /** Reads the image bytes as a URL the page can show. */
+    loadImageUrl: (path: string) => Promise<string>;
     initialCrop: ProfileImageCrop;
     onApply: (crop: ProfileImageCrop) => void;
     onCancel: () => void;
@@ -77,7 +79,7 @@
     let active = true;
     imageUrl = null;
     imageFailed = false;
-    void profileImageAssetUrl(imagePath)
+    void loadImageUrl(imagePath)
       .then((url) => {
         if (active) imageUrl = url;
       })
@@ -264,16 +266,16 @@
     style="--foreground: var(--card-foreground);"
     role="dialog"
     aria-modal="true"
-    aria-labelledby="profile-image-crop-title"
-    aria-describedby="profile-image-crop-hint"
+    aria-labelledby="picture-crop-title"
+    aria-describedby="picture-crop-hint"
     tabindex="-1"
     onclick={(event) => event.stopPropagation()}
   >
     <div>
-      <h2 id="profile-image-crop-title" class="mb-1 text-[1rem] font-semibold text-foreground">
+      <h2 id="picture-crop-title" class="mb-1 text-[1rem] font-semibold text-foreground">
         {t("settings.profileIdentity.cropTitle")}
       </h2>
-      <p id="profile-image-crop-hint" class="text-[0.8rem] text-muted-foreground">
+      <p id="picture-crop-hint" class="text-[0.8rem] text-muted-foreground">
         {t("settings.profileIdentity.cropHint")}
       </p>
     </div>

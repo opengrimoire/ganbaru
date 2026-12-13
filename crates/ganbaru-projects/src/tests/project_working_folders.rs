@@ -4,12 +4,11 @@ use sqlx::SqlitePool;
 use std::fs;
 use std::path::PathBuf;
 
-fn project_create(id: &str) -> ProjectCreate {
+pub(super) fn project_create(id: &str) -> ProjectCreate {
     ProjectCreate {
         id: id.to_string(),
         group_id: None,
         name: "Created test".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
         placement: crate::order::OrderPlacement::End,
         default_event_name: None,
@@ -113,9 +112,9 @@ async fn location(pool: &SqlitePool, working_folder_id: &str) -> Option<(String,
 /// Inserts the groups `group-a` and `group-b`.
 async fn insert_groups(pool: &SqlitePool) {
     sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, order_key) VALUES
-            ('group-a', 'Group A', 'lucide:folder', 'a1'),
-            ('group-b', 'Group B', 'lucide:folder', 'a2')",
+        "INSERT INTO project_groups (id, name, order_key) VALUES
+            ('group-a', 'Group A', 'a1'),
+            ('group-b', 'Group B', 'a2')",
     )
     .execute(pool)
     .await
@@ -198,7 +197,7 @@ fn a_replicated_folder_claims_its_own_location_once() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-remote', 'Shared', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-remote', 'group-a', 'a5')",
+            "INSERT INTO projects (id, name) VALUES ('project-remote', 'Shared'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-remote', 'group-a', 'a5')",
         )
         .execute(&pool)
         .await
@@ -294,7 +293,7 @@ fn a_joined_project_folder_claims_a_safe_name_from_hostile_remote_rows() {
             ("joined-case", "projects/Launch", "Launch", "Launch 2"),
         ];
         for (index, (project, stored_path, display_name, expected)) in cases.iter().enumerate() {
-            sqlx::query("INSERT INTO projects (id, name, icon) VALUES (?, ?, 'lucide:folder')")
+            sqlx::query("INSERT INTO projects (id, name) VALUES (?, ?)")
                 .bind(project)
                 .bind(display_name)
                 .execute(&pool)

@@ -4,15 +4,15 @@
 
 Project settings can define:
 
-- Name and managed icon or emoji.
-- Default event color, optional event name, and timed duration or all-day behavior.
+- Name and picture.
+- Optional event name, and timed duration or all-day behavior. Events take the project's color.
 - Default Pomodoro mode and custom rhythm.
 - Global or project-specific idle behavior.
 - Focus, short break, and long break playlists and soundscapes.
 - Project-local statuses, priorities, tags, and custom fields.
 - Working folders where the platform supports them.
 
-Creating a project or group asks only for its name; Enter creates it. Like a person, a project or group is shown by the initials of its name on its color, starting with an automatic color that differs from its neighbors. The welcome tour asks for the projects the person works on, grouped if they like, and creates them when they move on. New projects default to no event name, the balanced Pomodoro preset, global idle behavior, and no playlists, and start with a General section plus the default statuses and priorities.
+Creating a project or group asks only for its name; Enter creates it. Like a person, a project or group is shown by the initials of its name on its color, starting with an automatic color that differs from its neighbors, unless it has an image that is set to show. Both are edited in the same picture panel as the [profile picture](../profile.md): a project's in Project settings, a group's in the Projects section of Settings. The color stays stored beside the image and is also the color of the project's events. The welcome tour asks for the projects the person works on, grouped if they like, and creates them when they move on. New projects default to no event name, the balanced Pomodoro preset, global idle behavior, and no playlists, and start with a General section plus the default statuses and priorities.
 
 Playlist selectors list real Music playlists. Choosing a playlist plays it automatically during that phase; choosing None means silence. On platforms with soundscapes, each phase also chooses None (the default) or a soundscape, independently of its playlist. A missing or deleted playlist or soundscape remains an explicit unavailable assignment with a repair path. Track-level settings stay in Music playlist membership data; see [Music automation](../music/automation.md).
 

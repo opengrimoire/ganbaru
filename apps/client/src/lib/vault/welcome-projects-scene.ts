@@ -1,7 +1,7 @@
 /**
  * Timing for the welcome scene on Projects, and the Novel project the welcome scenes on Projects and on tasks share. From
- * the project's List view, Project settings open on Event defaults, where an event name is typed, a color, a duration,
- * and a Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, the settings
+ * the project's List view, Project settings open on Event defaults, where an event name is typed, a duration and a
+ * Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, the settings
  * scrolling each control into view before its tap. Then in the Calendar, an event is dragged out and its panel opens,
  * where picking the Novel project gives the event every default just set: its name, color, length, Pomodoro, and
  * playlists, and the event is saved.
@@ -70,7 +70,7 @@ export type ProjectsSceneTask =
 export type ProjectsScenePhase = "focus" | "short-break" | "long-break";
 
 /** The Event defaults pickers the scene opens in the settings. */
-export type ProjectsScenePicker = "color" | "duration" | "pomodoro" | ProjectsScenePhase;
+export type ProjectsScenePicker = "duration" | "pomodoro" | ProjectsScenePhase;
 
 /** The Event defaults controls the settings scroll into view, one at a time, before their taps. */
 export type ProjectsSettingsTarget = "name" | ProjectsScenePicker;
@@ -78,7 +78,6 @@ export type ProjectsSettingsTarget = "name" | ProjectsScenePicker;
 /** The settings controls in the order the scene uses them, which is their order in Event defaults. */
 export const PROJECTS_SETTINGS_TARGETS: readonly ProjectsSettingsTarget[] = [
   "name",
-  "color",
   "duration",
   "pomodoro",
   "focus",
@@ -127,7 +126,7 @@ export const PROJECTS_TASKS: readonly ProjectsSceneTaskEntry[] = [
   { key: "researchSetting", status: "backlog", priority: "low", start: null, due: 9 },
 ];
 
-/** The project's event color once it is picked, a palette slot. */
+/** The project's color, a palette slot, which its events take. */
 export const PROJECTS_COLOR = 14;
 
 /** The project's default duration once it is picked, in minutes. */
@@ -160,52 +159,44 @@ export const PROJECTS_BEATS = {
   nameTap: 4270,
   nameTypeStart: 5010,
   nameTypeEnd: 5910,
-  /**
-   * The settings scroll the color into view with room for its palette, a tap opens the palette, a tap picks a swatch,
-   * which closes the palette.
-   */
-  colorScrollStart: 6660,
-  colorScrollEnd: 7930,
-  colorTap: 8630,
-  colorPick: 9930,
-  /** Each of the other pickers is scrolled into view, opens with a tap, and a tap picks an option. */
-  durationScrollStart: 10630,
-  durationScrollEnd: 11900,
-  durationTap: 12600,
-  durationPick: 13800,
-  pomodoroScrollStart: 14200,
-  pomodoroScrollEnd: 15470,
-  pomodoroTap: 16170,
-  pomodoroPick: 17370,
-  focusScrollStart: 17770,
-  focusScrollEnd: 19040,
-  focusTap: 19740,
-  focusPick: 21040,
-  shortBreakScrollStart: 21440,
-  shortBreakScrollEnd: 22710,
-  shortBreakTap: 23410,
-  shortBreakPick: 24610,
-  longBreakScrollStart: 25010,
-  longBreakScrollEnd: 26280,
-  longBreakTap: 26980,
-  longBreakPick: 28180,
+  /** Each picker is scrolled into view, opens with a tap, and a tap picks an option. */
+  durationScrollStart: 6660,
+  durationScrollEnd: 7930,
+  durationTap: 8630,
+  durationPick: 9830,
+  pomodoroScrollStart: 10230,
+  pomodoroScrollEnd: 11500,
+  pomodoroTap: 12200,
+  pomodoroPick: 13400,
+  focusScrollStart: 13800,
+  focusScrollEnd: 15070,
+  focusTap: 15770,
+  focusPick: 17070,
+  shortBreakScrollStart: 17470,
+  shortBreakScrollEnd: 18740,
+  shortBreakTap: 19440,
+  shortBreakPick: 20640,
+  longBreakScrollStart: 21040,
+  longBreakScrollEnd: 22310,
+  longBreakTap: 23010,
+  longBreakPick: 24210,
   /** Save settings saves the defaults and turns back to its idle color, and the close button then closes the panel. */
-  settingsSaveTap: 29480,
-  settingsCloseTap: 30880,
+  settingsSaveTap: 25510,
+  settingsCloseTap: 26910,
   /** A click on the Calendar's tab, or a switch to it from the phone's tab count, and the list gives way to the Calendar. */
-  calendarTap: 31980,
-  calendarIn: 32280,
+  calendarTap: 28010,
+  calendarIn: 28310,
   /** A press drags an event out over the empty hour, and letting go opens the event panel on it. */
-  createStart: 33180,
-  createEnd: 33880,
-  panelOpen: 34030,
+  createStart: 29210,
+  createEnd: 29910,
+  panelOpen: 30060,
   /** The project trigger, then the Personal group, then Novel, which gives the event the project's defaults. */
-  projectTap: 35030,
-  groupTap: 36130,
-  projectPick: 37230,
+  projectTap: 31060,
+  groupTap: 32160,
+  projectPick: 33260,
   /** Once the event shows the project's defaults, Save saves the event and closes the panel. */
-  eventSaveTap: 39030,
-  end: 40430,
+  eventSaveTap: 35060,
+  end: 36460,
 } as const;
 
 const B = PROJECTS_BEATS;
@@ -264,7 +255,6 @@ export const PROJECTS_DESKTOP_SETTINGS_PLAYS: Partial<Record<ProjectsSettingsTar
 /** The scroll that brings each settings control into view, in the order the scene uses them. */
 export const PROJECTS_SETTINGS_SCROLLS: readonly ProjectsSettingsScroll[] = [
   settingsScrollAt("name", B.nameScrollStart, NAME_WHEEL_MS),
-  settingsScrollAt("color", B.colorScrollStart, CONTROL_WHEEL_MS),
   settingsScrollAt("duration", B.durationScrollStart, CONTROL_WHEEL_MS),
   settingsScrollAt("pomodoro", B.pomodoroScrollStart, CONTROL_WHEEL_MS),
   settingsScrollAt("focus", B.focusScrollStart, FOCUS_WHEEL_MS),
@@ -289,7 +279,6 @@ export function projectsTimeline(
 
 /** The tap that opens each picker and the tap that picks its option. */
 const PICKER_TAPS: Readonly<Record<ProjectsScenePicker, { tap: number; pick: number }>> = {
-  color: { tap: B.colorTap, pick: B.colorPick },
   duration: { tap: B.durationTap, pick: B.durationPick },
   pomodoro: { tap: B.pomodoroTap, pick: B.pomodoroPick },
   focus: { tap: B.focusTap, pick: B.focusPick },
@@ -338,8 +327,8 @@ export function projectsSettingsScroll(
 }
 
 /**
- * The Event defaults picker that is open, or null while all are closed. Each picker, the color palette included,
- * closes as its option is picked.
+ * The Event defaults picker that is open, or null while all are closed. Each picker closes as its
+ * option is picked.
  */
 export function projectsSettingsPicker(elapsed: number): ProjectsScenePicker | null {
   for (const picker of Object.keys(PICKER_TAPS) as ProjectsScenePicker[]) {
@@ -349,9 +338,9 @@ export function projectsSettingsPicker(elapsed: number): ProjectsScenePicker | n
   return null;
 }
 
-/** Whether the event name field has focus: from its tap until the tap on the color moves on. */
+/** Whether the event name field has focus: from its tap until the tap on the duration moves on. */
 export function projectsEventNameFocused(elapsed: number): boolean {
-  return elapsed >= B.nameTap && elapsed < B.colorTap;
+  return elapsed >= B.nameTap && elapsed < B.durationTap;
 }
 
 /** As much of `name` as has been typed into the event name field. */
@@ -362,11 +351,6 @@ export function projectsEventName(elapsed: number, name: string): string {
 /** Whether the event name field's caret shows: steady while typing, then blinking while the field has focus. */
 export function projectsEventNameCaretOn(elapsed: number): boolean {
   return projectsEventNameFocused(elapsed) && filmCaretOn(elapsed, B.nameTypeEnd);
-}
-
-/** The project's event color, or null before one is picked. */
-export function projectsDefaultColor(elapsed: number): number | null {
-  return elapsed >= B.colorPick ? PROJECTS_COLOR : null;
 }
 
 /** The project's default duration in minutes, or null before one is picked. */
@@ -526,7 +510,7 @@ const PROJECTS_PICKER_REACH = { travel: 820, rest: 180 } as const satisfies Pick
 const PROJECTS_SAVE_TRAVEL_MS = 700;
 
 /** The pickers in the order the scene opens them. */
-const PICKERS = ["color", "duration", "pomodoro", ...PROJECTS_PHASES] as const satisfies readonly ProjectsScenePicker[];
+const PICKERS = ["duration", "pomodoro", ...PROJECTS_PHASES] as const satisfies readonly ProjectsScenePicker[];
 
 /** Where on the settings a phone's finger presses to swipe them: low, so the settings it drags up stay under it. */
 export const PROJECTS_SETTINGS_SWIPE_ANCHOR: readonly [number, number] = [0.6, 0.75];
@@ -567,7 +551,7 @@ function pickerClicks(picker: ProjectsScenePicker, touch?: { keyboard?: WelcomeK
  * The pointer opening the settings and moving into them before they scroll, clicking into the event name, opening each
  * picker and picking its option, then saving and closing the settings. A phone's finger, given its `keyboard`, drags
  * the settings up to each control instead of resting while they scroll, and drops out of view to the keyboard once it
- * taps into the event name, while the name is typed, coming back up for the color once the typing has finished.
+ * taps into the event name, while the name is typed, coming back up for the duration once the typing has finished.
  */
 function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
   const nameWheel = settingsScroll("name").wheel;

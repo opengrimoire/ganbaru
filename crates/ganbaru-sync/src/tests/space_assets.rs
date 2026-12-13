@@ -45,7 +45,7 @@ async fn vault(salt: u8) -> (Replica, Shared) {
              INSERT INTO quick_note_images
                  (note_id, sort_order, sha256, content_type, byte_size, width, height)
              VALUES ('note-1', 0, '{}', 'image/png', {IMAGE_BYTES}, 1, 1);
-             UPDATE projects SET icon = 'asset:{}', icon_byte_size = {ICON_BYTES}
+             UPDATE projects SET image_path = '{}', image_byte_size = {ICON_BYTES}
              WHERE id = '{PROJECT}';",
             project_sql(),
             digest('a'),

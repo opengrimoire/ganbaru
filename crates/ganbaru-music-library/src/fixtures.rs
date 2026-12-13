@@ -586,16 +586,16 @@ async fn seed_assignment_references(
     transaction: &mut Transaction<'_, Sqlite>,
 ) -> MusicLibraryResult<()> {
     sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, order_key)
-         VALUES ('benchmark-music-group', 'Music benchmark projects', 'music', 'czzz')",
+        "INSERT INTO project_groups (id, name, order_key)
+         VALUES ('benchmark-music-group', 'Music benchmark projects', 'czzz')",
     )
     .execute(&mut **transaction)
     .await
     .map_err(fixture_database_error)?;
     sqlx::query(
         "INSERT INTO projects
-            (id, name, icon, focus_playlist_id, break_playlist_id)
-         VALUES ('benchmark-music-project', 'Dense music workflow', 'music', ?, ?)",
+            (id, name, focus_playlist_id, break_playlist_id)
+         VALUES ('benchmark-music-project', 'Dense music workflow', ?, ?)",
     )
     .bind(playlist_id(0))
     .bind(playlist_id(8))

@@ -7,6 +7,11 @@ use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_sync::domains::projects::{MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS};
 use sqlx::SqliteConnection;
 
+/// Ordinal, person id, agent id, and name of a stored person field entry.
+type StoredPersonEntry = (i64, Option<String>, Option<String>, Option<String>);
+/// Field name, old value, new value, and actor of a task change event.
+type TaskChange = (String, Option<String>, Option<String>, Option<String>);
+
 fn public_key(seed: u8) -> PersonPublicKey {
     PersonKeyPair::from_seed(&[seed; 32]).unwrap().public_key()
 }
@@ -1030,7 +1035,7 @@ fn sharing_takes_off_the_agents_a_space_cannot_resolve_and_records_each_removal(
                 ("assignee".to_string(), person.clone()),
             ]
         );
-        let kept: Vec<(i64, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        let kept: Vec<StoredPersonEntry> = sqlx::query_as(
             "SELECT ordinal, person_id, agent_id, name FROM project_custom_field_person_values
              ORDER BY ordinal",
         )
@@ -1045,17 +1050,16 @@ fn sharing_takes_off_the_agents_a_space_cannot_resolve_and_records_each_removal(
                 (2, None, None, Some("Dana".to_string())),
             ]
         );
-        let history: Vec<(String, Option<String>, Option<String>, Option<String>)> =
-            sqlx::query_as(
-                "SELECT field_name, old_value, new_value, actor_person_id
+        let history: Vec<TaskChange> = sqlx::query_as(
+            "SELECT field_name, old_value, new_value, actor_person_id
                  FROM project_task_change_events
                  WHERE task_id = 'task-a' AND new_value IS NULL
                     OR (field_name = 'custom_field:Owner' AND old_value IS NOT NULL)
                  ORDER BY rowid",
-            )
-            .fetch_all(&mut *conn)
-            .await
-            .unwrap();
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
         assert_eq!(
             history,
             vec![

@@ -49,6 +49,9 @@ export interface OwnGroupRow extends OwnPicture {
   name: string;
 }
 
+/** How many rows the projects outside every group start with, so the list reads as one to add several projects to. */
+const MIN_UNGROUPED_ROWS = 3;
+
 /** Why a name keeps the screen from saving. */
 export type OwnProjectProblem = "nameTaken" | "projectUnnamed" | "groupUnnamed";
 
@@ -61,10 +64,11 @@ type SaveState =
 export type OwnProjectsEditor = ReturnType<typeof createOwnProjectsEditor>;
 
 /**
- * Edits the person's projects and groups, with their names and pictures, as a list saved together by {@link OwnProjectsEditor.save} since
- * creating a project also creates its folder under that name. Every section of the list ends with an empty row to type
- * the next project into; empty rows are never saved. It outlives its screen, so going back and forth keeps the names,
- * and what it saved becomes editable rows instead of being created again.
+ * Edits the person's projects and groups, with their names and pictures, as a list saved together by
+ * {@link OwnProjectsEditor.save} since creating a project also creates its folder under that name. Every section of the
+ * list ends with an empty row to type the next project into, and the projects outside every group start with a few of
+ * them; empty rows are never saved. It outlives its screen, so going back and forth keeps the names, and what it saved
+ * becomes editable rows instead of being created again.
  *
  * @param deleteImage - Deletes a picked image file unless something saved uses it.
  */
@@ -80,7 +84,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
   let removedProjectIds: string[] = [];
   let removedGroupIds: string[] = [];
 
-  addTrailingRows();
+  arrangeTrailingRows();
 
   function nextColor(): EventColor {
     return nextAutomaticColor([...groups, ...projects.filter((row) => !isBlank(row))].map((place) => place.color));
@@ -103,11 +107,24 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     return groups.filter((group) => group.name.trim() !== "" || group.key === project.groupKey);
   }
 
-  /** Keeps exactly one empty row to type into at the end of every section. */
-  function addTrailingRows(): void {
+  /** The empty rows a section ends with. */
+  function trailingRows(groupKey: string | null): OwnProjectRow[] {
+    const rows = rowsOf(groupKey);
+    return rows.slice(rows.findLastIndex((row) => !isBlank(row)) + 1);
+  }
+
+  /**
+   * Ends every section with one empty row to type into, or with as many as its minimum length takes. The first empty
+   * rows stay, since one of them can hold the focus.
+   */
+  function arrangeTrailingRows(): void {
     for (const groupKey of [null, ...groups.map((group) => group.key)]) {
-      const last = rowsOf(groupKey).at(-1);
-      if (!last || !isBlank(last)) projects.push(newProjectRow(groupKey));
+      const trailing = trailingRows(groupKey);
+      const minimum = groupKey === null ? MIN_UNGROUPED_ROWS : 1;
+      const wanted = Math.max(1, minimum - (rowsOf(groupKey).length - trailing.length));
+      const surplus = new Set(trailing.slice(wanted).map((row) => row.key));
+      if (surplus.size > 0) projects = projects.filter((row) => !surplus.has(row.key));
+      for (let count = trailing.length; count < wanted; count += 1) projects.push(newProjectRow(groupKey));
     }
   }
 
@@ -141,7 +158,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
         groupKey: groups.find((group) => group.groupId === project.groupId)?.key ?? null,
       }));
     projects = [...added, ...projects];
-    addTrailingRows();
+    arrangeTrailingRows();
   }
 
   function projectRow(key: string): OwnProjectRow | undefined {
@@ -168,7 +185,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     if (isBlank(row) && !row.pictureEdited) row.color = nextColor();
     row.name = name;
     edited();
-    addTrailingRows();
+    arrangeTrailingRows();
   }
 
   function setGroupName(key: string, name: string): void {
@@ -198,11 +215,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     row.pictureEdited = true;
     if (replaced) discardImage(replaced.path);
     edited();
-    if ("groupKey" in row) {
-      // Without its image, an unnamed row is the empty one to type into.
-      if (isBlank(row)) projects = projects.filter((other) => other.key === key || other.groupKey !== row.groupKey || !isBlank(other));
-      addTrailingRows();
-    }
+    if ("groupKey" in row) arrangeTrailingRows();
   }
 
   /** Deletes an image file no row shows. Files are named by their content, so two rows can share one. */
@@ -220,18 +233,23 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     row.name = first;
     for (const [offset, name] of rest.entries()) projects.splice(index + 1 + offset, 0, newProjectRow(row.groupKey, name));
     edited();
-    addTrailingRows();
-    focusKey = rowsOf(row.groupKey).at(-1)?.key ?? null;
+    arrangeTrailingRows();
+    focusKey = trailingRows(row.groupKey)[0]?.key ?? null;
   }
 
-  /** Cleans up after a field is left: an emptied new row goes away, and an emptied saved one gets its name back. */
+  /**
+   * Cleans up after a field is left: a new row emptied between others goes away unless its section is at its minimum
+   * length, and an emptied saved one gets its name back.
+   */
   function settleProject(key: string): void {
     const row = projectRow(key);
     if (!row || row.name.trim()) return;
     if (row.projectId !== null) {
       row.name = store.projects.find((project) => project.id === row.projectId)?.name ?? row.name;
-    } else if (isBlank(row) && rowsOf(row.groupKey).at(-1) !== row) {
+    } else if (isBlank(row) && !trailingRows(row.groupKey).some((candidate) => candidate.key === key)) {
+      if (row.groupKey === null && rowsOf(null).length <= MIN_UNGROUPED_ROWS) return;
       projects = projects.filter((candidate) => candidate.key !== key);
+      arrangeTrailingRows();
     }
   }
 
@@ -241,10 +259,10 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     row.name = store.visibleGroups().find((group) => group.id === row.groupId)?.name ?? row.name;
   }
 
-  /** Focuses the row after `key` in its section. Returns false when `key` is the empty last row. */
+  /** Focuses the row after `key` in its section. Returns false when `key` is one of the empty rows at its end. */
   function focusNext(key: string): boolean {
     const row = projectRow(key);
-    if (!row || isBlank(row)) return false;
+    if (!row || trailingRows(row.groupKey).some((candidate) => candidate.key === key)) return false;
     const rows = rowsOf(row.groupKey);
     focusKey = rows[rows.findIndex((candidate) => candidate.key === key) + 1]?.key ?? null;
     return true;
@@ -271,7 +289,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     groups.push(group);
     if (projectKey !== null) moveProject(projectKey, group.key);
     edited();
-    addTrailingRows();
+    arrangeTrailingRows();
     focusKey = group.key;
   }
 
@@ -279,12 +297,13 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
   function moveProject(key: string, groupKey: string | null): void {
     const row = projectRow(key);
     if (!row || row.groupKey === groupKey) return;
-    row.groupKey = groupKey;
     const others = projects.filter((candidate) => candidate.key !== key);
-    const blank = others.findLastIndex((candidate) => candidate.groupKey === groupKey && isBlank(candidate));
-    projects = blank === -1 ? [...others, row] : [...others.slice(0, blank), row, ...others.slice(blank)];
+    const firstTrailing = trailingRows(groupKey)[0];
+    const index = firstTrailing ? others.findIndex((candidate) => candidate.key === firstTrailing.key) : others.length;
+    row.groupKey = groupKey;
+    projects = [...others.slice(0, index), row, ...others.slice(index)];
     edited();
-    addTrailingRows();
+    arrangeTrailingRows();
   }
 
   function canRemoveProject(row: OwnProjectRow): boolean {
@@ -302,7 +321,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     projects = projects.filter((candidate) => candidate.key !== key);
     if (row.image) discardImage(row.image.path);
     edited();
-    addTrailingRows();
+    arrangeTrailingRows();
   }
 
   /** Takes a group away and leaves its projects outside every group. */
@@ -317,7 +336,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     groups = groups.filter((group) => group.key !== key);
     if (row.image) discardImage(row.image.path);
     edited();
-    addTrailingRows();
+    arrangeTrailingRows();
   }
 
   /** What is wrong with the name of the project or group `key`, or null. */
@@ -465,6 +484,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     clearFocus(): void { focusKey = null; },
     load,
     rowsOf,
+    trailingRows,
     groupChoices,
     isBlank,
     projectRow,

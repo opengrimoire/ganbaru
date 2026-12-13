@@ -29,8 +29,8 @@
 
   /**
    * The welcome screen where the person adds the projects they work on and, if they want, groups them. It is a list to
-   * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on the empty
-   * last one moves on. Touch draws boxed sections with large rows; desktop draws one outline of compact rows, with the
+   * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on an empty
+   * one at the end moves on. Touch draws boxed sections with large rows; desktop draws one outline of compact rows, with the
    * projects of a group indented under it. The picture of a project opens its picture and group to edit, in a panel or,
    * on touch, in a sheet.
    * Nothing is required, so an empty list simply creates nothing. The host keeps `editor` while the screens change and
@@ -41,7 +41,7 @@
     onContinue,
   }: {
     editor?: OwnProjectsEditor | null;
-    /** Moves to the next screen, for Enter on the empty last name. */
+    /** Moves to the next screen, for Enter on an empty name at the end. */
     onContinue: () => void;
   } = $props();
 
@@ -130,7 +130,7 @@
     editor = list;
     void load();
     // A soft keyboard would cover the screen before the person has read it.
-    if (!touch) focusField(list.rowsOf(null).at(-1)?.key ?? null);
+    if (!touch) focusField(list.trailingRows(null)[0]?.key ?? null);
   });
 
   function focusField(key: string | null): void {

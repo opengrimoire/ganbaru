@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AtSign from "@lucide/svelte/icons/at-sign";
   import { profileImageAssetUrl } from "$lib/api/profile-image";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -76,26 +77,28 @@
 
       <div class="grid gap-6 @min-[760px]:grid-cols-2 @min-[760px]:gap-12">
         <div class="flex min-w-0 flex-col gap-4 @min-[760px]:gap-5">
-          <div class="flex flex-col gap-2">
-            <label for="{fieldId}-display-name" class="text-sm font-medium text-foreground">
+          <label class="flex flex-col gap-2">
+            <span class="text-sm font-medium text-foreground">
               {t("settings.profileIdentity.displayName")}<span class="ml-0.5 text-destructive" aria-hidden="true">*</span>
-            </label>
-            <input
-              bind:this={displayNameInput}
-              id="{fieldId}-display-name"
-              class="field min-h-11 w-full min-w-0 px-3 text-base text-foreground"
-              bind:value={profile.displayName}
-              maxlength={PROFILE_DISPLAY_NAME_MAX_CHARS}
-              autocomplete="off"
-              autocapitalize="words"
-              spellcheck="false"
-              enterkeyhint="next"
-              aria-required="true"
-              onchange={() => void profile.saveNames()}
-              onpointerdown={moveTextInputCaretToPointer}
-              onkeydown={(event) => handleNameKeydown(event, () => fullNameInput?.focus())}
-            />
-          </div>
+            </span>
+            <span class="field flex min-h-11 w-full min-w-0 items-center gap-1.5 pr-0 pl-3">
+              <AtSign size={16} strokeWidth={1.9} class="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                bind:this={displayNameInput}
+                class="field-bare min-w-0 flex-1 self-stretch pr-3 text-base text-foreground"
+                bind:value={profile.displayName}
+                maxlength={PROFILE_DISPLAY_NAME_MAX_CHARS}
+                autocomplete="off"
+                autocapitalize="words"
+                spellcheck="false"
+                enterkeyhint="next"
+                aria-required="true"
+                onchange={() => void profile.saveNames()}
+                onpointerdown={moveTextInputCaretToPointer}
+                onkeydown={(event) => handleNameKeydown(event, () => fullNameInput?.focus())}
+              />
+            </span>
+          </label>
           <div class="flex flex-col gap-2">
             <label for="{fieldId}-full-name" class="text-sm font-medium text-foreground">
               {t("settings.profileIdentity.fullName")}

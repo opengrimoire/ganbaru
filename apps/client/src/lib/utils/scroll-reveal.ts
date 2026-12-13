@@ -1,5 +1,15 @@
+import { cubicOut } from "svelte/easing";
 import { scrollFadeSizes, type ScrollFadeSizes } from "./scroll-edge-fade";
 import { prefersReducedMotion } from "./smooth-swap";
+
+/** How long an animated reveal takes to arrive. */
+const REVEAL_MS = 280;
+
+/** What the person does to scroll a container themselves, which ends its animated reveal. */
+const TAKEOVER_EVENTS = ["wheel", "touchstart", "pointerdown"] as const;
+
+/** How to stop the animated reveal of each container that has one running. */
+const runningReveals = new WeakMap<HTMLElement, () => void>();
 
 /** A scroll container and the part of its content to reveal, in viewport pixels apart from the scroll metrics. */
 export interface ScrollRevealMetrics {
@@ -39,6 +49,7 @@ export function revealInScroller(
   last: Element,
   { visibleBottom, instant = false }: { visibleBottom: number; instant?: boolean },
 ): void {
+  runningReveals.get(scroller)?.();
   const view = scroller.getBoundingClientRect();
   const top = scrollRevealTop({
     scrollTop: scroller.scrollTop,
@@ -51,5 +62,33 @@ export function revealInScroller(
     fades: scrollFadeSizes(scroller, 0),
   });
   if (Math.abs(top - scroller.scrollTop) < 1) return;
-  scroller.scrollTo({ top, behavior: instant || prefersReducedMotion() ? "auto" : "smooth" });
+  if (instant || prefersReducedMotion()) scroller.scrollTop = top;
+  else animateScrollTop(scroller, top);
+}
+
+/**
+ * Moves `scroller` to `top` frame by frame until it arrives or the person scrolls it. A native smooth scroll does not
+ * serve here: WebKitGTK drops one that ends in content added in the same frame, past where the scroll range ended before.
+ */
+function animateScrollTop(scroller: HTMLElement, top: number): void {
+  const from = scroller.scrollTop;
+  let start: number | null = null;
+  let frame = requestAnimationFrame(step);
+
+  function step(now: number): void {
+    start ??= now;
+    const progress = Math.min(1, (now - start) / REVEAL_MS);
+    scroller.scrollTop = from + (top - from) * cubicOut(progress);
+    if (progress < 1) frame = requestAnimationFrame(step);
+    else stop();
+  }
+
+  function stop(): void {
+    cancelAnimationFrame(frame);
+    for (const type of TAKEOVER_EVENTS) scroller.removeEventListener(type, stop);
+    runningReveals.delete(scroller);
+  }
+
+  for (const type of TAKEOVER_EVENTS) scroller.addEventListener(type, stop, { passive: true });
+  runningReveals.set(scroller, stop);
 }

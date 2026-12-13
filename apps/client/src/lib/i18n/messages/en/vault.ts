@@ -79,7 +79,7 @@ export const vaultSetup = {
       novel: "Project name (e.g. Novel)",
       physics: "Project name (e.g. Physics II)",
       website: "Project name (e.g. Website)",
-      videoGame: "Project name (e.g. Video game)",
+      japanese: "Project name (e.g. Learn Japanese)",
     },
     groupPlaceholders: {
       university: "Group name (e.g. University)",

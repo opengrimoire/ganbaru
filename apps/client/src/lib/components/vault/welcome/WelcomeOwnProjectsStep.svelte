@@ -91,7 +91,7 @@
     "vaultSetup.ownProjects.projectPlaceholders.novel",
     "vaultSetup.ownProjects.projectPlaceholders.physics",
     "vaultSetup.ownProjects.projectPlaceholders.website",
-    "vaultSetup.ownProjects.projectPlaceholders.videoGame",
+    "vaultSetup.ownProjects.projectPlaceholders.japanese",
   ] as const;
   /** Where the groups start in {@link PROJECT_PLACEHOLDERS}, each one further than the last, so they suggest other names. */
   const GROUPED_PLACEHOLDER_START = 3;

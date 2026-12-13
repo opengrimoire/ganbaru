@@ -344,6 +344,7 @@ export class ChatStore {
       currentProjectId: () => this.projects.selectedProjectId,
       selectedChannelId: () => this.selectedChannelId,
       selectChannel: (channelId) => this.selectChannel(channelId),
+      clearSelection: () => this.clearSelection(),
       onChanged: (channelId) => this.publishChanges({ channelIds: [channelId] }),
     });
     this.communicationController = new ChatCommunicationController({
@@ -854,6 +855,13 @@ export class ChatStore {
     if (this.projects.selectedProjectId !== projectId || channelRequest !== this.channelSelectionRequest) return;
     const selected = this.initialChannel(projectId);
     if (selected) await this.selectChannel(selected.id);
+    else this.clearSelection();
+  }
+
+  /** Whether the selected project's active channels were read and every one of them is archived or deleted. */
+  get selectedProjectHasNoChannels(): boolean {
+    const projectId = this.projects.selectedProjectId;
+    return projectId !== null && this.channelNavigationController.hasNoActiveChannels(projectId);
   }
 
   /** The channel a project opens to: its remembered channel, else its default channel, else its first one. */
@@ -870,13 +878,27 @@ export class ChatStore {
    * read never replaces the conversation, and takes the channel's reply thread and provider thread off screen.
    */
   openDirectConversation(target: ChatDirectConversationTarget): void {
+    this.leaveShownChannel();
+    this.channelArchiveOpen = false;
+    this.selectedTarget = { kind: "direct", ...target };
+  }
+
+  /** Shows no conversation, such as in a project whose channels are all archived. */
+  private clearSelection(): void {
+    this.leaveShownChannel();
+    this.selectedTarget = null;
+    this.selectedWorkingFolderId = null;
+    this.primaryWorkingFolder = null;
+    this.composerRuntimeController.discardDraft();
+  }
+
+  /** Ends any channel selection still loading and takes the channel's reply thread and provider thread off screen. */
+  private leaveShownChannel(): void {
     this.channelSelectionRequest += 1;
     this.settledChannelSelectionRequest = this.channelSelectionRequest;
     this.hideReplyThread();
     this.replyThreadTabId = null;
-    this.channelArchiveOpen = false;
     this.dropThreadSelection();
-    this.selectedTarget = { kind: "direct", ...target };
   }
 
   /**
@@ -925,7 +947,7 @@ export class ChatStore {
     if (direct?.conversationId !== conversationId) return;
     const channel = this.initialChannel(direct.projectId);
     if (channel) await this.selectChannel(channel.id);
-    else this.selectedTarget = null;
+    else this.clearSelection();
   }
 
   async loadProjectChannels(projectId: string): Promise<boolean> {
@@ -1539,8 +1561,13 @@ export class ChatStore {
     this.channelNavigationController.openArchive(this.projects.selectedProjectId);
   }
 
-  closeChannelArchive(): void {
+  /** Leaves the archive for the shown conversation, or for a channel restored there when none is shown. */
+  async closeChannelArchive(): Promise<void> {
     this.channelNavigationController.closeArchive();
+    const projectId = this.projects.selectedProjectId;
+    if (this.selectedTarget !== null || this.selectedThreadId !== null || projectId === null) return;
+    const channel = this.initialChannel(projectId);
+    if (channel) await this.selectChannel(channel.id);
   }
 
   async saveProvider(configuration: ProviderInstanceConfig): Promise<ProviderInstanceRead | null> {
@@ -1907,7 +1934,7 @@ export class ChatStore {
       if (channelId !== shownChannelId || shownProjectId === null) return;
       const next = this.initialChannel(shownProjectId);
       if (next) await this.selectChannel(next.id);
-      else this.selectedTarget = null;
+      else this.clearSelection();
       return;
     }
     this.organizationalController.scheduledMessagesVersion += 1;

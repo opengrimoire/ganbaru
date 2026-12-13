@@ -974,12 +974,6 @@ async fn set_channel_archived(
     )
     .await?;
     let current = read_channel(&pool, &channel_id).await?;
-    if archived && current.is_default {
-        return Err(ChatError::validation(
-            "channelId",
-            "The general channel cannot be archived",
-        ));
-    }
     let now = now_timestamp()?;
     let archived_at = archived.then(|| now.as_str());
     let mut transaction = pool.begin().await.map_err(persistence_error)?;

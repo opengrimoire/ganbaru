@@ -14,6 +14,8 @@ export interface ChatChannelNavigationControllerOptions {
   currentProjectId: () => string | null;
   selectedChannelId: () => ChatChannelId | null;
   selectChannel: (channelId: ChatChannelId) => Promise<void>;
+  /** Shows no channel, once the shown one left a project with no other active channel. */
+  clearSelection: () => void;
   /** Called after this window changed a channel, so other windows can refresh it. */
   onChanged: (channelId: ChatChannelId) => void;
 }
@@ -43,6 +45,8 @@ export class ChatChannelNavigationController {
   private loadRequest = 0;
   private archivedRequest = 0;
   private archivedProjectId: string | null = null;
+  /** The project whose active channels `activeChannels` holds, or null while none was read. */
+  private loadedProjectId = $state<string | null>(null);
 
   constructor(private readonly options: ChatChannelNavigationControllerOptions) {}
 
@@ -58,8 +62,14 @@ export class ChatChannelNavigationController {
     setConfigKey(SHOW_ARCHIVED_IN_PICKERS_CONFIG_KEY, show || undefined);
   }
 
+  /** Whether the active channels of `projectId` were read and there are none. */
+  hasNoActiveChannels(projectId: string): boolean {
+    return this.loadedProjectId === projectId && this.activeChannels.length === 0;
+  }
+
   reset(): void {
     this.loadRequest += 1;
+    this.loadedProjectId = null;
     this.replaceNavigation([]);
     this.activeChannels = [];
     this.archivedChannels = [];
@@ -73,6 +83,7 @@ export class ChatChannelNavigationController {
 
   hydrateNavigation(channels: ChatChannelRead[]): void {
     this.replaceNavigation(channels);
+    this.loadedProjectId = null;
     this.activeChannels = [];
     this.archivedChannels = [];
     this.archivedProjectId = null;
@@ -157,6 +168,7 @@ export class ChatChannelNavigationController {
   async loadProject(projectId: string): Promise<boolean> {
     const request = ++this.loadRequest;
     this.channelsLoading = true;
+    this.loadedProjectId = null;
     this.activeChannels = [];
     this.archivedChannels = [];
     this.archivedProjectId = null;
@@ -170,6 +182,7 @@ export class ChatChannelNavigationController {
         : await chatApi.listChatChannels(projectId, false);
       if (request !== this.loadRequest) return false;
       this.activeChannels = active;
+      this.loadedProjectId = projectId;
       if (cached.length === 0) this.mergeNavigation(active);
       this.coverage.projectIds.add(projectId);
       return true;
@@ -243,14 +256,20 @@ export class ChatChannelNavigationController {
   async archive(channel: ChatChannelRead): Promise<void> {
     const archived = await chatApi.archiveChatChannel(channel.id, channel.revision);
     this.commit(archived);
-    if (this.options.selectedChannelId() !== channel.id) return;
-    const fallback = this.activeChannels.find((entry) => entry.isDefault)
-      ?? this.activeChannels[0];
-    if (fallback) await this.options.selectChannel(fallback.id);
+    await this.leave(channel.id);
   }
 
   async restore(channel: ChatChannelRead): Promise<void> {
     this.commit(await chatApi.restoreChatChannel(channel.id, channel.revision));
+  }
+
+  /** Moves the selection off channel `channelId` when it is the shown one. */
+  private async leave(channelId: ChatChannelId): Promise<void> {
+    if (this.options.selectedChannelId() !== channelId) return;
+    const fallback = this.activeChannels.find((entry) => entry.isDefault)
+      ?? this.activeChannels[0];
+    if (fallback) await this.options.selectChannel(fallback.id);
+    else this.options.clearSelection();
   }
 
   openArchive(projectId: string | null): void {

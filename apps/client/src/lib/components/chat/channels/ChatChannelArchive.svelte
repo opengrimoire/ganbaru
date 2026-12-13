@@ -49,7 +49,7 @@
 
 <section class="flex min-w-0 flex-1 flex-col overflow-hidden">
   <div class="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
-    <button type="button" class="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("chat.channels.backToChannel")} onclick={() => chat.closeChannelArchive()}><ArrowLeft size={16} /></button>
+    <button type="button" class="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("chat.channels.backToChannel")} onclick={() => void chat.closeChannelArchive()}><ArrowLeft size={16} /></button>
     <Archive size={16} class="text-muted-foreground" />
     <h2 class="min-w-0 flex-1 truncate text-[1.05rem] font-semibold">{t("chat.channels.archive")}</h2>
   </div>

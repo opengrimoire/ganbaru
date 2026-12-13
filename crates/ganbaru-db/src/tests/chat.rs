@@ -6,6 +6,37 @@ use sqlx::{AssertSqlSafe, Row};
 
 const NOW: &str = "2026-07-20T12:00:00Z";
 
+#[test]
+fn the_default_channel_archives_but_keeps_its_name_and_flag() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        let (_, channel_id) = insert_default_channel(&pool).await;
+        for archived_at in [Some(NOW), None] {
+            sqlx::query("UPDATE chat_channels SET archived_at = ? WHERE id = ?")
+                .bind(archived_at)
+                .bind(&channel_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for change in ["name = 'lobby'", "is_default = 0"] {
+            let error = sqlx::query(AssertSqlSafe(format!(
+                "UPDATE chat_channels SET {change} WHERE id = ?"
+            )))
+            .bind(&channel_id)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("The default Chat channel is protected"),
+                "{change}: {error}"
+            );
+        }
+    });
+}
+
 async fn insert_project(pool: &sqlx::SqlitePool) {
     sqlx::query(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-1', 'Engineering', 'a0')",

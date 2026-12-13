@@ -127,10 +127,12 @@ describe("Chat shell model", () => {
   });
 
   it("routes every first-use and unavailable state precisely", () => {
-    const base = { providers: [provider()], workingFolders: [workspace()], selectedProjectId: "project", selectedProjectArchived: false, selectedWorkingFolderId: "workspace", selectedThreadId: null, threads: [] };
+    const base = { providers: [provider()], workingFolders: [workspace()], selectedProjectId: "project", selectedProjectArchived: false, selectedProjectHasNoChannels: false, selectedWorkingFolderId: "workspace", selectedThreadId: null, threads: [] };
     expect(resolveChatFirstUseState({ ...base, providers: [] }).kind).toBe("no_provider");
     expect(resolveChatFirstUseState({ ...base, selectedProjectId: null }).kind).toBe("no_project");
     expect(resolveChatFirstUseState({ ...base, selectedProjectArchived: true }).kind).toBe("archived_project");
+    expect(resolveChatFirstUseState({ ...base, selectedProjectHasNoChannels: true, providers: [] }).kind).toBe("no_channels");
+    expect(resolveChatFirstUseState({ ...base, selectedProjectHasNoChannels: true, selectedProjectArchived: true }).kind).toBe("archived_project");
     expect(resolveChatFirstUseState({ ...base, workingFolders: [] }).kind).toBe("no_project");
     expect(resolveChatFirstUseState({ ...base, workingFolders: [{ ...workspace(), bindingStatus: "missing" }] }).kind).toBe("missing_binding");
     expect(resolveChatFirstUseState(base).kind).toBe("no_thread");

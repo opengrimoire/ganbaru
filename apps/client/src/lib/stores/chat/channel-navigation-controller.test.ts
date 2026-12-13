@@ -40,6 +40,7 @@ function createController(currentProjectId: string | null): ChatChannelNavigatio
     currentProjectId: () => currentProjectId,
     selectedChannelId: () => null,
     selectChannel: () => Promise.resolve(),
+    clearSelection: () => undefined,
     onChanged: () => undefined,
   });
 }
@@ -89,6 +90,7 @@ describe("ChatChannelNavigationController archive loading", () => {
       currentProjectId: () => currentProjectId,
       selectedChannelId: () => null,
       selectChannel: () => Promise.resolve(),
+      clearSelection: () => undefined,
       onChanged: () => undefined,
     });
   }
@@ -164,6 +166,7 @@ describe("ChatChannelNavigationController archive loading for another project", 
       currentProjectId: () => currentProjectId,
       selectedChannelId: () => null,
       selectChannel: () => Promise.resolve(),
+      clearSelection: () => undefined,
       onChanged: () => undefined,
     });
 

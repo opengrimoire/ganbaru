@@ -389,25 +389,25 @@
         {/each}
 
         {#if touch}
-          <!-- A new button for each group, since the pressed one would stay highlighted while the keyboard opens. -->
+          <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
+            <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
+            {t("vaultSetup.ownProjects.newGroup")}
+          </button>
+        {:else}
+          <!-- A new button for each group, since the pressed one moves away from the pointer and its hover color would linger. -->
           {#key list.groups.length}
-            <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
-              <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
+            <button
+              type="button"
+              class={cn(
+                "flex min-h-11 min-w-0 items-center gap-3 text-left text-base text-muted-foreground transition-colors hover:text-foreground",
+                LAYOUT.groupSection,
+              )}
+              onclick={() => addGroup()}
+            >
+              <span class="grid w-8 shrink-0 place-items-center" aria-hidden="true"><FolderPlus size={16} strokeWidth={1.75} /></span>
               {t("vaultSetup.ownProjects.newGroup")}
             </button>
           {/key}
-        {:else}
-          <button
-            type="button"
-            class={cn(
-              "flex min-h-11 min-w-0 items-center gap-3 text-left text-base text-muted-foreground transition-colors hover:text-foreground",
-              LAYOUT.groupSection,
-            )}
-            onclick={() => addGroup()}
-          >
-            <span class="grid w-8 shrink-0 place-items-center" aria-hidden="true"><FolderPlus size={16} strokeWidth={1.75} /></span>
-            {t("vaultSetup.ownProjects.newGroup")}
-          </button>
         {/if}
 
         {#if loadFailed}

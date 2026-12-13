@@ -397,7 +397,7 @@
             type="button"
             class={cn(
               "flex min-h-11 min-w-0 items-center gap-3 text-left text-base text-muted-foreground transition-colors hover:text-foreground",
-              list.groups.length > 0 && LAYOUT.groupSection,
+              LAYOUT.groupSection,
             )}
             onclick={() => addGroup()}
           >

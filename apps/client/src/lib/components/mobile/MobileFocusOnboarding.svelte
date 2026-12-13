@@ -327,7 +327,7 @@
         <div class="relative min-h-0 flex-1 overflow-hidden">
           <div class="absolute inset-0">
             {#key step}
-              <WelcomeSceneStep headline={stepTitle(step)} body={stepBody(step)}>
+              <WelcomeSceneStep headline={stepTitle(step)} body={stepBody(step)} asideBelow>
                 {#snippet details()}
                   {#if boundary}
                     <!-- The data line comes last so the two lines about what the app does follow its description. -->

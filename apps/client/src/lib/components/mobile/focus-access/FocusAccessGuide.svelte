@@ -8,6 +8,7 @@
   } from "$lib/mobile/focus-access-steps";
   import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
   import { cn } from "$lib/utils";
+  import { cssLengthToPixels } from "$lib/utils/css-length";
   import { SCENE_RESTART_FADE_MS, SCENE_RESTART_PAUSE_MS } from "$lib/utils/scene-loop";
   import AppBlockingScene from "./AppBlockingScene.svelte";
   import AutostartScene from "./AutostartScene.svelte";
@@ -26,12 +27,12 @@
   const { t } = getLocalization();
   const phases = untrack(() => FOCUS_ACCESS_GUIDES[step]);
 
-  /** The drawn phone at zoom 1, matching its `h-72 w-52` screen plus the `p-1.5` bezel. */
-  const PHONE_HEIGHT_PX = 300;
-  const PHONE_WIDTH_PX = 220;
+  /** The drawn phone at zoom 1, matching its `h-72 w-52` screen plus the `p-1.5` bezel, which follow the root font size. */
+  const PHONE_HEIGHT_PX = cssLengthToPixels("18.75rem", document.documentElement, 300);
+  const PHONE_WIDTH_PX = cssLengthToPixels("13.75rem", document.documentElement, 220);
   /** How far the phone shrinks on short screens and grows into spare room before it stops looking like a guide. */
   const MIN_ZOOM = 0.7;
-  const MAX_ZOOM = 1.35;
+  const MAX_ZOOM = 1.6;
 
   let availableWidth = $state(0);
   let availableHeight = $state(0);

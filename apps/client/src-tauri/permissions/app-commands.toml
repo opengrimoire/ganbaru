@@ -73,6 +73,7 @@ commands.allow = [
   "chat_create_review_comment",
   "chat_create_worktree_environment",
   "chat_decline_secret",
+  "chat_delete_channel",
   "chat_delete_channel_note",
   "chat_delete_diagnostics",
   "chat_delete_draft",

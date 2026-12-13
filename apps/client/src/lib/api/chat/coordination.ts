@@ -181,6 +181,18 @@ export async function restoreChatChannel(
   }));
 }
 
+/**
+ * Deletes an archived channel and everything posted in it, on every device.
+ *
+ * @param channelId The archived channel; the default channel and one shared on its own are refused.
+ * @param expectedRevision The revision the person saw.
+ */
+export async function deleteChatChannel(channelId: ChatChannelId, expectedRevision: number): Promise<void> {
+  await invoke<unknown>("chat_delete_channel", {
+    dbUrl: await ensureDbUrl(), channelId, expectedRevision,
+  });
+}
+
 export async function setChatChannelRead(channelId: ChatChannelId, read: boolean): Promise<ChatChannelRead> {
   return parseChatChannel(await invoke<unknown>("chat_set_channel_read", {
     dbUrl: await ensureDbUrl(), channelId, read,

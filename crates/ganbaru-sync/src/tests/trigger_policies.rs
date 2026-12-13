@@ -276,6 +276,18 @@ fn policy_violation(manifest: &Manifest, policy: TriggerPolicy, sql: &str) -> Op
                 .find(|write| manifest.classify(&write.table) != Classification::Derived)
                 .map(|write| format!("writes {}, which is not derived", write.table))
         }
+        TriggerPolicy::DeviceQueue => {
+            if writes.is_empty() {
+                return Some("queues nothing".to_string());
+            }
+            writes
+                .iter()
+                .find(|write| {
+                    write.kind != WriteKind::Insert
+                        || manifest.classify(&write.table) != Classification::Local
+                })
+                .map(|write| format!("does more than insert into a local table: {}", write.table))
+        }
     }
 }
 
@@ -748,6 +760,17 @@ fn the_policy_scanner_refuses_triggers_that_break_their_policy() {
     let replaces = "CREATE TRIGGER t AFTER INSERT ON quick_notes BEGIN
         REPLACE INTO quick_notes_search_fts (note_id, title) VALUES (NEW.id, replace(NEW.title, 'a', 'b')); END";
     assert_eq!(violation(TriggerPolicy::DerivedIndex, replaces), None);
+
+    let queues = "CREATE TRIGGER t AFTER DELETE ON chat_scratch_generations BEGIN
+        INSERT INTO chat_deleted_run_cleanup_jobs (target_id) VALUES (OLD.id)
+        ON CONFLICT (target_id) DO NOTHING; END";
+    assert_eq!(violation(TriggerPolicy::DeviceQueue, queues), None);
+    let queues_replicated = "CREATE TRIGGER t AFTER DELETE ON chat_scratch_generations BEGIN
+        INSERT INTO quick_note_tags (id) VALUES (OLD.id); END";
+    assert!(violation(TriggerPolicy::DeviceQueue, queues_replicated).is_some());
+    let drains = "CREATE TRIGGER t AFTER DELETE ON chat_scratch_generations BEGIN
+        DELETE FROM chat_deleted_run_cleanup_jobs WHERE target_id = OLD.id; END";
+    assert!(violation(TriggerPolicy::DeviceQueue, drains).is_some());
 }
 
 #[test]

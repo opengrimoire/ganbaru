@@ -59,7 +59,7 @@ export const chat = {
     agentUntitled: "Compañero sin nombre",
     channelUntitled: "Canal sin nombre",
     messageUntitled: "Mensaje",
-    recoveryNote: "Se eliminó con su proyecto y no se puede restaurar, ni siquiera con el proyecto. Un proyecto restaurado empieza con un canal predeterminado nuevo y vacío.",
+    recoveryNote: "Se eliminó, por separado o con su proyecto, y no se puede restaurar. Un proyecto restaurado empieza con un canal predeterminado nuevo y vacío.",
   },
   conflict: {
     participantTitle: "Este nombre se editó en dos dispositivos",
@@ -130,6 +130,9 @@ export const chat = {
     moveTo: "Mover a",
     archiveConfirmTitle: (name: string) => `¿Archivar #${name}?`,
     archiveConfirmMessage: "Su historial completo permanece disponible y el canal se puede restaurar después.",
+    deleteConfirmTitle: (name: string) => `¿Eliminar #${name}?`,
+    deleteConfirmMessage: "Sus mensajes se eliminan en todos tus dispositivos y no se pueden recuperar.",
+    deleteConfirm: "Eliminar canal",
     deleteSectionTitle: (name: string) => `¿Eliminar ${name}?`,
     deleteSectionMessage: "Los canales permanecen disponibles en la sección principal Canales.",
     deleteSectionConfirm: "Eliminar sección",

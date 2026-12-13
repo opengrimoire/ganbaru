@@ -4,9 +4,14 @@ import { ChatChannelNavigationController } from "./channel-navigation-controller
 
 vi.mock("$lib/vault/config", () => ({ getConfigKey: () => undefined, setConfigKey: () => undefined }));
 
-const api = vi.hoisted(() => ({ listChatChannels: vi.fn(), listChatNavigationChannels: vi.fn() }));
+const api = vi.hoisted(() => ({
+  deleteChatChannel: vi.fn(),
+  listChatChannels: vi.fn(),
+  listChatNavigationChannels: vi.fn(),
+}));
 
 vi.mock("$lib/api/chat", () => ({
+  deleteChatChannel: api.deleteChatChannel,
   listChatChannels: api.listChatChannels,
   listChatNavigationChannels: api.listChatNavigationChannels,
 }));
@@ -230,5 +235,74 @@ describe("ChatChannelNavigationController projects created after loading", () =>
     await expect(controller.ensureProjects(["project-a"])).rejects.toThrow("offline");
     await controller.ensureProjects(["project-a"]);
     expect(controller.channelsForProject("project-a")).toHaveLength(1);
+  });
+});
+
+describe("ChatChannelNavigationController deleted channels", () => {
+  const ARCHIVED_AT = "2026-01-02T00:00:00Z";
+  const old = channel("old", "project-a", "old", ARCHIVED_AT);
+
+  beforeEach(() => {
+    api.deleteChatChannel.mockReset();
+    api.listChatChannels.mockReset();
+  });
+
+  /** A controller showing `old`, with the archive of its project loaded for the view and for pickers. */
+  async function controllerShowingOld() {
+    const selected: string[] = [];
+    const changed: string[] = [];
+    const controller = new ChatChannelNavigationController({
+      currentProjectId: () => "project-a",
+      selectedChannelId: () => "old",
+      selectChannel: (channelId) => {
+        selected.push(channelId);
+        return Promise.resolve();
+      },
+      clearSelection: () => undefined,
+      onChanged: (channelId) => changed.push(channelId),
+    });
+    controller.upsert(channel("general", "project-a", "general"));
+    api.listChatChannels.mockResolvedValue([old]);
+    await controller.loadArchived("project-a");
+    await controller.loadArchivedForPicker("project-a");
+    return { controller, selected, changed };
+  }
+
+  it("leaves every listing, tells other windows, and moves the selection once deleted", async () => {
+    const { controller, selected, changed } = await controllerShowingOld();
+
+    await controller.delete(old);
+
+    expect(api.deleteChatChannel).toHaveBeenCalledWith("old", 1);
+    expect(controller.find("old")).toBeNull();
+    expect(controller.archivedChannelsForProject("project-a")).toEqual([]);
+    expect(changed).toEqual(["old"]);
+    expect(selected).toEqual(["general"]);
+  });
+
+  it("stays listed when the delete fails", async () => {
+    const { controller, selected, changed } = await controllerShowingOld();
+    api.deleteChatChannel.mockRejectedValue(new Error("offline"));
+
+    await expect(controller.delete(old)).rejects.toThrow("offline");
+
+    expect(controller.find("old")).not.toBeNull();
+    expect([...selected, ...changed]).toEqual([]);
+  });
+
+  it("drops a channel another device deleted from the loaded archives", async () => {
+    const { controller } = await controllerShowingOld();
+    api.listChatChannels.mockResolvedValue([]);
+
+    await controller.refreshArchived();
+
+    expect(controller.archivedChannels).toEqual([]);
+    expect(controller.archivedChannelsForProject("project-a")).toEqual([]);
+  });
+
+  it("reads no archive nobody opened", async () => {
+    await createController("project-a").refreshArchived();
+
+    expect(api.listChatChannels).not.toHaveBeenCalled();
   });
 });

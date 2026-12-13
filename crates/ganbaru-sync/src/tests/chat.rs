@@ -2160,8 +2160,8 @@ fn chat_an_offline_post_in_a_deleted_project_is_readable_in_its_recovery_offer()
     });
 }
 
-/// Unseen previews and omitted count of the recovery offer of [`PROJECT`] on `replica`.
-async fn project_offer_unseen(replica: &mut Replica) -> (Vec<String>, usize) {
+/// Unseen previews and omitted count of the recovery offer of row `key` of `table` on `replica`.
+async fn offer_unseen(replica: &mut Replica, table: TableId, key: &str) -> (Vec<String>, usize) {
     let entries = replica
         .engine
         .recovery_entries(&mut replica.conn, &replica.ctx)
@@ -2169,14 +2169,19 @@ async fn project_offer_unseen(replica: &mut Replica) -> (Vec<String>, usize) {
         .unwrap();
     let entry = entries
         .into_iter()
-        .find(|entry| (entry.table, entry.row_key.as_str()) == (PROJECTS_TABLE, PROJECT))
-        .expect("an offer for the deleted project");
+        .find(|entry| (entry.table, entry.row_key.as_str()) == (table, key))
+        .expect("an offer for the deleted row");
     let previews = entry
         .unseen
         .into_iter()
         .map(|presentation| presentation.preview)
         .collect();
     (previews, entry.unseen_omitted)
+}
+
+/// [`offer_unseen`] of [`PROJECT`].
+async fn project_offer_unseen(replica: &mut Replica) -> (Vec<String>, usize) {
+    offer_unseen(replica, PROJECTS_TABLE, PROJECT).await
 }
 
 /// Deletes [`PROJECT`] on the first replica while the second runs `offline`, then converges.
@@ -2192,6 +2197,65 @@ async fn delete_project_against(replicas: &mut [Replica], offline: &str) {
     replicas[1].exec(offline).await;
     converge(replicas).await;
     assert_converged(replicas).await;
+}
+
+/// Deleting an archived channel's conversation removes the channel with its messages on every
+/// replica. A post and a restore of the channel made offline never bring it back; the post stays
+/// in the recovery offer, in both arrival orders.
+#[test]
+fn chat_a_deleted_channel_stays_deleted_against_an_offline_post_and_restore() {
+    block_on(async {
+        let mut replicas = conversation_replicas(2).await;
+        let archive = |value: &str| {
+            format!(
+                "UPDATE chat_channels SET archived_at = {value} WHERE id = {channel};
+                 UPDATE chat_conversations SET archived_at = {value} WHERE id = {conversation};",
+                channel = quoted(CHANNEL),
+                conversation = quoted(CONVERSATION),
+            )
+        };
+        replicas[0]
+            .exec(&format!(
+                "{}{}",
+                message_sql(ROOT, None, "c001", "Root"),
+                archive(&quoted(CREATED))
+            ))
+            .await;
+        converge(&mut replicas).await;
+
+        replicas[0]
+            .exec(&format!(
+                "DELETE FROM chat_conversations WHERE id = {}",
+                quoted(CONVERSATION)
+            ))
+            .await;
+        replicas[1]
+            .exec(&format!(
+                "{}{}",
+                archive("NULL"),
+                message_sql("item:offline", None, "c002", "Offline post")
+            ))
+            .await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+
+        for replica in &mut replicas {
+            let left: i64 = sqlx::query_scalar(
+                "SELECT (SELECT count(*) FROM chat_conversations)
+                      + (SELECT count(*) FROM chat_channels)
+                      + (SELECT count(*) FROM chat_conversation_items)",
+            )
+            .fetch_one(&mut replica.conn)
+            .await
+            .unwrap();
+            assert_eq!(left, 0);
+            // The channel is listed too, by name without a preview, because it was restored offline.
+            assert_eq!(
+                offer_unseen(replica, CONVERSATIONS_TABLE, CONVERSATION).await,
+                (vec![String::new(), "Offline post".to_string()], 0)
+            );
+        }
+    });
 }
 
 /// An edit from another device leaves the message's creator alone and names the editing device

@@ -433,6 +433,7 @@ const GUARDED: &[(&str, &str)] = &[
     ("chat_update_channel_details", "chat_update_channel_details"),
     ("chat_archive_channel", "set_channel_archived"),
     ("chat_restore_channel", "set_channel_archived"),
+    ("chat_delete_channel", "chat_delete_channel"),
     ("chat_resolve_conflict", "chat_resolve_conflict"),
     ("chat_post_message", "post_message"),
     ("chat_post_direct_message", "post_direct_message"),

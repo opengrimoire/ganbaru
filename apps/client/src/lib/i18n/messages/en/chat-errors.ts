@@ -39,6 +39,7 @@ export const chatErrors = {
     agentNotGrantedUnknownOwner: "Ask the agent's owner to allow their agent here.",
     partnerBlocked: "Unblock this person to write to them again.",
     partnerLeft: "This person is no longer in the project, so the conversation is read only.",
+    channelShared: "A channel shared on its own can only stay archived.",
   },
   actions: {
     loadChat: "Chat could not be loaded.",

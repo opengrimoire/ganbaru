@@ -39,6 +39,7 @@ export const chatErrors = {
     agentNotGrantedUnknownOwner: "Pídele a la persona dueña del agente que lo permita aquí.",
     partnerBlocked: "Desbloquea a esta persona para volver a escribirle.",
     partnerLeft: "Esta persona ya no está en el proyecto, así que la conversación es de solo lectura.",
+    channelShared: "Un canal compartido por separado solo puede quedarse archivado.",
   },
   actions: {
     loadChat: "No se pudo cargar el chat.",

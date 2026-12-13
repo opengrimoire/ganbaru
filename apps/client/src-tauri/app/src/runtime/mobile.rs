@@ -101,6 +101,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             chat::channels::chat_update_channel_details,
             chat::channels::chat_archive_channel,
             chat::channels::chat_restore_channel,
+            chat::channels::chat_delete_channel,
             chat::channels::chat_set_channel_read,
             chat::organization::chat_list_agents,
             chat::organization::chat_read_agent,

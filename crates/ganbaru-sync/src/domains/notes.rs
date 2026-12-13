@@ -921,7 +921,7 @@ impl DomainAdapter for NotesAdapter {
     }
 
     /// Restoring a project brings its pages and folders back with it.
-    fn restored_with_root(&self) -> bool {
+    fn restored_with_root(&self, _same_domain: bool) -> bool {
         true
     }
 }

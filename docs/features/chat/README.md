@@ -40,7 +40,7 @@ Provider setup is explicit. Ganbaru discovers supported provider families, expla
 
 The active vault owns organizational communication, canonical provider events, projections, drafts, attachment metadata, checkpoints, and authorization records. Organizational content syncs between your devices and is editable on each of them, while drafts, review history, execution, and provider configuration stay on the device that holds them; see [Sync](../../data/sync.md). Managed attachment bytes live under the vault. Device-local state owns external paths, executable discovery, provider homes, native credentials, process state, and presentation preferences that should not travel. Authorization rules live in [Chat access control](../../data/access-control.md).
 
-Archive is reversible. Permanent deletion first records cleanup work for provider sessions, workspaces, terminals, previews, attachments, and credentials that cannot be removed in the same transaction.
+Archive is reversible. An archived channel can be deleted from the archive after a confirmation, except `#general` and a channel shared on its own. Permanent deletion first records cleanup work for provider sessions, workspaces, terminals, previews, attachments, and credentials that cannot be removed in the same transaction.
 
 ## Safety and accessibility
 

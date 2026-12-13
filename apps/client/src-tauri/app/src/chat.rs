@@ -15,6 +15,8 @@ pub(crate) mod configuration;
 pub mod conflicts;
 #[cfg(desktop)]
 pub mod credentials;
+#[cfg(desktop)]
+mod deleted_runs;
 pub mod device_state;
 #[cfg(desktop)]
 pub mod diagnostics_commands;

@@ -129,6 +129,9 @@ pub enum TriggerPolicy {
     ApplierVisible,
     /// Writes only `Derived` tables and keeps firing during apply.
     DerivedIndex,
+    /// Only inserts into `Local` tables and keeps firing during apply, such as a queue of what a
+    /// deleted row leaves on this device.
+    DeviceQueue,
 }
 
 /// A non-engine trigger on a converted, `Local`, or domain engine table.

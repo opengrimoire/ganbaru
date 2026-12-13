@@ -1557,6 +1557,11 @@ export class ChatStore {
     return this.channelNavigationController.restore(channel);
   }
 
+  /** Deletes an archived channel and everything posted in it. */
+  async deleteChannel(channel: ChatChannelRead): Promise<void> {
+    return this.channelNavigationController.delete(channel);
+  }
+
   openChannelArchive(): void {
     this.channelNavigationController.openArchive(this.projects.selectedProjectId);
   }
@@ -1925,6 +1930,8 @@ export class ChatStore {
     const channels = await chatApi.listChatNavigationChannels();
     if (!isCurrentVault()) return;
     this.channelNavigationController.refreshNavigation(channels);
+    await this.channelNavigationController.refreshArchived();
+    if (!isCurrentVault()) return;
     this.refreshReviewQueue();
     if (this.owner) await this.refreshAgents();
     const channelId = this.selectedChannelId;
@@ -1984,6 +1991,7 @@ export class ChatStore {
       if (isCurrentVault()) this.channelNavigationController.upsert(channel);
     } catch (error: unknown) {
       if (chatErrorCode(error) !== "not_found") throw error;
+      if (isCurrentVault()) await this.channelNavigationController.removeDeleted(channelId);
     }
   }
 

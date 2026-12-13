@@ -1,5 +1,6 @@
 //! Immediate runtime cleanup for durable organizational access revocations.
 
+use super::deleted_runs::{AppDeletedRunHost, clean_up_deleted_runs};
 use super::internal_mcp::{InternalMcpRunScope, generate_opaque_handle};
 use ganbaru_chat::coordination::revocation::PARENT_AUTHORITY_REVOKED_REASON;
 use ganbaru_chat::repository::state_writes::{
@@ -177,29 +178,34 @@ pub(crate) async fn drain_access_revocation_jobs(
 struct DrainPass {
     /// Jobs completed, or the first failure of the pass.
     completed: ChatResult<u64>,
-    /// Whether a later pass is needed: an orphaned run is left, a part failed, or jobs remain.
+    /// Whether a later pass is needed: an orphaned run or cleanup is left, a part failed, or
+    /// jobs remain.
     retry: bool,
 }
 
 /// Runs every part of a drain, so a failure of one part never skips the others.
 async fn run_drain_pass(app: &tauri::AppHandle, pool: &SqlitePool) -> DrainPass {
-    let orphans_left = stop_orphaned_runs_logged(&AppOrphanedRunHost(app), pool).await;
+    let mut work_left = stop_orphaned_runs_logged(&AppOrphanedRunHost(app), pool).await;
+    // An orphaned run still uses its thread and its directory until it stopped.
+    if !work_left {
+        work_left = clean_up_deleted_runs(&AppDeletedRunHost { app, pool }, pool).await;
+    }
     let recovered = recover_stale_claims(pool).await;
     let drained = drain_ready_jobs(app, pool).await;
     let pending = has_pending_jobs(pool).await;
-    drain_pass(orphans_left, recovered, drained, pending)
+    drain_pass(work_left, recovered, drained, pending)
 }
 
-/// Combines the results of the parts of one drain pass. Any failure, an orphaned run left, or a
-/// pending job schedules a retry; the pass reports the first failure, else the jobs completed.
+/// Combines the results of the parts of one drain pass. Any failure, an orphaned run or cleanup
+/// left, or a pending job schedules a retry; the pass reports the first failure, else the jobs completed.
 fn drain_pass(
-    orphans_left: bool,
+    work_left: bool,
     recovered: ChatResult<()>,
     drained: ChatResult<u64>,
     pending: ChatResult<bool>,
 ) -> DrainPass {
     let retry =
-        orphans_left || recovered.is_err() || drained.is_err() || !matches!(pending, Ok(false));
+        work_left || recovered.is_err() || drained.is_err() || !matches!(pending, Ok(false));
     let completed = recovered
         .and(drained)
         .and_then(|count| pending.map(|_| count));
@@ -1104,7 +1110,7 @@ pub(crate) mod tests {
     }
 
     /// Deletes the seeded runs' conversation, with sync applying when `applying` holds.
-    async fn delete_run_conversation(pool: &SqlitePool, applying: bool) -> String {
+    pub(crate) async fn delete_run_conversation(pool: &SqlitePool, applying: bool) -> String {
         let (conversation, _) =
             ganbaru_chat::project_defaults::default_channel_ids("project-chat").unwrap();
         sqlx::query("UPDATE sync_apply_state SET applying = ? WHERE singleton = 1")
@@ -1216,7 +1222,13 @@ pub(crate) mod tests {
 
     /// Records whether the local delete path woke the revocation drain.
     #[derive(Default)]
-    struct RecordingWake(AtomicBool);
+    pub(crate) struct RecordingWake(AtomicBool);
+
+    impl RecordingWake {
+        pub(crate) fn woken(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
 
     impl RevocationWake for RecordingWake {
         fn wake_revocation_drain(&self) {
@@ -1240,7 +1252,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
 
-        assert!(wake.0.load(Ordering::SeqCst));
+        assert!(wake.woken());
         assert!(authorization_states(&pool).await.is_empty());
         assert_eq!(stop_orphaned_run_scopes(&host, &pool).await.unwrap(), 0);
         assert_eq!(host.scope_count(), 0);

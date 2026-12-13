@@ -627,3 +627,43 @@ fn managed_attachment_writes_and_cleanup_never_follow_a_symlinked_directory() {
         fs::remove_dir_all(&base).unwrap();
     });
 }
+
+#[test]
+fn a_thread_without_a_working_folder_is_deleted_with_no_cleanup_job() {
+    tauri::async_runtime::block_on(async {
+        let pool = pool_with_thread().await;
+        sqlx::query(
+            "INSERT INTO chat_threads
+                (id, project_id, provider_family_id, provider_instance_id, continuation_group_id,
+                 safety_mode, interaction_mode, state, last_activity_at, created_at, updated_at)
+             SELECT 'thread-folderless', project_id, provider_family_id, provider_instance_id,
+                 continuation_group_id, safety_mode, interaction_mode, state, ?1, ?1, ?1
+             FROM chat_threads WHERE id = 'thread-1'",
+        )
+        .bind(NOW)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        permanently_delete_thread(
+            &pool,
+            &ChatThreadId::new("thread-folderless").unwrap(),
+            1,
+            &UtcTimestamp::new(NOW).unwrap(),
+            &UtcTimestamp::new(NOW).unwrap(),
+        )
+        .await
+        .unwrap();
+
+        let threads: Vec<String> = sqlx::query_scalar("SELECT id FROM chat_threads")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(threads, ["thread-1"]);
+        let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_cleanup_jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(jobs, 0);
+    });
+}

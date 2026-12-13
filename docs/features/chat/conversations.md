@@ -29,7 +29,7 @@ A channel in a project shared with other people follows that project's access: p
 
 The channel header shows the members as an avatar stack with a count. It opens a details panel with the topic and the member list, where members can be added or removed by someone who may manage members and the channel dialog can be opened. A channel never shows an in-feed prompt to add agents.
 
-Archive hides a conversation from normal navigation without destroying its messages, links, drafts, or review history, and stops its provider session, interrupting a running turn. Restore returns it to its project. Every channel can be archived, `#general` included; a project with no active channel left says so and offers its archive. Permanent deletion is explicit and includes a cleanup plan for owned execution resources.
+Archive hides a conversation from normal navigation without destroying its messages, links, drafts, or review history, and stops its provider session, interrupting a running turn. Restore returns it to its project. Every channel can be archived, `#general` included; a project with no active channel left says so and offers its archive. An archived channel can be deleted from the archive after a confirmation, which removes its messages from every device; `#general` and channels shared on their own, private channels included, can only stay archived. Permanent deletion is explicit and includes a cleanup plan for owned execution resources.
 
 Search uses bounded, paginated reads over active or archived conversations according to the selected filter. Opening a result restores the conversation and position without loading its complete history.
 

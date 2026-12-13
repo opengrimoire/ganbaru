@@ -778,6 +778,14 @@ const fn derived_index(name: &'static str) -> DomainTrigger {
     }
 }
 
+/// A trigger that queues device-local cleanup and keeps firing during apply.
+const fn device_queue(name: &'static str) -> DomainTrigger {
+    DomainTrigger {
+        name,
+        policy: TriggerPolicy::DeviceQueue,
+    }
+}
+
 const fn gated(name: &'static str) -> DomainTrigger {
     DomainTrigger {
         name,
@@ -1008,8 +1016,8 @@ const PROJECT_COLUMNS: &[ColumnSpec] = &[optional_row_key("project_id")];
 /// The reference of a `project` group, deleting the row with its project.
 const PROJECT_REFERENCES: &[ReferenceColumn] = &[cascade("project_id", PROJECTS_TABLE)];
 
-/// `chat_conversations`, archive-only and deleted with their project. An archive wins over a
-/// concurrent unarchive.
+/// `chat_conversations`, deleted with their project or alone once their channel is archived, and
+/// their channel goes with them. An archive wins over a concurrent unarchive.
 pub const CONVERSATIONS: TableSpec = TableSpec {
     id: CONVERSATIONS_TABLE,
     name: "chat_conversations",
@@ -1261,11 +1269,11 @@ pub const REMEMBERED_APPROVALS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `chat_channels`, archive-only. A default channel's ids derive from its project, so devices
-/// that create it concurrently create one row, and every other channel creates its own
-/// conversation, so one channel per conversation needs only a local insert trigger. An archive
-/// wins over a concurrent unarchive. The channel's agent access is null while it inherits its
-/// project's, and concurrent access edits keep the narrower level.
+/// `chat_channels`, deleted with their conversation. A default channel's ids derive from its
+/// project, so devices that create it concurrently create one row, and every other channel creates
+/// its own conversation, so one channel per conversation needs only a local insert trigger. An
+/// archive wins over a concurrent unarchive. The channel's agent access is null while it inherits
+/// its project's, and concurrent access edits keep the narrower level.
 pub const CHANNELS: TableSpec = TableSpec {
     id: CHANNELS_TABLE,
     name: "chat_channels",
@@ -2345,6 +2353,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
                 gated("chat_agent_run_authorization_target_insert"),
                 gated("chat_agent_run_execution_target_insert"),
                 applier_visible("chat_agent_run_id_immutable"),
+                device_queue("chat_agent_runs_deleted_cleanup"),
                 gated("chat_agent_run_usage_working_insert"),
                 gated("chat_agent_run_usage_working_update"),
             ],
@@ -2525,14 +2534,17 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         ),
         device(
             "chat_scratch_generations",
-            &[applier_visible(
-                "chat_scratch_generation_identity_immutable",
-            )],
+            &[
+                applier_visible("chat_scratch_generation_identity_immutable"),
+                device_queue("chat_scratch_generations_deleted_cleanup"),
+            ],
         ),
         device(
             "chat_scratch_scopes",
             &[applier_visible("chat_scratch_scope_identity_immutable")],
         ),
+        // After the tables whose deletes fill it, so emptying them for a snapshot copy leaves no job.
+        device("chat_deleted_run_cleanup_jobs", &[]),
     ],
     engine: &[],
     unconverted: &[],

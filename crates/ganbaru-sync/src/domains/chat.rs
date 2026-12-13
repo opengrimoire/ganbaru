@@ -1913,6 +1913,12 @@ impl DomainAdapter for ChatAdapter {
         };
         deleted || replaced
     }
+
+    /// A deleted Chat row stays deleted, so an offer of a channel carries the posts written in it
+    /// unseen.
+    fn restored_with_root(&self, _same_domain: bool) -> bool {
+        false
+    }
 }
 
 /// Fields of `group` among winning group values, `None` when the group has no value.

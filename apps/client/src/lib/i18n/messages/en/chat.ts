@@ -57,7 +57,7 @@ export const chat = {
     agentUntitled: "Unnamed agent",
     channelUntitled: "Unnamed channel",
     messageUntitled: "Message",
-    recoveryNote: "This was deleted with its project and cannot be restored, not even with the project. A restored project starts with a new, empty default channel.",
+    recoveryNote: "This was deleted, on its own or with its project, and cannot be restored. A restored project starts with a new, empty default channel.",
   },
   conflict: {
     participantTitle: "This name was edited on two devices",
@@ -128,6 +128,9 @@ export const chat = {
     moveTo: "Move to",
     archiveConfirmTitle: (name: string) => `Archive #${name}?`,
     archiveConfirmMessage: "Its complete history remains available and the channel can be restored later.",
+    deleteConfirmTitle: (name: string) => `Delete #${name}?`,
+    deleteConfirmMessage: "Its messages are deleted on all your devices and can't be recovered.",
+    deleteConfirm: "Delete channel",
     deleteSectionTitle: (name: string) => `Delete ${name}?`,
     deleteSectionMessage: "The channels remain available in the main Channels section.",
     deleteSectionConfirm: "Delete section",

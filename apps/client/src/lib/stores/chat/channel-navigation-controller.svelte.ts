@@ -263,6 +263,19 @@ export class ChatChannelNavigationController {
     this.commit(await chatApi.restoreChatChannel(channel.id, channel.revision));
   }
 
+  /** Deletes an archived channel and moves the selection off it. */
+  async delete(channel: ChatChannelRead): Promise<void> {
+    await chatApi.deleteChatChannel(channel.id, channel.revision);
+    this.options.onChanged(channel.id);
+    await this.removeDeleted(channel.id);
+  }
+
+  /** Drops a deleted channel from every listing and moves the selection off it. */
+  async removeDeleted(channelId: ChatChannelId): Promise<void> {
+    this.remove(channelId);
+    await this.leave(channelId);
+  }
+
   /** Moves the selection off channel `channelId` when it is the shown one. */
   private async leave(channelId: ChatChannelId): Promise<void> {
     if (this.options.selectedChannelId() !== channelId) return;
@@ -293,6 +306,33 @@ export class ChatChannelNavigationController {
       .sort(compareChannels);
     const activeIds = new Set(this.activeChannels.map((channel) => channel.id));
     this.archivedChannels = this.archivedChannels.filter((channel) => !activeIds.has(channel.id));
+  }
+
+  /** Rereads every archive already loaded, so channels deleted, archived, or restored elsewhere show as they are. */
+  async refreshArchived(): Promise<void> {
+    const shown = this.archivedProjectId;
+    const request = this.archivedRequest;
+    const picker = this.archivedNavigation;
+    const projectIds = new Set([...(shown === null ? [] : [shown]), ...Object.keys(picker)]);
+    await Promise.all([...projectIds].map(async (projectId) => {
+      const channels = await chatApi.listChatChannels(projectId, true);
+      if (projectId === shown && this.archivedProjectId === shown && this.isCurrentArchivedRequest(request, projectId)) {
+        this.archivedChannels = channels;
+      }
+      if (this.archivedNavigation[projectId] && this.archivedNavigation[projectId] === picker[projectId]) {
+        this.archivedNavigation = { ...this.archivedNavigation, [projectId]: channels };
+      }
+    }));
+  }
+
+  private remove(channelId: ChatChannelId): void {
+    const without = (channels: ChatChannelRead[]) => channels.filter((entry) => entry.id !== channelId);
+    this.navigationChannels = without(this.navigationChannels);
+    this.activeChannels = without(this.activeChannels);
+    this.archivedChannels = without(this.archivedChannels);
+    this.archivedNavigation = Object.fromEntries(
+      Object.entries(this.archivedNavigation).map(([projectId, channels]) => [projectId, without(channels)]),
+    );
   }
 
   upsert(channel: ChatChannelRead): void {

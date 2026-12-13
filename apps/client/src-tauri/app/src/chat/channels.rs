@@ -21,12 +21,15 @@ use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::time::SystemTime;
 
 use super::space_guard::{self, guard_device_id};
+use super::sync::RevocationWake;
 
 const MAX_CHANNEL_NAME_CHARS: usize = 80;
 const MAX_CHANNEL_TOPIC_CHARS: usize = 250;
 /// Error detail reason of a channel name another channel of the project holds, which the client
 /// shows as a localized explanation.
 const CHANNEL_NAME_TAKEN_REASON: &str = "channel_name_taken";
+/// Error detail reason of deleting a channel that roots a shared space of its own.
+const CHANNEL_SHARED_REASON: &str = "channel_shared";
 const MAX_CHANNEL_RESULTS: u32 = 500;
 /// Tasks and pages, each, that one `#` query returns.
 const MAX_REFERENCE_ITEM_RESULTS: i64 = 20;
@@ -548,6 +551,90 @@ pub async fn chat_restore_channel(
     expected_revision: u64,
 ) -> ChatResult<ChatChannelRead> {
     set_channel_archived(app, db_url, channel_id, expected_revision, false).await
+}
+
+/// Deletes an archived channel with everything posted in it.
+#[tauri::command]
+pub async fn chat_delete_channel(
+    app: tauri::AppHandle,
+    db_url: String,
+    channel_id: ChatChannelId,
+    expected_revision: u64,
+) -> ChatResult<()> {
+    let device_id = guard_device_id(&app)?;
+    let pool = chat_pool(app.clone(), db_url).await?;
+    space_guard::require_channel_capability(
+        &pool,
+        &device_id,
+        channel_id.as_str(),
+        Capability::ManageChannels,
+    )
+    .await?;
+    delete_channel_and_wake(&pool, &channel_id, expected_revision, &app).await
+}
+
+/// Deletes an archived channel's conversation, whose cascade takes the channel, its messages, and
+/// its runs, then wakes the revocation drain, which stops those runs and removes what they leave
+/// on this device.
+///
+/// The default channel stays, because its id derives from the project and a deleted id is never
+/// used again, so the project could not have one afterwards. A channel shared on its own stays
+/// too: it is the root its space is bound to.
+async fn delete_channel_and_wake(
+    pool: &SqlitePool,
+    channel_id: &ChatChannelId,
+    expected_revision: u64,
+    wake: &impl RevocationWake,
+) -> ChatResult<()> {
+    let current = read_channel(pool, channel_id).await?;
+    if current.is_default {
+        return Err(ChatError::new(
+            ChatErrorCode::Conflict,
+            "The default channel cannot be deleted",
+            false,
+        ));
+    }
+    let shared: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM sync_scopes WHERE scope_kind = 'chat_channel' AND root_key = ?1
+            UNION ALL
+            SELECT 1 FROM sync_held_roots WHERE scope_kind = 'chat_channel' AND root_key = ?1
+         )",
+    )
+    .bind(channel_id.as_str())
+    .fetch_one(pool)
+    .await
+    .map_err(persistence_error)?;
+    if shared {
+        let mut error = ChatError::new(
+            ChatErrorCode::Conflict,
+            "A channel shared on its own cannot be deleted",
+            false,
+        );
+        error.details = Some(Box::new(
+            serde_json::json!({ "reason": CHANNEL_SHARED_REASON }),
+        ));
+        return Err(error);
+    }
+    let deleted = sqlx::query(
+        "DELETE FROM chat_conversations
+         WHERE id = (SELECT conversation_id FROM chat_channels
+                     WHERE id = ? AND revision = ? AND archived_at IS NOT NULL)",
+    )
+    .bind(channel_id.as_str())
+    .bind(i64_value(expected_revision)?)
+    .execute(pool)
+    .await
+    .map_err(persistence_error)?;
+    if deleted.rows_affected() != 1 {
+        return Err(ChatError::new(
+            ChatErrorCode::StaleRevision,
+            "The channel changed before it was deleted",
+            true,
+        ));
+    }
+    wake.wake_revocation_drain();
+    Ok(())
 }
 
 #[tauri::command]

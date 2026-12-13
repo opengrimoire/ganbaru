@@ -165,10 +165,11 @@ pub trait DomainAdapter: Send + Sync {
         false
     }
 
-    /// Whether the domain's deleted rows come back with a root of another domain they were deleted
-    /// with, so the offer leaves them out of the unseen text it says is lost.
-    fn restored_with_root(&self) -> bool {
-        false
+    /// Whether the domain's deleted rows come back with the root they were deleted with, which is of
+    /// this domain when `same_domain` holds, so the offer leaves them out of the unseen text it says
+    /// is lost. A domain whose rows no restore brings back answers false for both.
+    fn restored_with_root(&self, same_domain: bool) -> bool {
+        same_domain
     }
 }
 

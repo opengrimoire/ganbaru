@@ -51,9 +51,8 @@ pub struct RecoveryEntry {
     pub presentation: Presentation,
     /// Deleted descendants that restoring the row brings back with it.
     pub descendants: usize,
-    /// Title and preview of each deleted descendant of another domain than the row's, written or
-    /// edited unseen by the deletion, nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`],
-    /// leaving out rows whose adapter presents nothing, brings back with the row, or finds
+    /// Title and preview of each deleted descendant written or edited unseen by the deletion,
+    /// nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`], leaving out rows whose adapter presents nothing, brings back with the row, or finds
     /// superseded by another row of the offer. A restore does not bring these back, so their text
     /// stays readable before the offer is closed.
     pub unseen: Vec<Presentation>,
@@ -529,10 +528,9 @@ async fn newest_unseen(
 }
 
 impl Engine {
-    /// Presentations of the deleted descendants of another domain than `root`'s that hold a
-    /// version of any group their coverage does not cover, such as a message revision posted
-    /// while the deletion was unseen, nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`],
-    /// with the count of the ones past that cap. Rows that present nothing, that come back with
+    /// Presentations of the deleted descendants of `root` that hold a version of any group their
+    /// coverage does not cover, such as a message revision posted while the deletion was unseen,
+    /// nearest first and at most [`MAX_UNSEEN_PRESENTATIONS`], with the count of the ones past that cap. Rows that present nothing, that come back with
     /// the root, or that their adapter finds superseded by another row of the offer, are left out
     /// and not counted.
     async fn unseen_presentations(
@@ -544,13 +542,21 @@ impl Engine {
         descendants: &[RowRef],
     ) -> SyncResult<(Vec<Presentation>, usize)> {
         let root_domain = self.domain_name(root.0)?;
-        let mut offered: BTreeMap<RowRef, Vec<(GroupId, Value)>> = BTreeMap::new();
+        let root_versions = merge::versions(self, conn, root.0, &root.1).await?;
+        let mut offered = BTreeMap::from([(
+            root.clone(),
+            retained_values(self, table_spec(self, root.0)?, &root_versions),
+        )]);
         let mut candidates = Vec::new();
         for row in descendants {
-            if self.domain_name(row.0)? == root_domain {
+            let spec = table_spec(self, row.0)?;
+            let same_domain = self.domain_name(row.0)? == root_domain;
+            let restored = self
+                .adapter(spec)
+                .is_none_or(|adapter| adapter.restored_with_root(same_domain));
+            if restored {
                 continue;
             }
-            let spec = table_spec(self, row.0)?;
             let versions = merge::versions(self, conn, row.0, &row.1).await?;
             let covering = coverage(self, conn, batch, visibility, row.0, &row.1).await?;
             if versions.iter().any(|version| uncovered(version, &covering)) {
@@ -570,9 +576,7 @@ impl Engine {
             let Some(values) = offered.get(row) else {
                 continue;
             };
-            if adapter.restored_with_root()
-                || adapter.superseded_in_offer(spec.id, &row.1, values, &lookup)
-            {
+            if adapter.superseded_in_offer(spec.id, &row.1, values, &lookup) {
                 continue;
             }
             let presentation = adapter.presentation(spec.id, values);

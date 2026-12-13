@@ -32,15 +32,11 @@ pub(crate) fn authorize_conversation_runtime(
     app: &tauri::AppHandle,
     thread_id: &ChatThreadId,
 ) -> ChatResult<AuthorizedWorkingFolder> {
+    let runtime_root = managed_path(app, CONVERSATION_RUNTIME_DIRECTORY, thread_id.as_str())?;
     let local_root = app
         .path()
         .app_local_data_dir()
         .map_err(device_state_error)?;
-    let vault_id = vault::active_vault_id(app).map_err(device_state_error)?;
-    let runtime_root = local_root
-        .join(CONVERSATION_RUNTIME_DIRECTORY)
-        .join(hex_digest(&vault_id, 24))
-        .join(hex_digest(thread_id.as_str(), 32));
     prepare_managed_directory(&local_root, CONVERSATION_RUNTIME_DIRECTORY, &runtime_root)?;
     let synthetic_id = ProjectWorkingFolderId::new(format!(
         "conversation-runtime:{}",
@@ -202,6 +198,53 @@ pub(crate) fn remove_managed_scratch_generation(root: &Path) -> ChatResult<u64> 
     let bytes = regular_file_bytes(root);
     fs::remove_dir_all(root).map_err(io_error)?;
     Ok(bytes)
+}
+
+/// Removes the directory of a scratch generation whose rows are gone, and the device paths that
+/// name it.
+pub(super) fn remove_deleted_generation(
+    app: &tauri::AppHandle,
+    scratch_generation_id: &str,
+) -> ChatResult<()> {
+    let path = scratch_path(app, scratch_generation_id)?;
+    remove_managed_directory(&path)?;
+    let scope = read_active_device_scope(app).map_err(device_state_error)?;
+    let names_path = |stored: &str| Path::new(stored) == path;
+    if scope
+        .execution_environment_paths
+        .values()
+        .any(|stored| names_path(stored))
+    {
+        update_active_device_scope(app, |scope| {
+            scope
+                .execution_environment_paths
+                .retain(|_, stored| !names_path(stored));
+            Ok(())
+        })
+        .map_err(device_state_error)?;
+    }
+    Ok(())
+}
+
+/// Removes the managed runtime directory of a deleted conversation thread.
+pub(super) fn remove_conversation_runtime(
+    app: &tauri::AppHandle,
+    thread_id: &ChatThreadId,
+) -> ChatResult<()> {
+    remove_managed_directory(&managed_path(
+        app,
+        CONVERSATION_RUNTIME_DIRECTORY,
+        thread_id.as_str(),
+    )?)
+}
+
+/// Removes a managed directory, which may already be gone.
+fn remove_managed_directory(path: &Path) -> ChatResult<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_error(error)),
+        Ok(_) => remove_managed_scratch_generation(path).map(|_| ()),
+    }
 }
 
 /// Bounds the entries visited while reporting removed bytes, far above a realistic scratch tree.
@@ -578,15 +621,20 @@ fn validate_stored_scratch_path(expected: &Path, stored: &str) -> ChatResult<Pat
 }
 
 fn scratch_path(app: &tauri::AppHandle, scratch_generation_id: &str) -> ChatResult<PathBuf> {
+    managed_path(app, SCRATCH_DIRECTORY, scratch_generation_id)
+}
+
+/// The directory of `id` in the active vault's part of a managed `category`.
+fn managed_path(app: &tauri::AppHandle, category: &str, id: &str) -> ChatResult<PathBuf> {
     let local_root = app
         .path()
         .app_local_data_dir()
         .map_err(device_state_error)?;
     let vault_id = vault::active_vault_id(app).map_err(device_state_error)?;
     Ok(local_root
-        .join(SCRATCH_DIRECTORY)
+        .join(category)
         .join(hex_digest(&vault_id, 24))
-        .join(hex_digest(scratch_generation_id, 32)))
+        .join(hex_digest(id, 32)))
 }
 
 fn prepare_scratch_directory(app: &tauri::AppHandle, target: &Path) -> ChatResult<()> {

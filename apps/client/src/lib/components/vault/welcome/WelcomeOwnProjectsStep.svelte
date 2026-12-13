@@ -391,7 +391,7 @@
         {#if touch}
           <button type="button" class={cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-full")} onclick={() => addGroup()}>
             <FolderPlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
-            {t("vaultSetup.ownProjects.newGroup")}
+            {t("vaultSetup.ownProjects.createGroup")}
           </button>
         {:else}
           <!-- A new button for each group, since the pressed one moves away from the pointer and its hover color would linger. -->
@@ -405,7 +405,7 @@
               onclick={() => addGroup()}
             >
               <span class="grid w-8 shrink-0 place-items-center" aria-hidden="true"><FolderPlus size={16} strokeWidth={1.75} /></span>
-              {t("vaultSetup.ownProjects.newGroup")}
+              {t("vaultSetup.ownProjects.createGroup")}
             </button>
           {/key}
         {/if}

@@ -6,6 +6,8 @@
     /** Shows a spinner in place of the arrow while the action runs. */
     busy?: boolean;
     disabled?: boolean;
+    /** Disables the action in muted colors while it counts down, so it visibly turns on when the wait ends. */
+    waiting?: boolean;
     /** Whether the label is followed by a forward arrow; on by default, since the action moves on. */
     arrow?: boolean;
   }
@@ -44,8 +46,9 @@
   /**
    * The navigation every onboarding screen shares at its bottom: Back, when the screen has somewhere to go back to or
    * `backLocked` shows it disabled, and the primary action, which Enter also runs. A screen's other choices sit right
-   * above them, under the same divider, so the primary action keeps its place as screens change. With `progress`, dots
-   * after the primary action show how far along the screens are.
+   * above them, under the same divider, so the primary action keeps its place as screens change; `aside` sits above the
+   * divider, apart from the navigation. With `progress`, dots after the primary action show how far along the screens
+   * are.
    */
   let {
     primary,
@@ -53,6 +56,7 @@
     backDisabled = false,
     backLocked = false,
     secondary,
+    aside,
     progress,
     primaryNotice = null,
     height = $bindable(0),
@@ -66,6 +70,8 @@
     backLocked?: boolean;
     /** The screen's other choices, above Back and the primary action. */
     secondary?: Snippet;
+    /** A quiet text action or status above the divider, such as declining what the primary action offers. */
+    aside?: Snippet;
     progress?: OnboardingNavProgress;
     /** A notice shown above the primary action while it waits for acknowledgement. */
     primaryNotice?: OnboardingNavNotice | null;
@@ -83,6 +89,9 @@
 </script>
 
 <div bind:offsetHeight={height} class={cn(WELCOME_COLUMN_CLASS, "shrink-0 pb-6 @min-[860px]:pb-10", className)}>
+  {#if aside}
+    <div class="flex flex-col items-center pb-2">{@render aside()}</div>
+  {/if}
   <div class="flex flex-col gap-2 border-t border-border pt-4">
     {@render secondary?.()}
     <div class="flex items-center gap-2">
@@ -107,9 +116,10 @@
           type="button"
           class={cn(
             "inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 active:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60",
+            primary.waiting && "tabular-nums disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
             primaryNotice && "opacity-40",
           )}
-          disabled={primary.disabled || primary.busy}
+          disabled={primary.disabled || primary.busy || primary.waiting}
           aria-busy={primary.busy || undefined}
           aria-expanded={primaryNotice ? true : undefined}
           onclick={primary.onClick}

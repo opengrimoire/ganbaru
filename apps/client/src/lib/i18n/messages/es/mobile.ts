@@ -51,6 +51,7 @@ export const mobile = {
   focusOnboarding: {
     permissionProgress: (current: number, total: number) => `Permiso ${current} de ${total}`,
     openSettings: "Abrir ajustes",
+    actionCountdown: (action: string, seconds: number) => `${action} (${seconds})`,
     openAgain: "Abrir ajustes de nuevo",
     continue: "Continuar",
     notNow: "Ahora no",

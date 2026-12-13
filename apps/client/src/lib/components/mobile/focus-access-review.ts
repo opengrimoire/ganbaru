@@ -45,16 +45,28 @@ export type FocusStepOutcome = "idle" | "returned" | "granted";
 /** Whether the shown step's settings can open, are opening, or failed to open on the last try. */
 export type FocusStepOpen = "ready" | "opening" | "failed";
 
+/**
+ * How long a step holds back its settings the first time it shows, so people read what they are about to allow instead
+ * of tapping through.
+ */
+export const FOCUS_STEP_READING_SECONDS = 5;
+
 /** The access step on screen, by its position among the steps, and how far the person got with it. */
 export interface FocusStepState {
   index: number;
   outcome: FocusStepOutcome;
   open: FocusStepOpen;
+  /** Seconds left before the step's settings can open. */
+  readingLeft: number;
+  /** The steps whose reading time already passed, which do not wait again. */
+  read: readonly number[];
 }
 
 export type FocusStepEvent =
   /** The step at `index` came on screen; `granted` when Android already reports its access on. */
   | { type: "arrived"; index: number; granted: boolean }
+  /** A second of the step's reading time passed. */
+  | { type: "secondPassed" }
   | { type: "openStarted" }
   | { type: "openFailed" }
   /** The open attempt finished, whether it failed or not. */
@@ -62,22 +74,35 @@ export type FocusStepEvent =
   /** The person came back from the step's settings or answered its prompt; `granted` when the access is on now. */
   | { type: "settled"; granted: boolean };
 
-export const FIRST_FOCUS_STEP: FocusStepState = { index: 0, outcome: "idle", open: "ready" };
+export const FIRST_FOCUS_STEP: FocusStepState = {
+  index: 0,
+  outcome: "idle",
+  open: "ready",
+  readingLeft: FOCUS_STEP_READING_SECONDS,
+  read: [],
+};
 
 /**
- * Apply one step event. Only one open runs at a time, and an arrival clears the failure of the step left behind
+ * Apply one step event. Only one open runs at a time and none starts during the reading time, and an arrival clears the failure of the step left behind
  * without cancelling an open still running; an ignored event returns the same state object.
  */
 export function transitionFocusStep(state: FocusStepState, event: FocusStepEvent): FocusStepState {
   switch (event.type) {
     case "arrived":
       return {
+        ...state,
         index: event.index,
         outcome: event.granted ? "granted" : "idle",
         open: state.open === "opening" ? "opening" : "ready",
+        readingLeft: event.granted || state.read.includes(event.index) ? 0 : FOCUS_STEP_READING_SECONDS,
       };
+    case "secondPassed":
+      if (state.readingLeft === 0) return state;
+      return state.readingLeft === 1
+        ? { ...state, readingLeft: 0, read: [...state.read, state.index] }
+        : { ...state, readingLeft: state.readingLeft - 1 };
     case "openStarted":
-      return state.open === "opening" ? state : { ...state, open: "opening" };
+      return state.open === "opening" || state.readingLeft > 0 ? state : { ...state, open: "opening" };
     case "openFailed":
       return state.open === "failed" ? state : { ...state, open: "failed" };
     case "openEnded":

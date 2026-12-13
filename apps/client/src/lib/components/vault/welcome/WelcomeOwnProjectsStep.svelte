@@ -30,9 +30,8 @@
   /**
    * The welcome screen where the person adds the projects they work on and, if they want, groups them. It is a list to
    * type into, where each project shows its picture as it is written: Enter goes to the next name, and Enter on an empty
-   * one at the end moves on. Touch draws boxed sections with large rows; desktop draws one outline of compact rows, with the
-   * projects of a group indented under it. The picture of a project opens its picture and group to edit, in a panel or,
-   * on touch, in a sheet.
+   * one at the end moves on. Touch draws boxed sections with large rows; desktop draws one list of compact rows. The
+   * picture of a project opens its picture and group to edit, in a panel or, on touch, in a sheet.
    * Nothing is required, so an empty list simply creates nothing. The host keeps `editor` while the screens change and
    * saves it when the person moves on.
    */
@@ -67,8 +66,7 @@
         list: "",
         section: "flex min-w-0 flex-col",
         groupSection: "mt-6",
-        // Under the name of the group, past its picture.
-        groupRows: "flex min-w-0 flex-col pl-9",
+        groupRows: "flex min-w-0 flex-col",
         row: "group/row border-b border-border",
         groupRow: "group/row border-b border-border",
         picture: "mr-3 grid h-11 w-6 shrink-0 place-items-center",
@@ -80,9 +78,9 @@
   /** Names suggested in the empty rows. The projects outside every group start with the first ones. */
   const PROJECT_PLACEHOLDERS = [
     "vaultSetup.ownProjects.projectPlaceholders.thesis",
-    "vaultSetup.ownProjects.projectPlaceholders.portfolio",
+    "vaultSetup.ownProjects.projectPlaceholders.podcast",
     "vaultSetup.ownProjects.projectPlaceholders.novel",
-    "vaultSetup.ownProjects.projectPlaceholders.biology",
+    "vaultSetup.ownProjects.projectPlaceholders.physics",
     "vaultSetup.ownProjects.projectPlaceholders.website",
     "vaultSetup.ownProjects.projectPlaceholders.trip",
   ] as const;

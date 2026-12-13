@@ -83,9 +83,9 @@ export const vaultSetup = {
     ungrouped: "Proyectos sin grupo",
     projectPlaceholders: {
       thesis: "Proyecto (p. ej. Tesis)",
-      portfolio: "Proyecto (p. ej. Portafolio)",
+      podcast: "Proyecto (p. ej. Pódcast)",
       novel: "Proyecto (p. ej. Novela)",
-      biology: "Proyecto (p. ej. Biología)",
+      physics: "Proyecto (p. ej. Física II)",
       website: "Proyecto (p. ej. Sitio web)",
       trip: "Proyecto (p. ej. Viaje a Japón)",
     },

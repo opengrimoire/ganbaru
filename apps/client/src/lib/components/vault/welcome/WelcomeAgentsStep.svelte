@@ -190,7 +190,7 @@
 
 <TooltipHost />
 
-<WelcomeSceneStep headline={t("vaultSetup.agents.headline")} body={t("vaultSetup.agents.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.agents.headline")}>
   <div class="@container flex flex-col gap-5">
     {#if checkError && !setup}
       <Notice message={checkError} onDismiss={() => (checkError = null)} />

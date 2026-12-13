@@ -162,7 +162,6 @@ export const vaultSetup = {
   },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",
-    body: "Ganbaru trabaja con los agentes de IA de esta computadora, con tus propias cuentas.",
     listLabel: "Agentes de IA en esta computadora",
     checkFailed: "Ganbaru no pudo revisar los agentes de IA de esta computadora.",
     setupFailed: "Ganbaru no pudo abrir el formulario de configuración.",

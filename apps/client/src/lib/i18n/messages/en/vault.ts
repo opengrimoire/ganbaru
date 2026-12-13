@@ -44,7 +44,7 @@ export const vaultSetup = {
     playingNotice: (track: string, playlist: string) => `Playing ${track} from ${playlist}`,
   },
   projects: {
-    headline: "Set up once, use every day",
+    headline: "Set defaults for each project",
     sceneDescription:
       "A short animation of the Novel project's settings, opened from its List view on Event defaults, where the event name is set to Writing session, the duration to 2 hours, and the Pomodoro to Creative, a playlist is picked for focus, short breaks, and long breaks, and the settings are saved and closed. In the Calendar, an event is then dragged out, and picking Novel for it gives it the project's color, the name Writing session, 2 hours, the Creative Pomodoro, and the three playlists.",
     project: "Novel",
@@ -80,7 +80,7 @@ export const vaultSetup = {
     saveFailed: "Some projects could not be saved, so try again.",
   },
   tasks: {
-    headline: "Organize your work in projects",
+    headline: "Manage your projects and tasks",
     sceneDescription:
       "A short animation of the Novel project's List view. The task Write chapter 2 is typed into the bottom of the list and added, then expanded to add the subtasks Outline the scenes and Write the first draft. The task's status and its first subtask's are then set to In progress and the task's priority to High from their cells in the table.",
   },

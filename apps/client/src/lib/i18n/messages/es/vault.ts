@@ -52,7 +52,7 @@ export const vaultSetup = {
     playingNotice: (track: string, playlist: string) => `Reproduciendo ${track} de ${playlist}`,
   },
   projects: {
-    headline: "Configúralo una vez, úsalo a diario",
+    headline: "Predeterminados para cada proyecto",
     sceneDescription:
       "Una breve animación de la configuración del proyecto Novela, abierta desde su vista de lista en los valores predeterminados de eventos, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y la configuración se guarda y se cierra. En el Calendario, se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
     project: "Novela",
@@ -88,7 +88,7 @@ export const vaultSetup = {
     saveFailed: "No se pudieron guardar algunos proyectos, inténtalo de nuevo.",
   },
   tasks: {
-    headline: "Organiza tu trabajo en proyectos",
+    headline: "Gestiona tus proyectos y tareas",
     sceneDescription:
       "Una breve animación de la vista de lista del proyecto Novela. La tarea Escribir el capítulo 2 se escribe al final de la lista y se agrega, luego se expande para agregarle las subtareas Esbozar las escenas y Escribir el primer borrador. Después, su estado y el de su primera subtarea se cambian a En progreso y su prioridad a Alta desde sus celdas en la tabla.",
   },

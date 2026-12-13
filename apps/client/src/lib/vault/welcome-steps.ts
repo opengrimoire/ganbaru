@@ -4,11 +4,11 @@ import { BUILD_PLATFORM_PROFILE, platformHasCapability, type PlatformProfile } f
 export const WELCOME_SETUP_STEPS = ["language", "data"] as const;
 
 /**
- * Every welcome screen a tour can show once the vault is open, in order: one per feature, with the person's own profile
- * and projects after the tasks they organize, the coding agents this device can run, then the app's own credentials.
+ * Every welcome screen a tour can show once the vault is open, in order: one per feature, the coding agents this device can
+ * run right after Chat, the person's own profile and projects, then the app's own credentials.
  * {@link welcomeTourSteps} drops the screens a platform does not offer.
  */
-const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "tasks", "profile", "ownProjects", "projects", "notes", "quickNotes", "chat", "agents", "about"] as const;
+const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "about"] as const;
 
 /** One welcome screen before the vault exists. */
 export type WelcomeSetupStep = (typeof WELCOME_SETUP_STEPS)[number];

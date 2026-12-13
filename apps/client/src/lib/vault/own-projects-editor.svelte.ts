@@ -1,7 +1,9 @@
 import { isProjectNameTakenError } from "$lib/api/projects";
 import type { EventColor } from "$lib/calendar/types";
 import { nextAutomaticColor } from "$lib/projects/automatic-color";
+import { projectUpdatePayload } from "$lib/projects/snapshot/update-payloads";
 import { normalizeProjectName, projectNameKey } from "$lib/projects/text";
+import type { ProjectImage } from "$lib/projects/types";
 import type { ProjectsStore } from "$lib/stores/projects.svelte";
 
 /** What the editor reads and calls on the Projects store. */
@@ -15,49 +17,58 @@ export type OwnProjectsStore = Pick<
   | "removeGroup"
   | "addProjectWithoutSelecting"
   | "renameProject"
+  | "updateProject"
   | "moveProjectToGroup"
   | "removeProject"
 >;
 
-/** One project name on the screen. */
-export interface OwnProjectRow {
+/** The picture of a project or group on the screen. */
+interface OwnPicture {
+  /** Picked automatically until the person picks one, so neighbors differ. It stays under an image for when that goes. */
+  color: EventColor | null;
+  image: ProjectImage | undefined;
+  /** Whether the person changed the picture here and it is not saved yet. */
+  pictureEdited: boolean;
+}
+
+/** One project on the screen. */
+export interface OwnProjectRow extends OwnPicture {
   readonly key: string;
   /** The saved project, or null until it is created. */
   projectId: string | null;
   name: string;
-  /** Picked as its name is first typed, so projects typed one after another differ. */
-  color: EventColor | null;
   /** The {@link OwnGroupRow.key} of its group, or null outside every group. */
   groupKey: string | null;
 }
 
 /** One group on the screen. */
-export interface OwnGroupRow {
+export interface OwnGroupRow extends OwnPicture {
   readonly key: string;
   /** The saved group, or null until it is created. */
   groupId: string | null;
   name: string;
-  readonly color: EventColor | null;
 }
 
 /** Why a name keeps the screen from saving. */
-export type OwnProjectProblem = "nameTaken" | "groupUnnamed";
+export type OwnProjectProblem = "nameTaken" | "projectUnnamed" | "groupUnnamed";
 
 type SaveState =
   | { phase: "idle" }
   | { phase: "saving" }
   | { phase: "failed"; key: string | null; nameTaken: boolean };
 
-/** The names being typed on the welcome screen where the person adds their own projects. */
+/** The projects and groups being written on the welcome screen where the person adds their own projects. */
 export type OwnProjectsEditor = ReturnType<typeof createOwnProjectsEditor>;
 
 /**
- * Edits the person's projects and groups as a list of names, saved together by {@link OwnProjectsEditor.save} since
+ * Edits the person's projects and groups, with their names and pictures, as a list saved together by {@link OwnProjectsEditor.save} since
  * creating a project also creates its folder under that name. Every section of the list ends with an empty row to type
  * the next project into; empty rows are never saved. It outlives its screen, so going back and forth keeps the names,
  * and what it saved becomes editable rows instead of being created again.
+ *
+ * @param deleteImage - Deletes a picked image file unless something saved uses it.
  */
-export function createOwnProjectsEditor(store: OwnProjectsStore) {
+export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (path: string) => void) {
   let projects = $state<OwnProjectRow[]>([]);
   let groups = $state<OwnGroupRow[]>([]);
   let saveState = $state.raw<SaveState>({ phase: "idle" });
@@ -76,7 +87,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
   }
 
   function newProjectRow(groupKey: string | null, name = ""): OwnProjectRow {
-    return { key: crypto.randomUUID(), projectId: null, name, color: nextColor(), groupKey };
+    return { key: crypto.randomUUID(), projectId: null, name, color: nextColor(), image: undefined, pictureEdited: false, groupKey };
   }
 
   function rowsOf(groupKey: string | null): OwnProjectRow[] {
@@ -84,7 +95,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
   }
 
   function isBlank(row: OwnProjectRow): boolean {
-    return row.projectId === null && !row.name.trim();
+    return row.projectId === null && !row.name.trim() && row.image === undefined;
   }
 
   /** Keeps exactly one empty row to type into at the end of every section. */
@@ -102,7 +113,14 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     groups = groups.filter((row) => row.groupId === null || savedGroups.some((group) => group.id === row.groupId));
     for (const group of savedGroups) {
       if (groups.some((row) => row.groupId === group.id) || removedGroupIds.includes(group.id)) continue;
-      groups.push({ key: crypto.randomUUID(), groupId: group.id, name: group.name, color: group.color ?? null });
+      groups.push({
+        key: crypto.randomUUID(),
+        groupId: group.id,
+        name: group.name,
+        color: group.color ?? null,
+        image: group.image,
+        pictureEdited: false,
+      });
     }
     const active = store.projects.filter((project) => project.status === "active");
     projects = projects.filter((row) => row.projectId === null || active.some((project) => project.id === row.projectId));
@@ -113,6 +131,8 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
         projectId: project.id,
         name: project.name,
         color: project.color ?? null,
+        image: project.image,
+        pictureEdited: false,
         groupKey: groups.find((group) => group.groupId === project.groupId)?.key ?? null,
       }));
     projects = [...added, ...projects];
@@ -127,6 +147,10 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     return groups.find((row) => row.key === key);
   }
 
+  function placeRow(key: string): OwnProjectRow | OwnGroupRow | undefined {
+    return projectRow(key) ?? groupRow(key);
+  }
+
   /** The failed attempt's messages go away once the person changes something. */
   function edited(): void {
     attempted = false;
@@ -136,7 +160,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
   function setProjectName(key: string, name: string): void {
     const row = projectRow(key);
     if (!row) return;
-    if (isBlank(row)) row.color = nextColor();
+    if (isBlank(row) && !row.pictureEdited) row.color = nextColor();
     row.name = name;
     edited();
     addTrailingRows();
@@ -149,13 +173,45 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     edited();
   }
 
+  function setColor(key: string, color: EventColor): void {
+    const row = placeRow(key);
+    if (!row) return;
+    row.color = color;
+    row.pictureEdited = true;
+    edited();
+  }
+
+  /** Shows `image` as the picture of the project or group `key`, or its initials without one. */
+  function setImage(key: string, image: ProjectImage | undefined): void {
+    const row = placeRow(key);
+    if (!row) {
+      if (image) discardImage(image.path);
+      return;
+    }
+    const replaced = row.image;
+    row.image = image;
+    row.pictureEdited = true;
+    if (replaced) discardImage(replaced.path);
+    edited();
+    if ("groupKey" in row) {
+      // Without its image, an unnamed row is the empty one to type into.
+      if (isBlank(row)) projects = projects.filter((other) => other.key === key || other.groupKey !== row.groupKey || !isBlank(other));
+      addTrailingRows();
+    }
+  }
+
+  /** Deletes an image file no row shows. Files are named by their content, so two rows can share one. */
+  function discardImage(path: string): void {
+    if (![...groups, ...projects].some((row) => row.image?.path === path)) deleteImage(path);
+  }
+
   /** Puts each line of `lines` in its own row, the first one in the row `key`. */
   function pasteNames(key: string, lines: readonly string[]): void {
     const index = projects.findIndex((row) => row.key === key);
     const row = projects[index];
     const [first, ...rest] = lines;
     if (!row || first === undefined) return;
-    if (isBlank(row)) row.color = nextColor();
+    if (isBlank(row) && !row.pictureEdited) row.color = nextColor();
     row.name = first;
     for (const [offset, name] of rest.entries()) projects.splice(index + 1 + offset, 0, newProjectRow(row.groupKey, name));
     edited();
@@ -169,7 +225,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     if (!row || row.name.trim()) return;
     if (row.projectId !== null) {
       row.name = store.projects.find((project) => project.id === row.projectId)?.name ?? row.name;
-    } else if (rowsOf(row.groupKey).at(-1) !== row) {
+    } else if (isBlank(row) && rowsOf(row.groupKey).at(-1) !== row) {
       projects = projects.filter((candidate) => candidate.key !== key);
     }
   }
@@ -206,7 +262,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
 
   /** Adds a group ready to be named, taking the project `projectKey` with it when given. */
   function addGroup(projectKey: string | null = null): void {
-    const group: OwnGroupRow = { key: crypto.randomUUID(), groupId: null, name: "", color: nextColor() };
+    const group: OwnGroupRow = { key: crypto.randomUUID(), groupId: null, name: "", color: nextColor(), image: undefined, pictureEdited: false };
     groups.push(group);
     if (projectKey !== null) moveProject(projectKey, group.key);
     edited();
@@ -239,6 +295,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     if (!row || !canRemoveProject(row)) return;
     if (row.projectId !== null) removedProjectIds.push(row.projectId);
     projects = projects.filter((candidate) => candidate.key !== key);
+    if (row.image) discardImage(row.image.path);
     edited();
     addTrailingRows();
   }
@@ -253,6 +310,7 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     if (row.groupId !== null) removedGroupIds.push(row.groupId);
     projects = projects.filter((project) => project.groupKey !== key);
     groups = groups.filter((group) => group.key !== key);
+    if (row.image) discardImage(row.image.path);
     edited();
     addTrailingRows();
   }
@@ -262,10 +320,12 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     if (saveState.phase === "failed" && saveState.key === key && saveState.nameTaken) return "nameTaken";
     const group = groupRow(key);
     if (group) {
-      return !group.name.trim() && rowsOf(key).some((row) => !isBlank(row)) ? "groupUnnamed" : null;
+      const used = group.image !== undefined || rowsOf(key).some((row) => !isBlank(row));
+      return !group.name.trim() && used ? "groupUnnamed" : null;
     }
     const row = projectRow(key);
     if (!row || isBlank(row)) return null;
+    if (!row.name.trim()) return "projectUnnamed";
     const nameKey = projectNameKey(row.name);
     const first = rowsOf(row.groupKey).find((candidate) => projectNameKey(candidate.name) === nameKey);
     if (first && first.key !== key) return "nameTaken";
@@ -284,10 +344,14 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
       if (!id) return;
       row.groupId = id;
       created.add(id);
-      return;
+      // Creating it stored the color already.
+      if (!row.image) row.pictureEdited = false;
     }
     const saved = store.visibleGroups().find((group) => group.id === row.groupId);
-    if (saved && name && saved.name !== name) await store.updateGroup(saved, { name });
+    if (!saved || (!row.pictureEdited && (!name || saved.name === name))) return;
+    const picture = row.pictureEdited ? { color: row.color ?? undefined, image: row.image } : {};
+    await store.updateGroup(saved, { name: name || saved.name, ...picture });
+    row.pictureEdited = false;
   }
 
   async function saveProject(row: OwnProjectRow): Promise<void> {
@@ -298,7 +362,8 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
       if (!id) return;
       row.projectId = id;
       created.add(id);
-      return;
+      // Creating it stored the color already.
+      if (!row.image) row.pictureEdited = false;
     }
     const projectId = row.projectId;
     const saved = () => store.projects.find((project) => project.id === projectId);
@@ -306,6 +371,10 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     if (moving && moving.groupId !== groupId) await store.moveProjectToGroup(moving, groupId);
     const renaming = saved();
     if (renaming && name) await store.renameProject(renaming, name);
+    const pictured = saved();
+    if (!pictured || !row.pictureEdited) return;
+    await store.updateProject(projectUpdatePayload(pictured, { color: row.color ?? undefined, image: row.image }));
+    row.pictureEdited = false;
   }
 
   /** Deletes what the person took back, before the rest is saved, so a name they reuse is free again. */
@@ -365,6 +434,14 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     return true;
   }
 
+  /** Deletes the picked images that were never saved, once the screens go away. */
+  function dispose(): void {
+    // A running save still stores its images.
+    if (saveState.phase === "saving") return;
+    const unsaved = new Set([...groups, ...projects].flatMap((row) => row.pictureEdited && row.image ? [row.image.path] : []));
+    for (const path of unsaved) deleteImage(path);
+  }
+
   return {
     get groups(): readonly OwnGroupRow[] { return groups; },
     get saving(): boolean { return saveState.phase === "saving"; },
@@ -377,8 +454,13 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     load,
     rowsOf,
     isBlank,
+    projectRow,
+    groupRow,
     setProjectName,
     setGroupName,
+    setColor,
+    setImage,
+    discardImage,
     pasteNames,
     settleProject,
     settleGroup,
@@ -393,5 +475,6 @@ export function createOwnProjectsEditor(store: OwnProjectsStore) {
     removeGroup,
     problem,
     save,
+    dispose,
   };
 }

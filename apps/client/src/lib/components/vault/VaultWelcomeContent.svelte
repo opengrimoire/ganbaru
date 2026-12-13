@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
@@ -66,6 +66,7 @@
   /** The projects typed on their screen, kept while the person moves between screens and saved as they leave it. */
   let ownProjects = $state.raw<OwnProjectsEditor | null>(null);
   const saving = $derived(ownProjects?.saving ?? false);
+  onDestroy(() => ownProjects?.dispose());
   let navHeight = $state(0);
   /** Whether the screen still needs something before the person can move on. */
   const blocked = $derived(current === "profile" && !profileReady);

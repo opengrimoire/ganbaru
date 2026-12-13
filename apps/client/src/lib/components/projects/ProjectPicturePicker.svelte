@@ -1,26 +1,15 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import { deleteProjectIconAssetsIfUnreferenced, projectIconAssetUrl } from "$lib/api/project-icons";
-  import { pickProjectPictureFile } from "$lib/api/project-picture-picker";
   import type { EventColor } from "$lib/calendar/types";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
   import PicturePanel from "$lib/components/ui/PicturePanel.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { userErrorMessage } from "$lib/i18n/user-errors";
-  import { PROFILE_IMAGE_DEFAULT_CROP, type ProfileImageCrop } from "$lib/profile/identity";
-  import { storableProjectImageCrop } from "$lib/projects/image";
+  import { createProjectPictureEditor, type ProjectPictureTarget } from "$lib/projects/picture-editor.svelte";
   import type { ProjectImage } from "$lib/projects/types";
   import { cn } from "$lib/utils";
-
-  /** An open crop dialog; `fromUpload` marks a picture that is not the current one yet. */
-  interface CropEditor {
-    path: string;
-    crop: ProfileImageCrop;
-    fromUpload: boolean;
-  }
 
   /**
    * The picture of a project or a project group as a button that opens the same panel as the profile picture. The
@@ -55,19 +44,22 @@
 
   let trigger = $state<HTMLButtonElement | undefined>();
   let panelOpen = $state(false);
-  let picking = $state(false);
-  let cropEditor = $state.raw<CropEditor | null>(null);
-  let disposed = false;
 
-  const busy = $derived(picking || saving);
+  const target: ProjectPictureTarget = {
+    image: () => image,
+    setImage: (next) => onChange({ color, image: next }),
+  };
+  const picture = createProjectPictureEditor({
+    discard: discardFile,
+    onError: (message) => onError(message),
+    onCropOpened: () => (panelOpen = false),
+    onCropClosed: () => trigger?.focus({ preventScroll: true }),
+  });
+
+  const busy = $derived(picture.picking || saving);
 
   $effect(() => {
     if (disabled) panelOpen = false;
-  });
-
-  onDestroy(() => {
-    disposed = true;
-    if (cropEditor?.fromUpload) discardFile(cropEditor.path);
   });
 
   /** Delete a picked copy unless it is the current picture or another place uses it. */
@@ -76,60 +68,6 @@
     void deleteProjectIconAssetsIfUnreferenced([path]).catch((error: unknown) => {
       console.error("Failed to delete a discarded project picture", error);
     });
-  }
-
-  /** Pick an image, then crop it before it becomes the picture. */
-  async function chooseImage(): Promise<void> {
-    if (busy) return;
-    onError(null);
-    picking = true;
-    try {
-      const picked = await pickProjectPictureFile(t("projects.picture.pickerTitle"));
-      if (!picked) return;
-      const path = picked.relativePath;
-      if (disposed) {
-        discardFile(path);
-        return;
-      }
-      panelOpen = false;
-      cropEditor = {
-        path,
-        crop: path === image?.path ? { ...image.crop } : { ...PROFILE_IMAGE_DEFAULT_CROP },
-        fromUpload: true,
-      };
-    } catch (error) {
-      console.warn("Project picture could not be picked:", error);
-      if (!disposed) onError(userErrorMessage(error, t("projects.picture.updateFailed")));
-    } finally {
-      picking = false;
-    }
-  }
-
-  function adjustImage(): void {
-    if (!image || busy) return;
-    panelOpen = false;
-    cropEditor = { path: image.path, crop: { ...image.crop }, fromUpload: false };
-  }
-
-  function closeCropEditor(): void {
-    cropEditor = null;
-    trigger?.focus({ preventScroll: true });
-  }
-
-  /** Make the cropped image the picture; an adjusted one keeps whether it shows. */
-  function applyCrop(crop: ProfileImageCrop): void {
-    const editor = cropEditor;
-    if (!editor) return;
-    const shown = editor.fromUpload || (image?.shown ?? true);
-    onChange({ color, image: { path: editor.path, crop: storableProjectImageCrop(crop), shown } });
-    closeCropEditor();
-  }
-
-  function cancelCrop(): void {
-    const editor = cropEditor;
-    if (!editor) return;
-    closeCropEditor();
-    if (editor.fromUpload) discardFile(editor.path);
   }
 </script>
 
@@ -170,23 +108,23 @@
     useImage={image?.shown ?? false}
     {color}
     {busy}
-    onUpload={() => void chooseImage()}
-    onAdjust={adjustImage}
+    onUpload={() => { if (!saving) void picture.choose(target); }}
+    onAdjust={() => { if (!saving) picture.adjust(target); }}
     onRemove={() => onChange({ color, image: undefined })}
     onUseImageChange={(shown) => { if (image) onChange({ color, image: { ...image, shown } }); }}
     onColorChange={(next) => onChange({ color: next, image })}
     onClose={() => (panelOpen = false)}
   />
 {/if}
-{#if cropEditor}
-  {@const editor = cropEditor}
+{#if picture.cropEditor}
+  {@const editor = picture.cropEditor}
   {#key editor.path}
     <PictureCropDialog
       imagePath={editor.path}
       loadImageUrl={projectIconAssetUrl}
       initialCrop={editor.crop}
-      onApply={applyCrop}
-      onCancel={cancelCrop}
+      onApply={picture.applyCrop}
+      onCancel={picture.cancelCrop}
     />
   {/key}
 {/if}

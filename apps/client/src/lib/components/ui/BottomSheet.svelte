@@ -26,6 +26,7 @@
     onEscape,
     onKeydown,
     draggable = false,
+    root = "body",
   }: {
     /** Accessible name of the sheet. */
     label: string;
@@ -39,6 +40,8 @@
     onKeydown?: (event: KeyboardEvent) => void;
     /** Whether the sheet rests at a peek or full height and follows vertical drags, as the event panel sheet does. */
     draggable?: boolean;
+    /** Where the sheet is drawn, for a host that covers the page with a layer of its own. */
+    root?: HTMLElement | "body";
   } = $props();
 
   const mobileBackStack = getMobileBackStack();
@@ -135,7 +138,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  use:portal
+  use:portal={root}
   data-app-floating-surface
   class="bottom-sheet-frame fixed z-80 flex flex-col justify-end"
   class:bottom-sheet-frame-draggable={draggable}

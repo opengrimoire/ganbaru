@@ -1,30 +1,20 @@
 <script lang="ts">
-  import Crop from "@lucide/svelte/icons/crop";
-  import ImagePlus from "@lucide/svelte/icons/image-plus";
-  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import Trash2 from "@lucide/svelte/icons/trash";
   import { profileImageAssetUrl } from "$lib/api/profile-image";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
-  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { createProfileEditor } from "$lib/profile/profile-editor.svelte";
   import {
     PROFILE_DISPLAY_NAME_FALLBACK,
     PROFILE_DISPLAY_NAME_MAX_CHARS,
     PROFILE_FULL_NAME_MAX_CHARS,
   } from "$lib/stores/preference-options";
-  import { getTheme } from "$lib/stores/theme.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
-  import {
-    ONBOARDING_SECONDARY_BUTTON_CLASS,
-    WELCOME_COLUMN_CLASS,
-    WELCOME_TOP_PADDING_CLASS,
-  } from "$lib/vault/welcome-layout";
+  import { WELCOME_COLUMN_CLASS, WELCOME_TOP_PADDING_CLASS } from "$lib/vault/welcome-layout";
+  import WelcomePictureFields from "./WelcomePictureFields.svelte";
   import WelcomeStepHeader from "./WelcomeStepHeader.svelte";
 
   /**
@@ -48,11 +38,8 @@
   } = $props();
 
   const { t } = getLocalization();
-  const theme = getTheme();
   const fieldId = $props.id();
   const AVATAR_SIZE = 72;
-  const touch = BUILD_PLATFORM_PROFILE.shell === "mobile";
-  const PICTURE_ICON_BUTTON_CLASS = cn(ONBOARDING_SECONDARY_BUTTON_CLASS, "w-11 shrink-0 px-0");
 
   let displayNameInput = $state<HTMLInputElement | null>(null);
   let fullNameInput = $state<HTMLInputElement | null>(null);
@@ -135,63 +122,26 @@
 
         <div role="group" aria-labelledby="{fieldId}-picture" class="flex min-w-0 flex-col gap-3 @min-[760px]:gap-4">
           <h2 id="{fieldId}-picture" class="text-sm font-medium text-foreground">{t("settings.profileIdentity.picture")}</h2>
-          <div class="flex min-w-0 items-center gap-4">
-            <ProfileAvatar
-              displayName={profile.displayName || PROFILE_DISPLAY_NAME_FALLBACK}
-              imagePath={profile.shownImagePath}
-              crop={profile.imageCrop}
-              color={profile.color}
-              size={AVATAR_SIZE}
-            />
-            <div class="flex min-w-0 items-center gap-2">
-              <button
-                bind:this={pictureButton}
-                type="button"
-                class={ONBOARDING_SECONDARY_BUTTON_CLASS}
-                disabled={profile.savingImage}
-                onclick={() => void profile.chooseImage()}
-              >
-                {#if profile.savingImage}
-                  <LoaderCircle size={16} strokeWidth={2} class="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                {:else}
-                  <ImagePlus size={16} strokeWidth={1.75} class="shrink-0" aria-hidden="true" />
-                {/if}
-                <span class="truncate">
-                  {t(profile.shownImagePath ? "settings.profileIdentity.replacePicture" : "settings.profileIdentity.uploadPicture")}
-                </span>
-              </button>
-              {#if profile.shownImagePath}
-                <button
-                  type="button"
-                  class={PICTURE_ICON_BUTTON_CLASS}
-                  aria-label={t("settings.profileIdentity.adjustPicture")}
-                  disabled={profile.savingImage}
-                  onclick={profile.adjustImage}
-                >
-                  <Crop size={16} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  class={PICTURE_ICON_BUTTON_CLASS}
-                  aria-label={t("settings.profileIdentity.removePicture")}
-                  disabled={profile.savingImage}
-                  onclick={profile.removeImage}
-                >
-                  <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              {/if}
-            </div>
-          </div>
-          <ColorSwatchGrid
-            selected={profile.color}
-            theme={theme.current}
-            label={t("settings.profileIdentity.colorHeading")}
-            swatchLabel={(_slot, index) => t("settings.profileIdentity.selectColor", index + 1)}
-            touch
-            fill={touch}
-            class="mx-0"
-            onSelect={(slot) => (profile.color = slot)}
-          />
+          <WelcomePictureFields
+            bind:uploadButton={pictureButton}
+            hasImage={profile.shownImagePath !== null}
+            color={profile.color}
+            busy={profile.savingImage}
+            onUpload={() => void profile.chooseImage()}
+            onAdjust={profile.adjustImage}
+            onRemove={profile.removeImage}
+            onColorChange={(slot) => (profile.color = slot)}
+          >
+            {#snippet avatar()}
+              <ProfileAvatar
+                displayName={profile.displayName || PROFILE_DISPLAY_NAME_FALLBACK}
+                imagePath={profile.shownImagePath}
+                crop={profile.imageCrop}
+                color={profile.color}
+                size={AVATAR_SIZE}
+              />
+            {/snippet}
+          </WelcomePictureFields>
           {#if profile.saveError}
             <Notice message={profile.saveError} />
           {/if}

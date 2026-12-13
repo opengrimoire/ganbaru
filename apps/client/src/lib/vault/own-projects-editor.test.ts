@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Project, ProjectGroup } from "$lib/projects/types";
+import { projectImageFromRow } from "$lib/projects/image";
+import type { Project, ProjectGroup, ProjectImage } from "$lib/projects/types";
 import { createOwnProjectsEditor, type OwnProjectsEditor, type OwnProjectsStore } from "./own-projects-editor.svelte";
 
-type SavedProject = Pick<Project, "id" | "name" | "groupId" | "status" | "color">;
-type SavedGroup = Pick<ProjectGroup, "id" | "name" | "color">;
+type SavedProject = Pick<Project, "id" | "name" | "groupId" | "status" | "color" | "image">;
+type SavedGroup = Pick<ProjectGroup, "id" | "name" | "color" | "image">;
 
 /** A Projects store that keeps plain records, with a log of what the editor asked for. */
 function fakeStore(initial: { projects?: SavedProject[]; groups?: SavedGroup[] } = {}) {
@@ -29,8 +30,8 @@ function fakeStore(initial: { projects?: SavedProject[]; groups?: SavedGroup[] }
       return id;
     },
     updateGroup: async (group, patch) => {
-      record(`rename group ${group.name} to ${patch.name}`);
-      groups = groups.map((candidate) => candidate.id === group.id ? { ...candidate, name: patch.name ?? candidate.name } : candidate);
+      record("image" in patch ? `picture group ${group.name}` : `rename group ${group.name} to ${patch.name}`);
+      groups = groups.map((candidate) => candidate.id === group.id ? { ...candidate, ...patch } : candidate);
     },
     removeGroup: async (group) => {
       record(`remove group ${group.name}`);
@@ -48,6 +49,19 @@ function fakeStore(initial: { projects?: SavedProject[]; groups?: SavedGroup[] }
       record(`rename ${project.name} to ${name}`);
       projects = projects.map((candidate) => candidate.id === project.id ? { ...candidate, name } : candidate);
     },
+    updateProject: async (update) => {
+      const project = projects.find((candidate) => candidate.id === update.id)!;
+      record(`picture ${project.name}`);
+      const { path, centerX, centerY, zoom, enabled } = update.image;
+      const image = projectImageFromRow({
+        image_path: path,
+        image_center_x: centerX,
+        image_center_y: centerY,
+        image_zoom: zoom,
+        image_enabled: Number(enabled),
+      });
+      projects = projects.map((candidate) => candidate.id === update.id ? { ...candidate, color: update.color ?? undefined, image } : candidate);
+    },
     moveProjectToGroup: async (project, groupId) => {
       record(`move ${project.name} to ${groupId}`);
       projects = projects.map((candidate) => candidate.id === project.id ? { ...candidate, groupId } : candidate);
@@ -57,7 +71,7 @@ function fakeStore(initial: { projects?: SavedProject[]; groups?: SavedGroup[] }
       projects = projects.filter((project) => project.id !== id);
     },
   } satisfies OwnProjectsStore;
-  return { store, log, failNext: (entry: string) => { failOn = entry; }, saved: () => projects };
+  return { store, log, failNext: (entry: string) => { failOn = entry; }, saved: () => projects, savedGroups: () => groups };
 }
 
 /** Types a name into the empty last row of a section and returns its key. */
@@ -67,11 +81,13 @@ function type(editor: OwnProjectsEditor, name: string, groupKey: string | null =
   return key;
 }
 
+const picture = (file: string): ProjectImage => ({ path: `project-icons/${file}`, crop: { x: 0.25, y: 0.5, zoom: 2 }, shown: true });
+
 const names = (editor: OwnProjectsEditor, groupKey: string | null = null) => editor.rowsOf(groupKey).map((row) => row.name);
 
 describe("own projects editor", () => {
   it("always ends a section with one empty row and gives neighbors different colors", () => {
-    const editor = createOwnProjectsEditor(fakeStore().store);
+    const editor = createOwnProjectsEditor(fakeStore().store, () => {});
     expect(names(editor)).toEqual([""]);
     type(editor, "Novel");
     type(editor, "Thesis");
@@ -82,14 +98,14 @@ describe("own projects editor", () => {
 
   it("saves nothing for an empty list, even when the store cannot load", async () => {
     const { store, log } = fakeStore();
-    const editor = createOwnProjectsEditor({ ...store, projects: [], ensureLoaded: () => Promise.reject(new Error("offline")) });
+    const editor = createOwnProjectsEditor({ ...store, projects: [], ensureLoaded: () => Promise.reject(new Error("offline")) }, () => {});
     expect(await editor.save()).toBe(true);
     expect(log).toEqual([]);
   });
 
   it("creates groups before the projects in them, with the colors shown", async () => {
     const { store, log, saved } = fakeStore();
-    const editor = createOwnProjectsEditor(store);
+    const editor = createOwnProjectsEditor(store, () => {});
     const key = type(editor, " Novel ");
     const color = editor.rowsOf(null)[0].color;
     editor.addGroup(key);
@@ -105,7 +121,7 @@ describe("own projects editor", () => {
 
   it("changes what it already saved instead of creating it again", async () => {
     const { store, log } = fakeStore();
-    const editor = createOwnProjectsEditor(store);
+    const editor = createOwnProjectsEditor(store, () => {});
     const novel = type(editor, "Novel");
     const thesis = type(editor, "Thesis");
     await editor.save();
@@ -120,7 +136,7 @@ describe("own projects editor", () => {
 
   it("continues after a failed change without repeating the ones before it", async () => {
     const { store, log, failNext } = fakeStore();
-    const editor = createOwnProjectsEditor(store);
+    const editor = createOwnProjectsEditor(store, () => {});
     type(editor, "Novel");
     const thesis = type(editor, "Thesis");
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -137,7 +153,7 @@ describe("own projects editor", () => {
     const { store, log } = fakeStore({
       projects: [{ id: "old", name: "Garden", groupId: null, status: "archived" }],
     });
-    const editor = createOwnProjectsEditor(store);
+    const editor = createOwnProjectsEditor(store, () => {});
     await editor.load();
     type(editor, "Novel");
     const repeated = type(editor, "novel");
@@ -158,7 +174,7 @@ describe("own projects editor", () => {
 
   it("leaves the projects of a removed group outside every group", async () => {
     const { store, saved } = fakeStore();
-    const editor = createOwnProjectsEditor(store);
+    const editor = createOwnProjectsEditor(store, () => {});
     editor.addGroup();
     const group = editor.groups[0].key;
     editor.setGroupName(group, "Writing");
@@ -176,7 +192,7 @@ describe("own projects editor", () => {
       projects: [{ id: "old", name: "Garden", groupId: "home", status: "active", color: 4 }],
       groups: [{ id: "home", name: "Home", color: 6 }],
     });
-    const editor = createOwnProjectsEditor(store);
+    const editor = createOwnProjectsEditor(store, () => {});
     await editor.load();
     const group = editor.groups[0];
     const garden = editor.rowsOf(group.key)[0];
@@ -188,7 +204,7 @@ describe("own projects editor", () => {
   });
 
   it("splits pasted lines into rows and walks between them", () => {
-    const editor = createOwnProjectsEditor(fakeStore().store);
+    const editor = createOwnProjectsEditor(fakeStore().store, () => {});
     editor.pasteNames(editor.rowsOf(null)[0].key, ["Novel", "Thesis"]);
     expect(names(editor)).toEqual(["Novel", "Thesis", ""]);
     const [novel, thesis, blank] = editor.rowsOf(null);
@@ -198,5 +214,91 @@ describe("own projects editor", () => {
     expect(editor.focusPrevious(blank.key)).toBe(true);
     expect(editor.focusKey).toBe(thesis.key);
     expect(editor.focusPrevious(novel.key)).toBe(false);
+  });
+  it("leaves saved pictures alone until one is changed, then keeps the rest of it", async () => {
+    const { store, log, saved, savedGroups } = fakeStore({
+      projects: [
+        { id: "garden", name: "Garden", groupId: "home", status: "active", color: 4, image: picture("garden.webp") },
+        { id: "novel", name: "Novel", groupId: null, status: "active", color: 5, image: picture("novel.webp") },
+      ],
+      groups: [{ id: "home", name: "Home", color: 6, image: picture("home.webp") }],
+    });
+    const editor = createOwnProjectsEditor(store, () => {});
+    await editor.load();
+    const novel = editor.rowsOf(null)[0];
+    const group = editor.groups[0];
+    expect([novel.color, novel.image, group.image]).toEqual([5, picture("novel.webp"), picture("home.webp")]);
+    expect(await editor.save()).toBe(true);
+    expect(log).toEqual([]);
+
+    editor.setColor(novel.key, 9);
+    editor.setImage(group.key, undefined);
+    expect(await editor.save()).toBe(true);
+    expect(log.toSorted()).toEqual(["picture Novel", "picture group Home"]);
+    expect(saved().find((project) => project.id === "novel")).toMatchObject({ color: 9, image: picture("novel.webp") });
+    expect(savedGroups()[0]).toMatchObject({ name: "Home", color: 6, image: undefined });
+
+    expect(await editor.save()).toBe(true);
+    expect(log).toHaveLength(2);
+  });
+
+  it("gives new projects and groups their picture once they exist, and only that after a failure", async () => {
+    const { store, log, failNext, saved, savedGroups } = fakeStore();
+    const editor = createOwnProjectsEditor(store, () => {});
+    const novel = type(editor, "Novel");
+    editor.setColor(novel, 9);
+    editor.setImage(novel, picture("novel.webp"));
+    editor.addGroup(novel);
+    const group = editor.groups[0];
+    editor.setGroupName(group.key, "Writing");
+    editor.setImage(group.key, picture("writing.webp"));
+    failNext("picture Novel");
+    expect(await editor.save()).toBe(false);
+    expect(await editor.save()).toBe(true);
+    expect(log).toEqual(["add group Writing", "picture group Writing", "add Novel to group-Writing", "picture Novel"]);
+    expect(saved()[0]).toMatchObject({ color: 9, image: picture("novel.webp") });
+    expect(savedGroups()[0].image).toEqual(picture("writing.webp"));
+  });
+
+  it("asks for the name of a project that only has a picture", async () => {
+    const { store, log } = fakeStore();
+    const editor = createOwnProjectsEditor(store, () => {});
+    const key = editor.rowsOf(null)[0].key;
+    editor.setImage(key, picture("novel.webp"));
+    expect(names(editor)).toEqual(["", ""]);
+    expect(editor.problem(key)).toBe("projectUnnamed");
+    expect(await editor.save()).toBe(false);
+    expect(log).toEqual([]);
+    editor.setImage(key, undefined);
+    expect(editor.rowsOf(null).map((row) => row.key)).toEqual([key]);
+    expect(await editor.save()).toBe(true);
+  });
+
+  it("deletes a picked image once no row shows it", () => {
+    const deleted: string[] = [];
+    const editor = createOwnProjectsEditor(fakeStore().store, (path) => deleted.push(path));
+    const novel = type(editor, "Novel");
+    const thesis = type(editor, "Thesis");
+    editor.setImage(novel, picture("same.webp"));
+    editor.setImage(thesis, picture("same.webp"));
+    editor.removeProject(novel);
+    expect(deleted).toEqual([]);
+    editor.setImage(thesis, { ...picture("same.webp"), crop: { x: 0.5, y: 0.5, zoom: 1 } });
+    expect(deleted).toEqual([]);
+    editor.setImage(thesis, picture("other.webp"));
+    expect(deleted).toEqual(["project-icons/same.webp"]);
+    editor.setImage(novel, picture("late.webp"));
+    expect(deleted).toEqual(["project-icons/same.webp", "project-icons/late.webp"]);
+    editor.dispose();
+    expect(deleted.at(-1)).toBe("project-icons/other.webp");
+  });
+
+  it("keeps saved images when the screens go away", async () => {
+    const deleted: string[] = [];
+    const editor = createOwnProjectsEditor(fakeStore().store, (path) => deleted.push(path));
+    editor.setImage(type(editor, "Novel"), picture("novel.webp"));
+    expect(await editor.save()).toBe(true);
+    editor.dispose();
+    expect(deleted).toEqual([]);
   });
 });

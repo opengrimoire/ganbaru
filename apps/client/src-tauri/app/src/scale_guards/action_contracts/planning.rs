@@ -122,7 +122,16 @@ async fn notification_window(run: &mut Run, start: &str, end: &str) -> u64 {
             ganbaru_calendar::reads::load_native_notification_window(&pool, request),
         )
         .await;
+    record_window_rows(run, &window);
     window.occurrences.len() as u64
+}
+
+/// Records the rows that cross to the frontend beside the occurrences of a window: the events
+/// the occurrences expand from, selected before expansion, with their overrides and attendees.
+fn record_window_rows(run: &mut Run, window: &NativeCalendarWindow) {
+    run.fact("windowEvents", window.events.len() as u64);
+    run.fact("windowOverrides", window.overrides.len() as u64);
+    run.fact("windowAttendees", window.attendees.len() as u64);
 }
 
 /// Reads a render window and the Focus segments of its rhythm events.
@@ -142,6 +151,7 @@ pub(super) async fn render_window(
             ganbaru_calendar::reads::load_native_window(&pool, request),
         )
         .await;
+    record_window_rows(run, &window);
     let rhythm_ids = rhythm_occurrences(&window);
     if !rhythm_ids.is_empty() {
         run.calls

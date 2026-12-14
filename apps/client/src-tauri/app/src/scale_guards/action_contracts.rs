@@ -372,6 +372,9 @@ async fn run_actions(profile: SeedProfile) -> RunReport {
             report.rows_are,
             report.median_ms,
         );
+        for (name, value) in &report.facts {
+            println!("    {name} {value}");
+        }
         reports.push(report);
     }
     let database = run.database.clone();

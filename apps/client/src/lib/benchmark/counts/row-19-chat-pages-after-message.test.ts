@@ -11,8 +11,10 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { getChat } from "$lib/stores/chat.svelte";
+import { flushConfig } from "$lib/vault/config";
 import { installCountingIpc, settle, type CountingIpc } from "../bench-kit/ipc";
 import { chatChannelFixture, chatMessageItemId } from "../bench-kit/fixtures/chat";
+import { createVaultConfigHandlers } from "../bench-kit/fixtures/quick-notes";
 import { reportCount } from "../bench-kit/timer";
 
 const PAGE_SIZE = 50;
@@ -29,6 +31,7 @@ describe("row 19: Chat pages kept when a new message arrives", () => {
   it("keeps 1 of 5 loaded channel pages after an organizational change", async () => {
     const channel = chatChannelFixture();
     ipc = installCountingIpc({
+      ...createVaultConfigHandlers(),
       read_benchmark_state: () => null,
       select_database_target: () => "sqlite:ganbaru.sqlite",
       chat_read_channel_page: (args) => {
@@ -46,6 +49,9 @@ describe("row 19: Chat pages kept when a new message arrives", () => {
     expect(chat.channelPages).toHaveLength(LOADED_PAGES);
     expect(chat.channelPages[0].messages[0].itemId).toBe(chatMessageItemId(500 - LOADED_PAGES * PAGE_SIZE));
 
+    // The first profile color save is a debounced startup write, not part of the message's cost.
+    await settle();
+    await flushConfig();
     ipc.reset();
     const arrived = channel.append();
     await chat.handleOrganizationChange();

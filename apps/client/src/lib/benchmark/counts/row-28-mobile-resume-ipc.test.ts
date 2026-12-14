@@ -7,6 +7,10 @@
  * the app leave and return the way Android does: `visibilitychange` to hidden, then `visibilitychange` to visible
  * followed by a window `focus`. The first return settles anything startup left behind; the second is counted. The
  * native notification queues remember what was scheduled, so a return with nothing changed finds them in sync.
+ *
+ * The shell warms up Projects, Settings, Notifications, Quick notes, Notes, Chat, and Music one after another in the
+ * background, at the speed their modules load. The bench parks that warm-up at its first surface, so the count is the
+ * shell's own return work and does not depend on how far the warm-up got; what those surfaces add is not in it.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Temporal } from "@js-temporal/polyfill";
@@ -21,6 +25,9 @@ vi.hoisted(() => {
   // Builds run with the Android platform injected, so the shell takes its Android paths.
   (globalThis as Record<string, unknown>).__GANBARU_BUILD_PLATFORM__ = "android";
 });
+
+// A module that never finishes loading parks the background warm-up at Projects, its first surface.
+vi.mock("$lib/components/projects/ProjectsView.svelte", () => new Promise<never>(() => {}));
 
 const VAULT_ID = "bench-vault";
 

@@ -1,5 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { DbCalendarEvent } from "$lib/calendar/db-rows";
+import type { DbFullEvent } from "$lib/stores/calendar/event-hydration";
 
 /**
  * Deterministic native Calendar windows for count benches.
@@ -160,4 +161,82 @@ function isWindowRequest(value: unknown): value is NativeCalendarWindowRequestWi
   const row = value as Record<string, unknown>;
   return typeof row.windowStartDate === "string" && typeof row.windowEndDate === "string"
     && typeof row.renderZone === "string" && typeof row.includeTotalEventCount === "boolean";
+}
+
+/**
+ * Answers `calendar_load_panel_event` for a series of the fixture, anchored on the first day of the window, as the
+ * Calendar panel loads it when an occurrence opens.
+ *
+ * @param args The arguments the command was invoked with, holding the series id.
+ * @returns The series row with its full fields empty and no attendees, or a null event for an unknown id.
+ */
+export function calendarPanelEventFixtureFromArgs(args: unknown): { event: DbFullEvent | null; attendees: [] } {
+  const id = typeof args === "object" && args !== null && "id" in args ? args.id : undefined;
+  const series = FIXTURE_SERIES.find((candidate) => candidate.id === id);
+  if (!series) return { event: null, attendees: [] };
+  return {
+    event: {
+      ...templateRow(series, Temporal.PlainDate.from("2026-01-01")),
+      description: null, url: null, source_uid: null, visibility: "public", priority: null, categories: null,
+      geo: null, sequence: 0, extended_properties: null, organizer: null, meeting_enabled: 0, guest_can_modify: 0,
+      guest_can_invite_others: 1, guest_can_see_other_guests: 1, icalendar_component_id: null,
+      icalendar_preservation_status: null, icalendar_projection_warnings: null, icalendar_raw_jcal: null,
+    },
+    attendees: [],
+  };
+}
+
+/**
+ * Answers `calendar_list_calendars` with the one visible calendar every fixture series belongs to, so Calendar views
+ * show the fixture occurrences; with no calendar listed they hide them.
+ *
+ * @returns The calendar rows in their wire shape.
+ */
+export function calendarListFixture(): Record<string, string | number | null>[] {
+  return [{
+    id: "bench-calendar", name: "Bench", color: "#4f7cff", source: "local", visible: 1, read_only: 0,
+    source_url: null, last_synced: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+  }];
+}
+
+/**
+ * Answers `calendar_preview_edit` for an edit of a fixture occurrence: the edited series in the requested window, with
+ * the edited occurrence previewed and its scope resolved as requested. It reviews the edit as a change and does not apply
+ * the draft to the returned rows, since the Calendar shows its own draft while the preview is open.
+ *
+ * @param vaultId The active vault the Calendar reviews edits in, echoed so the review belongs to it.
+ * @returns A bench IPC handler that answers with the preview envelope in its wire shape, and throws when the
+ *   arguments do not hold an edit of an existing occurrence.
+ */
+export function calendarPreviewEditFixture(vaultId: string): (args: unknown) => Record<string, unknown> {
+  return (args) => calendarPreviewEnvelope(vaultId, args);
+}
+
+function calendarPreviewEnvelope(vaultId: string, args: unknown): Record<string, unknown> {
+  const request = typeof args === "object" && args !== null && "request" in args ? args.request : undefined;
+  if (typeof request !== "object" || request === null) throw new Error("bench Calendar preview has no request");
+  const { commandId, edit, window } = request as Record<string, unknown>;
+  if (typeof commandId !== "string" || !isWindowRequest(window)) throw new Error("bench Calendar preview request is incomplete");
+  const selection = typeof edit === "object" && edit !== null && "selection" in edit ? edit.selection : undefined;
+  if (typeof selection !== "object" || selection === null) throw new Error("bench Calendar preview handles edits of occurrences only");
+  const { templateId, recurrenceDate, scope } = selection as Record<string, unknown>;
+  if (typeof templateId !== "string" || typeof recurrenceDate !== "string") throw new Error("bench Calendar preview selection is incomplete");
+  const fullWindow = nativeCalendarWindowFixture(window);
+  // The native preview projects only the edited series; the Calendar keeps its own rows for every other one.
+  const nativeWindow: NativeCalendarWindowWire = {
+    ...fullWindow,
+    events: fullWindow.events.filter((event) => event.id === templateId),
+    occurrences: fullWindow.occurrences.filter((occurrence) => occurrence.template_id === templateId),
+  };
+  const occurrenceId = `${templateId}::${recurrenceDate}`;
+  const shown = nativeWindow.occurrences.some((occurrence) => occurrence.id === occurrenceId);
+  return {
+    vaultId,
+    vaultGeneration: 1,
+    preview: {
+      commandId, sourceId: templateId, editedId: templateId, reviewRevision: "0".repeat(64), window: nativeWindow,
+      previewedIds: shown ? [occurrenceId] : [], editingId: shown ? occurrenceId : null, changed: true,
+      scope: { effectiveScope: scope, selectedStarted: false, selectedHasHistory: false, selectedActive: false },
+    },
+  };
 }

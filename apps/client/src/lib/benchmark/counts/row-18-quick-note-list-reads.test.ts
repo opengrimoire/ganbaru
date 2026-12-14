@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 
 /**
- * ME4 row 18: list reads after editing one Quick note with 600 notes loaded.
+ * Row 18: list reads after editing one Quick note with 600 notes loaded.
  *
  * Mounts the real Quick notes panel over the counting IPC mock, loads every page through its Load more button the way
  * a user scrolling to the end does, pins one note, and counts the `quick_notes_list` calls the reload after that one
  * write makes. The card layout is replaced by a bench stub so 600 cards do not dominate the run time; the panel's
  * load, mutation, and reload code is the real one.
+ *
+ * The edit is a pin, which goes through the panel's `applyMutation`. A text edit saves in place and reloads when the
+ * editor closes; both paths call the same `load(true, notes.length)`, so both read every loaded page again.
  */
 import { mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,7 +61,7 @@ function listCursors(ipc: CountingIpc): unknown[] {
     });
 }
 
-describe("ME4 row 18: Quick notes list reads after one edit", () => {
+describe("row 18: Quick notes list reads after one edit", () => {
   let ipc: CountingIpc | null = null;
   let target: HTMLDivElement;
   let component: ReturnType<typeof mount> | null = null;
@@ -114,7 +117,7 @@ describe("ME4 row 18: Quick notes list reads after one edit", () => {
     await settle(10);
 
     const listReads = counting.calls("quick_notes_list");
-    reportCount("ME4 row 18 quick note list reads after one edit", {
+    reportCount("row 18 quick note list reads after one edit", {
       loadedNotes: NOTE_COUNT,
       pageSize: LIST_PAGE_SIZE,
       listReads,

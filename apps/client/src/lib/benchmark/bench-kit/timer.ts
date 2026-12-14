@@ -1,5 +1,9 @@
 /**
  * Median timer for frontend benches. Times are reported, never asserted: they depend on the machine.
+ *
+ * Reports print `[bench] row N ...` lines to the console. Vitest's default reporter may leave out the console output
+ * of passing tests, so read them with
+ * `pnpm --dir apps/client exec vitest run src/lib/benchmark --maxWorkers=1 --reporter=verbose`.
  */
 
 /** Result of {@link medianTime}. */

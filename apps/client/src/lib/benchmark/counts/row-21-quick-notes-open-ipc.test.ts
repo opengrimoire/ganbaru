@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 
 /**
- * ME4 row 21: IPC calls awaited before Quick notes opens after an edit.
+ * Row 21: IPC calls awaited before Quick notes opens after an edit.
  *
  * The title bar's `openQuickNotes` shows the panel only after `preloadQuickNotesInitialSnapshot()` resolves; nothing
  * else it awaits touches IPC. This bench mounts the real panel, pins one note there, closes it, and then runs that
  * same preload in hold mode, counting the calls the open waits on and how many serial round trips they take. The
  * title bar itself is not mounted, because its open path awaits exactly this function.
+ *
+ * The edit is a pin, which publishes the change and so invalidates the startup snapshot. A text edit saved from the
+ * note editor does not publish by itself, so this count covers changes that go through `applyMutation`.
  */
 import { mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,7 +78,7 @@ async function releaseUntilSettled(ipc: CountingIpc, done: Promise<unknown>): Pr
   return { rounds: perRound.length, perRound };
 }
 
-describe("ME4 row 21: Quick notes open after an edit", () => {
+describe("row 21: Quick notes open after an edit", () => {
   let ipc: CountingIpc | null = null;
   let target: HTMLDivElement;
   let component: ReturnType<typeof mount> | null = null;
@@ -138,7 +141,7 @@ describe("ME4 row 21: Quick notes open after an edit", () => {
     const run = await releaseUntilSettled(held, open);
     const snapshot = await open;
 
-    reportCount("ME4 row 21 quick notes open IPC after an edit", {
+    reportCount("row 21 quick notes open IPC after an edit", {
       awaitedCalls: held.calls(),
       serialRounds: run.rounds,
       perRound: run.perRound.join("+"),

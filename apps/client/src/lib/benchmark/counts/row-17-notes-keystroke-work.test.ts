@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * ME4 row 17: work one Notes keystroke does on a 5,000-block page and on a 50-block page.
+ * Row 17: work one Notes keystroke does on a 5,000-block page and on a 50-block page.
  *
  * Wires the real Notes editor modules the way the editor session does: the tree projection holds the loaded page,
  * block persistence applies and debounces the edit, the undo controller captures the before and after snapshots, and
@@ -189,7 +189,7 @@ async function measurePage(
   }
 }
 
-describe("ME4 row 17: Notes keystroke work", () => {
+describe("row 17: Notes keystroke work", () => {
   let ipc: CountingIpc;
 
   afterEach(async () => {
@@ -202,17 +202,17 @@ describe("ME4 row 17: Notes keystroke work", () => {
   it("copies and scans work in proportion to the page on an outline of sections", async () => {
     ipc = installCountingIpc();
     const large = await measurePage(
-      "ME4 row 17 keystroke, 5000-block outline",
+      "row 17 keystroke, 5000-block outline",
       createNotesPageFixture({ blockCount: LARGE_PAGE }),
       middleChildId,
     );
     const small = await measurePage(
-      "ME4 row 17 keystroke, 50-block outline",
+      "row 17 keystroke, 50-block outline",
       createNotesPageFixture({ blockCount: SMALL_PAGE }),
       middleChildId,
     );
 
-    reportCount("ME4 row 17 outline ratio 5000/50", {
+    reportCount("row 17 outline ratio 5000/50", {
       blocksByIdEntriesCopied: (large.blocksByIdEntriesCopied / small.blocksByIdEntriesCopied).toFixed(2),
       childIdsRead: (large.childIdsRead / small.childIdsRead).toFixed(2),
     });
@@ -238,17 +238,17 @@ describe("ME4 row 17: Notes keystroke work", () => {
   it("copies the whole sibling list into both undo snapshots on a page without nesting", async () => {
     ipc = installCountingIpc();
     const large = await measurePage(
-      "ME4 row 17 keystroke, 5000-block flat page",
+      "row 17 keystroke, 5000-block flat page",
       createNotesPageFixture({ blockCount: LARGE_PAGE, childrenPerRoot: 0 }),
       middleRootId,
     );
     const small = await measurePage(
-      "ME4 row 17 keystroke, 50-block flat page",
+      "row 17 keystroke, 50-block flat page",
       createNotesPageFixture({ blockCount: SMALL_PAGE, childrenPerRoot: 0 }),
       middleRootId,
     );
 
-    reportCount("ME4 row 17 flat ratio 5000/50", {
+    reportCount("row 17 flat ratio 5000/50", {
       blocksByIdEntriesCopied: (large.blocksByIdEntriesCopied / small.blocksByIdEntriesCopied).toFixed(2),
       childIdsRead: (large.childIdsRead / small.childIdsRead).toFixed(2),
       snapshotChildIdsCopied: (large.snapshotChildIdsCopied / small.snapshotChildIdsCopied).toFixed(2),

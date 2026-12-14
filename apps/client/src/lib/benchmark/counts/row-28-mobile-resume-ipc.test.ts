@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * README row 28: IPC calls when Android returns the app to the foreground with nothing changed.
+ * Row 28: IPC calls when Android returns the app to the foreground with nothing changed.
  *
  * Mounts the real `MobileApp.svelte` shell against the counting IPC mock, waits for startup to settle, and then has
  * the app leave and return the way Android does: `visibilitychange` to hidden, then `visibilitychange` to visible
@@ -169,7 +169,7 @@ async function waitForCommand(ipc: CountingIpc, command: string, limitMs: number
   }
 }
 
-describe("README row 28: Android return to the foreground", () => {
+describe("row 28: Android return to the foreground", () => {
   let ipc: CountingIpc | undefined;
   let app: ReturnType<typeof mount> | undefined;
 

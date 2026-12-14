@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * ME4 row 20: work one position-only Music frame does in the player store with 5,000 and with 50 queue entries.
+ * Row 20: work one position-only Music frame does in the player store with 5,000 and with 50 queue entries.
  *
  * Runs the real `music-player` store over the counting IPC mock. The mock answers the native session commands the
  * way the session stream does: the subscription sends a first frame with every queue row, and each later frame is a
@@ -14,6 +14,9 @@
  *   snoozed, so both reach every entry: two visits per queue entry for one frame. The session client reads the clock only for frames with effects, and these
  *   frames have none.
  * - Reruns of store reads a Music surface tracks, counted with `countReruns` over a run of frames.
+ *
+ * The clock reads stand in for queue visits. A change that drops the per-entry clock read but keeps the queue loop
+ * would lower this count without lowering the work, so a fix must be checked against the loops themselves.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installCountingIpc, settle, type CountingIpc, type IpcArgs } from "$lib/benchmark/bench-kit/ipc";
@@ -181,7 +184,7 @@ async function measureQueue(label: string, entryCount: number, ipcOut: (ipc: Cou
   }
 }
 
-describe("ME4 row 20: Music position frame work", () => {
+describe("row 20: Music position frame work", () => {
   let ipc: CountingIpc | null = null;
 
   beforeEach(() => {
@@ -194,14 +197,14 @@ describe("ME4 row 20: Music position frame work", () => {
   });
 
   it("visits every queue entry and reruns queue-wide reads on each position frame", async () => {
-    const large = await measureQueue("ME4 row 20 position frame, 5000-entry queue", LARGE_QUEUE, (installed) => { ipc = installed; });
+    const large = await measureQueue("row 20 position frame, 5000-entry queue", LARGE_QUEUE, (installed) => { ipc = installed; });
     expect(ipc?.unhandled()).toEqual([]);
     ipc?.dispose();
     vi.resetModules();
-    const small = await measureQueue("ME4 row 20 position frame, 50-entry queue", SMALL_QUEUE, (installed) => { ipc = installed; });
+    const small = await measureQueue("row 20 position frame, 50-entry queue", SMALL_QUEUE, (installed) => { ipc = installed; });
     expect(ipc?.unhandled()).toEqual([]);
 
-    reportCount("ME4 row 20 ratio 5000/50", { snoozeClockReads: (large.snoozeClockReads / small.snoozeClockReads).toFixed(2) });
+    reportCount("row 20 ratio 5000/50", { snoozeClockReads: (large.snoozeClockReads / small.snoozeClockReads).toFixed(2) });
     // Queue rows stay put, while the values derived from them are rebuilt and rerun on every position frame.
     const reruns = {
       queue: 0,

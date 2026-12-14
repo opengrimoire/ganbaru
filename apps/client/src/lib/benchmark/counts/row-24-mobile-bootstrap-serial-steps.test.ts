@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * README row 24: awaited steps in series before the Android bootstrap requests the shell module.
+ * Row 24: awaited steps in series before the Android bootstrap requests the shell module.
  *
  * Runs the real `main-mobile.ts` bootstrap for an onboarded device with an existing vault against the counting IPC
  * mock in hold mode. Each release of held calls is one IPC round trip the bootstrap waits for; each dynamic import
@@ -77,7 +77,7 @@ async function idle(): Promise<void> {
   await settle();
 }
 
-describe("README row 24: Android bootstrap order", () => {
+describe("row 24: Android bootstrap order", () => {
   let ipc: CountingIpc | undefined;
 
   afterEach(async () => {

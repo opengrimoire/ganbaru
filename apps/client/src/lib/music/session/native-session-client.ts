@@ -249,8 +249,11 @@ export class NativeMusicSessionClient {
     return this.enqueue(() => ({ ...start, actionId: crypto.randomUUID() }));
   }
 
-  async observe(observation: NativeMusicObservation): Promise<void> {
+  /** Resolves whether the observation was sent; without a subscription there is nobody to send it to. */
+  async observe(observation: NativeMusicObservation): Promise<boolean> {
     const id = this.subscriptionId;
-    if (id) await musicSessionObserve(id, observation);
+    if (!id) return false;
+    await musicSessionObserve(id, observation);
+    return true;
   }
 }

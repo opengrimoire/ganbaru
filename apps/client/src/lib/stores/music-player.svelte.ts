@@ -372,9 +372,10 @@ class MusicPlayerStore {
       .finally(() => { this.isPinningSessionVolume = false; });
   }
   private async heartbeat(): Promise<void> {
-    if (!this.initialized || this.isHeartbeatRunning) return;
-    this.isHeartbeatRunning = true;
+    if (!this.initialized) return;
     this.webviewLocalAdapter.reconcileEnded();
+    if (this.isHeartbeatRunning) return;
+    this.isHeartbeatRunning = true;
     try {
       await this.client.host(document.visibilityState !== "hidden");
       void this.observationSender.retry();
@@ -517,10 +518,10 @@ class MusicPlayerStore {
     return this.observationSender.request();
   }
 
-  private async sendBrowserObservation(): Promise<void> {
-    if (!this.browserSessionId || !this.currentSource) return;
+  private async sendBrowserObservation(): Promise<boolean> {
+    if (!this.browserSessionId || !this.currentSource) return true;
     const { status, positionMs, durationMs, error } = this.browserPlayback.snapshot;
-    await this.client.observe({ sessionId: this.browserSessionId, generation: this.browserGeneration, sequence: ++this.browserSequence,
+    return this.client.observe({ sessionId: this.browserSessionId, generation: this.browserGeneration, sequence: ++this.browserSequence,
       sourceIdentity: this.currentSource.identity, status, positionMs: Math.max(0, Math.round(positionMs)),
       durationMs: durationMs === null ? null : Math.max(0, Math.round(durationMs)), error });
   }

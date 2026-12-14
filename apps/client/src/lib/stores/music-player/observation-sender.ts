@@ -3,7 +3,7 @@
  *
  * A request made while a send is in flight is folded into one follow-up send of the state at that
  * moment, so a terminal state such as an ended track always reaches the session even when it
- * arrives right after a progress report. A failed send is reported and stays unsent until the next
+ * arrives right after a progress report. A send that fails or finds no connection stays unsent until the next
  * request or `retry`, because a terminal state is followed by no further request of its own.
  */
 export class MusicObservationSender {
@@ -12,11 +12,12 @@ export class MusicObservationSender {
   private unsent = false;
 
   constructor(
-    private readonly send: () => Promise<void>,
+    /** Resolves whether the state was sent. */
+    private readonly send: () => Promise<boolean>,
     private readonly reportError: (error: unknown) => void,
   ) {}
 
-  /** Sends the current state, resolving once it, or a newer state, has been sent or has failed. */
+  /** Sends the current state, resolving once it, or a newer state, has been sent or could not be. */
   request(): Promise<void> {
     if (this.active) {
       this.pending = true;
@@ -26,7 +27,7 @@ export class MusicObservationSender {
     return this.active;
   }
 
-  /** Sends the current state again only when the last send failed. */
+  /** Sends the current state again only when the last one did not reach the session. */
   retry(): Promise<void> {
     return this.unsent && !this.active ? this.request() : Promise.resolve();
   }
@@ -37,16 +38,18 @@ export class MusicObservationSender {
   }
 
   private async drain(): Promise<void> {
-    do {
-      this.pending = false;
-      try {
-        await this.send();
-        this.unsent = false;
-      } catch (error) {
+    try {
+      do {
+        this.pending = false;
         this.unsent = true;
-        this.reportError(error);
-      }
-    } while (this.pending);
-    this.active = null;
+        try {
+          this.unsent = !await this.send();
+        } catch (error) {
+          this.reportError(error);
+        }
+      } while (this.pending);
+    } finally {
+      this.active = null;
+    }
   }
 }

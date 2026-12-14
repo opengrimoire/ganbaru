@@ -15,6 +15,7 @@ describe("MusicObservationSender", () => {
     const sender = new MusicObservationSender(async () => {
       sent.push(state);
       await gates[sent.length - 1]?.promise;
+      return true;
     }, vi.fn());
 
     const progress = sender.request();
@@ -40,6 +41,7 @@ describe("MusicObservationSender", () => {
         isFirstSend = false;
         await gate.promise;
       }
+      return true;
     }, vi.fn());
 
     const first = sender.request();
@@ -55,7 +57,7 @@ describe("MusicObservationSender", () => {
 
   it("starts a fresh send after an idle period", async () => {
     let sends = 0;
-    const sender = new MusicObservationSender(async () => { sends += 1; }, vi.fn());
+    const sender = new MusicObservationSender(async () => { sends += 1; return true; }, vi.fn());
 
     await sender.request();
     await sender.request();
@@ -70,6 +72,7 @@ describe("MusicObservationSender", () => {
     const sender = new MusicObservationSender(async () => {
       sends += 1;
       if (shouldFail) throw new Error("observe failed");
+      return true;
     }, reportError);
 
     await sender.request();
@@ -79,6 +82,24 @@ describe("MusicObservationSender", () => {
     await sender.retry();
 
     expect(sends).toBe(2);
+  });
+
+  it("keeps a state unsent without an error while nothing is connected", async () => {
+    let isConnected = false;
+    let sends = 0;
+    const reportError = vi.fn();
+    const sender = new MusicObservationSender(async () => {
+      sends += 1;
+      return isConnected;
+    }, reportError);
+
+    await sender.request();
+    isConnected = true;
+    await sender.retry();
+    await sender.retry();
+
+    expect(sends).toBe(2);
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it("does not repeat a failed send of a discarded source", async () => {

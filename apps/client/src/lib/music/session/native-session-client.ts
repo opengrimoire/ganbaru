@@ -30,6 +30,10 @@ export class NativeMusicSessionClient {
   private sessionId: string | null = null;
   private revision = -1;
   private generation = -1;
+  /** The newest accepted snapshot, which a late queue completes. */
+  private latest: NativeMusicSnapshot | null = null;
+  /** Queue revision of the rows last passed on, or null before this session delivered any. */
+  private queueRevision: number | null = null;
   private pending: NativeMusicCommand | NativeMusicStart | null = null;
   private actions: Promise<unknown> = Promise.resolve();
   private epoch = 0;
@@ -107,6 +111,7 @@ export class NativeMusicSessionClient {
   reset(): void {
     this.disconnect();
     this.sessionId = null; this.revision = -1; this.generation = -1;
+    this.latest = null; this.queueRevision = null;
     this.pending = null; this.actions = Promise.resolve();
     this.context.resetProjection?.();
   }
@@ -200,12 +205,31 @@ export class NativeMusicSessionClient {
   }
 
   private accept(snapshot: NativeMusicSnapshot): void {
-    if (snapshot.sessionId === this.sessionId && snapshot.revision < this.revision) return;
-    if (snapshot.generation < this.generation) return;
+    const sameSession = snapshot.sessionId === this.sessionId;
+    if ((sameSession && snapshot.revision < this.revision) || snapshot.generation < this.generation) {
+      this.acceptLateQueue(snapshot);
+      return;
+    }
+    if (!sameSession) this.queueRevision = null;
     this.sessionId = snapshot.sessionId;
     this.revision = snapshot.revision;
     this.generation = snapshot.generation;
+    this.latest = snapshot;
+    if (snapshot.queue) this.queueRevision = snapshot.queueRevision;
     this.context.snapshot(snapshot);
+  }
+
+  /**
+   * Keeps the queue of a frame that a newer command reply overtook. The stream sends the rows of a queue revision once
+   * and command replies leave them out, so dropping them with the rest of the frame would leave the queue empty.
+   */
+  private acceptLateQueue(snapshot: NativeMusicSnapshot): void {
+    const latest = this.latest;
+    if (!latest || !snapshot.queue || snapshot.sessionId !== latest.sessionId) return;
+    if (snapshot.queueRevision !== latest.queueRevision || snapshot.queueRevision === this.queueRevision) return;
+    this.queueRevision = snapshot.queueRevision;
+    this.latest = { ...latest, queue: snapshot.queue };
+    this.context.snapshot(this.latest);
   }
 
   private async executePending(): Promise<NativeMusicSnapshot> {

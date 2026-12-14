@@ -106,6 +106,39 @@ describe("native Music command projection", () => {
     expect(apply).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the queue of a first frame that a newer command reply overtakes", async () => {
+    const apply = vi.fn();
+    const client = new NativeMusicSessionClient({ snapshot: apply, effect: async () => undefined, error: vi.fn() });
+    let deliver: (() => void) | undefined;
+    mocks.readFrame.mockImplementationOnce((id: string, sequence: number) => new Promise((resolve) => {
+      deliver = () => resolve(mocks.frames.get(`${id}:${sequence}`));
+    }));
+    await client.connect();
+    const reply = { ...snapshot(2), queue: null };
+    mocks.command.mockResolvedValueOnce(reply);
+    await client.command({ kind: "online", online: true });
+    expect(apply.mock.calls).toEqual([[reply]]);
+    deliver?.();
+    await vi.waitFor(() => expect(mocks.acknowledge).toHaveBeenCalledWith(expect.any(String), 1));
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenLastCalledWith({ ...reply, queue: [] });
+  });
+
+  it("drops a late queue that a newer queue revision replaced", async () => {
+    const apply = vi.fn();
+    const client = new NativeMusicSessionClient({ snapshot: apply, effect: async () => undefined, error: vi.fn() });
+    let deliver: (() => void) | undefined;
+    mocks.readFrame.mockImplementationOnce((id: string, sequence: number) => new Promise((resolve) => {
+      deliver = () => resolve(mocks.frames.get(`${id}:${sequence}`));
+    }));
+    await client.connect();
+    mocks.command.mockResolvedValueOnce({ ...snapshot(2), queueRevision: 2, queue: null });
+    await client.command({ kind: "next" });
+    deliver?.();
+    await vi.waitFor(() => expect(mocks.acknowledge).toHaveBeenCalledWith(expect.any(String), 1));
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   it("consumes browser effects in order before acknowledging their frame", async () => {
     let finish: (() => void) | undefined;
     const effect = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; })).mockResolvedValue(undefined);

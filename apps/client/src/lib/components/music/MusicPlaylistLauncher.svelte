@@ -279,10 +279,7 @@
       bind:this={trigger}
       type="button"
       onclick={() => { void toggle(); }}
-      class={cn(
-        "flex h-7 max-w-56 min-w-0 items-center gap-1.5 rounded-md bg-secondary px-2.5 text-[0.8rem] font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-        open && "bg-accent text-accent-foreground",
-      )}
+      class="flex h-7 max-w-56 min-w-0 items-center gap-1.5 rounded-md bg-secondary px-2.5 text-[0.8rem] font-medium text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-busy={opening}

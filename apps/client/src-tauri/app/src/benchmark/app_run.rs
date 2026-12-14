@@ -29,7 +29,7 @@ use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 pub(crate) const APP_RUN_ENV: &str = "GANBARU_BENCHMARK_APP_RUN";
 
 /// Version of the request and report shapes the app run script and this module agree on.
-pub(crate) const APP_RUN_HARNESS_VERSION: u32 = 3;
+pub(crate) const APP_RUN_HARNESS_VERSION: u32 = 4;
 
 /// Vault id every measurement vault carries; the seeded vault builder writes the same id.
 pub(crate) const MEASUREMENT_VAULT_ID: &str = "vault-seeded-measurement";

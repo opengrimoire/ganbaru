@@ -42,14 +42,12 @@ import {
   type VisitedKind,
 } from "./plan";
 
-/** Longest wait for the startup marks before the run reports a failure. */
-const BOOT_TIMEOUT_MS = 120_000;
 const BOOT_POLL_MS = 100;
 
 /** Longest wait for the held navigation to reach its planned week steps. */
 const HELD_NAVIGATION_TIMEOUT_MS = 120_000;
 
-/** Longest wait for a view that reports its load to leave its loading state. */
+/** Longest wait for a view that reports its load to leave its loading state before that counts as an error. */
 const VIEW_LOAD_TIMEOUT_MS = 60_000;
 const VIEW_LOAD_POLL_MS = 50;
 
@@ -87,32 +85,48 @@ const VIEW_LOADS: Readonly<Partial<Record<View, () => ViewLoad>>> = {
   chat: () => chatViewLoad(getChat()),
 };
 
-/** Content a round opens inside one view, and how to open it the way a click on its row does. */
+/**
+ * Content a round opens inside one view, and how to open it the way a click on its row does.
+ * `open` returns the id `shownId` must hold afterwards, or null when the row has nothing to show.
+ */
 interface VisitedContent {
   kind: VisitedKind;
   view: View;
-  rows: () => readonly { id: string; open: () => Promise<void> }[];
+  rows: () => readonly { id: string; open: () => Promise<string | null> }[];
   shownId: () => string | null;
+}
+
+/**
+ * Opens one channel of a project as its row in the Chat navigator does: one the user created when
+ * there is one, because the default channel of a seeded project holds little.
+ */
+async function openProjectChannel(projectId: string): Promise<string | null> {
+  const chat = getChat();
+  await getProjects().selectProject(projectId);
+  await chat.syncProjectSelection(projectId);
+  const channel = chat.activeChannels.find(({ isDefault }) => !isDefault) ?? chat.activeChannels.at(0);
+  if (channel === undefined) return null;
+  await chat.selectChannel(channel.id);
+  return channel.id;
 }
 
 const VISITED_CONTENT: readonly VisitedContent[] = [
   {
     kind: "projects",
     view: "projects",
-    rows: () => getProjects().projects.map(({ id }) => ({ id, open: () => getProjects().selectProject(id) })),
+    rows: () => getProjects().projects.map(({ id }) => ({ id, open: () => getProjects().selectProject(id).then(() => id) })),
     shownId: () => getProjects().selectedProjectId,
   },
   {
     kind: "notes pages",
     view: "notes",
-    rows: () => getNotes().navigationPages.map(({ id }) => ({ id, open: () => getNotes().selectPage(id) })),
+    rows: () => getNotes().navigationPages.map(({ id }) => ({ id, open: () => getNotes().selectPage(id).then(() => id) })),
     shownId: () => getNotes().selectedPageId,
   },
   {
-    // The channels of the project visited last, which is the same one every round.
     kind: "chat channels",
     view: "chat",
-    rows: () => getChat().activeChannels.map(({ id }) => ({ id, open: () => getChat().selectChannel(id) })),
+    rows: () => getProjects().projects.map(({ id }) => ({ id, open: () => openProjectChannel(id) })),
     shownId: () => getChat().selectedChannelId,
   },
 ];
@@ -129,6 +143,7 @@ interface ReportedPhase {
 class AppRunReporter {
   readonly #phases: ReportedPhase[] = [];
   readonly #steps: TourStepEvidence[] = [];
+  readonly #viewErrors: { view: View; error: string }[] = [];
 
   async phase(phase: ReportedPhase["phase"], detail?: ReportDetail): Promise<void> {
     this.#phases.push(detail === undefined
@@ -139,9 +154,18 @@ class AppRunReporter {
         phases: this.#phases,
         tourSteps: this.#steps.length,
         steps: this.#steps,
+        viewErrors: this.#viewErrors,
         exclusions: TOUR_EXCLUSIONS,
       }),
     });
+  }
+
+  /**
+   * Keeps an error a view showed instead of its data. The tour goes on, because the app run script
+   * decides whether the run may still count.
+   */
+  recordViewError(view: View, error: string): void {
+    this.#viewErrors.push({ view, error });
   }
 
   recordTourStep(evidence: TourStepEvidence): void {
@@ -163,15 +187,16 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-/** Startup marks with the launch total, once usable paint and the shell offset are both known. */
+/**
+ * Startup marks with the launch total, once usable paint and the shell offset are both known. It
+ * waits without a limit, because the app run script owns the launch limit and stops the process.
+ */
 async function waitForBootTimings(): Promise<BootTimings & { launchTotalMs: number }> {
-  const deadline = performance.now() + BOOT_TIMEOUT_MS;
   for (;;) {
     const timings = captureBootTimings();
     if (timings.launchTotalMs !== undefined && "boot.usable-paint" in timings.marks) {
       return { ...timings, launchTotalMs: timings.launchTotalMs };
     }
-    if (performance.now() > deadline) throw new Error("usable paint was not reached");
     await wait(BOOT_POLL_MS);
   }
 }
@@ -181,32 +206,33 @@ function dispatchShortcut(shortcut: string): void {
 }
 
 /**
- * Waits until the view loaded.
+ * Waits until the view loaded, and records the error when it shows one or keeps loading.
  *
- * @returns Rows its store holds.
- * @throws Error when the view shows a load error or keeps loading.
+ * @returns Rows its store holds, or null after an error.
  */
-async function waitForView(view: View, readLoad: () => ViewLoad): Promise<number> {
+async function waitForView(view: View, readLoad: () => ViewLoad, reporter: AppRunReporter): Promise<number | null> {
   const deadline = performance.now() + VIEW_LOAD_TIMEOUT_MS;
   for (;;) {
     const load = readLoad();
     if (load.phase === "loaded") return load.items;
-    if (load.phase === "failed") throw new Error(`view ${view} shows an error: ${load.error}`);
-    if (performance.now() > deadline) throw new Error(`view ${view} kept loading`);
+    if (load.phase === "failed" || performance.now() > deadline) {
+      reporter.recordViewError(view, load.phase === "failed" ? load.error : "kept loading");
+      return null;
+    }
     await wait(VIEW_LOAD_POLL_MS);
   }
 }
 
-async function runTourStep(step: AppRunTourStep, plan: AppRunPlan): Promise<TourStepEvidence> {
+async function runTourStep(step: AppRunTourStep, plan: AppRunPlan, reporter: AppRunReporter): Promise<TourStepEvidence> {
   const startedAtEpochMs = Date.now();
   const elementsBefore = elementCount();
   let elementsOpen: number;
-  let loadedItems: number | undefined;
+  let loadedItems: number | null = null;
   if (step.kind === "view") {
     if (!getNavigation().navigate(step.view)) throw new Error(`view ${step.view} did not open`);
     await wait(plan.tourStepMs);
     const readLoad = VIEW_LOADS[step.view];
-    if (readLoad) loadedItems = await waitForView(step.view, readLoad);
+    if (readLoad) loadedItems = await waitForView(step.view, readLoad, reporter);
     elementsOpen = elementCount();
   } else if (step.kind === "panel") {
     dispatchShortcut(step.shortcut);
@@ -227,7 +253,7 @@ async function runTourStep(step: AppRunTourStep, plan: AppRunPlan): Promise<Tour
     startedAtEpochMs,
     elementsBefore,
     elementsOpen,
-    ...(loadedItems === undefined ? {} : { loadedItems }),
+    ...(loadedItems === null ? {} : { loadedItems }),
   };
 }
 
@@ -243,9 +269,10 @@ function dispatchRightArrow(type: "keydown" | "keyup", repeat = false): void {
 
 /**
  * Holds the next-week key in Calendar's week view until `steps` week moves landed, through the
- * same held-navigation controller a physical key drives.
+ * same held-navigation controller a physical key drives. Navigation that stops early, as it does
+ * once loading the next week failed, counts as an error of the Calendar view.
  */
-async function holdWeekSteps(steps: number): Promise<{ moves: number; skippedTicks: number }> {
+async function holdWeekSteps(steps: number, reporter: AppRunReporter): Promise<{ moves: number; skippedTicks: number }> {
   const handle = getCalendarNavHandle();
   if (!handle.available) throw new Error("Calendar view is not mounted");
   handle.setViewMode("week");
@@ -270,9 +297,10 @@ async function holdWeekSteps(steps: number): Promise<{ moves: number; skippedTic
       await wait(NAV_HOLD_DELAY_MS);
       dispatchRightArrow("keydown", true);
       let timer = 0;
-      const timedOut = new Promise<never>((_, reject) => {
+      const timedOut = new Promise<void>((resolve) => {
         timer = window.setTimeout(() => {
-          reject(new Error(`held navigation stopped at ${moves} of ${steps} week steps`));
+          reporter.recordViewError("calendar", `held navigation stopped at ${moves} of ${steps} week steps`);
+          resolve();
         }, HELD_NAVIGATION_TIMEOUT_MS);
       });
       try {
@@ -289,23 +317,38 @@ async function holdWeekSteps(steps: number): Promise<{ moves: number; skippedTic
 }
 
 /**
- * Opens the view and its planned rows one after another.
+ * Opens the view and its planned rows one after another, and stops at the first one that fails.
  *
  * @returns How many rows were opened, fewer than planned when the vault holds fewer.
  */
-async function visitContent({ kind, view, rows, shownId }: VisitedContent, plan: AppRunPlan): Promise<number> {
+async function visitContent(
+  { kind, view, rows, shownId }: VisitedContent,
+  plan: AppRunPlan,
+  reporter: AppRunReporter,
+): Promise<number> {
   if (!getNavigation().navigate(view)) throw new Error(`view ${view} did not open`);
   await wait(plan.tourStepMs);
   const readLoad = VIEW_LOADS[view];
-  if (readLoad) await waitForView(view, readLoad);
-  const visited = visitedRows(rows(), plan.visitedItems);
-  for (const { id, open } of visited) {
-    await open();
+  if (readLoad && await waitForView(view, readLoad, reporter) === null) return 0;
+  let opened = 0;
+  for (const { open } of visitedRows(rows(), plan.visitedItems)) {
+    let id: string | null;
+    try {
+      id = await open();
+    } catch (error) {
+      reporter.recordViewError(view, `opening one of the ${kind} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return opened;
+    }
     await wait(plan.tourStepMs);
-    if (readLoad) await waitForView(view, readLoad);
-    if (shownId() !== id) throw new Error(`opening one of the ${kind} did not show it`);
+    if (readLoad && await waitForView(view, readLoad, reporter) === null) return opened;
+    if (id === null) continue;
+    if (shownId() !== id) {
+      reporter.recordViewError(view, `opening one of the ${kind} did not show it`);
+      return opened;
+    }
+    opened++;
   }
-  return visited.length;
+  return opened;
 }
 
 /** Where the first round reports its steps and checkpoints; later rounds only repeat the use. */
@@ -315,17 +358,17 @@ interface RoundObserver {
 }
 
 /** One round of use, starting anywhere and ending on Calendar's current week. */
-async function runRound(plan: AppRunPlan, { step: recordStep, checkpoint }: RoundObserver): Promise<void> {
+async function runRound(plan: AppRunPlan, reporter: AppRunReporter, { step: recordStep, checkpoint }: RoundObserver): Promise<void> {
   const views = availableAppViews();
   const steps = appRunTourSteps(views, PANEL_SHORTCUTS, tourSettingsSections(SETTINGS_SECTION_IDS));
   for (const [index, step] of steps.entries()) {
-    const evidence = await runTourStep(step, plan);
+    const evidence = await runTourStep(step, plan, reporter);
     recordStep?.(evidence);
     if (step.kind === "view" && index < views.length) await checkpoint?.(`view ${step.view}`);
   }
 
   await checkpoint?.("calendar-before");
-  const held = await holdWeekSteps(plan.calendarWeekSteps);
+  const held = await holdWeekSteps(plan.calendarWeekSteps, reporter);
   await wait(plan.calendarSettleMs);
   await checkpoint?.("calendar-after", { ...held });
   getCalendarNavHandle().navigate("today");
@@ -333,7 +376,7 @@ async function runRound(plan: AppRunPlan, { step: recordStep, checkpoint }: Roun
 
   for (const content of VISITED_CONTENT) {
     if (!views.includes(content.view)) continue;
-    const visited = await visitContent(content, plan);
+    const visited = await visitContent(content, plan, reporter);
     await checkpoint?.(content.kind, { visited });
   }
   if (!getNavigation().navigate("calendar")) throw new Error("view calendar did not open");
@@ -349,11 +392,11 @@ async function runClaimed(plan: AppRunPlan, reporter: AppRunReporter): Promise<v
   const boot = await waitForBootTimings();
   await sampled("launched", { launchTotalMs: boot.launchTotalMs, marks: boot.marks });
 
-  await runRound(plan, { step: (evidence) => reporter.recordTourStep(evidence), checkpoint: sampled });
+  await runRound(plan, reporter, { step: (evidence) => reporter.recordTourStep(evidence), checkpoint: sampled });
   await sampled("toured");
   if (plan.rounds > 1) {
     for (let round = 1; round <= plan.rounds; round++) {
-      if (round > 1) await runRound(plan, {});
+      if (round > 1) await runRound(plan, reporter, {});
       await wait(plan.roundSettleMs);
       await sampled(`round ${round}`);
     }

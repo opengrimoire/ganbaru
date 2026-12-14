@@ -24,7 +24,12 @@ import {
   holdPort,
   identityViewProblem,
   isolatedEnv,
+  openingProblem,
+  LaunchFailure,
+  partialReason,
+  retryLaunch,
   parseArgs,
+  parseBusyTicks,
   parseProcStat,
   parseSmapsRollup,
   parseVoluntarySwitches,
@@ -74,17 +79,19 @@ describe("parseArgs", () => {
 
   it("reads numbers, flags, and a baseline, ignoring the pnpm separator", () => {
     const options = parseArgs(
-      ["--", ...required, "--repeats", "5", "--idle-minutes", "2", "--cpu-minutes", "1", "--calendar-week-steps", "0", "--baseline", "HEAD~1", "--strace", "--keep"],
+      ["--", ...required, "--repeats", "5", "--idle-minutes", "2", "--cpu-minutes", "1", "--calendar-week-steps", "0", "--baseline", "HEAD~1", "--allow-failed-views", "chat", "--strace", "--keep"],
       "/repo",
       "/home/me",
     );
-    expect(options).toMatchObject({ repeats: 5, idleMinutes: 2, cpuMinutes: 1, calendarWeekSteps: 0, baseline: "HEAD~1", strace: true, keep: true });
+    expect(options).toMatchObject({ repeats: 5, allowFailedViews: ["chat"], idleMinutes: 2, cpuMinutes: 1, calendarWeekSteps: 0, baseline: "HEAD~1", strace: true, keep: true });
   });
 
   it("refuses missing, unknown, and invalid arguments", () => {
     expect(() => parseArgs(["--profile", "y4", "--work", "w"], "/", "/h")).toThrow("either --commit or --binary");
     expect(() => parseArgs([...required, "--profile", "y9"], "/", "/h")).toThrow("unknown profile y9");
     expect(() => parseArgs([...required, "--fast"], "/", "/h")).toThrow("unknown option --fast");
+    expect(() => parseArgs([...required, "--allow-failed-views", "settings"], "/", "/h")).toThrow("settings is not a view whose errors");
+    expect(parseArgs([...required, "--allow-failed-views", "calendar,chat"], "/", "/h").allowFailedViews).toEqual(["calendar", "chat"]);
     expect(() => parseArgs([...required, "--repeats"], "/", "/h")).toThrow("--repeats needs a value");
     expect(() => parseArgs([...required, "--repeats", "--keep"], "/", "/h")).toThrow("--repeats needs a value");
     expect(() => parseArgs([...required, "--repeats", "0"], "/", "/h")).toThrow("--repeats 0 needs --strace");
@@ -399,14 +406,19 @@ describe("identityViewProblem", () => {
   const step = (name, loadedItems) => ({ step: name, startedAtEpochMs: 1, elementsBefore: 1, elementsOpen: 2, ...(loadedItems === undefined ? {} : { loadedItems }) });
 
   it("accepts loaded views, which may hold nothing only in an empty vault", () => {
-    expect(identityViewProblem([step("view notes", 9), step("view chat", 3)], "y1")).toBeNull();
-    expect(identityViewProblem([step("view notes", 0), step("view chat", 0)], "empty")).toBeNull();
-    expect(identityViewProblem([step("view notes", 9), step("view chat", 0)], "y1")).toContain("view chat loaded nothing");
+    expect(identityViewProblem([step("view notes", 9), step("view chat", 3)], "y1", [])).toBeNull();
+    expect(identityViewProblem([step("view notes", 0), step("view chat", 0)], "empty", [])).toBeNull();
+    expect(identityViewProblem([step("view notes", 9), step("view chat", 0)], "y1", [])).toContain("view chat loaded nothing");
   });
 
   it("refuses a tour that skipped a view or did not report its state", () => {
-    expect(identityViewProblem([step("view notes", 9)], "empty")).toContain("view chat did not report");
-    expect(identityViewProblem([step("view notes"), step("view chat", 1)], "empty")).toContain("view notes did not report");
+    expect(identityViewProblem([step("view notes", 9)], "empty", [])).toContain("view chat did not report");
+    expect(identityViewProblem([step("view notes"), step("view chat", 1)], "empty", [])).toContain("view notes did not report");
+  });
+
+  it("still asks for the other view when one is allowed to fail", () => {
+    expect(identityViewProblem([step("view notes", 9), step("view chat")], "y4", ["chat"])).toBeNull();
+    expect(identityViewProblem([step("view notes"), step("view chat")], "y4", ["chat"])).toContain("view notes did not report");
   });
 });
 
@@ -452,6 +464,30 @@ describe("KEYRING_LAUNCHER", () => {
     expect(KEYRING_LAUNCHER).toContain("--components=secrets");
     expect(KEYRING_LAUNCHER).toContain("--control-directory=\"$control\"");
     expect(KEYRING_LAUNCHER).not.toContain("export");
+  });
+});
+
+describe("openingProblem", () => {
+  const limits = { launchTimeoutSeconds: 10, tourTimeoutMinutes: 1, allowFailedViews: ["chat"] };
+  const launched = { phases: [{ phase: "launched" }] };
+
+  it("limits the launch until the first phase, and the tour after it", () => {
+    expect(openingProblem(null, false, 10_000, limits)).toBeNull();
+    expect(openingProblem(null, false, 10_001, limits)).toBe("usable paint was not reached within 10 s");
+    expect(openingProblem(launched, false, 60_000, limits)).toBeNull();
+    expect(openingProblem(launched, false, 60_001, limits)).toBe("the tour did not finish within 1 min");
+  });
+
+  it("names the failure the driver reported, and an app that exited", () => {
+    const failed = { phases: [...launched.phases, { phase: "failed", detail: { message: "Calendar view is not mounted" } }] };
+    expect(openingProblem(failed, true, 0, limits)).toBe("Calendar view is not mounted");
+    expect(openingProblem(launched, true, 0, limits)).toBe("the app exited");
+  });
+
+  it("refuses a view's error unless the view is allowed to fail", () => {
+    const withErrors = { ...launched, viewErrors: [{ view: "chat", error: "kept loading" }] };
+    expect(openingProblem(withErrors, false, 0, limits)).toBeNull();
+    expect(openingProblem(withErrors, false, 0, { ...limits, allowFailedViews: ["notes"] })).toBe("view chat shows an error: kept loading");
   });
 });
 
@@ -504,19 +540,62 @@ function run(kb, overrides = {}) {
     walBytes: 0,
     tourSteps: 24,
     unchangedSteps: [],
+    viewErrors: [],
     weekSteps: 60,
+    loadBefore: 0.25,
+    otherCpuLaunch: 0.5,
+    otherCpuRun: 3,
     failure: null,
     ...overrides,
   };
 }
+
+describe("parseBusyTicks", () => {
+  it("adds the busy fields of the whole machine and leaves idle, disk wait, and guest time out", () => {
+    expect(parseBusyTicks("cpu  100 20 30 4000 500 6 7 8 90 10\ncpu0 1 2 3 4 5 6 7 8 9 10\n")).toBe(171);
+    expect(parseBusyTicks("")).toBeNaN();
+  });
+});
+
+const noFailedLaunch = { started: 3, failures: [] };
+
+describe("partialReason", () => {
+  it("is null for full runs, and names failed views once and runs that stopped early", () => {
+    expect(partialReason([run(1), run(1)])).toBeNull();
+    const views = run(1, { viewErrors: [{ view: "chat", error: "a" }, { view: "chat", error: "b" }, { view: "calendar", error: "c" }] });
+    expect(partialReason([run(1), views])).toBe("PARTIAL: chat, calendar failed");
+    expect(partialReason([run(1, { failure: "the app exited" }), views])).toBe("PARTIAL: chat, calendar failed; 1 of 2 runs stopped early");
+  });
+});
+
+describe("retryLaunch", () => {
+  const launches = () => ({ started: 0, failures: [] });
+
+  it("retries failed launches, counts each, and returns the first that worked", async () => {
+    const tally = launches();
+    const result = await retryLaunch(tally, "repeat 1", async (attempt) => {
+      if (attempt < 3) throw new LaunchFailure("no usable paint");
+      return attempt;
+    });
+    expect(result).toBe(3);
+    expect(tally).toEqual({ started: 3, failures: ["repeat 1, launch 1: no usable paint", "repeat 1, launch 2: no usable paint"] });
+  });
+
+  it("gives up with null after the bound, and passes any other error through", async () => {
+    const tally = launches();
+    expect(await retryLaunch(tally, "first open", async () => { throw new LaunchFailure("x"); })).toBeNull();
+    expect(tally.failures).toHaveLength(3);
+    await expect(retryLaunch(launches(), "first open", async () => { throw new Error("broken seed"); })).rejects.toThrow("broken seed");
+  });
+});
 
 describe("renderTable", () => {
   const options = parseArgs([...required, "--idle-minutes", "2", "--cpu-minutes", "1"], "/", "/h");
 
   it("prints one column per build with every metric row", () => {
     const table = renderTable(options, "y4", [
-      { label: "baseline abc1234", runs: [run(102400), run(112640)] },
-      { label: "current", runs: [run(102400)] },
+      { label: "baseline abc1234", runs: [run(102400), run(112640)], launches: noFailedLaunch },
+      { label: "current", runs: [run(102400)], launches: noFailedLaunch },
     ]);
     const lines = table.split("\n");
     expect(lines[2]).toBe("| Metric | baseline abc1234 (2 runs) | current (1 runs) |");
@@ -527,17 +606,29 @@ describe("renderTable", () => {
     expect(table).toContain("| Memory growth from launch to after 2 idle min, all processes (MB) | 1.0 | 1.0 |");
     expect(table).toContain("| CPU over 1 idle min (s) | 0.50 | 0.50 |");
     expect(table).toContain("| WAL bytes written over 1 idle min (KB) | 0.0 | 0.0 |");
+    expect(table).toContain("| CPU cores other processes used during launch | 0.50 | 0.50 |");
     expect(table).not.toContain("Failures:");
   });
 
   it("prints n/a for missing samples and lists failures and unchanged steps", () => {
     const failed = { ...run(0), launchMs: null, memory: {}, visited: {}, cpuSeconds: null, failure: "usable paint was not reported" };
-    const table = renderTable(options, "y4", [{ label: "current", runs: [failed, run(1024, { unchangedSteps: ["panel Mod + Shift + M"] })] }]);
+    const shownError = run(1024, { unchangedSteps: ["panel Mod + Shift + M"], viewErrors: [{ view: "chat", error: "Chat could not be loaded." }] });
+    const table = renderTable(options, "y4", [{ label: "current", runs: [failed, shownError], launches: noFailedLaunch }]);
+    expect(table).toContain("| Metric | current (2 runs, PARTIAL: chat failed; 1 of 2 runs stopped early) |");
+    expect(table).toContain("Views that showed an error instead of their data:\n- current repeat 2, chat: Chat could not be loaded.");
     expect(table).toContain("| Launch to usable paint (ms) | 900 |");
     expect(table).toContain("| Calendar memory kept after 60 held week steps, all processes (MB) | 2.0 |");
-    expect(renderTable(options, "y4", [{ label: "current", runs: [failed] }])).toContain("| CPU over 1 idle min (s) | n/a |");
+    expect(renderTable(options, "y4", [{ label: "current", runs: [failed], launches: noFailedLaunch }])).toContain("| CPU over 1 idle min (s) | n/a |");
     expect(table).toContain("- current repeat 1: usable paint was not reported");
     expect(table).toContain("- current repeat 2: panel Mod + Shift + M");
+  });
+
+  it("puts the failed launches beside the launch time, also when none succeeded", () => {
+    const launches = { started: 4, failures: ["first open, launch 1: usable paint was not reached within 720 s"] };
+    const table = renderTable(options, "y4", [{ label: "current", runs: [run(1)], launches }]);
+    expect(table).toContain("| Launch to usable paint (ms) | 900, 1 of 4 launches FAILED |");
+    expect(table).toContain("Launches that never reached usable paint:\n- current, first open, launch 1: usable paint was not reached within 720 s");
+    expect(renderTable(options, "y4", [{ label: "current", runs: [], launches }])).toContain("| n/a, 1 of 4 launches FAILED |");
   });
 });
 
@@ -554,6 +645,15 @@ describe("renderMemory", () => {
     expect(table).not.toContain("Added per round");
   });
 
+  it("marks every memory column of a build whose runs did not load all views", () => {
+    const partial = { ...roundsRun([100, 180, 200, 202]), viewErrors: [{ view: "chat", error: "timed out" }] };
+    const table = renderMemory("y4", { label: "current", runs: [partial] });
+    expect(table).toContain("| Checkpoint | Process | Used, PARTIAL | Anonymous, PARTIAL | File, PARTIAL | Shared, PARTIAL | Swapped, PARTIAL |");
+    expect(table).toContain("| Process | Added per round, PARTIAL | Change between two rounds, PARTIAL |");
+    expect(table).toContain("PARTIAL: chat failed.");
+    expect(renderMemory("y4", { label: "current", runs: [run(1)] })).not.toContain("PARTIAL");
+  });
+
   it("counts growth from round 3, so caches filled by the first two do not show as growth", () => {
     const table = renderMemory("y4", { label: "current", runs: [roundsRun([100, 180, 200, 202, 204]), roundsRun([100, 190, 200, 203, 206])] });
     expect(table).toContain("| main | 2.50 (2.00 to 3.00) | 2.50 (2.00 to 3.00) |");
@@ -568,7 +668,8 @@ describe("renderMemory", () => {
 });
 
 describe("renderLaunchRatios", () => {
-  const build = { label: "current", runs: { empty: [run(1), run(1), run(1)], y4: [run(1, { launchMs: 1200 }), run(1, { launchMs: 900 }), run(1, { launchMs: 1125 })] } };
+  const launches = { empty: noFailedLaunch, y4: noFailedLaunch };
+  const build = { label: "current", launches, runs: { empty: [run(1), run(1), run(1)], y4: [run(1, { launchMs: 1200 }), run(1, { launchMs: 900 }), run(1, { launchMs: 1125 })] } };
 
   it("divides the medians of each seeded profile by the empty one", () => {
     expect(renderLaunchRatios([build], ["empty", "y4"])).toContain("| Launch to usable paint, `y4` over `empty` | 1.25 |");
@@ -577,7 +678,9 @@ describe("renderLaunchRatios", () => {
   it("prints nothing without both kinds of vault, and n/a when every launch of one failed", () => {
     expect(renderLaunchRatios([build], ["y4"])).toBeNull();
     expect(renderLaunchRatios([build], ["empty"])).toBeNull();
-    const failed = { label: "current", runs: { empty: [run(1, { launchMs: null })], y4: build.runs.y4 } };
+    const failedLaunch = { ...launches, y4: { started: 4, failures: ["repeat 1, launch 1: x"] } };
+    expect(renderLaunchRatios([{ ...build, launches: failedLaunch }], ["empty", "y4"])).toContain("| 1.25, 1 of 4 launches FAILED |");
+    const failed = { label: "current", launches, runs: { empty: [run(1, { launchMs: null })], y4: build.runs.y4 } };
     expect(renderLaunchRatios([failed], ["empty", "y4"])).toContain("| n/a |");
   });
 });

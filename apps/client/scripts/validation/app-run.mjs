@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, loadavg } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -71,7 +71,7 @@ export const DEFAULTS = Object.freeze({
   visitedItems: 20,
   rounds: 1,
   roundSettleMs: 30_000,
-  launchTimeoutSeconds: 300,
+  launchTimeoutSeconds: 720,
   tourTimeoutMinutes: 30,
 });
 
@@ -98,7 +98,7 @@ export const ALLOWED_SYSTEM_SOCKETS = Object.freeze([
 
 /** Names shared with `apps/client/src-tauri/app/src/benchmark/app_run.rs`; a test keeps them equal. */
 export const APP_RUN_ENV = "GANBARU_BENCHMARK_APP_RUN";
-export const APP_RUN_HARNESS_VERSION = 3;
+export const APP_RUN_HARNESS_VERSION = 4;
 export const MEASUREMENT_VAULT_ID = "vault-seeded-measurement";
 export const REQUEST_FILE = "benchmark-app-run-request.json";
 export const REPORT_FILE = "benchmark-app-run-report.json";
@@ -112,6 +112,12 @@ const PORT_IN_USE = /= -1 EADDRINUSE\b/;
 
 /** Tour steps whose view needs the person identity, so each must report that it loaded. */
 export const IDENTITY_VIEW_STEPS = Object.freeze(["view notes", "view chat"]);
+
+/**
+ * Main views the tour records errors of: the two above, Calendar when held navigation stops
+ * early, and Projects when a project does not open.
+ */
+export const VIEWS_WITH_ERRORS = Object.freeze(["calendar", "projects", "notes", "chat"]);
 
 /**
  * Runs the command after `$1` beside a Secret Service daemon of its own, whose control folder is
@@ -165,6 +171,8 @@ const BUILD_WORKTREE = "worktree";
 const BUILD_MANIFEST = "build.json";
 const OPENED_VAULTS = "opened";
 const OPENED_VAULT_SETTLE_MS = 10_000;
+/** Launches one open or repeat may take before it is given up; every failed one is reported. */
+const LAUNCH_ATTEMPTS = 3;
 
 /** Bytes a Unix socket path may hold on Linux, without its terminating zero. */
 const MAX_SOCKET_PATH_BYTES = 107;
@@ -172,6 +180,9 @@ const MAX_SOCKET_PATH_BYTES = 107;
 const SOCKET_NAME_BYTES = 20;
 
 export class UsageError extends Error {}
+
+/** A launch that ended or timed out before usable paint. */
+export class LaunchFailure extends Error {}
 
 const USAGE = `Usage: node apps/client/scripts/validation/app-run.mjs (--commit <commit> | --binary <path>) --profile <name>[,<name>] --work <folder> [options]
 
@@ -189,6 +200,8 @@ Options:
   --round-settle-ms <n>       Wait after each round before its memory sample, when there are several (default ${DEFAULTS.roundSettleMs})
   --launch-timeout-s <n>      Longest wait for usable paint (default ${DEFAULTS.launchTimeoutSeconds})
   --tour-timeout-min <n>      Longest wait for one round of the tour (default ${DEFAULTS.tourTimeoutMinutes})
+  --allow-failed-views <view>[,<view>]
+                              Main views that may show an error instead of their data; the table then lists the errors
   --commit <commit>           Build this commit for the current column; use it for every number that is recorded
   --binary <path>             Take an existing build for the current column
   --baseline <commit>         Also build this commit and run it back to back with the current column
@@ -215,6 +228,7 @@ Options:
  * @property {number} roundSettleMs
  * @property {number} launchTimeoutSeconds
  * @property {number} tourTimeoutMinutes
+ * @property {string[]} allowFailedViews Main views whose load error does not fail a run.
  * @property {string | null} baseline
  * @property {string} buildTarget
  * @property {string} binaries Folder of built binaries by commit.
@@ -238,7 +252,7 @@ const NUMBER_OPTIONS = /** @type {const} */ ({
 });
 
 /** Options that take a value other than a number. */
-const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--baseline", "--build-target", "--binaries"];
+const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--allow-failed-views", "--baseline", "--build-target", "--binaries"];
 
 /**
  * Parse command line arguments, resolving paths against `cwd`.
@@ -250,7 +264,7 @@ const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--baselin
  */
 export function parseArgs(argv, cwd, home) {
   /** @type {Record<string, unknown>} */
-  const parsed = { ...DEFAULTS, binary: null, commit: null, baseline: null, buildTarget: null, binaries: null, strace: false, keep: false };
+  const parsed = { ...DEFAULTS, allowFailedViews: [], binary: null, commit: null, baseline: null, buildTarget: null, binaries: null, strace: false, keep: false };
   const args = argv.filter((arg) => arg !== "--");
   for (let index = 0; index < args.length; index++) {
     const flag = args[index];
@@ -278,6 +292,11 @@ export function parseArgs(argv, cwd, home) {
       const unknown = profiles.find((profile) => !PROFILES.includes(profile));
       if (unknown !== undefined) throw new UsageError(`unknown profile ${unknown}`);
       parsed.profiles = profiles;
+    } else if (flag === "--allow-failed-views") {
+      const views = [...new Set(value.split(","))];
+      const unknown = views.find((view) => !VIEWS_WITH_ERRORS.includes(view));
+      if (unknown !== undefined) throw new UsageError(`${unknown} is not a view whose errors the tour records`);
+      parsed.allowFailedViews = views;
     } else if (flag === "--commit" || flag === "--baseline") {
       if (!/^[0-9A-Za-z][0-9A-Za-z._/~^-]*$/.test(value)) throw new UsageError(`${value} is not a commit name`);
       parsed[flag.slice(2)] = value;
@@ -324,6 +343,17 @@ export function parseSmapsRollup(text) {
     swapped: kb(ROLLUP_PARTS.swapped),
   };
   return Object.values(split).some(Number.isNaN) ? null : split;
+}
+
+/**
+ * CPU ticks the whole machine spent busy since boot, from `/proc/stat`. Guest time is already
+ * part of user time, and waiting for a disk counts as idle.
+ * @param {string} text
+ * @returns {number}
+ */
+export function parseBusyTicks(text) {
+  const [user, nice, system, , , irq, softirq, steal] = (text.match(/^cpu +(.*)$/m)?.[1] ?? "").split(" ").map(Number);
+  return user + nice + system + irq + softirq + steal;
 }
 
 /**
@@ -633,7 +663,11 @@ export function formatSpread(values, digits) {
  * @property {number | null} walBytes
  * @property {number | null} tourSteps
  * @property {string[]} unchangedSteps Tour steps whose open state had as many elements as before.
+ * @property {ViewError[]} viewErrors Errors of allowed views, in the order shown.
  * @property {number | null} weekSteps
+ * @property {number} loadBefore One minute load average before the launch.
+ * @property {number | null} otherCpuLaunch CPU cores other processes kept busy until usable paint.
+ * @property {number | null} otherCpuRun The same over the whole run.
  * @property {string | null} failure
  */
 
@@ -641,15 +675,30 @@ export function formatSpread(values, digits) {
  * @typedef {{ step: string, startedAtEpochMs: number, elementsBefore: number, elementsOpen: number, loadedItems?: number }} TourStepEvidence
  */
 
+/** @typedef {{ view: string, error: string }} ViewError An error a main view showed instead of its data. */
+
+/**
+ * Why a run must stop over a view's error, or null when every one is of an allowed view.
+ * @param {readonly ViewError[]} errors
+ * @param {readonly string[]} allowed
+ * @returns {string | null}
+ */
+export function viewErrorProblem(errors, allowed) {
+  const refused = errors.find(({ view }) => !allowed.includes(view));
+  return refused === undefined ? null : `view ${refused.view} shows an error: ${refused.error}`;
+}
+
 /**
  * Why the tour does not prove that Notes and Chat showed their data, or null when it does. The
  * driver reports `loadedItems` only after the view's store finished loading without an error.
  * @param {readonly TourStepEvidence[]} steps
  * @param {string} profile A seeded profile must show rows; `empty` has none.
+ * @param {readonly string[]} allowed Views that may have failed.
  * @returns {string | null}
  */
-export function identityViewProblem(steps, profile) {
+export function identityViewProblem(steps, profile, allowed) {
   for (const name of IDENTITY_VIEW_STEPS) {
+    if (allowed.some((view) => name === `view ${view}`)) continue;
     const step = steps.find((candidate) => candidate.step === name);
     if (typeof step?.loadedItems !== "number") return `${name} did not report a loaded state`;
     if (profile !== "empty" && step.loadedItems === 0) return `${name} loaded nothing from the seeded vault`;
@@ -705,31 +754,71 @@ export function metricRows(options) {
   rows.push({ label: `WAL bytes written over ${options.cpuMinutes} idle min (KB)`, digits: 1, value: (run) => (run.walBytes === null ? null : run.walBytes / 1024) });
   rows.push({ label: "Tour steps completed", digits: 0, value: (run) => run.tourSteps });
   rows.push({ label: "Held week steps landed", digits: 0, value: (run) => run.weekSteps });
+  rows.push({ label: "Machine load over 1 min before launch", digits: 2, value: (run) => run.loadBefore });
+  rows.push({ label: "CPU cores other processes used during launch", digits: 2, value: (run) => run.otherCpuLaunch });
+  rows.push({ label: "CPU cores other processes used during the run", digits: 2, value: (run) => run.otherCpuRun });
   return rows;
+}
+
+/**
+ * @typedef {object} LaunchTally Launches of one build on one profile, the first open included.
+ * @property {number} started
+ * @property {string[]} failures One entry per launch that never reached usable paint.
+ */
+
+/** @typedef {{ label: string, runs: readonly RunResult[], launches: LaunchTally }} Column */
+
+/**
+ * Why the numbers of these runs are not those of a full tour, or null when they are. It goes
+ * into the column headings, so no number can be copied without it.
+ * @param {readonly RunResult[]} runs
+ * @returns {string | null}
+ */
+export function partialReason(runs) {
+  const views = [...new Set(runs.flatMap((run) => run.viewErrors.map(({ view }) => view)))];
+  const stopped = runs.filter((run) => run.failure !== null).length;
+  const reasons = [
+    ...(views.length > 0 ? [`${views.join(", ")} failed`] : []),
+    ...(stopped > 0 ? [`${stopped} of ${runs.length} runs stopped early`] : []),
+  ];
+  return reasons.length === 0 ? null : `PARTIAL: ${reasons.join("; ")}`;
+}
+
+/**
+ * How many launches failed, to stand beside a launch time, or nothing when none did.
+ * @param {LaunchTally} launches
+ */
+function failedLaunches({ started, failures }) {
+  return failures.length === 0 ? "" : `, ${failures.length} of ${started} launches FAILED`;
 }
 
 /**
  * The Markdown table of every build's runs on one profile, one column per build.
  * @param {AppRunOptions} options
  * @param {string} profile
- * @param {readonly { label: string, runs: readonly RunResult[] }[]} builds
+ * @param {readonly Column[]} builds
  * @returns {string}
  */
 export function renderTable(options, profile, builds) {
-  const header = ["Metric", ...builds.map((build) => `${build.label} (${build.runs.length} runs)`)];
+  const header = ["Metric", ...builds.map(({ label, runs }) => {
+    const partial = partialReason(runs);
+    return `${label} (${runs.length} runs${partial === null ? "" : `, ${partial}`})`;
+  })];
   const lines = [
     `App runs on profile \`${profile}\`: median (range) over repeats.`,
     "",
     `| ${header.join(" | ")} |`,
     `| ${header.map(() => "---").join(" | ")} |`,
   ];
-  for (const row of metricRows(options)) {
+  metricRows(options).forEach((row, index) => {
     const cells = builds.map((build) => formatSpread(
       build.runs.map(row.value).filter((value) => value !== null).map(Number),
       row.digits,
-    ));
+    ) + (index === 0 ? failedLaunches(build.launches) : ""));
     lines.push(`| ${row.label} | ${cells.join(" | ")} |`);
-  }
+  });
+  const launches = builds.flatMap((build) => build.launches.failures.map((failure) => `- ${build.label}, ${failure}`));
+  if (launches.length > 0) lines.push("", "Launches that never reached usable paint:", ...launches);
   const failures = builds.flatMap((build) => build.runs
     .map((run, index) => (run.failure ? `- ${build.label} repeat ${index + 1}: ${run.failure}` : null))
     .filter((line) => line !== null));
@@ -740,6 +829,9 @@ export function renderTable(options, profile, builds) {
       : null))
     .filter((line) => line !== null));
   if (unchanged.length > 0) lines.push("", "Tour steps that changed no element count:", ...unchanged);
+  const viewErrors = builds.flatMap((build) => build.runs.flatMap((run, index) => run.viewErrors
+    .map(({ view, error }) => `- ${build.label} repeat ${index + 1}, ${view}: ${error}`)));
+  if (viewErrors.length > 0) lines.push("", "Views that showed an error instead of their data:", ...viewErrors);
   return lines.join("\n");
 }
 
@@ -772,7 +864,7 @@ function steadyRounds(run, kind) {
  * each further round of use added. The change between two rounds shows how far a single round
  * strays, which a growth smaller than it cannot be told from.
  * @param {string} profile
- * @param {{ label: string, runs: readonly RunResult[] }} build
+ * @param {Pick<Column, "label" | "runs">} build
  * @returns {string}
  */
 export function renderMemory(profile, { label, runs }) {
@@ -780,10 +872,12 @@ export function renderMemory(profile, { label, runs }) {
   const used = PROCESS_KINDS.filter((kind) => kind !== "other" || runs.some((run) => Object.values(run.memory).some((sample) => sample?.other.used)));
   const cell = (/** @type {string} */ phase, /** @type {(typeof used)[number]} */ kind, /** @type {keyof MemorySplit} */ part) =>
     formatSpread(runs.map((run) => toMb(run.memory[phase]?.[kind][part])).filter((value) => value !== null).map(Number), 1);
+  const partial = partialReason(runs);
+  const heading = (/** @type {string} */ name) => (partial === null ? name : `${name}, PARTIAL`);
   const lines = [
-    `Memory of ${label} on profile \`${profile}\` in MB, median (range) over repeats. Used is Pss plus SwapPss.`,
+    `Memory of ${label} on profile \`${profile}\` in MB, median (range) over repeats. Used is Pss plus SwapPss.${partial === null ? "" : ` ${partial}.`}`,
     "",
-    "| Checkpoint | Process | Used | Anonymous | File | Shared | Swapped |",
+    `| Checkpoint | Process | ${["Used", "Anonymous", "File", "Shared", "Swapped"].map(heading).join(" | ")} |`,
     "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
   ];
   for (const phase of phases) {
@@ -799,7 +893,7 @@ export function renderMemory(profile, { label, runs }) {
     "",
     `Memory each round added from round ${FIRST_STEADY_ROUND} on, in MB: the slope over the rounds of a run, then the change from one round to the next, each as median (range).`,
     "",
-    "| Process | Added per round | Change between two rounds |",
+    `| Process | ${heading("Added per round")} | ${heading("Change between two rounds")} |`,
     "| --- | ---: | ---: |",
   );
   for (const kind of used) {
@@ -813,7 +907,7 @@ export function renderMemory(profile, { label, runs }) {
 
 /**
  * How much longer each seeded vault takes to usable paint than the empty one, from the medians.
- * @param {readonly { label: string, runs: Readonly<Record<string, readonly RunResult[]>> }[]} builds Runs by profile.
+ * @param {readonly { label: string, runs: Readonly<Record<string, readonly RunResult[]>>, launches: Readonly<Record<string, LaunchTally>> }[]} builds Runs and launches by profile.
  * @param {readonly string[]} profiles
  * @returns {string | null} Null unless `empty` ran together with another profile.
  */
@@ -830,7 +924,7 @@ export function renderLaunchRatios(builds, profiles) {
     const cells = builds.map((build) => {
       const empty = median(build.runs.empty);
       const value = median(build.runs[profile]);
-      return empty === null || value === null ? "n/a" : (value / empty).toFixed(2);
+      return (empty === null || value === null ? "n/a" : (value / empty).toFixed(2)) + failedLaunches(build.launches[profile]);
     });
     lines.push(`| Launch to usable paint, \`${profile}\` over \`empty\` | ${cells.join(" | ")} |`);
   }
@@ -1193,6 +1287,25 @@ function sampleMemory(main, binary) {
 }
 
 /**
+ * Reads what the rest of the machine does beside a run, so a disturbed run can be told from its
+ * table. The run's own share is the app's and Broadway's process trees.
+ * @param {number | undefined} broadway
+ * @param {number} clockTicks
+ * @returns {(main: number | null) => number} CPU cores kept busy by everything else since this call, on average.
+ */
+function watchOtherCpu(broadway, clockTicks) {
+  const startedAt = Date.now();
+  const busyAtStart = parseBusyTicks(readText("/proc/stat") ?? "");
+  return (main) => {
+    const own = [main, broadway].filter((pid) => typeof pid === "number")
+      .flatMap((pid) => [...sampleCpu(pid).ticks.values()])
+      .reduce((sum, ticks) => sum + ticks, 0);
+    const other = (parseBusyTicks(readText("/proc/stat") ?? "") - busyAtStart - own) / clockTicks;
+    return Math.max(0, other) / ((Date.now() - startedAt) / 1000);
+  };
+}
+
+/**
  * CPU ticks per process start identity and voluntary switches per thread over the app's tree.
  * @param {number} main
  */
@@ -1530,6 +1643,15 @@ export function runRoot(work, profile, key, runName) {
 }
 
 /**
+ * The run name of a launch try, so a retry never deletes the logs of the failed one.
+ * @param {string} name
+ * @param {number} attempt
+ */
+function retryRunName(name, attempt) {
+  return attempt === 1 ? name : `${name}-${attempt}`;
+}
+
+/**
  * Writes the measurement vault of `profile` into `folder` once.
  * @param {string} profile
  * @param {string} folder
@@ -1550,7 +1672,7 @@ export function prepareVault(profile, folder) {
  * Reads the app run report, or null while there is none.
  * @param {string} path
  * @param {string} token
- * @returns {{ phases: { phase: string, atMs: number, detail?: Record<string, unknown> }[], tourSteps: number, steps?: TourStepEvidence[] } | null}
+ * @returns {{ phases: { phase: string, atMs: number, detail?: Record<string, unknown> }[], tourSteps: number, steps?: TourStepEvidence[], viewErrors?: ViewError[] } | null}
  */
 export function readReport(path, token) {
   const text = readText(path);
@@ -1594,6 +1716,49 @@ export async function startAppRun(options, build, root, vault, trace) {
 }
 
 /**
+ * Why the first open of a vault failed, or null while it may still finish.
+ * @param {{ phases: readonly { phase: string, detail?: Record<string, unknown> }[], viewErrors?: readonly ViewError[] } | null} report
+ * @param {boolean} exited
+ * @param {number} elapsedMs
+ * @param {{ launchTimeoutSeconds: number, tourTimeoutMinutes: number, allowFailedViews: readonly string[] }} limits
+ * @returns {string | null}
+ */
+export function openingProblem(report, exited, elapsedMs, { launchTimeoutSeconds, tourTimeoutMinutes, allowFailedViews }) {
+  const phases = report?.phases ?? [];
+  const failed = phases.find(({ phase }) => phase === "failed");
+  if (failed) return String(failed.detail?.message);
+  const viewProblem = viewErrorProblem(report?.viewErrors ?? [], allowFailedViews);
+  if (viewProblem !== null) return viewProblem;
+  if (exited) return "the app exited";
+  if (phases.length === 0 && elapsedMs > launchTimeoutSeconds * 1000) return `usable paint was not reached within ${launchTimeoutSeconds} s`;
+  if (elapsedMs > tourTimeoutMinutes * 60_000) return `the tour did not finish within ${tourTimeoutMinutes} min`;
+  return null;
+}
+
+/**
+ * Calls `open` until its launch reaches usable paint, at most `LAUNCH_ATTEMPTS` times, and counts
+ * every try in `launches`. Any other error passes through at once.
+ * @template T
+ * @param {LaunchTally} launches
+ * @param {string} name Names the open in the list of failed launches.
+ * @param {(attempt: number) => Promise<T>} open
+ * @returns {Promise<T | null>} Null when every launch failed.
+ */
+export async function retryLaunch(launches, name, open) {
+  for (let attempt = 1; attempt <= LAUNCH_ATTEMPTS; attempt++) {
+    launches.started++;
+    try {
+      return await open(attempt);
+    } catch (error) {
+      if (!(error instanceof LaunchFailure)) throw error;
+      launches.failures.push(`${name}, launch ${attempt}: ${error.message}`);
+      console.error(`app run: ${name}, launch ${attempt} of at most ${LAUNCH_ATTEMPTS} failed: ${error.message}`);
+    }
+  }
+  return null;
+}
+
+/**
  * Opens a copy of the profile's vault once with `build` and keeps it for the measured repeats.
  * Creating the database, applying migrations the seed does not have, and first-open work would
  * otherwise count in every launch, the empty vault's above all. The app is stopped at a fixed
@@ -1603,22 +1768,26 @@ export async function startAppRun(options, build, root, vault, trace) {
  * @param {string} profile
  * @param {string} lastPhase Phase the driver reports once it opened everything it will.
  * @returns {Promise<string>} The opened vault.
+ * @throws {LaunchFailure} When the app never reached usable paint.
  */
 export async function openVaultOnce(options, build, profile, lastPhase) {
   const { folders, configDir, token, broadway, app } = await startAppRun(
     { ...options, rounds: 1 }, build, primeRoot(options.work, build.key), join(options.work, "vaults", profile), false,
   );
   try {
-    const deadline = Date.now() + options.tourTimeoutMinutes * 60_000;
+    const started = Date.now();
     for (;;) {
-      const phases = readReport(join(configDir, REPORT_FILE), token)?.phases ?? [];
-      if (phases.some(({ phase }) => phase === lastPhase)) break;
-      const failed = phases.find(({ phase }) => phase === "failed");
-      const exited = app.exitCode !== null || app.signalCode !== null;
-      if (failed || exited || Date.now() > deadline) {
-        const reason = failed ? `: ${String(failed.detail?.message)}` : "";
-        throw new Error(`${build.label} did not open the ${profile} vault${reason}; app log tail:\n${logTail(join(folders.root, "app.log"), FAILURE_LOG_LINES)}`);
+      const report = readReport(join(configDir, REPORT_FILE), token);
+      const reason = openingProblem(report, app.exitCode !== null || app.signalCode !== null, Date.now() - started, options);
+      if (reason !== null) {
+        const tail = logTail(join(folders.root, "app.log"), FAILURE_LOG_LINES);
+        if (!report?.phases.length) {
+          console.error(`app log tail:\n${tail}`);
+          throw new LaunchFailure(reason);
+        }
+        throw new Error(`${build.label} did not open the ${profile} vault: ${reason}; app log tail:\n${tail}`);
       }
+      if (report?.phases.some(({ phase }) => phase === lastPhase)) break;
       await sleep(POLL_MS);
     }
     await sleep(OPENED_VAULT_SETTLE_MS);
@@ -1647,6 +1816,7 @@ export async function openVaultOnce(options, build, profile, lastPhase) {
  * @param {string} runName Names the run's folder, such as `2` or `traced`.
  * @param {boolean} trace Run under strace; such a run only proves isolation, its numbers are skewed.
  * @returns {Promise<RunResult>}
+ * @throws {LaunchFailure} When the app never reached usable paint.
  */
 async function runOnce(runOptions, build, profile, vault, runName, trace) {
   const options = trace ? { ...runOptions, rounds: 1 } : runOptions;
@@ -1660,22 +1830,31 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
     walBytes: null,
     tourSteps: null,
     unchangedSteps: [],
+    viewErrors: [],
     weekSteps: null,
+    loadBefore: loadavg()[0],
+    otherCpuLaunch: null,
+    otherCpuRun: null,
     failure: null,
   };
   const root = runRoot(options.work, profile, build.key, runName);
   const { folders, configDir, token, broadway, app } = await startAppRun(options, build, root, vault, trace);
+  const clockTicks = Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout.trim()) || 100;
+  const readOtherCpu = watchOtherCpu(broadway.pid, clockTicks);
   const reportPath = join(configDir, REPORT_FILE);
   /** @type {TourStepEvidence[]} */
   let steps = [];
-  const clockTicks = Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout.trim()) || 100;
+  /** @type {LaunchFailure | null} */
+  let launchFailure = null;
   try {
     const started = Date.now();
     let main = null;
     /** @type {Set<string>} */
     const seen = new Set();
     for (;;) {
-      if (app.exitCode !== null || app.signalCode !== null) throw new Error("the app exited during the tour");
+      if (app.exitCode !== null || app.signalCode !== null) {
+        throw seen.size === 0 ? new LaunchFailure("the app exited") : new Error("the app exited during the tour");
+      }
       main ??= findMainProcess(/** @type {number} */ (app.pid), build.binary);
       const report = readReport(reportPath, token);
       for (const phase of report?.phases ?? []) {
@@ -1685,22 +1864,30 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
         // The driver holds still after every phase but the last, which is sampled after the idle time.
         if (main !== null && phase.phase !== "idle") result.memory[phase.phase] = sampleMemory(main, build.binary);
         if (typeof phase.detail?.visited === "number") result.visited[phase.phase] = phase.detail.visited;
-        if (phase.phase === "launched" && typeof phase.detail?.launchTotalMs === "number") result.launchMs = phase.detail.launchTotalMs;
+        if (phase.phase === "launched" && typeof phase.detail?.launchTotalMs === "number") {
+          result.launchMs = phase.detail.launchTotalMs;
+          result.otherCpuLaunch = readOtherCpu(main);
+        }
         if (phase.phase === "calendar-after" && typeof phase.detail?.moves === "number") result.weekSteps = phase.detail.moves;
       }
       result.tourSteps = report?.tourSteps ?? result.tourSteps;
+      result.viewErrors = report?.viewErrors ?? result.viewErrors;
+      const viewProblem = viewErrorProblem(result.viewErrors, options.allowFailedViews);
+      if (viewProblem !== null) throw new Error(viewProblem);
       if (report?.steps) {
         steps = report.steps;
         result.unchangedSteps = unchangedTourSteps(steps);
       }
       if (seen.has("idle")) break;
       const elapsed = Date.now() - started;
-      if (!seen.has("launched") && elapsed > options.launchTimeoutSeconds * 1000) throw new Error("usable paint was not reported");
+      if (seen.size === 0 && elapsed > options.launchTimeoutSeconds * 1000) {
+        throw new LaunchFailure(`usable paint was not reached within ${options.launchTimeoutSeconds} s`);
+      }
       if (elapsed > options.tourTimeoutMinutes * options.rounds * 60_000) throw new Error("the tour did not finish");
       await sleep(POLL_MS);
     }
     if (main === null) throw new Error("the app's main process was not found");
-    const identityProblem = identityViewProblem(steps, profile);
+    const identityProblem = identityViewProblem(steps, profile, options.allowFailedViews);
     if (identityProblem !== null) throw new Error(identityProblem);
     await sleep((options.idleMinutes - options.cpuMinutes) * 60_000);
     const before = sampleCpu(main);
@@ -1709,7 +1896,9 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
     result.cpuSeconds = counterGrowth(before.ticks, after.ticks) / clockTicks;
     result.voluntarySwitches = counterGrowth(before.switches, after.switches);
     result.memory.idle = sampleMemory(main, build.binary);
+    result.otherCpuRun = readOtherCpu(main);
   } catch (error) {
+    if (error instanceof LaunchFailure) launchFailure = error;
     result.failure = error instanceof Error ? error.message : String(error);
   } finally {
     await stopGroup(app);
@@ -1718,6 +1907,7 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
   if (trace) await checkTrace(folders, `${build.label} run ${runName}`, steps, true);
   // A failed run keeps its folder, because its logs are the only evidence of the cause.
   if (!options.keep && result.failure === null) rmSync(folders.root, { recursive: true, force: true });
+  if (launchFailure !== null) throw launchFailure;
   return result;
 }
 
@@ -1822,7 +2012,7 @@ export function killLiveGroups() {
 /**
  * Runs every build on every profile and prints one table per profile.
  * @param {AppRunOptions} options
- * @returns {Promise<boolean>} Whether every repeat completed.
+ * @returns {Promise<boolean>} Whether every launch and every repeat completed.
  */
 async function main(options) {
   for (const tool of ["broadwayd", "dbus-run-session", "gnome-keyring-daemon", "gdbus", ...(options.strace ? ["strace"] : [])]) {
@@ -1836,7 +2026,7 @@ async function main(options) {
   columns.push({ key: "current", commit: options.commit ? resolveMeasurableCommit(options.commit) : null });
   checkSocketPaths(columns.flatMap(({ key }) => [
     primeRoot(options.work, key),
-    ...options.profiles.flatMap((profile) => [String(options.repeats), "traced"].map((name) => runRoot(options.work, profile, key, name))),
+    ...options.profiles.flatMap((profile) => [retryRunName(String(options.repeats), LAUNCH_ATTEMPTS), retryRunName("traced", LAUNCH_ATTEMPTS)].map((name) => runRoot(options.work, profile, key, name))),
   ]));
   const worktree = join(options.work, BUILD_WORKTREE);
   const kept = new Map(columns.flatMap(({ commit }) => {
@@ -1875,21 +2065,26 @@ async function main(options) {
     for (const build of built) {
       const appState = await primeAppState(options.work, build, options.launchTimeoutSeconds * 1000, options.strace);
       const runs = /** @type {Record<string, RunResult[]>} */ (Object.fromEntries(options.profiles.map((profile) => [profile, []])));
+      const launches = /** @type {Record<string, LaunchTally>} */ (Object.fromEntries(options.profiles.map((profile) => [profile, { started: 0, failures: [] }])));
       const primed = { ...build, appState };
-      /** @type {Record<string, string>} */
+      /** @type {Record<string, string | null>} Null when no launch on that vault succeeded. */
       const vaults = {};
       for (const profile of options.profiles) {
         console.error(`app run: ${profile}, ${build.label}, first open outside the table`);
-        vaults[profile] = await openVaultOnce(options, primed, profile, "idle");
+        vaults[profile] = await retryLaunch(launches[profile], "first open", () => openVaultOnce(options, primed, profile, "idle"));
       }
-      builds.push({ ...primed, vaults, runs });
+      builds.push({ ...primed, vaults, runs, launches });
     }
     if (options.strace) {
       for (const profile of options.profiles) {
         for (const build of builds) {
           console.error(`app run: ${profile}, ${build.label}, traced run outside the table`);
-          const traced = await runOnce(options, build, profile, build.vaults[profile], "traced", true);
-          if (traced.failure) throw new Error(`traced run on ${profile} failed, so isolation is not proven: ${traced.failure}`);
+          const vault = build.vaults[profile];
+          const traced = vault === null ? null : await retryLaunch(build.launches[profile], "traced run", (attempt) =>
+            runOnce(options, build, profile, vault, retryRunName("traced", attempt), true));
+          if (traced === null || traced.failure) {
+            throw new Error(`traced run on ${profile} failed, so isolation is not proven: ${traced?.failure ?? "no launch reached usable paint"}`);
+          }
         }
       }
       if (options.repeats === 0) return true;
@@ -1897,18 +2092,23 @@ async function main(options) {
     for (let repeat = 1; repeat <= options.repeats; repeat++) {
       for (const profile of options.profiles) {
         for (const build of builds) {
+          const vault = build.vaults[profile];
+          if (vault === null) continue;
           console.error(`app run: ${profile}, ${build.label}, repeat ${repeat} of ${options.repeats}`);
-          build.runs[profile].push(await runOnce(options, build, profile, build.vaults[profile], String(repeat), false));
+          const result = await retryLaunch(build.launches[profile], `repeat ${repeat}`, (attempt) =>
+            runOnce(options, build, profile, vault, retryRunName(String(repeat), attempt), false));
+          if (result !== null) build.runs[profile].push(result);
         }
       }
     }
     const tables = options.profiles.flatMap((profile) => {
-      const columns = builds.map((build) => ({ label: build.label, runs: build.runs[profile] }));
+      const columns = builds.map((build) => ({ label: build.label, runs: build.runs[profile], launches: build.launches[profile] }));
       return [renderTable(options, profile, columns), ...columns.map((column) => renderMemory(profile, column))];
     });
     const ratios = renderLaunchRatios(builds, options.profiles);
     console.log([...tables, ...(ratios === null ? [] : [ratios])].join("\n\n"));
-    return builds.every((build) => Object.values(build.runs).flat().every((run) => !run.failure));
+    return builds.every((build) => Object.values(build.runs).flat().every((run) => !run.failure)
+      && Object.values(build.launches).every(({ failures }) => failures.length === 0));
   } finally {
     cleanup();
   }

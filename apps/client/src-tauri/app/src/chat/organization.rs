@@ -1236,6 +1236,32 @@ pub async fn chat_read_channel_page(
     read_channel_page(&pool, channel_id, cursor.as_deref(), limit).await
 }
 
+/// Posts `request` from device `device_id` as `chat_post_message` does for a device with no
+/// provider configured, for the action contracts. It starts no work.
+#[cfg(test)]
+pub(crate) async fn post_message_for_scale_guards(
+    pool: &SqlitePool,
+    device_id: &str,
+    request: &PostChatMessageCommand,
+) -> ChatResult<PostChatMessageResult> {
+    let home = space_guard::require_channel_capability(
+        pool,
+        device_id,
+        request.channel_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    space_guard::require_shareable_references(pool, home, &request.references).await?;
+    let enrolled = common::active_writer_devices(pool).await?;
+    let writers =
+        workflow::ChatWriters::new(std::iter::once(device_id.to_string()).chain(enrolled));
+    let device = PostingDevice::this_device(device_id, &writers);
+    match write_post(pool, request, None, None, device).await? {
+        PostOutcome::Posted(posted) => Ok(posted.result),
+        PostOutcome::Refused(refusal) => Err(refusal),
+    }
+}
+
 /// Reads the newest channel page as `chat_read_channel_page` does, for the query plan guard.
 #[cfg(test)]
 pub(crate) async fn read_channel_page_for_plan_guard(

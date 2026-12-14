@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// Shape version of the report files; the compare command refuses another one.
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 /// Folder under the target directory that holds the report files.
 const REPORT_DIR: &str = "action-contracts";
 /// The build every sample comes from, for readers of the timing column.

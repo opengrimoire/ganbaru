@@ -12,8 +12,9 @@
 //!
 //! The actions read the clock as noon on the last seeded day. Two kinds of actions read the real
 //! clock instead and are marked in the report: an occurrence edit, which the product refuses in
-//! the past, and the sync service and vault open, which take no clock. They run last, so the
-//! real date never reaches an action that reads the seeded one.
+//! the past, and the work that takes no clock (the sync service, a Chat post, a Quick note
+//! save, a project checkpoint, and vault open). They run last, so the real date never reaches an
+//! action that reads the seeded one.
 //!
 //! `pnpm -w run action-contracts -- run <tiny | y1 | y4> [label]` writes a report and
 //! `pnpm -w run action-contracts -- compare [<report> <report>]` compares two.
@@ -137,6 +138,17 @@ const ACTIONS: &[ActionSpec] = &[
     )),
     on_wall_clock(whole("sync-launch-pass", "none", "sync_")),
     on_wall_clock(whole("sync-idle-pass", "none", "")),
+    on_wall_clock(bounded(
+        "chat-message-post",
+        "messages",
+        "chat_conversation_items",
+    )),
+    on_wall_clock(bounded("quick-note-save", "notes", "quick_notes")),
+    on_wall_clock(bounded(
+        "project-checkpoint",
+        "versions",
+        "notes_project_history_versions",
+    )),
     on_wall_clock(whole("vault-open", "none", "")),
 ];
 
@@ -179,6 +191,9 @@ async fn perform(id: &str, run: &mut Run) -> u64 {
         "calendar-occurrence-edit" => Box::pin(planning::occurrence_edit(run)).await,
         "sync-launch-pass" => Box::pin(app::sync_launch_pass(run)).await,
         "sync-idle-pass" => Box::pin(app::sync_idle_pass(run)).await,
+        "chat-message-post" => Box::pin(content::message_post(run)).await,
+        "quick-note-save" => Box::pin(content::quick_note_save(run)).await,
+        "project-checkpoint" => Box::pin(content::project_checkpoint(run)).await,
         "vault-open" => Box::pin(app::vault_open(run)).await,
         other => panic!("{other} has no action function"),
     }
@@ -345,12 +360,13 @@ async fn run_actions(profile: SeedProfile) -> RunReport {
     for spec in ACTIONS {
         let report = run.measure(spec).await;
         println!(
-            "{:34} {:>6} statements {:>8} rows {:>3} writes {:>12} steps {:>10} bytes {:>6} {} {:>10.2} ms",
+            "{:34} {:>6} statements {:>8} rows {:>3} writes {:>12} steps {:>12} bytes read {:>10} bytes {:>6} {} {:>10.2} ms",
             report.id,
             report.cost.counts.statements,
             report.cost.counts.rows_fetched,
             report.cost.counts.write_transactions,
             report.cost.counts.vm_steps,
+            report.cost.counts.database_bytes_read,
             report.cost.response_bytes,
             report.cost.response_rows,
             report.rows_are,
@@ -393,6 +409,11 @@ fn every_action_reports_on_the_tiny_vault() {
     assert!(
         channel_page.cost.counts.rows_fetched >= channel_page.cost.response_rows,
         "a recording on the product's pool counts the rows behind the response"
+    );
+    #[cfg(target_os = "linux")]
+    assert!(
+        channel_page.cost.counts.database_bytes_read > 0,
+        "a read that starts from an empty page cache reads the database file"
     );
 }
 

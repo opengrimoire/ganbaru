@@ -6,12 +6,14 @@
 //! commit hook, which fires for every committed transaction that held the write lock, also when it
 //! changed no row; a rolled back transaction does not count. Steps come from a
 //! progress handler called every [`STEP_INTERVAL`] instructions. Rows come from the event SQLx
-//! reports when it finishes a statement, on the worker thread that owns the connection.
+//! reports when it finishes a statement, on the worker thread that owns the connection. Bytes read
+//! come from what the kernel reports for that thread, after the page cache was emptied.
 
 use crate::first_use_contracts::SqlTrace;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::ThreadId;
@@ -39,6 +41,10 @@ pub(super) struct Counts {
     pub(super) write_transactions: u64,
     /// SQLite virtual machine steps, which also cover rows a statement reads and discards.
     pub(super) vm_steps: u64,
+    /// Bytes SQLite read from its files, starting from an empty page cache: whole pages, so more
+    /// than the rows in them, and the most database memory the work can bring in. Zero on a
+    /// system that does not report the reads of one thread.
+    pub(super) database_bytes_read: u64,
 }
 
 impl std::ops::AddAssign for Counts {
@@ -47,6 +53,7 @@ impl std::ops::AddAssign for Counts {
         self.rows_fetched += other.rows_fetched;
         self.write_transactions += other.write_transactions;
         self.vm_steps += other.vm_steps;
+        self.database_bytes_read += other.database_bytes_read;
     }
 }
 
@@ -59,6 +66,8 @@ type FinishedStatements = HashMap<ThreadId, Vec<(String, u64)>>;
 struct RowCollector {
     active: AtomicUsize,
     finished: Mutex<FinishedStatements>,
+    /// The kernel's read counters of each thread that ran a marker statement.
+    read_counters: Mutex<HashMap<ThreadId, PathBuf>>,
 }
 
 impl RowCollector {
@@ -75,6 +84,26 @@ impl RowCollector {
 
     fn finished(&self) -> MutexGuard<'_, FinishedStatements> {
         self.finished.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn read_counters(&self) -> MutexGuard<'_, HashMap<ThreadId, PathBuf>> {
+        self.read_counters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Bytes `worker` has read from files so far, zero where the system does not report them.
+    fn bytes_read(&self, worker: ThreadId) -> u64 {
+        let Some(path) = self.read_counters().get(&worker).cloned() else {
+            return 0;
+        };
+        let counters = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        counters
+            .lines()
+            .find_map(|line| line.strip_prefix("rchar: "))
+            .and_then(|bytes| bytes.parse().ok())
+            .expect("the kernel reports the bytes a thread read")
     }
 }
 
@@ -96,6 +125,14 @@ impl Subscriber for CollectorSubscriber {
     fn event(&self, event: &Event<'_>) {
         let mut statement = FinishedStatement::default();
         event.record(&mut statement);
+        if statement.summary.contains(MARKER_PREFIX)
+            && let Ok(thread) = std::fs::read_link("/proc/thread-self")
+        {
+            self.0.read_counters().insert(
+                std::thread::current().id(),
+                Path::new("/proc").join(thread).join("io"),
+            );
+        }
         self.0
             .finished()
             .entry(std::thread::current().id())
@@ -145,6 +182,8 @@ pub(super) struct Recording {
     worker: ThreadId,
     commits: Arc<AtomicU64>,
     steps: Arc<AtomicU64>,
+    /// Bytes the worker thread had read when the recording started.
+    read_before: u64,
 }
 
 impl Recording {
@@ -162,6 +201,10 @@ impl Recording {
         let commits = Arc::new(AtomicU64::new(0));
         let steps = Arc::new(AtomicU64::new(0));
         let mut connection = pool.acquire().await.expect("acquire recorded connection");
+        sqlx::query("PRAGMA shrink_memory")
+            .execute(&mut *connection)
+            .await
+            .expect("empty the page cache");
         {
             let mut handle = connection.lock_handle().await.expect("lock SQLite handle");
             let counted = Arc::clone(&commits);
@@ -179,7 +222,9 @@ impl Recording {
         }
         drop(connection);
         collector.finished().remove(&worker);
+        let read_before = collector.bytes_read(worker);
         Self {
+            read_before,
             pool: pool.clone(),
             trace,
             worker,
@@ -190,6 +235,7 @@ impl Recording {
 
     /// Ends the recording and returns its counts with the text of every counted statement.
     pub(super) async fn finish(self) -> (Counts, Vec<String>) {
+        let collector = RowCollector::shared();
         let mut connection = self
             .pool
             .acquire()
@@ -206,8 +252,8 @@ impl Recording {
             });
         }
         drop(connection);
+        let database_bytes_read = collector.bytes_read(self.worker) - self.read_before;
         let trace = self.trace.finish().await;
-        let collector = RowCollector::shared();
         collector.active.fetch_sub(1, Ordering::SeqCst);
         let rows_fetched = collector
             .finished()
@@ -221,6 +267,7 @@ impl Recording {
             rows_fetched,
             write_transactions: self.commits.load(Ordering::SeqCst),
             vm_steps: self.steps.load(Ordering::SeqCst),
+            database_bytes_read,
         };
         (counts, trace.statements)
     }

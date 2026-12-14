@@ -26,17 +26,23 @@ const DEFAULT_LABEL = "latest";
 const ENTRY_TEST =
   "scale_guards::action_contracts::write_action_contract_report_from_the_environment";
 const CARGO_JOBS = { standard: 4, "low-memory": 1 };
-const REPORT_FORMAT_VERSION = 1;
+const REPORT_FORMAT_VERSION = 2;
 
-/** The count columns of a report. They do not depend on the machine, so a repeat must match. */
+/** The cost columns of a report that do not depend on the speed of the machine. */
 export const COUNT_COLUMNS = [
   "statements",
   "rowsFetched",
   "writeTransactions",
   "vmSteps",
+  "databaseBytesRead",
   "responseBytes",
   "responseRows",
 ];
+/**
+ * The columns a repeated run must match. Bytes read are left out: the product writes rows under
+ * random ids, so a repeat places them on other index pages and reads a few pages more or less.
+ */
+const REPEATED_COLUMNS = COUNT_COLUMNS.filter((column) => column !== "databaseBytesRead");
 /** The cost two profiles are compared by: it covers rows a statement reads and discards. */
 const RATIO_COLUMN = "vmSteps";
 /** The largest growth a window-bounded action may show between the profiles. */
@@ -52,6 +58,7 @@ export class UsageError extends Error {}
  * @property {number} rowsFetched
  * @property {number} writeTransactions
  * @property {number} vmSteps
+ * @property {number} databaseBytesRead
  * @property {number} responseBytes
  * @property {number} responseRows
  */
@@ -113,7 +120,7 @@ export function requireComparable(first, second) {
 }
 
 /**
- * Every count that differs between two reports, as one line each.
+ * Every count that must repeat and differs between two reports, as one line each.
  * @param {Report} first
  * @param {Report} second
  * @returns {string[]}
@@ -122,7 +129,7 @@ export function countDifferences(first, second) {
   return first.actions.flatMap((action, index) => {
     const other = second.actions[index];
     return /** @type {const} */ (["firstCost", "cost"]).flatMap((pass) =>
-      COUNT_COLUMNS.filter((column) => action[pass][column] !== other[pass][column]).map(
+      REPEATED_COLUMNS.filter((column) => action[pass][column] !== other[pass][column]).map(
         (column) =>
           `${action.id} ${pass}.${column}: ${action[pass][column]} and ${other[pass][column]}`,
       ),
@@ -172,6 +179,7 @@ export function renderTable(first, second) {
       ...COUNT_COLUMNS.map((column) => pair(action.cost[column], other.cost[column])),
       pair(action.medianMs.toFixed(2), other.medianMs.toFixed(2)),
       showRatio(ratio(action.cost[RATIO_COLUMN], other.cost[RATIO_COLUMN])),
+      showRatio(ratio(action.cost.databaseBytesRead, other.cost.databaseBytesRead)),
       showRatio(ratio(action.medianMs, other.medianMs)),
     ];
     return `| ${cells.join(" | ")} |`;
@@ -179,8 +187,8 @@ export function renderTable(first, second) {
   return [
     `Each cell is ${first.profile} / ${second.profile}. Ratios are ${second.profile} over ${first.profile}.`,
     "",
-    "| Action | Statements | Rows fetched | Write transactions | VM steps | Response bytes | Response rows | Median ms | Step ratio | Time ratio |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Action | Statements | Rows fetched | Write transactions | VM steps | Database bytes read | Response bytes | Response rows | Median ms | Step ratio | Bytes read ratio | Time ratio |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...lines,
   ].join("\n");
 }

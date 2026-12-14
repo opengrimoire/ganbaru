@@ -24,6 +24,7 @@ function action(id, vmSteps, overrides = {}) {
     rowsFetched: 10,
     writeTransactions: 0,
     vmSteps,
+    databaseBytesRead: 4096,
     responseBytes: 200,
     responseRows: 5,
   };
@@ -42,7 +43,7 @@ function action(id, vmSteps, overrides = {}) {
 
 function report(profile, actions) {
   return {
-    formatVersion: 1,
+    formatVersion: 2,
     profile,
     seed: { version: 4, seed: "67616e6261727531", anchor: "2026-11-30" },
     actions,
@@ -71,7 +72,7 @@ describe("requireComparable", () => {
     const first = report("y1", [action("a", 1)]);
     const otherSeed = { ...first, seed: { ...first.seed, version: 3 } };
     expect(() => requireComparable(first, otherSeed)).toThrow(UsageError);
-    expect(() => requireComparable(first, { ...first, formatVersion: 2 })).toThrow(UsageError);
+    expect(() => requireComparable(first, { ...first, formatVersion: 1 })).toThrow(UsageError);
     expect(() => requireComparable(first, report("y4", [action("b", 1)]))).toThrow(UsageError);
   });
 });
@@ -81,6 +82,9 @@ describe("countDifferences", () => {
     const first = report("y1", [action("a", 1), action("b", 7)]);
     const faster = report("y1", [action("a", 1, { medianMs: 9 }), action("b", 7)]);
     expect(countDifferences(first, faster)).toEqual([]);
+    const otherPages = { ...first.actions[0].cost, databaseBytesRead: 8192 };
+    const replaced = report("y1", [action("a", 1, { cost: otherPages }), action("b", 7)]);
+    expect(countDifferences(first, replaced)).toEqual([]);
     const moved = report("y1", [action("a", 1), action("b", 8)]);
     expect(countDifferences(first, moved)).toEqual([
       "b firstCost.vmSteps: 7 and 8",
@@ -113,8 +117,8 @@ describe("growingActions", () => {
 describe("rendering", () => {
   it("prints both values and the ratio of each action", () => {
     const table = renderTable(report("y1", [action("a", 0)]), report("y4", [action("a", 2)]));
-    expect(table).toContain("| a | 3 / 3 | 10 / 10 | 0 / 0 | 0 / 2 | 200 / 200 | 5 / 5 |");
-    expect(table).toContain("| from zero | 1.00 |");
+    expect(table).toContain("| a | 3 / 3 | 10 / 10 | 0 / 0 | 0 / 2 | 4096 / 4096 | 200 / 200 | 5 / 5 |");
+    expect(table).toContain("| from zero | 1.00 | 1.00 |");
   });
 
   it("sums only the Focus writes of a boot", () => {

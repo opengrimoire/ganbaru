@@ -3,10 +3,12 @@
 use super::Run;
 use crate::benchmark::seeded_vault::names;
 use crate::chat::channels::{
-    ChatDefaultsScope, ensure_chat_defaults, read_channels_for_plan_guard,
+    ChatDefaultsScope, ensure_chat_defaults, read_channel as read_channel_row,
+    read_channels_for_plan_guard,
 };
 use crate::chat::organization::{
-    notices::list_personal_notices_for_scale_guards, read_channel_page_for_plan_guard,
+    PostChatMessageCommand, notices::list_personal_notices_for_scale_guards,
+    post_message_for_scale_guards, read_channel_page_for_plan_guard,
     read_reply_thread_page_for_plan_guard,
 };
 use crate::notes::guard::{self, Item, NoteWrite};
@@ -37,6 +39,8 @@ const TIMELINE_PAGE_ITEMS: u32 = 100;
 const QUICK_NOTES_PAGE: i64 = 60;
 /// The Quick notes page the deep page action opens.
 const DEEP_QUICK_NOTES_PAGE: u64 = 10;
+/// Blocks the checkpointed project holds, about the average of a seeded project.
+const CHECKPOINT_PROJECT_BLOCKS: i64 = 1_100;
 
 /// Opens Notes: `stores/notes` loads the workspace shell.
 pub(super) async fn notes_shell(run: &mut Run) -> u64 {
@@ -186,16 +190,21 @@ fn first_hydrated(outlines: &[Value]) -> Vec<String> {
 
 /// The first paragraph of the first large page and the revision its editor would hold.
 async fn edited_block(run: &Run) -> (String, String) {
+    first_paragraph(run, &names::large_page_id(0)).await
+}
+
+/// The first paragraph of page `page_id` and the revision its editor would hold.
+async fn first_paragraph(run: &Run, page_id: &str) -> (String, String) {
     let block_id = text(
         &run.pool,
         "SELECT id FROM notes_blocks
          WHERE page_id = ? AND type = 'paragraph' AND in_trash = 0
          ORDER BY order_key, id LIMIT 1",
-        &names::large_page_id(0),
+        page_id,
     )
     .await;
     let request = NoteBlockHydrationRequest {
-        page_id: names::large_page_id(0),
+        page_id: page_id.to_string(),
         block_ids: vec![block_id.clone()],
     };
     let held = done(
@@ -413,6 +422,156 @@ async fn quick_notes_page(run: &mut Run, cursor: Option<&str>) -> u64 {
         .await;
     let page = done("serialize the notes", serde_json::to_value(&page));
     rows(&page["notes"]).len() as u64
+}
+
+/// Posts one plain message to the 500-message channel: the post, the reload of the newest page,
+/// and the read of the channel row (`stores/chat/organizational-controller.svelte.ts`). The
+/// message names no agent, so no work starts.
+pub(super) async fn message_post(run: &mut Run) -> u64 {
+    let pool = run.pool.clone();
+    let channel = run.chat.channel.clone();
+    let command = run.operation_id("post");
+    let request: PostChatMessageCommand = done(
+        "build the message",
+        serde_json::from_value(serde_json::json!({
+            "clientCommandId": command,
+            "channelId": channel,
+            "replyThreadId": null,
+            "normalizedMarkdown": format!("Posted by {command}"),
+            "richContent": { "schemaVersion": 1, "value": { "type": "document", "children": [] } },
+            "attachmentIds": [],
+            "references": [],
+            "alsoSendToChannel": false,
+        })),
+    );
+    let posted = run
+        .calls
+        .call(
+            &pool,
+            "chat_post_message",
+            post_message_for_scale_guards(&pool, names::SEEDED_DEVICE_ID, &request),
+        )
+        .await;
+    assert!(
+        posted.assignment.is_none(),
+        "a plain message starts no work"
+    );
+    read_channel(run, channel.clone()).await;
+    run.calls
+        .call(
+            &pool,
+            "chat_read_channel",
+            read_channel_row(&pool, &channel),
+        )
+        .await;
+    1
+}
+
+/// Saves one edited Quick note: the editor sends the whole note with the revision it holds
+/// (`components/quick-notes/QuickNoteEditorModal.svelte`).
+pub(super) async fn quick_note_save(run: &mut Run) -> u64 {
+    let pool = run.pool.clone();
+    let note_id = text(
+        &pool,
+        "SELECT id FROM quick_notes
+         WHERE archived = 0 AND trashed_at IS NULL AND body_plain_text <> ?
+         ORDER BY id LIMIT 1",
+        "",
+    )
+    .await;
+    let held = done(
+        "read the edited note",
+        ganbaru_quick_notes::load_note_from_pool(&pool, &note_id).await,
+    );
+    let mut note = done("serialize the note", serde_json::to_value(&held));
+    note["expectedRevision"] = note["revision"].clone();
+    note["runs"] = serde_json::json!([{
+        "content": format!("Saved by {}", run.operation_id("note")),
+        "bold": false,
+        "italic": false,
+        "underline": false,
+    }]);
+    let update = done("build the note update", serde_json::from_value(note));
+    run.calls
+        .call(
+            &pool,
+            "quick_notes_update",
+            ganbaru_quick_notes::update_from_pool(&pool, update),
+        )
+        .await;
+    1
+}
+
+/// Writes the history checkpoint of one project after an edit in it: the timer of
+/// `notes/history/project-history-scheduler.ts` asks for the checkpoints that are due. The
+/// project is the one nearest to [`CHECKPOINT_PROJECT_BLOCKS`], so both profiles checkpoint about
+/// the same content.
+pub(super) async fn project_checkpoint(run: &mut Run) -> u64 {
+    let pool = run.pool.clone();
+    let (project_id, pages, blocks): (String, i64, i64) = done(
+        "pick the checkpoint project",
+        sqlx::query_as(
+            "SELECT page.project_id, count(DISTINCT page.id), count(block.id)
+             FROM notes_pages page JOIN notes_blocks block ON block.page_id = page.id
+             WHERE page.project_id IS NOT NULL
+             GROUP BY page.project_id
+             ORDER BY abs(count(block.id) - ?), page.project_id LIMIT 1",
+        )
+        .bind(CHECKPOINT_PROJECT_BLOCKS)
+        .fetch_one(&pool)
+        .await,
+    );
+    run.fact("projectPages", pages.unsigned_abs());
+    run.fact("projectBlocks", blocks.unsigned_abs());
+    let page_id = text(
+        &pool,
+        "SELECT page.id FROM notes_pages page
+         WHERE page.project_id = ? AND page.in_trash = 0 AND EXISTS (
+             SELECT 1 FROM notes_blocks block
+             WHERE block.page_id = page.id AND block.type = 'paragraph' AND block.in_trash = 0
+         )
+         ORDER BY page.id LIMIT 1",
+        &project_id,
+    )
+    .await;
+    let (block_id, revision) = first_paragraph(run, &page_id).await;
+    let update = paragraph_update(&format!("Changed by {}", run.operation_id("checkpoint")));
+    done(
+        "edit before the checkpoint",
+        writes::update_block_if_unchanged(&pool, &block_id, update, Some(&revision)).await,
+    );
+    let versions = version_count(run, &project_id).await;
+    let due = done(
+        "make the checkpoint due",
+        sqlx::query(
+            "UPDATE notes_project_history_dirty SET force_checkpoint = 1 WHERE project_id = ?",
+        )
+        .bind(&project_id)
+        .execute(&pool)
+        .await,
+    );
+    assert_eq!(due.rows_affected(), 1, "the edit marks its project");
+    run.calls
+        .call(
+            &pool,
+            "notes_flush_due_project_history",
+            project_history::schedule::notes_flush_due_project_history(&pool),
+        )
+        .await;
+    let created = version_count(run, &project_id).await - versions;
+    assert_eq!(created, 1, "the edit makes one new version");
+    created
+}
+
+async fn version_count(run: &Run, project_id: &str) -> u64 {
+    text(
+        &run.pool,
+        "SELECT CAST(count(*) AS TEXT) FROM notes_project_history_versions WHERE project_id = ?",
+        project_id,
+    )
+    .await
+    .parse()
+    .expect("version count")
 }
 
 /// Opens a search tab: `api/navigation-search.ts` opens a session with the client places and

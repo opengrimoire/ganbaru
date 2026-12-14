@@ -100,8 +100,7 @@ describe("local video playback", () => {
     mocks.observe.mockImplementationOnce(() => new Promise<void>((resolve) => { finishProgress = () => resolve(); }));
     element.dispatchEvent(new Event("play"));
     element.dispatchEvent(new Event("ended"));
-    mocks.command.mockResolvedValueOnce(snapshot(5, { status: "playing", volume: 0.4 }))
-      .mockResolvedValueOnce(snapshot(6, { status: "playing", volume: 0.4 }));
+    mocks.command.mockResolvedValueOnce(snapshot(5, { status: "playing", volume: 0.4 }));
     await player.setVolume(0.4);
     expect(player.snapshot.status).toBe("playing");
 

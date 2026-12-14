@@ -40,7 +40,7 @@ import {
   type WebviewLocalMedia,
 } from "$lib/stores/music-player/local-media-state";
 import { MusicBrowserPlayback } from "$lib/stores/music-player/browser-playback";
-import { MusicObservationSender } from "$lib/stores/music-player/observation-sender";
+import { LatestStateSender } from "$lib/stores/music-player/latest-state-sender";
 
 export type MusicPlaybackContextOwner = "manual" | "review" | "calendar-event" | "pomodoro" | "soundscape";
 
@@ -127,6 +127,8 @@ class MusicPlayerStore {
   volumeFeedbackId = $state(0);
   /** Platform media volume level that replaces the app volume, or null where the app volume applies. */
   deviceVolumeLevel = $state<number | null>(null);
+  /** The app volume the user chose that the session has not confirmed yet, or null when none is on its way. */
+  private volumeRequest = $state.raw<{ readonly volume: number; readonly unmutes: boolean } | null>(null);
   contextOwner = $state<MusicPlaybackContextOwner>("manual");
   contextPlayback = $state<MusicContextPlayback | null>(null);
   contextRetryRequest = $state(0);
@@ -157,7 +159,8 @@ class MusicPlayerStore {
   private browserGeneration = -1;
   private browserSequence = 0;
   private readonly browserPlayback = new MusicBrowserPlayback(this);
-  private readonly observationSender = new MusicObservationSender(() => this.sendBrowserObservation(), (error) => this.reportError(error));
+  private readonly observationSender = new LatestStateSender(() => this.sendBrowserObservation(), (error) => this.reportError(error));
+  private readonly volumeSender = new LatestStateSender(() => this.sendVolumeRequest(), (error) => this.reportError(error));
   private readonly loadRuntime = new MusicLoadRuntime();
   private readonly surfaceClaims = new MusicSurfaceClaims((element) => { this.surfaceElement = element; });
   private readonly hostedMediaController = createMusicHostedMediaController({ currentUrls: () => this.hostedUrls() });
@@ -291,7 +294,7 @@ class MusicPlayerStore {
   }
 
   get volumeControlValue(): number {
-    return this.deviceVolumeLevel ?? clampVolume(this.snapshot.volume);
+    return this.deviceVolumeLevel ?? this.volumeRequest?.volume ?? clampVolume(this.snapshot.volume);
   }
 
   get volumePercentLabel(): string {
@@ -398,7 +401,7 @@ class MusicPlayerStore {
     this.savedQueueSkipBreakdown = emptyMusicSkipBreakdown();
     this.contextOwner = "manual"; this.contextPlayback = null;
     this.snapshot = { ...this.snapshot, status: "idle", positionMs: 0, durationMs: null, error: null };
-    this.playerError = null; this.sourceActionBusy = false;
+    this.playerError = null; this.sourceActionBusy = false; this.volumeRequest = null;
     this.externalControls.updateBrowser();
   }
 
@@ -503,9 +506,11 @@ class MusicPlayerStore {
     }
     if (effect.generation !== this.browserGeneration || !this.browserSessionId) return;
     if (effect.kind === "settings") {
-      this.muted = effect.muted; this.snapshot = { ...this.snapshot, volume: effect.volume, rate: effect.rate };
-      if (this.isYouTubeActive) { this.youtubeAdapter.post({ action: "volume", volume: this.effectiveVolume() }); this.youtubeAdapter.post({ action: "rate", rate: effect.rate }); }
-      else { this.webviewLocalAdapter.applyVolume(); if (this.localMediaElement) this.localMediaElement.playbackRate = effect.rate; }
+      // A command reply can overtake the frame that carries this effect, so the accepted snapshot holds the newest settings.
+      const { muted, volume, rate } = this.native ?? effect;
+      this.muted = muted; this.snapshot = { ...this.snapshot, volume, rate };
+      if (this.isYouTubeActive) { this.youtubeAdapter.post({ action: "volume", volume: this.effectiveVolume() }); this.youtubeAdapter.post({ action: "rate", rate }); }
+      else { this.webviewLocalAdapter.applyVolume(); if (this.localMediaElement) this.localMediaElement.playbackRate = rate; }
     } else if (this.isYouTubeActive) {
       this.youtubeAdapter.post(effect.kind === "seek" ? { action: "seek", positionMs: effect.positionMs } : { action: effect.kind, volume: this.effectiveVolume() });
     } else if (effect.kind === "play") this.webviewLocalAdapter.play();
@@ -534,7 +539,7 @@ class MusicPlayerStore {
   private async start(queue: NativeMusicQueueIntent, autoplay = true, resume = false): Promise<NativeMusicSnapshot> {
     await this.client.connect();
     this.manualPlaybackActionVersion += 1;
-    return this.client.start({ queue, autoplay, resume, order: this.playbackMode, volume: this.usesDeviceVolume ? MAX_VOLUME : this.snapshot.volume, muted: this.muted, rate: this.snapshot.rate });
+    return this.client.start({ queue, autoplay, resume, order: this.playbackMode, volume: this.usesDeviceVolume ? MAX_VOLUME : this.volumeControlValue, muted: this.muted, rate: this.snapshot.rate });
   }
 
   async loadFromInput(): Promise<void> {
@@ -611,10 +616,25 @@ class MusicPlayerStore {
       this.deviceVolumeLevel = this.deviceVolume.set(clampVolume(volume));
       if (this.muted) await this.command({ kind: "muted", muted: false });
       this.externalControls.updateBrowser();
-    } else {
-      await this.command({ kind: "volume", volume: clampVolume(volume) }); await this.command({ kind: "muted", muted: false });
+      this.volumeFeedbackId += 1; this.persistPlayerSettings();
+      return;
     }
-    this.volumeFeedbackId += 1; this.persistPlayerSettings();
+    // Unmuting is decided now, so a mute that follows this change stays.
+    this.volumeRequest = { volume: clampVolume(volume), unmutes: this.muted }; this.volumeFeedbackId += 1;
+    await this.volumeSender.request();
+  }
+  /** Sends the requested volume, then hands the display back to the session unless a newer request waits. */
+  private async sendVolumeRequest(): Promise<boolean> {
+    const request = this.volumeRequest;
+    if (!request) return true;
+    try {
+      await this.command({ kind: "volume", volume: request.volume });
+      if (request.unmutes && this.volumeRequest) await this.command({ kind: "muted", muted: false });
+      if (this.volumeRequest === request) this.persistPlayerSettings();
+    } finally {
+      if (this.volumeRequest === request) this.volumeRequest = null;
+    }
+    return true;
   }
   async toggleMute(): Promise<void> { await this.command({ kind: "muted", muted: !this.muted }); this.volumeFeedbackId += 1; this.persistPlayerSettings(); }
   async adjustVolume(delta: number): Promise<void> { await this.setVolume(this.volumeControlValue + delta); }

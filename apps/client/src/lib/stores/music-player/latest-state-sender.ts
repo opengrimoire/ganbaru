@@ -1,12 +1,13 @@
 /**
- * Sends browser playback observations one at a time without losing the latest one.
+ * Sends a changing state to the music session one send at a time without losing the latest one.
  *
- * A request made while a send is in flight is folded into one follow-up send of the state at that
- * moment, so a terminal state such as an ended track always reaches the session even when it
- * arrives right after a progress report. A send that fails or finds no connection stays unsent until the next
- * request or `retry`, because a terminal state is followed by no further request of its own.
+ * A request made while a send is in flight is folded into one follow-up send of the state at that moment. Browser
+ * playback uses it so a terminal state such as an ended track always reaches the session even when it arrives right
+ * after a progress report, and the volume uses it so a held key does not queue one command per step. A send that fails
+ * or finds no connection stays unsent until the next request or `retry`, because a terminal state is followed by no
+ * further request of its own.
  */
-export class MusicObservationSender {
+export class LatestStateSender {
   private active: Promise<void> | null = null;
   private pending = false;
   private unsent = false;

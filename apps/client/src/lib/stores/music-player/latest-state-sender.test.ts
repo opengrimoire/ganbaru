@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MusicObservationSender } from "./observation-sender";
+import { LatestStateSender } from "./latest-state-sender";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve = () => {};
@@ -7,12 +7,12 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-describe("MusicObservationSender", () => {
+describe("LatestStateSender", () => {
   it("sends the state that arrives while a send is in flight once that send finishes", async () => {
     const gates = [deferred(), deferred()];
     const sent: string[] = [];
     let state = "playing";
-    const sender = new MusicObservationSender(async () => {
+    const sender = new LatestStateSender(async () => {
       sent.push(state);
       await gates[sent.length - 1]?.promise;
       return true;
@@ -35,7 +35,7 @@ describe("MusicObservationSender", () => {
     const sent: number[] = [];
     let position = 0;
     let isFirstSend = true;
-    const sender = new MusicObservationSender(async () => {
+    const sender = new LatestStateSender(async () => {
       sent.push(position);
       if (isFirstSend) {
         isFirstSend = false;
@@ -57,7 +57,7 @@ describe("MusicObservationSender", () => {
 
   it("starts a fresh send after an idle period", async () => {
     let sends = 0;
-    const sender = new MusicObservationSender(async () => { sends += 1; return true; }, vi.fn());
+    const sender = new LatestStateSender(async () => { sends += 1; return true; }, vi.fn());
 
     await sender.request();
     await sender.request();
@@ -69,7 +69,7 @@ describe("MusicObservationSender", () => {
     let shouldFail = true;
     let sends = 0;
     const reportError = vi.fn();
-    const sender = new MusicObservationSender(async () => {
+    const sender = new LatestStateSender(async () => {
       sends += 1;
       if (shouldFail) throw new Error("observe failed");
       return true;
@@ -88,7 +88,7 @@ describe("MusicObservationSender", () => {
     let isConnected = false;
     let sends = 0;
     const reportError = vi.fn();
-    const sender = new MusicObservationSender(async () => {
+    const sender = new LatestStateSender(async () => {
       sends += 1;
       return isConnected;
     }, reportError);
@@ -104,7 +104,7 @@ describe("MusicObservationSender", () => {
 
   it("does not repeat a failed send of a discarded source", async () => {
     let sends = 0;
-    const sender = new MusicObservationSender(async () => {
+    const sender = new LatestStateSender(async () => {
       sends += 1;
       throw new Error("observe failed");
     }, vi.fn());

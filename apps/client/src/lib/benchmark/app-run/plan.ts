@@ -1,0 +1,108 @@
+/**
+ * Pure parts of the measured app run driver: the plan the native claim returns, the tour order,
+ * and the keyboard events that toggle title bar panels the way their shortcuts do.
+ */
+import { SHORTCUT_MODIFIER_TOKEN, isApplePlatform } from "$lib/keyboard-shortcuts";
+import type { View } from "$lib/navigation";
+import type { SectionId } from "$lib/settings/types";
+
+/** Waits and step counts the app run script chose, as `benchmark_app_run_claim` returns them. */
+export interface AppRunPlan {
+  sampleHoldMs: number;
+  tourStepMs: number;
+  calendarWeekSteps: number;
+  calendarSettleMs: number;
+}
+
+/** Phases the script samples memory at; the driver holds still for `sampleHoldMs` after each. */
+export const SAMPLED_APP_RUN_PHASES = ["launched", "calendar-before", "calendar-after", "toured"] as const;
+
+export type SampledAppRunPhase = (typeof SAMPLED_APP_RUN_PHASES)[number];
+
+/** Phase the driver reports when it stops, or when it fails. */
+export type FinalAppRunPhase = "idle" | "failed";
+
+/** One stop of the tour. */
+export type AppRunTourStep =
+  | { kind: "view"; view: View }
+  | { kind: "panel"; shortcut: string }
+  | { kind: "settings"; section: SectionId };
+
+const PLAN_KEYS = ["sampleHoldMs", "tourStepMs", "calendarWeekSteps", "calendarSettleMs"] as const;
+
+/**
+ * Validates the plan the native claim returned.
+ *
+ * @param value Untrusted claim result.
+ * @returns The plan with every field a non-negative integer.
+ * @throws Error naming the first missing or invalid field.
+ */
+export function parseAppRunPlan(value: unknown): AppRunPlan {
+  if (typeof value !== "object" || value === null) throw new Error("app run plan is not an object");
+  const record = value as Record<string, unknown>;
+  const plan: Partial<Record<(typeof PLAN_KEYS)[number], number>> = {};
+  for (const key of PLAN_KEYS) {
+    const field = record[key];
+    if (typeof field !== "number" || !Number.isSafeInteger(field) || field < 0) {
+      throw new Error(`app run plan ${key} is not a non-negative integer`);
+    }
+    plan[key] = field;
+  }
+  return plan as AppRunPlan;
+}
+
+/**
+ * Tour order: every available main view, then each title bar panel opened and closed through its
+ * shortcut, then every Settings section, ending back on Calendar for the held navigation.
+ *
+ * @param views Main views available on this platform, in their navigation order.
+ * @param panelShortcuts Written shortcuts of the title bar panels, such as `Mod + Shift + Q`.
+ * @param sections Settings sections in their sidebar order.
+ */
+export function appRunTourSteps(
+  views: readonly View[],
+  panelShortcuts: readonly string[],
+  sections: readonly SectionId[],
+): AppRunTourStep[] {
+  const steps: AppRunTourStep[] = views.map((view) => ({ kind: "view", view }));
+  for (const shortcut of panelShortcuts) steps.push({ kind: "panel", shortcut });
+  for (const section of sections) steps.push({ kind: "settings", section });
+  if (views.includes("calendar")) steps.push({ kind: "view", view: "calendar" });
+  return steps;
+}
+
+/**
+ * Keyboard event fields for a written shortcut such as `Mod + Shift + Q`, with the platform's
+ * modifier key, so dispatching it runs the same handler a key press runs.
+ *
+ * @param shortcut Written shortcut with `+` separated parts.
+ * @param platform Platform string the shortcut matcher reads.
+ * @throws Error when a part is not a modifier and the shortcut has no single key.
+ */
+export function shortcutKeyboardEventInit(shortcut: string, platform: string): KeyboardEventInit {
+  const parts = shortcut.split("+").map((part) => part.trim()).filter((part) => part.length > 0);
+  const key = parts.at(-1);
+  if (key === undefined) throw new Error(`shortcut ${shortcut} has no key`);
+  const init: KeyboardEventInit = {
+    key: key.length === 1 ? key.toLowerCase() : key,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    bubbles: true,
+    cancelable: true,
+  };
+  for (const modifier of parts.slice(0, -1)) {
+    if (modifier === SHORTCUT_MODIFIER_TOKEN) {
+      if (isApplePlatform(platform)) init.metaKey = true;
+      else init.ctrlKey = true;
+    } else if (modifier === "Shift") {
+      init.shiftKey = true;
+    } else if (modifier === "Alt") {
+      init.altKey = true;
+    } else {
+      throw new Error(`shortcut ${shortcut} has an unknown modifier ${modifier}`);
+    }
+  }
+  return init;
+}

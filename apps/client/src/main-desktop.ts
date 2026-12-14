@@ -32,6 +32,7 @@ import {
   readMountedRootBackground,
 } from "./lib/themes/native-background";
 import { mark as perfMark } from "$lib/stores/perf-log.svelte";
+import { appRunRequested } from "$lib/benchmark/app-run/marker";
 
 applyPlatformProfileToDocument();
 installModalKeyboardRouter();
@@ -331,6 +332,10 @@ const appPromise = (async () => {
     benchmarkResumePending = await hasFreshBenchmarkResumeState();
     if (!benchmarkResumePending) {
       await hydrateUserThemes();
+    }
+    // A measured app run opens its vault the way a returning user does, so first-use screens never stand in front of
+    // the shell it measures.
+    if (!benchmarkResumePending && !appRunRequested()) {
       const { addDeviceOnboardingCompleted } = await import(
         "./lib/sync/add-device-onboarding"
       );

@@ -263,7 +263,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
     }
     PROCESS_START.set(std::time::Instant::now()).ok();
 
-    let app = tauri::Builder::default()
+    let app = benchmark::app_run::with_request_marker(tauri::Builder::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             raise_window_for_second_launch(app);
         }))
@@ -701,6 +701,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             benchmark::seed::benchmark_seed_dense_music_library,
             benchmark::seed::benchmark_seed_chat_timeline,
             benchmark::seed::benchmark_replay_chat_stream,
+            benchmark::app_run::benchmark_app_run_claim,
+            benchmark::app_run::benchmark_app_run_report,
             restart_app,
             updates::updater_install_context,
             updates::updates_check,

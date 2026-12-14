@@ -74,6 +74,7 @@
     showCollaborationNotification,
   } from "$lib/api/collaboration";
   import { ensureDbUrl } from "$lib/api/db";
+  import { appRunRequested } from "$lib/benchmark/app-run/marker";
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
   import "$lib/stores/app-session";
   import { Temporal } from "@js-temporal/polyfill";
@@ -664,6 +665,11 @@
     startBenchmarkOrNormalCalendarBoot().catch((e) =>
       console.error("calendar boot failed:", e),
     );
+    if (isMainWindow && appRunRequested()) {
+      import("$lib/benchmark/app-run/driver")
+        .then(({ runAppRun }) => runAppRun())
+        .catch((e) => console.error("app run driver failed to load:", e));
+    }
     appWindow.isMaximized().then((v) => (isMaximized = v));
     invoke<number>("startup_elapsed_ms").then((ms) => {
       const scriptStartMs = firstMarkTime("boot.script-start") ?? 0;

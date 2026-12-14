@@ -52,7 +52,9 @@
 
   /** Closes the Calendar modal and returns whether it is closed; it stays open while it asks about unsaved changes. */
   export function closeCalendar(): boolean {
-    return !showCalendar || (calendarModal?.requestClose() ?? true);
+    if (showCalendar && calendarModal) return calendarModal.requestClose();
+    showCalendar = false;
+    return true;
   }
 
   $effect(() => {

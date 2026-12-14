@@ -37,6 +37,11 @@ describe("quick notes open", () => {
     expect(quickNotesOpenApplies(request, request, { ...NONE_OPEN, music: true })).toBe(false);
   });
 
+  it("stays closed when Calendar opened while the preload ran", () => {
+    const request = startQuickNotesOpen(NONE_OPEN);
+    expect(quickNotesOpenApplies(request, request, { ...NONE_OPEN, calendar: true })).toBe(false);
+  });
+
   it("stays closed when Settings opened while the preload ran", () => {
     const request = startQuickNotesOpen(NONE_OPEN);
     expect(quickNotesOpenApplies(request, request, { ...NONE_OPEN, settings: true })).toBe(false);

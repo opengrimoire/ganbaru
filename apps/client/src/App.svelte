@@ -61,6 +61,7 @@
   } from "$lib/notes/types";
   import { MAIN_WINDOW_LABEL, createWorkspaceTabWindows, parseTabWindowSearch } from "$lib/windows/tab-windows";
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
+  import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
   import { notesHeldEditNotice } from "$lib/stores/notes/held-edit-notice.svelte";
   import { getInvitations } from "$lib/stores/invitations.svelte";
   import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
@@ -86,10 +87,12 @@
   import { getAppCloseCoordinator } from "$lib/components/title-bar/shortcut-controller.svelte";
   import WindowResizeHandles from "$lib/components/WindowResizeHandles.svelte";
   import CalendarView from "$lib/components/calendar/CalendarView.svelte";
+  import MusicPanel from "$lib/components/music/MusicPanel.svelte";
   import MusicPlaybackHost from "$lib/components/music/MusicPlaybackHost.svelte";
   import MusicSoundscapeCoordinator from "$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte";
   import NotesView from "$lib/components/notes/NotesView.svelte";
   import ProjectsView from "$lib/components/projects/ProjectsView.svelte";
+  import QuickNotesPanel from "$lib/components/quick-notes/QuickNotesPanel.svelte";
   import ProjectContentViewStrip from "$lib/components/projects/ProjectContentViewStrip.svelte";
   import ProjectDashboardView from "$lib/components/projects/views/ProjectDashboardView.svelte";
   import ProjectGanttView from "$lib/components/projects/views/ProjectGanttView.svelte";
@@ -176,7 +179,7 @@
       ? { windows: createWorkspaceTabWindows(appWindow.label, availableAppViews()) }
       : {}),
     initialTab: isMainWindow ? null : parseTabWindowSearch(window.location.search, availableAppViews()),
-    flushPendingEdits: flushBeforeWindowClose,
+    flushPendingEdits: async () => { await Promise.all([flushQuickNoteEditors(), flushBeforeWindowClose()]); },
     requestWindowClose: () => appClose.request(),
     interceptNewTab: () => {
       if (!needsFirstProject()) return false;
@@ -1356,6 +1359,10 @@
             <NotesView inProject={pane.inProject} projectViews={pane.inProject ? projectContentViews : undefined} />
           {:else if pane.view === "chat"}
             <ChatWorkspace projectViews={pane.inProject ? projectContentViews : undefined} />
+          {:else if pane.view === "quickNotes"}
+            <QuickNotesPanel presentation="tab" />
+          {:else if pane.view === "music"}
+            <MusicPanel presentation="tab" />
           {/if}
         {/snippet}
       </WorkspaceSplitView>

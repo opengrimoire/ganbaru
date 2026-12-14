@@ -83,11 +83,28 @@ export function safeViewportRect(): ViewportRect {
 }
 
 /**
+ * Return the box a floating panel stays inside: the safe viewport, narrowed to the workspace pane that holds the
+ * node, because a pane clips its content.
+ */
+export function floatingBounds(node: Element): ViewportBox {
+  const viewport = safeViewportRect();
+  const pane = node.closest(".workspace-pane")?.getBoundingClientRect();
+  if (!pane) return viewport;
+  return {
+    left: Math.max(viewport.left, pane.left),
+    top: Math.max(viewport.top, pane.top),
+    right: Math.min(viewport.right, pane.right),
+    bottom: Math.min(viewport.bottom, pane.bottom),
+  };
+}
+
+/**
  * Nudge a panel that CSS places beside its anchor (for example `position: absolute; left: 0`) back
  * inside the visible viewport. The panel keeps its CSS placement wherever it fits, so desktop
  * layouts are unchanged; on a narrow screen it slides only as far as needed. The shift uses the
  * `translate` property, which composes with any `transform` the panel already has. Pair it with a
- * width capped by the viewport so the panel can always fit.
+ * width capped by the viewport so the panel can always fit. Inside a workspace pane, which clips its
+ * content, the panel stays inside the pane as well.
  */
 export function keepInViewport(node: HTMLElement) {
   let frame = 0;
@@ -95,7 +112,7 @@ export function keepInViewport(node: HTMLElement) {
   function place(): void {
     frame = 0;
     node.style.translate = "";
-    const shift = viewportShift(node.getBoundingClientRect(), safeViewportRect());
+    const shift = viewportShift(node.getBoundingClientRect(), floatingBounds(node));
     if (shift.x !== 0 || shift.y !== 0) node.style.translate = `${Math.round(shift.x)}px ${Math.round(shift.y)}px`;
   }
 

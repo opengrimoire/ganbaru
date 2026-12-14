@@ -11,6 +11,8 @@
   import type { TitleBarControlId, TitleBarIconId } from "$lib/stores/preference-options";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getWorkspaceTabs, type WorkspaceTabDetachBlock } from "$lib/stores/workspace-tabs.svelte";
+  import type { View } from "$lib/navigation";
+  import type { WorkspaceTab } from "$lib/workspace-tabs/model";
   import { workspaceTabGroupLabel } from "$lib/workspace-tabs/presentation";
   import { SPLIT_DIVIDER_SIZE, oppositeSplitOrientation, workspaceSplitArrangement, type WorkspaceSplitArea } from "$lib/workspace-tabs/split-layout";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -56,6 +58,9 @@
     /** The area this window's split view shows in, which decides how a split can be arranged. */
     splitArea?: WorkspaceSplitArea;
   } = $props();
+
+  /** The views that open as a modal from the title bar unless a tab shows them. */
+  type ModalTabKind = Extract<View, "quickNotes" | "music">;
 
   const appWindow = getCurrentWindow();
   /** Whether this window hosts app-wide work such as Music playback; it hides instead of closing while others stay open. */
@@ -150,8 +155,43 @@
     await openQuickNotes();
   }
 
-  /** Opens Quick notes once its first snapshot is loaded, unless a toggle or another surface cancels it meanwhile. */
+  /** This window's tab that shows a kind, the shown one first, or undefined. */
+  function tabOfKind(kind: ModalTabKind): WorkspaceTab | undefined {
+    const shown = [tabs.activeTab, tabs.partnerTab].find((tab) => tab?.location?.kind === kind);
+    return shown ?? tabs.tabs.find((tab) => tab.location?.kind === kind);
+  }
+
+  /** Goes to this window's tab of a kind instead of opening its modal over it. Returns whether there is one. */
+  function showTabOfKind(kind: ModalTabKind): boolean {
+    const tab = tabOfKind(kind);
+    if (!tab) return false;
+    pendingQuickNotesOpen = null;
+    showQuickNotes = false;
+    showMusicPanel = false;
+    showNotifications = false;
+    showPomodoroMenu = false;
+    showPerfMenu = false;
+    showTitleBarMenu = false;
+    showUtilityOverflowMenu = false;
+    showThemeQuickSwitcher = false;
+    settingsLauncher.close();
+    tabs.activate(tab.id);
+    return true;
+  }
+
+  // A tab that starts showing Quick notes or Music takes over from its modal, so neither shows twice.
+  $effect(() => {
+    const shownKinds = [tabs.activeTab.location?.kind, tabs.partnerTab?.location?.kind];
+    if (showQuickNotes && shownKinds.includes("quickNotes")) showQuickNotes = false;
+    if (showMusicPanel && shownKinds.includes("music")) showMusicPanel = false;
+  });
+
+  /**
+   * Goes to the Quick notes tab, or opens the modal once its first snapshot is loaded, unless a toggle or another
+   * surface cancels it meanwhile.
+   */
   async function openQuickNotes(): Promise<void> {
+    if (showTabOfKind("quickNotes")) return;
     const request = startQuickNotesOpen(openSurfaces());
     pendingQuickNotesOpen = request;
     try {
@@ -180,13 +220,17 @@
     if (!request) return;
     untrack(() => {
       if (showQuickNotes || pendingQuickNotesOpen) return;
+      // A Quick notes tab takes the request once it shows.
+      if (showTabOfKind("quickNotes")) return;
       void openQuickNotes().then(() => {
         if (!showQuickNotes) quickNotesLauncher.consume(request);
       });
     });
   });
 
+  /** Goes to the Music tab, or opens the modal. */
   function openMusicPanel(): void {
+    if (showTabOfKind("music")) return;
     showMusicPanel = true;
     showNotifications = false;
     showQuickNotes = false;

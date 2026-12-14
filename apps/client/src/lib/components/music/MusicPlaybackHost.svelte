@@ -30,6 +30,13 @@
   let volumeFeedbackTimeoutId: number | null = null;
   let lastVolumeFeedbackId = 0;
 
+  /**
+   * Whether the surface belongs to a workspace tab. The host then sits below the workspace and shows through the tab's
+   * clear surface, so menus and dialogs of the app cover it like any other tab content.
+   */
+  const surfaceInWorkspace = $derived(player.surfaceElement?.dataset.musicSurfaceLayer === "workspace");
+  const hostLayer = $derived(surfaceInWorkspace ? 0 : 60);
+
   const mediaSurfaceFullscreenEvent = "ganbaru-music-media-surface-fullscreen";
   const NATIVE_YOUTUBE_OCCLUSION_INTERVAL_MS = 250;
   const hasVisualSurface = $derived(Boolean(
@@ -233,6 +240,8 @@
   function handleWindowKeydown(event: KeyboardEvent): void {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key.toLowerCase() !== "f") return;
+    // A tab claims its own player keys, since it shares the window with other views.
+    if (surfaceInWorkspace) return;
     if (!hasFullscreenSurface || isEditableTarget(event.target)) return;
     event.preventDefault();
     void toggleSurfaceFullscreen(event);
@@ -316,6 +325,15 @@
     if (hostElement) {
       observer.observe(hostElement);
     }
+    // A tab's surface also moves inside its cell, and with its pane when a split changes sides.
+    const pane = surfaceInWorkspace ? element.closest(".workspace-pane") : null;
+    let paneObserver: MutationObserver | null = null;
+    if (pane) {
+      observer.observe(pane);
+      if (element.parentElement) observer.observe(element.parentElement);
+      paneObserver = new MutationObserver(updateRect);
+      paneObserver.observe(pane, { attributes: true, attributeFilter: ["class", "style"] });
+    }
     window.addEventListener("resize", updateRect);
     window.addEventListener("scroll", updateRect, true);
 
@@ -330,6 +348,7 @@
     return () => {
       if (frameId !== null) window.cancelAnimationFrame(frameId);
       observer.disconnect();
+      paneObserver?.disconnect();
       window.removeEventListener("resize", updateRect);
       window.removeEventListener("scroll", updateRect, true);
     };
@@ -385,7 +404,7 @@
 <div
   bind:this={hostElement}
   class="music-playback-host pointer-events-none fixed overflow-hidden"
-  style={`z-index: 60; ${hostStyle}`}
+  style={`z-index: ${hostLayer}; ${hostStyle}`}
   tabindex="-1"
   aria-hidden={!hasHostSurface && !hostIsFullscreen}
   onkeydown={handleFullscreenSurfaceKeydown}

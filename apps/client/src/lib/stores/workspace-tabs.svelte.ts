@@ -335,7 +335,7 @@ function isShown(id: string): boolean {
 }
 
 /**
- * Current names for a tab's item and project. Calendar and tabs without a project carry no project name. A name that
+ * Current names for a tab's item and project. Standalone views and tabs without a project carry no project name. A name that
  * is not loaded is left out so the cached one stays.
  */
 function tabNames(
@@ -347,7 +347,7 @@ function tabNames(
   if (!location) return { title: null, projectTitle: null };
   const title = location.item ? adapter.itemTitle(location) : null;
   if (!location.item || title !== null) names.title = title;
-  const projectId = location.kind === "calendar" ? null : location.projectId;
+  const { projectId } = location;
   const projectTitle = projectId ? adapter.projectName(projectId) : null;
   if (!projectId || projectTitle !== null) names.projectTitle = projectTitle;
   return names;

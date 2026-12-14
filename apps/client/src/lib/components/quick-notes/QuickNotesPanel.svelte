@@ -34,6 +34,7 @@
     updateQuickNote,
     updateQuickNoteTag,
   } from "$lib/api/quick-notes";
+  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
@@ -68,17 +69,26 @@
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
-  import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
+  import { activateIsolatingKeyboardLayer, captureFocusReturn, registerViewKeyboardHandler } from "$lib/modal-focus";
   import { appNavigationShortcut, formatShortcut, hasOnlyShortcutModifier, isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
+  import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+
+  /** Where the panel shows: the centered desktop modal, a page of the phone shell, or a desktop workspace tab. */
+  type QuickNotesPresentation = "modal" | "page" | "tab";
 
   let {
-    onClose,
-    mobileLayout = false,
+    onClose = () => undefined,
+    presentation = "modal",
   }: {
-    onClose: () => void;
-    mobileLayout?: boolean;
+    /** Closes the modal or the page; a tab closes through its own tab. */
+    onClose?: () => void;
+    presentation?: QuickNotesPresentation;
   } = $props();
+
+  const mobileLayout = $derived(presentation === "page");
+  const modal = $derived(presentation === "modal");
+  const paneFocused = getWorkspacePaneFocus();
 
   const { t } = getLocalization();
   const theme = getTheme();
@@ -168,11 +178,11 @@
     : "flex size-8 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent");
   const selectionBarMotion = { y: 12, duration: prefersReducedMotion() ? 0 : 160 };
   const childOverlayOpen = $derived(editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget !== null || confirmEmptyTrash);
-  /** On phones the panel is a page that fills the area its host gives it, above the bottom bar. */
-  const panelClass = $derived(mobileLayout
+  /** A phone page and a tab fill the area their host gives them. */
+  const panelClass = $derived(!modal
     ? "relative flex h-full w-full flex-col overflow-hidden text-foreground outline-none"
     : "surface-dialog fixed inset-0 z-50 m-auto flex w-[min(1000px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
-  const panelStyle = $derived(mobileLayout
+  const panelStyle = $derived(!modal
     ? "background-color:var(--cal-bg);"
     : "height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
   /** Whether the phone search field is open, which hides the other header buttons so it gets their room. */
@@ -764,7 +774,8 @@
   }
 
   /**
-   * Handles the panel's own keys ahead of the app, which leaves its shortcuts inactive while the panel is open.
+   * Handles the panel's own keys ahead of the app, which leaves its shortcuts inactive while the modal is open. A tab
+   * keeps the app shortcuts, so there the panel claims only its own keys and leaves tab switching and Tab alone.
    * Returns whether the panel claimed the key, which then reaches nothing else.
    */
   function handlePanelKeydown(event: KeyboardEvent): boolean {
@@ -780,6 +791,7 @@
     if (event.key === "Escape") {
       if (document.documentElement.dataset.quickNoteDragging === "true") return false;
       if (target?.closest("[data-quick-note-tag-creator]") !== null || insideOverlay) return false;
+      if (presentation === "tab" && !selectionShown && !searchOpen) return false;
       event.preventDefault();
       if (selectionShown) clearSelection();
       else if (searchOpen) closeSearch();
@@ -794,7 +806,7 @@
       return true;
     }
     // Like workspace tabs, the shortcuts that step between tabs step between views here.
-    const navigation = appNavigationShortcut(event);
+    const navigation = presentation === "tab" ? null : appNavigationShortcut(event);
     if (navigation?.type === "relative-tab") {
       event.preventDefault();
       selectTag(quickNoteRelativeViewTagId(tags.map((tag) => tag.id), collection === "active" ? selectedTagId : undefined, navigation.direction));
@@ -803,7 +815,7 @@
     // A digit picks a view while nothing is being typed, and Alt with a digit, which picks a workspace tab, picks one
     // anywhere in the panel.
     const shortcutIndex = event.isComposing ? null : quickNoteViewIndexForKey(event.key);
-    const altShortcut = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    const altShortcut = presentation !== "tab" && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
     const shortcutBlocked = !altShortcut && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
       || target?.closest("input, textarea, [contenteditable='true']") !== null);
     if (shortcutIndex !== null && !shortcutBlocked) {
@@ -817,7 +829,7 @@
       selectTag(tagId);
       return true;
     }
-    if (event.key !== "Tab" || !panel) return false;
+    if (presentation === "tab" || event.key !== "Tab" || !panel) return false;
     const focusable = [...panel.querySelectorAll<HTMLElement>(
       "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])",
     )].filter((element) => element.offsetParent !== null);
@@ -864,9 +876,17 @@
     if (visibleIds.length > 0 && visibleIds.length < untrack(() => selectedNoteIds.length)) selectedNoteIds = visibleIds;
   });
 
+  // A dialog opened from a tab owns the keyboard like the modal does, so app shortcuts cannot act behind it.
+  $effect(() => {
+    if (presentation === "tab" && childOverlayOpen) return activateIsolatingKeyboardLayer(handlePanelKeydown);
+  });
+
   onMount(() => {
-    const returnFocus = captureFocusReturn();
-    const releaseKeyboard = activateIsolatingKeyboardLayer(handlePanelKeydown);
+    const inTab = presentation === "tab";
+    const returnFocus = inTab ? () => undefined : captureFocusReturn();
+    const releaseKeyboard = inTab
+      ? registerViewKeyboardHandler((event) => paneFocused() && handlePanelKeydown(event))
+      : activateIsolatingKeyboardLayer(handlePanelKeydown);
     if (initialSnapshot === null) {
       void preloadQuickNotesInitialSnapshot().then((snapshot) => {
         if (loadGeneration !== 0) return;
@@ -880,7 +900,7 @@
         initializing = false;
       });
     }
-    void tick().then(() => {
+    if (!inTab) void tick().then(() => {
       const firstControl = panel?.querySelector<HTMLElement>(
         "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])",
       );
@@ -911,25 +931,25 @@
   });
 </script>
 
-{#if !mobileLayout}
+{#if modal}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div class="surface-backdrop fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
 {/if}
-<!-- On phones the page fills its host's area; desktop has no frame. -->
-<div class={mobileLayout ? "h-full" : "contents"}>
+<!-- A phone page and a tab fill their host's area; the modal has no frame. -->
+<div class={modal ? "contents" : "h-full"}>
 <div
   bind:this={panel}
   class={panelClass}
   style={panelStyle}
-  role={mobileLayout ? "region" : "dialog"}
-  aria-modal={mobileLayout ? undefined : "true"}
+  role={modal ? "dialog" : "region"}
+  aria-modal={modal ? "true" : undefined}
   aria-label={t("quickNotes.title")}
   aria-hidden={childOverlayOpen ? "true" : undefined}
   inert={childOverlayOpen}
   data-quick-notes-covered={childOverlayOpen || readingNote || undefined}
   tabindex="-1"
-  data-app-shortcuts="ignore"
+  data-app-shortcuts={presentation === "tab" ? undefined : "ignore"}
 >
   <header class={mobileLayout ? "shrink-0 px-3 pt-2 pb-2" : "shrink-0 px-3 pb-1.5 pt-3 sm:px-4"}>
     {#snippet tagBar()}
@@ -1013,7 +1033,7 @@
             onclick={() => toggleCollection("trash")}
           ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
-        {#if !mobileLayout}
+        {#if modal}
           <button
             type="button"
             aria-label={t("common.close")}
@@ -1051,7 +1071,9 @@
       <div class="flex min-h-40">
         <Notice layout="fill" class="text-sm" message={t("quickNotes.loadFailed")} retryLabel={t("quickNotes.retry")} onRetry={() => load()} />
       </div>
-    {:else if !initializing && notes.length === 0}
+    {:else if initializing && notes.length === 0}
+      <Loading layout="fill" class="min-h-40" />
+    {:else if notes.length === 0}
       {#if emptyMessage}<div class="flex min-h-40 items-center justify-center text-center text-sm text-muted-foreground">{emptyMessage}</div>{/if}
     {:else}
       {#if pinnedNotes.length > 0}

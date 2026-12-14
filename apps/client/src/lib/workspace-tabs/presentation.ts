@@ -1,11 +1,13 @@
 import Book from "@lucide/svelte/icons/book";
 import Calendar from "@lucide/svelte/icons/calendar";
 import BriefcaseBusiness from "@lucide/svelte/icons/briefcase-business";
+import Music from "@lucide/svelte/icons/eighth-notes";
 import MessageSquare from "@lucide/svelte/icons/message-square";
 import MessagesSquare from "@lucide/svelte/icons/messages-square";
 import Search from "@lucide/svelte/icons/search";
+import StickyNote from "@lucide/svelte/icons/sticky-note";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import type { View } from "$lib/navigation";
+import { isStandaloneView, type View } from "$lib/navigation";
 import type { EventColor } from "$lib/calendar/types";
 import { WORKSPACE_TAB_GROUP_COLORS, type WorkspaceTab, type WorkspaceTabGroup } from "./model";
 
@@ -16,6 +18,8 @@ const KIND_ICONS: Readonly<Record<View, WorkspaceTabIcon>> = {
   projects: BriefcaseBusiness,
   notes: Book,
   chat: MessageSquare,
+  quickNotes: StickyNote,
+  music: Music,
 };
 
 /** Icon shown for a tab kind in the strip, the search tab, and the mobile bar. */
@@ -34,15 +38,12 @@ export function workspaceTabIcon(tab: Pick<WorkspaceTab, "location">): Workspace
 
 /** The project whose icon a tab shows, which is any project the tab is inside, or null for the icon of its kind. */
 export function workspaceTabIconProjectId(tab: Pick<WorkspaceTab, "location">): string | null {
-  return !tab.location || tab.location.kind === "calendar" ? null : tab.location.projectId;
+  return !tab.location || isStandaloneView(tab.location.kind) ? null : tab.location.projectId;
 }
 
 /** Localized name of a tab kind. */
 export function workspaceTabKindLabel(kind: View, t: Translate): string {
-  if (kind === "calendar") return t("titleBar.tab.calendar");
-  if (kind === "projects") return t("titleBar.tab.projects");
-  if (kind === "notes") return t("titleBar.tab.notes");
-  return t("titleBar.tab.chat");
+  return t(`titleBar.tab.${kind}`);
 }
 
 /**
@@ -68,9 +69,9 @@ export function workspaceTabAddressLabel(tab: Pick<WorkspaceTab, "location" | "t
   return tab.title !== null && workspaceTabShowsChannel(tab) ? `#${label}` : label;
 }
 
-/** Project name a tab shows beside its label, or null for Calendar and tabs without a known project. */
+/** Project name a tab shows beside its label, or null for standalone views and tabs without a known project. */
 export function workspaceTabProject(tab: Pick<WorkspaceTab, "location" | "projectTitle">): string | null {
-  return !tab.location || tab.location.kind === "calendar" || !tab.location.projectId ? null : tab.projectTitle;
+  return !tab.location || isStandaloneView(tab.location.kind) || !tab.location.projectId ? null : tab.projectTitle;
 }
 
 /** Full accessible name of a tab: its item or kind name followed by its project in parentheses when it has one. */

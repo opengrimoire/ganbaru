@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { safeViewportRectFrom, viewportShift } from "./keep-in-viewport";
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import { floatingBounds, safeViewportRect, safeViewportRectFrom, viewportShift } from "./keep-in-viewport";
 
 const phone = { left: 0, top: 0, right: 360, bottom: 640 };
 
@@ -23,6 +24,28 @@ describe("viewportShift", () => {
   it("measures against an offset visual viewport", () => {
     const zoomed = { left: 100, top: 50, right: 300, bottom: 400 };
     expect(viewportShift({ left: 150, top: 60, right: 320, bottom: 200 }, zoomed)).toEqual({ x: -28, y: 0 });
+  });
+});
+
+describe("floatingBounds", () => {
+  it("narrows the viewport to the workspace pane that holds the node", () => {
+    const viewport = safeViewportRect();
+    const pane = document.createElement("div");
+    pane.className = "workspace-pane";
+    const node = pane.appendChild(document.createElement("div"));
+    vi.spyOn(pane, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(viewport.left + 100, viewport.top + 40, viewport.width, viewport.height));
+
+    expect(floatingBounds(node)).toEqual({
+      left: viewport.left + 100,
+      top: viewport.top + 40,
+      right: viewport.right,
+      bottom: viewport.bottom,
+    });
+  });
+
+  it("is the viewport outside a pane", () => {
+    expect(floatingBounds(document.createElement("div"))).toEqual(safeViewportRect());
   });
 });
 

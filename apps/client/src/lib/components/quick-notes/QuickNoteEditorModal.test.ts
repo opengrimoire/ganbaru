@@ -67,8 +67,8 @@ let target: HTMLDivElement;
 let component: ReturnType<typeof mount> | undefined;
 
 function titleInput(): HTMLInputElement {
-  const input = target.querySelector<HTMLInputElement>('input[aria-label="Title"]')
-    ?? target.querySelector<HTMLInputElement>("input[type='text']");
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Title"]')
+    ?? document.querySelector<HTMLInputElement>("input[type='text']");
   if (!input) throw new Error("No title input");
   return input;
 }
@@ -87,7 +87,7 @@ function buttonWithLabel(label: string): HTMLButtonElement {
 }
 
 function body(): HTMLElement {
-  const element = target.querySelector<HTMLElement>("[role='textbox']");
+  const element = document.querySelector<HTMLElement>("[role='textbox']");
   if (!element) throw new Error("No body");
   return element;
 }
@@ -225,7 +225,7 @@ describe("QuickNoteEditorModal", () => {
     failReload(new Error("read failed"));
     await vi.advanceTimersByTimeAsync(0);
     flushSync();
-    expect(target.textContent).toContain("The note could not be reloaded");
+    expect(document.body.textContent).toContain("The note could not be reloaded");
     expect(buttonWithText("Reload").disabled).toBe(false);
     expect(buttonWithText("Save as copy")).toBeTruthy();
     expect(titleInput().value).toBe("Local title");
@@ -248,11 +248,11 @@ describe("QuickNoteEditorModal", () => {
     const copy = vi.mocked(createQuickNote).mock.calls[0]?.[0];
     expect(copy).toMatchObject({ title: "Packing list", pinned: false });
     expect(copy?.id).not.toBe(note.id);
-    expect(target.textContent).toContain("Now editing the copy");
+    expect(document.body.textContent).toContain("Now editing the copy");
     expect(document.querySelector("[role='menu']")).toBeNull();
 
     typeTitle("Packing list for the trip");
-    expect(target.textContent).not.toContain("Now editing the copy");
+    expect(document.body.textContent).not.toContain("Now editing the copy");
   });
 
   it("closes from the back arrow on phones instead of a footer button", async () => {
@@ -276,11 +276,11 @@ describe("QuickNoteEditorModal", () => {
     toggle.click();
     flushSync();
     expect(buttonWithLabel("Bold")).toBeTruthy();
-    expect(target.querySelector("button[aria-label='Add images']")).toBeNull();
+    expect(document.querySelector("button[aria-label='Add images']")).toBeNull();
 
     titleInput().focus();
     flushSync();
-    expect(target.querySelector("button[aria-label='Bold']")).toBeNull();
+    expect(document.querySelector("button[aria-label='Bold']")).toBeNull();
     expect(buttonWithLabel("Text formatting").disabled).toBe(true);
   });
 
@@ -317,8 +317,8 @@ describe("QuickNoteEditorModal", () => {
     const onRestore = vi.fn();
     mountEditor({ note: { ...note, trashedAt: "2026-11-21T10:00:00.000Z" }, mobileLayout: true, onRestore });
 
-    expect(target.querySelector("button[aria-label='Text formatting']")).toBeNull();
-    expect(target.querySelector("button[aria-label='More note actions']")).toBeNull();
+    expect(document.querySelector("button[aria-label='Text formatting']")).toBeNull();
+    expect(document.querySelector("button[aria-label='More note actions']")).toBeNull();
     expect(buttonWithLabel("Delete note permanently")).toBeTruthy();
     buttonWithLabel("Restore note").click();
     expect(onRestore).toHaveBeenCalledOnce();

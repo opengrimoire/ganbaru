@@ -9,6 +9,7 @@
   import { SOUNDSCAPE_CHIP_CLASS } from "$lib/music/soundscape/presentation";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { centeredSoundscapePanelLeft } from "$lib/music/soundscape/popover-position";
+  import { floatingBounds } from "$lib/utils/keep-in-viewport";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -53,7 +54,7 @@
   function positionPopover(): void {
     if (mobile || !root || !trigger || !popover) return;
     const triggerRect = trigger.getBoundingClientRect();
-    popoverLeft = centeredSoundscapePanelLeft(triggerRect.left, triggerRect.width, popover.offsetWidth, window.innerWidth) - root.getBoundingClientRect().left;
+    popoverLeft = centeredSoundscapePanelLeft(triggerRect.left, triggerRect.width, popover.offsetWidth, floatingBounds(root)) - root.getBoundingClientRect().left;
   }
 
   async function toggle(): Promise<void> {

@@ -4,6 +4,8 @@ export const titleBar = {
     projects: "Projects",
     notes: "Notes",
     chat: "Chat",
+    quickNotes: "Quick notes",
+    music: "Music",
     withShortcut: (label: string, shortcut: string) => `${label} (${shortcut})`,
     withProject: (label: string, project: string) => `${label} (${project})`,
     newTab: "New tab",

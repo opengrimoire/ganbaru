@@ -1,5 +1,5 @@
 import { PALETTE_SIZE, type EventColor } from "$lib/calendar/types";
-import { isView, type View } from "$lib/navigation";
+import { isStandaloneView, isView, type StandaloneView, type View } from "$lib/navigation";
 
 /** What Notes or Chat shows: a page, a channel, or one reply thread on its own with the channel it belongs to. */
 export type ProjectContentPlace =
@@ -484,7 +484,7 @@ export type WorkspacePaneScope = "primary" | "secondary";
 
 /**
  * Whether two locations show through the same stores: tabs of one kind, the same view, such as Notes inside
- * a project and on its own, or two views that follow the selected project, which every view except Calendar does.
+ * a project and on its own, or two views that follow the selected project, which every view but a standalone one does.
  */
 export function sharesViewStores(
   a: WorkspaceTabLocation,
@@ -492,7 +492,7 @@ export function sharesViewStores(
   paneView: (location: WorkspaceTabLocation) => View,
 ): boolean {
   if (a.kind === b.kind || paneView(a) === paneView(b)) return true;
-  return a.kind !== "calendar" && b.kind !== "calendar";
+  return !isStandaloneView(a.kind) && !isStandaloneView(b.kind);
 }
 
 /**
@@ -774,7 +774,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const NOTES_PLACE_TYPES: readonly ProjectContentPlace["type"][] = ["notes-page"];
 const CHAT_PLACE_TYPES: readonly ProjectContentPlace["type"][] = ["chat-channel", "chat-reply-thread"];
 
-function parseTabItem(value: unknown, kind: Exclude<View, "calendar">): WorkspaceTabItem | null | undefined {
+function parseTabItem(value: unknown, kind: Exclude<View, StandaloneView>): WorkspaceTabItem | null | undefined {
   if (kind === "notes") return parseContentPlace(value, NOTES_PLACE_TYPES);
   if (kind === "chat") return parseContentPlace(value, CHAT_PLACE_TYPES);
   if (value === null || value === undefined) return null;
@@ -803,7 +803,7 @@ function parseContentPlace(
 export function parseWorkspaceTabLocation(value: unknown): WorkspaceTabLocation | null {
   if (!isRecord(value) || !isView(value.kind)) return null;
   const kind = value.kind;
-  if (kind === "calendar") return kindLocation(kind);
+  if (isStandaloneView(kind)) return kindLocation(kind);
   const projectId = optionalId(value.projectId);
   const item = parseTabItem(value.item, kind);
   if (projectId === undefined || item === undefined) return null;

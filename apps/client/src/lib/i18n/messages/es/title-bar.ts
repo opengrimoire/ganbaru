@@ -7,6 +7,8 @@ export const titleBar = {
     projects: "Proyectos",
     notes: "Notas",
     chat: "Chat",
+    quickNotes: "Notas rápidas",
+    music: "Música",
     withShortcut: (label: string, shortcut: string) => `${label} (${shortcut})`,
     withProject: (label: string, project: string) => `${label} (${project})`,
     newTab: "Nueva pestaña",

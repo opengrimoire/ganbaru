@@ -36,6 +36,12 @@
 //! folder holding them. Signatures and key generation in a paired build are not deterministic;
 //! the row data is.
 //!
+//! # What is not on disk
+//!
+//! A seeded vault is its database only. Rows that name managed files (Quick note images, Music
+//! artwork) point at files that do not exist, and projects have no working folder on disk; the
+//! measured paths read rows, so a missing file shows only where a view would load its bytes.
+//!
 //! # Speed and the cache
 //!
 //! The builder writes through a dedicated seeding connection with relaxed durability (memory
@@ -78,7 +84,7 @@ mod tests;
 
 /// Version of the seeded data shape. Raise it whenever a builder writes different rows, so a
 /// cached vault of an older shape is replaced.
-pub(crate) const SEEDER_VERSION: u32 = 2;
+pub(crate) const SEEDER_VERSION: u32 = 3;
 
 /// The seed every measurement uses unless it asks for another.
 pub(crate) const DEFAULT_SEED: u64 = 0x6761_6E62_6172_7531;
@@ -762,23 +768,47 @@ async fn seed_identity(seed: &Seed<'_>) -> Result<(), String> {
 /// assignments, and the default calendar and Chat agent settings the migrations insert.
 async fn restamp_build_time_rows(seed: &Seed<'_>) -> Result<(), String> {
     let at = rng::stamp(seed.history_start());
-    let mut tx = seed.pool.begin().await.map_err(|e| e.to_string())?;
+    restamp(
+        seed.pool,
+        &at,
+        &[
+            "UPDATE project_groups SET created_at = ?1, updated_at = ?1
+             WHERE id LIKE 'benchmark-music-%'",
+            "UPDATE projects SET created_at = ?1, updated_at = ?1 WHERE id LIKE 'benchmark-music-%'",
+            "UPDATE collab_placements SET created_at = ?1, updated_at = ?1
+             WHERE id LIKE 'benchmark-music-%'",
+            "UPDATE calendar_events SET created_at = ?1, updated_at = ?1
+             WHERE id LIKE 'benchmark-music-%'",
+        ],
+    )
+    .await?;
+    restamp_migration_rows(seed.pool, &at).await
+}
+
+/// Gives the rows the migrations insert with the wall clock, the default calendar and the Chat
+/// agent settings, the stamp `at`.
+pub(crate) async fn restamp_migration_rows(pool: &SqlitePool, at: &str) -> Result<(), String> {
+    restamp(
+        pool,
+        at,
+        &[
+            "UPDATE calendars SET created_at = ?1, updated_at = ?1 WHERE id = 'local'",
+            "UPDATE chat_agent_app_settings SET updated_at = ?1 WHERE id = 'vault'",
+        ],
+    )
+    .await
+}
+
+/// Runs each of `statements` with `at` bound to `?1`, in one transaction marked as an apply.
+async fn restamp(pool: &SqlitePool, at: &str, statements: &[&'static str]) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     set_applying(&mut tx, true).await?;
-    for statement in [
-        "UPDATE project_groups SET created_at = ?1, updated_at = ?1 WHERE id LIKE 'benchmark-music-%'",
-        "UPDATE projects SET created_at = ?1, updated_at = ?1 WHERE id LIKE 'benchmark-music-%'",
-        "UPDATE collab_placements SET created_at = ?1, updated_at = ?1
-         WHERE id LIKE 'benchmark-music-%'",
-        "UPDATE calendar_events SET created_at = ?1, updated_at = ?1
-         WHERE id LIKE 'benchmark-music-%'",
-        "UPDATE calendars SET created_at = ?1, updated_at = ?1 WHERE id = 'local'",
-        "UPDATE chat_agent_app_settings SET updated_at = ?1 WHERE id = 'vault'",
-    ] {
-        sqlx::query(statement)
-            .bind(&at)
+    for statement in statements {
+        sqlx::query(*statement)
+            .bind(at)
             .execute(&mut *tx)
             .await
-            .map_err(|e| format!("restamp the dense Music fixture: {e}"))?;
+            .map_err(|e| format!("restamp build-time rows: {e}"))?;
     }
     set_applying(&mut tx, false).await?;
     tx.commit().await.map_err(|e| e.to_string())

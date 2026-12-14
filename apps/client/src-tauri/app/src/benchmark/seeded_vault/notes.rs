@@ -8,7 +8,10 @@
 //!
 //! History retention is set to 365 days and every snapshot falls inside the last 365 days
 //! before the anchor, so a pruning pass keeps them while the clock stays within a year of the
-//! anchor.
+//! anchor. Project-level history versions fall inside the same window; see
+//! [`project_history`].
+
+mod project_history;
 
 use super::rng::{SplitMix64, plus_minutes, rank_key, stamp};
 use super::{Seed, names};
@@ -16,6 +19,7 @@ use chrono::{DateTime, Duration, Utc};
 use ganbaru_notes::NoteBlockRow;
 use ganbaru_notes::block_storage::split_block_payload;
 use ganbaru_notes::validation::plain_text_from_payload;
+use project_history::ProjectHistory;
 use serde_json::{Value, json};
 use sqlx::{Sqlite, Transaction};
 use std::collections::HashMap;
@@ -79,8 +83,21 @@ pub(super) async fn seed(seed: &Seed<'_>) -> Result<(), String> {
     let history_floor = seed.anchor() - Duration::days(HISTORY_RETENTION_DAYS);
     let mut next_top_slot: HashMap<String, usize> = HashMap::new();
     let mut written: Vec<(String, Option<String>)> = Vec::with_capacity(pages);
+    let mut history = ProjectHistory::default();
+    let checkpoint_period = Duration::days(project_history::CHECKPOINT_DAYS);
+    let mut next_checkpoint = history_floor + checkpoint_period;
     for (index, size) in sizes.into_iter().enumerate() {
         let created = seed.at_fraction(index as u64, pages as u64);
+        if created >= next_checkpoint {
+            if history.has_changes() {
+                tx.commit().await.map_err(|e| e.to_string())?;
+                history.checkpoint(seed, next_checkpoint).await?;
+                tx = seed.pool.begin().await.map_err(|e| e.to_string())?;
+            }
+            while next_checkpoint <= created {
+                next_checkpoint += checkpoint_period;
+            }
+        }
         let own_snapshots = share(snapshots, pages, index);
         let snapshot_times =
             snapshot_times(created.max(history_floor), seed.anchor(), own_snapshots);
@@ -129,11 +146,24 @@ pub(super) async fn seed(seed: &Seed<'_>) -> Result<(), String> {
             let kept = blocks.len() * (revision + 1) / (own_snapshots + 1);
             insert_snapshot(&mut tx, &mut rng, &page, &blocks[..kept], *at, &author).await?;
         }
+        if let Some(project_id) = &page.project_id
+            && created >= history_floor
+        {
+            history.record(project_id, &page.id, &page.title);
+        }
         written.push((page.id.clone(), page.project_id.clone()));
+    }
+    if history.has_changes() {
+        tx.commit().await.map_err(|e| e.to_string())?;
+        history
+            .checkpoint(seed, next_checkpoint.min(seed.anchor()))
+            .await?;
+        tx = seed.pool.begin().await.map_err(|e| e.to_string())?;
     }
     seed_large_pages(seed, &mut tx, &mut rng).await?;
     seed_database_hosts(seed, &mut tx).await?;
     tx.commit().await.map_err(|e| e.to_string())?;
+    history.finish(seed).await?;
     seed_databases(seed, &mut rng).await?;
     rebuild_indexes(seed).await
 }

@@ -209,6 +209,44 @@ async fn tiny_builds_with_the_profile_counts_and_a_valid_schema() {
 }
 
 #[tokio::test]
+async fn project_history_starts_with_a_baseline_and_stays_before_the_anchor() {
+    let options = SeedOptions::standalone(SeedProfile::Tiny);
+    let seeded = seeded_database(options).await.unwrap();
+    let pool = open(&seeded.path).await;
+    let versions: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT project_id, reason, created_time FROM notes_project_history_versions
+         ORDER BY project_id, created_time, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(!versions.is_empty(), "no project history versions");
+    let anchor = rng::stamp(rng::anchor_instant(options.anchor));
+    let mut previous_project = None;
+    for (project_id, reason, created_time) in &versions {
+        assert!(created_time <= &anchor, "{created_time} is after {anchor}");
+        if previous_project != Some(project_id) {
+            assert_eq!(reason, "baseline", "first version of {project_id}");
+        } else {
+            assert_ne!(reason, "baseline", "second baseline of {project_id}");
+        }
+        previous_project = Some(project_id);
+    }
+    let unreferenced: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notes_project_history_versions version
+         WHERE NOT EXISTS (
+             SELECT 1 FROM notes_project_history_bundle_references reference
+             WHERE reference.version_id = version.id
+         )",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unreferenced, 0, "versions without bundle references");
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn the_same_options_build_the_same_rows() {
     let options = SeedOptions::standalone(SeedProfile::Tiny);
     let first = seeded_database(options).await.unwrap();

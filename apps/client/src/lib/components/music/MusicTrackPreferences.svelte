@@ -383,7 +383,7 @@
       </div>
     </BottomSheet>
   {:else if open}
-    <div bind:this={panel} use:keepInViewport role="dialog" tabindex="-1" data-music-track-preferences-open data-app-shortcuts="ignore" aria-label={t("music.preferences.title")} class="surface-floating absolute bottom-[calc(100%+0.5rem)] right-0 z-40 flex w-floating flex-col gap-4 p-4">
+    <div bind:this={panel} use:keepInViewport role="dialog" tabindex="-1" data-music-track-preferences-open data-app-shortcuts="ignore" aria-label={t("music.preferences.title")} class="surface-floating absolute bottom-[calc(100%+0.5rem)] left-1/2 z-40 flex w-floating transform-[translateX(-50%)] flex-col gap-4 p-4">
       {@render preferences()}
     </div>
   {/if}

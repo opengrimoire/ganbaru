@@ -225,7 +225,7 @@
           <h2 class="truncate font-semibold">{t("music.mobile.queue")}</h2>
           {#if player.activePlaylistName}<span class="max-w-full truncate text-panel-detail text-muted-foreground">{player.activePlaylistName}</span>{/if}
         </div>
-        <MusicPlaybackModeControl mobile align="end" />
+        <MusicPlaybackModeControl mobile />
       </div>
 
       <div class="flex shrink-0 items-center gap-3 px-4 py-3" data-music-queue-now-playing>

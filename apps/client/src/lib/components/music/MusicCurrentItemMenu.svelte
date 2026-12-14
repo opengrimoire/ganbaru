@@ -229,7 +229,7 @@
       </div>
     </BottomSheet>
   {:else if open}
-    <div use:keepInViewport role="dialog" aria-label={t("music.itemMenu.actions")} class="surface-floating absolute bottom-[calc(100%+0.45rem)] right-0 z-40 flex max-h-[calc(100vh-1rem)] w-floating-lg flex-col overflow-hidden">
+    <div use:keepInViewport role="dialog" aria-label={t("music.itemMenu.actions")} class="surface-floating absolute bottom-[calc(100%+0.45rem)] left-1/2 z-40 flex max-h-[calc(100vh-1rem)] w-floating-lg transform-[translateX(-50%)] flex-col overflow-hidden">
       <h2 class="shrink-0 px-3 pb-1 pt-2.5 font-semibold">{t("music.launcher.playlists")}</h2>
       {#if error && playlists.length > 0}<Notice class="shrink-0 px-3 text-panel-detail" message={error} />{/if}
       <div use:scrollEdgeFadeAction class="surface-floating-body h-56 min-h-0 shrink overflow-y-auto" data-music-scrollable="true">{@render playlistRows()}</div>

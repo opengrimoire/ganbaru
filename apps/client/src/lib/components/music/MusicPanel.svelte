@@ -1104,7 +1104,7 @@
         </div>
 
         <div class="music-control-group flex items-center gap-2">
-          <MusicPlaybackModeControl className="music-utility-shuffle" align="end" />
+          <MusicPlaybackModeControl className="music-utility-shuffle" />
           <div
             class="music-expanded-volume-control flex items-center gap-2 text-[0.8rem] text-muted-foreground"
             data-music-volume-control="true"

@@ -9,15 +9,14 @@
   import type { MusicPlaybackMode } from "$lib/music/library/contracts";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { cn } from "$lib/utils";
+  import { keepInViewport } from "$lib/utils/keep-in-viewport";
   import { MUSIC_MOBILE_ICON_BUTTON, MUSIC_MOBILE_ICON_SIZE, MUSIC_MOBILE_ICON_STROKE } from "./mobile/controls";
 
   let {
     className = "",
-    align = "start",
     mobile = false,
   }: {
     className?: string;
-    align?: "start" | "end";
     /** Whether the phone player shows it: a bare icon trigger whose choices open in a bottom sheet with their help shown. */
     mobile?: boolean;
   } = $props();
@@ -93,7 +92,7 @@
       </div>
     </BottomSheet>
   {:else if open}
-    <div class={cn("surface-floating surface-floating-body absolute bottom-full z-50 mb-2 min-w-40", align === "end" ? "right-0" : "left-0")} role="menu" aria-label={t("music.playbackMode.label")}>
+    <div use:keepInViewport class="surface-floating surface-floating-body absolute bottom-full left-1/2 z-50 mb-2 min-w-40 transform-[translateX(-50%)]" role="menu" aria-label={t("music.playbackMode.label")}>
       {#each modes as mode}
         <div class="flex items-center gap-0.5">
           <button type="button" role="menuitemradio" aria-checked={player.playbackMode === mode} onclick={() => select(mode)} class="menu-item min-w-0 flex-1">

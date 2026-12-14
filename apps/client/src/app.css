@@ -68,23 +68,26 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * The Music progress bar: a track with semicircle ends and no thumb, filled with the primary color up to the playback
- * position. The input keeps a taller hit area and the track pseudo-element paints the bar, so its radius is half its
- * own height.
+ * A sound slider, for playback positions and volume levels: a track with semicircle ends and no thumb, filled between
+ * `--sound-slider-start` and `--sound-slider-end`. The input keeps a taller hit area and the track pseudo-element
+ * paints the bar, so its radius is half its own height.
  */
-.music-seek-slider {
-  --music-seek-hit-height: 0.875rem;
-  --music-seek-track-height: 0.25rem;
-  --music-seek-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
-  --music-seek-fill: linear-gradient(
+.sound-slider {
+  --sound-slider-start: 0%;
+  --sound-slider-end: 0%;
+  --sound-slider-hit-height: 0.875rem;
+  --sound-slider-track-height: 0.25rem;
+  --sound-slider-fill-color: var(--primary);
+  --sound-slider-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --sound-slider-fill: linear-gradient(
     to right,
-    var(--primary) 0%,
-    var(--primary) var(--music-seek-progress),
-    var(--music-seek-track-color) var(--music-seek-progress),
-    var(--music-seek-track-color) 100%
+    var(--sound-slider-track-color) var(--sound-slider-start),
+    var(--sound-slider-fill-color) var(--sound-slider-start),
+    var(--sound-slider-fill-color) var(--sound-slider-end),
+    var(--sound-slider-track-color) var(--sound-slider-end)
   );
 
-  height: var(--music-seek-hit-height);
+  height: var(--sound-slider-hit-height);
   padding: 0;
   border: 0;
   appearance: none;
@@ -92,38 +95,38 @@
   background: transparent;
 }
 
-.music-seek-slider:disabled {
+.sound-slider:disabled {
   cursor: default;
 }
 
-.music-seek-slider::-webkit-slider-runnable-track {
-  height: var(--music-seek-track-height);
-  border-radius: calc(var(--music-seek-track-height) / 2);
-  background: var(--music-seek-fill);
+.sound-slider::-webkit-slider-runnable-track {
+  height: var(--sound-slider-track-height);
+  border-radius: calc(var(--sound-slider-track-height) / 2);
+  background: var(--sound-slider-fill);
 }
 
 /* A zero-width thumb maps the value across the whole track, so the fill meets the position exactly. */
-.music-seek-slider::-webkit-slider-thumb {
+.sound-slider::-webkit-slider-thumb {
   width: 0;
-  height: var(--music-seek-track-height);
+  height: var(--sound-slider-track-height);
   appearance: none;
   border: 0;
   background: transparent;
 }
 
-.music-seek-slider::-moz-range-track {
-  height: var(--music-seek-track-height);
-  border-radius: calc(var(--music-seek-track-height) / 2);
-  background: var(--music-seek-fill);
+.sound-slider::-moz-range-track {
+  height: var(--sound-slider-track-height);
+  border-radius: calc(var(--sound-slider-track-height) / 2);
+  background: var(--sound-slider-fill);
 }
 
-.music-seek-slider::-moz-range-progress {
+.sound-slider::-moz-range-progress {
   background: transparent;
 }
 
-.music-seek-slider::-moz-range-thumb {
+.sound-slider::-moz-range-thumb {
   width: 0;
-  height: var(--music-seek-track-height);
+  height: var(--sound-slider-track-height);
   border: 0;
   background: transparent;
 }

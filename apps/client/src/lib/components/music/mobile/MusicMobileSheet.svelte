@@ -369,8 +369,8 @@
                 max={player.progressMax}
                 value={player.progressValue}
                 disabled={!source}
-                class="music-seek-slider music-mobile-seek block w-full disabled:opacity-50"
-                style={`--music-seek-progress: ${seekProgress};`}
+                class="sound-slider music-mobile-seek block w-full disabled:opacity-50"
+                style={`--sound-slider-end: ${seekProgress};`}
                 aria-label={t("music.seek")}
                 oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }}
                 onpointerup={releaseRangeFocus}
@@ -436,6 +436,6 @@
   }
 
   .music-mobile-seek {
-    --music-seek-hit-height: 1rem;
+    --sound-slider-hit-height: 1rem;
   }
 </style>

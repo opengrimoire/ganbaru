@@ -1050,8 +1050,8 @@
             max={player.progressMax}
             value={player.progressValue}
             disabled={!player.currentSource}
-            class="music-seek-slider min-w-0 flex-1 disabled:opacity-50"
-            style={`--music-seek-progress: ${seekSliderProgress};`}
+            class="sound-slider min-w-0 flex-1 disabled:opacity-50"
+            style={`--sound-slider-end: ${seekSliderProgress};`}
             aria-label={t("music.seek")}
             oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }}
             onpointerup={releaseRangeFocus}
@@ -1115,8 +1115,8 @@
               max={volumeMax}
               step={volumeShortcutStep}
               value={player.volumeControlValue}
-              class="music-volume-slider block w-28"
-              style={`--music-volume-progress: ${volumeSliderProgress};`}
+              class="sound-slider block w-36"
+              style={`--sound-slider-end: ${volumeSliderProgress};`}
               aria-label={t("music.volume")}
               data-app-tooltip={t("music.volumeTooltip")}
               oninput={(event) => { setVolumeFromControl(Number(event.currentTarget.value)); }}
@@ -1181,15 +1181,15 @@
                 >
                   {player.volumePercentLabel}
                 </button>
-                <div class="music-volume-slider-vertical-frame flex items-center justify-center">
+                <div class="flex h-32 w-3.5 items-center justify-center">
                   <input
                     type="range"
                     min="0"
                     max={volumeMax}
                     step={volumeShortcutStep}
                     value={player.volumeControlValue}
-                    class="music-volume-slider music-volume-slider-vertical"
-                    style={`--music-volume-progress: ${volumeSliderProgress};`}
+                    class="sound-slider w-32 shrink-0 -rotate-90"
+                    style={`--sound-slider-end: ${volumeSliderProgress};`}
                     aria-label={t("music.volume")}
                     oninput={(event) => { setVolumeFromControl(Number(event.currentTarget.value)); }}
                     onpointerup={releaseRangeFocus}
@@ -1356,77 +1356,6 @@
     .music-player-grid :global(#music-playlist) {
       display: none;
     }
-  }
-
-  .music-volume-slider {
-    --music-volume-thumb-size: 0.875rem;
-    --music-volume-track-height: 0.25rem;
-    --music-volume-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
-    --music-volume-thumb-border: color-mix(in srgb, var(--foreground) 18%, transparent);
-
-    height: var(--music-volume-thumb-size);
-    appearance: none;
-    cursor: pointer;
-    background:
-      linear-gradient(
-        to right,
-        var(--primary) 0%,
-        var(--primary) var(--music-volume-progress),
-        var(--music-volume-track-color) var(--music-volume-progress),
-        var(--music-volume-track-color) 100%
-      )
-      center / calc(100% - var(--music-volume-thumb-size)) var(--music-volume-track-height) no-repeat;
-  }
-
-  .music-volume-slider::-webkit-slider-runnable-track {
-    height: var(--music-volume-track-height);
-    border-radius: 999px;
-    background: transparent;
-  }
-
-  .music-volume-slider::-webkit-slider-thumb {
-    width: var(--music-volume-thumb-size);
-    height: var(--music-volume-thumb-size);
-    margin-top: calc((var(--music-volume-track-height) - var(--music-volume-thumb-size)) / 2);
-    appearance: none;
-    border: 1px solid var(--music-volume-thumb-border);
-    border-radius: 999px;
-    background: var(--card);
-  }
-
-  .music-volume-slider::-moz-range-track,
-  .music-volume-slider::-moz-range-progress {
-    height: var(--music-volume-track-height);
-    border-radius: 999px;
-    background: transparent;
-  }
-
-  .music-volume-slider::-moz-range-thumb {
-    width: var(--music-volume-thumb-size);
-    height: var(--music-volume-thumb-size);
-    border: 1px solid var(--music-volume-thumb-border);
-    border-radius: 999px;
-    background: var(--card);
-  }
-
-  .music-volume-slider-vertical {
-    width: 8rem;
-    height: var(--music-volume-thumb-size);
-    transform: rotate(-90deg);
-    background:
-      linear-gradient(
-        to right,
-        var(--primary) 0%,
-        var(--primary) var(--music-volume-progress),
-        var(--music-volume-track-color) var(--music-volume-progress),
-        var(--music-volume-track-color) 100%
-      )
-      center / calc(100% - var(--music-volume-thumb-size)) var(--music-volume-track-height) no-repeat;
-  }
-
-  .music-volume-slider-vertical-frame {
-    width: var(--music-volume-thumb-size);
-    height: 8rem;
   }
 
   @media (prefers-reduced-motion: reduce) {

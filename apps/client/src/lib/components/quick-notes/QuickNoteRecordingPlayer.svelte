@@ -189,13 +189,13 @@
       {/if}
     </button>
     <input
-      class="quick-note-recording-seek min-w-0 flex-1"
+      class="quick-note-recording-seek sound-slider min-w-0 flex-1"
       type="range"
       min="0"
       max={durationMs}
       step="100"
       value={positionMs}
-      style:--recording-progress={`${progress * 100}%`}
+      style:--sound-slider-end={`${progress * 100}%`}
       aria-label={t("quickNotes.recordings.seek")}
       aria-valuetext={`${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)}`}
       oninput={(event) => void seek(event)}
@@ -211,52 +211,9 @@
 
 <style>
   .quick-note-recording-seek {
-    --recording-thumb-size: 0.75rem;
-    --recording-track-height: 0.25rem;
-
-    height: 2rem;
-    appearance: none;
-    cursor: pointer;
-    background:
-      linear-gradient(
-        to right,
-        currentColor 0%,
-        currentColor var(--recording-progress),
-        color-mix(in srgb, currentColor 25%, transparent) var(--recording-progress),
-        color-mix(in srgb, currentColor 25%, transparent) 100%
-      )
-      center / calc(100% - var(--recording-thumb-size)) var(--recording-track-height) no-repeat;
-  }
-
-  .quick-note-recording-seek::-webkit-slider-runnable-track {
-    height: var(--recording-track-height);
-    border-radius: 999px;
-    background: transparent;
-  }
-
-  .quick-note-recording-seek::-webkit-slider-thumb {
-    width: var(--recording-thumb-size);
-    height: var(--recording-thumb-size);
-    margin-top: calc((var(--recording-track-height) - var(--recording-thumb-size)) / 2);
-    appearance: none;
-    border: 0;
-    border-radius: 999px;
-    background: currentColor;
-  }
-
-  .quick-note-recording-seek::-moz-range-track,
-  .quick-note-recording-seek::-moz-range-progress {
-    height: var(--recording-track-height);
-    border-radius: 999px;
-    background: transparent;
-  }
-
-  .quick-note-recording-seek::-moz-range-thumb {
-    width: var(--recording-thumb-size);
-    height: var(--recording-thumb-size);
-    border: 0;
-    border-radius: 999px;
-    background: currentColor;
+    --sound-slider-hit-height: 2rem;
+    --sound-slider-fill-color: currentColor;
+    --sound-slider-track-color: color-mix(in srgb, currentColor 25%, transparent);
   }
 
   .quick-note-recording-seek:focus-visible {

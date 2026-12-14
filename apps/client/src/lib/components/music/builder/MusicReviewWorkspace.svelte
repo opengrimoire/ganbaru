@@ -709,7 +709,7 @@
 
           <div class="mt-4 flex items-center gap-3">
             <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-              <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="music-seek-slider block w-full" style={`--music-seek-progress: ${seekSliderProgress}; --music-seek-hit-height: 1rem; --music-seek-track-height: 0.3rem;`} aria-label={t("music.seek")} />
+              <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
               <div class="mt-1 flex justify-between">
                 <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
                 <span>{formatPlaybackTime(previewDurationMs)}</span>

@@ -83,6 +83,15 @@ html[data-shell="mobile"] {
   line-height: 1.5;
 }
 
+/*
+ * Square corners for a floating surface and its rows, used only by the title bar's right-click menus. Both radii are
+ * set because the row radius resolves at the root, so overriding the surface radius alone would leave rows rounded.
+ */
+@utility surface-floating-square {
+  --floating-radius: 0px;
+  --floating-item-radius: 0px;
+}
+
 /* The surface of a modal dialog or a large nonmodal window. It shares the floating radius, border, and shadow. */
 @utility surface-dialog {
   border: 1px solid var(--border);

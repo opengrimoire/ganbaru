@@ -125,7 +125,7 @@
   ></div>
   <div
     use:keepInViewport
-    class="surface-floating fixed z-50 overflow-y-auto"
+    class="surface-floating surface-floating-square fixed z-50 overflow-y-auto"
     style={tabContextMenuStyle}
     role="menu"
   >
@@ -138,7 +138,7 @@
           {@render labeled(t("titleBar.tab.addToNewGroup"))}
         </button>
       {:else}
-        <MenuSubmenu label={t("titleBar.tab.addToGroup")}>
+        <MenuSubmenu square label={t("titleBar.tab.addToGroup")}>
           <button role="menuitem" onclick={onAddToNewGroup} class="menu-item">
             {@render labeled(t("titleBar.tab.newGroup"))}
           </button>
@@ -185,7 +185,7 @@
         </button>
       {:else if splitMenu?.kind === "arrange"}
         {@const sideBySide = splitMenu.orientation === "side-by-side"}
-        <MenuSubmenu label={t("titleBar.split.arrange")}>
+        <MenuSubmenu square label={t("titleBar.split.arrange")}>
           <button role="menuitem" onclick={onUnsplit} class="menu-item">
             {@render labeled(t("titleBar.split.unsplit"))}
           </button>
@@ -246,7 +246,7 @@
     oncontextmenu={(e) => { e.preventDefault(); showTitleBarMenu = false; }}
   ></div>
   <div
-    class="surface-floating fixed z-50 overflow-hidden"
+    class="surface-floating surface-floating-square fixed z-50 overflow-hidden"
     style={titleBarMenuStyle}
     role="menu"
   >

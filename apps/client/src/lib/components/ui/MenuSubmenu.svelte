@@ -26,6 +26,7 @@
     title,
     role = "menu",
     zClass = "z-60",
+    square = false,
     panel = $bindable(),
     children,
   }: {
@@ -40,6 +41,8 @@
     role?: "menu" | "dialog";
     /** Stacks the panel above the menu it opens from. */
     zClass?: string;
+    /** Square corners, to match a parent menu that uses `surface-floating-square`. */
+    square?: boolean;
     panel?: HTMLDivElement | undefined;
     children: Snippet;
   } = $props();
@@ -223,7 +226,7 @@
   <div
     bind:this={panel}
     use:portal={trigger.closest<HTMLElement>("[data-floating-root]") ?? "body"}
-    class="surface-floating flex flex-col overflow-hidden outline-none {zClass}"
+    class={["surface-floating flex flex-col overflow-hidden outline-none", square && "surface-floating-square", zClass]}
     style={panelStyle}
     {role}
     tabindex="-1"

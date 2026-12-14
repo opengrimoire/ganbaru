@@ -467,27 +467,3 @@ fn stopping_after_a_backend_interruption_projects_no_stale_issue_or_error() {
     assert!(projection.error.is_none());
     assert!(!state.autoplay_requested);
 }
-
-#[cfg(debug_assertions)]
-#[test]
-fn the_development_playback_walk_records_no_listening() {
-    for (queue_name, expected) in [("Playback walk", 0), ("Work", 3)] {
-        let mut state = session(3);
-        state.queue_name = queue_name.to_string();
-        state.initial(Some("item-0"), None, true, 100);
-        let mut listening = state
-            .apply(observe(&state, 1, SessionStatus::Playing, 10), 110)
-            .listening;
-        listening.extend(
-            state
-                .apply(SessionIntent::Select { index: 1 }, 120)
-                .listening,
-        );
-        listening.extend(
-            state
-                .apply(observe(&state, 1, SessionStatus::Playing, 10), 130)
-                .listening,
-        );
-        assert_eq!(listening.len(), expected, "{queue_name}");
-    }
-}

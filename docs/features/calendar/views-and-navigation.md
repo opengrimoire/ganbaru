@@ -10,6 +10,8 @@
 
 **Month view** summarizes each day with compact event chips and opens a full-day list when events do not fit legibly. It is a planning surface and does not render the Pomodoro timeline rail.
 
+On desktop, Calendar also opens as a centered modal over the current tab with Ctrl+Shift+K or its title bar button, which is hidden by default. The modal keeps its own date, zoom, and edits, so a Calendar tab behind it does not move, and closing it asks first when an open event has unsaved changes.
+
 Changing views never stops an active session. Detailed views rebuild the event block and progress rail from recorded timer history. If that history cannot load (for example it exceeds its size limit), navigation continues and a localized notice offers retry or a shorter range; a failed read is never shown as empty history.
 
 ## Navigation

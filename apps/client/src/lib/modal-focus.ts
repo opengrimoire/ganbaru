@@ -66,6 +66,11 @@ export function isAppKeyboardIsolated(): boolean {
   return modalKeyboardLayers.some((layer) => layer.kind === "isolating");
 }
 
+/** Whether the layer given `handle` is the most recently opened one, so no dialog above it owns the keyboard. */
+export function isTopModalKeyboardLayer(handle: ModalKeyboardLayer["handle"]): boolean {
+  return modalKeyboardLayers.at(-1)?.handle === handle;
+}
+
 function pushModalKeyboardLayer(layer: ModalKeyboardLayer): () => void {
   if (!modalKeyboardRouterTarget && typeof window !== "undefined") {
     installModalKeyboardRouter(window);

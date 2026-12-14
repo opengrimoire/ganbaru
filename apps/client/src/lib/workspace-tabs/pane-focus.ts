@@ -8,7 +8,15 @@ export type WorkspacePaneFocus = () => boolean;
 
 /** Tells the view rendered below whether its pane of a split view is the focused one. */
 export function provideWorkspacePaneFocus(focused: WorkspacePaneFocus): void {
-  setContext(WORKSPACE_PANE_FOCUS_KEY, focused);
+  setContext<WorkspacePaneFocus>(WORKSPACE_PANE_FOCUS_KEY, () => focused() && !isAppKeyboardIsolated());
+}
+
+/**
+ * Tells a view rendered inside a modal when window-wide shortcuts act on it. `focused` answers for the modal's own
+ * keyboard layer, which isolates every view outside the modal.
+ */
+export function provideModalViewFocus(focused: WorkspacePaneFocus): void {
+  setContext<WorkspacePaneFocus>(WORKSPACE_PANE_FOCUS_KEY, focused);
 }
 
 /**
@@ -17,6 +25,5 @@ export function provideWorkspacePaneFocus(focused: WorkspacePaneFocus): void {
  * reach the view behind it. Call during component initialization.
  */
 export function getWorkspacePaneFocus(): WorkspacePaneFocus {
-  const paneFocused = getContext<WorkspacePaneFocus | undefined>(WORKSPACE_PANE_FOCUS_KEY) ?? (() => true);
-  return () => paneFocused() && !isAppKeyboardIsolated();
+  return getContext<WorkspacePaneFocus | undefined>(WORKSPACE_PANE_FOCUS_KEY) ?? (() => !isAppKeyboardIsolated());
 }

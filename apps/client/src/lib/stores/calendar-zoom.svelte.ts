@@ -9,8 +9,7 @@ import {
   scrollTopKeepingMinuteAt,
   type PinchScrollFrame,
 } from "$lib/calendar/pinch-zoom";
-import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
-import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
+import { getCalendarViewScope, type CalendarViewScope } from "$lib/calendar/view-scope";
 
 const STORAGE_KEY = "ganbaru-calendar-zoom";
 export const CALENDAR_ZOOM_FRAME_EVENT = "ganbaru-calendar-zoom-frame";
@@ -306,10 +305,12 @@ function createCalendarZoom({ persists }: CalendarZoomOptions) {
 
 export type CalendarZoom = ReturnType<typeof createCalendarZoom>;
 
-// The primary pane's zoom is the remembered one; a split's secondary pane starts from it and zooms on its own.
-const zooms: Record<WorkspacePaneScope, CalendarZoom> = {
+// The primary pane's zoom is the remembered one; a split's secondary pane and the Calendar modal start from it and
+// zoom on their own.
+const zooms: Record<CalendarViewScope, CalendarZoom> = {
   primary: createCalendarZoom({ persists: true }),
   secondary: createCalendarZoom({ persists: false }),
+  overlay: createCalendarZoom({ persists: false }),
 };
 
 /** The primary Calendar zoom, the one outside a split view and the one remembered for the next launch. */
@@ -317,7 +318,7 @@ export function getCalendarZoom(): CalendarZoom {
   return zooms.primary;
 }
 
-/** The Calendar zoom of the calling view's split pane. Call during component initialization. */
+/** The Calendar zoom of the calling view's split pane or modal. Call during component initialization. */
 export function useCalendarZoom(): CalendarZoom {
-  return zooms[getWorkspacePaneScope()];
+  return zooms[getCalendarViewScope()];
 }

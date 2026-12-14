@@ -57,8 +57,7 @@ import {
   type CalendarWindowPhase,
 } from "$lib/stores/calendar/window-state";
 import { loadPomodoroSchedulerEventsFromDb } from "$lib/stores/calendar/pomodoro-window";
-import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
-import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
+import { getCalendarViewScope, type CalendarViewScope } from "$lib/calendar/view-scope";
 import { registerCalendarEventProjectAssignmentHandler } from "$lib/projects/calendar-assignments";
 import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 
@@ -842,10 +841,11 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
 
 export type CalendarWindowStore = ReturnType<typeof createCalendarWindowStore>;
 
-// Both exist from the start and share one window cache, so a change committed through either reloads both.
-const stores: Record<WorkspacePaneScope, CalendarWindowStore> = {
+// All exist from the start and share one window cache, so a change committed through one reloads the others.
+const stores: Record<CalendarViewScope, CalendarWindowStore> = {
   primary: createCalendarWindowStore({ bootsWithApp: true }),
   secondary: createCalendarWindowStore({ bootsWithApp: false }),
+  overlay: createCalendarWindowStore({ bootsWithApp: false }),
 };
 
 registerCalendarEventProjectAssignmentHandler((assignments) =>
@@ -864,7 +864,7 @@ onCalendarSyncChanged(() => {
   });
 });
 
-function storeFor(scope: WorkspacePaneScope): CalendarWindowStore {
+function storeFor(scope: CalendarViewScope): CalendarWindowStore {
   initCalendarWindowSync(() => {
     calendarConflicts.invalidate();
     return refreshPanes(panes[0]);
@@ -880,12 +880,12 @@ export function getCalendar(): CalendarWindowStore {
   return storeFor("primary");
 }
 
-/** The Calendar store a split pane scope shows through. */
-export function getCalendarStore(scope: WorkspacePaneScope): CalendarWindowStore {
+/** The Calendar store a split pane or the Calendar modal shows through. */
+export function getCalendarStore(scope: CalendarViewScope): CalendarWindowStore {
   return storeFor(scope);
 }
 
-/** The Calendar store of the calling view's split pane. Call during component initialization. */
+/** The Calendar store of the calling view's split pane or modal. Call during component initialization. */
 export function useCalendar(): CalendarWindowStore {
-  return storeFor(getWorkspacePaneScope());
+  return storeFor(getCalendarViewScope());
 }

@@ -39,6 +39,7 @@ describe("shortcut search", () => {
       "Go to tab by position",
       "Go to last tab",
       "Toggle music panel",
+      "Toggle Calendar",
       "Toggle Quick notes",
       "Toggle notifications",
       "Toggle sidebar",

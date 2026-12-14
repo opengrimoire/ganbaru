@@ -1,6 +1,7 @@
 /** Which title bar surfaces that replace the Quick notes panel are open. */
 export interface TitleBarSurfaces {
   readonly music: boolean;
+  readonly calendar: boolean;
   readonly pomodoro: boolean;
   readonly performance: boolean;
   readonly titleBarMenu: boolean;

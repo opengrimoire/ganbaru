@@ -3,6 +3,7 @@ import { quickNotesOpenApplies, startQuickNotesOpen, type TitleBarSurfaces } fro
 
 const NONE_OPEN: TitleBarSurfaces = {
   music: false,
+  calendar: false,
   pomodoro: false,
   performance: false,
   titleBarMenu: false,

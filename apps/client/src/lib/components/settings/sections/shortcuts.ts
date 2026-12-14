@@ -27,6 +27,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Alt + 1-8"], action: "Go to tab by position" },
       { keys: ["Alt + 9"], action: "Go to last tab" },
       { keys: [TITLE_BAR_SHORTCUTS.music], action: "Toggle music panel" },
+      { keys: [TITLE_BAR_SHORTCUTS.calendar], action: "Toggle Calendar" },
       { keys: [TITLE_BAR_SHORTCUTS.quickNotes], action: "Toggle Quick notes" },
       { keys: [TITLE_BAR_SHORTCUTS.notifications], action: "Toggle notifications" },
       { keys: ["Mod + Shift + B"], action: "Toggle sidebar" },
@@ -193,6 +194,8 @@ function localizedAction(action: string, t: Translate): string {
       return t("settings.shortcuts.action.focusChatFormattingToolbar");
     case "Open Chat command menu":
       return t("settings.shortcuts.action.openChatCommandMenu");
+    case "Toggle Calendar":
+      return t("settings.shortcuts.action.toggleCalendar");
     case "Toggle Quick notes":
       return t("settings.shortcuts.action.toggleQuickNotes");
     case "Toggle notifications":

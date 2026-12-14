@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CalendarDays from "@lucide/svelte/icons/calendar-days";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import StickyNote from "@lucide/svelte/icons/sticky-note";
   import PomodoroMenuContent from "$lib/components/pomodoro/PomodoroMenuContent.svelte";
@@ -14,21 +15,27 @@
 
   let {
     showPomodoro,
+    showCalendar,
     showMusic,
     quickNotesOpen,
+    calendarOpen,
     musicPanelOpen,
     showMenu = $bindable(),
     onMenuOpened,
     onToggleQuickNotes,
+    onToggleCalendar,
     onToggleMusic,
   }: {
     showPomodoro: boolean;
+    showCalendar: boolean;
     showMusic: boolean;
     quickNotesOpen: boolean;
+    calendarOpen: boolean;
     musicPanelOpen: boolean;
     showMenu: boolean;
     onMenuOpened: () => void;
     onToggleQuickNotes: () => void;
+    onToggleCalendar: () => void;
     onToggleMusic: () => void;
   } = $props();
 
@@ -163,6 +170,23 @@
     >
       <StickyNote size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />
     </button>
+
+    {#if showCalendar}
+      <button
+        type="button"
+        onclick={onToggleCalendar}
+        class={cn(
+          "titlebar-icon-button flex items-center justify-center rounded-lg transition-colors",
+          calendarOpen ? "bg-sidebar-accent text-foreground" : `${TITLE_BAR_ICON_COLOR_CLASS} hover:bg-sidebar-accent`,
+        )}
+        title={t("titleBar.tab.withShortcut", t("titleBar.control.calendar"), formatShortcut(TITLE_BAR_SHORTCUTS.calendar))}
+        aria-label={t("titleBar.control.calendar")}
+        aria-haspopup="dialog"
+        aria-expanded={calendarOpen}
+      >
+        <CalendarDays size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />
+      </button>
+    {/if}
 
     {#if showMusic}
       <button

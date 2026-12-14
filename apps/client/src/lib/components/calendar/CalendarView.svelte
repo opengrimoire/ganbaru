@@ -24,7 +24,7 @@
   import { technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
-  import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
+  import { getCalendarViewScope } from "$lib/calendar/view-scope";
   import {
     handlesCalendarMusicInspection,
     registerCalendarMusicInspectionTarget,
@@ -108,14 +108,14 @@
   import { DEFAULT_CLICK_EVENT_MINUTES } from "$lib/components/calendar/grid/timed-event-drag-controller.svelte";
   import type { CalendarSwipeDirection } from "$lib/components/calendar/mobile-gestures";
 
-  const paneScope = getWorkspacePaneScope();
+  const viewScope = getCalendarViewScope();
   const calendarStore = useCalendar();
   const calendarsStore = getCalendars();
   const projects = useProjects();
   const pomodoro = getPomodoro();
-  const nativeEditor = getNativeCalendarEditController(() => pomodoro.vaultContext, "panel", paneScope);
-  const directEditor = getNativeCalendarEditController(() => pomodoro.vaultContext, "direct", paneScope);
-  const deleteEditor = getNativeCalendarEditController(() => pomodoro.vaultContext, "delete", paneScope);
+  const nativeEditor = getNativeCalendarEditController(() => pomodoro.vaultContext, "panel", viewScope);
+  const directEditor = getNativeCalendarEditController(() => pomodoro.vaultContext, "direct", viewScope);
+  const deleteEditor = getNativeCalendarEditController(() => pomodoro.vaultContext, "delete", viewScope);
   let viewAlive = true;
   const calendarZoom = useCalendarZoom();
   const theme = getTheme();
@@ -240,7 +240,7 @@
   // Keep the headless handle's cached view mode in sync so external drivers
   // (the benchmark harness) read the current value without polling. Only the primary pane drives the handle.
   $effect(() => {
-    if (paneScope === "primary") getCalendarNavHandle().reportViewMode(viewMode);
+    if (viewScope === "primary") getCalendarNavHandle().reportViewMode(viewMode);
   });
 
   function visibleStoreEventsForWindow(window: typeof viewWindow): CalendarEvent[] {
@@ -350,7 +350,7 @@
     },
     setPreferredViewMode: (mode) => {
       if (onViewModeChange) onViewModeChange(mode);
-      else if (paneScope === "primary") preferences.setCalendarViewMode(mode);
+      else if (viewScope !== "secondary") preferences.setCalendarViewMode(mode);
     },
     setViewMode: (mode) => {
       viewMode = mode;
@@ -948,13 +948,16 @@
     void calendarStore.loadInitialWindow(viewWindow.start, viewWindow.end).catch((error: unknown) => {
       console.error("[calendar] initial window load failed", error);
     });
-    // A Calendar tab inspects music assignments, one per split; a calendar scoped to a project leaves them to it.
-    const musicInspectionTarget = { scope: paneScope, isFocused: paneFocused };
-    const unregisterMusicInspection = eventFilter
-      ? () => {}
-      : registerCalendarMusicInspectionTarget(musicInspectionTarget);
+    // A Calendar tab inspects music assignments, one per split; a calendar scoped to a project and the Calendar modal
+    // leave them to it.
+    const musicInspectionTarget = eventFilter || viewScope === "overlay"
+      ? null
+      : { scope: viewScope, isFocused: paneFocused };
+    const unregisterMusicInspection = musicInspectionTarget
+      ? registerCalendarMusicInspectionTarget(musicInspectionTarget)
+      : () => {};
     const inspectMusicAssignment = (event: Event) => {
-      if (eventFilter || !handlesCalendarMusicInspection(musicInspectionTarget)) return;
+      if (!musicInspectionTarget || !handlesCalendarMusicInspection(musicInspectionTarget)) return;
       if (!(event instanceof CustomEvent) || typeof event.detail?.eventId !== "string") return;
       const eventId = event.detail.eventId;
       const selected = currentVisibleStoreEvents().find((candidate) => candidate.id === eventId)
@@ -974,7 +977,7 @@
     // Expose navigate / view-mode setters through the headless handle so the
     // benchmark harness (and any future scripted driver) can drive the
     // calendar without reaching into component internals. Only the primary pane registers it.
-    const unregisterNav = paneScope !== "primary" ? () => {} : navigationController.registerBenchmark({
+    const unregisterNav = viewScope !== "primary" ? () => {} : navigationController.registerBenchmark({
       navigate,
       setViewMode: (mode) => changeView(mode),
       setAnchorDate: (date) => {
@@ -1274,6 +1277,36 @@
       return;
     }
     closeSession();
+  }
+
+  /** Closes the open event, asking first when it has unsaved changes. Returns whether an event was open. */
+  export function dismissOpenEvent(): boolean {
+    if (session.state.mode === "closed") return false;
+    handlePanelClose();
+    return true;
+  }
+
+  /**
+   * Whether a host can remove this view without losing edits. With unsaved changes it asks first and calls
+   * `onDiscard` once the user discards them; while a save runs it stays.
+   */
+  export function requestLeave(onDiscard: () => void): boolean {
+    if (session.state.mode === "closed") return true;
+    if (panelCommitHidden) return false;
+    if (!session.dirty) return true;
+    requestConfirm(
+      t("calendar.view.changesLost"),
+      async () => {
+        closeSession();
+        onDiscard();
+      },
+      {
+        title: t("calendar.view.discardUnsavedTitle"),
+        yesLabel: t("calendar.view.discard"),
+        noLabel: t("common.cancel"),
+      },
+    );
+    return false;
   }
 
   const handlePanelSave = (data: PanelSaveData, scope?: RecurringScope): Promise<boolean> =>

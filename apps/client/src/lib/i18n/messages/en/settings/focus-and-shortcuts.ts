@@ -95,6 +95,7 @@ export const focusAndShortcuts = {
       focusChatFormattingToolbar: "Focus Chat formatting toolbar",
       openChatCommandMenu: "Open Chat command menu",
       toggleMusicPanel: "Open or close music panel",
+      toggleCalendar: "Open or close Calendar",
       toggleQuickNotes: "Open or close Quick notes",
       toggleNotifications: "Open or close notifications",
       openOrCloseSettings: "Open or close settings",

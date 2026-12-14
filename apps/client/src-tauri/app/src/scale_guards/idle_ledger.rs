@@ -21,7 +21,8 @@
 //! # Vaults
 //!
 //! The standalone vault is the seeded one, on `tiny` in the normal gate and on `y1` in an ignored
-//! test; both must give the same counts, since none of this work may grow with the vault. The
+//! test. Both give the same counts except for the Focus owner, whose day has no Focus event on
+//! `tiny` and therefore no event details to read. None of this work may grow with the vault. The
 //! paired vault is a small phone vault enrolled with a served coordinator, because its passes
 //! need the device keys of a real pairing. It follows the coordinator, has no shared space, and
 //! has nothing to send. The normal gate runs its first minutes, and ignored tests the whole hours.
@@ -809,6 +810,10 @@ const STANDALONE_IDLE: Ledger = [
     cost(4, 0, 0, 0, 0, 0),
 ];
 
+/// The Focus row of [`STANDALONE_IDLE`] on `y1`, where each heartbeat also reads the details of the
+/// Focus events of the day in six statements. Target: none.
+const Y1_IDLE_FOCUS: Cost = cost(240, 2_640, 240, 0, 0, 0);
+
 /// The heartbeats of an open run stay. The sync passes they wake have no device to reach, and the
 /// other owners have the targets of [`STANDALONE_IDLE`].
 const STANDALONE_FOCUS: Ledger = [
@@ -871,7 +876,7 @@ const PAIRED_FOCUS_GATE: Ledger = [
     cost(1, 0, 0, 0, 0, 0),
 ];
 
-fn check_standalone(profile: SeedProfile) {
+fn check_standalone(profile: SeedProfile, expected_idle: Ledger) {
     let idle = standalone_hour(profile, false);
     print_ledger(&format!("standalone {profile:?}, idle hour"), &idle);
     let focus = standalone_hour(profile, true);
@@ -879,19 +884,21 @@ fn check_standalone(profile: SeedProfile) {
         &format!("standalone {profile:?}, hour of an open Focus run"),
         &focus,
     );
-    assert_eq!(idle, STANDALONE_IDLE);
+    assert_eq!(idle, expected_idle);
     assert_eq!(focus, STANDALONE_FOCUS);
 }
 
 #[test]
 fn an_idle_hour_costs_what_the_ledger_lists() {
-    check_standalone(SeedProfile::Tiny);
+    check_standalone(SeedProfile::Tiny, STANDALONE_IDLE);
 }
 
 #[test]
 #[ignore = "reads the y1 vault thousands of times; run it to fill the performance scoreboard"]
-fn an_idle_hour_of_a_year_old_vault_costs_the_same() {
-    check_standalone(SeedProfile::Y1);
+fn an_idle_hour_of_a_year_old_vault_costs_what_the_ledger_lists() {
+    let mut expected_idle = STANDALONE_IDLE;
+    expected_idle[0] = Y1_IDLE_FOCUS;
+    check_standalone(SeedProfile::Y1, expected_idle);
 }
 
 #[test]

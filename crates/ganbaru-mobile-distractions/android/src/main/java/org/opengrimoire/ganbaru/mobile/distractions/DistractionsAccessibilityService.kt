@@ -21,13 +21,18 @@ class DistractionsAccessibilityService : AccessibilityService() {
   private var destroyed = false
   private val handler = Handler(Looper.getMainLooper())
   private val engineExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-  private val checkpoint = object : Runnable {
-    override fun run() {
-      if (destroyed) return
-      submitEngineCheck("periodic checkpoint") {
-        engine.onCheckpoint(System.currentTimeMillis())
-      }
-      handler.postDelayed(this, CHECKPOINT_INTERVAL_MS)
+  private val checkpointTimer = object : CheckpointTimer {
+    override fun postDelayed(task: Runnable, delayMs: Long) {
+      handler.postDelayed(task, delayMs)
+    }
+
+    override fun cancel(task: Runnable) {
+      handler.removeCallbacks(task)
+    }
+  }
+  private val checkpointSchedule = DistractionsCheckpointSchedule(checkpointTimer) {
+    submitEngineCheck("periodic checkpoint") {
+      engine.onCheckpoint(System.currentTimeMillis())
     }
   }
   private val runtimeReceiver = object : BroadcastReceiver() {
@@ -70,8 +75,7 @@ class DistractionsAccessibilityService : AccessibilityService() {
         true
       }
     }
-    handler.removeCallbacks(checkpoint)
-    handler.postDelayed(checkpoint, CHECKPOINT_INTERVAL_MS)
+    checkpointSchedule.start()
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -90,7 +94,7 @@ class DistractionsAccessibilityService : AccessibilityService() {
 
   override fun onDestroy() {
     destroyed = true
-    handler.removeCallbacks(checkpoint)
+    checkpointSchedule.stop()
     if (receiverRegistered) {
       unregisterIfRegistered(runtimeReceiver)
       unregisterIfRegistered(screenOffReceiver)
@@ -172,6 +176,5 @@ class DistractionsAccessibilityService : AccessibilityService() {
 
   companion object {
     private const val LOG_TAG = "GanbaruDistractions"
-    private const val CHECKPOINT_INTERVAL_MS = 30_000L
   }
 }

@@ -45,7 +45,7 @@
         "src/lib/components/music/MusicPanel.svelte",
         "src/lib/components/music/MusicPlaybackHost.svelte"
       ],
-      "maxSourceModules": 272
+      "maxSourceModules": 273
     },
     {
       "name": "chat",
@@ -55,7 +55,7 @@
       "maxSourceModules": 513
     }
   ],
-  "maxTotalSourceModules": 1874,
+  "maxTotalSourceModules": 1875,
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

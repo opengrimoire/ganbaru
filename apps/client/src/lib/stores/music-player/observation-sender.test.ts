@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MusicObservationSender } from "./observation-sender";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -15,7 +15,7 @@ describe("MusicObservationSender", () => {
     const sender = new MusicObservationSender(async () => {
       sent.push(state);
       await gates[sent.length - 1]?.promise;
-    });
+    }, vi.fn());
 
     const progress = sender.request();
     state = "ended";
@@ -40,7 +40,7 @@ describe("MusicObservationSender", () => {
         isFirstSend = false;
         await gate.promise;
       }
-    });
+    }, vi.fn());
 
     const first = sender.request();
     for (const next of [1, 2, 3]) {
@@ -55,7 +55,7 @@ describe("MusicObservationSender", () => {
 
   it("starts a fresh send after an idle period", async () => {
     let sends = 0;
-    const sender = new MusicObservationSender(async () => { sends += 1; });
+    const sender = new MusicObservationSender(async () => { sends += 1; }, vi.fn());
 
     await sender.request();
     await sender.request();
@@ -63,18 +63,35 @@ describe("MusicObservationSender", () => {
     expect(sends).toBe(2);
   });
 
-  it("recovers after a failed send", async () => {
+  it("reports a failed send and repeats it on retry until it succeeds", async () => {
     let shouldFail = true;
     let sends = 0;
+    const reportError = vi.fn();
     const sender = new MusicObservationSender(async () => {
       sends += 1;
       if (shouldFail) throw new Error("observe failed");
-    });
+    }, reportError);
 
-    await expect(sender.request()).rejects.toThrow("observe failed");
-    shouldFail = false;
     await sender.request();
+    expect(reportError).toHaveBeenCalledTimes(1);
+    shouldFail = false;
+    await sender.retry();
+    await sender.retry();
 
     expect(sends).toBe(2);
+  });
+
+  it("does not repeat a failed send of a discarded source", async () => {
+    let sends = 0;
+    const sender = new MusicObservationSender(async () => {
+      sends += 1;
+      throw new Error("observe failed");
+    }, vi.fn());
+
+    await sender.request();
+    sender.discard();
+    await sender.retry();
+
+    expect(sends).toBe(1);
   });
 });

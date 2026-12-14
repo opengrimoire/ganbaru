@@ -39,6 +39,7 @@ import {
   transitionWebviewLocalMedia,
   type WebviewLocalMedia,
 } from "$lib/stores/music-player/local-media-state";
+import { MusicBrowserPlayback } from "$lib/stores/music-player/browser-playback";
 import { MusicObservationSender } from "$lib/stores/music-player/observation-sender";
 
 export type MusicPlaybackContextOwner = "manual" | "review" | "calendar-event" | "pomodoro" | "soundscape";
@@ -155,7 +156,8 @@ class MusicPlayerStore {
   private browserSessionId: string | null = null;
   private browserGeneration = -1;
   private browserSequence = 0;
-  private readonly observationSender = new MusicObservationSender(() => this.sendBrowserObservation());
+  private readonly browserPlayback = new MusicBrowserPlayback(this);
+  private readonly observationSender = new MusicObservationSender(() => this.sendBrowserObservation(), (error) => this.reportError(error));
   private readonly loadRuntime = new MusicLoadRuntime();
   private readonly surfaceClaims = new MusicSurfaceClaims((element) => { this.surfaceElement = element; });
   private readonly hostedMediaController = createMusicHostedMediaController({ currentUrls: () => this.hostedUrls() });
@@ -165,14 +167,14 @@ class MusicPlayerStore {
     resetProjection: () => this.clearNativePresentation(),
   });
   private readonly youtubeAdapter = createMusicYouTubeAdapter({
-    state: this, loadRuntime: this.loadRuntime, effectiveVolume: () => this.effectiveVolume(),
+    state: this, playback: this.browserPlayback, loadRuntime: this.loadRuntime, effectiveVolume: () => this.effectiveVolume(),
     resolvePlaylist: (sources, selectedIndex, autoplay) => this.start({ kind: "sources", sources, selectedIndex, name: sources[0]?.title ?? "YouTube" }, autoplay, false).then(() => undefined),
     persist: () => this.observeBrowser(), updateExternalControls: () => this.externalControls.updateBrowser(),
     onDurationKnown: (id, duration) => { this.youtubeKnownDurations = { ...this.youtubeKnownDurations, [id]: duration }; },
     setPlaybackStarting: (starting) => { this.youtubePlaybackStarting = starting; },
   });
   private readonly webviewLocalAdapter = createMusicWebviewLocalAdapter({
-    state: this, effectiveVolume: () => this.effectiveVolume(), updateExternalControls: () => this.externalControls.updateBrowser(),
+    state: this, playback: this.browserPlayback, effectiveVolume: () => this.effectiveVolume(), updateExternalControls: () => this.externalControls.updateBrowser(),
     persist: () => this.observeBrowser(),
   });
   private readonly externalControls = createMusicExternalControls({
@@ -372,7 +374,11 @@ class MusicPlayerStore {
   private async heartbeat(): Promise<void> {
     if (!this.initialized || this.isHeartbeatRunning) return;
     this.isHeartbeatRunning = true;
-    try { await this.client.host(document.visibilityState !== "hidden"); }
+    this.webviewLocalAdapter.reconcileEnded();
+    try {
+      await this.client.host(document.visibilityState !== "hidden");
+      void this.observationSender.retry();
+    }
     catch (error) { this.reportError(error); }
     finally { this.isHeartbeatRunning = false; }
   }
@@ -461,6 +467,7 @@ class MusicPlayerStore {
   private stopBrowser(): void {
     this.loadRuntime.begin(); this.youtubeAdapter.destroy(); this.webviewLocalAdapter.reset();
     this.hostedMediaController.syncRetention();
+    this.browserPlayback.clear(); this.observationSender.discard();
     this.browserSessionId = null; this.youtubeHostUrl = null; this.youtubeHostToken = null;
     this.externalControls.updateBrowser();
   }
@@ -473,7 +480,7 @@ class MusicPlayerStore {
       const load = this.loadRuntime.begin();
       this.artworkPresenter.present(null);
       this.currentSource = effect.source; this.muted = effect.muted;
-      this.snapshot = { ...this.snapshot, status: "loading", positionMs: effect.positionMs, volume: effect.volume, rate: effect.rate, error: null };
+      this.browserPlayback.snapshot = { ...this.snapshot, status: "loading", positionMs: effect.positionMs, volume: effect.volume, rate: effect.rate, error: null };
       if (isYouTubeSource(effect.source)) {
         await this.youtubeAdapter.load(effect.source, effect.positionMs, load, effect.autoplay);
       } else {
@@ -487,7 +494,7 @@ class MusicPlayerStore {
         await tick();
         if (!this.loadRuntime.isCurrent(load)) return;
         this.webviewLocalAdapter.configure();
-        if (effect.autoplay) await this.webviewLocalAdapter.play();
+        if (effect.autoplay) this.webviewLocalAdapter.play();
       }
       await this.observeBrowser();
       this.externalControls.updateBrowser();
@@ -500,7 +507,7 @@ class MusicPlayerStore {
       else { this.webviewLocalAdapter.applyVolume(); if (this.localMediaElement) this.localMediaElement.playbackRate = effect.rate; }
     } else if (this.isYouTubeActive) {
       this.youtubeAdapter.post(effect.kind === "seek" ? { action: "seek", positionMs: effect.positionMs } : { action: effect.kind, volume: this.effectiveVolume() });
-    } else if (effect.kind === "play") await this.webviewLocalAdapter.play();
+    } else if (effect.kind === "play") this.webviewLocalAdapter.play();
     else if (effect.kind === "pause") this.webviewLocalAdapter.pause();
     else if (effect.kind === "seek") this.webviewLocalAdapter.seek(effect.positionMs);
   }
@@ -512,11 +519,10 @@ class MusicPlayerStore {
 
   private async sendBrowserObservation(): Promise<void> {
     if (!this.browserSessionId || !this.currentSource) return;
-    try {
-      await this.client.observe({ sessionId: this.browserSessionId, generation: this.browserGeneration, sequence: ++this.browserSequence,
-        sourceIdentity: this.currentSource.identity, status: this.snapshot.status, positionMs: Math.max(0, Math.round(this.snapshot.positionMs)),
-        durationMs: this.snapshot.durationMs === null ? null : Math.max(0, Math.round(this.snapshot.durationMs)), error: this.snapshot.error });
-    } catch (error) { this.reportError(error); }
+    const { status, positionMs, durationMs, error } = this.browserPlayback.snapshot;
+    await this.client.observe({ sessionId: this.browserSessionId, generation: this.browserGeneration, sequence: ++this.browserSequence,
+      sourceIdentity: this.currentSource.identity, status, positionMs: Math.max(0, Math.round(positionMs)),
+      durationMs: durationMs === null ? null : Math.max(0, Math.round(durationMs)), error });
   }
 
   private async command(intent: NativeMusicIntent, origin: MusicPlaybackActionOrigin = "manual"): Promise<NativeMusicSnapshot> {

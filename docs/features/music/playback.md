@@ -65,7 +65,7 @@ Decoder and invalid-source errors may advance the queue. Worker, device, seek, e
 
 ## Local video
 
-Desktop local video uses the platform WebView media stack, served through an app-owned, token-gated loopback source that serves only registered files and supports byte ranges. Codec support therefore follows the installed WebView. Ganbaru does not ship a separate native video framework without measured evidence that the WebView path is inadequate. Registrations are bounded and released when no longer needed.
+Desktop local video uses the platform WebView media stack, served through an app-owned, token-gated loopback source that serves only registered files and supports byte ranges. Codec support therefore follows the installed WebView. Ganbaru does not ship a separate native video framework without measured evidence that the WebView path is inadequate. Registrations are bounded and released when no longer needed. A video that decodes no frame within about 20 seconds fails with a visible error and is skipped like any other unplayable source.
 
 ## Android playback
 

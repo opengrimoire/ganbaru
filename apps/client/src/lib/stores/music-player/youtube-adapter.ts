@@ -44,7 +44,6 @@ const PLAYLIST_RESOLVE_TIMEOUT_MS = 18_000;
 
 export interface MusicYouTubeState {
   currentSource: MusicSource | null;
-  snapshot: PlaybackSnapshot;
   playerError: string | null;
   queue: MusicSource[];
   queueHistory: number[];
@@ -58,6 +57,8 @@ export interface MusicYouTubeState {
 
 interface MusicYouTubeAdapterContext {
   state: MusicYouTubeState;
+  /** What this window's decoder is doing. */
+  playback: { snapshot: PlaybackSnapshot };
   loadRuntime: MusicLoadRuntime;
   effectiveVolume(): number;
   resolvePlaylist(sources: MusicSource[], selectedIndex: number | null, autoplay: boolean): Promise<void>;
@@ -96,7 +97,7 @@ export interface MusicYouTubeAdapter {
 export function createMusicYouTubeAdapter(
   context: MusicYouTubeAdapterContext,
 ): MusicYouTubeAdapter {
-  const state = context.state;
+  const { state, playback } = context;
   const getHostUrl = context.getHostUrl ?? getYouTubeHostUrl;
   const persistYouTubeVideo = context.persistYouTubeVideo ?? upsertMusicYouTubeVideo;
   const persistYouTubePlaylist = context.persistYouTubePlaylist ?? applyMusicYouTubePlaylistSnapshot;
@@ -139,8 +140,8 @@ export function createMusicYouTubeAdapter(
   /** Shows a localized playback failure and reports its stable code to the native session. */
   function failPlayback(code: MusicPlaybackErrorCode): void {
     state.playerError = musicPlaybackErrorMessage(code);
-    state.snapshot = {
-      ...state.snapshot,
+    playback.snapshot = {
+      ...playback.snapshot,
       status: "error",
       error: code,
     };
@@ -242,7 +243,7 @@ export function createMusicYouTubeAdapter(
       positionMs,
       autoplay,
       volume: context.effectiveVolume(),
-      rate: state.snapshot.rate,
+      rate: playback.snapshot.rate,
     });
     state.youtubeHostUrl = url.toString();
     state.youtubeHostToken = url.searchParams.get("token");
@@ -385,7 +386,7 @@ export function createMusicYouTubeAdapter(
             videoId: source.videoId,
             title: source.title === source.videoId ? "" : source.title,
             channel: "",
-            durationMs: state.snapshot.durationMs,
+            durationMs: playback.snapshot.durationMs,
             resolutionState,
             resolvedAtMs: currentTime(),
           });
@@ -427,11 +428,11 @@ export function createMusicYouTubeAdapter(
     if (settled !== start) setStart(settled);
     if (message.status !== "playing") optimisticPauseUntilMs = 0;
     const status = stableStatusDuringYouTubeBuffering(
-      state.snapshot.status,
+      playback.snapshot.status,
       message.status,
     );
-    state.snapshot = {
-      ...state.snapshot,
+    playback.snapshot = {
+      ...playback.snapshot,
       status,
       positionMs: message.positionMs,
       durationMs: message.durationMs,

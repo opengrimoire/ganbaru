@@ -39,7 +39,9 @@ import {
   renderMemory,
   renderTable,
   runFolders,
+  screenSizeFrame,
   sessionBusConfig,
+  viewportProblem,
   slope,
   spread,
   storedBuildProblem,
@@ -469,7 +471,11 @@ describe("KEYRING_LAUNCHER", () => {
 
 describe("openingProblem", () => {
   const limits = { launchTimeoutSeconds: 10, tourTimeoutMinutes: 1, allowFailedViews: ["chat"] };
-  const launched = { phases: [{ phase: "launched" }] };
+  const launched = { phases: [{ phase: "launched", detail: { viewport: { width: 1920, height: 1080, devicePixelRatio: 1 } } }] };
+
+  it("refuses a page in any other window", () => {
+    expect(openingProblem({ phases: [{ phase: "launched", detail: {} }] }, false, 0, limits)).toContain("undefined by undefined");
+  });
 
   it("limits the launch until the first phase, and the tour after it", () => {
     expect(openingProblem(null, false, 10_000, limits)).toBeNull();
@@ -549,6 +555,28 @@ function run(kb, overrides = {}) {
     ...overrides,
   };
 }
+
+describe("viewportProblem", () => {
+  it("accepts only the whole screen at scale 1", () => {
+    expect(viewportProblem({ width: 1920, height: 1080, devicePixelRatio: 1 })).toBeNull();
+    expect(viewportProblem({ width: 360, height: 760, devicePixelRatio: 1 }, { width: 360, height: 760 })).toBeNull();
+    expect(viewportProblem({ width: -98304, height: -73728, devicePixelRatio: -1 / 96 })).toContain("-98304 by -73728");
+    expect(viewportProblem({ width: 1920, height: 1080, devicePixelRatio: 2 })).toContain("scale 2");
+    expect(viewportProblem({ width: 1024, height: 768, devicePixelRatio: 1 })).toContain("1024 by 768");
+  });
+
+  it("refuses a page that reports no window", () => {
+    expect(viewportProblem(undefined)).toContain("undefined");
+  });
+});
+
+describe("screenSizeFrame", () => {
+  it("is one masked binary frame holding the event code and the size", () => {
+    const frame = screenSizeFrame({ width: 1920, height: 1080 });
+    expect([...frame.subarray(0, 6)]).toEqual([0x82, 0x80 | 20, 0, 0, 0, 0]);
+    expect([6, 10, 14, 18, 22].map((offset) => frame.readInt32BE(offset))).toEqual([100, 0, 0, 1920, 1080]);
+  });
+});
 
 describe("parseBusyTicks", () => {
   it("adds the busy fields of the whole machine and leaves idle, disk wait, and guest time out", () => {

@@ -17,7 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { homedir, loadavg } from "node:os";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -176,6 +176,8 @@ const LAUNCH_ATTEMPTS = 3;
 
 /** Bytes a Unix socket path may hold on Linux, without its terminating zero. */
 const MAX_SOCKET_PATH_BYTES = 107;
+const SCREEN_SIZE_SETTLE_MS = 250;
+
 /** Room for `/` and the longest socket name a run creates, Broadway's `broadway100.socket`. */
 const SOCKET_NAME_BYTES = 20;
 
@@ -1004,10 +1006,130 @@ export function isolatedEnv(folders, display, token) {
     DBUS_SYSTEM_BUS_ADDRESS: `unix:path=${join(folders.runtime, "no-system-bus")}`,
     GDK_BACKEND: "broadway",
     BROADWAY_DISPLAY: `:${display}`,
+    GTK_MODULES: desktopModulePath(folders),
     GSETTINGS_BACKEND: "memory",
   };
   if (token !== null) env[APP_RUN_ENV] = token;
   return env;
+}
+
+/** The screen of an app run, a common desktop, which the maximized main window fills. */
+export const SCREEN = Object.freeze({ width: 1920, height: 1080, scale: 1 });
+
+/**
+ * Why the window a page reports is not the one an app run draws, so a run in a broken window is
+ * never reported.
+ * @param {unknown} viewport `width`, `height`, and `devicePixelRatio` as the page reads them.
+ * @param {{ width: number, height: number }} [expected]
+ * @returns {string | null}
+ */
+export function viewportProblem(viewport, expected = SCREEN) {
+  const { width, height, devicePixelRatio } = /** @type {Record<string, unknown>} */ (viewport ?? {});
+  if (width === expected.width && height === expected.height && devicePixelRatio === SCREEN.scale) return null;
+  return `the page drew in ${width} by ${height} at scale ${devicePixelRatio}, not ${expected.width} by ${expected.height} at scale ${SCREEN.scale}`;
+}
+
+/**
+ * The masked WebSocket frame with which a Broadway client reports its screen size.
+ * @param {{ width: number, height: number }} screen
+ */
+export function screenSizeFrame({ width, height }) {
+  // Event code, serial, timestamp, width, and height, as Broadway's own page sends them.
+  const fields = ["d".charCodeAt(0), 0, 0, width, height];
+  const header = 6;
+  const frame = Buffer.alloc(header + fields.length * 4);
+  frame[0] = 0x82;
+  frame[1] = 0x80 | (fields.length * 4);
+  fields.forEach((field, index) => frame.writeInt32BE(field, header + index * 4));
+  return frame;
+}
+
+/**
+ * Gives a Broadway display the size of `SCREEN`; without a client it stays at 1024 by 768. The
+ * client leaves again, so no frame is sent anywhere during a run.
+ * @param {number} port
+ * @returns {Promise<void>}
+ */
+function sizeScreen(port) {
+  return new Promise((resolveSized, reject) => {
+    const socket = connect(port, "127.0.0.1");
+    socket.once("error", reject);
+    socket.once("connect", () => {
+      socket.write([
+        "GET /socket HTTP/1.1", `Host: 127.0.0.1:${port}`, "Upgrade: websocket", "Connection: Upgrade",
+        `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`, "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Protocol: broadway", "", "",
+      ].join("\r\n"));
+    });
+    socket.once("data", () => {
+      socket.write(screenSizeFrame(SCREEN));
+      // Broadway answers nothing, and reads the event on its next main loop turn.
+      setTimeout(() => {
+        socket.off("error", reject);
+        socket.on("error", () => undefined);
+        socket.destroy();
+        resolveSized();
+      }, SCREEN_SIZE_SETTLE_MS);
+    });
+  });
+}
+
+/**
+ * A GTK module that stands in for what a desktop does for the app. It maximizes the main window
+ * when it appears, as a window manager does: Tauri asks for that from the window's first configure
+ * event, which Broadway never sends. It also gives the display the resolution of `SCREEN`: Broadway
+ * reports none, and WebKit then scales the page by -1/96, which lays the app out in a negative
+ * viewport. A settings file does not help, because GTK 3 passes `gtk-xft-dpi` on to the screen only
+ * when the process itself sets it. The property takes dots per inch in 1,024ths.
+ */
+const DESKTOP_MODULE = `
+typedef struct GdkDisplay GdkDisplay;
+typedef struct GdkScreen GdkScreen;
+typedef struct GtkSettings GtkSettings;
+extern GdkScreen *gdk_display_get_default_screen(GdkDisplay *);
+extern GtkSettings *gtk_settings_get_for_screen(GdkScreen *);
+extern void g_object_set(void *, const char *, ...);
+extern unsigned long gtk_application_window_get_type(void);
+extern int g_type_check_instance_is_a(void *, unsigned long);
+extern void *g_value_get_object(const void *);
+extern unsigned int g_signal_lookup(const char *, unsigned long);
+extern unsigned long g_signal_add_emission_hook(unsigned int, unsigned int, int (*)(void *, unsigned int, const void *, void *), void *, void (*)(void *));
+extern void gtk_window_maximize(void *);
+
+static int maximize_main_window(void *hint, unsigned int count, const void *values, void *data) {
+  void *widget = g_value_get_object(values);
+  if (!g_type_check_instance_is_a(widget, gtk_application_window_get_type())) return 1;
+  gtk_window_maximize(widget);
+  return 0;
+}
+
+void gtk_module_init(int *argc, char ***argv) {}
+
+void gtk_module_display_init(GdkDisplay *display) {
+  GtkSettings *settings = gtk_settings_get_for_screen(gdk_display_get_default_screen(display));
+  g_object_set(settings, "gtk-xft-dpi", ${96 * SCREEN.scale} * 1024, (char *)0);
+  g_signal_add_emission_hook(g_signal_lookup("map", gtk_application_window_get_type()), 0, maximize_main_window, 0, 0);
+}
+`;
+
+/**
+ * The compiled `DESKTOP_MODULE` of a run.
+ * @param {RunFolders} folders
+ */
+function desktopModulePath(folders) {
+  return join(folders.root, "desktop-module.so");
+}
+
+/**
+ * Compiles `DESKTOP_MODULE` into the run folder with the C compiler that building the app needs too.
+ * @param {RunFolders} folders
+ */
+function buildDesktopModule(folders) {
+  const built = spawnSync("cc", ["-shared", "-fPIC", "-x", "c", "-o", desktopModulePath(folders), "-"], {
+    input: DESKTOP_MODULE, encoding: "utf8",
+  });
+  if (built.error) throw new Error("the desktop module needs a C compiler", { cause: built.error });
+  if (built.status !== 0) throw new Error(`the desktop module did not compile: ${built.stderr}`);
 }
 
 /**
@@ -1523,6 +1645,7 @@ function createFolders(folders) {
     join(folders.config, "user-dirs.dirs"),
     `XDG_DOCUMENTS_DIR="${folders.documents}"\n`,
   );
+  buildDesktopModule(folders);
   writeFileSync(join(folders.root, "session-bus.conf"), sessionBusConfig(folders.runtime));
 }
 
@@ -1546,6 +1669,7 @@ async function launch(folders, binary, token, trace) {
   const socket = join(folders.runtime, `broadway${display + 1}.socket`);
   const deadline = Date.now() + 10_000;
   while (!existsSync(socket) && Date.now() < deadline) await sleep(50);
+  await sizeScreen(BROADWAY_BASE_PORT + display);
   const command = [
     "dbus-run-session", "--config-file", join(folders.root, "session-bus.conf"), "--",
     "/bin/sh", "-c", KEYRING_LAUNCHER, "keyring-launcher", join(folders.runtime, "keyring"), binary,
@@ -1727,6 +1851,9 @@ export function openingProblem(report, exited, elapsedMs, { launchTimeoutSeconds
   const phases = report?.phases ?? [];
   const failed = phases.find(({ phase }) => phase === "failed");
   if (failed) return String(failed.detail?.message);
+  const launched = phases.find(({ phase }) => phase === "launched");
+  const windowProblem = launched ? viewportProblem(launched.detail?.viewport) : null;
+  if (windowProblem !== null) return windowProblem;
   const viewProblem = viewErrorProblem(report?.viewErrors ?? [], allowFailedViews);
   if (viewProblem !== null) return viewProblem;
   if (exited) return "the app exited";
@@ -1864,6 +1991,10 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
         // The driver holds still after every phase but the last, which is sampled after the idle time.
         if (main !== null && phase.phase !== "idle") result.memory[phase.phase] = sampleMemory(main, build.binary);
         if (typeof phase.detail?.visited === "number") result.visited[phase.phase] = phase.detail.visited;
+        if (phase.phase === "launched") {
+          const problem = viewportProblem(phase.detail?.viewport);
+          if (problem !== null) throw new Error(problem);
+        }
         if (phase.phase === "launched" && typeof phase.detail?.launchTotalMs === "number") {
           result.launchMs = phase.detail.launchTotalMs;
           result.otherCpuLaunch = readOtherCpu(main);

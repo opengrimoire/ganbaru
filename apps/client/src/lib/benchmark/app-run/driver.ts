@@ -390,7 +390,11 @@ async function runClaimed(plan: AppRunPlan, reporter: AppRunReporter): Promise<v
   };
 
   const boot = await waitForBootTimings();
-  await sampled("launched", { launchTotalMs: boot.launchTotalMs, marks: boot.marks });
+  await sampled("launched", {
+    launchTotalMs: boot.launchTotalMs,
+    marks: boot.marks,
+    viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
+  });
 
   await runRound(plan, reporter, { step: (evidence) => reporter.recordTourStep(evidence), checkpoint: sampled });
   await sampled("toured");

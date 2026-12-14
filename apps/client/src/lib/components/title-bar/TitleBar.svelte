@@ -75,8 +75,6 @@
   let showPomodoroMenu = $state(false);
   let showQuickNotes = $state(false);
   let showMusicPanel = $state(false);
-  let showCalendar = $state(false);
-  let overlayHost: { closeCalendar: () => boolean } | undefined = $state();
   let showResetSequenceConfirm = $state(false);
   let showResetConfirm = $state(false);
   let showPerfMenu = $state(false);
@@ -101,13 +99,7 @@
   const lockedByBenchmark = $derived(benchmarkStatus.status !== "idle");
 
 
-  /** Closes the Calendar modal for another surface; false while it stays to ask about unsaved changes. */
-  function closeCalendar(): boolean {
-    return overlayHost?.closeCalendar() ?? true;
-  }
-
   function togglePerfMenu() {
-    if (!closeCalendar()) return;
     showPerfMenu = !showPerfMenu;
     showNotifications = false;
     showPomodoroMenu = false;
@@ -135,7 +127,6 @@
   function openSurfaces(): TitleBarSurfaces {
     return {
       music: showMusicPanel,
-      calendar: showCalendar,
       pomodoro: showPomodoroMenu,
       performance: showPerfMenu,
       titleBarMenu: showTitleBarMenu,
@@ -171,7 +162,7 @@
     }
     const applies = quickNotesOpenApplies(pendingQuickNotesOpen, request, openSurfaces());
     if (pendingQuickNotesOpen === request) pendingQuickNotesOpen = null;
-    if (!applies || !closeCalendar()) return;
+    if (!applies) return;
     showQuickNotes = true;
     showNotifications = false;
     showMusicPanel = false;
@@ -197,7 +188,6 @@
   });
 
   function openMusicPanel(): void {
-    if (!closeCalendar()) return;
     showMusicPanel = true;
     showNotifications = false;
     showQuickNotes = false;
@@ -217,28 +207,7 @@
     openMusicPanel();
   }
 
-  /** Opens Calendar over the current tab, or closes it. */
-  function toggleCalendar(): void {
-    if (showCalendar) {
-      closeCalendar();
-      return;
-    }
-    showCalendar = true;
-    showNotifications = false;
-    showQuickNotes = false;
-    showMusicPanel = false;
-    showPomodoroMenu = false;
-    showPerfMenu = false;
-    showTitleBarMenu = false;
-    showTabContextMenu = false;
-    tabContextId = null;
-    showUtilityOverflowMenu = false;
-    showThemeQuickSwitcher = false;
-    settingsLauncher.close();
-  }
-
   function openNotifications(): void {
-    if (!closeCalendar()) return;
     showNotifications = true;
     showQuickNotes = false;
     showMusicPanel = false;
@@ -296,7 +265,7 @@
   let showThemeQuickSwitcher = $state(false);
 
   function openThemeQuickSwitcher() {
-    if (lockedByThemeEditor || !closeCalendar()) return;
+    if (lockedByThemeEditor) return;
     if (!perfPinned) showPerfMenu = false;
     showNotifications = false;
     settingsLauncher.close();
@@ -400,7 +369,6 @@
     zoomOut: () => zoom.zoomOut(),
     resetZoom: () => zoom.reset(),
     toggleMusic: toggleMusicPanel,
-    toggleCalendar,
     toggleQuickNotes: () => { void toggleQuickNotes(); },
     toggleNotifications,
     toggleDiagnostics: togglePerfMenu,
@@ -421,7 +389,6 @@
 
   const titleBarControls: { id: TitleBarControlId; label: () => string; shortcut?: string }[] = [
     { id: "pomodoro", label: () => t("titleBar.control.pomodoro") },
-    { id: "calendar", label: () => t("titleBar.control.calendar"), shortcut: TITLE_BAR_SHORTCUTS.calendar },
     { id: "music", label: () => t("titleBar.control.music"), shortcut: TITLE_BAR_SHORTCUTS.music },
     { id: "theme", label: () => t("titleBar.control.theme"), shortcut: TITLE_BAR_SHORTCUTS.themeToggle },
     { id: "performance", label: () => t("titleBar.control.performance"), shortcut: TITLE_BAR_SHORTCUTS.diagnostics },
@@ -665,10 +632,8 @@
     <TitleBarMediaControls
       bind:this={mediaControls}
       showPomodoro={titleBarControlVisible("pomodoro")}
-      showCalendar={titleBarControlVisible("calendar")}
       showMusic={titleBarControlVisible("music")}
       quickNotesOpen={showQuickNotes}
-      calendarOpen={showCalendar}
       musicPanelOpen={showMusicPanel}
       bind:showMenu={showPomodoroMenu}
       onMenuOpened={() => {
@@ -680,7 +645,6 @@
         showMusicPanel = false;
       }}
       onToggleQuickNotes={() => { void toggleQuickNotes(); }}
-      onToggleCalendar={toggleCalendar}
       onToggleMusic={toggleMusicPanel}
     />
 
@@ -726,12 +690,10 @@
 </div>
 
 <TitleBarOverlayHost
-  bind:this={overlayHost}
   bind:showPerformance={showPerfMenu}
   bind:performancePinned={perfPinned}
   bind:showThemeQuickSwitcher
   bind:showQuickNotes
-  bind:showCalendar
   bind:showMusic={showMusicPanel}
   {shellStartupMs}
   {startupMemorySnapshot}

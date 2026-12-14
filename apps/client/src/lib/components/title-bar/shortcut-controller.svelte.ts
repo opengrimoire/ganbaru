@@ -51,7 +51,6 @@ export interface TitleBarShortcutControllerContext {
   zoomOut: () => void;
   resetZoom: () => void;
   toggleMusic: () => void;
-  toggleCalendar: () => void;
   toggleQuickNotes: () => void;
   toggleNotifications: () => void;
   toggleDiagnostics: () => void;
@@ -118,8 +117,6 @@ export function createTitleBarShortcutController(
         context.zoomIn();
       } else if (action === "zoom-out") {
         context.zoomOut();
-      } else if (action === "calendar-toggle") {
-        context.toggleCalendar();
       } else if (action === "quick-notes-toggle") {
         context.toggleQuickNotes();
       } else if (action === "notifications-toggle") {

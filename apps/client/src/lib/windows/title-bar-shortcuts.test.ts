@@ -84,8 +84,6 @@ describe("title bar shortcuts", () => {
     expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, shiftKey: true, key: "q" }))).toBe("quick-notes-toggle");
     expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, key: "q" }))).toBeNull();
     expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, shiftKey: true, key: "n" }))).toBe("notifications-toggle");
-    expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, shiftKey: true, key: "k" }))).toBe("calendar-toggle");
-    expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, key: "k" }))).toBeNull();
     expect(titleBarShortcutAction(shortcutEvent({ ctrlKey: true, key: "n" }))).toBeNull();
   });
 

@@ -154,7 +154,6 @@ export const DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES:
 
 export const TITLE_BAR_CONTROL_IDS = [
   "pomodoro",
-  "calendar",
   "music",
   "theme",
   "performance",
@@ -168,7 +167,6 @@ export type TitleBarVisibility = Record<TitleBarControlId, boolean>;
 
 export const DEFAULT_TITLE_BAR_VISIBILITY: TitleBarVisibility = Object.freeze({
   pomodoro: true,
-  calendar: false,
   music: true,
   theme: true,
   performance: false,

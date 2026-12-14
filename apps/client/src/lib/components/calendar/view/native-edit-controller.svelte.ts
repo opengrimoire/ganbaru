@@ -8,7 +8,7 @@ import {
   IDLE_NATIVE_COMMIT, commitRunning, commitUncertain, retainedCommit, transitionNativeCommit,
   type NativeCommitEvent, type NativeCommitState,
 } from "./native-commit-state";
-import type { CalendarViewScope } from "$lib/calendar/view-scope";
+import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 
 export interface CalendarEditContext {
   vaultId: string;
@@ -382,16 +382,16 @@ export class NativeCalendarEditController {
 
 type NativeCalendarEditKind = "panel" | "direct" | "delete";
 
-const controllers = new Map<`${CalendarViewScope}:${NativeCalendarEditKind}`, NativeCalendarEditController>();
+const controllers = new Map<`${WorkspacePaneScope}:${NativeCalendarEditKind}`, NativeCalendarEditController>();
 
 /**
- * Keep one controller per view scope and kind (panel, direct drag, deletion) so uncertain Saves survive
+ * Keep one controller per split pane scope and kind (panel, direct drag, deletion) so uncertain Saves survive
  * Calendar view remounts.
  */
 export function getNativeCalendarEditController(
   context: () => CalendarEditContext | null,
   kind: NativeCalendarEditKind = "panel",
-  scope: CalendarViewScope = "primary",
+  scope: WorkspacePaneScope = "primary",
 ): NativeCalendarEditController {
   const key = `${scope}:${kind}` as const;
   let controller = controllers.get(key);

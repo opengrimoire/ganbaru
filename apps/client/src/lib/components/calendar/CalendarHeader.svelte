@@ -132,13 +132,6 @@
 
     function handleKeyDown(e: KeyboardEvent) {
       if (!paneFocused()) return;
-      if (e.key === "Escape" && !e.defaultPrevented && (showMiniCalendar || showViewPicker || showAccountPicker)) {
-        e.preventDefault();
-        showMiniCalendar = false;
-        showViewPicker = false;
-        showAccountPicker = false;
-        return;
-      }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;

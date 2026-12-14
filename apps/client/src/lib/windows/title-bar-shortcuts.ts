@@ -24,7 +24,6 @@ export type TitleBarShortcutAction =
   | "zoom-in"
   | "zoom-out"
   | "zoom-reset"
-  | "calendar-toggle"
   | "music-toggle"
   | "notifications-toggle"
   | "quick-notes-toggle"
@@ -35,7 +34,6 @@ export type TitleBarShortcutEvent = Pick<KeyboardEvent, "key"> & KeyboardModifie
 
 /** Shortcuts of the title bar's panels and actions, as tooltips, menus, and Settings show them. */
 export const TITLE_BAR_SHORTCUTS = {
-  calendar: `${SHORTCUT_MODIFIER_TOKEN} + Shift + K`,
   diagnostics: `${SHORTCUT_MODIFIER_TOKEN} + Shift + D`,
   music: `${SHORTCUT_MODIFIER_TOKEN} + Shift + M`,
   notifications: `${SHORTCUT_MODIFIER_TOKEN} + Shift + N`,
@@ -47,7 +45,6 @@ export const TITLE_BAR_SHORTCUTS = {
 
 /** The key each shifted shortcut ends with, and what it does. */
 const SHIFTED_ACTIONS: ReadonlyMap<string, TitleBarShortcutAction> = new Map<string, TitleBarShortcutAction>([
-  [shortcutKey(TITLE_BAR_SHORTCUTS.calendar), "calendar-toggle"],
   [shortcutKey(TITLE_BAR_SHORTCUTS.diagnostics), "diagnostics-toggle"],
   [shortcutKey(TITLE_BAR_SHORTCUTS.music), "music-toggle"],
   [shortcutKey(TITLE_BAR_SHORTCUTS.notifications), "notifications-toggle"],

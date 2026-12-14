@@ -5,7 +5,6 @@
   import { getThemeEditor } from "$lib/stores/theme-editor.svelte";
   import SettingsModal from "$lib/components/settings/SettingsModal.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
-  import CalendarModal from "$lib/components/calendar/CalendarModal.svelte";
   import MusicPanel from "$lib/components/music/MusicPanel.svelte";
   import QuickNotesPanel from "$lib/components/quick-notes/QuickNotesPanel.svelte";
   import { preloadQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
@@ -21,7 +20,6 @@
     performancePinned = $bindable(),
     showThemeQuickSwitcher = $bindable(),
     showQuickNotes = $bindable(),
-    showCalendar = $bindable(),
     showMusic = $bindable(),
     shellStartupMs,
     startupMemorySnapshot,
@@ -31,7 +29,6 @@
     performancePinned: boolean;
     showThemeQuickSwitcher: boolean;
     showQuickNotes: boolean;
-    showCalendar: boolean;
     showMusic: boolean;
     shellStartupMs: number | null;
     startupMemorySnapshot: StartupMemorySnapshot;
@@ -48,14 +45,6 @@
   let editorLoad: Promise<void> | null = null;
   let switcherLoad: Promise<void> | null = null;
   let musicMounted = $state(false);
-  let calendarModal = $state<{ requestClose: () => boolean } | undefined>();
-
-  /** Closes the Calendar modal and returns whether it is closed; it stays open while it asks about unsaved changes. */
-  export function closeCalendar(): boolean {
-    if (showCalendar && calendarModal) return calendarModal.requestClose();
-    showCalendar = false;
-    return true;
-  }
 
   $effect(() => {
     if (showMusic) musicMounted = true;
@@ -133,10 +122,6 @@
 
 {#if showQuickNotes}
   <QuickNotesPanel onClose={() => { showQuickNotes = false; }} />
-{/if}
-
-{#if showCalendar}
-  <CalendarModal bind:this={calendarModal} onClose={() => { showCalendar = false; }} />
 {/if}
 
 {#if musicMounted}

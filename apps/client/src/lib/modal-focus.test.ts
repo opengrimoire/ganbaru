@@ -8,7 +8,6 @@ import {
   activateModalKeyboardLayer,
   installModalKeyboardRouter,
   isAppKeyboardIsolated,
-  isTopModalKeyboardLayer,
   trapModalTabKey,
 } from "./modal-focus";
 
@@ -175,18 +174,5 @@ describe("modal focus", () => {
     expect(isAppKeyboardIsolated()).toBe(true);
     releasePanel();
     expect(isAppKeyboardIsolated()).toBe(false);
-  });
-
-  it("tells a panel when a dialog opened above it owns the keyboard", () => {
-    const handlePanelKey = (): boolean => false;
-    expect(isTopModalKeyboardLayer(handlePanelKey)).toBe(false);
-    const releasePanel = activateIsolatingKeyboardLayer(handlePanelKey);
-    expect(isTopModalKeyboardLayer(handlePanelKey)).toBe(true);
-    const releaseDialog = activateModalKeyboardLayer(() => undefined);
-    expect(isTopModalKeyboardLayer(handlePanelKey)).toBe(false);
-    releaseDialog();
-    expect(isTopModalKeyboardLayer(handlePanelKey)).toBe(true);
-    releasePanel();
-    expect(isTopModalKeyboardLayer(handlePanelKey)).toBe(false);
   });
 });

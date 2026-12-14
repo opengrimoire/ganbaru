@@ -478,7 +478,6 @@ describe("title bar visibility helpers", () => {
       [...TITLE_BAR_CONTROL_IDS].sort(),
     );
     expect(DEFAULT_TITLE_BAR_VISIBILITY.performance).toBe(false);
-    expect(DEFAULT_TITLE_BAR_VISIBILITY.calendar).toBe(false);
   });
 
   it("parses stored booleans and fills missing values with defaults", () => {

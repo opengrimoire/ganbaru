@@ -78,7 +78,6 @@ export const titleBar = {
   control: {
     pomodoro: "Pomodoro",
     quickNotes: "Notas rápidas",
-    calendar: "Calendario",
     music: "Música",
     theme: "Cambio de tema",
     performance: "Diagnóstico",

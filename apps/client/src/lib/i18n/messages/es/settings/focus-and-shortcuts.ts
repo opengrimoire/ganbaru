@@ -106,6 +106,7 @@ export const focusAndShortcuts = {
       openChatCommandMenu: "Abrir menú de comandos de Chat",
       toggleMusicPanel: "Abrir o cerrar el panel de música",
       toggleQuickNotes: "Abrir o cerrar Notas rápidas",
+      toggleNotifications: "Abrir o cerrar notificaciones",
       openOrCloseSettings: "Abrir o cerrar ajustes",
       zoomIn: "Aumentar zoom",
       zoomOut: "Reducir zoom",

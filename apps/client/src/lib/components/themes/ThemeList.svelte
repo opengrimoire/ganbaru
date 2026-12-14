@@ -18,6 +18,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ActionToast from "$lib/components/ui/ActionToast.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
   import {
     pickThemeJsonFile,
     saveThemeJsonFile,
@@ -39,8 +40,8 @@
     pending: boolean;
   } | undefined>(undefined);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  const quickToggleShortcuts = ["Mod + Shift + L"] as const;
-  const themePickerShortcuts = ["Mod + Shift + O"] as const;
+  const quickToggleShortcuts = [TITLE_BAR_SHORTCUTS.themeToggle] as const;
+  const themePickerShortcuts = [TITLE_BAR_SHORTCUTS.themePicker] as const;
 
   const orderedThemes = $derived.by(() => {
     const all = Object.values(themeStore.registry);

@@ -1,5 +1,6 @@
 import { shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
 import type { Translate } from "$lib/i18n/translator.svelte";
+import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 
 export interface ShortcutItem {
   keys: string[];
@@ -25,16 +26,17 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = Object.freeze([
       { keys: ["Mod + Shift + Tab", "Mod + Page up"], action: "Previous tab" },
       { keys: ["Alt + 1-8"], action: "Go to tab by position" },
       { keys: ["Alt + 9"], action: "Go to last tab" },
-      { keys: ["Mod + Shift + M"], action: "Toggle music panel" },
-      { keys: ["Mod + Shift + N"], action: "Toggle Quick notes" },
+      { keys: [TITLE_BAR_SHORTCUTS.music], action: "Toggle music panel" },
+      { keys: [TITLE_BAR_SHORTCUTS.quickNotes], action: "Toggle Quick notes" },
+      { keys: [TITLE_BAR_SHORTCUTS.notifications], action: "Toggle notifications" },
       { keys: ["Mod + Shift + B"], action: "Toggle sidebar" },
-      { keys: ["Mod + ,"], action: "Open or close settings" },
+      { keys: [TITLE_BAR_SHORTCUTS.settings], action: "Open or close settings" },
       { keys: ["Mod + +"], action: "Zoom in" },
       { keys: ["Mod + -"], action: "Zoom out" },
       { keys: ["Mod + 0"], action: "Reset zoom" },
-      { keys: ["Mod + Shift + L"], action: "Toggle light/dark mode" },
-      { keys: ["Mod + Shift + O"], action: "Open theme picker" },
-      { keys: ["Mod + Shift + D"], action: "Toggle diagnostics panel" },
+      { keys: [TITLE_BAR_SHORTCUTS.themeToggle], action: "Toggle light/dark mode" },
+      { keys: [TITLE_BAR_SHORTCUTS.themePicker], action: "Open theme picker" },
+      { keys: [TITLE_BAR_SHORTCUTS.diagnostics], action: "Toggle diagnostics panel" },
       { keys: ["F12", "Ctrl + Shift + I"], action: "Toggle DevTools (dev only)" },
       { keys: ["Mod + Shift + W"], action: "Close app" },
       { keys: ["F1"], action: "Open shortcuts" },
@@ -193,6 +195,8 @@ function localizedAction(action: string, t: Translate): string {
       return t("settings.shortcuts.action.openChatCommandMenu");
     case "Toggle Quick notes":
       return t("settings.shortcuts.action.toggleQuickNotes");
+    case "Toggle notifications":
+      return t("settings.shortcuts.action.toggleNotifications");
     case "Toggle music panel":
       return t("settings.shortcuts.action.toggleMusicPanel");
     case "Open or close settings":

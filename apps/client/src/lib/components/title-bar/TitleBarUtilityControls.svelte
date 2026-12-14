@@ -9,11 +9,13 @@
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import type { TitleBarControlId } from "$lib/stores/preference-options";
   import { cn } from "$lib/utils";
+  import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
   import TitleBarNotifications from "./TitleBarNotifications.svelte";
 
   let {
     showTheme,
     showPerformance,
+    notificationsAvailable,
     showNotificationsControl,
     showSettings,
     themeIsDark,
@@ -31,7 +33,9 @@
   }: {
     showTheme: boolean;
     showPerformance: boolean;
-    /** Whether this window shows the notifications button, which only the main window has. */
+    /** Whether this window has the notifications list, which only the main window does. */
+    notificationsAvailable: boolean;
+    /** Whether the notifications button shows; the list still opens from its shortcut while it is hidden. */
     showNotificationsControl: boolean;
     showSettings: boolean;
     themeIsDark: boolean;
@@ -74,8 +78,8 @@
         title={lockedByThemeEditor
           ? t("titleBar.theme.disabledWhileEditing")
           : themeIsDark
-            ? t("titleBar.theme.switchToLight", formatShortcut("Mod + Shift + L"))
-            : t("titleBar.theme.switchToDark", formatShortcut("Mod + Shift + L"))}
+            ? t("titleBar.theme.switchToLight", formatShortcut(TITLE_BAR_SHORTCUTS.themeToggle))
+            : t("titleBar.theme.switchToDark", formatShortcut(TITLE_BAR_SHORTCUTS.themeToggle))}
       >
         {#if themeIsDark}
           <Sun size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />
@@ -93,7 +97,7 @@
             "titlebar-icon-button flex items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent",
             TITLE_BAR_ICON_COLOR_CLASS,
           )}
-          title={t("titleBar.diagnosticsWithShortcut", formatShortcut("Mod + Shift + D"))}
+          title={t("titleBar.diagnosticsWithShortcut", formatShortcut(TITLE_BAR_SHORTCUTS.diagnostics))}
         >
           <CircleGauge size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />
         </button>
@@ -113,9 +117,10 @@
       <CircleQuestionMark size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />
     </button>
 
-    {#if showNotificationsControl}
+    {#if notificationsAvailable}
       <TitleBarNotifications
         bind:open={showNotifications}
+        showButton={showNotificationsControl}
         disabled={lockedByThemeEditor}
         onOpened={onNotificationsOpened}
       />
@@ -134,7 +139,7 @@
         )}
         title={lockedByThemeEditor
           ? t("titleBar.theme.disabledWhileEditing")
-          : t("titleBar.settingsWithShortcut", formatShortcut("Mod + ,"))}
+          : t("titleBar.settingsWithShortcut", formatShortcut(TITLE_BAR_SHORTCUTS.settings))}
         aria-label={t("titleBar.control.settings")}
       >
         <Settings size={TITLE_BAR_ICON_SIZE} strokeWidth={TITLE_BAR_ICON_STROKE_WIDTH} />

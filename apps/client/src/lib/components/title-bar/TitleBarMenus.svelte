@@ -81,7 +81,7 @@
     splitMenu: TabSplitMenu | null;
     showTitleBarMenu: boolean;
     titleBarMenuStyle: string;
-    controls: Array<{ id: TitleBarControlId; label: string }>;
+    controls: Array<{ id: TitleBarControlId; label: string; shortcut?: string }>;
     onNewTabToRight: () => void;
     onAddToNewGroup: () => void;
     onAddToGroup: (groupId: string) => void;
@@ -246,7 +246,8 @@
     oncontextmenu={(e) => { e.preventDefault(); showTitleBarMenu = false; }}
   ></div>
   <div
-    class="surface-floating surface-floating-square fixed z-50 overflow-hidden"
+    use:keepInViewport
+    class="surface-floating surface-floating-square fixed z-50 overflow-y-auto"
     style={titleBarMenuStyle}
     role="menu"
   >
@@ -259,7 +260,11 @@
           onclick={() => onToggleControl(control.id)}
           class="menu-item"
         >
-          <span class="min-w-0 flex-1 truncate">{control.label}</span>
+          <span class="min-w-0 flex-1 truncate">
+            {control.shortcut
+              ? t("titleBar.tab.withShortcut", control.label, formatShortcut(control.shortcut))
+              : control.label}
+          </span>
           {#if checked}<Check class="size-3.5 shrink-0" aria-hidden="true" />{/if}
         </button>
       {/each}

@@ -55,5 +55,8 @@ On phones the tabs live in the Projects page of the [bottom bar](../platforms/an
 | Ctrl+PageDown, Ctrl+PageUp | Next or previous tab |
 | Alt+1 to Alt+8 | Select a tab by position |
 | Alt+9 | Select the last tab |
+| Ctrl+Shift+Q | Open or close Quick notes |
+| Ctrl+Shift+N | Open or close notifications |
+| Ctrl+Shift+M | Open or close the Music panel |
 
 Ctrl+Shift+T follows the browser convention for reopening a tab, so the theme picker uses Ctrl+Shift+O.

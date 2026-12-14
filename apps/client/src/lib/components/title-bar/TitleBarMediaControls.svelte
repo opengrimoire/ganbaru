@@ -10,6 +10,7 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
+  import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 
   let {
     showPomodoro,
@@ -55,7 +56,7 @@
     `${isActive ? t("titleBar.pomodoro.remaining", pomodoro.formattedTime) : t("titleBar.control.pomodoro")}\n${musicVolumeTooltipLine}`,
   );
   const musicButtonTooltip = $derived(
-    `${t("titleBar.tab.withShortcut", t("titleBar.control.music"), formatShortcut("Mod + Shift + M"))}\n${musicVolumeTooltipLine}`,
+    `${t("titleBar.tab.withShortcut", t("titleBar.control.music"), formatShortcut(TITLE_BAR_SHORTCUTS.music))}\n${musicVolumeTooltipLine}`,
   );
 
   function toggleMenu(): void {
@@ -155,7 +156,7 @@
         "titlebar-icon-button flex items-center justify-center rounded-lg transition-colors",
         quickNotesOpen ? "bg-sidebar-accent text-foreground" : `${TITLE_BAR_ICON_COLOR_CLASS} hover:bg-sidebar-accent`,
       )}
-      title={t("titleBar.tab.withShortcut", t("titleBar.control.quickNotes"), formatShortcut("Mod + Shift + N"))}
+      title={t("titleBar.tab.withShortcut", t("titleBar.control.quickNotes"), formatShortcut(TITLE_BAR_SHORTCUTS.quickNotes))}
       aria-label={t("titleBar.control.quickNotes")}
       aria-haspopup="dialog"
       aria-expanded={quickNotesOpen}

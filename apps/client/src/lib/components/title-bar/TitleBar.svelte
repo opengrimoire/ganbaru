@@ -38,6 +38,7 @@
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
   import { flushBeforeWindowClose } from "$lib/windows/close-flush";
   import { MAIN_WINDOW_LABEL } from "$lib/windows/tab-windows";
+  import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
   import { reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
   import { MUSIC_HOST_OPEN_EVENT } from "$lib/music/host-window";
   import { preloadQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
@@ -206,6 +207,27 @@
     openMusicPanel();
   }
 
+  function openNotifications(): void {
+    showNotifications = true;
+    showQuickNotes = false;
+    showMusicPanel = false;
+    showPomodoroMenu = false;
+    showPerfMenu = false;
+    showTitleBarMenu = false;
+    showTabContextMenu = false;
+    tabContextId = null;
+    showUtilityOverflowMenu = false;
+    showThemeQuickSwitcher = false;
+    settingsLauncher.close();
+  }
+
+  /** Opens or closes the notifications list from its shortcut, where its button would work. */
+  function toggleNotifications(): void {
+    if (!isHostWindow || lockedByThemeEditor) return;
+    if (showNotifications) showNotifications = false;
+    else openNotifications();
+  }
+
   async function raiseWithMusicPanel(): Promise<void> {
     openMusicPanel();
     try {
@@ -348,6 +370,7 @@
     resetZoom: () => zoom.reset(),
     toggleMusic: toggleMusicPanel,
     toggleQuickNotes: () => { void toggleQuickNotes(); },
+    toggleNotifications,
     toggleDiagnostics: togglePerfMenu,
     openShortcutHelp: () => { if (!lockedByThemeEditor) openSettings("shortcuts"); },
   });
@@ -364,16 +387,16 @@
     },
   });
 
-  const titleBarControls: { id: TitleBarControlId; label: () => string }[] = [
+  const titleBarControls: { id: TitleBarControlId; label: () => string; shortcut?: string }[] = [
     { id: "pomodoro", label: () => t("titleBar.control.pomodoro") },
-    { id: "music", label: () => t("titleBar.control.music") },
-    { id: "theme", label: () => t("titleBar.control.theme") },
-    { id: "performance", label: () => t("titleBar.control.performance") },
-    { id: "notifications", label: () => t("titleBar.control.notifications") },
-    { id: "settings", label: () => t("titleBar.control.settings") },
+    { id: "music", label: () => t("titleBar.control.music"), shortcut: TITLE_BAR_SHORTCUTS.music },
+    { id: "theme", label: () => t("titleBar.control.theme"), shortcut: TITLE_BAR_SHORTCUTS.themeToggle },
+    { id: "performance", label: () => t("titleBar.control.performance"), shortcut: TITLE_BAR_SHORTCUTS.diagnostics },
+    { id: "notifications", label: () => t("titleBar.control.notifications"), shortcut: TITLE_BAR_SHORTCUTS.notifications },
+    { id: "settings", label: () => t("titleBar.control.settings"), shortcut: TITLE_BAR_SHORTCUTS.settings },
   ];
 
-  const TITLE_BAR_MENU_WIDTH = FLOATING_WIDTH.sm;
+  const TITLE_BAR_MENU_MAX_WIDTH = FLOATING_WIDTH.lg;
   const TAB_CONTEXT_MENU_MAX_WIDTH = 260;
   const MENU_EDGE_GAP = 8;
   const themeEditorLockedControlIds = new Set<TitleBarControlId>([
@@ -459,13 +482,15 @@
 
     const left = Math.min(
       Math.max(MENU_EDGE_GAP, e.clientX),
-      Math.max(MENU_EDGE_GAP, window.innerWidth - TITLE_BAR_MENU_WIDTH - MENU_EDGE_GAP),
+      Math.max(MENU_EDGE_GAP, window.innerWidth - FLOATING_WIDTH.sm - MENU_EDGE_GAP),
     );
     const top = Math.max(MENU_EDGE_GAP, e.clientY);
     titleBarMenuStyle = [
       `left: ${left}px`,
       `top: ${top}px`,
-      `width: ${TITLE_BAR_MENU_WIDTH}px`,
+      "width: max-content",
+      `min-width: ${FLOATING_WIDTH.sm}px`,
+      `max-width: min(${TITLE_BAR_MENU_MAX_WIDTH}px, calc(100vw - ${MENU_EDGE_GAP * 2}px))`,
       `max-height: calc(100vh - ${top + MENU_EDGE_GAP}px)`,
     ].join("; ");
     showTitleBarMenu = true;
@@ -626,7 +651,8 @@
     <TitleBarUtilityControls
       showTheme={titleBarControlVisible("theme")}
       showPerformance={titleBarControlVisible("performance")}
-      showNotificationsControl={isHostWindow && titleBarControlVisible("notifications")}
+      notificationsAvailable={isHostWindow}
+      showNotificationsControl={titleBarControlVisible("notifications")}
       showSettings={titleBarControlVisible("settings")}
       themeIsDark={theme.isDark}
       {lockedByThemeEditor}
@@ -641,14 +667,7 @@
       onTogglePerformance={togglePerfMenu}
       onOpenSettings={() => openSettings()}
       onOpenHelp={() => onboardingReplay.open()}
-      onNotificationsOpened={() => {
-        showPomodoroMenu = false;
-        showPerfMenu = false;
-        showTitleBarMenu = false;
-        showUtilityOverflowMenu = false;
-        showQuickNotes = false;
-        showMusicPanel = false;
-      }}
+      onNotificationsOpened={openNotifications}
       onActivateOverflow={activateOverflowControl}
       onOverflowOpened={() => {
         showNotifications = false;
@@ -694,6 +713,7 @@
   controls={titleBarControls.filter((control) => isHostWindow || control.id !== "notifications").map((control) => ({
     id: control.id,
     label: control.label(),
+    shortcut: control.shortcut,
   }))}
   onNewTabToRight={() => runTabContextAction((id) => tabs.newTab({ afterId: id }))}
   onAddToNewGroup={() => runTabContextAction((id) => void addTabToNewGroup(id))}

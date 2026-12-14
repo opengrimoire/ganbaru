@@ -937,6 +937,11 @@
       toggleDevtools();
       return;
     }
+    if (import.meta.env.DEV && e.key === "F9") {
+      e.preventDefault();
+      void import("$lib/music/playback-walk.dev").then(({ togglePlaybackWalk }) => togglePlaybackWalk(e.shiftKey));
+      return;
+    }
     if (isAppKeyboardIsolated()) return;
 
     const action = appNavigationShortcut(e);

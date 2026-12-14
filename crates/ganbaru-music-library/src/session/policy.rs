@@ -407,6 +407,10 @@ impl SessionPolicy {
         if !self.selection_open {
             return;
         }
+        // Temporary: the development playback walk plays every track for a moment and is not listening.
+        if cfg!(debug_assertions) && self.queue_name == "Playback walk" {
+            return;
+        }
         if let Some(item_id) = self.current_entry().and_then(|entry| entry.item_id.clone()) {
             transition.listening.push(MusicListeningUpdate {
                 playlist_id: self.playlist_id.clone(),

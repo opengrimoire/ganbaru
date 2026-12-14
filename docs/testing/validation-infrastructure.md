@@ -83,6 +83,8 @@ The machine-readable ceilings and required or forbidden module sets are authorit
 
 Both checks fail before inspecting the build when a baseline names an application source path that no longer exists, so renaming or deleting a module cannot silently disable a rule. Dependency package entries are not checked on disk because forbidden packages may be intentionally absent.
 
+Both baselines also carry `byteBudgets`: raw and gzip byte ceilings for the static closures of the desktop entry and `App`, and of the Android entry and startup union (entry, `MobileApp`, and `CalendarView`). Bytes are the emitted JavaScript chunks of each closure, gzip measured per chunk at the zlib default level. A budget is the measurement plus 0.5 percent and only moves down, so bundle growth fails the contract even when the module count holds.
+
 Ceilings are set to the measured import graph without extra headroom, so an unexpected eager import fails the contract. Raising a ceiling requires a concrete user-visible rationale. Record the reason in the change, not as a chronology in this document. Uncommon panels and heavy layouts, such as Notes database layouts, link editing, and deletion confirmation, stay behind lazy boundaries so initial routes remain small.
 
 ## Android project and pull request build

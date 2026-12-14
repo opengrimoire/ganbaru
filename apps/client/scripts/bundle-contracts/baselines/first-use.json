@@ -362,5 +362,19 @@
     "src/lib/stores/mobile-back-stack.svelte.ts",
     "/node_modules/react/",
     "/node_modules/react-dom/"
+  ],
+  "byteBudgets": [
+    {
+      "name": "entry",
+      "roots": ["src/main.ts"],
+      "maxRawBytes": 792484,
+      "maxGzipBytes": 244036
+    },
+    {
+      "name": "app",
+      "roots": ["src/App.svelte"],
+      "maxRawBytes": 5626021,
+      "maxGzipBytes": 1671783
+    }
   ]
 }

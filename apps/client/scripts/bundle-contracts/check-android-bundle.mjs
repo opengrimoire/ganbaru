@@ -2,17 +2,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertBaselinePathsExist, baselineEntries, clientFileSystem } from "./baseline-paths.mjs";
+import { evaluateByteBudgets, readByteBudgets } from "./byte-budgets.mjs";
 import { staticChunkCycleFailures } from "./chunk-cycles.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const clientDir = path.resolve(scriptDir, "..", "..");
-const metadataPath = path.join(
-  clientDir,
-  ".bundle-contracts",
-  "android",
-  "first-use-bundle-metadata.json",
-);
+const outputDir = path.join(clientDir, ".bundle-contracts", "android");
+const metadataPath = path.join(outputDir, "first-use-bundle-metadata.json");
 const baselinePath = path.join(scriptDir, "baselines", "android.json");
+const byteBudgetNames = ["entry", "startup"];
 const requiredDestinationNames = [
   "shell",
   "calendar",
@@ -128,6 +126,7 @@ function readBaseline(value) {
       ),
       "Android forbiddenModuleSubstrings",
     ),
+    byteBudgets: readByteBudgets(root.byteBudgets, byteBudgetNames, "Android bundle"),
   };
 }
 
@@ -204,6 +203,9 @@ assertBaselinePathsExist("Android bundle", [
   ...baselineEntries("requiredMobileModules", baseline.requiredMobileModules, "exact"),
   ...baselineEntries("forbiddenModules", baseline.forbiddenModules, "exact"),
   ...baselineEntries("forbiddenModuleSubstrings", baseline.forbiddenModuleSubstrings, "pattern"),
+  ...baseline.byteBudgets.flatMap((budget) => (
+    baselineEntries(`byteBudgets ${budget.name} roots`, budget.roots, "exact")
+  )),
 ], clientFileSystem(clientDir));
 const chunks = readChunks(await readJson(metadataPath));
 const chunksByFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
@@ -263,6 +265,9 @@ for (const substring of baseline.forbiddenModuleSubstrings) {
   }
 }
 
+const byteBudgetResult = evaluateByteBudgets(baseline.byteBudgets, chunks, outputDir, "Android");
+failures.push(...byteBudgetResult.failures);
+
 if (failures.length > 0) {
   throw new Error(
     `Android bundle contract failed:\n${failures.map((failure) => `- ${failure}`).join("\n")}`,
@@ -277,4 +282,5 @@ console.log(JSON.stringify({
   destinations: destinationResults,
   requiredMobileModules: baseline.requiredMobileModules.length,
   forbiddenRules: baseline.forbiddenModules.length + baseline.forbiddenModuleSubstrings.length,
+  byteBudgets: byteBudgetResult.measured,
 }, null, 2));

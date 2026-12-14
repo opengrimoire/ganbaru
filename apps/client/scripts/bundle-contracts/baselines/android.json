@@ -209,5 +209,23 @@
     "/node_modules/shiki/",
     "/node_modules/react/",
     "/node_modules/react-dom/"
+  ],
+  "byteBudgets": [
+    {
+      "name": "entry",
+      "roots": ["src/main.ts"],
+      "maxRawBytes": 752556,
+      "maxGzipBytes": 232163
+    },
+    {
+      "name": "startup",
+      "roots": [
+        "src/main.ts",
+        "src/MobileApp.svelte",
+        "src/lib/components/calendar/CalendarView.svelte"
+      ],
+      "maxRawBytes": 1584156,
+      "maxGzipBytes": 490210
+    }
   ]
 }

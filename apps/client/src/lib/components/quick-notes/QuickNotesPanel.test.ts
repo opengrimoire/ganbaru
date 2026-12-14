@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteQuickNotePermanently, getQuickNote, listQuickNotes, listQuickNoteTags, setQuickNotePinned } from "$lib/api/quick-notes";
 import { invalidateQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
 import type { QuickNote } from "$lib/quick-notes/types";
-import { isAppKeyboardIsolated } from "$lib/modal-focus";
 import QuickNotesPanel from "./QuickNotesPanel.svelte";
 
 vi.mock("$lib/api/quick-notes", async (importOriginal) => ({
@@ -101,34 +100,6 @@ describe("QuickNotesPanel", () => {
     expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull();
     expect(document.querySelector('[role="dialog"][aria-label="Edit quick note"]')).toBeNull();
   });
-
-  it("shows as a region in a tab, where Escape and tab shortcuts stay with the app and the new note shortcut works", async () => {
-    vi.mocked(listQuickNoteTags).mockResolvedValue([]);
-    vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
-    target = document.createElement("div");
-    document.body.append(target);
-    const onClose = vi.fn();
-    const app = vi.fn();
-    component = mount(QuickNotesPanel, { target, props: { presentation: "tab", onClose } });
-    await vi.waitFor(() => expect(buttonWithText("Groceries")).not.toBeNull());
-    window.addEventListener("keydown", app, true);
-
-    expect(target.querySelector("[role='region']")).not.toBeNull();
-    expect(target.querySelector("[aria-modal]")).toBeNull();
-    expect(isAppKeyboardIsolated()).toBe(false);
-
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "1", altKey: true, bubbles: true, cancelable: true }));
-    expect(onClose).not.toHaveBeenCalled();
-    expect(app).toHaveBeenCalledTimes(2);
-
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "n", ctrlKey: true, bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull());
-    expect(app).toHaveBeenCalledTimes(2);
-    expect(isAppKeyboardIsolated()).toBe(true);
-    window.removeEventListener("keydown", app, true);
-  });
-
   describe("selection", () => {
     const second: QuickNote = { ...note, id: "note-b", title: "Errands", revision: 4 };
 

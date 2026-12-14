@@ -2,7 +2,6 @@
   import type { WorkspaceShownPane } from "$lib/workspace-tabs/shown-panes";
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import type { View } from "$lib/navigation";
   import {
     DEFAULT_SPLIT_RATIO,
     MIN_SPLIT_RATIO,
@@ -44,9 +43,6 @@
   } = $props();
 
   const { t } = getLocalization();
-
-  /** Views whose content surface the pane paints; Notes, Chat, and Music paint their own, and Music lets video through. */
-  const PANE_PAINTED_VIEWS: ReadonlySet<View> = new Set<View>(["calendar", "projects", "quickNotes"]);
 
   let width = $state(0);
   let height = $state(0);
@@ -149,7 +145,7 @@
       {focused}
       scope={pane.scope}
       hidden={layout === "single" && panes.length > 1 && !focused}
-      painted={pane.view === null || PANE_PAINTED_VIEWS.has(pane.view)}
+      painted={pane.view === null || pane.view === "calendar" || pane.view === "projects"}
       order={index * 2}
       basis={paneBasis(pane)}
       onFocus={() => onFocusPane(pane.tabId)}

@@ -29,9 +29,7 @@ describe("workspace tab icons", () => {
     expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: "p", item: page } })).toBe("p");
     expect(workspaceTabIconProjectId({ location: { kind: "projects", projectId: "p", item: null } })).toBe("p");
     expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: null, item: page } })).toBeNull();
-    for (const kind of ["calendar", "quickNotes", "music"] as const) {
-      expect(workspaceTabIconProjectId({ location: { kind, projectId: "p", item: null } })).toBeNull();
-    }
+    expect(workspaceTabIconProjectId({ location: { kind: "calendar", projectId: "p", item: null } })).toBeNull();
   });
 });
 
@@ -59,11 +57,10 @@ describe("workspace tab position shortcuts", () => {
 describe("workspace tab project names", () => {
   const notes = { kind: "notes" as const, projectId: "p1", item: null };
 
-  it("shows the project for every kind except standalone views", () => {
+  it("shows the project for every kind except Calendar", () => {
     expect(workspaceTabProject({ location: notes, projectTitle: "Alpha" })).toBe("Alpha");
-    for (const kind of ["calendar", "quickNotes", "music"] as const) {
-      expect(workspaceTabProject({ location: { kind, projectId: "p1", item: null }, projectTitle: "Alpha" })).toBeNull();
-    }
+    expect(workspaceTabProject({ location: { kind: "calendar", projectId: "p1", item: null }, projectTitle: "Alpha" }))
+      .toBeNull();
   });
 
   it("shows no project for a tab outside one, even with a stale cached name", () => {

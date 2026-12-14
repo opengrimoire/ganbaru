@@ -26,8 +26,6 @@ export const PLATFORM_CAPABILITIES = [
   "notes.file-export",
   "runtime.desktop-pomodoro-effects",
   "system.android-back",
-  "tab.quick-notes",
-  "tab.music",
   "window.desktop-title-bar",
   "window.detached-views",
 ] as const;
@@ -68,8 +66,6 @@ const DESKTOP_CAPABILITIES = Object.freeze([
   "storage.native-file-picker",
   "notes.file-export",
   "runtime.desktop-pomodoro-effects",
-  "tab.quick-notes",
-  "tab.music",
   "window.desktop-title-bar",
   "window.detached-views",
 ] satisfies PlatformCapability[]);

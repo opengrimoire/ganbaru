@@ -72,7 +72,7 @@
   type ProjectsStore = ReturnType<typeof import("$lib/stores/projects.svelte").getProjects>;
   type NotesStore = ReturnType<typeof import("$lib/stores/notes.svelte").getNotes>;
   type QuickNotesTrashPurgeRuntime = import("$lib/quick-notes/trash-purge-runtime").QuickNotesTrashPurgeRuntime;
-  type DeferredSurface = Exclude<View, "calendar"> | "settings" | "notifications";
+  type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music" | "notifications";
   /** A page the bar opens above itself, over the section, which stays mounted behind it. */
   type MobilePage = "quickNotes" | "music" | "settings";
   interface CalendarNotificationScheduler {
@@ -188,10 +188,7 @@
     emptyWindow: "new-tab",
     // The bar's Calendar section is the only place for the Calendar, so nobody looks for their events in two places.
     tabKinds: availableAppViews().filter((view) => view !== "calendar"),
-    showOutsideTabs: (kind) => {
-      if (kind === "quickNotes" || kind === "music") openPage(kind);
-      else showSection("calendar");
-    },
+    showOutsideTabs: () => showSection("calendar"),
     interceptNewTab: () => {
       if (!projectSetupShown || sharedScopes.roots.length > 0) return false;
       showSection("projects");
@@ -1252,7 +1249,7 @@
   {#if page === "quickNotes"}
     <div class="fixed z-50" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined} style={PAGE_FRAME_STYLE}>
       {#if QuickNotesSurface}
-        <QuickNotesSurface presentation="page" onClose={closePage} />
+        <QuickNotesSurface mobileLayout onClose={closePage} />
       {:else}
         {@render deferredSurfacePlaceholder("quickNotes", t("quickNotes.title"), closePage)}
       {/if}

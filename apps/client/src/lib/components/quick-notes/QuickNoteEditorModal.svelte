@@ -142,7 +142,6 @@
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
   import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
-  import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
@@ -1306,11 +1305,6 @@
     void requestClose();
   }
 
-  /** Lifts the desktop dialog out of its workspace pane, so it covers the title bar too; phones host it in place. */
-  function abovePane(node: HTMLElement): { destroy: () => void } | undefined {
-    return mobileLayout ? undefined : portal(node);
-  }
-
   onMount(() => {
     const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const restoreTriggerFocus = returnFocus?.matches(":focus-visible") ?? false;
@@ -1348,16 +1342,8 @@
       mounted = false;
       stopChanges?.();
       stopFileDrags?.();
+      unregister();
       deactivateMobileBack();
-      // Navigation can remove a tab while its editor is open, so edits still waiting to be saved go out now. The
-      // flusher stays registered until then, which holds a closing window for them.
-      if (savedVersion !== dirtyVersion || pendingImports > 0) {
-        void flushAll()
-          .catch((error: unknown) => console.error("A quick note could not be saved after its editor went away:", error))
-          .finally(unregister);
-      } else {
-        unregister();
-      }
       if (saveTimer) clearTimeout(saveTimer);
       window.removeEventListener("keydown", handleDialogKeydown, true);
       queueMicrotask(() => {
@@ -1432,7 +1418,6 @@
 <div
   class={mobileLayout ? "surface-backdrop fixed z-80 flex items-center justify-center" : "surface-backdrop fixed inset-0 z-80 flex items-center justify-center p-2 sm:p-4"}
   style={overlayStyle}
-  use:abovePane
   onclick={(event) => { if (event.target === event.currentTarget) void requestClose(); }}
 >
   <div

@@ -290,8 +290,8 @@
       data-music-playlist-launcher
     >
       {#if activePlaylist}<span class="grid size-3.5 shrink-0 place-items-center"><MusicPlaylistIcon icon={activePlaylist.icon} size={14} strokeWidth={1.5} /></span>{:else}<ListMusic size={14} strokeWidth={1.5} class="shrink-0" />{/if}
-      <span class="hidden min-w-0 truncate @min-[604px]/music-panel:inline">{player.activePlaylistName ?? t("music.launcher.playlists")}</span>
-      <ChevronDown size={12} class="hidden shrink-0 @min-[604px]/music-panel:block" />
+      <span class="hidden min-w-0 truncate min-[620px]:inline">{player.activePlaylistName ?? t("music.launcher.playlists")}</span>
+      <ChevronDown size={12} class="hidden shrink-0 min-[620px]:block" />
     </button>
   {/if}
 

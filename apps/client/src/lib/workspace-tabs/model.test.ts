@@ -540,10 +540,8 @@ describe("workspace tab locations", () => {
       .toBeNull();
   });
 
-  it("normalizes standalone locations and rejects unknown kinds", () => {
-    for (const kind of ["calendar", "quickNotes", "music"] as const) {
-      expect(parseWorkspaceTabLocation({ kind, projectId: "a" })).toEqual(kindLocation(kind));
-    }
+  it("normalizes Calendar locations and rejects unknown kinds", () => {
+    expect(parseWorkspaceTabLocation({ kind: "calendar", projectId: "a" })).toEqual(kindLocation("calendar"));
     expect(parseWorkspaceTabLocation({ kind: "diary" })).toBeNull();
     expect(parseWorkspaceTabLocation({ kind: "notes", projectId: 4 })).toBeNull();
     expect(parseWorkspaceTabLocation({ kind: "notes", projectId: "x".repeat(2_000) })).toBeNull();

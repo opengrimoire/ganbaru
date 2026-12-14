@@ -8,40 +8,12 @@ import {
   activateModalKeyboardLayer,
   installModalKeyboardRouter,
   isAppKeyboardIsolated,
-  registerViewKeyboardHandler,
   trapModalTabKey,
 } from "./modal-focus";
 
 describe("modal focus", () => {
   afterEach(() => {
     document.body.replaceChildren();
-  });
-
-  it("offers keys to a view ahead of the app shortcuts, except while a modal owns the keyboard", () => {
-    const uninstall = installModalKeyboardRouter();
-    const view = vi.fn((event: KeyboardEvent) => event.key === "n");
-    const app = vi.fn();
-    const unregister = registerViewKeyboardHandler(view);
-    window.addEventListener("keydown", app, true);
-    const press = (key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key }));
-
-    press("n");
-    expect(app).not.toHaveBeenCalled();
-    press("t");
-    expect(app).toHaveBeenCalledOnce();
-    expect(view).toHaveBeenCalledTimes(2);
-
-    const closeModal = activateIsolatingKeyboardLayer(() => false);
-    press("n");
-    expect(view).toHaveBeenCalledTimes(2);
-    closeModal();
-
-    unregister();
-    press("n");
-    expect(view).toHaveBeenCalledTimes(2);
-    expect(app).toHaveBeenCalledTimes(3);
-    window.removeEventListener("keydown", app, true);
-    uninstall();
   });
 
   it("wraps forward and reverse Tab navigation", () => {

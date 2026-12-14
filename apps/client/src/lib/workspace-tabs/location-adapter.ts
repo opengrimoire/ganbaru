@@ -1,4 +1,4 @@
-import { isStandaloneView, type View } from "$lib/navigation";
+import type { View } from "$lib/navigation";
 import type { WorkspaceLocationAdapter } from "$lib/stores/workspace-tabs.svelte";
 import {
   kindLocation,
@@ -161,7 +161,7 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
   const scoped = (scope: WorkspacePaneScope) => (scope === "secondary" ? secondary : primary);
   return {
     read(kind, scope = "primary") {
-      if (isStandaloneView(kind)) return kindLocation(kind);
+      if (kind === "calendar") return kindLocation(kind);
       const stores = scoped(scope);
       const projectId = stores.projects.selectedProjectId;
       return { kind, projectId, item: readItem(kind, projectId, stores) };
@@ -178,7 +178,7 @@ export function createWorkspaceLocationAdapter<TView extends { id: string }>(
       return primary.projects.contentView(projectId, item.id) ?? kind;
     },
     async apply(location, isCurrent, scope = "primary") {
-      if (isStandaloneView(location.kind)) return;
+      if (location.kind === "calendar") return;
       const stores = scoped(scope);
       const projectId = location.projectId;
       if (projectId && stores.projects.selectedProjectId !== projectId) {

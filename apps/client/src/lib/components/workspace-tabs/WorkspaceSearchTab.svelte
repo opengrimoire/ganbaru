@@ -15,7 +15,7 @@
   import type { SearchClientPlace, SearchResult, SearchRouteSegment } from "$lib/api/navigation-search";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { LocalizedError, technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
-  import { availableAppViews, isStandaloneView, isView } from "$lib/navigation";
+  import { availableAppViews, isView } from "$lib/navigation";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
   import type { ProjectViewType } from "$lib/projects/types";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
@@ -118,10 +118,10 @@
     const projectIds = projects.projects.map((project) => project.id);
     untrack(() => void chat.ensureProjectChannels(projectIds));
   });
-  /** Every standalone view tabs can show here is a place; the Projects area is one only while there is no project to land in instead. */
+  /** Calendar is a place wherever tabs can show it; the Projects area is one only while there is no project to land in instead. */
   const apps = $derived<SearchAppSource[]>(
     tabs.kinds
-      .filter((view) => isStandaloneView(view) || (view === "projects" && projects.projects.length === 0))
+      .filter((view) => view === "calendar" || (view === "projects" && projects.projects.length === 0))
       .map((view) => ({ id: view, title: workspaceTabKindLabel(view, t) })),
   );
   const places = $derived(

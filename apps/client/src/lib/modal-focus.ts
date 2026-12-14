@@ -12,15 +12,11 @@ type ModalKeyboardLayer =
   | { id: symbol; kind: "isolating"; handle: (event: KeyboardEvent) => boolean };
 
 let modalKeyboardLayers: ModalKeyboardLayer[] = [];
-let viewKeyboardHandlers: ((event: KeyboardEvent) => boolean)[] = [];
 let modalKeyboardRouterTarget: Window | null = null;
 
 function routeModalKeyboardEvent(event: KeyboardEvent): void {
   const layer = modalKeyboardLayers.at(-1);
-  if (!layer) {
-    if (viewKeyboardHandlers.some((handle) => handle(event))) event.stopImmediatePropagation();
-    return;
-  }
+  if (!layer) return;
   if (layer.kind === "isolating") {
     if (layer.handle(event)) event.stopImmediatePropagation();
     return;
@@ -63,18 +59,6 @@ export function activateIsolatingKeyboardLayer(
   handle: (event: KeyboardEvent) => boolean,
 ): () => void {
   return pushModalKeyboardLayer({ id: Symbol("isolating-keyboard-layer"), kind: "isolating", handle });
-}
-
-/**
- * Give a view first look at keyboard input ahead of the app shortcuts while no modal owns the keyboard. `handle`
- * returns whether it claimed the event, which then stops there; the view checks that its own pane is focused.
- */
-export function registerViewKeyboardHandler(handle: (event: KeyboardEvent) => boolean): () => void {
-  if (!modalKeyboardRouterTarget && typeof window !== "undefined") installModalKeyboardRouter(window);
-  viewKeyboardHandlers = [...viewKeyboardHandlers, handle];
-  return () => {
-    viewKeyboardHandlers = viewKeyboardHandlers.filter((candidate) => candidate !== handle);
-  };
 }
 
 /** Whether a modal panel owns the keyboard, so window-wide app and view shortcuts must not act. */

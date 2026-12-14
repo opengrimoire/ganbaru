@@ -3,7 +3,6 @@
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { availableAppViews } from "$lib/navigation";
-import { platformProfileFor } from "$lib/platform";
 import type { TabWindowHandlers, WorkspaceTabWindows } from "$lib/windows/tab-windows";
 import { kindLocation, type WorkspaceTab } from "$lib/workspace-tabs/model";
 import type { WorkspaceLocationAdapter, WorkspaceTabs } from "./workspace-tabs.svelte";
@@ -565,7 +564,7 @@ describe("tab menu actions", () => {
 });
 
 describe("workspace tab limits set by the shell", () => {
-  const PHONE_KINDS = availableAppViews(platformProfileFor("android")).filter((kind) => kind !== "calendar");
+  const PHONE_KINDS = availableAppViews().filter((kind) => kind !== "calendar");
 
   beforeEach(() => {
     vaultCount += 1;
@@ -601,11 +600,7 @@ describe("workspace tab limits set by the shell", () => {
     tabs.openLocation(kindLocation("calendar"), { background: true });
     getNavigation().navigate("calendar");
 
-    tabs.openLocation(kindLocation("quickNotes"));
-    tabs.openLocation(kindLocation("music"));
-
-    expect(showOutsideTabs.mock.calls)
-      .toEqual([["calendar"], ["calendar"], ["calendar"], ["calendar"], ["quickNotes"], ["music"]]);
+    expect(showOutsideTabs.mock.calls).toEqual([["calendar"], ["calendar"], ["calendar"], ["calendar"]]);
     expect(tabs.tabs).toEqual(before);
     expect(tabs.navigationRequests).toBe(requests);
     expect(getNavigation().current).toBe(PHONE_KINDS[0]);

@@ -72,9 +72,7 @@ describe("workspace location adapter", () => {
     state.viewIds.p1 = "v1";
     const adapter = createWorkspaceLocationAdapter(stores);
 
-    for (const kind of ["calendar", "quickNotes", "music"] as const) {
-      expect(adapter.read(kind)).toEqual({ kind, projectId: null, item: null });
-    }
+    expect(adapter.read("calendar")).toEqual({ kind: "calendar", projectId: null, item: null });
     expect(adapter.read("projects")).toEqual({ kind: "projects", projectId: "p1", item: { type: "project-view", id: "v1" } });
     expect(adapter.read("notes")).toEqual({ kind: "notes", projectId: "p1", item: { type: "notes-page", id: "page" } });
     expect(adapter.read("chat")).toEqual({ kind: "chat", projectId: "p1", item: { type: "chat-channel", id: "channel" } });

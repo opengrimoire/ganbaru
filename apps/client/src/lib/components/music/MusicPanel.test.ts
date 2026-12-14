@@ -42,13 +42,6 @@ sessionApi.command.mockImplementation(async (request: NativeMusicCommand) => nat
   order: request.intent.kind === "order" ? request.intent.order : "shuffle",
 }));
 
-const pane = vi.hoisted((): { scope: "primary" | "secondary" } => ({ scope: "primary" }));
-
-vi.mock("$lib/workspace-tabs/pane-scope", async (importOriginal) => ({
-  ...await importOriginal<typeof import("$lib/workspace-tabs/pane-scope")>(),
-  getWorkspacePaneScope: () => pane.scope,
-}));
-
 const snoozeApi = vi.hoisted(() => ({
   getMusicInspectorDetail: vi.fn(),
   removeMusicSnooze: vi.fn().mockResolvedValue(undefined),
@@ -93,7 +86,6 @@ describe("MusicPanel", () => {
     target = undefined;
     vi.unstubAllGlobals();
     resizeObserverCallbacks.clear();
-    pane.scope = "primary";
     Object.assign(getMusicSourcesController(), { firstUseSession: false, firstUseFolder: { phase: "idle", folderPath: null }, loaded: false });
     const player = getMusicPlayer();
     player.setPlaylistVisible(false);
@@ -145,70 +137,6 @@ describe("MusicPanel", () => {
     component = mount(MusicPanel, { target, props: { onClose: vi.fn(), visible: false } });
     await tick();
     expect(isAppKeyboardIsolated()).toBe(false);
-  });
-
-  it("turns clear only the tab surface the playback host follows", async () => {
-    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-    target = document.createElement("div");
-    const otherTarget = document.createElement("div");
-    document.body.append(target, otherTarget);
-    const { default: MusicPanel } = await import("./MusicPanel.svelte");
-    const player = getMusicPlayer();
-    vi.spyOn(player, "playsInOtherWindow", "get").mockReturnValue(false);
-    vi.spyOn(player, "isYouTubeActive", "get").mockReturnValue(true);
-    player.currentSource = localFileSourceFromPath("/music/video.mp4");
-    const painted = (root: HTMLElement): boolean =>
-      root.querySelector<HTMLElement>("[data-music-surface-layer='workspace']")
-        ?.getAttribute("style")?.includes("background-color") === true;
-
-    component = mount(MusicPanel, { target, props: { presentation: "tab", onClose: vi.fn() } });
-    pane.scope = "secondary";
-    const other = mount(MusicPanel, { target: otherTarget, props: { presentation: "tab", onClose: vi.fn() } });
-    await tick();
-    expect([painted(target), painted(otherTarget)]).toEqual([true, false]);
-
-    await unmount(other);
-    await tick();
-    expect(painted(target)).toBe(false);
-    otherTarget.remove();
-  });
-
-  it("fills a tab without isolating the app, and claims only player keys typed in it", async () => {
-    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-    target = document.createElement("div");
-    const outside = document.createElement("button");
-    document.body.append(target, outside);
-    const { default: MusicPanel } = await import("./MusicPanel.svelte");
-    const { isAppKeyboardIsolated } = await import("$lib/modal-focus");
-    const player = getMusicPlayer();
-    const toggle = vi.spyOn(player, "togglePlay").mockResolvedValue(undefined);
-    const onClose = vi.fn();
-    const app = vi.fn();
-
-    component = mount(MusicPanel, { target, props: { presentation: "tab", onClose } });
-    await tick();
-    window.addEventListener("keydown", app, true);
-
-    const region = target.querySelector<HTMLElement>(".music-panel-root");
-    expect(region?.getAttribute("role")).toBe("region");
-    expect(region?.hasAttribute("aria-modal")).toBe(false);
-    expect(region?.style.height).toBe("");
-    expect(target.querySelector("[data-music-surface-layer='workspace']")).not.toBeNull();
-    expect(isAppKeyboardIsolated()).toBe(false);
-
-    const press = (from: HTMLElement, key: string) =>
-      from.dispatchEvent(new KeyboardEvent("keydown", { key, code: key === " " ? "Space" : "", bubbles: true, cancelable: true }));
-    press(document.body, "Escape");
-    press(outside, " ");
-    expect(onClose).not.toHaveBeenCalled();
-    expect(toggle).not.toHaveBeenCalled();
-    expect(app).toHaveBeenCalledTimes(2);
-
-    press(document.body, " ");
-    expect(toggle).toHaveBeenCalledOnce();
-    expect(app).toHaveBeenCalledTimes(2);
-    window.removeEventListener("keydown", app, true);
-    outside.remove();
   });
 
   it("shows the phone player as a page without volume controls or a close button", async () => {
@@ -338,8 +266,8 @@ describe("MusicPanel", () => {
     const stackedHeader = target.querySelector<HTMLElement>("[data-music-stacked-playlist-header]");
     expect(desktopHeader?.textContent).toContain("Playlist");
     expect(desktopHeader?.textContent).toContain("2 tracks");
-    expect(desktopHeader?.classList.contains("@min-[845px]/music-panel:w-80")).toBe(true);
-    expect(stackedHeader?.classList.contains("@min-[845px]/music-panel:hidden")).toBe(true);
+    expect(desktopHeader?.classList.contains("min-[861px]:w-80")).toBe(true);
+    expect(stackedHeader?.classList.contains("min-[861px]:hidden")).toBe(true);
   });
 
   it("removes a source queue Snooze without playing its row", async () => {

@@ -37,11 +37,8 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { cn } from "$lib/utils";
   import { formatShortcut, hasShortcutModifier } from "$lib/keyboard-shortcuts";
-  import { activateIsolatingKeyboardLayer, captureFocusReturn, registerViewKeyboardHandler } from "$lib/modal-focus";
+  import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
   import { createBackdropPress } from "$lib/utils/backdrop-press";
-  import { portal } from "$lib/utils/portal";
-  import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
-  import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import {
     musicBuilderLoader,
     type MusicBuilderComponent,
@@ -53,19 +50,14 @@
   import { technicalErrorDetail } from "$lib/i18n/user-errors";
 
   let {
-    onClose = () => undefined,
+    onClose,
     visible = true,
     presentation = "desktop",
   }: {
-    /** Closes the modal or the page; a tab closes through its own tab. */
-    onClose?: () => void;
+    onClose: () => void;
     visible?: boolean;
-    /** Where the player shows: the centered desktop modal, a page of the phone shell, or a desktop workspace tab. */
-    presentation?: "desktop" | "mobile" | "tab";
+    presentation?: "desktop" | "mobile";
   } = $props();
-
-  const paneFocused = getWorkspacePaneFocus();
-  const paneScope = getWorkspacePaneScope();
 
   const player = getMusicPlayer();
   const sources = getMusicSourcesController();
@@ -158,18 +150,6 @@
       : "680px",
   );
   const mobilePresentation = $derived(presentation === "mobile");
-  const tabPresentation = $derived(presentation === "tab");
-  /** The modal stays mounted while closed, so a Music tab beside it needs its own id. */
-  const playlistId = $derived(tabPresentation ? `music-playlist-${paneScope}` : "music-playlist");
-  /**
-   * Whether the playback host draws the media on this surface, which in a tab shows through from the layer below. The
-   * window has one host, so of two Music panes only the one whose surface it follows turns clear.
-   */
-  const mediaDrawnByHost = $derived(mediaSurface !== null && player.surfaceElement === mediaSurface && Boolean(
-    player.previousArtworkUrl
-    || (player.currentSource && !player.playsInOtherWindow && (player.isYouTubeActive || player.localHasVideo)),
-  ));
-  const tabSurfaceStyle = $derived(`box-shadow: 0 0 0 100vmax var(--cal-bg);${mediaDrawnByHost ? "" : " background-color: var(--cal-bg);"}`);
   const mobileBuilderPanelStyle = "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);";
   const desktopPanelStyle = $derived(`height: min(${panelMaximumHeight}, calc(100dvh - var(--titlebar-h) - 12px));`);
   const renderedPlaylistWindow = $derived(musicPlaylistWindow(
@@ -202,26 +182,16 @@
   });
 
   // The open panel is modal: views behind it, such as Calendar, must not act on keys typed here. Its own shortcuts
-  // and the builder's still run, since the layer claims nothing. In a tab only the builder is modal.
+  // and the builder's still run, since the layer claims nothing.
   $effect(() => {
-    if (!visible || (tabPresentation && !builderOpen)) return;
+    if (!visible) return;
     return activateIsolatingKeyboardLayer(() => false);
-  });
-
-  // A tab shares the window with the app shortcuts, so it claims only the player keys typed in its own pane.
-  $effect(() => {
-    if (!tabPresentation) return;
-    return registerViewKeyboardHandler((event) => {
-      if (!paneFocused() || !isPlayerKeyTarget(event.target)) return false;
-      handlePlayerKeydown(event);
-      return event.defaultPrevented;
-    });
   });
 
   $effect(() => {
     const surface = mediaSurface;
     if (!visible || !surface) return;
-    return player.claimSurface(tabPresentation ? `music-tab:${paneScope}` : "music-panel", surface);
+    return player.claimSurface("music-panel", surface);
   });
 
   $effect(() => {
@@ -284,7 +254,7 @@
     const media = mediaCell;
     const playlist = playlistPanel;
     const controls = playbackControls;
-    if (tabPresentation || !playlistIsVisible) {
+    if (!playlistIsVisible) {
       fittedPanelHeightPx = null;
       return;
     }
@@ -330,7 +300,6 @@
   });
 
   $effect(() => {
-    if (tabPresentation) return;
     if (visible && !previouslyVisible) {
       returnFocus = captureFocusReturn();
       void tick().then(() => {
@@ -526,37 +495,17 @@
     void player.setVolume(snappedVolume(value));
   }
 
-  /** A focused control outside the player, such as a title bar button, keeps its own keys; fullscreen media does not. */
-  function isPlayerKeyTarget(target: EventTarget | null): boolean {
-    if (!(target instanceof Node)) return true;
-    return target === document.body
-      || target === document.documentElement
-      || panel?.contains(target) === true
-      || document.fullscreenElement?.contains(target) === true;
-  }
-
-  function handleWindowKeydown(event: KeyboardEvent): void {
-    if (tabPresentation && !builderOpen) return;
-    handlePlayerKeydown(event);
-  }
-
-  function handlePlayerKeydown(event: KeyboardEvent): void {
+  function handleKeydown(event: KeyboardEvent): void {
     if (!visible) return;
     if (event.target instanceof HTMLElement && event.target.closest("[data-music-track-preferences-open]")) return;
     if (event.key === "Escape" && !mediaSurfaceFullscreen) {
       if (builderOpen) return;
-      if (tabPresentation) {
-        if (!volumeMenuOpen) return;
-        claimKeyboardShortcut(event);
-        closeVolumeMenu();
-        return;
-      }
       if (typeof document !== "undefined" && document.querySelector("[data-app-floating-surface], [data-music-track-preferences-open]")) return;
       claimKeyboardShortcut(event);
       onClose();
       return;
     }
-    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !mobilePresentation && (!tabPresentation || builderOpen)) {
+    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !mobilePresentation) {
       trapPanelFocus(event);
       return;
     }
@@ -637,11 +586,6 @@
     if (event.key.toLowerCase() === "s" && soundscapeControl) {
       claimKeyboardShortcut(event);
       soundscapeControl.toggleOpen();
-      return;
-    }
-    if (tabPresentation && event.key.toLowerCase() === "f") {
-      claimKeyboardShortcut(event);
-      window.dispatchEvent(new CustomEvent(mediaSurfaceFullscreenEvent, { detail: event }));
       return;
     }
     if (event.key.toLowerCase() === "r") {
@@ -811,11 +755,6 @@
     };
   }
 
-  /** Lifts the builder out of a workspace pane, so it covers the whole window like the modal's does. */
-  function abovePane(node: HTMLElement): { destroy: () => void } | undefined {
-    return tabPresentation ? portal(node) : undefined;
-  }
-
   function handleMediaSurfaceKeydown(event: KeyboardEvent): void {
     if (event.key === "Enter" || event.code === "Space") {
       event.preventDefault();
@@ -831,7 +770,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={handleWindowKeydown} onpointerdown={handleWindowPointerDown} />
+<svelte:window onkeydowncapture={handleKeydown} onpointerdown={handleWindowPointerDown} />
 
 <!-- Phones show the player as a page above the bottom bar that mounts while open. -->
 {#if mobilePresentation}
@@ -852,12 +791,11 @@
   {/if}
 {:else}
 <!-- The backdrop covers the title bar, so it unmounts on close, which lets the webview restore the trigger's hover at once; merely hiding it leaves hover stale until the pointer moves. -->
-{#if visible && !tabPresentation}
+{#if visible}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="surface-backdrop fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
 {/if}
-{#if !tabPresentation}
   <div
     hidden={!visible}
     class="pointer-events-none fixed inset-0 z-50 m-auto w-[min(1000px,calc(100vw-1rem))] overflow-hidden rounded-floating shadow-floating"
@@ -866,20 +804,17 @@
   >
     <div class="h-full w-full" style="background-color: var(--cal-bg);"></div>
   </div>
-{/if}
 <div
   bind:this={panel}
   hidden={!visible}
   inert={builderOpen}
   class={cn(
-    "music-panel-root flex flex-col overflow-hidden outline-none",
-    tabPresentation
-      ? "relative h-full w-full"
-      : "fixed inset-0 z-70 m-auto w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
+    "music-panel-root fixed z-70 flex flex-col overflow-hidden outline-none",
+    "inset-0 m-auto w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
   )}
-  style={tabPresentation ? undefined : desktopPanelStyle}
-  role={tabPresentation ? "region" : "dialog"}
-  aria-modal={tabPresentation ? undefined : "true"}
+  style={desktopPanelStyle}
+  role="dialog"
+  aria-modal="true"
   aria-label={t("music.title")}
   tabindex="-1"
 >
@@ -927,7 +862,7 @@
       </div>
       {#if player.parseError || player.playerError}
         <div class="relative z-10 ml-auto flex min-w-0 items-center gap-2">
-          <div class="flex min-w-0 max-w-28 items-center gap-1.5 text-[0.733333rem] text-foreground @min-[704px]/music-panel:max-w-56" role="alert" title={player.parseError ?? player.playerError ?? undefined}>
+          <div class="flex min-w-0 max-w-28 items-center gap-1.5 text-[0.733333rem] text-foreground min-[720px]:max-w-56" role="alert" title={player.parseError ?? player.playerError ?? undefined}>
             <AlertCircle class="shrink-0 text-muted-foreground" size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
             <span class="truncate">{player.parseError ?? player.playerError}</span>
           </div>
@@ -935,7 +870,7 @@
       {/if}
     </div>
     {#if playlistVisible}
-      <div data-music-desktop-playlist-header class="hidden shrink-0 items-center justify-between gap-2 px-4 @min-[845px]/music-panel:flex @min-[845px]/music-panel:w-80">
+      <div data-music-desktop-playlist-header class="hidden shrink-0 items-center justify-between gap-2 px-4 min-[861px]:flex min-[861px]:w-80">
         {#if playlistHasContent}
           <div class="flex items-center gap-2 text-[0.8rem] font-medium text-muted-foreground">
             <ListMusic size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
@@ -960,7 +895,7 @@
     class={cn(
       "music-player-grid grid min-h-0 flex-1",
       playlistVisible
-        ? "grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] grid-rows-[minmax(0,1fr)_auto] @max-[845px]/music-panel:grid-cols-1 @max-[845px]/music-panel:grid-rows-[minmax(0,1fr)_minmax(0,35%)_auto]"
+        ? "grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] grid-rows-[minmax(0,1fr)_auto] max-[860px]:grid-cols-1 max-[860px]:grid-rows-[minmax(0,1fr)_minmax(0,35%)_auto]"
         : "grid-cols-1 grid-rows-[minmax(0,1fr)_auto]",
     )}
   >
@@ -983,8 +918,6 @@
       <div
         bind:this={mediaSurface}
         class="music-media-surface relative cursor-default overflow-hidden"
-        data-music-surface-layer={tabPresentation ? "workspace" : undefined}
-        style={tabPresentation ? tabSurfaceStyle : undefined}
         role="button"
         tabindex={player.currentSource ? 0 : -1}
         aria-disabled={!player.currentSource}
@@ -1013,11 +946,7 @@
             >{t("music.nativeSession.showMainWindow")}</button>
           </div>
         {:else if player.currentSource?.kind === "local-file" && (!player.localHasVideo || player.snapshot.error)}
-          <!-- In a tab the last artwork shows from the layer below while this one loads, so this stays clear until then. -->
-          <div
-            class={["absolute inset-0 flex items-center justify-center text-muted-foreground", tabPresentation && player.previousArtworkUrl && "opacity-0"]}
-            style="background-color: var(--cal-bg);"
-          >
+          <div class="absolute inset-0 flex items-center justify-center text-muted-foreground" style="background-color: var(--cal-bg);">
             {#if player.currentArtworkUrl && !player.snapshot.error}
               <img
                 src={player.currentArtworkUrl}
@@ -1040,12 +969,12 @@
     </div>
 
     {#if playlistVisible}
-      <aside bind:this={playlistPanel} id={playlistId} class="music-playlist-panel min-h-0" style="background-color: var(--cal-bg);">
+      <aside bind:this={playlistPanel} id="music-playlist" class="min-h-0" style="background-color: var(--cal-bg);">
         <div class="flex h-full min-h-0 flex-col">
           {#if playlistHasContent}
             <div
               data-music-stacked-playlist-header
-              class="flex items-center justify-between gap-2 px-4 py-3 @min-[845px]/music-panel:hidden"
+              class="flex items-center justify-between gap-2 px-4 py-3 min-[861px]:hidden"
             >
               <div class="flex items-center gap-2 text-[0.8rem] font-medium text-muted-foreground">
                 <ListMusic size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
@@ -1109,7 +1038,7 @@
 
     <div
       bind:this={playbackControls}
-      class={cn("px-2 py-2", playlistVisible && "col-span-2 @max-[845px]/music-panel:col-span-1")}
+      class={cn("px-2 py-2", playlistVisible && "col-span-2 max-[860px]:col-span-1")}
       style="background-color: var(--cal-bg);"
     >
       {#key player.currentSource?.identity ?? "empty"}
@@ -1283,7 +1212,7 @@
             class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
             title={playlistVisible ? t("music.hidePlaylistTitle") : t("music.showPlaylistTitle")}
             aria-label={playlistVisible ? t("music.hidePlaylist") : t("music.showPlaylist")}
-            aria-controls={playlistId}
+            aria-controls="music-playlist"
             aria-expanded={playlistVisible}
           >
             <ListMusic size={musicIconSize} strokeWidth={musicIconStrokeWidth} />
@@ -1293,24 +1222,16 @@
     </div>
   </div>
 </section>
-{#if tabPresentation}
-  <div class="surface-content-edge absolute inset-0 z-20" aria-hidden="true"></div>
-{/if}
 </div>
 {/if}
 
-<!-- The builder is a modal over the player, which stays open behind it. The player's modal already dims the app; from a tab the builder dims it. Phones show it full screen. It stays mounted while closed so its views and drafts survive reopening. -->
+<!-- The builder is a modal over the player, which stays open behind it and already dims the app. Phones show it full screen. It stays mounted while closed so its views and drafts survive reopening. -->
 {#if playlistBuilderMounted || builderOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     hidden={!visible || !builderOpen}
-    class={cn(
-      "fixed z-70",
-      mobilePresentation ? "bg-background" : "inset-0 flex items-center justify-center p-2",
-      tabPresentation && "surface-backdrop",
-    )}
-    use:abovePane
+    class={cn("fixed z-70", mobilePresentation ? "bg-background" : "inset-0 flex items-center justify-center p-2")}
     style={mobilePresentation ? mobileBuilderPanelStyle : undefined}
     onpointerdown={builderBackdropPress.start}
     onclick={(event) => { if (!mobilePresentation && event.target === event.currentTarget && builderBackdropPress.isClick(event)) closePlaylistBuilder(); }}
@@ -1361,12 +1282,8 @@
 {/if}
 
 <style>
-  .music-panel-root {
-    container: music-panel / size;
-  }
-
   .music-header-title {
-    width: clamp(3rem, 24cqw, 16rem);
+    width: clamp(3rem, 22vw, 16rem);
   }
 
   .music-media-cell {
@@ -1391,7 +1308,7 @@
     display: none;
   }
 
-  @container music-panel (width <= 424px) {
+  @media (max-width: 440px) {
     .music-control-row {
       justify-content: center;
       gap: 0.5rem;
@@ -1419,7 +1336,7 @@
     }
   }
 
-  @container music-panel (width <= 304px) {
+  @media (max-width: 320px) {
     .music-control-row {
       flex-direction: column;
       gap: 0.5rem;
@@ -1431,12 +1348,12 @@
     }
   }
 
-  @container music-panel (height <= 252px) {
+  @media (max-height: 300px) {
     .music-player-grid {
       grid-template-rows: minmax(0, 1fr) auto;
     }
 
-    .music-playlist-panel {
+    .music-player-grid :global(#music-playlist) {
       display: none;
     }
   }

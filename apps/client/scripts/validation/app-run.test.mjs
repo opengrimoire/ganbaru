@@ -23,6 +23,8 @@ import {
   parseSmapsRollupPss,
   parseVoluntarySwitches,
   parseWalHeader,
+  checkSocketPaths,
+  renderLaunchRatios,
   renderTable,
   runFolders,
   sessionBusConfig,
@@ -30,6 +32,7 @@ import {
   sumPss,
   summarizeNetworkCalls,
   groupNetworkCalls,
+  tailLines,
   unchangedTourSteps,
   walBytesWritten,
   walFrameMatches,
@@ -43,13 +46,14 @@ describe("parseArgs", () => {
     const options = parseArgs(required, "/repo", "/home/me");
     expect(options).toMatchObject({
       binary: "/repo/bin/ganbaru",
-      profile: "y4",
+      commit: null,
+      profiles: ["y4"],
       work: "/repo/runs",
       repeats: DEFAULTS.repeats,
       idleMinutes: 30,
       cpuMinutes: 10,
       baseline: null,
-      baselineTarget: "/home/me/.cache/ganbaru-targets/app-run-baseline",
+      buildTarget: "/home/me/.cache/ganbaru-targets/app-run",
       strace: false,
       keep: false,
     });
@@ -65,7 +69,7 @@ describe("parseArgs", () => {
   });
 
   it("refuses missing, unknown, and invalid arguments", () => {
-    expect(() => parseArgs(["--profile", "y4", "--work", "w"], "/", "/h")).toThrow("--binary is required");
+    expect(() => parseArgs(["--profile", "y4", "--work", "w"], "/", "/h")).toThrow("either --commit or --binary");
     expect(() => parseArgs([...required, "--profile", "y9"], "/", "/h")).toThrow("unknown profile y9");
     expect(() => parseArgs([...required, "--fast"], "/", "/h")).toThrow("unknown option --fast");
     expect(() => parseArgs([...required, "--repeats"], "/", "/h")).toThrow("--repeats needs a value");
@@ -75,6 +79,16 @@ describe("parseArgs", () => {
     expect(() => parseArgs([...required, "--idle-minutes", "-1"], "/", "/h")).toThrow("integer");
     expect(() => parseArgs([...required, "--idle-minutes", "5", "--cpu-minutes", "6"], "/", "/h")).toThrow("cannot exceed");
     expect(() => parseArgs([...required, "--baseline", "a b"], "/", "/h")).toThrow("not a commit name");
+  });
+
+  it("builds a commit instead of taking a binary, never both", () => {
+    const options = parseArgs(["--commit", "HEAD", "--profile", "empty,y4,empty", "--work", "w", "--build-target", "t"], "/repo", "/h");
+    expect(options).toMatchObject({ binary: null, commit: "HEAD", profiles: ["empty", "y4"], buildTarget: "/repo/t" });
+    expect(() => parseArgs([...required, "--commit", "HEAD"], "/", "/h")).toThrow("either --commit or --binary");
+    expect(() => parseArgs([...required, "--profile", "empty,y9"], "/", "/h")).toThrow("unknown profile y9");
+    expect(() => parseArgs(["--commit", "-x", "--profile", "y4", "--work", "w"], "/", "/h")).toThrow("not a commit name");
+    expect(() => parseArgs(["--commit", "HEAD", "--work", "w"], "/", "/h")).toThrow("--profile is required");
+    expect(() => parseArgs(["--commit", "HEAD", "--profile", "y4"], "/", "/h")).toThrow("--work is required");
   });
 });
 
@@ -222,6 +236,17 @@ describe("summarizeNetworkCalls", () => {
   });
 });
 
+describe("tailLines", () => {
+  it("keeps the last non-empty lines in order", () => {
+    expect(tailLines("a\n\nb\nc\n\n", 2)).toBe("b\nc");
+  });
+
+  it("returns every line when there are fewer than asked for, and nothing for an empty log", () => {
+    expect(tailLines("only\n", 5)).toBe("only");
+    expect(tailLines("", 5)).toBe("");
+  });
+});
+
 describe("groupNetworkCalls", () => {
   it("counts calls that differ only by process and descriptor, keeping first appearance order", () => {
     const probe = "connect(36, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr(\"192.0.2.1\")}, 16) = 0";
@@ -279,7 +304,7 @@ describe("renderTable", () => {
   const options = parseArgs([...required, "--idle-minutes", "2", "--cpu-minutes", "1"], "/", "/h");
 
   it("prints one column per build with every metric row", () => {
-    const table = renderTable(options, [
+    const table = renderTable(options, "y4", [
       { label: "baseline abc1234", runs: [run(102400), run(112640)] },
       { label: "current", runs: [run(102400)] },
     ]);
@@ -297,12 +322,39 @@ describe("renderTable", () => {
 
   it("prints n/a for missing samples and lists failures and unchanged steps", () => {
     const failed = { ...run(0), launchMs: null, pss: {}, cpuSeconds: null, failure: "usable paint was not reported" };
-    const table = renderTable(options, [{ label: "current", runs: [failed, run(1024, { unchangedSteps: ["panel Mod + Shift + M"] })] }]);
+    const table = renderTable(options, "y4", [{ label: "current", runs: [failed, run(1024, { unchangedSteps: ["panel Mod + Shift + M"] })] }]);
     expect(table).toContain("| Launch to usable paint (ms) | 900 |");
     expect(table).toContain("| Calendar memory kept after 60 held week steps, all processes (MB) | 2.0 |");
-    expect(renderTable(options, [{ label: "current", runs: [failed] }])).toContain("| CPU over 1 idle min (s) | n/a |");
+    expect(renderTable(options, "y4", [{ label: "current", runs: [failed] }])).toContain("| CPU over 1 idle min (s) | n/a |");
     expect(table).toContain("- current repeat 1: usable paint was not reported");
     expect(table).toContain("- current repeat 2: panel Mod + Shift + M");
+  });
+});
+
+describe("renderLaunchRatios", () => {
+  const build = { label: "current", runs: { empty: [run(1), run(1), run(1)], y4: [run(1, { launchMs: 1200 }), run(1, { launchMs: 900 }), run(1, { launchMs: 1125 })] } };
+
+  it("divides the medians of each seeded profile by the empty one", () => {
+    expect(renderLaunchRatios([build], ["empty", "y4"])).toContain("| Launch to usable paint, `y4` over `empty` | 1.25 |");
+  });
+
+  it("prints nothing without both kinds of vault, and n/a when every launch of one failed", () => {
+    expect(renderLaunchRatios([build], ["y4"])).toBeNull();
+    expect(renderLaunchRatios([build], ["empty"])).toBeNull();
+    const failed = { label: "current", runs: { empty: [run(1, { launchMs: null })], y4: build.runs.y4 } };
+    expect(renderLaunchRatios([failed], ["empty", "y4"])).toContain("| n/a |");
+  });
+});
+
+describe("checkSocketPaths", () => {
+  it("accepts the longest root whose sockets still fit and refuses one byte more", () => {
+    const longest = `/${"w".repeat(107 - 20 - "/run".length - 1)}`;
+    expect(() => checkSocketPaths(["/w", longest])).not.toThrow();
+    expect(() => checkSocketPaths(["/w", `${longest}w`])).toThrow("--work is 1 bytes too long");
+  });
+
+  it("counts bytes, not characters", () => {
+    expect(() => checkSocketPaths([`/${"é".repeat(60)}`])).toThrow("too long");
   });
 });
 

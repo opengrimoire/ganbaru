@@ -37,12 +37,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * Usage, under the build lock because an app run must not overlap a Cargo, Vitest, or Turbo gate:
  *
  *   flock ~/.cache/ganbaru-build.lock node apps/client/scripts/validation/app-run.mjs \
- *     --binary target/release/ganbaru --profile y4 --work <folder> [--repeats 3]
+ *     --commit HEAD --profile empty,y4 --work <folder> [--repeats 3]
  *
- * Add `--baseline <commit>` to build that commit in a separate worktree and target directory
- * and run it back to back with the given binary; both are deleted when the run ends. Add
+ * `--commit` builds that commit in a separate worktree and target directory, so uncommitted
+ * edits never reach a recorded number; `--binary` takes a build that already exists instead.
+ * Add `--baseline <commit>` to build a second commit the same way and run both back to back.
+ * The worktree, the target directory, and the built copies are deleted when the run ends. Add
  * `--strace` to add one run per build, kept out of the table, that records every connect, bind,
- * sendto, and sendmsg and prints the ones that leave loopback or the throwaway folder. Run
+ * send, and accept and prints the ones that leave loopback or the throwaway folder. Keep the
+ * `--work` path short: the run's Unix sockets live under it. Run
  * `--help` for every option.
  */
 
@@ -63,7 +66,7 @@ export const DEFAULTS = Object.freeze({
   tourTimeoutMinutes: 30,
 });
 
-/** Repository files a baseline commit needs for the no-click start; older commits are refused before building. */
+/** Repository files a built commit needs for the no-click start; older commits are refused before building. */
 export const APP_RUN_SOURCES = Object.freeze([
   "apps/client/src-tauri/app/src/benchmark/app_run.rs",
   "apps/client/src/lib/benchmark/app-run/driver.ts",
@@ -100,13 +103,21 @@ const STOP_GRACE_MS = 5000;
 const FIRST_BROADWAY_DISPLAY = 40;
 const LAST_BROADWAY_DISPLAY = 99;
 const BROADWAY_BASE_PORT = 8080;
-const PRIME_TIMEOUT_MS = 120_000;
+const FAILURE_LOG_LINES = 20;
+const BUILD_WORKTREE = "worktree";
+const BUILD_BINARIES = "binaries";
+
+/** Bytes a Unix socket path may hold on Linux, without its terminating zero. */
+const MAX_SOCKET_PATH_BYTES = 107;
+/** Room for `/` and the longest socket name a run creates, Broadway's `broadway100.socket`. */
+const SOCKET_NAME_BYTES = 20;
 
 class UsageError extends Error {}
 
-const USAGE = `Usage: node apps/client/scripts/validation/app-run.mjs --binary <path> --profile <${PROFILES.join(" | ")}> --work <folder> [options]
+const USAGE = `Usage: node apps/client/scripts/validation/app-run.mjs (--commit <commit> | --binary <path>) --profile <name>[,<name>] --work <folder> [options]
 
 Options:
+  --profile <name>[,<name>]   Vaults to open, one table each: ${PROFILES.join(", ")}
   --repeats <n>               Repeats per build (default ${DEFAULTS.repeats})
   --idle-minutes <n>          Idle time after the tour before the last memory sample (default ${DEFAULTS.idleMinutes})
   --cpu-minutes <n>           Final part of the idle time that CPU, switches, and WAL bytes cover (default ${DEFAULTS.cpuMinutes})
@@ -116,15 +127,18 @@ Options:
   --calendar-settle-ms <n>    Wait after the held steps before the kept memory sample (default ${DEFAULTS.calendarSettleMs})
   --launch-timeout-s <n>      Longest wait for usable paint (default ${DEFAULTS.launchTimeoutSeconds})
   --tour-timeout-min <n>      Longest wait for the whole tour (default ${DEFAULTS.tourTimeoutMinutes})
-  --baseline <commit>         Also build this commit and run it back to back with --binary
-  --baseline-target <folder>  Cargo target folder of the baseline build (default ~/.cache/ganbaru-targets/app-run-baseline)
+  --commit <commit>           Build this commit for the current column; use it for every number that is recorded
+  --binary <path>             Take an existing build for the current column
+  --baseline <commit>         Also build this commit and run it back to back with the current column
+  --build-target <folder>     Cargo target folder of those builds, deleted afterwards (default ~/.cache/ganbaru-targets/app-run)
   --strace                    Add one traced run per build, outside the table, and print its network syscalls leaving the sandbox
   --keep                      Keep each repeat's throwaway folder`;
 
 /**
  * @typedef {object} AppRunOptions
- * @property {string} binary
- * @property {string} profile
+ * @property {string | null} binary Existing build of the current column, or null when `commit` is built.
+ * @property {string | null} commit
+ * @property {string[]} profiles
  * @property {string} work
  * @property {number} repeats
  * @property {number} idleMinutes
@@ -136,7 +150,7 @@ Options:
  * @property {number} launchTimeoutSeconds
  * @property {number} tourTimeoutMinutes
  * @property {string | null} baseline
- * @property {string} baselineTarget
+ * @property {string} buildTarget
  * @property {boolean} strace
  * @property {boolean} keep
  */
@@ -154,19 +168,19 @@ const NUMBER_OPTIONS = /** @type {const} */ ({
 });
 
 /** Options that take a value other than a number. */
-const VALUE_OPTIONS = ["--binary", "--profile", "--work", "--baseline", "--baseline-target"];
+const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--baseline", "--build-target"];
 
 /**
  * Parse command line arguments, resolving paths against `cwd`.
  * @param {readonly string[]} argv Arguments after the script path; a lone `--` is ignored.
  * @param {string} cwd Folder relative paths resolve against.
- * @param {string} home Home folder the default baseline target lives under.
+ * @param {string} home Home folder the default build target lives under.
  * @returns {AppRunOptions}
  * @throws {UsageError} On a missing, unknown, or invalid argument.
  */
 export function parseArgs(argv, cwd, home) {
   /** @type {Record<string, unknown>} */
-  const parsed = { ...DEFAULTS, baseline: null, baselineTarget: null, strace: false, keep: false };
+  const parsed = { ...DEFAULTS, binary: null, commit: null, baseline: null, buildTarget: null, strace: false, keep: false };
   const args = argv.filter((arg) => arg !== "--");
   for (let index = 0; index < args.length; index++) {
     const flag = args[index];
@@ -187,25 +201,27 @@ export function parseArgs(argv, cwd, home) {
         throw new UsageError(`${flag} must be an integer of at least ${minimum}`);
       }
       parsed[key] = number;
-    } else if (flag === "--binary" || flag === "--work" || flag === "--baseline-target") {
-      parsed[flag === "--baseline-target" ? "baselineTarget" : flag.slice(2)] = resolve(cwd, value);
+    } else if (flag === "--binary" || flag === "--work" || flag === "--build-target") {
+      parsed[flag === "--build-target" ? "buildTarget" : flag.slice(2)] = resolve(cwd, value);
     } else if (flag === "--profile") {
-      if (!PROFILES.includes(value)) throw new UsageError(`unknown profile ${value}`);
-      parsed.profile = value;
-    } else if (flag === "--baseline") {
-      if (!/^[0-9A-Za-z._/~^-]+$/.test(value)) throw new UsageError(`${value} is not a commit name`);
-      parsed.baseline = value;
+      const profiles = [...new Set(value.split(","))];
+      const unknown = profiles.find((profile) => !PROFILES.includes(profile));
+      if (unknown !== undefined) throw new UsageError(`unknown profile ${unknown}`);
+      parsed.profiles = profiles;
+    } else if (flag === "--commit" || flag === "--baseline") {
+      if (!/^[0-9A-Za-z][0-9A-Za-z._/~^-]*$/.test(value)) throw new UsageError(`${value} is not a commit name`);
+      parsed[flag.slice(2)] = value;
     } else {
       throw new UsageError(`unknown option ${flag}`);
     }
   }
-  for (const required of ["binary", "profile", "work"]) {
-    if (typeof parsed[required] !== "string") throw new UsageError(`--${required} is required`);
-  }
+  if ((parsed.binary === null) === (parsed.commit === null)) throw new UsageError("give either --commit or --binary");
+  if (parsed.profiles === undefined) throw new UsageError("--profile is required");
+  if (parsed.work === undefined) throw new UsageError("--work is required");
   if (/** @type {number} */ (parsed.cpuMinutes) > /** @type {number} */ (parsed.idleMinutes)) {
     throw new UsageError("--cpu-minutes cannot exceed --idle-minutes");
   }
-  parsed.baselineTarget ??= join(home, ".cache", "ganbaru-targets", "app-run-baseline");
+  parsed.buildTarget ??= join(home, ".cache", "ganbaru-targets", "app-run");
   return /** @type {AppRunOptions} */ (/** @type {unknown} */ (parsed));
 }
 
@@ -487,15 +503,16 @@ export function metricRows(options) {
 }
 
 /**
- * The Markdown table of every build's runs, one column per build.
+ * The Markdown table of every build's runs on one profile, one column per build.
  * @param {AppRunOptions} options
+ * @param {string} profile
  * @param {readonly { label: string, runs: readonly RunResult[] }[]} builds
  * @returns {string}
  */
-export function renderTable(options, builds) {
+export function renderTable(options, profile, builds) {
   const header = ["Metric", ...builds.map((build) => `${build.label} (${build.runs.length} runs)`)];
   const lines = [
-    `App runs on profile \`${options.profile}\`: median (range) over repeats.`,
+    `App runs on profile \`${profile}\`: median (range) over repeats.`,
     "",
     `| ${header.join(" | ")} |`,
     `| ${header.map(() => "---").join(" | ")} |`,
@@ -518,6 +535,46 @@ export function renderTable(options, builds) {
     .filter((line) => line !== null));
   if (unchanged.length > 0) lines.push("", "Tour steps that changed no element count:", ...unchanged);
   return lines.join("\n");
+}
+
+/**
+ * How much longer each seeded vault takes to usable paint than the empty one, from the medians.
+ * @param {readonly { label: string, runs: Readonly<Record<string, readonly RunResult[]>> }[]} builds Runs by profile.
+ * @param {readonly string[]} profiles
+ * @returns {string | null} Null unless `empty` ran together with another profile.
+ */
+export function renderLaunchRatios(builds, profiles) {
+  const seeded = profiles.filter((profile) => profile !== "empty");
+  if (seeded.length === profiles.length || seeded.length === 0) return null;
+  const median = (/** @type {readonly RunResult[]} */ runs) =>
+    spread(runs.map((run) => run.launchMs).filter((value) => value !== null).map(Number))?.median ?? null;
+  const lines = [
+    `| Metric | ${builds.map((build) => build.label).join(" | ")} |`,
+    `| --- | ${builds.map(() => "---").join(" | ")} |`,
+  ];
+  for (const profile of seeded) {
+    const cells = builds.map((build) => {
+      const empty = median(build.runs.empty);
+      const value = median(build.runs[profile]);
+      return empty === null || value === null ? "n/a" : (value / empty).toFixed(2);
+    });
+    lines.push(`| Launch to usable paint, \`${profile}\` over \`empty\` | ${cells.join(" | ")} |`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Refuses run folders whose Unix sockets would exceed the kernel's path limit, which the session
+ * bus and Broadway otherwise only report after the builds are done.
+ * @param {readonly string[]} roots Root of every run.
+ * @throws {UsageError}
+ */
+export function checkSocketPaths(roots) {
+  const limit = MAX_SOCKET_PATH_BYTES - SOCKET_NAME_BYTES;
+  for (const root of roots) {
+    const excess = Buffer.byteLength(runFolders(root).runtime) - limit;
+    if (excess > 0) throw new UsageError(`--work is ${excess} bytes too long for the Unix sockets under ${root}`);
+  }
 }
 
 /**
@@ -652,7 +709,30 @@ export function appRunRequest(token, nowMs, options) {
   };
 }
 
+/**
+ * The last `count` non-empty lines of `text`.
+ * @param {string} text
+ * @param {number} count
+ */
+export function tailLines(text, count) {
+  return text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(-count)
+    .join("\n");
+}
+
 // The rest of the file is the process and file system side, exercised by the app runs.
+
+/**
+ * The end of a log file, or a note that it is missing or empty.
+ * @param {string} path
+ * @param {number} count
+ */
+function logTail(path, count) {
+  const tail = tailLines(readText(path) ?? "", count);
+  return tail === "" ? `(${path} is missing or empty)` : tail;
+}
 
 /** @param {number} ms */
 function sleep(ms) {
@@ -982,23 +1062,28 @@ async function launch(folders, binary, token, trace) {
 /**
  * Launches the binary once without a vault so it writes its own app state, and returns it.
  * @param {string} work
- * @param {{ label: string, binary: string, identifier: string }} build
+ * @param {{ key: string, label: string, binary: string, identifier: string }} build
+ * @param {number} timeoutMs Longest wait for the app state.
  * @param {boolean} trace Record and print network syscalls of this launch too.
  */
-async function primeAppState(work, build, trace) {
-  const folders = runFolders(join(work, "prime", slug(build.label)));
+async function primeAppState(work, build, timeoutMs, trace) {
+  const folders = runFolders(primeRoot(work, build.key));
   createFolders(folders);
   const { broadway, app } = await launch(folders, build.binary, null, trace);
   const statePath = join(folders.config, build.identifier, APP_STATE_FILE);
   try {
-    const deadline = Date.now() + PRIME_TIMEOUT_MS;
+    const deadline = Date.now() + timeoutMs;
     for (;;) {
       const text = readText(statePath);
       if (text) {
         const parsed = JSON.parse(text);
         if (typeof parsed.deviceId === "string") return /** @type {Record<string, unknown>} */ (parsed);
       }
-      if (Date.now() > deadline) throw new Error(`${build.label} wrote no app state within ${PRIME_TIMEOUT_MS} ms`);
+      const exited = app.exitCode !== null || app.signalCode !== null;
+      if (exited || Date.now() > deadline) {
+        const reason = exited ? `exited (${app.exitCode ?? app.signalCode})` : `wrote no app state within ${timeoutMs} ms`;
+        throw new Error(`${build.label} ${reason}; app log tail:\n${logTail(join(folders.root, "app.log"), FAILURE_LOG_LINES)}`);
+      }
       await sleep(POLL_MS);
     }
   } finally {
@@ -1020,9 +1105,22 @@ function printTrace(folders, label) {
   for (const { call, count } of groupNetworkCalls(summary.outside)) console.error(`  ${count} x ${call}`);
 }
 
-/** @param {string} label */
-function slug(label) {
-  return label.replace(/[^0-9A-Za-z]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+/**
+ * @param {string} work
+ * @param {string} key
+ */
+function primeRoot(work, key) {
+  return join(work, "prime", key);
+}
+
+/**
+ * @param {string} work
+ * @param {string} profile
+ * @param {string} key
+ * @param {string} runName
+ */
+function runRoot(work, profile, key, runName) {
+  return join(work, "runs", profile, `${key}-${runName}`);
 }
 
 /**
@@ -1038,7 +1136,7 @@ function prepareVault(profile, folder) {
     writeFileSync(join(folder, VAULT_MARKER_FILE), `${JSON.stringify(emptyVaultMarker(new Date().toISOString()), null, 2)}\n`);
     return;
   }
-  const result = spawnSync("pnpm", ["-w", "run", "seed:vault", "--", profile, folder], { cwd: repoRoot, stdio: "inherit" });
+  const result = spawnSync("pnpm", ["-w", "run", "seed:vault", "--", profile, folder], { cwd: repoRoot, stdio: ["ignore", 2, 2] });
   if (result.status !== 0) throw new Error(`seed:vault ${profile} failed`);
 }
 
@@ -1061,13 +1159,13 @@ function readReport(path, token) {
 /**
  * One measured repeat of `build`.
  * @param {AppRunOptions} options
- * @param {{ label: string, binary: string, identifier: string, appState: Record<string, unknown> }} build
- * @param {string} vaultTemplate
+ * @param {{ key: string, label: string, binary: string, identifier: string, appState: Record<string, unknown> }} build
+ * @param {string} profile
  * @param {string} runName Names the run's folder, such as `2` or `traced`.
  * @param {boolean} trace Run under strace; such a run only proves isolation, its numbers are skewed.
  * @returns {Promise<RunResult>}
  */
-async function runOnce(options, build, vaultTemplate, runName, trace) {
+async function runOnce(options, build, profile, runName, trace) {
   /** @type {RunResult} */
   const result = {
     launchMs: null,
@@ -1080,9 +1178,9 @@ async function runOnce(options, build, vaultTemplate, runName, trace) {
     weekSteps: null,
     failure: null,
   };
-  const folders = runFolders(join(options.work, "runs", `${slug(build.label)}-${runName}`));
+  const folders = runFolders(runRoot(options.work, profile, build.key, runName));
   createFolders(folders);
-  cpSync(vaultTemplate, folders.vault, { recursive: true });
+  cpSync(vaultTemplate(options.work, profile), folders.vault, { recursive: true });
   const configDir = join(folders.config, build.identifier);
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(configDir, APP_STATE_FILE), JSON.stringify(appStateForVault(build.appState, folders.vault)));
@@ -1142,50 +1240,78 @@ async function runOnce(options, build, vaultTemplate, runName, trace) {
 }
 
 /**
- * Builds `commit` in a fresh worktree with its own Cargo target folder.
- * @param {AppRunOptions} options
- * @param {string} worktree
+ * @param {string} work
+ * @param {string} profile
  */
-function buildBaseline(options, worktree) {
-  const commit = /** @type {string} */ (options.baseline);
-  const run = (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {string} */ cwd, /** @type {NodeJS.ProcessEnv} */ env = process.env) => {
-    const result = spawnSync(command, args, { cwd, env, stdio: "inherit" });
-    if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd}`);
-  };
+function vaultTemplate(work, profile) {
+  return join(work, "vaults", profile);
+}
+
+/**
+ * The full hash of `commit`, refused when its build could not run the measured tour.
+ * @param {string} commit
+ */
+function resolveMeasurableCommit(commit) {
+  const result = spawnSync("git", ["rev-parse", "--verify", `${commit}^{commit}`], { cwd: repoRoot, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`${commit} is not a commit of this repository`);
+  const hash = result.stdout.trim();
   for (const source of APP_RUN_SOURCES) {
-    if (spawnSync("git", ["cat-file", "-e", `${commit}:${source}`], { cwd: repoRoot }).status !== 0) {
+    if (spawnSync("git", ["cat-file", "-e", `${hash}:${source}`], { cwd: repoRoot }).status !== 0) {
       throw new Error(`${commit} has no ${source}, so its build cannot run the measured tour`);
     }
   }
-  run("git", ["worktree", "add", "--detach", worktree, commit], repoRoot);
+  return hash;
+}
+
+/**
+ * Builds `commit` from a clean checkout in `worktree` and copies the binary to `destination`, so
+ * the next commit can reuse the worktree and the compiled dependencies in the target folder.
+ * @param {string} commit
+ * @param {string} worktree
+ * @param {string} target Cargo target folder.
+ * @param {string} destination
+ * @returns {{ binary: string, identifier: string }}
+ */
+function buildCommit(commit, worktree, target, destination) {
+  const run = (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {string} */ cwd, /** @type {NodeJS.ProcessEnv} */ env = process.env) => {
+    // Build output goes to stderr, so stdout holds nothing but the tables.
+    const result = spawnSync(command, args, { cwd, env, stdio: ["ignore", 2, 2] });
+    if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd}`);
+  };
+  if (existsSync(worktree)) run("git", ["checkout", "--detach", commit], worktree);
+  else run("git", ["worktree", "add", "--detach", worktree, commit], repoRoot);
   run("pnpm", ["install", "--frozen-lockfile", "--offline"], worktree);
-  mkdirSync(options.baselineTarget, { recursive: true });
   run(
     "pnpm",
     ["--dir", "apps/client", "tauri", "build", "--no-bundle", "--", "--locked"],
     worktree,
-    { ...process.env, CARGO_TARGET_DIR: options.baselineTarget },
+    { ...process.env, CARGO_TARGET_DIR: target },
   );
-  const { binaryName } = tauriIdentity(worktree);
-  return join(options.baselineTarget, "release", binaryName);
+  const { binaryName, identifier } = tauriIdentity(worktree);
+  mkdirSync(destination, { recursive: true });
+  const binary = join(destination, binaryName);
+  cpSync(join(target, "release", binaryName), binary);
+  return { binary, identifier };
 }
 
 /**
- * Removes the baseline worktree and its target folder.
+ * Removes the build worktree, its target folder, and the built copies.
  * @param {string} worktree
  * @param {string} target
+ * @param {string} binaries
  */
-function removeBaseline(worktree, target) {
+function removeBuilds(worktree, target, binaries) {
   if (existsSync(worktree)) {
-    spawnSync("git", ["worktree", "remove", "--force", worktree], { cwd: repoRoot, stdio: "inherit" });
+    spawnSync("git", ["worktree", "remove", "--force", worktree], { cwd: repoRoot, stdio: ["ignore", 2, 2] });
     rmSync(worktree, { recursive: true, force: true });
-    spawnSync("git", ["worktree", "prune"], { cwd: repoRoot, stdio: "inherit" });
+    spawnSync("git", ["worktree", "prune"], { cwd: repoRoot, stdio: ["ignore", 2, 2] });
   }
   rmSync(target, { recursive: true, force: true });
+  rmSync(binaries, { recursive: true, force: true });
 }
 
 /**
- * Runs every build and prints the table.
+ * Runs every build on every profile and prints one table per profile.
  * @param {AppRunOptions} options
  * @returns {Promise<boolean>} Whether every repeat completed.
  */
@@ -1193,11 +1319,23 @@ async function main(options) {
   for (const tool of ["broadwayd", "dbus-run-session", ...(options.strace ? ["strace"] : [])]) {
     if (spawnSync("which", [tool]).status !== 0) throw new Error(`${tool} is not installed`);
   }
-  if (!existsSync(options.binary)) throw new Error(`${options.binary} does not exist`);
+  if (options.binary !== null && !existsSync(options.binary)) throw new Error(`${options.binary} does not exist`);
+  /** @type {{ key: string, commit: string | null }[]} */
+  const columns = [];
+  if (options.baseline) columns.push({ key: "baseline", commit: resolveMeasurableCommit(options.baseline) });
+  columns.push({ key: "current", commit: options.commit ? resolveMeasurableCommit(options.commit) : null });
+  checkSocketPaths(columns.flatMap(({ key }) => [
+    primeRoot(options.work, key),
+    ...options.profiles.flatMap((profile) => [String(options.repeats), "traced"].map((name) => runRoot(options.work, profile, key, name))),
+  ]));
+  const worktree = join(options.work, BUILD_WORKTREE);
+  const copies = join(options.work, BUILD_BINARIES);
+  const builtHere = columns.some(({ commit }) => commit !== null);
+  // Checked before the cleanup below is armed, so a folder this run did not create is never deleted.
+  const leftover = builtHere ? [worktree, copies, options.buildTarget].find((folder) => existsSync(folder)) : undefined;
+  if (leftover !== undefined) throw new Error(`${leftover} already exists; remove it or name another folder`);
   mkdirSync(options.work, { recursive: true, mode: 0o700 });
-  const worktree = join(options.work, "baseline-worktree");
-  /** @type {{ label: string, binary: string, root: string }[]} */
-  const binaries = [];
+
   const cleanup = () => {
     for (const child of liveGroups) {
       try {
@@ -1206,7 +1344,7 @@ async function main(options) {
         // Already gone.
       }
     }
-    if (options.baseline) removeBaseline(worktree, options.baselineTarget);
+    if (builtHere) removeBuilds(worktree, options.buildTarget, copies);
   };
   const onSignal = () => {
     cleanup();
@@ -1215,38 +1353,44 @@ async function main(options) {
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
   try {
-    if (options.baseline) {
-      if (existsSync(worktree) || existsSync(options.baselineTarget)) {
-        throw new Error(`${worktree} or ${options.baselineTarget} is left from an earlier run; remove it first`);
+    /** @type {{ key: string, label: string, binary: string, identifier: string }[]} */
+    const built = columns.map(({ key, commit }) => {
+      if (commit === null) {
+        const binary = realpathSync(/** @type {string} */ (options.binary));
+        return { key, label: key, binary, identifier: tauriIdentity(repoRoot).identifier };
       }
-      const short = spawnSync("git", ["rev-parse", "--short", options.baseline], { cwd: repoRoot, encoding: "utf8" }).stdout.trim();
-      binaries.push({ label: `baseline ${short}`, binary: buildBaseline(options, worktree), root: worktree });
-    }
-    binaries.push({ label: "current", binary: options.binary, root: repoRoot });
-    const vaultTemplate = join(options.work, "vaults", options.profile);
-    prepareVault(options.profile, vaultTemplate);
+      const { binary, identifier } = buildCommit(commit, worktree, options.buildTarget, join(copies, key));
+      return { key, label: `${key} ${commit.slice(0, 9)}`, binary: realpathSync(binary), identifier };
+    });
+    for (const profile of options.profiles) prepareVault(profile, vaultTemplate(options.work, profile));
     const builds = [];
-    for (const entry of binaries) {
-      const binary = realpathSync(entry.binary);
-      const { identifier } = tauriIdentity(entry.root);
-      const appState = await primeAppState(options.work, { label: entry.label, binary, identifier }, options.strace);
-      builds.push({ label: entry.label, binary, identifier, appState, runs: /** @type {RunResult[]} */ ([]) });
+    for (const build of built) {
+      const appState = await primeAppState(options.work, build, options.launchTimeoutSeconds * 1000, options.strace);
+      const runs = /** @type {Record<string, RunResult[]>} */ (Object.fromEntries(options.profiles.map((profile) => [profile, []])));
+      builds.push({ ...build, appState, runs });
     }
     if (options.strace) {
-      for (const build of builds) {
-        console.error(`app run: ${build.label}, traced run outside the table`);
-        const traced = await runOnce(options, build, vaultTemplate, "traced", true);
-        if (traced.failure) console.error(`traced run failed: ${traced.failure}`);
+      for (const profile of options.profiles) {
+        for (const build of builds) {
+          console.error(`app run: ${profile}, ${build.label}, traced run outside the table`);
+          const traced = await runOnce(options, build, profile, "traced", true);
+          if (traced.failure) console.error(`traced run failed: ${traced.failure}`);
+        }
       }
     }
-    for (let repeat = 0; repeat < options.repeats; repeat++) {
-      for (const build of builds) {
-        console.error(`app run: ${build.label}, repeat ${repeat + 1} of ${options.repeats}`);
-        build.runs.push(await runOnce(options, build, vaultTemplate, String(repeat + 1), false));
+    for (let repeat = 1; repeat <= options.repeats; repeat++) {
+      for (const profile of options.profiles) {
+        for (const build of builds) {
+          console.error(`app run: ${profile}, ${build.label}, repeat ${repeat} of ${options.repeats}`);
+          build.runs[profile].push(await runOnce(options, build, profile, String(repeat), false));
+        }
       }
     }
-    console.log(renderTable(options, builds));
-    return builds.every((build) => build.runs.every((run) => !run.failure));
+    const tables = options.profiles.map((profile) =>
+      renderTable(options, profile, builds.map((build) => ({ label: build.label, runs: build.runs[profile] }))));
+    const ratios = renderLaunchRatios(builds, options.profiles);
+    console.log([...tables, ...(ratios === null ? [] : [ratios])].join("\n\n"));
+    return builds.every((build) => Object.values(build.runs).flat().every((run) => !run.failure));
   } finally {
     cleanup();
   }

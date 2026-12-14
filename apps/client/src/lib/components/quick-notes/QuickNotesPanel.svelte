@@ -1013,6 +1013,15 @@
             onclick={() => toggleCollection("trash")}
           ><Trash2 class={mobileLayout ? "size-5" : "size-3.5"} strokeWidth={1.5} /></button>
         {/if}
+        {#if !mobileLayout}
+          <button
+            type="button"
+            aria-label={t("common.close")}
+            title={t("common.withShortcut", t("common.close"), t("common.escapeKey"))}
+            class={compactHeaderButton}
+            onclick={onClose}
+          ><X class="size-3.5" strokeWidth={1.5} /></button>
+        {/if}
       </div>
       <!-- On phones the tags sit under the buttons, and only in the notes view, since Archive and Trash do not filter by tag. -->
       {#if mobileLayout && collection === "active"}{@render tagBar()}{/if}

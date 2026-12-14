@@ -13,6 +13,7 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -28,13 +29,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * state, runtime, and documents folders all inside it, a private D-Bus session bus whose socket
  * lives there too, no system bus, no X11 or Wayland display, and a PATH without user-installed
  * provider CLIs. The app draws on a `broadwayd` display bound to 127.0.0.1 and opens a copy of a
- * measurement vault (`empty`, or `tiny`, `y1`, or `y4` from `pnpm -w run seed:vault`). A one-shot
+ * measurement vault (`empty`, or `tiny`, `y1`, or `y4` from `pnpm -w run seed:vault`) that the same
+ * build already opened once, so no launch counts creating the database or migrating it. A one-shot
  * request and the launch token let the app's no-click driver tour every main view, title bar
  * panel, and Settings section and hold Calendar's next-week key; the script samples process memory
  * at each phase the driver reports, then idles the app and measures CPU, context switches, and WAL
  * frames written.
  *
- * Usage, under the build lock because an app run must not overlap a Cargo, Vitest, or Turbo gate:
+ * Usage, under the build lock when the numbers are recorded, because a build beside it skews them:
  *
  *   flock ~/.cache/ganbaru-build.lock node apps/client/scripts/validation/app-run.mjs \
  *     --commit HEAD --profile empty,y4 --work <folder> [--repeats 3]
@@ -106,6 +108,8 @@ const BROADWAY_BASE_PORT = 8080;
 const FAILURE_LOG_LINES = 20;
 const BUILD_WORKTREE = "worktree";
 const BUILD_BINARIES = "binaries";
+const OPENED_VAULTS = "opened";
+const OPENED_VAULT_SETTLE_MS = 10_000;
 
 /** Bytes a Unix socket path may hold on Linux, without its terminating zero. */
 const MAX_SOCKET_PATH_BYTES = 107;
@@ -1157,30 +1161,21 @@ function readReport(path, token) {
 }
 
 /**
- * One measured repeat of `build`.
- * @param {AppRunOptions} options
- * @param {{ key: string, label: string, binary: string, identifier: string, appState: Record<string, unknown> }} build
- * @param {string} profile
- * @param {string} runName Names the run's folder, such as `2` or `traced`.
- * @param {boolean} trace Run under strace; such a run only proves isolation, its numbers are skewed.
- * @returns {Promise<RunResult>}
+ * @typedef {{ key: string, label: string, binary: string, identifier: string, appState: Record<string, unknown> }} PrimedBuild
  */
-async function runOnce(options, build, profile, runName, trace) {
-  /** @type {RunResult} */
-  const result = {
-    launchMs: null,
-    pss: {},
-    cpuSeconds: null,
-    voluntarySwitches: null,
-    walBytes: null,
-    tourSteps: null,
-    unchangedSteps: [],
-    weekSteps: null,
-    failure: null,
-  };
-  const folders = runFolders(runRoot(options.work, profile, build.key, runName));
+
+/**
+ * Starts `build` in a fresh run root on a copy of `vault`, with a one-shot request for the tour.
+ * @param {AppRunOptions} options
+ * @param {PrimedBuild} build
+ * @param {string} root
+ * @param {string} vault
+ * @param {boolean} trace
+ */
+async function startAppRun(options, build, root, vault, trace) {
+  const folders = runFolders(root);
   createFolders(folders);
-  cpSync(vaultTemplate(options.work, profile), folders.vault, { recursive: true });
+  cpSync(vault, folders.vault, { recursive: true });
   const configDir = join(folders.config, build.identifier);
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(configDir, APP_STATE_FILE), JSON.stringify(appStateForVault(build.appState, folders.vault)));
@@ -1193,6 +1188,69 @@ async function runOnce(options, build, profile, runName, trace) {
   const token = randomBytes(16).toString("hex");
   writeFileSync(join(configDir, REQUEST_FILE), JSON.stringify(appRunRequest(token, Date.now(), options)));
   const { broadway, app } = await launch(folders, build.binary, token, trace);
+  return { folders, configDir, token, broadway, app };
+}
+
+/**
+ * Opens a copy of the profile's vault once with `build` and keeps it for the measured repeats.
+ * Creating the database, applying migrations the seed does not have, and first-open work would
+ * otherwise count in every launch, the empty vault's above all.
+ * @param {AppRunOptions} options
+ * @param {PrimedBuild} build
+ * @param {string} profile
+ * @returns {Promise<string>} The opened vault.
+ */
+async function openVaultOnce(options, build, profile) {
+  const { folders, configDir, token, broadway, app } = await startAppRun(
+    options, build, primeRoot(options.work, build.key), join(options.work, "vaults", profile), false,
+  );
+  try {
+    const deadline = Date.now() + options.launchTimeoutSeconds * 1000;
+    while (!readReport(join(configDir, REPORT_FILE), token)?.phases.some(({ phase }) => phase === "launched")) {
+      const exited = app.exitCode !== null || app.signalCode !== null;
+      if (exited || Date.now() > deadline) {
+        throw new Error(`${build.label} did not open the ${profile} vault; app log tail:\n${logTail(join(folders.root, "app.log"), FAILURE_LOG_LINES)}`);
+      }
+      await sleep(POLL_MS);
+    }
+    await sleep(OPENED_VAULT_SETTLE_MS);
+  } finally {
+    await stopGroup(app);
+    await stopGroup(broadway);
+  }
+  const opened = join(options.work, OPENED_VAULTS, profile, build.key);
+  rmSync(opened, { recursive: true, force: true });
+  mkdirSync(dirname(opened), { recursive: true });
+  renameSync(folders.vault, opened);
+  rmSync(folders.root, { recursive: true, force: true });
+  return opened;
+}
+
+/**
+ * One measured repeat of `build`.
+ * @param {AppRunOptions} options
+ * @param {PrimedBuild} build
+ * @param {string} profile
+ * @param {string} vault Vault to copy, already opened once by this build.
+ * @param {string} runName Names the run's folder, such as `2` or `traced`.
+ * @param {boolean} trace Run under strace; such a run only proves isolation, its numbers are skewed.
+ * @returns {Promise<RunResult>}
+ */
+async function runOnce(options, build, profile, vault, runName, trace) {
+  /** @type {RunResult} */
+  const result = {
+    launchMs: null,
+    pss: {},
+    cpuSeconds: null,
+    voluntarySwitches: null,
+    walBytes: null,
+    tourSteps: null,
+    unchangedSteps: [],
+    weekSteps: null,
+    failure: null,
+  };
+  const root = runRoot(options.work, profile, build.key, runName);
+  const { folders, configDir, token, broadway, app } = await startAppRun(options, build, root, vault, trace);
   const reportPath = join(configDir, REPORT_FILE);
   const clockTicks = Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout.trim()) || 100;
   try {
@@ -1237,14 +1295,6 @@ async function runOnce(options, build, profile, runName, trace) {
   if (trace) printTrace(folders, `${build.label} run ${runName}`);
   if (!options.keep) rmSync(folders.root, { recursive: true, force: true });
   return result;
-}
-
-/**
- * @param {string} work
- * @param {string} profile
- */
-function vaultTemplate(work, profile) {
-  return join(work, "vaults", profile);
 }
 
 /**
@@ -1345,6 +1395,7 @@ async function main(options) {
       }
     }
     if (builtHere) removeBuilds(worktree, options.buildTarget, copies);
+    rmSync(join(options.work, OPENED_VAULTS), { recursive: true, force: true });
   };
   const onSignal = () => {
     cleanup();
@@ -1362,18 +1413,25 @@ async function main(options) {
       const { binary, identifier } = buildCommit(commit, worktree, options.buildTarget, join(copies, key));
       return { key, label: `${key} ${commit.slice(0, 9)}`, binary: realpathSync(binary), identifier };
     });
-    for (const profile of options.profiles) prepareVault(profile, vaultTemplate(options.work, profile));
+    for (const profile of options.profiles) prepareVault(profile, join(options.work, "vaults", profile));
     const builds = [];
     for (const build of built) {
       const appState = await primeAppState(options.work, build, options.launchTimeoutSeconds * 1000, options.strace);
       const runs = /** @type {Record<string, RunResult[]>} */ (Object.fromEntries(options.profiles.map((profile) => [profile, []])));
-      builds.push({ ...build, appState, runs });
+      const primed = { ...build, appState };
+      /** @type {Record<string, string>} */
+      const vaults = {};
+      for (const profile of options.profiles) {
+        console.error(`app run: ${profile}, ${build.label}, first open outside the table`);
+        vaults[profile] = await openVaultOnce(options, primed, profile);
+      }
+      builds.push({ ...primed, vaults, runs });
     }
     if (options.strace) {
       for (const profile of options.profiles) {
         for (const build of builds) {
           console.error(`app run: ${profile}, ${build.label}, traced run outside the table`);
-          const traced = await runOnce(options, build, profile, "traced", true);
+          const traced = await runOnce(options, build, profile, build.vaults[profile], "traced", true);
           if (traced.failure) console.error(`traced run failed: ${traced.failure}`);
         }
       }
@@ -1382,7 +1440,7 @@ async function main(options) {
       for (const profile of options.profiles) {
         for (const build of builds) {
           console.error(`app run: ${profile}, ${build.label}, repeat ${repeat} of ${options.repeats}`);
-          build.runs[profile].push(await runOnce(options, build, profile, String(repeat), false));
+          build.runs[profile].push(await runOnce(options, build, profile, build.vaults[profile], String(repeat), false));
         }
       }
     }

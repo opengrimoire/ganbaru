@@ -13,9 +13,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCalendarNavHandle } from "$lib/calendar/nav-handle.svelte";
 import { NAV_HOLD_DELAY_MS } from "$lib/calendar/held-navigation";
-import { availableAppViews } from "$lib/navigation";
+import { availableAppViews, type View } from "$lib/navigation";
 import { SETTINGS_SECTION_IDS } from "$lib/settings/types";
+import { getChat } from "$lib/stores/chat.svelte";
 import { getNavigation } from "$lib/stores/navigation.svelte";
+import { getNotes } from "$lib/stores/notes.svelte";
 import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
 import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 import { captureBootTimings } from "../sampler";
@@ -23,6 +25,8 @@ import type { BootTimings } from "../types";
 import {
   TOUR_EXCLUSIONS,
   appRunTourSteps,
+  chatViewLoad,
+  notesViewLoad,
   parseAppRunPlan,
   shortcutKeyboardEventInit,
   tourSettingsSections,
@@ -30,6 +34,7 @@ import {
   type AppRunTourStep,
   type FinalAppRunPhase,
   type SampledAppRunPhase,
+  type ViewLoad,
 } from "./plan";
 
 /** Longest wait for the startup marks before the run reports a failure. */
@@ -38,6 +43,10 @@ const BOOT_POLL_MS = 100;
 
 /** Longest wait for the held navigation to reach its planned week steps. */
 const HELD_NAVIGATION_TIMEOUT_MS = 120_000;
+
+/** Longest wait for a view that reports its load to leave its loading state. */
+const VIEW_LOAD_TIMEOUT_MS = 60_000;
+const VIEW_LOAD_POLL_MS = 50;
 
 /**
  * Title bar panels the tour opens and closes, in title bar order. {@link TOUR_EXCLUSIONS} names
@@ -60,7 +69,18 @@ interface TourStepEvidence {
   startedAtEpochMs: number;
   elementsBefore: number;
   elementsOpen: number;
+  /** Rows the view's store holds, reported only by views in {@link VIEW_LOADS} once they loaded. */
+  loadedItems?: number;
 }
+
+/**
+ * Views that need the person identity, whose key lives in the operating system's secret store.
+ * Without one they mount and show an error, which an element count cannot tell from a loaded view.
+ */
+const VIEW_LOADS: Readonly<Partial<Record<View, () => ViewLoad>>> = {
+  notes: () => notesViewLoad(getNotes()),
+  chat: () => chatViewLoad(getChat()),
+};
 
 type ReportDetail = Record<string, unknown>;
 
@@ -125,13 +145,33 @@ function dispatchShortcut(shortcut: string): void {
   window.dispatchEvent(new KeyboardEvent("keydown", shortcutKeyboardEventInit(shortcut, navigator.platform)));
 }
 
+/**
+ * Waits until the view loaded.
+ *
+ * @returns Rows its store holds.
+ * @throws Error when the view shows a load error or keeps loading.
+ */
+async function waitForView(view: View, readLoad: () => ViewLoad): Promise<number> {
+  const deadline = performance.now() + VIEW_LOAD_TIMEOUT_MS;
+  for (;;) {
+    const load = readLoad();
+    if (load.phase === "loaded") return load.items;
+    if (load.phase === "failed") throw new Error(`view ${view} shows an error: ${load.error}`);
+    if (performance.now() > deadline) throw new Error(`view ${view} kept loading`);
+    await wait(VIEW_LOAD_POLL_MS);
+  }
+}
+
 async function runTourStep(step: AppRunTourStep, plan: AppRunPlan): Promise<TourStepEvidence> {
   const startedAtEpochMs = Date.now();
   const elementsBefore = elementCount();
   let elementsOpen: number;
+  let loadedItems: number | undefined;
   if (step.kind === "view") {
     if (!getNavigation().navigate(step.view)) throw new Error(`view ${step.view} did not open`);
     await wait(plan.tourStepMs);
+    const readLoad = VIEW_LOADS[step.view];
+    if (readLoad) loadedItems = await waitForView(step.view, readLoad);
     elementsOpen = elementCount();
   } else if (step.kind === "panel") {
     dispatchShortcut(step.shortcut);
@@ -147,7 +187,13 @@ async function runTourStep(step: AppRunTourStep, plan: AppRunPlan): Promise<Tour
     launcher.close();
     await wait(plan.tourStepMs);
   }
-  return { step: tourStepName(step), startedAtEpochMs, elementsBefore, elementsOpen };
+  return {
+    step: tourStepName(step),
+    startedAtEpochMs,
+    elementsBefore,
+    elementsOpen,
+    ...(loadedItems === undefined ? {} : { loadedItems }),
+  };
 }
 
 function dispatchRightArrow(type: "keydown" | "keyup", repeat = false): void {

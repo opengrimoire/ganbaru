@@ -19,7 +19,8 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, normalize, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
@@ -27,8 +28,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  *
  * Each repeat gets a throwaway home under the working folder: home, configuration, data, cache,
  * state, runtime, and documents folders all inside it, a private D-Bus session bus whose socket
- * lives there too, no system bus, no X11 or Wayland display, and a PATH without user-installed
- * provider CLIs. The app draws on a `broadwayd` display bound to 127.0.0.1 and opens a copy of a
+ * lives there too, a throwaway keyring served only on that bus, no system bus, no X11 or Wayland
+ * display, and a PATH without user-installed provider CLIs. Each copy of the vault starts without
+ * a person identity, so the app never opens its LAN sync listener. The app draws on a `broadwayd`
+ * display bound to 127.0.0.1 and opens a copy of a
  * measurement vault (`empty`, or `tiny`, `y1`, or `y4` from `pnpm -w run seed:vault`) that the same
  * build already opened once, so no launch counts creating the database or migrating it. A one-shot
  * request and the launch token let the app's no-click driver tour every main view, title bar
@@ -89,7 +92,7 @@ export const ALLOWED_SYSTEM_SOCKETS = Object.freeze([
 
 /** Names shared with `apps/client/src-tauri/app/src/benchmark/app_run.rs`; a test keeps them equal. */
 export const APP_RUN_ENV = "GANBARU_BENCHMARK_APP_RUN";
-export const APP_RUN_HARNESS_VERSION = 1;
+export const APP_RUN_HARNESS_VERSION = 2;
 export const MEASUREMENT_VAULT_ID = "vault-seeded-measurement";
 export const REQUEST_FILE = "benchmark-app-run-request.json";
 export const REPORT_FILE = "benchmark-app-run-report.json";
@@ -98,6 +101,30 @@ export const REPORT_FILE = "benchmark-app-run-report.json";
 export const VAULT_APP_MARKER = "ganbaru";
 export const VAULT_SCHEMA_VERSION = 2;
 
+/** Tour steps whose view needs the person identity, so each must report that it loaded. */
+export const IDENTITY_VIEW_STEPS = Object.freeze(["view notes", "view chat"]);
+
+/** Triggers that keep the person identity and contact card from being deleted. */
+const IDENTITY_TRIGGERS = Object.freeze(["contacts_local_identity_immutable_delete", "contact_card_prevent_delete"]);
+
+/**
+ * Runs the command after `$1` beside a Secret Service daemon of its own, whose control folder is
+ * `$1`. The password is random and never leaves the pipe, the keyring file lives in the run's data
+ * folder, and the daemon answers only on the session bus this script runs under. The shell stays
+ * the parent, so the daemon is never part of the app's process tree.
+ */
+export const KEYRING_LAUNCHER = `control="$1"; shift
+head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \\n' |
+  gnome-keyring-daemon --foreground --unlock --components=secrets --control-directory="$control" &
+keyring=$!
+gdbus wait --session --timeout 10 org.freedesktop.secrets || exit 1
+"$@"
+status=$?
+kill "$keyring"
+exit "$status"
+`;
+
+const VAULT_DATABASE = "ganbaru.sqlite";
 const VAULT_MARKER_FILE = "vault.json";
 const APP_STATE_FILE = "app-state.json";
 const DEVICE_PREFERENCES_FOLDER = "vault-preferences";
@@ -395,7 +422,7 @@ export function summarizeNetworkCalls(text, allowedRoot) {
       // Binding an abstract name (sd-bus autobind) reaches nothing; Broadway's socket is an
       // abstract name spelled as a path inside the run root.
       if (syscall === "bind" && path[1] === "@") continue;
-      if (path[2] === allowedRoot || path[2].startsWith(`${allowedRoot}/`)) continue;
+      if (normalize(path[2]).startsWith(`${allowedRoot}/`)) continue;
       if (path[1] === "" && ALLOWED_SYSTEM_SOCKETS.includes(path[2])) continue;
     } else if (family === "AF_INET") {
       const address = /inet_addr\("([^"]+)"\)/.exec(rest);
@@ -485,8 +512,24 @@ export function formatSpread(values, digits) {
  */
 
 /**
- * @typedef {{ step: string, startedAtEpochMs: number, elementsBefore: number, elementsOpen: number }} TourStepEvidence
+ * @typedef {{ step: string, startedAtEpochMs: number, elementsBefore: number, elementsOpen: number, loadedItems?: number }} TourStepEvidence
  */
+
+/**
+ * Why the tour does not prove that Notes and Chat showed their data, or null when it does. The
+ * driver reports `loadedItems` only after the view's store finished loading without an error.
+ * @param {readonly TourStepEvidence[]} steps
+ * @param {string} profile A seeded profile must show rows; `empty` has none.
+ * @returns {string | null}
+ */
+export function identityViewProblem(steps, profile) {
+  for (const name of IDENTITY_VIEW_STEPS) {
+    const step = steps.find((candidate) => candidate.step === name);
+    if (typeof step?.loadedItems !== "number") return `${name} did not report a loaded state`;
+    if (profile !== "empty" && step.loadedItems === 0) return `${name} loaded nothing from the seeded vault`;
+  }
+  return null;
+}
 
 /**
  * Tour steps that left the element count unchanged while open, which usually means the step
@@ -745,6 +788,47 @@ export function appRunRequest(token, nowMs, options) {
       calendarSettleMs: options.calendarSettleMs,
     },
   };
+}
+
+/**
+ * Whether the vault database has a person identity.
+ * @param {string} path
+ */
+export function hasPersonIdentity(path) {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    return database.prepare("SELECT 1 FROM contacts_local_identity").get() !== undefined;
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Deletes the person identity and contact card from a throwaway vault copy, the way restoring a
+ * backup does. With an identity in the vault the app starts its LAN sync listener at launch;
+ * without one, Notes or Chat create a new identity whose key goes to the run's own keyring, and
+ * that starts no listener.
+ * @param {string} path Database of a run's own copy, never of a stored seed.
+ * @throws {Error} When an identity is still there afterwards.
+ */
+export function removePersonIdentity(path) {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("BEGIN IMMEDIATE");
+    const definition = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?");
+    const definitions = IDENTITY_TRIGGERS.map((name) => {
+      const row = definition.get(name);
+      if (typeof row?.sql !== "string") throw new Error(`${path} has no trigger ${name}`);
+      return row.sql;
+    });
+    for (const name of IDENTITY_TRIGGERS) database.exec(`DROP TRIGGER "${name}"`);
+    database.exec("DELETE FROM contacts_local_identity; DELETE FROM contact_card;");
+    for (const sql of definitions) database.exec(sql);
+    database.exec("COMMIT");
+  } finally {
+    database.close();
+  }
+  if (hasPersonIdentity(path)) throw new Error(`${path} still has a person identity`);
 }
 
 /**
@@ -1056,25 +1140,36 @@ async function freeBroadwayDisplay() {
 }
 
 /**
- * Stops a detached process group, politely first.
+ * Sends `signal` to a process group.
+ * @param {number} group
+ * @param {NodeJS.Signals | 0} signal 0 only asks whether the group has a process.
+ * @returns {boolean} Whether the group still exists.
+ */
+function signalGroup(group, signal) {
+  try {
+    process.kill(-group, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stops a detached process group, politely first, and returns once every process of it is gone,
+ * so the keyring and the bus never outlive a run and the vault's files are closed.
  * @param {import("node:child_process").ChildProcess} child
  */
 async function stopGroup(child) {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
-  try {
-    process.kill(-child.pid, "SIGTERM");
-  } catch {
-    return;
-  }
-  const timedOut = await Promise.race([exited.then(() => false), sleep(STOP_GRACE_MS).then(() => true)]);
-  if (timedOut) {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
-      // The group is already gone.
+  if (child.pid === undefined) return;
+  for (const signal of /** @type {const} */ (["SIGTERM", "SIGKILL"])) {
+    if (!signalGroup(child.pid, signal)) return;
+    const deadline = Date.now() + STOP_GRACE_MS;
+    while (Date.now() < deadline) {
+      await sleep(50);
+      if (!signalGroup(child.pid, 0)) return;
     }
   }
+  throw new Error(`process group ${child.pid} did not stop`);
 }
 
 /** @type {Set<import("node:child_process").ChildProcess>} */
@@ -1131,7 +1226,10 @@ async function launch(folders, binary, token, trace) {
   const socket = join(folders.runtime, `broadway${display + 1}.socket`);
   const deadline = Date.now() + 10_000;
   while (!existsSync(socket) && Date.now() < deadline) await sleep(50);
-  const command = ["dbus-run-session", "--config-file", join(folders.root, "session-bus.conf"), "--", binary];
+  const command = [
+    "dbus-run-session", "--config-file", join(folders.root, "session-bus.conf"), "--",
+    "/bin/sh", "-c", KEYRING_LAUNCHER, "keyring-launcher", join(folders.runtime, "keyring"), binary,
+  ];
   const traced = trace
     ? ["strace", "-f", "-qq", "-ttt", "-e", `trace=${TRACED_NETWORK_CALLS.join(",")}`, "-o", join(folders.root, "strace.log"), ...command]
     : command;
@@ -1264,6 +1362,9 @@ async function startAppRun(options, build, root, vault, trace) {
   const folders = runFolders(root);
   createFolders(folders);
   cpSync(vault, folders.vault, { recursive: true });
+  const database = join(folders.vault, VAULT_DATABASE);
+  // An empty vault has no database before its first open.
+  if (existsSync(database)) removePersonIdentity(database);
   const configDir = join(folders.config, build.identifier);
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(configDir, APP_STATE_FILE), JSON.stringify(appStateForVault(build.appState, folders.vault)));
@@ -1372,6 +1473,8 @@ async function runOnce(options, build, profile, vault, runName, trace) {
       await sleep(POLL_MS);
     }
     if (main === null) throw new Error("the app's main process was not found");
+    const identityProblem = identityViewProblem(steps, profile);
+    if (identityProblem !== null) throw new Error(identityProblem);
     await sleep((options.idleMinutes - options.cpuMinutes) * 60_000);
     const before = sampleCpu(main);
     result.walBytes = await measureWalBytes([folders.vault, configDir], options.cpuMinutes * 60_000);
@@ -1384,6 +1487,9 @@ async function runOnce(options, build, profile, vault, runName, trace) {
   } finally {
     await stopGroup(app);
     await stopGroup(broadway);
+  }
+  if (result.failure === null && !hasPersonIdentity(join(folders.vault, VAULT_DATABASE))) {
+    result.failure = "Notes and Chat created no person identity";
   }
   if (trace) checkTrace(folders, `${build.label} run ${runName}`, steps);
   if (!options.keep) rmSync(folders.root, { recursive: true, force: true });
@@ -1487,7 +1593,7 @@ function removeBuilds(worktree, target) {
  * @returns {Promise<boolean>} Whether every repeat completed.
  */
 async function main(options) {
-  for (const tool of ["broadwayd", "dbus-run-session", ...(options.strace ? ["strace"] : [])]) {
+  for (const tool of ["broadwayd", "dbus-run-session", "gnome-keyring-daemon", "gdbus", ...(options.strace ? ["strace"] : [])]) {
     if (spawnSync("which", [tool]).status !== 0) throw new Error(`${tool} is not installed`);
   }
   if (options.binary !== null && !existsSync(options.binary)) throw new Error(`${options.binary} does not exist`);

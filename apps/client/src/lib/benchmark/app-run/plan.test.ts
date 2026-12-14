@@ -4,6 +4,8 @@ import { titleBarShortcutAction, TITLE_BAR_SHORTCUTS } from "$lib/windows/title-
 import {
   TOUR_EXCLUSIONS,
   appRunTourSteps,
+  chatViewLoad,
+  notesViewLoad,
   parseAppRunPlan,
   shortcutKeyboardEventInit,
   tourSettingsSections,
@@ -28,6 +30,38 @@ describe("parseAppRunPlan", () => {
     expect(() => parseAppRunPlan({ ...PLAN, sampleHoldMs: -1 })).toThrow("sampleHoldMs");
     expect(() => parseAppRunPlan({ ...PLAN, calendarSettleMs: 1.5 })).toThrow("calendarSettleMs");
     expect(() => parseAppRunPlan({ ...PLAN, calendarWeekSteps: "60" })).toThrow("calendarWeekSteps");
+  });
+});
+
+describe("notesViewLoad", () => {
+  const loaded = { loaded: true, loading: false, loadError: null, navigationPages: [{}, {}] };
+
+  it("counts the pages of a loaded workspace, none in an empty vault", () => {
+    expect(notesViewLoad(loaded)).toEqual({ phase: "loaded", items: 2 });
+    expect(notesViewLoad({ ...loaded, navigationPages: [] })).toEqual({ phase: "loaded", items: 0 });
+  });
+
+  it("waits while the workspace or a page loads and fails on any load error", () => {
+    expect(notesViewLoad({ ...loaded, loaded: false })).toEqual({ phase: "loading" });
+    expect(notesViewLoad({ ...loaded, loading: true })).toEqual({ phase: "loading" });
+    expect(notesViewLoad({ ...loaded, loadError: "create person identity" })).toEqual({ phase: "failed", error: "create person identity" });
+  });
+});
+
+describe("chatViewLoad", () => {
+  const loaded = { loaded: true, loading: false, error: null, channelMessagesLoading: false, channelMessagesError: null, channelMessages: [{}] };
+
+  it("counts the shown channel's messages, none without a channel", () => {
+    expect(chatViewLoad(loaded)).toEqual({ phase: "loaded", items: 1 });
+    expect(chatViewLoad({ ...loaded, channelMessages: [] })).toEqual({ phase: "loaded", items: 0 });
+  });
+
+  it("waits for the store and the channel and fails on an error of either", () => {
+    expect(chatViewLoad({ ...loaded, loaded: false })).toEqual({ phase: "loading" });
+    expect(chatViewLoad({ ...loaded, loading: true })).toEqual({ phase: "loading" });
+    expect(chatViewLoad({ ...loaded, channelMessagesLoading: true })).toEqual({ phase: "loading" });
+    expect(chatViewLoad({ ...loaded, loaded: false, error: "open Chat database" })).toEqual({ phase: "failed", error: "open Chat database" });
+    expect(chatViewLoad({ ...loaded, channelMessagesError: "read failed" })).toEqual({ phase: "failed", error: "read failed" });
   });
 });
 

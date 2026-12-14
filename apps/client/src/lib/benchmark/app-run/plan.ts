@@ -28,6 +28,45 @@ export type AppRunTourStep =
   | { kind: "panel"; shortcut: string }
   | { kind: "settings"; section: SectionId };
 
+/** Where a view stands between opening and showing its data. */
+export type ViewLoad =
+  | { phase: "loading" }
+  | { phase: "failed"; error: string }
+  | { phase: "loaded"; items: number };
+
+/** The Notes store fields that tell its load state. */
+export interface NotesLoadFields {
+  loaded: boolean;
+  loading: boolean;
+  loadError: string | null;
+  navigationPages: readonly unknown[];
+}
+
+/** The Chat store fields that tell its load state and the shown channel's. */
+export interface ChatLoadFields {
+  loaded: boolean;
+  loading: boolean;
+  error: string | null;
+  channelMessagesLoading: boolean;
+  channelMessagesError: string | null;
+  channelMessages: readonly unknown[];
+}
+
+/** Where Notes stands; its items are the pages of its navigation. */
+export function notesViewLoad(notes: NotesLoadFields): ViewLoad {
+  if (notes.loadError !== null) return { phase: "failed", error: notes.loadError };
+  if (!notes.loaded || notes.loading) return { phase: "loading" };
+  return { phase: "loaded", items: notes.navigationPages.length };
+}
+
+/** Where Chat stands; its items are the messages of the shown channel. */
+export function chatViewLoad(chat: ChatLoadFields): ViewLoad {
+  const error = chat.error ?? chat.channelMessagesError;
+  if (error !== null) return { phase: "failed", error };
+  if (!chat.loaded || chat.loading || chat.channelMessagesLoading) return { phase: "loading" };
+  return { phase: "loaded", items: chat.channelMessages.length };
+}
+
 /** A surface the tour leaves out, with the reason. */
 export interface TourExclusion {
   surface: string;

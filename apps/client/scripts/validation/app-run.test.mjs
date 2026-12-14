@@ -1,5 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +10,7 @@ import {
   APP_RUN_HARNESS_VERSION,
   APP_RUN_SOURCES,
   DEFAULTS,
+  KEYRING_LAUNCHER,
   MEASUREMENT_VAULT_ID,
   REPORT_FILE,
   REQUEST_FILE,
@@ -18,6 +21,8 @@ import {
   classifyProcess,
   emptyVaultMarker,
   formatSpread,
+  hasPersonIdentity,
+  identityViewProblem,
   isolatedEnv,
   parseArgs,
   parseProcStat,
@@ -25,6 +30,7 @@ import {
   parseVoluntarySwitches,
   parseWalHeader,
   checkSocketPaths,
+  removePersonIdentity,
   renderLaunchRatios,
   renderTable,
   runFolders,
@@ -224,6 +230,24 @@ describe("summarizeNetworkCalls", () => {
     expect(summary.outside).toHaveLength(4);
   });
 
+  it("reports every socket of the person's own session, however its path is written", () => {
+    const root = "/tmp/runs/current-1";
+    const paths = ["/run/user/1000/bus", "/run/user/1000/keyring/control", "/var/run/dbus/system_bus_socket", "/run/dbus/system_bus_socket", `${root}/../../../run/user/1000/bus`];
+    const summary = summarizeNetworkCalls(
+      [
+        ...paths.flatMap((path) => [
+          `10 connect(3, {sa_family=AF_UNIX, sun_path="${path}"}, 110) = 0`,
+          `10 sendmsg(3, {msg_name={sa_family=AF_UNIX, sun_path="${path}"}, msg_namelen=30}, 0) = 1`,
+        ]),
+        `10 connect(3, {sa_family=AF_UNIX, sun_path=@"/run/user/1000/at-spi/bus_0"}, 110) = 0`,
+        `10 connect(3, {sa_family=AF_UNIX, sun_path="${root}/run/keyring/control"}, 110) = 0`,
+      ].join("\n"),
+      root,
+    );
+    expect(summary.outside).toHaveLength(paths.length * 2 + 1);
+    expect(summary.outside.join("\n")).not.toContain("current-1/run/keyring");
+  });
+
   it("reports multicast sends", () => {
     const summary = summarizeNetworkCalls(
       "1 sendto(9, \"x\", 1, 0, {sa_family=AF_INET, sin_port=htons(5353), sin_addr=inet_addr(\"224.0.0.251\")}, 16) = 1",
@@ -312,6 +336,79 @@ describe("tourStepAt", () => {
   it("says so when the trace or the tour cannot tell", () => {
     expect(tourStepAt(steps, null)).toBe("at an unknown step");
     expect(tourStepAt([], 1000)).toBe("at an unknown step");
+  });
+});
+
+describe("identityViewProblem", () => {
+  const step = (name, loadedItems) => ({ step: name, startedAtEpochMs: 1, elementsBefore: 1, elementsOpen: 2, ...(loadedItems === undefined ? {} : { loadedItems }) });
+
+  it("accepts loaded views, which may hold nothing only in an empty vault", () => {
+    expect(identityViewProblem([step("view notes", 9), step("view chat", 3)], "y1")).toBeNull();
+    expect(identityViewProblem([step("view notes", 0), step("view chat", 0)], "empty")).toBeNull();
+    expect(identityViewProblem([step("view notes", 9), step("view chat", 0)], "y1")).toContain("view chat loaded nothing");
+  });
+
+  it("refuses a tour that skipped a view or did not report its state", () => {
+    expect(identityViewProblem([step("view notes", 9)], "empty")).toContain("view chat did not report");
+    expect(identityViewProblem([step("view notes"), step("view chat", 1)], "empty")).toContain("view notes did not report");
+  });
+});
+
+describe("removePersonIdentity", () => {
+  /** A vault database with only the identity and card tables and the triggers that protect them. */
+  function withDatabase(schema, check) {
+    const folder = mkdtempSync(path.join(tmpdir(), "app-run-test-"));
+    const file = path.join(folder, "vault.sqlite");
+    try {
+      const database = new DatabaseSync(file);
+      database.exec(schema);
+      database.close();
+      check(file);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+  const tables = "CREATE TABLE contacts_local_identity (singleton INTEGER PRIMARY KEY, public_key TEXT); CREATE TABLE contact_card (key TEXT PRIMARY KEY);";
+  const triggers = `
+    CREATE TRIGGER contacts_local_identity_immutable_delete BEFORE DELETE ON contacts_local_identity BEGIN SELECT RAISE(ABORT, 'kept'); END;
+    CREATE TRIGGER contact_card_prevent_delete BEFORE DELETE ON contact_card BEGIN SELECT RAISE(ABORT, 'kept'); END;`;
+  const rows = "INSERT INTO contacts_local_identity VALUES (1, 'key'); INSERT INTO contact_card VALUES ('card');";
+
+  it("removes the identity and its card and leaves both protected again", () => {
+    withDatabase(`${tables}${triggers}${rows}`, (file) => {
+      expect(hasPersonIdentity(file)).toBe(true);
+      removePersonIdentity(file);
+      expect(hasPersonIdentity(file)).toBe(false);
+      const database = new DatabaseSync(file);
+      expect(database.prepare("SELECT count(*) AS cards FROM contact_card").get()).toEqual({ cards: 0 });
+      database.exec(rows);
+      expect(() => database.exec("DELETE FROM contacts_local_identity")).toThrow("kept");
+      expect(() => database.exec("DELETE FROM contact_card")).toThrow("kept");
+      database.close();
+    });
+  });
+
+  it("changes nothing when a vault does not have the triggers it expects", () => {
+    withDatabase(`${tables}${rows}`, (file) => {
+      expect(() => removePersonIdentity(file)).toThrow("has no trigger");
+      expect(hasPersonIdentity(file)).toBe(true);
+    });
+  });
+
+  it("names the triggers the product removes for a restored backup", () => {
+    const source = readFileSync(path.join(repoRoot, "apps/client/src-tauri/app/src/vault/encrypted_backup.rs"), "utf8");
+    const script = readFileSync(path.join(repoRoot, "apps/client/scripts/validation/app-run.mjs"), "utf8");
+    const names = /const IDENTITY_TRIGGERS[^=]*= \[([^\]]*)\]/.exec(source)?.[1].match(/"[^"]+"/g);
+    expect(names).toHaveLength(2);
+    for (const name of names) expect(script).toContain(name);
+  });
+});
+
+describe("KEYRING_LAUNCHER", () => {
+  it("serves only secrets and never puts the password in an argument or the environment", () => {
+    expect(KEYRING_LAUNCHER).toContain("--components=secrets");
+    expect(KEYRING_LAUNCHER).toContain("--control-directory=\"$control\"");
+    expect(KEYRING_LAUNCHER).not.toContain("export");
   });
 });
 

@@ -260,6 +260,68 @@ async fn native_music_queue_sources_prefer_edited_artist_and_album_over_tags() {
     pool.close().await;
 }
 
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn native_music_queue_carries_the_stored_cover_of_each_item() {
+    let pool = pool().await;
+    sqlx::raw_sql("INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms) VALUES ('root', 'Music', 1, 1)")
+        .execute(&pool).await.unwrap();
+    let managed = format!("music/artwork/{}.png", "a".repeat(64));
+    for (id, cover_override, identity) in [
+        ("sidecar", None, Some("sidecar:Álbum/Cover.jpg")),
+        (
+            "override",
+            Some(managed.as_str()),
+            Some("sidecar:Álbum/Cover.jpg"),
+        ),
+        ("embedded", None, Some("embedded:sha256:00")),
+        ("outside", None, Some("sidecar:../private.jpg")),
+        ("none", None, None),
+    ] {
+        sqlx::query("INSERT INTO music_library_items (id, identity_key, source_kind, original_title, availability, review_state, artwork_override, artwork_override_byte_size, original_artwork_identity, discovered_at_ms, updated_at_ms) VALUES (?, ?, 'local-file', ?, 'available', 'unreviewed', ?, ?, ?, 1, 1)")
+            .bind(id).bind(format!("portable:{id}")).bind(id).bind(cover_override).bind(cover_override.map(|_| 10)).bind(identity)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO music_local_locations (id, item_id, root_id, relative_path, availability, first_seen_at_ms, updated_at_ms) VALUES (?, ?, 'root', ?, 'available', 1, 1)")
+            .bind(format!("location-{id}")).bind(id).bind(format!("Álbum/{id}.mp3"))
+            .execute(&pool).await.unwrap();
+    }
+    let mut state = SessionPolicy::new("session".into(), 1);
+    let definition = SessionQueueIntent::LibraryItems {
+        item_ids: ["sidecar", "override", "embedded", "outside", "none"]
+            .map(String::from)
+            .to_vec(),
+        selected_item_id: None,
+        name: "Queue".into(),
+    };
+    let mut transaction = pool.begin().await.unwrap();
+    queue::load_queue(
+        &mut transaction,
+        &BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        &definition,
+        &mut state,
+        10,
+    )
+    .await
+    .unwrap();
+    transaction.rollback().await.unwrap();
+    let covers: Vec<Option<&str>> = state
+        .queue
+        .iter()
+        .map(|entry| entry.source.artwork_path.as_deref())
+        .collect();
+    assert_eq!(
+        covers,
+        [
+            Some("/library/Álbum/Cover.jpg"),
+            Some(managed.as_str()),
+            None,
+            None,
+            None,
+        ]
+    );
+    pool.close().await;
+}
+
 fn queued(count: usize, order: PlaybackOrder) -> SessionPolicy {
     let mut state = SessionPolicy::new("session".into(), 17);
     state.queue = std::sync::Arc::new(

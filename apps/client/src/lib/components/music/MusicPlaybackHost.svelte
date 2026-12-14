@@ -38,8 +38,8 @@
       && player.currentSource
       && (player.isYouTubeActive || (player.currentSource.kind === "local-file" && player.localHasVideo)),
   ));
-  const hasStaleVisual = $derived(Boolean(player.surfaceElement && player.staleVisual));
-  const hasHostSurface = $derived(hasVisualSurface || hasStaleVisual);
+  const hasPreviousArtwork = $derived(Boolean(player.surfaceElement && player.previousArtworkUrl));
+  const hasHostSurface = $derived(hasVisualSurface || hasPreviousArtwork);
   const hasFullscreenSurface = $derived(Boolean(
     player.surfaceElement && player.currentSource && !player.playsInOtherWindow,
   ));
@@ -86,7 +86,7 @@
   const nativeYouTubeVisible = $derived(Boolean(
     nativeYouTubeUrl
       && hostHasHitTarget
-      && !player.staleVisual
+      && !player.previousArtworkUrl
       && !player.surfaceMoving
       && nativeYouTubeUnobscured,
   ));
@@ -437,13 +437,13 @@
       />
     </div>
   {/if}
-  {#if player.staleVisual}
+  {#if player.previousArtworkUrl}
     <div
       class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
       style={hostVisualFrameStyle}
     >
       <img
-        src={player.staleVisual.url}
+        src={player.previousArtworkUrl}
         alt=""
         class="h-full w-full object-contain"
         draggable="false"

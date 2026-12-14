@@ -51,7 +51,7 @@ pub(crate) use media_server::setup_youtube_host;
 
 #[cfg(desktop)]
 use ganbaru_music_library::artwork::{
-    extract_embedded_artwork, find_track_artwork, sniff_image_content_type as artwork_content_type,
+    ArtworkImage, extract_embedded_artwork, find_track_artwork, read_artwork_file,
 };
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_library::managed_artwork;
@@ -60,7 +60,7 @@ use ganbaru_music_library::media::{MEDIA_EXTENSIONS, is_supported_media_path};
 
 #[cfg(not(target_os = "ios"))]
 const MAX_MEDIA_FOLDER_FILES: usize = 5_000;
-#[cfg(not(target_os = "ios"))]
+#[cfg(target_os = "android")]
 const MAX_ARTWORK_BYTES: u64 = 12 * 1024 * 1024;
 #[cfg(not(target_os = "ios"))]
 const MAX_INTERCHANGE_BYTES: u64 = 8 * 1024 * 1024;
@@ -609,13 +609,7 @@ fn music_interchange_file_name(default_name: &str, extension: &str) -> Result<St
 pub async fn music_artwork_data_url(app: tauri::AppHandle, path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = authorize(&app, &path, MusicPathKind::File)?;
-        let bytes = read_bounded_artwork(&path, MAX_ARTWORK_BYTES)?;
-        let content_type = artwork_content_type(&bytes)
-            .ok_or_else(|| "selected artwork is not a supported image".to_string())?;
-        Ok(format!(
-            "data:{content_type};base64,{}",
-            general_purpose::STANDARD.encode(bytes)
-        ))
+        Ok(artwork_data_url(&read_artwork_file(&path)?))
     })
     .await
     .map_err(|error| format!("artwork loading task failed: {error}"))?
@@ -640,17 +634,7 @@ pub async fn music_embedded_artwork_data_url(
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = authorize(&app, &path, MusicPathKind::File)?;
-        let Some(artwork) = extract_embedded_artwork(&path)? else {
-            return Ok(None);
-        };
-        if artwork.bytes.len() as u64 > MAX_ARTWORK_BYTES {
-            return Err("embedded artwork exceeds the 12 MB display limit".to_string());
-        }
-        Ok(Some(format!(
-            "data:{};base64,{}",
-            artwork.content_type,
-            general_purpose::STANDARD.encode(artwork.bytes)
-        )))
+        Ok(extract_embedded_artwork(&path)?.map(|artwork| artwork_data_url(&artwork)))
     })
     .await
     .map_err(|error| format!("embedded artwork loading task failed: {error}"))?
@@ -667,6 +651,15 @@ pub async fn music_embedded_artwork_data_url(
     app.mobile_media()
         .artwork_data_url(&path, true, MAX_ARTWORK_BYTES)
         .await
+}
+
+#[cfg(desktop)]
+fn artwork_data_url(artwork: &ArtworkImage) -> String {
+    format!(
+        "data:{};base64,{}",
+        artwork.content_type,
+        general_purpose::STANDARD.encode(&artwork.bytes)
+    )
 }
 
 /// Reads at most `limit` bytes from one open handle, so a file that grows or is swapped after
@@ -895,8 +888,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/music");
         for (file, command) in [
             ("media_server.rs", "music_register_media_file"),
-            ("media_server.rs", "music_register_embedded_artwork"),
-            ("media_server.rs", "music_register_artwork_asset"),
+            ("media_server.rs", "music_register_track_artwork"),
             ("player.rs", "media_player_probe"),
         ] {
             let source =
@@ -1121,19 +1113,6 @@ mod tests {
             media_content_type(Path::new("/music/folder.webp")),
             "image/webp"
         );
-    }
-
-    #[test]
-    fn artwork_data_url_sniffing_rejects_extension_only_files() {
-        assert_eq!(
-            artwork_content_type(b"\x89PNG\r\n\x1a\nrest"),
-            Some("image/png")
-        );
-        assert_eq!(
-            artwork_content_type(&[0xff, 0xd8, 0xff, 0xdb]),
-            Some("image/jpeg")
-        );
-        assert_eq!(artwork_content_type(b"not an image"), None);
     }
 
     #[cfg(windows)]

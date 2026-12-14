@@ -136,7 +136,7 @@ fn music_host_security_contract_page_token_never_authorizes_media() {
         .registry
         .lock()
         .unwrap()
-        .register("media-id".to_string(), bytes_media(&[1, 2, 3]), 1)
+        .register("main", "media-id".to_string(), bytes_media(&[1, 2, 3]), 1)
         .unwrap();
 
     let page_token_media = respond(
@@ -318,7 +318,7 @@ fn music_host_security_contract_reserves_media_streams_for_authorized_requests()
         .registry
         .lock()
         .unwrap()
-        .register("media-id".to_string(), bytes_media(&[1, 2, 3]), 1)
+        .register("main", "media-id".to_string(), bytes_media(&[1, 2, 3]), 1)
         .unwrap();
     let media = request("/media/media-id?token=page-token-media", Some(TEST_HOST));
     let held = [
@@ -343,41 +343,28 @@ fn music_host_security_contract_reserves_media_streams_for_authorized_requests()
     assert!(shared.media_streams.try_acquire().is_some());
 }
 
+fn ids<const N: usize>(values: [&str; N]) -> HashSet<String> {
+    values.map(String::from).into()
+}
+
+fn file_media(path: &str) -> HostedMedia {
+    HostedMedia::File(PathBuf::from(path))
+}
+
 #[test]
 fn music_host_security_contract_bounds_registry_entries() {
     let mut registry = MusicMediaRegistry::with_limits(3, 16);
-    registry
-        .register(
-            "active".to_string(),
-            HostedMedia::File(PathBuf::from("/active.mp4")),
-            1,
-        )
-        .unwrap();
-    registry
-        .register(
-            "queue".to_string(),
-            HostedMedia::File(PathBuf::from("/queued.mp4")),
-            1,
-        )
-        .unwrap();
-    registry.retain(
-        1,
-        HashSet::from(["active".to_string(), "queue".to_string()]),
-    );
-    registry
-        .register(
-            "old".to_string(),
-            HostedMedia::File(PathBuf::from("/old.mp4")),
-            2,
-        )
-        .unwrap();
-    registry
-        .register(
-            "new".to_string(),
-            HostedMedia::File(PathBuf::from("/new.mp4")),
-            2,
-        )
-        .unwrap();
+    for id in ["active", "queue"] {
+        registry
+            .register("main", id.to_string(), file_media(id), 1)
+            .unwrap();
+    }
+    registry.retain("main", 1, &ids(["active", "queue"]));
+    for id in ["old", "new"] {
+        registry
+            .register("main", id.to_string(), file_media(id), 2)
+            .unwrap();
+    }
 
     assert!(registry.contains("active"));
     assert!(registry.contains("queue"));
@@ -390,14 +377,14 @@ fn music_host_security_contract_bounds_registry_entries() {
 fn music_host_security_contract_bounds_artwork_bytes_and_retains_active_entry() {
     let mut registry = MusicMediaRegistry::with_limits(4, 6);
     registry
-        .register("active".to_string(), bytes_media(&[1, 2, 3, 4]), 1)
+        .register("main", "active".to_string(), bytes_media(&[1, 2, 3, 4]), 1)
         .unwrap();
-    registry.retain(1, HashSet::from(["active".to_string()]));
+    registry.retain("main", 1, &ids(["active"]));
     registry
-        .register("old".to_string(), bytes_media(&[5]), 2)
+        .register("main", "old".to_string(), bytes_media(&[5]), 2)
         .unwrap();
     registry
-        .register("new".to_string(), bytes_media(&[6, 7]), 2)
+        .register("main", "new".to_string(), bytes_media(&[6, 7]), 2)
         .unwrap();
 
     assert!(registry.contains("active"));
@@ -407,47 +394,77 @@ fn music_host_security_contract_bounds_artwork_bytes_and_retains_active_entry() 
 }
 
 #[test]
-fn music_host_security_contract_unregisters_only_matching_generation() {
-    let mut registry = MusicMediaRegistry::with_limits(4, 16);
+fn music_host_security_contract_refuses_media_that_never_fits_and_keeps_the_rest() {
+    let mut registry = MusicMediaRegistry::with_limits(4, 4);
     registry
-        .register("media".to_string(), bytes_media(&[1, 2]), 2)
+        .register("main", "active".to_string(), bytes_media(&[1, 2, 3]), 1)
         .unwrap();
-    let ids = HashSet::from(["media".to_string()]);
-    registry.unregister(1, &ids);
-    assert!(registry.contains("media"));
-    registry.unregister(2, &ids);
-    assert!(!registry.contains("media"));
+    registry.retain("main", 1, &ids(["active"]));
+
+    assert!(
+        registry
+            .register("main", "active".to_string(), bytes_media(&[0; 5]), 2)
+            .is_err()
+    );
+    assert!(registry.contains("active"));
+    assert_eq!(registry.resident_bytes(), 3);
 }
 
 #[test]
 fn music_host_security_contract_ignores_stale_retention_requests() {
     let mut registry = MusicMediaRegistry::with_limits(4, 16);
     registry
-        .register("current".to_string(), bytes_media(&[1, 2]), 2)
+        .register("main", "current".to_string(), bytes_media(&[1, 2]), 1)
         .unwrap();
-    registry.retain(2, HashSet::from(["current".to_string()]));
-    registry.retain(1, HashSet::new());
+    registry.retain("main", 2, &ids(["current"]));
+    registry
+        .register("main", "next".to_string(), bytes_media(&[3]), 3)
+        .unwrap();
+    registry.retain("main", 1, &HashSet::new());
     assert!(registry.contains("current"));
+    assert!(registry.contains("next"));
+
+    registry.retain("main", 2, &HashSet::new());
+    assert!(!registry.contains("current"));
+    assert!(registry.contains("next"));
+}
+
+#[test]
+fn music_host_security_contract_keeps_windows_independent() {
+    let mut registry = MusicMediaRegistry::with_limits(4, 16);
+    registry
+        .register("main", "video".to_string(), file_media("/video.mp4"), 900)
+        .unwrap();
+    registry
+        .register("main", "cover".to_string(), bytes_media(&[1]), 900)
+        .unwrap();
+    // A window that opened later starts from a lower generation and still gets its media.
+    registry
+        .register("music", "cover".to_string(), bytes_media(&[1]), 1)
+        .unwrap();
+    registry.retain("music", 1, &ids(["cover"]));
+    registry.retain("main", 901, &ids(["video"]));
+    assert!(registry.contains("video"));
+    assert!(registry.contains("cover"));
+
+    registry.release("music");
+    assert!(registry.contains("video"));
+    assert!(!registry.contains("cover"));
+    registry.release("main");
+    assert_eq!(registry.len(), 0);
 }
 
 #[test]
 fn music_host_security_contract_stop_releases_paths_and_artwork_bytes() {
     let mut registry = MusicMediaRegistry::with_limits(4, 16);
     registry
-        .register(
-            "file".to_string(),
-            HostedMedia::File(PathBuf::from("/active.mp4")),
-            1,
-        )
+        .register("main", "file".to_string(), file_media("/active.mp4"), 1)
         .unwrap();
     registry
-        .register("artwork".to_string(), bytes_media(&[1, 2, 3, 4]), 1)
+        .register("main", "artwork".to_string(), bytes_media(&[1, 2, 3, 4]), 1)
         .unwrap();
-    registry.retain(
-        1,
-        HashSet::from(["file".to_string(), "artwork".to_string()]),
-    );
-    registry.retain(2, HashSet::new());
+    registry.retain("main", 1, &ids(["file", "artwork"]));
+    registry.retain("main", 2, &HashSet::new());
 
     assert_eq!(registry.len(), 0);
     assert_eq!(registry.resident_bytes(), 0);

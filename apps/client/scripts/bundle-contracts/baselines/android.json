@@ -137,6 +137,7 @@
     "src/lib/music/platform-paths.mobile.ts",
     "src/lib/stores/music-player/external-controls.mobile.ts",
     "src/lib/stores/music-player/device-volume.mobile.ts",
+    "src/lib/stores/music-player/track-artwork.mobile.ts",
     "src/lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte",
     "src/lib/components/quick-notes/QuickNotesPanel.svelte"
   ],
@@ -149,6 +150,7 @@
     "src/lib/music/platform-paths.ts",
     "src/lib/stores/music-player/external-controls.ts",
     "src/lib/stores/music-player/device-volume.ts",
+    "src/lib/stores/music-player/track-artwork.ts",
     "src/lib/windows/sync-transport.ts",
     "src/lib/stores/mobile-back-stack.desktop.ts",
     "src/lib/stores/zoom.svelte.ts",

@@ -275,7 +275,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "projects::icons::projects_icon_pick_image_file",
         "projects::icons::projects_icon_download_image_url",
         "projects::icons::projects_icon_asset_path",
-        "music::media_server::music_register_artwork_asset",
+        "music::media_server::music_register_track_artwork",
         "music::music_reveal_local_file",
         "music::library::commands::music_library_create_relink_plan",
         "music::library::commands::music_library_preview_item_repair",

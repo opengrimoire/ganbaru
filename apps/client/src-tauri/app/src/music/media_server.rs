@@ -27,7 +27,7 @@ use tauri::{Manager, State};
 use super::path_authority::{MusicPathKind, authorize};
 use super::youtube::player_page::{youtube_host_content_security_policy, youtube_host_html};
 #[cfg(desktop)]
-use ganbaru_music_library::artwork::{embedded_artwork_id, extract_embedded_artwork};
+use ganbaru_music_library::artwork::{ArtworkImage, extract_embedded_artwork, read_artwork_file};
 #[cfg(desktop)]
 use ganbaru_music_library::managed_artwork;
 #[cfg(desktop)]
@@ -80,19 +80,39 @@ impl HostedMedia {
     }
 }
 
+/// One window's claim on a hosted entry.
+#[cfg(desktop)]
+#[derive(Clone)]
+struct HostedMediaHold {
+    /// Newest playback generation of the window that asked for the entry.
+    generation: u64,
+    /// Whether the window reported the entry as on screen, which protects it from eviction.
+    retained: bool,
+}
+
 #[cfg(desktop)]
 #[derive(Clone)]
 struct HostedMediaEntry {
     media: HostedMedia,
-    generation: u64,
+    /// Claims by window label. The entry lives while at least one window holds it.
+    holders: HashMap<String, HostedMediaHold>,
     last_used: u64,
 }
 
 #[cfg(desktop)]
+impl HostedMediaEntry {
+    fn is_retained(&self) -> bool {
+        self.holders.values().any(|hold| hold.retained)
+    }
+}
+
+/// Media that the loopback host serves, held per window.
+///
+/// Every window presents playback by itself and numbers its own generations, so one window
+/// never makes the registrations of another stale and never releases its media.
+#[cfg(desktop)]
 struct MusicMediaRegistry {
     entries: HashMap<String, HostedMediaEntry>,
-    retained: HashSet<String>,
-    generation: u64,
     clock: u64,
     max_entries: usize,
     max_resident_bytes: usize,
@@ -110,29 +130,38 @@ impl MusicMediaRegistry {
     fn with_limits(max_entries: usize, max_resident_bytes: usize) -> Self {
         Self {
             entries: HashMap::new(),
-            retained: HashSet::new(),
-            generation: 0,
             clock: 0,
             max_entries,
             max_resident_bytes,
         }
     }
 
-    fn accepts_generation(&self, generation: u64) -> bool {
-        generation >= self.generation
-    }
-
-    fn register(&mut self, id: String, media: HostedMedia, generation: u64) -> Result<(), String> {
-        if !self.accepts_generation(generation) {
-            return Err("hosted media registration is stale".to_string());
-        }
-        self.generation = generation;
+    /// Hosts media for a window until it retains a newer generation without it, or closes.
+    fn register(
+        &mut self,
+        owner: &str,
+        id: String,
+        media: HostedMedia,
+        generation: u64,
+    ) -> Result<(), String> {
         self.clock = self.clock.saturating_add(1);
-        let old_entry = self.entries.insert(
+        let old_entry = self.entries.remove(&id);
+        let mut holders = old_entry
+            .as_ref()
+            .map(|entry| entry.holders.clone())
+            .unwrap_or_default();
+        holders
+            .entry(owner.to_string())
+            .and_modify(|hold| hold.generation = hold.generation.max(generation))
+            .or_insert(HostedMediaHold {
+                generation,
+                retained: false,
+            });
+        self.entries.insert(
             id.clone(),
             HostedMediaEntry {
                 media,
-                generation,
+                holders,
                 last_used: self.clock,
             },
         );
@@ -141,8 +170,6 @@ impl MusicMediaRegistry {
             self.entries.remove(&id);
             if let Some(old_entry) = old_entry {
                 self.entries.insert(id, old_entry);
-            } else {
-                self.retained.remove(&id);
             }
             self.evict_unretained_to_limits();
             return Err("media host registry is full".to_string());
@@ -150,25 +177,36 @@ impl MusicMediaRegistry {
         Ok(())
     }
 
-    fn retain(&mut self, generation: u64, retained: HashSet<String>) {
-        if generation < self.generation {
-            return;
-        }
-        self.generation = generation;
-        self.retained = retained
-            .into_iter()
-            .filter(|id| self.entries.contains_key(id))
-            .collect();
-        self.entries.retain(|id, _| self.retained.contains(id));
+    /// Keeps the listed media for a window and releases its other media up to `generation`.
+    /// Media that the window registered for a later generation stays.
+    fn retain(&mut self, owner: &str, generation: u64, retained: &HashSet<String>) {
+        self.entries.retain(|id, entry| {
+            if retained.contains(id) {
+                let hold = entry
+                    .holders
+                    .entry(owner.to_string())
+                    .or_insert(HostedMediaHold {
+                        generation,
+                        retained: true,
+                    });
+                hold.generation = hold.generation.max(generation);
+                hold.retained = true;
+            } else if entry
+                .holders
+                .get(owner)
+                .is_some_and(|hold| hold.generation <= generation)
+            {
+                entry.holders.remove(owner);
+            }
+            !entry.holders.is_empty()
+        });
     }
 
-    fn unregister(&mut self, generation: u64, ids: &HashSet<String>) {
-        self.entries.retain(|id, entry| {
-            let remove = ids.contains(id) && entry.generation == generation;
-            if remove {
-                self.retained.remove(id);
-            }
-            !remove
+    /// Releases everything a closed window held.
+    fn release(&mut self, owner: &str) {
+        self.entries.retain(|_, entry| {
+            entry.holders.remove(owner);
+            !entry.holders.is_empty()
         });
     }
 
@@ -195,7 +233,7 @@ impl MusicMediaRegistry {
             let candidate = self
                 .entries
                 .iter()
-                .filter(|(id, _)| !self.retained.contains(*id))
+                .filter(|(_, entry)| !entry.is_retained())
                 .min_by(|(left_id, left), (right_id, right)| {
                     left.last_used
                         .cmp(&right.last_used)
@@ -307,60 +345,54 @@ const BASIC_RESPONSE_CSP: &str =
 #[tauri::command]
 #[cfg(desktop)]
 pub async fn music_register_media_file(
-    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     path: String,
     generation: u64,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = authorize(&app, &path, MusicPathKind::File)?;
-        let state = app.state::<MusicHostState>();
+        let path = authorize(window.app_handle(), &path, MusicPathKind::File)?;
+        let state = window.state::<MusicHostState>();
         let id = hosted_media_id(&state, path.as_os_str().as_encoded_bytes());
         state
             .registry
             .lock()
             .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-            .register(id.clone(), HostedMedia::File(path), generation)?;
+            .register(
+                window.label(),
+                id.clone(),
+                HostedMedia::File(path),
+                generation,
+            )?;
         Ok(hosted_media_url(&state, &id))
     })
     .await
     .map_err(|error| format!("media registration task failed: {error}"))?
 }
 
+/// Hosts the cover of a playing track for the calling window, or returns `None` when the track
+/// has no readable cover. `artwork_path` is the stored cover location the session reports.
 #[tauri::command]
 #[cfg(desktop)]
-pub async fn music_register_embedded_artwork(
-    app: tauri::AppHandle,
+pub async fn music_register_track_artwork(
+    window: tauri::WebviewWindow,
     path: String,
+    artwork_path: Option<String>,
     generation: u64,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = authorize(&app, &path, MusicPathKind::File)?;
-        register_embedded_artwork(&app.state::<MusicHostState>(), &path, generation)
-    })
-    .await
-    .map_err(|error| format!("embedded artwork registration task failed: {error}"))?
-}
-
-/// Hosts managed artwork of the active vault for one playback lifecycle, after checking that
-/// the file matches the digest and type its reference names.
-#[tauri::command]
-#[cfg(desktop)]
-pub async fn music_register_artwork_asset(
-    app: tauri::AppHandle,
-    reference: String,
-    generation: u64,
-) -> Result<String, String> {
-    let vault_root = crate::vault::active_vault_path(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let artwork = managed_artwork::read_artwork(&vault_root, &reference)
-            .map_err(|error| error.to_string())?;
-        let state = app.state::<MusicHostState>();
-        let id = hosted_media_id(&state, format!("managed-artwork:{reference}").as_bytes());
+        let Some(artwork) =
+            load_track_artwork(window.app_handle(), &path, artwork_path.as_deref())?
+        else {
+            return Ok(None);
+        };
+        let state = window.state::<MusicHostState>();
+        let id = hosted_media_id(&state, &artwork_identity(&artwork));
         state
             .registry
             .lock()
             .map_err(|_| "media host registry is temporarily unavailable".to_string())?
             .register(
+                window.label(),
                 id.clone(),
                 HostedMedia::Bytes {
                     content_type: artwork.content_type,
@@ -368,48 +400,66 @@ pub async fn music_register_artwork_asset(
                 },
                 generation,
             )?;
-        Ok(hosted_media_url(&state, &id))
+        Ok(Some(hosted_media_url(&state, &id)))
     })
     .await
     .map_err(|error| format!("artwork registration task failed: {error}"))?
 }
 
+/// Identity of hosted cover bytes, so tracks that share a cover also share its URL.
 #[cfg(desktop)]
-fn register_embedded_artwork(
-    state: &MusicHostState,
-    path: &Path,
-    generation: u64,
-) -> Result<Option<String>, String> {
-    if !state
-        .registry
-        .lock()
-        .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-        .accepts_generation(generation)
-    {
-        return Err("hosted media registration is stale".to_string());
+fn artwork_identity(artwork: &ArtworkImage) -> Vec<u8> {
+    let mut identity = b"artwork:".to_vec();
+    identity.extend_from_slice(artwork.content_type.as_bytes());
+    identity.extend_from_slice(&Sha256::digest(&artwork.bytes));
+    identity
+}
+
+/// Loads the cover of a track from its stored location, then from the media file itself.
+///
+/// A stored cover can be deleted or replaced after the library recorded it, so a failure there
+/// is logged and the next source is tried.
+#[cfg(desktop)]
+pub(super) fn load_track_artwork<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &str,
+    artwork_path: Option<&str>,
+) -> Result<Option<ArtworkImage>, String> {
+    let track = authorize(app, path, MusicPathKind::File)?;
+    if let Some(stored) = artwork_path.filter(|stored| !stored.is_empty()) {
+        match load_stored_artwork(app, stored) {
+            Ok(artwork) => return Ok(Some(artwork)),
+            Err(error) => {
+                eprintln!("stored music cover is unavailable, trying the media file: {error}");
+            }
+        }
     }
-    let Some(artwork) = extract_embedded_artwork(path)? else {
-        return Ok(None);
-    };
-    let id = hosted_media_id(state, embedded_artwork_id(path, &artwork).as_bytes());
-    state
-        .registry
-        .lock()
-        .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-        .register(
-            id.clone(),
-            HostedMedia::Bytes {
-                content_type: artwork.content_type,
-                bytes: Arc::new(artwork.bytes),
-            },
-            generation,
-        )?;
-    Ok(Some(hosted_media_url(state, &id)))
+    extract_embedded_artwork(&track)
+}
+
+/// Reads a managed vault cover or an image file inside an authorized library folder.
+#[cfg(desktop)]
+fn load_stored_artwork<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    stored: &str,
+) -> Result<ArtworkImage, String> {
+    if managed_artwork::is_artwork_reference(stored) {
+        let vault_root = crate::vault::active_vault_path(app)?;
+        let artwork = managed_artwork::read_artwork(&vault_root, stored)
+            .map_err(|error| error.to_string())?;
+        return Ok(ArtworkImage {
+            content_type: artwork.content_type,
+            bytes: artwork.bytes,
+        });
+    }
+    let path = authorize(app, stored, MusicPathKind::File)?;
+    read_artwork_file(&path)
 }
 
 #[tauri::command]
 #[cfg(desktop)]
 pub fn music_retain_hosted_media(
+    window: tauri::WebviewWindow,
     state: State<'_, MusicHostState>,
     media_urls: Vec<String>,
     generation: u64,
@@ -419,35 +469,25 @@ pub fn music_retain_hosted_media(
         .registry
         .lock()
         .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-        .retain(generation, ids);
+        .retain(window.label(), generation, &ids);
     Ok(())
 }
 
-#[tauri::command]
+/// Releases the hosted media of a window that closed.
 #[cfg(desktop)]
-pub fn music_unregister_hosted_media(
-    state: State<'_, MusicHostState>,
-    media_urls: Vec<String>,
-    generation: u64,
-) -> Result<(), String> {
-    let ids = hosted_media_ids(&state, media_urls)?;
-    state
-        .registry
-        .lock()
-        .map_err(|_| "media host registry is temporarily unavailable".to_string())?
-        .unregister(generation, &ids);
-    Ok(())
+pub(crate) fn release_window_media(window: &tauri::Window) {
+    let Some(state) = window.try_state::<MusicHostState>() else {
+        return;
+    };
+    match state.registry.lock() {
+        Ok(mut registry) => registry.release(window.label()),
+        Err(_) => eprintln!("media host registry is unavailable for a closed window"),
+    }
 }
 
 #[tauri::command]
 #[cfg(mobile)]
 pub fn music_retain_hosted_media(media_urls: Vec<String>, generation: u64) {
-    let _ = (media_urls, generation);
-}
-
-#[tauri::command]
-#[cfg(mobile)]
-pub fn music_unregister_hosted_media(media_urls: Vec<String>, generation: u64) {
     let _ = (media_urls, generation);
 }
 

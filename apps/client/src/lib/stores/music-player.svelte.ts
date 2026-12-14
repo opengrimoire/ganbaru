@@ -3,7 +3,7 @@ import type { MusicPlaybackMode, MusicRepeatMode, MusicWeight } from "$lib/music
 import type { MusicActivityPhase, MusicAssignmentBehavior, MusicAssignmentSource } from "$lib/music/context-assignment";
 import { emptyMusicSkipBreakdown, type MusicPlaylistSkipReason, type MusicSavedQueueEntry } from "$lib/music/playlists/playback";
 import { probeLocalMedia } from "$lib/api/media-player";
-import { confirmLocalMusicSources, pickMediaFolder, registerEmbeddedArtwork, registerMediaFile, registerMusicArtworkAsset } from "$lib/api/music";
+import { confirmLocalMusicSources, pickMediaFolder, registerMediaFile } from "$lib/api/music";
 import { isManagedMusicArtworkReference } from "$lib/music/managed-artwork";
 import { clampRate, clampVolume, formatVolumePercent, MAX_VOLUME, type PlaybackSnapshot } from "$lib/music/playback";
 import { formatSourceKind, isYouTubeSource, localFileSourceFromPath, parseMusicSourceInput, sourceDisplayLabel, type MusicSource } from "$lib/music/sources";
@@ -17,7 +17,15 @@ import { musicErrorMessage, musicSourceInputErrorMessage } from "$lib/music/user
 import { MusicSurfaceClaims } from "$lib/stores/music-player/surface-claims";
 import { initialMusicSnapshot, loadMusicPlayerSettings, persistMusicPlayerSettings } from "$lib/stores/music-player/settings";
 import { MusicLoadRuntime } from "$lib/stores/music-player/load-runtime";
-import { createMusicHostedMediaController, type MusicStaleVisual } from "$lib/stores/music-player/hosted-media-controller";
+import {
+  createMusicArtworkPresenter,
+  NO_MUSIC_ARTWORK,
+  presentedArtworkUrl,
+  previousArtworkUrl,
+  type MusicArtworkPresentation,
+} from "$lib/stores/music-player/artwork-presentation";
+import { loadTrackArtwork } from "$lib/stores/music-player/track-artwork";
+import { createMusicHostedMediaController } from "$lib/stores/music-player/hosted-media-controller";
 import { createDeviceVolume } from "$lib/stores/music-player/device-volume";
 import { createMusicExternalControls } from "$lib/stores/music-player/external-controls";
 import { createMusicYouTubeAdapter } from "$lib/stores/music-player/youtube-adapter";
@@ -33,7 +41,6 @@ import {
 } from "$lib/stores/music-player/local-media-state";
 import { MusicObservationSender } from "$lib/stores/music-player/observation-sender";
 
-export type { MusicStaleVisual } from "$lib/stores/music-player/hosted-media-controller";
 export type MusicPlaybackContextOwner = "manual" | "review" | "calendar-event" | "pomodoro" | "soundscape";
 
 export type MusicPlaybackActionOrigin = "manual" | "context" | "pomodoro-pause" | "system";
@@ -109,8 +116,7 @@ class MusicPlayerStore {
   youtubeKnownDurations = $state<Record<string, number>>({});
   localMediaElement = $state<HTMLMediaElement | null>(null);
   localMedia = $state.raw<WebviewLocalMedia>(NO_WEBVIEW_LOCAL_MEDIA);
-  currentArtworkUrl = $state<string | null>(null);
-  staleVisual = $state<MusicStaleVisual | null>(null);
+  artwork = $state.raw<MusicArtworkPresentation>(NO_MUSIC_ARTWORK);
   surfaceElement = $state<HTMLElement | null>(null);
   /** Whether the claimed surface is moving, such as a sheet being dragged, so hosts track it every frame. */
   surfaceMoving = $state(false);
@@ -150,10 +156,10 @@ class MusicPlayerStore {
   private browserGeneration = -1;
   private browserSequence = 0;
   private readonly observationSender = new MusicObservationSender(() => this.sendBrowserObservation());
-  private nativeArtworkGeneration = -1;
   private readonly loadRuntime = new MusicLoadRuntime();
   private readonly surfaceClaims = new MusicSurfaceClaims((element) => { this.surfaceElement = element; });
-  private readonly hostedMediaController = createMusicHostedMediaController({ state: this, loadedTitle: () => this.loadedTitle });
+  private readonly hostedMediaController = createMusicHostedMediaController({ currentUrls: () => this.hostedUrls() });
+  private readonly artworkPresenter = createMusicArtworkPresenter({ state: this, hostedMedia: this.hostedMediaController, load: loadTrackArtwork });
   private readonly client = new NativeMusicSessionClient({
     snapshot: (snapshot) => this.applySnapshot(snapshot), effect: (effect) => this.applyEffect(effect), error: (error) => this.reportError(error),
     resetProjection: () => this.clearNativePresentation(),
@@ -249,6 +255,16 @@ class MusicPlayerStore {
     return this.native?.canNext ?? false;
   }
 
+  /** The cover of the playing track, or `null` when it has none or plays as video. */
+  get currentArtworkUrl(): string | null {
+    return presentedArtworkUrl(this.artwork);
+  }
+
+  /** The previous cover that stays on top until the current one paints, or `null`. */
+  get previousArtworkUrl(): string | null {
+    return previousArtworkUrl(this.artwork);
+  }
+
   /** The media URL the WebView element plays, or `null` when no local file is loaded there. */
   get localMediaSrc(): string | null {
     return localMediaSrc(this.localMedia);
@@ -326,7 +342,7 @@ class MusicPlayerStore {
     this.initialized = false;
     if (this.observationTimer) clearInterval(this.observationTimer);
     this.observationTimer = null;
-    this.client.disconnect(); this.stopBrowser(); this.externalControls.destroy(); this.hostedMediaController.destroy();
+    this.client.disconnect(); this.stopBrowser(); this.externalControls.destroy(); this.artworkPresenter.present(null);
     this.unsubscribeVault?.(); this.unsubscribeVault = null;
     this.unsubscribeDeviceVolume?.(); this.unsubscribeDeviceVolume = null;
     window.removeEventListener("online", this.handleConnectivityChange); window.removeEventListener("offline", this.handleConnectivityChange);
@@ -367,14 +383,13 @@ class MusicPlayerStore {
 
   private clearNativePresentation(): void {
     this.stopBrowser();
-    this.hostedMediaController.destroy();
+    this.artworkPresenter.present(null);
     this.native = null; this.entries = []; this.currentSource = null;
     this.queue = []; this.activeQueueItemIds = []; this.savedQueueEntries = [];
     this.activePlaylistId = null; this.activePlaylistName = null; this.activeSourceQueueId = null;
     this.activePlaylistRepeatMode = "off"; this.sourceQueueSnoozedItemIds = []; this.savedQueueRecentItemIds = [];
     this.savedQueueSkipBreakdown = emptyMusicSkipBreakdown();
     this.contextOwner = "manual"; this.contextPlayback = null;
-    this.nativeArtworkGeneration = -1; this.currentArtworkUrl = null; this.staleVisual = null;
     this.snapshot = { ...this.snapshot, status: "idle", positionMs: 0, durationMs: null, error: null };
     this.playerError = null; this.sourceActionBusy = false;
     this.externalControls.updateBrowser();
@@ -418,34 +433,34 @@ class MusicPlayerStore {
         : entry.embeddingBlocked ? "embedding-blocked" : entry.availability !== "available" ? "unavailable" : null;
       if (reason) this.savedQueueSkipBreakdown[reason] += 1;
     }
-    if (value.backend === "native-audio" && value.currentSource?.kind === "local-file" && this.nativeArtworkGeneration !== value.generation) {
-      this.nativeArtworkGeneration = value.generation;
-      void this.loadArtwork(value.currentSource, value.generation).catch((error: unknown) => {
-        if (this.native?.sessionId === value.sessionId && this.native.generation === value.generation) this.reportError(error);
-      });
-    }
+    this.presentArtwork(value);
     this.externalControls.updateBrowser();
   }
 
-  private async loadArtwork(source: MusicSource, generation: number): Promise<void> {
-    if (source.kind !== "local-file") return;
-    const hostedGeneration = this.hostedMediaController.nextGeneration();
-    this.hostedMediaController.startVisualTransition();
-    const artwork = !source.artworkPath
-      ? await registerEmbeddedArtwork(source.path, hostedGeneration)
-      : isManagedMusicArtworkReference(source.artworkPath)
-        ? await registerMusicArtworkAsset(source.artworkPath, hostedGeneration)
-        : await registerMediaFile(source.artworkPath, hostedGeneration);
-    if (this.native?.generation !== generation) {
-      if (artwork) await this.hostedMediaController.unregisterGeneration([artwork], hostedGeneration);
+  /** Shows the cover of a track the native backend plays; a browser source presents its own video instead. */
+  private presentArtwork(value: NativeMusicSnapshot): void {
+    const source = value.currentSource;
+    if (value.backend !== "native-audio" || source?.kind !== "local-file") {
+      this.artworkPresenter.present(null);
       return;
     }
-    this.currentArtworkUrl = artwork; this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "artworkShown" });
-    await this.hostedMediaController.retainCurrent(hostedGeneration);
+    this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "artworkShown" });
+    const artworkPath = source.artworkPath ?? null;
+    this.artworkPresenter.present({
+      key: JSON.stringify([value.sessionId, value.generation, source.path, artworkPath]),
+      path: source.path,
+      artworkPath,
+    });
+  }
+
+  private hostedUrls(): string[] {
+    return [...new Set([this.localMediaSrc, this.currentArtworkUrl, this.previousArtworkUrl])]
+      .filter((url): url is string => url !== null && !url.startsWith("data:"));
   }
 
   private stopBrowser(): void {
     this.loadRuntime.begin(); this.youtubeAdapter.destroy(); this.webviewLocalAdapter.reset();
+    this.hostedMediaController.syncRetention();
     this.browserSessionId = null; this.youtubeHostUrl = null; this.youtubeHostToken = null;
     this.externalControls.updateBrowser();
   }
@@ -456,19 +471,20 @@ class MusicPlayerStore {
       this.stopBrowser();
       this.browserSessionId = effect.sessionId; this.browserGeneration = effect.generation; this.browserSequence = 0;
       const load = this.loadRuntime.begin();
+      this.artworkPresenter.present(null);
       this.currentSource = effect.source; this.muted = effect.muted;
       this.snapshot = { ...this.snapshot, status: "loading", positionMs: effect.positionMs, volume: effect.volume, rate: effect.rate, error: null };
       if (isYouTubeSource(effect.source)) {
         await this.youtubeAdapter.load(effect.source, effect.positionMs, load, effect.autoplay);
       } else {
         const source = effect.source;
-        const hostedGeneration = this.hostedMediaController.nextGeneration();
         const probe = await probeLocalMedia(source.path);
-        const media = await registerMediaFile(source.path, hostedGeneration);
-        if (!this.loadRuntime.isCurrent(load)) { await this.hostedMediaController.unregisterGeneration([media], hostedGeneration); return; }
-        this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "loaded", src: media });
-        this.webviewLocalAdapter.prepare(effect.positionMs, probe.playableStartMs ?? 0);
-        await this.hostedMediaController.retainCurrent(hostedGeneration); await tick();
+        await this.hostedMediaController.host((generation) => registerMediaFile(source.path, generation), (media) => {
+          if (!this.loadRuntime.isCurrent(load)) return;
+          this.localMedia = transitionWebviewLocalMedia(this.localMedia, { type: "loaded", src: media });
+          this.webviewLocalAdapter.prepare(effect.positionMs, probe.playableStartMs ?? 0);
+        });
+        await tick();
         if (!this.loadRuntime.isCurrent(load)) return;
         this.webviewLocalAdapter.configure();
         if (effect.autoplay) await this.webviewLocalAdapter.play();
@@ -660,12 +676,11 @@ class MusicPlayerStore {
   }
 
   handleArtworkLoaded(): void {
-    this.hostedMediaController.finishVisualTransitionAfterPaint();
+    this.artworkPresenter.imageLoaded();
   }
 
   handleArtworkError(): void {
-    this.currentArtworkUrl = null;
-    this.hostedMediaController.syncRetention();
+    this.artworkPresenter.imageFailed();
   }
 
 }

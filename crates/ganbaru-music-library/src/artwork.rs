@@ -1,14 +1,14 @@
 //! Track artwork discovery from sidecar images and embedded ID3, FLAC, and MP4 cover art.
 
 use std::{
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet},
     fs::{self, File},
-    hash::{Hash, Hasher},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
-const MAX_EMBEDDED_ARTWORK_BYTES: usize = 24 * 1024 * 1024;
+/// Largest cover image shown anywhere, whether it is embedded or an image file.
+pub const MAX_ARTWORK_IMAGE_BYTES: usize = 24 * 1024 * 1024;
 const MAX_TAG_BYTES: usize = 64 * 1024 * 1024;
 const IMAGE_EXTENSIONS: &[&str] = &["avif", "bmp", "gif", "jpeg", "jpg", "png", "webp"];
 /// Most entries read from one folder while looking for sidecar artwork, far above any album or
@@ -19,11 +19,11 @@ const MAX_ARTWORK_PARENT_DEPTH: usize = 128;
 /// Leading bytes read from a sidecar candidate to confirm it is an image.
 const ARTWORK_SIGNATURE_BYTES: u64 = 16;
 
-/// Validated cover art bytes extracted from a media file.
-pub struct EmbeddedArtwork {
+/// Validated cover image read from a media file or an image file.
+pub struct ArtworkImage {
     /// Sniffed image media type.
     pub content_type: String,
-    /// Raw image bytes within the embedded artwork size limit.
+    /// Raw image bytes within [`MAX_ARTWORK_IMAGE_BYTES`].
     pub bytes: Vec<u8>,
 }
 
@@ -196,18 +196,33 @@ fn normalized_artwork_stem(path: &Path) -> String {
         .replace([' ', '_', '-', '.'], "")
 }
 
-/// Returns a stable identifier for embedded artwork from its path and bytes.
-pub fn embedded_artwork_id(path: &Path, artwork: &EmbeddedArtwork) -> String {
-    let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
-    artwork.content_type.hash(&mut hasher);
-    artwork.bytes.len().hash(&mut hasher);
-    artwork.bytes.hash(&mut hasher);
-    format!("artwork-{:x}", hasher.finish())
+/// Reads an image file as a cover, refusing other content and files over the size limit.
+///
+/// The read is bounded on one open handle, so a file that grows or is swapped after it was chosen
+/// cannot force an unbounded read.
+pub fn read_artwork_file(path: &Path) -> Result<ArtworkImage, String> {
+    let file = File::open(path).map_err(|e| format!("failed to read artwork: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_ARTWORK_IMAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("failed to read artwork: {e}"))?;
+    if bytes.len() > MAX_ARTWORK_IMAGE_BYTES {
+        return Err(format!(
+            "artwork file exceeds the {} MB display limit",
+            MAX_ARTWORK_IMAGE_BYTES / (1024 * 1024)
+        ));
+    }
+    let content_type = sniff_image_content_type(&bytes)
+        .ok_or_else(|| "artwork file is not a supported image".to_string())?
+        .to_string();
+    Ok(ArtworkImage {
+        content_type,
+        bytes,
+    })
 }
 
 /// Extracts the preferred embedded cover from an ID3, FLAC, or MP4 file, if any.
-pub fn extract_embedded_artwork(path: &Path) -> Result<Option<EmbeddedArtwork>, String> {
+pub fn extract_embedded_artwork(path: &Path) -> Result<Option<ArtworkImage>, String> {
     let mut file =
         File::open(path).map_err(|e| format!("failed to open media file for artwork: {e}"))?;
     let mut header = [0_u8; 12];
@@ -229,7 +244,7 @@ pub fn extract_embedded_artwork(path: &Path) -> Result<Option<EmbeddedArtwork>, 
     Ok(None)
 }
 
-fn extract_id3_artwork(file: &mut File) -> Result<Option<EmbeddedArtwork>, String> {
+fn extract_id3_artwork(file: &mut File) -> Result<Option<ArtworkImage>, String> {
     let mut header = [0_u8; 10];
     file.read_exact(&mut header)
         .map_err(|e| format!("failed to read ID3 header: {e}"))?;
@@ -283,7 +298,7 @@ fn id3_frame_start(version: u8, flags: u8, tag: &[u8]) -> usize {
     }
 }
 
-fn parse_id3_frames(version: u8, frames: &[u8]) -> Result<Option<EmbeddedArtwork>, String> {
+fn parse_id3_frames(version: u8, frames: &[u8]) -> Result<Option<ArtworkImage>, String> {
     if version == 2 {
         return parse_id3v22_frames(frames);
     }
@@ -325,7 +340,7 @@ fn parse_id3_frames(version: u8, frames: &[u8]) -> Result<Option<EmbeddedArtwork
     Ok(fallback)
 }
 
-fn parse_id3v22_frames(frames: &[u8]) -> Result<Option<EmbeddedArtwork>, String> {
+fn parse_id3v22_frames(frames: &[u8]) -> Result<Option<ArtworkImage>, String> {
     let mut offset = 0;
     let mut fallback = None;
     while offset + 6 <= frames.len() {
@@ -356,7 +371,7 @@ fn parse_id3v22_frames(frames: &[u8]) -> Result<Option<EmbeddedArtwork>, String>
     Ok(fallback)
 }
 
-fn parse_apic_frame(frame: &[u8]) -> Option<(u8, EmbeddedArtwork)> {
+fn parse_apic_frame(frame: &[u8]) -> Option<(u8, ArtworkImage)> {
     if frame.len() < 5 {
         return None;
     }
@@ -374,14 +389,14 @@ fn parse_apic_frame(frame: &[u8]) -> Option<(u8, EmbeddedArtwork)> {
     validate_artwork_bytes(&bytes)?;
     Some((
         picture_type,
-        EmbeddedArtwork {
+        ArtworkImage {
             content_type,
             bytes,
         },
     ))
 }
 
-fn parse_pic_frame(frame: &[u8]) -> Option<(u8, EmbeddedArtwork)> {
+fn parse_pic_frame(frame: &[u8]) -> Option<(u8, ArtworkImage)> {
     if frame.len() < 6 {
         return None;
     }
@@ -401,7 +416,7 @@ fn parse_pic_frame(frame: &[u8]) -> Option<(u8, EmbeddedArtwork)> {
     validate_artwork_bytes(&bytes)?;
     Some((
         picture_type,
-        EmbeddedArtwork {
+        ArtworkImage {
             content_type,
             bytes,
         },
@@ -422,7 +437,7 @@ fn encoded_terminator_offset(encoding: u8, value: &[u8]) -> Option<usize> {
         .map(|index| index + 1)
 }
 
-fn extract_flac_artwork(file: &mut File) -> Result<Option<EmbeddedArtwork>, String> {
+fn extract_flac_artwork(file: &mut File) -> Result<Option<ArtworkImage>, String> {
     let mut signature = [0_u8; 4];
     file.read_exact(&mut signature)
         .map_err(|e| format!("failed to read FLAC signature: {e}"))?;
@@ -463,7 +478,7 @@ fn extract_flac_artwork(file: &mut File) -> Result<Option<EmbeddedArtwork>, Stri
     Ok(fallback)
 }
 
-fn parse_flac_picture_block(block: &[u8]) -> Option<(u32, EmbeddedArtwork)> {
+fn parse_flac_picture_block(block: &[u8]) -> Option<(u32, ArtworkImage)> {
     let mut offset = 0;
     let picture_type = read_be_u32(block, &mut offset)?;
     let mime_len = read_be_u32(block, &mut offset)? as usize;
@@ -481,14 +496,14 @@ fn parse_flac_picture_block(block: &[u8]) -> Option<(u32, EmbeddedArtwork)> {
     validate_artwork_bytes(&bytes)?;
     Some((
         picture_type,
-        EmbeddedArtwork {
+        ArtworkImage {
             content_type,
             bytes,
         },
     ))
 }
 
-fn extract_mp4_artwork(file: &mut File) -> Result<Option<EmbeddedArtwork>, String> {
+fn extract_mp4_artwork(file: &mut File) -> Result<Option<ArtworkImage>, String> {
     let len = file
         .metadata()
         .map_err(|e| format!("failed to inspect MP4 file for artwork: {e}"))?
@@ -501,7 +516,7 @@ fn parse_mp4_atoms(
     start: u64,
     end: u64,
     depth: u8,
-) -> Result<Option<EmbeddedArtwork>, String> {
+) -> Result<Option<ArtworkImage>, String> {
     if depth > 8 {
         return Ok(None);
     }
@@ -570,7 +585,7 @@ fn parse_mp4_cover_atom(
     file: &mut File,
     start: u64,
     end: u64,
-) -> Result<Option<EmbeddedArtwork>, String> {
+) -> Result<Option<ArtworkImage>, String> {
     let mut offset = start;
     while offset.saturating_add(16) <= end {
         let header = read_file_bytes(file, offset, 8)?;
@@ -591,7 +606,7 @@ fn parse_mp4_cover_atom(
             ]);
             let payload_start = offset + 16;
             let payload_len = atom_size - 16;
-            if payload_len > MAX_EMBEDDED_ARTWORK_BYTES as u64 {
+            if payload_len > MAX_ARTWORK_IMAGE_BYTES as u64 {
                 return Ok(None);
             }
             let bytes = read_file_bytes(file, payload_start, payload_len as usize)?;
@@ -608,7 +623,7 @@ fn parse_mp4_cover_atom(
             if content_type == "application/octet-stream" {
                 return Ok(None);
             }
-            return Ok(Some(EmbeddedArtwork {
+            return Ok(Some(ArtworkImage {
                 content_type,
                 bytes,
             }));
@@ -691,7 +706,7 @@ pub fn sniff_image_content_type(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn validate_artwork_bytes(bytes: &[u8]) -> Option<()> {
-    if bytes.is_empty() || bytes.len() > MAX_EMBEDDED_ARTWORK_BYTES {
+    if bytes.is_empty() || bytes.len() > MAX_ARTWORK_IMAGE_BYTES {
         None
     } else {
         Some(())

@@ -479,6 +479,12 @@ export default defineConfig({
           ? "src/lib/stores/music-player/device-volume.mobile.ts"
           : "src/lib/stores/music-player/device-volume.ts",
       ),
+      "$lib/stores/music-player/track-artwork": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/stores/music-player/track-artwork.mobile.ts"
+          : "src/lib/stores/music-player/track-artwork.ts",
+      ),
       "$lib/components/music/builder/MusicItemRepairDialog.svelte": path.resolve(
         configDir,
         isMobileBuild

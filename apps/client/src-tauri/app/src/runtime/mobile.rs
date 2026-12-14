@@ -218,7 +218,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::music_artwork_asset_data_url,
             music::music_embedded_artwork_data_url,
             music::media_server::music_retain_hosted_media,
-            music::media_server::music_unregister_hosted_media,
             music::media_server::music_youtube_host_url,
             music::youtube::native_host::commands::music_youtube_native_open,
             music::youtube::native_host::commands::music_youtube_native_bounds,

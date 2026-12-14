@@ -304,14 +304,16 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
         .manage(chat::workspace::observer::ChatWorkspaceObserverRegistry::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(file_drops::FileDrops::default())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 let overlays = window.state::<pomodoro::overlay::PomodoroOverlayState>();
                 if overlays.is_active() {
                     api.prevent_close();
                     overlays.focus(window);
                 }
             }
+            tauri::WindowEvent::Destroyed => music::media_server::release_window_media(window),
+            _ => {}
         })
         // The `unstable` feature builds every page as a child webview, so file drops arrive as
         // webview events rather than window events.
@@ -661,11 +663,9 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::music_pick_root_binding_folder,
             music::music_pick_media_file,
             music::music_pick_soundscape_file,
-            music::media_server::music_register_embedded_artwork,
-            music::media_server::music_register_artwork_asset,
+            music::media_server::music_register_track_artwork,
             music::media_server::music_register_media_file,
             music::media_server::music_retain_hosted_media,
-            music::media_server::music_unregister_hosted_media,
             music::music_reveal_local_file,
             music::session::runtime::music_session_start,
             music::session::runtime::music_session_command,

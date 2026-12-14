@@ -28,6 +28,35 @@ export type AppRunTourStep =
   | { kind: "panel"; shortcut: string }
   | { kind: "settings"; section: SectionId };
 
+/** A surface the tour leaves out, with the reason. */
+export interface TourExclusion {
+  surface: string;
+  reason: string;
+}
+
+/**
+ * Settings sections the tour never opens. A measured run must stay on loopback, and the app run
+ * script fails on any socket that does not.
+ */
+export const EXCLUDED_SETTINGS_SECTIONS: Readonly<Partial<Record<SectionId, string>>> = {
+  profile:
+    "Its contact card asks for this person's signed card, which starts the LAN listener the card names on every "
+    + "local address and looks up the routed source address with a UDP connect to 192.0.2.1:9.",
+};
+
+/** Every surface the tour leaves out on purpose. */
+export const TOUR_EXCLUSIONS: readonly TourExclusion[] = [
+  ...Object.entries(EXCLUDED_SETTINGS_SECTIONS).map(([section, reason]) => ({ surface: `settings ${section}`, reason })),
+  { surface: "add device onboarding", reason: "It creates a pairing invitation, which starts the same LAN listener." },
+  { surface: "theme picker", reason: "Its shortcut only opens it, so the tour could not close it." },
+  { surface: "Focus menu", reason: "It has no shortcut." },
+];
+
+/** The sections the tour opens, in their given order. */
+export function tourSettingsSections(sections: readonly SectionId[]): SectionId[] {
+  return sections.filter((section) => EXCLUDED_SETTINGS_SECTIONS[section] === undefined);
+}
+
 const PLAN_KEYS = ["sampleHoldMs", "tourStepMs", "calendarWeekSteps", "calendarSettleMs"] as const;
 
 /**

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   cpSync,
@@ -44,11 +44,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * `--commit` builds that commit in a separate worktree and target directory, so uncommitted
  * edits never reach a recorded number; `--binary` takes a build that already exists instead.
  * Add `--baseline <commit>` to build a second commit the same way and run both back to back.
- * The worktree, the target directory, and the built copies are deleted when the run ends. Add
- * `--strace` to add one run per build, kept out of the table, that records every connect, bind,
- * send, and accept and prints the ones that leave loopback or the throwaway folder. Keep the
- * `--work` path short: the run's Unix sockets live under it. Run
- * `--help` for every option.
+ * The worktree and the target directory are deleted when the run ends. The binary stays in the
+ * `--binaries` folder with a manifest naming its commit and SHA-256, and a later run of the same
+ * commit reuses it after checking both. Add `--strace` to add one run per build, kept out of the
+ * table, that records every connect, bind, send, and accept; the script stops before any measured
+ * repeat when one leaves loopback or the throwaway folder. Keep the `--work` path short: the
+ * run's Unix sockets live under it. Run `--help` for every option.
  */
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -76,6 +77,15 @@ export const APP_RUN_SOURCES = Object.freeze([
 
 /** System calls a `--strace` run records: every way a socket reaches, or is reached from, an address. */
 export const TRACED_NETWORK_CALLS = Object.freeze(["connect", "bind", "sendto", "sendmsg", "sendmmsg", "accept", "accept4"]);
+
+/**
+ * Sockets outside the run folder a traced run may look up. The private bus daemon resolves its
+ * own user through these two local name services; neither forwards anything to a network.
+ */
+export const ALLOWED_SYSTEM_SOCKETS = Object.freeze([
+  "/var/run/nscd/socket",
+  "/run/systemd/userdb/io.systemd.DynamicUser",
+]);
 
 /** Names shared with `apps/client/src-tauri/app/src/benchmark/app_run.rs`; a test keeps them equal. */
 export const APP_RUN_ENV = "GANBARU_BENCHMARK_APP_RUN";
@@ -107,7 +117,7 @@ const LAST_BROADWAY_DISPLAY = 99;
 const BROADWAY_BASE_PORT = 8080;
 const FAILURE_LOG_LINES = 20;
 const BUILD_WORKTREE = "worktree";
-const BUILD_BINARIES = "binaries";
+const BUILD_MANIFEST = "build.json";
 const OPENED_VAULTS = "opened";
 const OPENED_VAULT_SETTLE_MS = 10_000;
 
@@ -135,7 +145,8 @@ Options:
   --binary <path>             Take an existing build for the current column
   --baseline <commit>         Also build this commit and run it back to back with the current column
   --build-target <folder>     Cargo target folder of those builds, deleted afterwards (default ~/.cache/ganbaru-targets/app-run)
-  --strace                    Add one traced run per build, outside the table, and print its network syscalls leaving the sandbox
+  --binaries <folder>         Where built binaries are kept by commit and reused (default ~/.cache/ganbaru-targets/app-run-binaries)
+  --strace                    Add one traced run per build, outside the table, and fail when it left loopback and its folder; allows --repeats 0
   --keep                      Keep each repeat's throwaway folder`;
 
 /**
@@ -155,12 +166,13 @@ Options:
  * @property {number} tourTimeoutMinutes
  * @property {string | null} baseline
  * @property {string} buildTarget
+ * @property {string} binaries Folder of built binaries by commit.
  * @property {boolean} strace
  * @property {boolean} keep
  */
 
 const NUMBER_OPTIONS = /** @type {const} */ ({
-  "--repeats": ["repeats", 1],
+  "--repeats": ["repeats", 0],
   "--idle-minutes": ["idleMinutes", 0],
   "--cpu-minutes": ["cpuMinutes", 0],
   "--sample-hold-ms": ["sampleHoldMs", 0],
@@ -172,7 +184,7 @@ const NUMBER_OPTIONS = /** @type {const} */ ({
 });
 
 /** Options that take a value other than a number. */
-const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--baseline", "--build-target"];
+const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--baseline", "--build-target", "--binaries"];
 
 /**
  * Parse command line arguments, resolving paths against `cwd`.
@@ -184,7 +196,7 @@ const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--baselin
  */
 export function parseArgs(argv, cwd, home) {
   /** @type {Record<string, unknown>} */
-  const parsed = { ...DEFAULTS, binary: null, commit: null, baseline: null, buildTarget: null, strace: false, keep: false };
+  const parsed = { ...DEFAULTS, binary: null, commit: null, baseline: null, buildTarget: null, binaries: null, strace: false, keep: false };
   const args = argv.filter((arg) => arg !== "--");
   for (let index = 0; index < args.length; index++) {
     const flag = args[index];
@@ -205,7 +217,7 @@ export function parseArgs(argv, cwd, home) {
         throw new UsageError(`${flag} must be an integer of at least ${minimum}`);
       }
       parsed[key] = number;
-    } else if (flag === "--binary" || flag === "--work" || flag === "--build-target") {
+    } else if (flag === "--binary" || flag === "--work" || flag === "--build-target" || flag === "--binaries") {
       parsed[flag === "--build-target" ? "buildTarget" : flag.slice(2)] = resolve(cwd, value);
     } else if (flag === "--profile") {
       const profiles = [...new Set(value.split(","))];
@@ -225,7 +237,9 @@ export function parseArgs(argv, cwd, home) {
   if (/** @type {number} */ (parsed.cpuMinutes) > /** @type {number} */ (parsed.idleMinutes)) {
     throw new UsageError("--cpu-minutes cannot exceed --idle-minutes");
   }
+  if (parsed.repeats === 0 && !parsed.strace) throw new UsageError("--repeats 0 needs --strace");
   parsed.buildTarget ??= join(home, ".cache", "ganbaru-targets", "app-run");
+  parsed.binaries ??= join(home, ".cache", "ganbaru-targets", "app-run-binaries");
   return /** @type {AppRunOptions} */ (/** @type {unknown} */ (parsed));
 }
 
@@ -354,7 +368,8 @@ export function walBytesWritten(previous, current) {
 }
 
 /**
- * Connections and bindings in `strace` output that leave loopback or `allowedRoot`.
+ * Connections and bindings in `strace` output that leave loopback, `allowedRoot`, and
+ * {@link ALLOWED_SYSTEM_SOCKETS}.
  * An accepted connection names its peer, so a listener that served anyone outside shows up too.
  * @param {string} text `strace -f` output of the {@link TRACED_NETWORK_CALLS}.
  * @param {string} allowedRoot Folder whose unix sockets are allowed.
@@ -381,6 +396,7 @@ export function summarizeNetworkCalls(text, allowedRoot) {
       // abstract name spelled as a path inside the run root.
       if (syscall === "bind" && path[1] === "@") continue;
       if (path[2] === allowedRoot || path[2].startsWith(`${allowedRoot}/`)) continue;
+      if (path[1] === "" && ALLOWED_SYSTEM_SOCKETS.includes(path[2])) continue;
     } else if (family === "AF_INET") {
       const address = /inet_addr\("([^"]+)"\)/.exec(rest);
       if (address && address[1].startsWith("127.")) continue;
@@ -396,19 +412,37 @@ export function summarizeNetworkCalls(text, allowedRoot) {
 }
 
 /**
- * Identical calls grouped with their count, ignoring the process id and descriptor so repeated
- * probes print once.
+ * Identical calls grouped with their count, ignoring the process id, time, and descriptor so
+ * repeated probes print once.
  * @param {readonly string[]} lines Lines from {@link summarizeNetworkCalls}.
- * @returns {{ call: string, count: number }[]} Groups in order of first appearance.
+ * @returns {{ call: string, count: number, firstEpochMs: number | null }[]} Groups in order of
+ *   first appearance, with the time of the first call when `strace -ttt` recorded one.
  */
 export function groupNetworkCalls(lines) {
-  /** @type {Map<string, number>} */
-  const counts = new Map();
+  /** @type {Map<string, { count: number, firstEpochMs: number | null }>} */
+  const groups = new Map();
   for (const line of lines) {
-    const call = line.replace(/^\d+\s+/, "").replace(/^(\w+)\(\d+,/, "$1(fd,");
-    counts.set(call, (counts.get(call) ?? 0) + 1);
+    const [, time, rest] = /** @type {RegExpExecArray} */ (/^(?:\d+\s+)?(?:(\d+\.\d+)\s+)?(.*)$/s.exec(line));
+    const call = rest.replace(/^(\w+)\(\d+,/, "$1(fd,");
+    const group = groups.get(call);
+    if (group) group.count++;
+    else groups.set(call, { count: 1, firstEpochMs: time === undefined ? null : Number(time) * 1000 });
   }
-  return [...counts].map(([call, count]) => ({ call, count }));
+  return [...groups].map(([call, group]) => ({ call, ...group }));
+}
+
+/**
+ * The tour step running at `epochMs`, so an unexpected connection names the surface to look at.
+ * @param {readonly TourStepEvidence[]} steps
+ * @param {number | null} epochMs
+ * @returns {string}
+ */
+export function tourStepAt(steps, epochMs) {
+  if (epochMs === null || steps.length === 0) return "at an unknown step";
+  const started = steps.filter((step) => step.startedAtEpochMs <= epochMs);
+  if (started.length === 0) return "before the tour";
+  const last = started[started.length - 1];
+  return started.length === steps.length ? `in or after the last step, ${last.step}` : `in ${last.step}`;
 }
 
 /**
@@ -451,7 +485,7 @@ export function formatSpread(values, digits) {
  */
 
 /**
- * @typedef {{ step: string, elementsBefore: number, elementsOpen: number }} TourStepEvidence
+ * @typedef {{ step: string, startedAtEpochMs: number, elementsBefore: number, elementsOpen: number }} TourStepEvidence
  */
 
 /**
@@ -726,7 +760,49 @@ export function tailLines(text, count) {
     .join("\n");
 }
 
+/**
+ * The manifest kept beside a binary built from a clean checkout.
+ * @typedef {{ commit: string, identifier: string, binary: string, sha256: string, builtAt: string }} BuildManifest
+ */
+
+/**
+ * Why a stored build cannot stand for `commit`, or null when it can.
+ * @param {unknown} manifest Parsed manifest file.
+ * @param {string} commit Full hash of the commit asked for.
+ * @param {string} sha256 Digest of the stored binary.
+ * @returns {string | null}
+ */
+export function storedBuildProblem(manifest, commit, sha256) {
+  if (typeof manifest !== "object" || manifest === null) return "its manifest is not an object";
+  const record = /** @type {Record<string, unknown>} */ (manifest);
+  for (const key of ["commit", "identifier", "binary", "sha256", "builtAt"]) {
+    if (typeof record[key] !== "string" || record[key] === "") return `its manifest has no ${key}`;
+  }
+  if (record.commit !== commit) return `its manifest names commit ${String(record.commit)}`;
+  if (record.sha256 !== sha256) return "its binary does not match the recorded SHA-256";
+  return null;
+}
+
 // The rest of the file is the process and file system side, exercised by the app runs.
+
+/**
+ * SHA-256 of a file, read in blocks because a release binary is a few hundred megabytes.
+ * @param {string} path
+ */
+function fileSha256(path) {
+  const hash = createHash("sha256");
+  const block = Buffer.alloc(4 * 1024 * 1024);
+  const fd = openSync(path, "r");
+  try {
+    for (;;) {
+      const length = readSync(fd, block, 0, block.length, null);
+      if (length === 0) return hash.digest("hex");
+      hash.update(block.subarray(0, length));
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * The end of a log file, or a note that it is missing or empty.
@@ -1057,7 +1133,7 @@ async function launch(folders, binary, token, trace) {
   while (!existsSync(socket) && Date.now() < deadline) await sleep(50);
   const command = ["dbus-run-session", "--config-file", join(folders.root, "session-bus.conf"), "--", binary];
   const traced = trace
-    ? ["strace", "-f", "-qq", "-e", `trace=${TRACED_NETWORK_CALLS.join(",")}`, "-o", join(folders.root, "strace.log"), ...command]
+    ? ["strace", "-f", "-qq", "-ttt", "-e", `trace=${TRACED_NETWORK_CALLS.join(",")}`, "-o", join(folders.root, "strace.log"), ...command]
     : command;
   const app = startGroup(traced[0], traced.slice(1), env, join(folders.root, "app.log"));
   return { broadway, app, display };
@@ -1075,13 +1151,18 @@ async function primeAppState(work, build, timeoutMs, trace) {
   createFolders(folders);
   const { broadway, app } = await launch(folders, build.binary, null, trace);
   const statePath = join(folders.config, build.identifier, APP_STATE_FILE);
+  /** @type {Record<string, unknown> | null} */
+  let appState = null;
   try {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       const text = readText(statePath);
       if (text) {
         const parsed = JSON.parse(text);
-        if (typeof parsed.deviceId === "string") return /** @type {Record<string, unknown>} */ (parsed);
+        if (typeof parsed.deviceId === "string") {
+          appState = parsed;
+          break;
+        }
       }
       const exited = app.exitCode !== null || app.signalCode !== null;
       if (exited || Date.now() > deadline) {
@@ -1093,20 +1174,27 @@ async function primeAppState(work, build, timeoutMs, trace) {
   } finally {
     await stopGroup(app);
     await stopGroup(broadway);
-    if (trace) printTrace(folders, `${build.label} priming launch`);
-    rmSync(folders.root, { recursive: true, force: true });
   }
+  if (trace) checkTrace(folders, `${build.label} priming launch`, []);
+  rmSync(folders.root, { recursive: true, force: true });
+  return /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (appState));
 }
 
 /**
- * Prints the network syscalls of a traced launch that left loopback or its run root.
+ * Proves from the trace of a finished launch that it stayed on loopback and in its run folder.
  * @param {RunFolders} folders
  * @param {string} label
+ * @param {readonly TourStepEvidence[]} steps Tour steps of the launch, to place a violation.
+ * @throws {Error} When a socket reached anything else, or when the trace recorded nothing.
  */
-function printTrace(folders, label) {
+function checkTrace(folders, label, steps) {
   const summary = summarizeNetworkCalls(readText(join(folders.root, "strace.log")) ?? "", folders.root);
+  if (summary.checked === 0) throw new Error(`strace, ${label}: recorded no network call, so it proves nothing`);
   console.error(`strace, ${label}: ${summary.checked} network calls, ${summary.outside.length} outside loopback and ${folders.root}`);
-  for (const { call, count } of groupNetworkCalls(summary.outside)) console.error(`  ${count} x ${call}`);
+  if (summary.outside.length === 0) return;
+  const groups = groupNetworkCalls(summary.outside)
+    .map(({ call, count, firstEpochMs }) => `  ${count} x ${call}, first ${tourStepAt(steps, firstEpochMs)}`);
+  throw new Error(`${label} left loopback and its folder, so no number may be recorded; its folder is kept at ${folders.root}:\n${groups.join("\n")}`);
 }
 
 /**
@@ -1252,6 +1340,8 @@ async function runOnce(options, build, profile, vault, runName, trace) {
   const root = runRoot(options.work, profile, build.key, runName);
   const { folders, configDir, token, broadway, app } = await startAppRun(options, build, root, vault, trace);
   const reportPath = join(configDir, REPORT_FILE);
+  /** @type {TourStepEvidence[]} */
+  let steps = [];
   const clockTicks = Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout.trim()) || 100;
   try {
     const started = Date.now();
@@ -1271,7 +1361,10 @@ async function runOnce(options, build, profile, vault, runName, trace) {
         if (phase.phase === "calendar-after" && typeof phase.detail?.moves === "number") result.weekSteps = phase.detail.moves;
       }
       result.tourSteps = report?.tourSteps ?? result.tourSteps;
-      if (report?.steps) result.unchangedSteps = unchangedTourSteps(report.steps);
+      if (report?.steps) {
+        steps = report.steps;
+        result.unchangedSteps = unchangedTourSteps(steps);
+      }
       if (seen.has("idle")) break;
       const elapsed = Date.now() - started;
       if (!seen.has("launched") && elapsed > options.launchTimeoutSeconds * 1000) throw new Error("usable paint was not reported");
@@ -1292,7 +1385,7 @@ async function runOnce(options, build, profile, vault, runName, trace) {
     await stopGroup(app);
     await stopGroup(broadway);
   }
-  if (trace) printTrace(folders, `${build.label} run ${runName}`);
+  if (trace) checkTrace(folders, `${build.label} run ${runName}`, steps);
   if (!options.keep) rmSync(folders.root, { recursive: true, force: true });
   return result;
 }
@@ -1314,9 +1407,28 @@ function resolveMeasurableCommit(commit) {
 }
 
 /**
- * Builds `commit` from a clean checkout in `worktree` and copies the binary to `destination`, so
- * the next commit can reuse the worktree and the compiled dependencies in the target folder.
- * @param {string} commit
+ * The kept build of `commit`, or null when there is none.
+ * @param {string} commit Full hash.
+ * @param {string} folder Where a build of this commit is kept.
+ * @returns {{ binary: string, identifier: string } | null}
+ * @throws {Error} When a build is there but does not prove it is this commit's.
+ */
+function storedBuild(commit, folder) {
+  const text = readText(join(folder, BUILD_MANIFEST));
+  if (text === null) return null;
+  const manifest = /** @type {BuildManifest} */ (JSON.parse(text));
+  const binary = join(folder, basename(String(manifest?.binary)));
+  const problem = storedBuildProblem(manifest, commit, existsSync(binary) ? fileSha256(binary) : "");
+  if (problem !== null) throw new Error(`the build kept in ${folder} cannot be used: ${problem}; delete the folder to build again`);
+  console.error(`app run: reusing the binary of ${commit} built ${manifest.builtAt}, SHA-256 ${manifest.sha256}`);
+  return { binary, identifier: manifest.identifier };
+}
+
+/**
+ * Builds `commit` from a clean checkout in `worktree` and keeps the binary with its manifest in
+ * `destination`, so the next commit can reuse the worktree and the compiled dependencies in the
+ * target folder, and a later run can reuse the binary.
+ * @param {string} commit Full hash.
  * @param {string} worktree
  * @param {string} target Cargo target folder.
  * @param {string} destination
@@ -1328,9 +1440,15 @@ function buildCommit(commit, worktree, target, destination) {
     const result = spawnSync(command, args, { cwd, env, stdio: ["ignore", 2, 2] });
     if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd}`);
   };
-  if (existsSync(worktree)) run("git", ["checkout", "--detach", commit], worktree);
+  // Forced, because a build may rewrite tracked generated files in this throwaway worktree.
+  if (existsSync(worktree)) run("git", ["checkout", "--force", "--detach", commit], worktree);
   else run("git", ["worktree", "add", "--detach", worktree, commit], repoRoot);
   run("pnpm", ["install", "--frozen-lockfile", "--offline"], worktree);
+  const state = spawnSync("git", ["status", "--porcelain"], { cwd: worktree, encoding: "utf8" });
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).stdout.trim();
+  if (state.status !== 0 || state.stdout !== "" || head !== commit) {
+    throw new Error(`${worktree} is not a clean checkout of ${commit}`);
+  }
   run(
     "pnpm",
     ["--dir", "apps/client", "tauri", "build", "--no-bundle", "--", "--locked"],
@@ -1338,26 +1456,29 @@ function buildCommit(commit, worktree, target, destination) {
     { ...process.env, CARGO_TARGET_DIR: target },
   );
   const { binaryName, identifier } = tauriIdentity(worktree);
+  // The manifest goes last, so an interrupted copy is never taken for a finished build.
+  rmSync(destination, { recursive: true, force: true });
   mkdirSync(destination, { recursive: true });
   const binary = join(destination, binaryName);
   cpSync(join(target, "release", binaryName), binary);
+  /** @type {BuildManifest} */
+  const manifest = { commit, identifier, binary: binaryName, sha256: fileSha256(binary), builtAt: new Date().toISOString() };
+  writeFileSync(join(destination, BUILD_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   return { binary, identifier };
 }
 
 /**
- * Removes the build worktree, its target folder, and the built copies.
+ * Removes the build worktree and its target folder.
  * @param {string} worktree
  * @param {string} target
- * @param {string} binaries
  */
-function removeBuilds(worktree, target, binaries) {
+function removeBuilds(worktree, target) {
   if (existsSync(worktree)) {
     spawnSync("git", ["worktree", "remove", "--force", worktree], { cwd: repoRoot, stdio: ["ignore", 2, 2] });
     rmSync(worktree, { recursive: true, force: true });
     spawnSync("git", ["worktree", "prune"], { cwd: repoRoot, stdio: ["ignore", 2, 2] });
   }
   rmSync(target, { recursive: true, force: true });
-  rmSync(binaries, { recursive: true, force: true });
 }
 
 /**
@@ -1379,10 +1500,13 @@ async function main(options) {
     ...options.profiles.flatMap((profile) => [String(options.repeats), "traced"].map((name) => runRoot(options.work, profile, key, name))),
   ]));
   const worktree = join(options.work, BUILD_WORKTREE);
-  const copies = join(options.work, BUILD_BINARIES);
-  const builtHere = columns.some(({ commit }) => commit !== null);
+  const kept = new Map(columns.flatMap(({ commit }) => {
+    const build = commit === null ? null : storedBuild(commit, join(options.binaries, commit));
+    return build === null ? [] : [[commit, build]];
+  }));
+  const builtHere = columns.some(({ commit }) => commit !== null && !kept.has(commit));
   // Checked before the cleanup below is armed, so a folder this run did not create is never deleted.
-  const leftover = builtHere ? [worktree, copies, options.buildTarget].find((folder) => existsSync(folder)) : undefined;
+  const leftover = builtHere ? [worktree, options.buildTarget].find((folder) => existsSync(folder)) : undefined;
   if (leftover !== undefined) throw new Error(`${leftover} already exists; remove it or name another folder`);
   mkdirSync(options.work, { recursive: true, mode: 0o700 });
 
@@ -1394,7 +1518,7 @@ async function main(options) {
         // Already gone.
       }
     }
-    if (builtHere) removeBuilds(worktree, options.buildTarget, copies);
+    if (builtHere) removeBuilds(worktree, options.buildTarget);
     rmSync(join(options.work, OPENED_VAULTS), { recursive: true, force: true });
   };
   const onSignal = () => {
@@ -1410,7 +1534,7 @@ async function main(options) {
         const binary = realpathSync(/** @type {string} */ (options.binary));
         return { key, label: key, binary, identifier: tauriIdentity(repoRoot).identifier };
       }
-      const { binary, identifier } = buildCommit(commit, worktree, options.buildTarget, join(copies, key));
+      const { binary, identifier } = kept.get(commit) ?? buildCommit(commit, worktree, options.buildTarget, join(options.binaries, commit));
       return { key, label: `${key} ${commit.slice(0, 9)}`, binary: realpathSync(binary), identifier };
     });
     for (const profile of options.profiles) prepareVault(profile, join(options.work, "vaults", profile));
@@ -1432,9 +1556,10 @@ async function main(options) {
         for (const build of builds) {
           console.error(`app run: ${profile}, ${build.label}, traced run outside the table`);
           const traced = await runOnce(options, build, profile, build.vaults[profile], "traced", true);
-          if (traced.failure) console.error(`traced run failed: ${traced.failure}`);
+          if (traced.failure) throw new Error(`traced run on ${profile} failed, so isolation is not proven: ${traced.failure}`);
         }
       }
+      if (options.repeats === 0) return true;
     }
     for (let repeat = 1; repeat <= options.repeats; repeat++) {
       for (const profile of options.profiles) {

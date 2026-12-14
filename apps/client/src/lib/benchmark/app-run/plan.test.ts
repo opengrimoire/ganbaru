@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { SETTINGS_SECTION_IDS } from "$lib/settings/types";
 import { titleBarShortcutAction, TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
-import { appRunTourSteps, parseAppRunPlan, shortcutKeyboardEventInit } from "./plan";
+import {
+  TOUR_EXCLUSIONS,
+  appRunTourSteps,
+  parseAppRunPlan,
+  shortcutKeyboardEventInit,
+  tourSettingsSections,
+} from "./plan";
 
 const PLAN = { sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000 };
 
@@ -43,10 +49,14 @@ describe("appRunTourSteps", () => {
     expect(steps).toEqual([{ kind: "view", view: "notes" }]);
   });
 
-  it("covers every Settings section once", () => {
-    const sections = appRunTourSteps([], [], SETTINGS_SECTION_IDS)
+  it("covers every Settings section once except the one that starts the LAN listener", () => {
+    const sections = appRunTourSteps([], [], tourSettingsSections(SETTINGS_SECTION_IDS))
       .flatMap((step) => (step.kind === "settings" ? [step.section] : []));
-    expect(sections).toEqual([...SETTINGS_SECTION_IDS]);
+    expect(sections).toEqual(SETTINGS_SECTION_IDS.filter((section) => section !== "profile"));
+    expect(TOUR_EXCLUSIONS).toContainEqual({
+      surface: "settings profile",
+      reason: expect.stringContaining("LAN listener"),
+    });
   });
 });
 

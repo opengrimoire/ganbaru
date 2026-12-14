@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  ALLOWED_SYSTEM_SOCKETS,
   APP_RUN_ENV,
   APP_RUN_HARNESS_VERSION,
   APP_RUN_SOURCES,
@@ -29,10 +30,12 @@ import {
   runFolders,
   sessionBusConfig,
   spread,
+  storedBuildProblem,
   sumPss,
   summarizeNetworkCalls,
   groupNetworkCalls,
   tailLines,
+  tourStepAt,
   unchangedTourSteps,
   walBytesWritten,
   walFrameMatches,
@@ -54,6 +57,7 @@ describe("parseArgs", () => {
       cpuMinutes: 10,
       baseline: null,
       buildTarget: "/home/me/.cache/ganbaru-targets/app-run",
+      binaries: "/home/me/.cache/ganbaru-targets/app-run-binaries",
       strace: false,
       keep: false,
     });
@@ -74,11 +78,15 @@ describe("parseArgs", () => {
     expect(() => parseArgs([...required, "--fast"], "/", "/h")).toThrow("unknown option --fast");
     expect(() => parseArgs([...required, "--repeats"], "/", "/h")).toThrow("--repeats needs a value");
     expect(() => parseArgs([...required, "--repeats", "--keep"], "/", "/h")).toThrow("--repeats needs a value");
-    expect(() => parseArgs([...required, "--repeats", "0"], "/", "/h")).toThrow("at least 1");
+    expect(() => parseArgs([...required, "--repeats", "0"], "/", "/h")).toThrow("--repeats 0 needs --strace");
     expect(() => parseArgs([...required, "--repeats", "1.5"], "/", "/h")).toThrow("integer");
     expect(() => parseArgs([...required, "--idle-minutes", "-1"], "/", "/h")).toThrow("integer");
     expect(() => parseArgs([...required, "--idle-minutes", "5", "--cpu-minutes", "6"], "/", "/h")).toThrow("cannot exceed");
     expect(() => parseArgs([...required, "--baseline", "a b"], "/", "/h")).toThrow("not a commit name");
+  });
+
+  it("allows no repeats for a run that only proves isolation", () => {
+    expect(parseArgs([...required, "--repeats", "0", "--strace"], "/", "/h")).toMatchObject({ repeats: 0, strace: true });
   });
 
   it("builds a commit instead of taking a binary, never both", () => {
@@ -200,6 +208,22 @@ describe("summarizeNetworkCalls", () => {
     expect(summary.outside.join("\n")).toContain("140.82.112.3");
   });
 
+  it("allows exactly the two local name services by path, in traces with timestamps too", () => {
+    const summary = summarizeNetworkCalls(
+      [
+        ...ALLOWED_SYSTEM_SOCKETS.map((path) => `10 1790000000.000001 connect(3, {sa_family=AF_UNIX, sun_path="${path}"}, 110) = 0`),
+        `10 1790000000.000002 connect(3, {sa_family=AF_UNIX, sun_path=@"${ALLOWED_SYSTEM_SOCKETS[0]}"}, 110) = 0`,
+        "10 1790000000.000003 connect(3, {sa_family=AF_UNIX, sun_path=\"/run/systemd/userdb/io.systemd.Machine\"}, 110) = 0",
+        "10 1790000000.000004 bind(4, {sa_family=AF_INET, sin_port=htons(43821), sin_addr=inet_addr(\"0.0.0.0\")}, 16) = 0",
+        "10 1790000000.000005 bind(4, {sa_family=AF_INET6, sin6_port=htons(43821), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, \"::\", &sin6_addr), sin6_scope_id=0}, 28) = 0",
+        "10 1790000000.000006 bind(4, {sa_family=AF_INET, sin_port=htons(8080), sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0",
+      ].join("\n"),
+      "/r",
+    );
+    expect(summary.checked).toBe(7);
+    expect(summary.outside).toHaveLength(4);
+  });
+
   it("reports multicast sends", () => {
     const summary = summarizeNetworkCalls(
       "1 sendto(9, \"x\", 1, 0, {sa_family=AF_INET, sin_port=htons(5353), sin_addr=inet_addr(\"224.0.0.251\")}, 16) = 1",
@@ -257,13 +281,52 @@ describe("groupNetworkCalls", () => {
       `658669 ${probe}`,
     ]);
     expect(groups).toEqual([
-      { call: probe.replace("(36,", "(fd,"), count: 3 },
-      { call: "bind(fd, {sa_family=AF_INET, sin_port=htons(43821), sin_addr=inet_addr(\"0.0.0.0\")}, 16) = 0", count: 1 },
+      { call: probe.replace("(36,", "(fd,"), count: 3, firstEpochMs: null },
+      { call: "bind(fd, {sa_family=AF_INET, sin_port=htons(43821), sin_addr=inet_addr(\"0.0.0.0\")}, 16) = 0", count: 1, firstEpochMs: null },
+    ]);
+  });
+
+  it("keeps the time of the first call", () => {
+    expect(groupNetworkCalls(["7 1790000000.250000 connect(3, x) = 0", "8 1790000001.500000 connect(4, x) = 0"])).toEqual([
+      { call: "connect(fd, x) = 0", count: 2, firstEpochMs: 1790000000250 },
     ]);
   });
 
   it("returns nothing for no lines", () => {
     expect(groupNetworkCalls([])).toEqual([]);
+  });
+});
+
+describe("tourStepAt", () => {
+  const steps = [
+    { step: "view notes", startedAtEpochMs: 1000, elementsBefore: 1, elementsOpen: 2 },
+    { step: "settings contacts", startedAtEpochMs: 2000, elementsBefore: 1, elementsOpen: 2 },
+  ];
+
+  it("names the step running at a time", () => {
+    expect(tourStepAt(steps, 999)).toBe("before the tour");
+    expect(tourStepAt(steps, 1999)).toBe("in view notes");
+    expect(tourStepAt(steps, 2000)).toBe("in or after the last step, settings contacts");
+  });
+
+  it("says so when the trace or the tour cannot tell", () => {
+    expect(tourStepAt(steps, null)).toBe("at an unknown step");
+    expect(tourStepAt([], 1000)).toBe("at an unknown step");
+  });
+});
+
+describe("storedBuildProblem", () => {
+  const manifest = { commit: "a".repeat(40), identifier: "org.example.app", binary: "app", sha256: "f00d", builtAt: "2026-01-01T00:00:00.000Z" };
+
+  it("accepts a build whose commit and digest match", () => {
+    expect(storedBuildProblem(manifest, manifest.commit, "f00d")).toBeNull();
+  });
+
+  it("refuses another commit, a changed binary, and an incomplete manifest", () => {
+    expect(storedBuildProblem(manifest, "b".repeat(40), "f00d")).toContain("names commit");
+    expect(storedBuildProblem(manifest, manifest.commit, "beef")).toContain("SHA-256");
+    expect(storedBuildProblem({ ...manifest, builtAt: undefined }, manifest.commit, "f00d")).toContain("no builtAt");
+    expect(storedBuildProblem(null, manifest.commit, "f00d")).toContain("not an object");
   });
 });
 

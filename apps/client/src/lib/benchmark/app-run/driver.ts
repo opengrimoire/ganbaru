@@ -21,9 +21,11 @@ import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 import { captureBootTimings } from "../sampler";
 import type { BootTimings } from "../types";
 import {
+  TOUR_EXCLUSIONS,
   appRunTourSteps,
   parseAppRunPlan,
   shortcutKeyboardEventInit,
+  tourSettingsSections,
   type AppRunPlan,
   type AppRunTourStep,
   type FinalAppRunPhase,
@@ -38,8 +40,8 @@ const BOOT_POLL_MS = 100;
 const HELD_NAVIGATION_TIMEOUT_MS = 120_000;
 
 /**
- * Title bar panels the tour opens and closes, in title bar order. The theme picker is left out
- * because its shortcut only opens it, and the Focus menu because it has no shortcut.
+ * Title bar panels the tour opens and closes, in title bar order. {@link TOUR_EXCLUSIONS} names
+ * the ones left out.
  */
 const PANEL_SHORTCUTS = [
   TITLE_BAR_SHORTCUTS.quickNotes,
@@ -54,6 +56,8 @@ const PANEL_SHORTCUTS = [
  */
 interface TourStepEvidence {
   step: string;
+  /** Wall clock start, which lets the script name the step a traced socket call happened in. */
+  startedAtEpochMs: number;
   elementsBefore: number;
   elementsOpen: number;
 }
@@ -76,7 +80,12 @@ class AppRunReporter {
       ? { phase, atMs: Math.round(performance.now()) }
       : { phase, atMs: Math.round(performance.now()), detail });
     await invoke("benchmark_app_run_report", {
-      report: JSON.stringify({ phases: this.#phases, tourSteps: this.#steps.length, steps: this.#steps }),
+      report: JSON.stringify({
+        phases: this.#phases,
+        tourSteps: this.#steps.length,
+        steps: this.#steps,
+        exclusions: TOUR_EXCLUSIONS,
+      }),
     });
   }
 
@@ -117,6 +126,7 @@ function dispatchShortcut(shortcut: string): void {
 }
 
 async function runTourStep(step: AppRunTourStep, plan: AppRunPlan): Promise<TourStepEvidence> {
+  const startedAtEpochMs = Date.now();
   const elementsBefore = elementCount();
   let elementsOpen: number;
   if (step.kind === "view") {
@@ -137,7 +147,7 @@ async function runTourStep(step: AppRunTourStep, plan: AppRunPlan): Promise<Tour
     launcher.close();
     await wait(plan.tourStepMs);
   }
-  return { step: tourStepName(step), elementsBefore, elementsOpen };
+  return { step: tourStepName(step), startedAtEpochMs, elementsBefore, elementsOpen };
 }
 
 function dispatchRightArrow(type: "keydown" | "keyup", repeat = false): void {
@@ -206,7 +216,7 @@ async function runClaimed(plan: AppRunPlan, reporter: AppRunReporter): Promise<v
   const boot = await waitForBootTimings();
   await sampled("launched", { launchTotalMs: boot.launchTotalMs, marks: boot.marks });
 
-  const steps = appRunTourSteps(availableAppViews(), PANEL_SHORTCUTS, SETTINGS_SECTION_IDS);
+  const steps = appRunTourSteps(availableAppViews(), PANEL_SHORTCUTS, tourSettingsSections(SETTINGS_SECTION_IDS));
   for (const step of steps) {
     reporter.recordTourStep(await runTourStep(step, plan));
   }

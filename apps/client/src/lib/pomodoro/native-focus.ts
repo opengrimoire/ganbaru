@@ -230,3 +230,27 @@ export function focusSegmentForRail(segment: FocusSegment, occurrenceId: string)
     })),
   };
 }
+
+/** Bounds the closed segments one window keeps beside the live one. */
+const MAX_RAIL_SEGMENTS = 128;
+
+/**
+ * Merge one accepted snapshot into the segments the Calendar rail overlays on recorded history.
+ *
+ * A window reads only the latest revision, so it can miss the one that closed a segment. The snapshot's own
+ * segment is therefore the only one that may stay active. Any other active entry is dropped, and recorded
+ * history supplies its closed form.
+ *
+ * @param segments Segments merged from earlier snapshots of the same vault generation.
+ * @param snapshot The newly accepted native snapshot.
+ * @returns At most {@link MAX_RAIL_SEGMENTS} segments, with no more than one active.
+ */
+export function mergeFocusRailSegments(segments: readonly PersistedSegment[], snapshot: FocusSnapshot): PersistedSegment[] {
+  const occurrenceId = snapshot.run?.occurrenceId ?? "";
+  const merged = new Map(segments.map((segment) => [segment.id, segment]));
+  for (const changed of snapshot.changedSegments) merged.set(changed.id, focusSegmentForRail(changed, occurrenceId));
+  if (snapshot.segment) merged.set(snapshot.segment.id, focusSegmentForRail(snapshot.segment, occurrenceId));
+  return [...merged.values()]
+    .filter((segment) => segment.status !== "active" || segment.id === snapshot.segment?.id)
+    .slice(-MAX_RAIL_SEGMENTS);
+}

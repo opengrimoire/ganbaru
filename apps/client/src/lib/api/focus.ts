@@ -51,7 +51,8 @@ export class NativeFocusClient {
   private projection: FocusProjection | null = null;
   private initialization: Promise<void> | null = null;
   private commandTail: Promise<void> = Promise.resolve();
-  private reading: Promise<FocusProjection> | null = null;
+  /** The read in flight, and whether native state changed after it started. */
+  private reading: { result: Promise<FocusProjection>; outdated: boolean } | null = null;
   private renewTimer: ReturnType<typeof setInterval> | null = null;
   private subscriptionId: string | null = null;
   private channel: Channel<unknown> | null = null;
@@ -79,7 +80,8 @@ export class NativeFocusClient {
               vaultId: notice.vaultGeneration === this.projection.vaultGeneration ? this.projection.vaultId : null,
               vaultGeneration: notice.vaultGeneration, snapshot: null });
           }
-          void this.refresh().catch(this.fail);
+          if (this.reading) this.reading.outdated = true;
+          else void this.refresh().catch(this.fail);
         } catch (error) { this.fail(error); }
       };
       await invoke("focus_subscribe", { subscriptionId: id, channel });
@@ -93,11 +95,16 @@ export class NativeFocusClient {
 
   /** Coalesce simultaneous presentation reads without creating execution work. */
   refresh(): Promise<FocusProjection> {
-    if (this.reading) return this.reading;
-    this.reading = invoke<unknown>("focus_snapshot").then(parseFocusProjection).then((projection) => {
+    if (this.reading) return this.reading.result;
+    const result = invoke<unknown>("focus_snapshot").then(parseFocusProjection).then((projection) => {
       this.accept(projection); return projection;
-    }).finally(() => { this.reading = null; });
-    return this.reading;
+    }).finally(() => {
+      const outdated = this.reading?.outdated ?? false;
+      this.reading = null;
+      if (outdated) void this.refresh().catch(this.fail);
+    });
+    this.reading = { result, outdated: false };
+    return result;
   }
 
   private async renew(): Promise<void> {

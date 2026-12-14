@@ -127,6 +127,19 @@ describe("native Focus command connection", () => {
     expect(publish).toHaveBeenLastCalledWith(focusProjection(9));
   });
 
+  it("reads again after a notice that arrives while a read is in flight", async () => {
+    const { instance, publish } = client();
+    await instance.initialize();
+    let reply: ((value: unknown) => void) | undefined;
+    mocks.read.mockImplementationOnce(() => new Promise<unknown>((resolve) => { reply = resolve; }));
+    mocks.channels[0]?.onmessage({ vaultGeneration: 1, revision: 2, available: true, hasError: false });
+    mocks.read.mockResolvedValue(focusProjection(3));
+    mocks.channels[0]?.onmessage({ vaultGeneration: 1, revision: 3, available: true, hasError: false });
+    reply?.(focusProjection(2));
+    await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith(focusProjection(3)));
+    expect(publish).toHaveBeenCalledWith(focusProjection(2));
+  });
+
   it("discards stale-generation action results after a native invalidation", async () => {
     const { instance, publish } = client();
     await instance.initialize();

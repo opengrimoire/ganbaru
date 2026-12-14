@@ -1,10 +1,9 @@
 import { NativeFocusClient, reportIdleOverlayVisible, type FocusControlScope } from "$lib/api/focus";
 import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSegmentForRail, focusSnapshotAgeMs, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
+import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSnapshotAgeMs, mergeFocusRailSegments, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
 import { DEFAULT_POMODORO_CONFIG, type PomodoroConfig } from "$lib/pomodoro/rhythm";
 import type { PersistedSegment } from "$lib/calendar/types";
 
-const MAX_PRESENTATION_SEGMENTS = 128;
 const FOCUS_EXTENSION_SECONDS = 180;
 let projection = $state.raw<FocusProjection | null>(null);
 let segments = $state<PersistedSegment[]>([]);
@@ -30,12 +29,7 @@ function acceptProjection(next: FocusProjection): void {
   connectionError = next.error;
   if (previous?.vaultGeneration !== next.vaultGeneration) segments = [];
   const snapshot = next.snapshot;
-  if (snapshot) {
-    const mapped = new Map(segments.map((segment) => [segment.id, segment]));
-    for (const changed of snapshot.changedSegments) mapped.set(changed.id, focusSegmentForRail(changed, snapshot.run?.occurrenceId ?? ""));
-    if (snapshot.segment) mapped.set(snapshot.segment.id, focusSegmentForRail(snapshot.segment, snapshot.run?.occurrenceId ?? ""));
-    segments = [...mapped.values()].slice(-MAX_PRESENTATION_SEGMENTS);
-  }
+  if (snapshot) segments = mergeFocusRailSegments(segments, snapshot);
   if (previous?.vaultGeneration !== next.vaultGeneration || previous?.snapshot?.revision !== snapshot?.revision) segmentVersion += 1;
   syncVisualClock();
 }

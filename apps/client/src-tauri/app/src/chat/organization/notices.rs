@@ -84,16 +84,14 @@ pub async fn chat_list_personal_notices(
     .await
 }
 
-/// Lists notices as `chat_list_personal_notices` does, for the query plan guard.
+/// Lists notices as `chat_list_personal_notices` does at `now`, for the scale guards, whose
+/// seeded messages are dated around a fixed anchor.
 #[cfg(test)]
-pub(crate) async fn list_personal_notices_for_plan_guard(
+pub(crate) async fn list_personal_notices_for_scale_guards(
     pool: &SqlitePool,
+    now: DateTime<Utc>,
 ) -> ChatResult<Vec<ChatPersonalNotice>> {
-    list_personal_notices(
-        pool,
-        &window_start(DateTime::<Utc>::from(SystemTime::now())),
-    )
-    .await
+    list_personal_notices(pool, &window_start(now)).await
 }
 
 /// The notices of this device's person among messages created at or after `since`.

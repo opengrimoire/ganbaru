@@ -9,5 +9,6 @@
 //! new cost or on an entry that no longer matches. A scale step that removes a cost removes its
 //! entry in the same change.
 
+mod actions;
 mod growth_registry;
 mod hot_queries;

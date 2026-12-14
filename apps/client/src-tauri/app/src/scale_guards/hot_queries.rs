@@ -16,17 +16,16 @@
 //! suggested entry. The number of scans that expected failures cover, one per statement and
 //! table, is scoreboard row 1 of the performance plan.
 
+use super::actions::{self, Clock, TaskViewQuery, done, next_cursor, text};
 use crate::benchmark::seeded_vault::{
     SEEDED_VAULT_ID, SeedOptions, SeedProfile, names, seeded_database,
 };
 use crate::first_use_contracts::SqlTrace;
-use ganbaru_chat_contracts::models::{ChatChannelId, ChatReplyThreadId, ChatThreadId};
 use ganbaru_db::test_support::plan_guard::{
     self, GROWING_TABLES, ObservedScan, RegisteredScan, ScanVerdict,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Debug;
 use tauri::async_runtime::block_on;
 
 /// History segments the adaptive Focus reads load. Plans do not depend on the limit value; the
@@ -34,8 +33,6 @@ use tauri::async_runtime::block_on;
 const ADAPTIVE_HISTORY_SEGMENTS: i64 = 80;
 /// Replay opportunities the adaptive replay read loads.
 const ADAPTIVE_REPLAY_OPPORTUNITIES: i64 = 50;
-/// Days of the Calendar window around the anchor, as a week view with its neighbors loads.
-const CALENDAR_WINDOW_DAYS: i64 = 7;
 /// Rows of a page for paged reads, small enough that the `tiny` vault has a second page.
 const SMALL_PAGE: i64 = 5;
 
@@ -506,143 +503,35 @@ impl Recorder<'_> {
     }
 }
 
-fn done<T, E: Debug>(name: &str, result: Result<T, E>) -> T {
-    result.unwrap_or_else(|error| panic!("{name}: {error:?}"))
-}
-
-async fn text(pool: &SqlitePool, sql: &'static str, bind: &str) -> String {
-    sqlx::query_scalar(sql)
-        .bind(bind)
-        .fetch_one(pool)
-        .await
-        .unwrap_or_else(|error| panic!("{sql}: {error}"))
-}
-
-/// The `next_cursor` of a serialized page, if it has one.
-fn next_cursor(page: &impl serde::Serialize) -> Option<String> {
-    let value = serde_json::to_value(page).expect("serialize page");
-    ["next_cursor", "nextCursor"]
-        .iter()
-        .find_map(|key| value.get(key).and_then(|cursor| cursor.as_str()))
-        .map(str::to_string)
-}
-
-struct Clock {
-    now_ms: i64,
-    today: String,
-    week_end: String,
-    window_start: String,
-    window_end: String,
-}
-
-impl Clock {
-    fn at(options: SeedOptions) -> Self {
-        let noon = options
-            .anchor
-            .and_hms_opt(12, 0, 0)
-            .expect("anchor noon")
-            .and_utc();
-        let date = |days: i64| {
-            (options.anchor + chrono::Duration::days(days))
-                .format("%Y-%m-%d")
-                .to_string()
-        };
-        Self {
-            now_ms: noon.timestamp_millis(),
-            today: date(0),
-            week_end: date(6),
-            window_start: date(-CALENDAR_WINDOW_DAYS),
-            window_end: date(CALENDAR_WINDOW_DAYS),
-        }
-    }
-
-    fn rfc3339(&self) -> String {
-        chrono::DateTime::from_timestamp_millis(self.now_ms)
-            .expect("anchor instant")
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-    }
-}
-
-fn task_view_request(
+/// A page of the large project in `view`, [`SMALL_PAGE`] tasks long.
+fn large_project_page(
     view: &str,
-    page_size: i64,
     cursor: Option<&str>,
     clock: &Clock,
 ) -> ganbaru_projects::ProjectTaskViewRequest {
-    serde_json::from_value(serde_json::json!({
-        "projectId": names::LARGE_PROJECT_ID,
-        "view": view,
-        "pageSize": page_size,
-        "cursor": cursor,
-        "columnCursors": {},
-        "showArchived": false,
-        "visibleSectionIds": [],
-        "search": "",
-        "statusFilter": "all",
-        "sectionFilter": "all",
-        "priorityFilter": "all",
-        "dueFilter": "all",
-        "dueRangeStart": "",
-        "dueRangeEnd": "",
-        "today": clock.today,
-        "weekEnd": clock.week_end,
-        "scheduleFilter": "all",
-        "dependencyFilter": "all",
-        "tagFilter": "all",
-        "customFieldFilters": [],
-        "sortMode": "manual",
-        "sortDirection": "asc",
-        "candidateEventIds": [],
-    }))
-    .expect("task view request")
-}
-
-fn quick_notes_request(cursor: Option<&str>) -> ganbaru_quick_notes::QuickNotesListRequest {
-    serde_json::from_value(serde_json::json!({
-        "collection": "active",
-        "query": null,
-        "tagId": null,
-        "cursor": cursor,
-        "pageSize": SMALL_PAGE,
-    }))
-    .expect("quick notes request")
-}
-
-fn paragraph_update(content: &str) -> ganbaru_notes::NoteBlockUpdate {
-    serde_json::from_value(serde_json::json!({
-        "type": "paragraph",
-        "paragraph": {
-            "rich_text": [{
-                "type": "text",
-                "text": { "content": content, "link": null },
-                "annotations": {
-                    "bold": false, "italic": false, "strikethrough": false,
-                    "underline": false, "code": false, "color": "default"
-                },
-                "plain_text": content,
-                "href": null
-            }],
-            "color": "default"
-        }
-    }))
-    .expect("paragraph update")
+    actions::task_view_request(
+        &TaskViewQuery {
+            project_id: names::LARGE_PROJECT_ID,
+            view,
+            page_size: SMALL_PAGE,
+            cursor,
+            visible_section_ids: &[],
+        },
+        clock,
+    )
 }
 
 async fn calendar_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
     let pool = recorder.pool;
-    let zone = text(
-        pool,
-        "SELECT timezone FROM calendar_events WHERE timezone <> ? ORDER BY id LIMIT 1",
-        "",
-    )
-    .await;
-    let request =
-        |include_total_event_count| ganbaru_calendar::reads::native_window::NativeWindowRequest {
-            window_start_date: clock.window_start.clone(),
-            window_end_date: clock.window_end.clone(),
-            render_zone: zone.clone(),
+    let zone = actions::calendar_zone(pool).await;
+    let request = |include_total_event_count| {
+        actions::calendar_window_request(
+            &clock.window_start,
+            &clock.window_end,
+            &zone,
             include_total_event_count,
-        };
+        )
+    };
     let trace = recorder.start().await;
     let result = ganbaru_calendar::reads::load_native_window(pool, request(true)).await;
     recorder
@@ -787,7 +676,7 @@ async fn notes_actions(recorder: &mut Recorder<'_>) {
     let result = ganbaru_notes::writes::update_block_if_unchanged(
         pool,
         &block_id,
-        paragraph_update("Edited by the plan guard"),
+        actions::paragraph_update("Edited by the plan guard"),
         None,
     )
     .await
@@ -830,11 +719,9 @@ async fn projects_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
     done("Projects workspace", result);
 
     let trace = recorder.start().await;
-    let first = ganbaru_projects::workspace::load_task_view(
-        pool,
-        task_view_request("list", SMALL_PAGE, None, clock),
-    )
-    .await;
+    let first =
+        ganbaru_projects::workspace::load_task_view(pool, large_project_page("list", None, clock))
+            .await;
     recorder
         .record(trace, "PR2 PR4 task List first page", "project_tasks")
         .await;
@@ -844,7 +731,7 @@ async fn projects_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
     let trace = recorder.start().await;
     let result = ganbaru_projects::workspace::load_task_view(
         pool,
-        task_view_request("list", SMALL_PAGE, Some(&cursor), clock),
+        large_project_page("list", Some(&cursor), clock),
     )
     .await
     .map(|_| ());
@@ -860,7 +747,7 @@ async fn projects_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
         let trace = recorder.start().await;
         let result = ganbaru_projects::workspace::load_task_view(
             pool,
-            task_view_request(view, SMALL_PAGE, None, clock),
+            large_project_page(view, None, clock),
         )
         .await
         .map(|_| ());
@@ -954,28 +841,13 @@ async fn projects_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
     done("task reorder", result);
 }
 
-async fn chat_actions(recorder: &mut Recorder<'_>) {
+async fn chat_actions(recorder: &mut Recorder<'_>, clock: &Clock) {
     let pool = recorder.pool;
-    let channel = text(
-        pool,
-        "SELECT id FROM chat_channels WHERE name = ? ORDER BY id LIMIT 1",
-        names::LARGE_CHANNEL_NAME,
-    )
-    .await;
-    let reply_thread = text(
-        pool,
-        "SELECT r.id FROM chat_reply_threads r
-         JOIN chat_channels c ON c.conversation_id = r.conversation_id
-         WHERE c.id = ? ORDER BY r.last_activity_at DESC, r.id LIMIT 1",
-        &channel,
-    )
-    .await;
-    let thread = text(
-        pool,
-        "SELECT id FROM chat_threads WHERE id <> ? ORDER BY message_count DESC, id LIMIT 1",
-        "",
-    )
-    .await;
+    let actions::ChatTargets {
+        channel,
+        reply_thread,
+        thread,
+    } = actions::chat_targets(pool).await;
 
     let trace = recorder.start().await;
     let result =
@@ -988,39 +860,36 @@ async fn chat_actions(recorder: &mut Recorder<'_>) {
     done("channel list", result);
 
     let trace = recorder.start().await;
-    let result = crate::chat::organization::read_channel_page_for_plan_guard(
-        pool,
-        done("channel id", ChatChannelId::new(channel)),
-    )
-    .await
-    .map(|_| ());
+    let result = crate::chat::organization::read_channel_page_for_plan_guard(pool, channel)
+        .await
+        .map(|_| ());
     recorder
         .record(trace, "CH1 channel page", "chat_conversation_items")
         .await;
     done("channel page", result);
 
     let trace = recorder.start().await;
-    let result = crate::chat::organization::read_reply_thread_page_for_plan_guard(
-        pool,
-        &done("reply thread id", ChatReplyThreadId::new(reply_thread)),
-    )
-    .await
-    .map(|_| ());
+    let result =
+        crate::chat::organization::read_reply_thread_page_for_plan_guard(pool, &reply_thread)
+            .await
+            .map(|_| ());
     recorder
         .record(trace, "CH3 reply thread page", "chat_conversation_items")
         .await;
     done("reply thread page", result);
 
     let trace = recorder.start().await;
-    let result = crate::chat::organization::notices::list_personal_notices_for_plan_guard(pool)
-        .await
-        .map(|_| ());
+    let result = crate::chat::organization::notices::list_personal_notices_for_scale_guards(
+        pool,
+        clock.now_utc(),
+    )
+    .await
+    .map(|_| ());
     recorder
         .record(trace, "CH4 personal notices", "chat_")
         .await;
     done("personal notices", result);
 
-    let thread = done("thread id", ChatThreadId::new(thread));
     let limit = u32::try_from(SMALL_PAGE).expect("page size");
     let trace = recorder.start().await;
     let result = ganbaru_chat::repository::reads::read_timeline_page(pool, &thread, None, limit)
@@ -1044,7 +913,11 @@ async fn chat_actions(recorder: &mut Recorder<'_>) {
 async fn quick_notes_actions(recorder: &mut Recorder<'_>) {
     let pool = recorder.pool;
     let trace = recorder.start().await;
-    let first = ganbaru_quick_notes::list_window_from_pool(pool, quick_notes_request(None)).await;
+    let first = ganbaru_quick_notes::list_window_from_pool(
+        pool,
+        actions::quick_notes_request(None, SMALL_PAGE),
+    )
+    .await;
     recorder
         .record(trace, "MQ3a Quick notes first page", "quick_notes")
         .await;
@@ -1052,10 +925,12 @@ async fn quick_notes_actions(recorder: &mut Recorder<'_>) {
     let cursor = next_cursor(&first).expect("the tiny vault has a second Quick notes page");
 
     let trace = recorder.start().await;
-    let result =
-        ganbaru_quick_notes::list_window_from_pool(pool, quick_notes_request(Some(&cursor)))
-            .await
-            .map(|_| ());
+    let result = ganbaru_quick_notes::list_window_from_pool(
+        pool,
+        actions::quick_notes_request(Some(&cursor), SMALL_PAGE),
+    )
+    .await
+    .map(|_| ());
     recorder
         .record(trace, "MQ3a Quick notes next page", "quick_notes")
         .await;
@@ -1187,7 +1062,7 @@ fn hot_queries_scan_growing_tables_only_where_registered() {
         focus_actions(&mut recorder, &clock).await;
         notes_actions(&mut recorder).await;
         projects_actions(&mut recorder, &clock).await;
-        chat_actions(&mut recorder).await;
+        chat_actions(&mut recorder, &clock).await;
         quick_notes_actions(&mut recorder).await;
         sync_actions(&mut recorder, &clock, &engine).await;
 

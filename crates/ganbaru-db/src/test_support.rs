@@ -184,8 +184,43 @@ pub async fn insert_test_project(pool: &SqlitePool, id: &str, name: &str) -> Res
 /// Returns an error when a non-empty file already exists at `path` or the file cannot be
 /// written.
 pub async fn write_migrated_database(path: impl AsRef<Path>) -> Result<(), String> {
-    let path = path.as_ref();
-    let template = migrated_template().await?;
+    write_new_database(path.as_ref(), migrated_template().await?)
+}
+
+/// Writes a database holding the embedded migrations through `version` to `path`, as an install that
+/// stopped updating there has it. The file rules of [`write_migrated_database`] apply.
+///
+/// # Errors
+///
+/// Returns an error when no embedded migration has `version`, when a non-empty file already exists at
+/// `path`, or when the file cannot be written.
+pub async fn write_database_migrated_to(
+    path: impl AsRef<Path>,
+    version: i64,
+) -> Result<(), String> {
+    if !MIGRATOR.version_exists(version) {
+        return Err(format!("no embedded migration has version {version}"));
+    }
+    let mut conn = SqliteConnection::connect("sqlite::memory:")
+        .await
+        .map_err(|error| format!("connect older database: {error}"))?;
+    MIGRATOR
+        .run_to(version, &mut conn)
+        .await
+        .map_err(|error| format!("run older database migrations: {error}"))?;
+    let bytes = conn
+        .serialize(None)
+        .await
+        .map_err(|error| format!("serialize older database: {error}"))?
+        .to_vec();
+    conn.close()
+        .await
+        .map_err(|error| format!("close older database: {error}"))?;
+    write_new_database(path.as_ref(), &bytes)
+}
+
+/// Writes `bytes` to `path`, which must be missing or an empty file.
+fn write_new_database(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -202,14 +237,14 @@ pub async fn write_migrated_database(path: impl AsRef<Path>) -> Result<(), Strin
             path.display()
         ));
     }
-    std::io::Write::write_all(&mut file, template)
+    std::io::Write::write_all(&mut file, bytes)
         .map_err(|error| format!("write migrated database {}: {error}", path.display()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_migrated_template, write_migrated_database};
-    use crate::validate_current_schema;
+    use super::{apply_migrated_template, write_database_migrated_to, write_migrated_database};
+    use crate::{MIGRATOR, validate_current_schema, validate_schema_catalog};
     use sqlx::SqlitePool;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
@@ -354,6 +389,39 @@ mod tests {
                 .unwrap();
             assert_eq!(mode, "wal");
             registry.close_all().await.unwrap();
+            std::fs::remove_dir_all(&directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn an_older_database_stops_at_its_version_and_migrates_to_the_current_schema() {
+        block_on(async {
+            let directory = std::env::temp_dir().join(format!(
+                "ganbaru-db-older-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let path = directory.join("ganbaru.sqlite");
+            let versions: Vec<i64> = MIGRATOR.iter().map(|migration| migration.version).collect();
+            let older = versions.len() - 2;
+            assert!(write_database_migrated_to(&path, 1).await.is_err());
+            write_database_migrated_to(&path, versions[older - 1])
+                .await
+                .unwrap();
+
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(SqliteConnectOptions::new().filename(&path))
+                .await
+                .unwrap();
+            assert_eq!(validate_schema_catalog(&pool).await.unwrap(), older);
+            crate::run_migrations(&pool).await.unwrap();
+            validate_current_schema(&pool).await.unwrap();
+            pool.close().await;
             std::fs::remove_dir_all(&directory).unwrap();
         });
     }

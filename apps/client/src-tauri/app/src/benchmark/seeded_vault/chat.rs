@@ -2,10 +2,11 @@
 //! projects' channels, the large channel, and agent threads with their provider events.
 //!
 //! Organizational messages go in through bulk SQL that mirrors the post path: item, message,
-//! revision, references, then the current revision, whose update fills the search index. Every
-//! message is written by the local person, so reactions come from that person, and a mention
-//! names that person and roots a reply thread, as a posted mention does. Agent threads go
-//! through the production event repository, which projects each event into the timeline.
+//! revision, references, then the current revision, whose update fills the search index. This
+//! builder writes every message as the local person; [`super::chat_readers`] then gives some
+//! replies to an agent. Reactions come from the local person, and a mention names that person and
+//! roots a reply thread, as a posted mention does. Agent threads go through the production event
+//! repository, which projects each event into the timeline.
 
 use super::notes::share;
 use super::rng::{SplitMix64, rank_key, stamp};

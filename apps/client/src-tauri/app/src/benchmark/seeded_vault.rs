@@ -50,8 +50,10 @@
 //! enough and through bulk SQL elsewhere, inside the same triggers and constraints a real write
 //! meets. `y1` and `y4` are built once into `<target>/seeded-vaults/`, keyed by
 //! [`SEEDER_VERSION`], the migration set, the profile, the shape, the anchor, and the seed, and
-//! reused by file copy. A cached entry under another key is deleted, never read. The builder
-//! runs no `ANALYZE`, so the planner sees the same missing statistics a fresh install does.
+//! reused by file copy. An entry of an older migration set is upgraded by applying the missing
+//! migrations, and one of the previous seeder version by running the stage it lacks; see [`cache`].
+//! The builder runs no `ANALYZE`, so the planner sees the same missing statistics a fresh install
+//! does.
 //!
 //! # Entry points
 //!
@@ -62,15 +64,16 @@
 //!   it through an ignored test.
 
 use chrono::NaiveDate;
-use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod cache;
 mod calendar;
 mod chat;
+mod chat_readers;
 mod distractions;
 mod focus;
 mod notes;
@@ -78,13 +81,23 @@ mod projects;
 mod quick_notes;
 mod receipts;
 pub(crate) mod rng;
+mod seal_order;
 pub(crate) mod sync_history;
 #[cfg(test)]
 mod tests;
 
 /// Version of the seeded data shape. Raise it whenever a builder writes different rows, so a
 /// cached vault of an older shape is replaced.
-pub(crate) const SEEDER_VERSION: u32 = 4;
+pub(crate) const SEEDER_VERSION: u32 = 5;
+
+/// The seeder version a cached standalone vault can have and still become a current one. Its rows are
+/// those of [`seed_previous_version`], so running [`chat_readers`] on a copy gives the rows of a
+/// fresh build.
+const PREVIOUS_SEEDER_VERSION: u32 = 4;
+
+/// Version of the paired history built on the seeded rows. Raise it whenever the history changes but
+/// the rows do not, so only cached paired builds are replaced.
+pub(crate) const PAIRED_VERSION: u32 = 1;
 
 /// The seed every measurement uses unless it asks for another.
 pub(crate) const DEFAULT_SEED: u64 = 0x6761_6E62_6172_7531;
@@ -199,14 +212,39 @@ impl SeedOptions {
         }
     }
 
+    /// Whether the build holds the dense Music library. A paired `tiny` leaves it out: its rows
+    /// outnumber every other seeded row many times over, and sealing them takes minutes.
+    pub(crate) fn dense_music(&self) -> bool {
+        self.profile != SeedProfile::Tiny || self.shape == SeedShape::Standalone
+    }
+
     /// The cache entry name: every part a build depends on.
     fn cache_key(&self) -> String {
+        format!("{}-{}", self.build_key(), cache::migration_set_hash())
+    }
+
+    /// The cache key without its migration set, so entries that share it hold the same build at
+    /// different schema versions.
+    fn build_key(&self) -> String {
+        self.build_key_of(SEEDER_VERSION)
+    }
+
+    /// The build key of the entry of [`PREVIOUS_SEEDER_VERSION`] this build can start from. A paired
+    /// build has none: its operations already carry the older rows.
+    fn previous_build_key(&self) -> Option<String> {
+        (self.shape == SeedShape::Standalone).then(|| self.build_key_of(PREVIOUS_SEEDER_VERSION))
+    }
+
+    fn build_key_of(&self, seeder_version: u32) -> String {
+        let history = match self.shape {
+            SeedShape::Standalone => String::new(),
+            SeedShape::Paired => format!(".{PAIRED_VERSION}"),
+        };
         format!(
-            "{}-v{SEEDER_VERSION}-{}-{:016x}-{}",
+            "{}-v{seeder_version}{history}-{}-{:016x}",
             self.cache_prefix(),
             self.anchor.format("%Y%m%d"),
             self.seed,
-            migration_set_hash(),
         )
     }
 
@@ -287,8 +325,8 @@ impl SeedCounts {
         provider_events: 120,
         distraction_days: 3,
         receipt_days: 3,
-        sync_ops: 200,
-        sync_auth_records: 4,
+        sync_ops: 400,
+        sync_auth_records: 8,
     };
 
     /// Every growing dimension times `factor`.
@@ -376,9 +414,11 @@ pub(crate) mod names {
     pub(crate) const PROJECT_ID_PREFIX: &str = "seeded-project-";
     /// The large Chat channel's name, in the large project.
     pub(crate) const LARGE_CHANNEL_NAME: &str = "large-channel";
-    /// The device the seeded usage totals and device-local rows belong to, in the form a device
-    /// id takes when it derives from a certificate fingerprint.
+    /// The device the seeded usage totals and device-local rows belong to, the id that derives
+    /// from [`SEEDED_TLS_FINGERPRINT`].
     pub(crate) const SEEDED_DEVICE_ID: &str = "d-0qs6jwv444bdfc0pxhzvhp6evq524gtj";
+    /// The certificate fingerprint [`SEEDED_DEVICE_ID`] derives from.
+    pub(crate) const SEEDED_TLS_FINGERPRINT: [u8; 32] = [0x6b; 32];
     /// The title of every large Notes page, followed by its one-based number.
     pub(crate) const LARGE_PAGE_TITLE: &str = "Large page";
     /// The title of every large Notes database and its host page, followed by its number.
@@ -434,8 +474,22 @@ pub(crate) struct Seed<'a> {
     pub options: SeedOptions,
     pub counts: SeedCounts,
     pub add_ons: AddOnFixtures,
-    /// The local person's Chat participant id, which authors every seeded row that names one.
+    /// The local person's Chat participant id, which authors every seeded row that names one apart
+    /// from the agent's replies.
     pub participant_id: String,
+}
+
+impl<'a> Seed<'a> {
+    /// The state of a build of `options` into `pool`.
+    fn new(pool: &'a SqlitePool, options: SeedOptions) -> Result<Self, String> {
+        Ok(Self {
+            pool,
+            options,
+            counts: options.profile.counts(),
+            add_ons: options.profile.add_ons(),
+            participant_id: person_participant_id(options)?,
+        })
+    }
 }
 
 impl Seed<'_> {
@@ -493,10 +547,12 @@ pub(crate) async fn seeded_database(options: SeedOptions) -> Result<SeededDataba
     let root = unique_temp_dir(&format!("seeded-{}", options.cache_prefix()))?;
     let copy = async {
         if options.profile.cached() {
-            let entry = cached_entry(options).await?;
+            let entry = cache::cached_entry(options).await?;
             copy_tree(&entry, &root)?;
         } else {
-            build_entry(&root, options).await?;
+            let device_dir = (options.shape == SeedShape::Paired).then(|| root.join(DEVICE_DIR));
+            build_seeded_database(&root.join(DATABASE_FILE), device_dir.as_deref(), options)
+                .await?;
         }
         let path = root.join(DATABASE_FILE);
         let report = table_counts_at(&path).await?;
@@ -552,7 +608,7 @@ pub(crate) async fn write_seeded_vault_folder(
     std::fs::create_dir_all(folder).map_err(|e| format!("create {}: {e}", folder.display()))?;
     let database = folder.join(DATABASE_FILE);
     let report = if options.profile.cached() {
-        let entry = cached_entry(options).await?;
+        let entry = cache::cached_entry(options).await?;
         copy_file(&entry.join(DATABASE_FILE), &database)?;
         table_counts_at(&database).await?
     } else {
@@ -632,55 +688,60 @@ async fn finish_seeding_pool(pool: &SqlitePool) -> Result<(), String> {
         .map_err(|e| format!("restore journal mode: {e}"))
 }
 
-/// Runs every domain builder in order, then the shared finishing steps.
+/// Runs every domain builder in order, then the shared finishing steps, then the paired history when
+/// `device_dir` names its folder.
 async fn seed_all(
     pool: &SqlitePool,
     device_dir: Option<&Path>,
     options: SeedOptions,
 ) -> Result<(), String> {
-    let seed = Seed {
-        pool,
-        options,
-        counts: options.profile.counts(),
-        add_ons: options.profile.add_ons(),
-        participant_id: person_participant_id(options)?,
-    };
+    let seed = Seed::new(pool, options)?;
     let mut timer = PhaseTimer::new(options);
-    seed_identity(&seed).await?;
-    quick_notes::seed(&seed).await?;
-    timer.lap("quick notes");
-    projects::seed(&seed).await?;
-    timer.lap("projects");
-    calendar::seed(&seed).await?;
-    timer.lap("calendar");
-    focus::seed(&seed).await?;
-    timer.lap("focus");
-    distractions::seed(&seed).await?;
-    timer.lap("distractions");
-    notes::seed(&seed).await?;
-    timer.lap("notes");
-    chat::seed(&seed).await?;
-    timer.lap("chat");
-    ganbaru_music_library::fixtures::seed_dense_music_fixture(pool)
-        .await
-        .map_err(|e| format!("seed dense Music fixture: {e}"))?;
-    restamp_build_time_rows(&seed).await?;
-    timer.lap("music");
-    receipts::seed(&seed).await?;
-    timer.lap("receipts");
-    normalize_capture_stamps(&seed).await?;
+    seed_previous_version(&seed, &mut timer).await?;
+    chat_readers::seed(&seed).await?;
+    timer.lap("chat readers");
+    normalize_capture_stamps(pool, options).await?;
     timer.lap("capture stamps");
-    if options.shape == SeedShape::Paired {
-        let device_dir =
-            device_dir.ok_or_else(|| "a paired build needs a device folder".to_string())?;
+    if let Some(device_dir) = device_dir {
         sync_history::seed(&seed, device_dir).await?;
         timer.lap("sync history");
     }
     Ok(())
 }
 
-/// Reports how long each builder of a cached profile took on standard error, so a slow build
-/// shows where its time goes. Silent for `tiny`.
+/// Writes the rows a build of [`PREVIOUS_SEEDER_VERSION`] holds, apart from its capture stamps. A
+/// change here makes cached vaults of that version differ from fresh builds, so it needs a new
+/// seeder version with no previous one.
+async fn seed_previous_version(seed: &Seed<'_>, timer: &mut PhaseTimer) -> Result<(), String> {
+    seed_identity(seed).await?;
+    quick_notes::seed(seed).await?;
+    timer.lap("quick notes");
+    projects::seed(seed).await?;
+    timer.lap("projects");
+    calendar::seed(seed).await?;
+    timer.lap("calendar");
+    focus::seed(seed).await?;
+    timer.lap("focus");
+    distractions::seed(seed).await?;
+    timer.lap("distractions");
+    notes::seed(seed).await?;
+    timer.lap("notes");
+    chat::seed(seed).await?;
+    timer.lap("chat");
+    if seed.options.dense_music() {
+        ganbaru_music_library::fixtures::seed_dense_music_fixture(seed.pool)
+            .await
+            .map_err(|e| format!("seed dense Music fixture: {e}"))?;
+    }
+    restamp_build_time_rows(seed).await?;
+    timer.lap("music");
+    receipts::seed(seed).await?;
+    timer.lap("receipts");
+    Ok(())
+}
+
+/// Reports how long each builder of a cached profile, and each step of a paired history, took on
+/// standard error, so a slow build shows where its time goes. Silent for a standalone `tiny`.
 struct PhaseTimer {
     options: SeedOptions,
     lap_started: std::time::Instant,
@@ -695,7 +756,7 @@ impl PhaseTimer {
     }
 
     fn lap(&mut self, phase: &str) {
-        if self.options.profile.cached() {
+        if self.options.profile.cached() || self.options.shape == SeedShape::Paired {
             eprintln!(
                 "seeding {} {}: {phase} {:.1} s",
                 self.options.profile.name(),
@@ -817,10 +878,10 @@ async fn restamp(pool: &SqlitePool, at: &str, statements: &[&'static str]) -> Re
 
 /// Rewrites the wall-clock stamps the capture triggers wrote to the anchor time, so the pending
 /// captures are reproducible. Sealing orders equal stamps by their table and row key.
-async fn normalize_capture_stamps(seed: &Seed<'_>) -> Result<(), String> {
-    sqlx::query("UPDATE sync_capture SET captured_at_ms = ?")
-        .bind(rng::millis(seed.anchor()))
-        .execute(seed.pool)
+async fn normalize_capture_stamps(pool: &SqlitePool, options: SeedOptions) -> Result<(), String> {
+    sqlx::query("UPDATE sync_capture SET captured_at_ms = ?1 WHERE captured_at_ms <> ?1")
+        .bind(rng::millis(rng::anchor_instant(options.anchor)))
+        .execute(pool)
         .await
         .map(|_| ())
         .map_err(|e| format!("normalize capture stamps: {e}"))
@@ -879,75 +940,23 @@ pub(crate) async fn table_counts(pool: &SqlitePool) -> Result<SeedReport, String
     Ok(report)
 }
 
-/// The cache folder for `options`, built when missing. One build per key runs per process; a
-/// build in another process lands through a rename, so a reader never sees a partial entry.
-async fn cached_entry(options: SeedOptions) -> Result<PathBuf, String> {
-    static BUILDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _building = BUILDS.lock().await;
-    let cache = cache_dir()?;
-    std::fs::create_dir_all(&cache).map_err(|e| format!("create {}: {e}", cache.display()))?;
-    let key = options.cache_key();
-    let entry = cache.join(&key);
-    remove_stale_entries(&cache, &options.cache_prefix(), &key)?;
-    if entry.join(DATABASE_FILE).is_file() {
-        return Ok(entry);
-    }
-    let staging = unique_temp_dir_in(&cache, &format!(".building-{key}"))?;
-    if let Err(error) = build_entry(&staging, options).await {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(error);
-    }
-    match std::fs::rename(&staging, &entry) {
-        Ok(()) => Ok(entry),
-        Err(_) if entry.join(DATABASE_FILE).is_file() => {
-            let _ = std::fs::remove_dir_all(&staging);
-            Ok(entry)
-        }
-        Err(error) => Err(format!("store seeded vault {}: {error}", entry.display())),
-    }
-}
-
-/// Builds the database, and the device folder of a paired build, into `folder`.
-async fn build_entry(folder: &Path, options: SeedOptions) -> Result<(), String> {
-    let device_dir = (options.shape == SeedShape::Paired).then(|| folder.join(DEVICE_DIR));
-    build_seeded_database(&folder.join(DATABASE_FILE), device_dir.as_deref(), options)
-        .await
-        .map(|_| ())
-}
-
-/// Deletes cache entries for the same slot under another key, and abandoned staging folders.
-fn remove_stale_entries(cache: &Path, prefix: &str, key: &str) -> Result<(), String> {
-    let entries = std::fs::read_dir(cache).map_err(|e| format!("read {}: {e}", cache.display()))?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&format!("{prefix}-")) && name != key {
-            std::fs::remove_dir_all(entry.path())
-                .map_err(|e| format!("remove stale seeded vault {name}: {e}"))?;
-        }
-    }
-    Ok(())
-}
-
-/// `<target>/seeded-vaults`: the Cargo target directory from `CARGO_TARGET_DIR`, or the one
-/// that holds the running test binary (`<target>/<profile>/deps/<binary>`).
-fn cache_dir() -> Result<PathBuf, String> {
-    if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
-        return Ok(PathBuf::from(target).join("seeded-vaults"));
-    }
-    let exe = std::env::current_exe().map_err(|e| format!("locate test binary: {e}"))?;
-    exe.ancestors()
-        .nth(3)
-        .map(|target| target.join("seeded-vaults"))
-        .ok_or_else(|| format!("no target directory above {}", exe.display()))
-}
-
-/// A short hash of the embedded migration set, part of every cache key.
-fn migration_set_hash() -> String {
-    let digest = Sha256::digest(ganbaru_db::migration_set_identity_material());
-    digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+/// Copies the standalone database at `rows` into `folder` and turns it into a paired build there,
+/// next to its device folder.
+async fn pair_seeded_database(
+    rows: &Path,
+    folder: &Path,
+    options: SeedOptions,
+) -> Result<(), String> {
+    let database = folder.join(DATABASE_FILE);
+    copy_file(rows, &database)?;
+    let pool = seeding_pool(&database).await?;
+    let paired =
+        async { sync_history::seed(&Seed::new(&pool, options)?, &folder.join(DEVICE_DIR)).await }
+            .await;
+    let finished = finish_seeding_pool(&pool).await;
+    pool.close().await;
+    paired?;
+    finished
 }
 
 fn unique_temp_dir(label: &str) -> Result<PathBuf, String> {

@@ -2,6 +2,7 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { portal } from "$lib/utils/portal";
   import MusicSoundscapeIcon from "./MusicSoundscapeIcon.svelte";
@@ -62,7 +63,7 @@
   }
 </script>
 
-<div class={["inline-flex h-8 min-w-0 max-w-full items-center rounded-floating-item transition-colors hover:bg-accent/70", active && "bg-primary/10", muted && "text-muted-foreground"]}>
+<div class={["inline-flex h-8 min-w-0 max-w-full items-center rounded-floating-item transition-colors", soundscapeChipBackground(active), muted && "text-muted-foreground"]}>
   <button type="button" aria-pressed={active} aria-label={ariaLabel} {title} data-app-tooltip={tooltip} {disabled} class={["inline-flex h-full min-w-0 items-center gap-2 pl-2 disabled:opacity-50", !menu && "pr-2"]} {onclick}>
     <span class="shrink-0"><MusicSoundscapeIcon {icon} size={14} /></span>
     <span class="truncate">{label}</span>

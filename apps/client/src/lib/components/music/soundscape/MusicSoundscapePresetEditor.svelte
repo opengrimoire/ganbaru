@@ -14,7 +14,7 @@
     type MusicSoundscapePreset,
     type MusicSoundscapePresetSound,
   } from "$lib/music/soundscape/contracts";
-  import { orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS } from "$lib/music/soundscape/presentation";
+  import { orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import {
     formatPresetLevelAdjustment,
     PRESET_LEVEL_ADJUSTMENT_RANGE,
@@ -204,7 +204,7 @@
       <div class="mt-2 flex flex-wrap gap-1.5 text-sm">
         {#each layers as definition (definition.id)}
           {@const picked = sounds.some((sound) => sound.soundscapeId === definition.id)}
-          <button type="button" aria-pressed={picked} disabled={!picked && atLimit} title={definition.availability === "available" ? undefined : t("music.soundscape.needsRepair")} class={[SOUNDSCAPE_CHIP_CLASS, picked && "bg-primary/10", definition.availability !== "available" && "text-muted-foreground"]} onclick={() => sounds = togglePresetDraftSound(sounds, definition.id)}><MusicSoundscapeIcon icon={definition.icon} size={14} /><span class="truncate">{soundDisplayName(definition, t)}</span></button>
+          <button type="button" aria-pressed={picked} disabled={!picked && atLimit} title={definition.availability === "available" ? undefined : t("music.soundscape.needsRepair")} class={[SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground(picked), definition.availability !== "available" && "text-muted-foreground"]} onclick={() => sounds = togglePresetDraftSound(sounds, definition.id)}><MusicSoundscapeIcon icon={definition.icon} size={14} /><span class="truncate">{soundDisplayName(definition, t)}</span></button>
         {/each}
       </div>
     </section>

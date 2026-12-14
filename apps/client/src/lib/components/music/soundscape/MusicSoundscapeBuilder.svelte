@@ -5,7 +5,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicSoundscapeDefinition, MusicSoundscapePreset } from "$lib/music/soundscape/contracts";
-  import { NEW_LAYER_ICON, orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS } from "$lib/music/soundscape/presentation";
+  import { NEW_LAYER_ICON, orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import { presetDisplayName, soundDisplayName } from "$lib/music/soundscape/presets";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
   import { portal } from "$lib/utils/portal";
@@ -108,7 +108,7 @@
           <MusicSoundscapePresetTile {preset} {onPlaybackStart} onEdit={(entry) => presetEditor = { preset: entry }} onRemove={(entry) => pendingPresetDelete = entry} />
         {/each}
       </div>
-      <button type="button" disabled={!soundscape.persisted || soundscape.saving} class={[SOUNDSCAPE_CHIP_CLASS, "mt-1.5 text-sm text-muted-foreground hover:text-foreground"]} onclick={() => presetEditor = { preset: null }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.preset.new")}</span></button>
+      <button type="button" disabled={!soundscape.persisted || soundscape.saving} class={[SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground(false), "mt-1.5 text-sm text-muted-foreground hover:text-foreground"]} onclick={() => presetEditor = { preset: null }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.preset.new")}</span></button>
     </section>
 
     <section aria-labelledby="soundscape-layers">
@@ -134,7 +134,7 @@
           <div class="mt-2 flex justify-end gap-2"><button type="button" class="h-8 rounded-lg px-3 text-sm hover:bg-accent" onclick={() => pendingLayerPath = null}>{t("common.cancel")}</button><button type="submit" disabled={!soundNameDraft.trim() || soundscape.saving} class="h-8 rounded-lg bg-primary px-3 text-sm text-primary-foreground disabled:opacity-40">{t("music.soundscape.addLoop")}</button></div>
         </form>
       {:else}
-        <button type="button" disabled={!soundscape.catalogReady} class={[SOUNDSCAPE_CHIP_CLASS, "mt-1.5 text-sm text-muted-foreground hover:text-foreground"]} onclick={() => { void addLoop(); }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.addLoop")}</span></button>
+        <button type="button" disabled={!soundscape.catalogReady} class={[SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground(false), "mt-1.5 text-sm text-muted-foreground hover:text-foreground"]} onclick={() => { void addLoop(); }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.addLoop")}</span></button>
       {/if}
     </section>
   </div>

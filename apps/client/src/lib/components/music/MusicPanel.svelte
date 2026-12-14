@@ -161,8 +161,11 @@
   const tabPresentation = $derived(presentation === "tab");
   /** The modal stays mounted while closed, so a Music tab beside it needs its own id. */
   const playlistId = $derived(tabPresentation ? `music-playlist-${paneScope}` : "music-playlist");
-  /** Whether the playback host draws the media, which in a tab shows through the surface from the layer below. */
-  const mediaDrawnByHost = $derived(Boolean(
+  /**
+   * Whether the playback host draws the media on this surface, which in a tab shows through from the layer below. The
+   * window has one host, so of two Music panes only the one whose surface it follows turns clear.
+   */
+  const mediaDrawnByHost = $derived(mediaSurface !== null && player.surfaceElement === mediaSurface && Boolean(
     player.previousArtworkUrl
     || (player.currentSource && !player.playsInOtherWindow && (player.isYouTubeActive || player.localHasVideo)),
   ));

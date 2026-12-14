@@ -42,7 +42,7 @@ The window the app starts with also hosts app-wide work such as schedulers, upda
 
 ## Quick notes and Music
 
-On desktop, Quick notes and Music each open as a modal from the title bar or as a tab from the address field, for keeping them beside other work. While a window has a tab of one, its title bar button and shortcut go to that tab instead of opening the modal, so the same thing never shows twice. In a tab, Escape closes nothing and the app shortcuts keep working; the panel's own keys act only while its pane is focused.
+On desktop, Quick notes and Music each open as a modal from the title bar or as a tab from the address field, for keeping them beside other work. While a window has a tab of one, its title bar button and shortcut go to that tab instead of opening the modal, so the same thing never shows twice. In a tab, Escape never closes the panel and the app shortcuts keep working; the panel's own keys act only while its pane is focused.
 
 ## Phone
 

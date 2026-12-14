@@ -42,6 +42,13 @@ sessionApi.command.mockImplementation(async (request: NativeMusicCommand) => nat
   order: request.intent.kind === "order" ? request.intent.order : "shuffle",
 }));
 
+const pane = vi.hoisted((): { scope: "primary" | "secondary" } => ({ scope: "primary" }));
+
+vi.mock("$lib/workspace-tabs/pane-scope", async (importOriginal) => ({
+  ...await importOriginal<typeof import("$lib/workspace-tabs/pane-scope")>(),
+  getWorkspacePaneScope: () => pane.scope,
+}));
+
 const snoozeApi = vi.hoisted(() => ({
   getMusicInspectorDetail: vi.fn(),
   removeMusicSnooze: vi.fn().mockResolvedValue(undefined),
@@ -86,6 +93,7 @@ describe("MusicPanel", () => {
     target = undefined;
     vi.unstubAllGlobals();
     resizeObserverCallbacks.clear();
+    pane.scope = "primary";
     Object.assign(getMusicSourcesController(), { firstUseSession: false, firstUseFolder: { phase: "idle", folderPath: null }, loaded: false });
     const player = getMusicPlayer();
     player.setPlaylistVisible(false);
@@ -137,6 +145,32 @@ describe("MusicPanel", () => {
     component = mount(MusicPanel, { target, props: { onClose: vi.fn(), visible: false } });
     await tick();
     expect(isAppKeyboardIsolated()).toBe(false);
+  });
+
+  it("turns clear only the tab surface the playback host follows", async () => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    target = document.createElement("div");
+    const otherTarget = document.createElement("div");
+    document.body.append(target, otherTarget);
+    const { default: MusicPanel } = await import("./MusicPanel.svelte");
+    const player = getMusicPlayer();
+    vi.spyOn(player, "playsInOtherWindow", "get").mockReturnValue(false);
+    vi.spyOn(player, "isYouTubeActive", "get").mockReturnValue(true);
+    player.currentSource = localFileSourceFromPath("/music/video.mp4");
+    const painted = (root: HTMLElement): boolean =>
+      root.querySelector<HTMLElement>("[data-music-surface-layer='workspace']")
+        ?.getAttribute("style")?.includes("background-color") === true;
+
+    component = mount(MusicPanel, { target, props: { presentation: "tab", onClose: vi.fn() } });
+    pane.scope = "secondary";
+    const other = mount(MusicPanel, { target: otherTarget, props: { presentation: "tab", onClose: vi.fn() } });
+    await tick();
+    expect([painted(target), painted(otherTarget)]).toEqual([true, false]);
+
+    await unmount(other);
+    await tick();
+    expect(painted(target)).toBe(false);
+    otherTarget.remove();
   });
 
   it("fills a tab without isolating the app, and claims only player keys typed in it", async () => {

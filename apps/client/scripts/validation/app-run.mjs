@@ -68,6 +68,9 @@ export const DEFAULTS = Object.freeze({
   tourStepMs: 1500,
   calendarWeekSteps: 60,
   calendarSettleMs: 5000,
+  visitedItems: 20,
+  rounds: 1,
+  roundSettleMs: 30_000,
   launchTimeoutSeconds: 300,
   tourTimeoutMinutes: 30,
 });
@@ -95,7 +98,7 @@ export const ALLOWED_SYSTEM_SOCKETS = Object.freeze([
 
 /** Names shared with `apps/client/src-tauri/app/src/benchmark/app_run.rs`; a test keeps them equal. */
 export const APP_RUN_ENV = "GANBARU_BENCHMARK_APP_RUN";
-export const APP_RUN_HARNESS_VERSION = 2;
+export const APP_RUN_HARNESS_VERSION = 3;
 export const MEASUREMENT_VAULT_ID = "vault-seeded-measurement";
 export const REQUEST_FILE = "benchmark-app-run-request.json";
 export const REPORT_FILE = "benchmark-app-run-report.json";
@@ -138,7 +141,19 @@ const DEVICE_PREFERENCES_FOLDER = "vault-preferences";
  * startup and on a timer, and gate the provider CLI update checks too.
  */
 export const RUN_DEVICE_PREFERENCES = Object.freeze({ "updates.autoNotifications": false });
-const SAMPLED_PHASES = new Set(["launched", "calendar-before", "calendar-after", "toured"]);
+
+/**
+ * Kinds of the app's processes memory is printed for, in table order. A process of no known kind
+ * counts in the total, and in a row of its own only where one ran.
+ */
+const PROCESS_KINDS = /** @type {const} */ (["main", "web", "network", "other", "total"]);
+
+/**
+ * First round whose end counts for the memory added per round. The rounds before it still fill
+ * caches for the first time.
+ */
+export const FIRST_STEADY_ROUND = 3;
+
 const POLL_MS = 250;
 const WAL_SAMPLE_MS = 1000;
 const STOP_GRACE_MS = 5000;
@@ -169,8 +184,11 @@ Options:
   --tour-step-ms <n>          Driver wait after each tour step (default ${DEFAULTS.tourStepMs})
   --calendar-week-steps <n>   Held Calendar week steps (default ${DEFAULTS.calendarWeekSteps})
   --calendar-settle-ms <n>    Wait after the held steps before the kept memory sample (default ${DEFAULTS.calendarSettleMs})
+  --visited-items <n>         Projects, Notes pages, and Chat channels each round opens (default ${DEFAULTS.visitedItems})
+  --rounds <n>                Times the whole round of use runs; from ${FIRST_STEADY_ROUND + 1} on, memory added per round is printed (default ${DEFAULTS.rounds})
+  --round-settle-ms <n>       Wait after each round before its memory sample, when there are several (default ${DEFAULTS.roundSettleMs})
   --launch-timeout-s <n>      Longest wait for usable paint (default ${DEFAULTS.launchTimeoutSeconds})
-  --tour-timeout-min <n>      Longest wait for the whole tour (default ${DEFAULTS.tourTimeoutMinutes})
+  --tour-timeout-min <n>      Longest wait for one round of the tour (default ${DEFAULTS.tourTimeoutMinutes})
   --commit <commit>           Build this commit for the current column; use it for every number that is recorded
   --binary <path>             Take an existing build for the current column
   --baseline <commit>         Also build this commit and run it back to back with the current column
@@ -192,6 +210,9 @@ Options:
  * @property {number} tourStepMs
  * @property {number} calendarWeekSteps
  * @property {number} calendarSettleMs
+ * @property {number} visitedItems
+ * @property {number} rounds
+ * @property {number} roundSettleMs
  * @property {number} launchTimeoutSeconds
  * @property {number} tourTimeoutMinutes
  * @property {string | null} baseline
@@ -209,6 +230,9 @@ const NUMBER_OPTIONS = /** @type {const} */ ({
   "--tour-step-ms": ["tourStepMs", 0],
   "--calendar-week-steps": ["calendarWeekSteps", 0],
   "--calendar-settle-ms": ["calendarSettleMs", 0],
+  "--visited-items": ["visitedItems", 0],
+  "--rounds": ["rounds", 1],
+  "--round-settle-ms": ["roundSettleMs", 0],
   "--launch-timeout-s": ["launchTimeoutSeconds", 1],
   "--tour-timeout-min": ["tourTimeoutMinutes", 1],
 });
@@ -274,13 +298,32 @@ export function parseArgs(argv, cwd, home) {
 }
 
 /**
- * Proportional set size in kB from `/proc/<pid>/smaps_rollup` text.
- * @param {string} text
- * @returns {number | null} Null when the file has no Pss line.
+ * Proportional memory of one or more processes in kB. `used` is `Pss` plus `SwapPss`, so memory
+ * the kernel swapped out never looks freed; the other fields split it.
+ * @typedef {{ used: number, anonymous: number, file: number, shared: number, swapped: number }} MemorySplit
  */
-export function parseSmapsRollupPss(text) {
-  const match = /^Pss:\s+(\d+)\s+kB$/m.exec(text);
-  return match ? Number(match[1]) : null;
+
+/** The `smaps_rollup` line each part of {@link MemorySplit} comes from. */
+const ROLLUP_PARTS = /** @type {const} */ ({ anonymous: "Pss_Anon", file: "Pss_File", shared: "Pss_Shmem", swapped: "SwapPss" });
+
+/**
+ * Memory of one process from its `/proc/<pid>/smaps_rollup` text.
+ * @param {string} text
+ * @returns {MemorySplit | null} Null when a line is missing, as for a process that just ended.
+ */
+export function parseSmapsRollup(text) {
+  const kb = (/** @type {string} */ name) => {
+    const match = new RegExp(`^${name}:\\s+(\\d+)\\s+kB$`, "m").exec(text);
+    return match ? Number(match[1]) : Number.NaN;
+  };
+  const split = {
+    used: kb("Pss") + kb("SwapPss"),
+    anonymous: kb(ROLLUP_PARTS.anonymous),
+    file: kb(ROLLUP_PARTS.file),
+    shared: kb(ROLLUP_PARTS.shared),
+    swapped: kb(ROLLUP_PARTS.swapped),
+  };
+  return Object.values(split).some(Number.isNaN) ? null : split;
 }
 
 /**
@@ -330,21 +373,42 @@ export function classifyProcess(comm, exe, binary) {
 }
 
 /**
- * @typedef {{ main: number, web: number, network: number, other: number, total: number }} PssByKind
+ * @typedef {Record<(typeof PROCESS_KINDS)[number], MemorySplit>} MemoryByKind
  */
 
 /**
- * Sum Pss in kB per process kind.
- * @param {readonly { kind: "main" | "web" | "network" | "other", pssKb: number }[]} processes
- * @returns {PssByKind}
+ * Sum memory per process kind.
+ * @param {readonly { kind: "main" | "web" | "network" | "other", memory: MemorySplit }[]} processes
+ * @returns {MemoryByKind}
  */
-export function sumPss(processes) {
-  const sums = { main: 0, web: 0, network: 0, other: 0, total: 0 };
-  for (const process of processes) {
-    sums[process.kind] += process.pssKb;
-    sums.total += process.pssKb;
+export function sumMemory(processes) {
+  const none = () => ({ used: 0, anonymous: 0, file: 0, shared: 0, swapped: 0 });
+  const sums = { main: none(), web: none(), network: none(), other: none(), total: none() };
+  for (const { kind, memory } of processes) {
+    for (const part of /** @type {(keyof MemorySplit)[]} */ (Object.keys(memory))) {
+      sums[kind][part] += memory[part];
+      sums.total[part] += memory[part];
+    }
   }
   return sums;
+}
+
+/**
+ * The least-squares slope of evenly spaced values, which one noisy sample moves less than the
+ * difference between the first and the last.
+ * @param {readonly number[]} values
+ * @returns {number | null} Null below two values.
+ */
+export function slope(values) {
+  if (values.length < 2) return null;
+  const middle = (values.length - 1) / 2;
+  let products = 0;
+  let squares = 0;
+  for (const [index, value] of values.entries()) {
+    products += (index - middle) * value;
+    squares += (index - middle) ** 2;
+  }
+  return products / squares;
 }
 
 /**
@@ -562,7 +626,8 @@ export function formatSpread(values, digits) {
 /**
  * @typedef {object} RunResult
  * @property {number | null} launchMs
- * @property {Partial<Record<string, PssByKind>>} pss Pss in kB per sampled phase and `idle`.
+ * @property {Partial<Record<string, MemoryByKind>>} memory Memory per sampled phase and `idle`, in the order sampled.
+ * @property {Partial<Record<string, number>>} visited How many rows a visiting phase opened.
  * @property {number | null} cpuSeconds
  * @property {number | null} voluntarySwitches
  * @property {number | null} walBytes
@@ -608,22 +673,21 @@ export function unchangedTourSteps(steps) {
  * @returns {{ label: string, digits: number, value: (run: RunResult) => number | null }[]}
  */
 export function metricRows(options) {
-  const mb = (/** @type {number | undefined} */ kb) => (kb === undefined ? null : kb / 1024);
   /** @type {{ label: string, digits: number, value: (run: RunResult) => number | null }[]} */
   const rows = [{ label: "Launch to usable paint (ms)", digits: 0, value: (run) => run.launchMs }];
   const phases = [["launched", "after launch"], ["toured", "after tour"], ["idle", `after ${options.idleMinutes} idle min`]];
   for (const [phase, phaseLabel] of phases) {
     for (const kind of /** @type {const} */ (["main", "web", "network", "total"])) {
       const label = kind === "total" ? "all processes" : `${kind} process`;
-      rows.push({ label: `Pss ${phaseLabel}, ${label} (MB)`, digits: 1, value: (run) => mb(run.pss[phase]?.[kind]) });
+      rows.push({ label: `Memory ${phaseLabel}, ${label} (MB)`, digits: 1, value: (run) => toMb(run.memory[phase]?.[kind].used) });
     }
   }
   rows.push({
-    label: `Pss growth from launch to after ${options.idleMinutes} idle min, all processes (MB)`,
+    label: `Memory growth from launch to after ${options.idleMinutes} idle min, all processes (MB)`,
     digits: 1,
     value: (run) => {
-      const launched = run.pss.launched?.total;
-      const idle = run.pss.idle?.total;
+      const launched = run.memory.launched?.total.used;
+      const idle = run.memory.idle?.total.used;
       return launched === undefined || idle === undefined ? null : (idle - launched) / 1024;
     },
   });
@@ -631,8 +695,8 @@ export function metricRows(options) {
     label: `Calendar memory kept after ${options.calendarWeekSteps} held week steps, all processes (MB)`,
     digits: 1,
     value: (run) => {
-      const before = run.pss["calendar-before"]?.total;
-      const after = run.pss["calendar-after"]?.total;
+      const before = run.memory["calendar-before"]?.total.used;
+      const after = run.memory["calendar-after"]?.total.used;
       return before === undefined || after === undefined ? null : (after - before) / 1024;
     },
   });
@@ -676,6 +740,74 @@ export function renderTable(options, profile, builds) {
       : null))
     .filter((line) => line !== null));
   if (unchanged.length > 0) lines.push("", "Tour steps that changed no element count:", ...unchanged);
+  return lines.join("\n");
+}
+
+/** @param {number | undefined} kb */
+function toMb(kb) {
+  return kb === undefined ? null : kb / 1024;
+}
+
+/** @param {string} kind */
+function processLabel(kind) {
+  return kind === "total" ? "all" : kind;
+}
+
+/**
+ * Memory at the end of every round that counts for growth, or nothing when a run has too few.
+ * @param {RunResult} run
+ * @param {(typeof PROCESS_KINDS)[number]} kind
+ * @returns {number[]} In MB.
+ */
+function steadyRounds(run, kind) {
+  const values = [];
+  for (let round = FIRST_STEADY_ROUND; run.memory[`round ${round}`] !== undefined; round++) {
+    values.push(Number(run.memory[`round ${round}`]?.[kind].used) / 1024);
+  }
+  return values.length < 2 ? [] : values;
+}
+
+/**
+ * The memory tables of one build: every checkpoint split by process and kind of memory, then what
+ * each further round of use added. The change between two rounds shows how far a single round
+ * strays, which a growth smaller than it cannot be told from.
+ * @param {string} profile
+ * @param {{ label: string, runs: readonly RunResult[] }} build
+ * @returns {string}
+ */
+export function renderMemory(profile, { label, runs }) {
+  const phases = [...new Set(runs.flatMap((run) => Object.keys(run.memory)))];
+  const used = PROCESS_KINDS.filter((kind) => kind !== "other" || runs.some((run) => Object.values(run.memory).some((sample) => sample?.other.used)));
+  const cell = (/** @type {string} */ phase, /** @type {(typeof used)[number]} */ kind, /** @type {keyof MemorySplit} */ part) =>
+    formatSpread(runs.map((run) => toMb(run.memory[phase]?.[kind][part])).filter((value) => value !== null).map(Number), 1);
+  const lines = [
+    `Memory of ${label} on profile \`${profile}\` in MB, median (range) over repeats. Used is Pss plus SwapPss.`,
+    "",
+    "| Checkpoint | Process | Used | Anonymous | File | Shared | Swapped |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+  ];
+  for (const phase of phases) {
+    const visited = runs.map((run) => run.visited[phase]).find((count) => count !== undefined);
+    const checkpoint = visited === undefined ? phase : `${visited} ${phase}`;
+    for (const kind of used) {
+      const cells = /** @type {const} */ (["used", "anonymous", "file", "shared", "swapped"]).map((part) => cell(phase, kind, part));
+      lines.push(`| ${checkpoint} | ${processLabel(kind)} | ${cells.join(" | ")} |`);
+    }
+  }
+  if (runs.every((run) => steadyRounds(run, "total").length === 0)) return lines.join("\n");
+  lines.push(
+    "",
+    `Memory each round added from round ${FIRST_STEADY_ROUND} on, in MB: the slope over the rounds of a run, then the change from one round to the next, each as median (range).`,
+    "",
+    "| Process | Added per round | Change between two rounds |",
+    "| --- | ---: | ---: |",
+  );
+  for (const kind of used) {
+    const rounds = runs.map((run) => steadyRounds(run, kind));
+    const slopes = rounds.map(slope).filter((value) => value !== null).map(Number);
+    const changes = rounds.flatMap((values) => values.slice(1).map((value, index) => value - values[index]));
+    lines.push(`| ${processLabel(kind)} | ${formatSpread(slopes, 2)} | ${formatSpread(changes, 2)} |`);
+  }
   return lines.join("\n");
 }
 
@@ -847,6 +979,9 @@ export function appRunRequest(token, nowMs, options) {
       tourStepMs: options.tourStepMs,
       calendarWeekSteps: options.calendarWeekSteps,
       calendarSettleMs: options.calendarSettleMs,
+      visitedItems: options.visitedItems,
+      rounds: options.rounds,
+      roundSettleMs: options.roundSettleMs,
     },
   };
 }
@@ -1039,22 +1174,22 @@ function findMainProcess(launcher, binary) {
 }
 
 /**
- * Pss per kind over the app's process tree.
+ * Memory per kind over the app's process tree.
  * @param {number} main
  * @param {string} binary
- * @returns {PssByKind}
+ * @returns {MemoryByKind}
  */
-function samplePss(main, binary) {
+function sampleMemory(main, binary) {
   const processes = [];
   for (const pid of processTree(main)) {
     const stat = readText(`/proc/${pid}/stat`);
     const parsed = stat ? parseProcStat(stat) : null;
     const rollup = readText(`/proc/${pid}/smaps_rollup`);
-    const pssKb = rollup ? parseSmapsRollupPss(rollup) : null;
-    if (!parsed || pssKb === null) continue;
-    processes.push({ kind: classifyProcess(parsed.comm, processExe(pid), binary), pssKb });
+    const memory = rollup ? parseSmapsRollup(rollup) : null;
+    if (!parsed || memory === null) continue;
+    processes.push({ kind: classifyProcess(parsed.comm, processExe(pid), binary), memory });
   }
-  return sumPss(processes);
+  return sumMemory(processes);
 }
 
 /**
@@ -1471,7 +1606,7 @@ export async function startAppRun(options, build, root, vault, trace) {
  */
 export async function openVaultOnce(options, build, profile, lastPhase) {
   const { folders, configDir, token, broadway, app } = await startAppRun(
-    options, build, primeRoot(options.work, build.key), join(options.work, "vaults", profile), false,
+    { ...options, rounds: 1 }, build, primeRoot(options.work, build.key), join(options.work, "vaults", profile), false,
   );
   try {
     const deadline = Date.now() + options.tourTimeoutMinutes * 60_000;
@@ -1503,8 +1638,9 @@ export async function openVaultOnce(options, build, profile, lastPhase) {
 }
 
 /**
- * One measured repeat of `build`.
- * @param {AppRunOptions} options
+ * One measured repeat of `build`. A traced one runs a single round, because further rounds only
+ * repeat the same actions.
+ * @param {AppRunOptions} runOptions
  * @param {PrimedBuild} build
  * @param {string} profile
  * @param {string} vault Vault to copy, already opened once by this build.
@@ -1512,11 +1648,13 @@ export async function openVaultOnce(options, build, profile, lastPhase) {
  * @param {boolean} trace Run under strace; such a run only proves isolation, its numbers are skewed.
  * @returns {Promise<RunResult>}
  */
-async function runOnce(options, build, profile, vault, runName, trace) {
+async function runOnce(runOptions, build, profile, vault, runName, trace) {
+  const options = trace ? { ...runOptions, rounds: 1 } : runOptions;
   /** @type {RunResult} */
   const result = {
     launchMs: null,
-    pss: {},
+    memory: {},
+    visited: {},
     cpuSeconds: null,
     voluntarySwitches: null,
     walBytes: null,
@@ -1544,7 +1682,9 @@ async function runOnce(options, build, profile, vault, runName, trace) {
         if (seen.has(phase.phase)) continue;
         seen.add(phase.phase);
         if (phase.phase === "failed") throw new Error(`driver failed: ${String(phase.detail?.message)}`);
-        if (main !== null && SAMPLED_PHASES.has(phase.phase)) result.pss[phase.phase] = samplePss(main, build.binary);
+        // The driver holds still after every phase but the last, which is sampled after the idle time.
+        if (main !== null && phase.phase !== "idle") result.memory[phase.phase] = sampleMemory(main, build.binary);
+        if (typeof phase.detail?.visited === "number") result.visited[phase.phase] = phase.detail.visited;
         if (phase.phase === "launched" && typeof phase.detail?.launchTotalMs === "number") result.launchMs = phase.detail.launchTotalMs;
         if (phase.phase === "calendar-after" && typeof phase.detail?.moves === "number") result.weekSteps = phase.detail.moves;
       }
@@ -1556,7 +1696,7 @@ async function runOnce(options, build, profile, vault, runName, trace) {
       if (seen.has("idle")) break;
       const elapsed = Date.now() - started;
       if (!seen.has("launched") && elapsed > options.launchTimeoutSeconds * 1000) throw new Error("usable paint was not reported");
-      if (elapsed > options.tourTimeoutMinutes * 60_000) throw new Error("the tour did not finish");
+      if (elapsed > options.tourTimeoutMinutes * options.rounds * 60_000) throw new Error("the tour did not finish");
       await sleep(POLL_MS);
     }
     if (main === null) throw new Error("the app's main process was not found");
@@ -1568,7 +1708,7 @@ async function runOnce(options, build, profile, vault, runName, trace) {
     const after = sampleCpu(main);
     result.cpuSeconds = counterGrowth(before.ticks, after.ticks) / clockTicks;
     result.voluntarySwitches = counterGrowth(before.switches, after.switches);
-    result.pss.idle = samplePss(main, build.binary);
+    result.memory.idle = sampleMemory(main, build.binary);
   } catch (error) {
     result.failure = error instanceof Error ? error.message : String(error);
   } finally {
@@ -1762,8 +1902,10 @@ async function main(options) {
         }
       }
     }
-    const tables = options.profiles.map((profile) =>
-      renderTable(options, profile, builds.map((build) => ({ label: build.label, runs: build.runs[profile] }))));
+    const tables = options.profiles.flatMap((profile) => {
+      const columns = builds.map((build) => ({ label: build.label, runs: build.runs[profile] }));
+      return [renderTable(options, profile, columns), ...columns.map((column) => renderMemory(profile, column))];
+    });
     const ratios = renderLaunchRatios(builds, options.profiles);
     console.log([...tables, ...(ratios === null ? [] : [ratios])].join("\n\n"));
     return builds.every((build) => Object.values(build.runs).flat().every((run) => !run.failure));

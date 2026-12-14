@@ -12,12 +12,26 @@ export interface AppRunPlan {
   tourStepMs: number;
   calendarWeekSteps: number;
   calendarSettleMs: number;
+  /** How many projects, Notes pages, and Chat channels each round opens, when there are that many. */
+  visitedItems: number;
+  /** How often the whole round of use runs. */
+  rounds: number;
+  /** Wait after each round before its memory sample, when the round repeats. */
+  roundSettleMs: number;
 }
 
-/** Phases the script samples memory at; the driver holds still for `sampleHoldMs` after each. */
-export const SAMPLED_APP_RUN_PHASES = ["launched", "calendar-before", "calendar-after", "toured"] as const;
+/** Content a round opens one after another inside its view. */
+export type VisitedKind = "projects" | "notes pages" | "chat channels";
 
-export type SampledAppRunPhase = (typeof SAMPLED_APP_RUN_PHASES)[number];
+/** Phases the script samples memory at; the driver holds still for `sampleHoldMs` after each. */
+export type SampledAppRunPhase =
+  | "launched"
+  | `view ${View}`
+  | "calendar-before"
+  | "calendar-after"
+  | VisitedKind
+  | "toured"
+  | `round ${number}`;
 
 /** Phase the driver reports when it stops, or when it fails. */
 export type FinalAppRunPhase = "idle" | "failed";
@@ -96,7 +110,15 @@ export function tourSettingsSections(sections: readonly SectionId[]): SectionId[
   return sections.filter((section) => EXCLUDED_SETTINGS_SECTIONS[section] === undefined);
 }
 
-const PLAN_KEYS = ["sampleHoldMs", "tourStepMs", "calendarWeekSteps", "calendarSettleMs"] as const;
+const PLAN_KEYS = [
+  "sampleHoldMs",
+  "tourStepMs",
+  "calendarWeekSteps",
+  "calendarSettleMs",
+  "visitedItems",
+  "rounds",
+  "roundSettleMs",
+] as const;
 
 /**
  * Validates the plan the native claim returned.
@@ -117,6 +139,14 @@ export function parseAppRunPlan(value: unknown): AppRunPlan {
     plan[key] = field;
   }
   return plan as AppRunPlan;
+}
+
+/**
+ * The rows a round opens: the first `count` by id, so every round and every run opens the same
+ * ones whatever order a list shows, and all of them when there are fewer.
+ */
+export function visitedRows<Row extends { id: string }>(rows: readonly Row[], count: number): Row[] {
+  return [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(0, count);
 }
 
 /**

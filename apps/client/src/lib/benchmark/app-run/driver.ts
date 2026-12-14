@@ -5,10 +5,12 @@
  * It claims the run natively (which checks the launch token, the one-shot request, and that the
  * active vault is a measurement vault), reports the startup marks, then tours every main view,
  * title bar panel, and Settings section through the same store calls and shortcuts a click or key
- * press makes, and holds Calendar's next-week key for the planned number of week steps. After
- * each sampled phase it holds still so the app run script can read process memory, and it reports
- * every phase through `benchmark_app_run_report`. It never selects the benchmark database and
- * never writes data of its own.
+ * press makes, holds Calendar's next-week key for the planned number of week steps, and opens the
+ * planned number of projects, Notes pages, and Chat channels. It can repeat that whole round, to
+ * tell memory a cache took once from memory every use adds. After each sampled phase it holds
+ * still so the app run script can read process memory, and it reports every phase through
+ * `benchmark_app_run_report`. It never selects the benchmark database and never writes data of
+ * its own.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { getCalendarNavHandle } from "$lib/calendar/nav-handle.svelte";
@@ -18,6 +20,7 @@ import { SETTINGS_SECTION_IDS } from "$lib/settings/types";
 import { getChat } from "$lib/stores/chat.svelte";
 import { getNavigation } from "$lib/stores/navigation.svelte";
 import { getNotes } from "$lib/stores/notes.svelte";
+import { getProjects } from "$lib/stores/projects.svelte";
 import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
 import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 import { captureBootTimings } from "../sampler";
@@ -30,11 +33,13 @@ import {
   parseAppRunPlan,
   shortcutKeyboardEventInit,
   tourSettingsSections,
+  visitedRows,
   type AppRunPlan,
   type AppRunTourStep,
   type FinalAppRunPhase,
   type SampledAppRunPhase,
   type ViewLoad,
+  type VisitedKind,
 } from "./plan";
 
 /** Longest wait for the startup marks before the run reports a failure. */
@@ -81,6 +86,36 @@ const VIEW_LOADS: Readonly<Partial<Record<View, () => ViewLoad>>> = {
   notes: () => notesViewLoad(getNotes()),
   chat: () => chatViewLoad(getChat()),
 };
+
+/** Content a round opens inside one view, and how to open it the way a click on its row does. */
+interface VisitedContent {
+  kind: VisitedKind;
+  view: View;
+  rows: () => readonly { id: string; open: () => Promise<void> }[];
+  shownId: () => string | null;
+}
+
+const VISITED_CONTENT: readonly VisitedContent[] = [
+  {
+    kind: "projects",
+    view: "projects",
+    rows: () => getProjects().projects.map(({ id }) => ({ id, open: () => getProjects().selectProject(id) })),
+    shownId: () => getProjects().selectedProjectId,
+  },
+  {
+    kind: "notes pages",
+    view: "notes",
+    rows: () => getNotes().navigationPages.map(({ id }) => ({ id, open: () => getNotes().selectPage(id) })),
+    shownId: () => getNotes().selectedPageId,
+  },
+  {
+    // The channels of the project visited last, which is the same one every round.
+    kind: "chat channels",
+    view: "chat",
+    rows: () => getChat().activeChannels.map(({ id }) => ({ id, open: () => getChat().selectChannel(id) })),
+    shownId: () => getChat().selectedChannelId,
+  },
+];
 
 type ReportDetail = Record<string, unknown>;
 
@@ -253,6 +288,58 @@ async function holdWeekSteps(steps: number): Promise<{ moves: number; skippedTic
   }
 }
 
+/**
+ * Opens the view and its planned rows one after another.
+ *
+ * @returns How many rows were opened, fewer than planned when the vault holds fewer.
+ */
+async function visitContent({ kind, view, rows, shownId }: VisitedContent, plan: AppRunPlan): Promise<number> {
+  if (!getNavigation().navigate(view)) throw new Error(`view ${view} did not open`);
+  await wait(plan.tourStepMs);
+  const readLoad = VIEW_LOADS[view];
+  if (readLoad) await waitForView(view, readLoad);
+  const visited = visitedRows(rows(), plan.visitedItems);
+  for (const { id, open } of visited) {
+    await open();
+    await wait(plan.tourStepMs);
+    if (readLoad) await waitForView(view, readLoad);
+    if (shownId() !== id) throw new Error(`opening one of the ${kind} did not show it`);
+  }
+  return visited.length;
+}
+
+/** Where the first round reports its steps and checkpoints; later rounds only repeat the use. */
+interface RoundObserver {
+  step?: (evidence: TourStepEvidence) => void;
+  checkpoint?: (phase: SampledAppRunPhase, detail?: ReportDetail) => Promise<void>;
+}
+
+/** One round of use, starting anywhere and ending on Calendar's current week. */
+async function runRound(plan: AppRunPlan, { step: recordStep, checkpoint }: RoundObserver): Promise<void> {
+  const views = availableAppViews();
+  const steps = appRunTourSteps(views, PANEL_SHORTCUTS, tourSettingsSections(SETTINGS_SECTION_IDS));
+  for (const [index, step] of steps.entries()) {
+    const evidence = await runTourStep(step, plan);
+    recordStep?.(evidence);
+    if (step.kind === "view" && index < views.length) await checkpoint?.(`view ${step.view}`);
+  }
+
+  await checkpoint?.("calendar-before");
+  const held = await holdWeekSteps(plan.calendarWeekSteps);
+  await wait(plan.calendarSettleMs);
+  await checkpoint?.("calendar-after", { ...held });
+  getCalendarNavHandle().navigate("today");
+  await wait(plan.tourStepMs);
+
+  for (const content of VISITED_CONTENT) {
+    if (!views.includes(content.view)) continue;
+    const visited = await visitContent(content, plan);
+    await checkpoint?.(content.kind, { visited });
+  }
+  if (!getNavigation().navigate("calendar")) throw new Error("view calendar did not open");
+  await wait(plan.tourStepMs);
+}
+
 async function runClaimed(plan: AppRunPlan, reporter: AppRunReporter): Promise<void> {
   const sampled = async (phase: SampledAppRunPhase, detail?: ReportDetail): Promise<void> => {
     await reporter.phase(phase, detail);
@@ -262,19 +349,15 @@ async function runClaimed(plan: AppRunPlan, reporter: AppRunReporter): Promise<v
   const boot = await waitForBootTimings();
   await sampled("launched", { launchTotalMs: boot.launchTotalMs, marks: boot.marks });
 
-  const steps = appRunTourSteps(availableAppViews(), PANEL_SHORTCUTS, tourSettingsSections(SETTINGS_SECTION_IDS));
-  for (const step of steps) {
-    reporter.recordTourStep(await runTourStep(step, plan));
-  }
-
-  await sampled("calendar-before");
-  const held = await holdWeekSteps(plan.calendarWeekSteps);
-  await wait(plan.calendarSettleMs);
-  await sampled("calendar-after", { ...held });
-  getCalendarNavHandle().navigate("today");
-  await wait(plan.tourStepMs);
-
+  await runRound(plan, { step: (evidence) => reporter.recordTourStep(evidence), checkpoint: sampled });
   await sampled("toured");
+  if (plan.rounds > 1) {
+    for (let round = 1; round <= plan.rounds; round++) {
+      if (round > 1) await runRound(plan, {});
+      await wait(plan.roundSettleMs);
+      await sampled(`round ${round}`);
+    }
+  }
   await reporter.phase("idle");
 }
 

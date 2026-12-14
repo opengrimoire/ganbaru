@@ -29,7 +29,7 @@ use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 pub(crate) const APP_RUN_ENV: &str = "GANBARU_BENCHMARK_APP_RUN";
 
 /// Version of the request and report shapes the app run script and this module agree on.
-pub(crate) const APP_RUN_HARNESS_VERSION: u32 = 2;
+pub(crate) const APP_RUN_HARNESS_VERSION: u32 = 3;
 
 /// Vault id every measurement vault carries; the seeded vault builder writes the same id.
 pub(crate) const MEASUREMENT_VAULT_ID: &str = "vault-seeded-measurement";
@@ -66,6 +66,9 @@ const PLAN_MAX_WAIT_MS: u64 = 10 * 60 * 1000;
 /// Most held week steps a plan may ask for.
 const PLAN_MAX_WEEK_STEPS: u32 = 10_000;
 
+/// Most rounds of use, and most projects, pages, or channels per round, a plan may ask for.
+const PLAN_MAX_REPEATS: u32 = 1_000;
+
 /// Global the marker plugin defines for the frontend.
 const MARKER_SCRIPT: &str = "window.__GANBARU_BENCHMARK_APP_RUN__ = true;";
 
@@ -84,6 +87,12 @@ pub(crate) struct AppRunPlan {
     pub calendar_week_steps: u32,
     /// How long the driver waits after the held navigation before the kept memory sample.
     pub calendar_settle_ms: u64,
+    /// How many projects, Notes pages, and Chat channels each round opens, when there are that many.
+    pub visited_items: u32,
+    /// How often the driver repeats the whole round of use.
+    pub rounds: u32,
+    /// How long the driver waits after each round before its memory sample, when it repeats.
+    pub round_settle_ms: u64,
 }
 
 impl AppRunPlan {
@@ -92,6 +101,7 @@ impl AppRunPlan {
             ("sampleHoldMs", self.sample_hold_ms),
             ("tourStepMs", self.tour_step_ms),
             ("calendarSettleMs", self.calendar_settle_ms),
+            ("roundSettleMs", self.round_settle_ms),
         ] {
             if value > PLAN_MAX_WAIT_MS {
                 return Err(format!(
@@ -104,6 +114,19 @@ impl AppRunPlan {
                 "app run plan asks for {} week steps, above {PLAN_MAX_WEEK_STEPS}",
                 self.calendar_week_steps
             ));
+        }
+        for (name, value) in [
+            ("visitedItems", self.visited_items),
+            ("rounds", self.rounds),
+        ] {
+            if value > PLAN_MAX_REPEATS {
+                return Err(format!(
+                    "app run plan {name} is {value}, above {PLAN_MAX_REPEATS}"
+                ));
+            }
+        }
+        if self.rounds == 0 {
+            return Err("app run plan asks for no round".to_string());
         }
         Ok(())
     }
@@ -315,6 +338,9 @@ mod tests {
             "tourStepMs": 1500,
             "calendarWeekSteps": 60,
             "calendarSettleMs": 5000,
+            "visitedItems": 20,
+            "rounds": 10,
+            "roundSettleMs": 30000,
         })
     }
 
@@ -464,6 +490,9 @@ mod tests {
             ("sampleHoldMs", serde_json::json!(PLAN_MAX_WAIT_MS + 1)),
             ("tourStepMs", serde_json::json!(PLAN_MAX_WAIT_MS + 1)),
             ("calendarSettleMs", serde_json::json!(PLAN_MAX_WAIT_MS + 1)),
+            ("roundSettleMs", serde_json::json!(PLAN_MAX_WAIT_MS + 1)),
+            ("visitedItems", serde_json::json!(PLAN_MAX_REPEATS + 1)),
+            ("rounds", serde_json::json!(PLAN_MAX_REPEATS + 1)),
             (
                 "calendarWeekSteps",
                 serde_json::json!(PLAN_MAX_WEEK_STEPS + 1),
@@ -479,6 +508,21 @@ mod tests {
             let error = claim(&fixture, Some(TOKEN)).expect_err("refused");
             assert!(error.contains("above"), "{key}: {error}");
         }
+    }
+
+    #[test]
+    fn a_plan_without_a_round_is_refused() {
+        let fixture = fixture(MEASUREMENT_VAULT_ID);
+        let mut plan = plan();
+        plan["rounds"] = serde_json::json!(0);
+        write_request(
+            &fixture.config,
+            &request(serde_json::json!({ "plan": plan })),
+        );
+        assert_eq!(
+            claim(&fixture, Some(TOKEN)),
+            Err("app run plan asks for no round".to_string())
+        );
     }
 
     #[test]

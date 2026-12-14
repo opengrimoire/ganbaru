@@ -26,17 +26,19 @@ import {
   isolatedEnv,
   parseArgs,
   parseProcStat,
-  parseSmapsRollupPss,
+  parseSmapsRollup,
   parseVoluntarySwitches,
   parseWalHeader,
   checkSocketPaths,
   renderLaunchRatios,
+  renderMemory,
   renderTable,
   runFolders,
   sessionBusConfig,
+  slope,
   spread,
   storedBuildProblem,
-  sumPss,
+  sumMemory,
   summarizeNetworkCalls,
   groupNetworkCalls,
   tailLines,
@@ -108,10 +110,11 @@ describe("parseArgs", () => {
 });
 
 describe("proc parsing", () => {
-  it("reads Pss from smaps_rollup", () => {
-    const text = "55a0-7ffd ---p 00000000 00:00 0 [rollup]\nRss:  204800 kB\nPss:  150321 kB\nPss_Anon: 90000 kB\n";
-    expect(parseSmapsRollupPss(text)).toBe(150321);
-    expect(parseSmapsRollupPss("Rss: 1 kB\n")).toBeNull();
+  it("reads memory from smaps_rollup and counts swapped memory as used", () => {
+    const text = "55a0-7ffd ---p 00000000 00:00 0 [rollup]\nRss:  204800 kB\nPss:  150321 kB\nPss_Dirty: 5 kB\nPss_Anon: 90000 kB\nPss_File:  60000 kB\nPss_Shmem:   321 kB\nSwap:  900 kB\nSwapPss:  700 kB\n";
+    expect(parseSmapsRollup(text)).toEqual({ used: 151021, anonymous: 90000, file: 60000, shared: 321, swapped: 700 });
+    expect(parseSmapsRollup(text.replace("SwapPss", "Other"))).toBeNull();
+    expect(parseSmapsRollup("Rss: 1 kB\n")).toBeNull();
   });
 
   it("reads stat fields after a command name holding spaces and parentheses", () => {
@@ -134,13 +137,23 @@ describe("proc parsing", () => {
     expect(classifyProcess("bwrap", "/usr/bin/bwrap", "/b")).toBe("other");
   });
 
-  it("sums Pss per kind and in total", () => {
-    expect(sumPss([
-      { kind: "main", pssKb: 100 },
-      { kind: "web", pssKb: 300 },
-      { kind: "web", pssKb: 50 },
-      { kind: "other", pssKb: 5 },
-    ])).toEqual({ main: 100, web: 350, network: 0, other: 5, total: 455 });
+  it("sums every part of memory per kind and in total", () => {
+    const memory = (scale) => ({ used: 10 * scale, anonymous: 5 * scale, file: 2 * scale, shared: scale, swapped: 2 * scale });
+    expect(sumMemory([
+      { kind: "main", memory: memory(1) },
+      { kind: "web", memory: memory(2) },
+      { kind: "web", memory: memory(3) },
+      { kind: "other", memory: memory(4) },
+    ])).toEqual({ main: memory(1), web: memory(5), network: memory(0), other: memory(4), total: memory(10) });
+  });
+});
+
+describe("slope", () => {
+  it("is the change per step, however noisy the ends are", () => {
+    expect(slope([5, 7, 9, 11])).toBe(2);
+    expect(slope([4, 4, 4])).toBe(0);
+    expect(slope([0, 10, 0, 10, 0])).toBe(0);
+    expect(slope([3])).toBeNull();
   });
 });
 
@@ -473,12 +486,19 @@ describe("spread", () => {
   });
 });
 
-/** A complete run with every Pss sample `kb` in every column. */
+/** A memory sample with `kb` used by the main process and `extraKb` more in the total alone. */
+function memorySample(kb, extraKb = 0) {
+  const split = (used) => ({ used, anonymous: used / 2, file: used / 4, shared: 0, swapped: used / 4 });
+  return { main: split(kb), web: split(kb * 2), network: split(kb / 4), other: split(0), total: split(kb * 3.25 + extraKb) };
+}
+
+/** A complete run with `kb` used by the main process in every sample. */
 function run(kb, overrides = {}) {
-  const pss = { main: kb, web: kb * 2, network: kb / 4, other: 0, total: kb * 3.25 };
+  const sample = memorySample(kb);
   return {
     launchMs: 900,
-    pss: { launched: pss, "calendar-before": pss, "calendar-after": { ...pss, total: pss.total + 2048 }, toured: pss, idle: { ...pss, total: pss.total + 1024 } },
+    memory: { launched: sample, "calendar-before": sample, "calendar-after": memorySample(kb, 2048), projects: sample, toured: sample, idle: memorySample(kb, 1024) },
+    visited: { projects: 15 },
     cpuSeconds: 0.5,
     voluntarySwitches: 1200,
     walBytes: 0,
@@ -501,23 +521,49 @@ describe("renderTable", () => {
     const lines = table.split("\n");
     expect(lines[2]).toBe("| Metric | baseline abc1234 (2 runs) | current (1 runs) |");
     expect(table).toContain("| Launch to usable paint (ms) | 900 | 900 |");
-    expect(table).toContain("| Pss after launch, main process (MB) | 105.0 (100.0 to 110.0) | 100.0 |");
-    expect(table).toContain("| Pss after 2 idle min, all processes (MB) | ");
+    expect(table).toContain("| Memory after launch, main process (MB) | 105.0 (100.0 to 110.0) | 100.0 |");
+    expect(table).toContain("| Memory after 2 idle min, all processes (MB) | ");
     expect(table).toContain("| Calendar memory kept after 60 held week steps, all processes (MB) | 2.0 | 2.0 |");
-    expect(table).toContain("| Pss growth from launch to after 2 idle min, all processes (MB) | 1.0 | 1.0 |");
+    expect(table).toContain("| Memory growth from launch to after 2 idle min, all processes (MB) | 1.0 | 1.0 |");
     expect(table).toContain("| CPU over 1 idle min (s) | 0.50 | 0.50 |");
     expect(table).toContain("| WAL bytes written over 1 idle min (KB) | 0.0 | 0.0 |");
     expect(table).not.toContain("Failures:");
   });
 
   it("prints n/a for missing samples and lists failures and unchanged steps", () => {
-    const failed = { ...run(0), launchMs: null, pss: {}, cpuSeconds: null, failure: "usable paint was not reported" };
+    const failed = { ...run(0), launchMs: null, memory: {}, visited: {}, cpuSeconds: null, failure: "usable paint was not reported" };
     const table = renderTable(options, "y4", [{ label: "current", runs: [failed, run(1024, { unchangedSteps: ["panel Mod + Shift + M"] })] }]);
     expect(table).toContain("| Launch to usable paint (ms) | 900 |");
     expect(table).toContain("| Calendar memory kept after 60 held week steps, all processes (MB) | 2.0 |");
     expect(renderTable(options, "y4", [{ label: "current", runs: [failed] }])).toContain("| CPU over 1 idle min (s) | n/a |");
     expect(table).toContain("- current repeat 1: usable paint was not reported");
     expect(table).toContain("- current repeat 2: panel Mod + Shift + M");
+  });
+});
+
+describe("renderMemory", () => {
+  /** A run whose main process ends round `n` at `mb[n - 1]`. */
+  const roundsRun = (mb) => run(102400, { memory: Object.fromEntries(mb.map((value, index) => [`round ${index + 1}`, memorySample(value * 1024)])) });
+
+  it("splits every checkpoint by process and names how many rows a visit opened", () => {
+    const table = renderMemory("y4", { label: "current", runs: [run(102400), run(112640)] });
+    expect(table).toContain("| launched | main | 105.0 (100.0 to 110.0) | 52.5 (50.0 to 55.0) | 26.3 (25.0 to 27.5) | 0.0 | 26.3 (25.0 to 27.5) |");
+    expect(table).toContain("| 15 projects | web | ");
+    expect(table).toContain("| idle | all | ");
+    expect(table).not.toContain("| other |");
+    expect(table).not.toContain("Added per round");
+  });
+
+  it("counts growth from round 3, so caches filled by the first two do not show as growth", () => {
+    const table = renderMemory("y4", { label: "current", runs: [roundsRun([100, 180, 200, 202, 204]), roundsRun([100, 190, 200, 203, 206])] });
+    expect(table).toContain("| main | 2.50 (2.00 to 3.00) | 2.50 (2.00 to 3.00) |");
+    expect(table).toContain("| web | 5.00 (4.00 to 6.00) | ");
+  });
+
+  it("prints no growth below two counted rounds, or for a run that failed before them", () => {
+    expect(renderMemory("y4", { label: "current", runs: [roundsRun([100, 180, 200])] })).not.toContain("Added per round");
+    const table = renderMemory("y4", { label: "current", runs: [roundsRun([100]), roundsRun([100, 180, 200, 202])] });
+    expect(table).toContain("| main | 2.00 | 2.00 |");
   });
 });
 
@@ -590,7 +636,10 @@ describe("request and vault marker", () => {
       token: "t".repeat(32),
       vaultId: MEASUREMENT_VAULT_ID,
       createdAtMs: 1000,
-      plan: { sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000 },
+      plan: {
+        sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000,
+        visitedItems: 20, rounds: 1, roundSettleMs: 30_000,
+      },
     });
   });
 

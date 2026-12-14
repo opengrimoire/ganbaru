@@ -9,9 +9,13 @@ import {
   parseAppRunPlan,
   shortcutKeyboardEventInit,
   tourSettingsSections,
+  visitedRows,
 } from "./plan";
 
-const PLAN = { sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000 };
+const PLAN = {
+  sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000,
+  visitedItems: 20, rounds: 10, roundSettleMs: 30_000,
+};
 
 describe("parseAppRunPlan", () => {
   it("accepts a plan of non-negative integers and drops nothing it needs", () => {
@@ -30,6 +34,7 @@ describe("parseAppRunPlan", () => {
     expect(() => parseAppRunPlan({ ...PLAN, sampleHoldMs: -1 })).toThrow("sampleHoldMs");
     expect(() => parseAppRunPlan({ ...PLAN, calendarSettleMs: 1.5 })).toThrow("calendarSettleMs");
     expect(() => parseAppRunPlan({ ...PLAN, calendarWeekSteps: "60" })).toThrow("calendarWeekSteps");
+    expect(() => parseAppRunPlan({ ...PLAN, rounds: undefined })).toThrow("rounds");
   });
 });
 
@@ -62,6 +67,17 @@ describe("chatViewLoad", () => {
     expect(chatViewLoad({ ...loaded, channelMessagesLoading: true })).toEqual({ phase: "loading" });
     expect(chatViewLoad({ ...loaded, loaded: false, error: "open Chat database" })).toEqual({ phase: "failed", error: "open Chat database" });
     expect(chatViewLoad({ ...loaded, channelMessagesError: "read failed" })).toEqual({ phase: "failed", error: "read failed" });
+  });
+});
+
+describe("visitedRows", () => {
+  it("opens the same rows whatever order a list has, and all of them when there are fewer", () => {
+    const rows = [{ id: "c" }, { id: "a" }, { id: "b" }];
+    expect(visitedRows(rows, 2)).toEqual([{ id: "a" }, { id: "b" }]);
+    expect(visitedRows([...rows].reverse(), 2)).toEqual(visitedRows(rows, 2));
+    expect(visitedRows(rows, 20)).toHaveLength(3);
+    expect(visitedRows([], 20)).toEqual([]);
+    expect(rows[0].id).toBe("c");
   });
 });
 

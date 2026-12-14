@@ -35,6 +35,7 @@
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
+  import type { WorkspaceTabDetachBlock } from "$lib/stores/workspace-tabs.svelte";
   import { keepInViewport } from "$lib/utils/keep-in-viewport";
   import type { TitleBarControlId } from "$lib/stores/preference-options";
 
@@ -43,7 +44,7 @@
     tabContextId = $bindable(),
     tabContextMenuStyle,
     tabTarget,
-    moveToNewWindowBlockReason,
+    moveToNewWindowBlock,
     canReopenTab,
     splitMenu,
     showTitleBarMenu = $bindable(),
@@ -74,8 +75,8 @@
     tabContextMenuStyle: string;
     /** The tab the menu opened on, or null while no tab menu is open. */
     tabTarget: TabMenuTarget | null;
-    /** Why the tab cannot move to a new window, or null when it can. */
-    moveToNewWindowBlockReason: string | null;
+    /** Why the tab cannot move to a new window, or null when it can. A lone tab is plain to see, so only the other reason gets a tooltip. */
+    moveToNewWindowBlock: WorkspaceTabDetachBlock | null;
     canReopenTab: boolean;
     /** Split view actions for the tab, or null when this window offers none. */
     splitMenu: TabSplitMenu | null;
@@ -162,8 +163,8 @@
       {/if}
       <button
         role="menuitem"
-        disabled={moveToNewWindowBlockReason !== null}
-        title={moveToNewWindowBlockReason ?? undefined}
+        disabled={moveToNewWindowBlock !== null}
+        title={moveToNewWindowBlock === "unsupported" ? t("titleBar.moveToNewWindowUnavailable") : undefined}
         onclick={onMoveToNewWindow}
         class="menu-item"
       >

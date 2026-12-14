@@ -531,13 +531,7 @@
     if (tabId) action(tabId);
   }
 
-  function detachBlockReason(block: WorkspaceTabDetachBlock | null): string | null {
-    if (block === null) return null;
-    return block === "last-tab" ? t("titleBar.onlyTabInWindow") : t("titleBar.moveToNewWindowUnavailable");
-  }
-
-  const contextDetachBlockReason = $derived(tabContextId ? detachBlockReason(tabs.detachBlock(tabContextId)) : null);
-
+  const contextDetachBlock = $derived<WorkspaceTabDetachBlock | null>(tabContextId ? tabs.detachBlock(tabContextId) : null);
 
   /**
    * A tab in a split arranges that split. The active tab opens a new tab beside it, and any other tab can show
@@ -704,7 +698,7 @@
   bind:showTabContextMenu
   bind:tabContextId
   {tabContextMenuStyle}
-  moveToNewWindowBlockReason={contextDetachBlockReason}
+  moveToNewWindowBlock={contextDetachBlock}
   tabTarget={contextTabTarget}
   canReopenTab={tabs.closed.length > 0}
   splitMenu={contextSplitMenu}

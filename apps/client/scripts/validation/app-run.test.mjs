@@ -1,7 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,8 +19,9 @@ import {
   appStateForVault,
   classifyProcess,
   emptyVaultMarker,
+  coordinatorPort,
   formatSpread,
-  hasPersonIdentity,
+  holdPort,
   identityViewProblem,
   isolatedEnv,
   parseArgs,
@@ -30,7 +30,6 @@ import {
   parseVoluntarySwitches,
   parseWalHeader,
   checkSocketPaths,
-  removePersonIdentity,
   renderLaunchRatios,
   renderTable,
   runFolders,
@@ -48,6 +47,8 @@ import {
 } from "./app-run.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+const syncProtocol = readFileSync(path.join(repoRoot, "crates/ganbaru-sync-network/src/protocol.rs"), "utf8");
+const heldPort = coordinatorPort(syncProtocol);
 const required = ["--binary", "bin/ganbaru", "--profile", "y4", "--work", "runs"];
 
 describe("parseArgs", () => {
@@ -205,7 +206,7 @@ describe("summarizeNetworkCalls", () => {
       "103 sendmsg(4, {msg_name=NULL, msg_namelen=0}, 0) = 20",
       "104 +++ exited with 0 +++",
     ].join("\n");
-    const summary = summarizeNetworkCalls(log, root);
+    const summary = summarizeNetworkCalls(log, root, heldPort);
     expect(summary.checked).toBe(10);
     expect(summary.outside).toHaveLength(4);
     expect(summary.outside.join("\n")).toContain("/run/user/1000/bus");
@@ -225,6 +226,7 @@ describe("summarizeNetworkCalls", () => {
         "10 1790000000.000006 bind(4, {sa_family=AF_INET, sin_port=htons(8080), sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0",
       ].join("\n"),
       "/r",
+      heldPort,
     );
     expect(summary.checked).toBe(7);
     expect(summary.outside).toHaveLength(4);
@@ -243,15 +245,54 @@ describe("summarizeNetworkCalls", () => {
         `10 connect(3, {sa_family=AF_UNIX, sun_path="${root}/run/keyring/control"}, 110) = 0`,
       ].join("\n"),
       root,
+      heldPort,
     );
     expect(summary.outside).toHaveLength(paths.length * 2 + 1);
     expect(summary.outside.join("\n")).not.toContain("current-1/run/keyring");
+  });
+
+  it("allows only refused attempts to bind the held port, whenever the answer arrives", () => {
+    const attempt = (thread, port = heldPort) => `${thread} 1790000000.000001 bind(4, {sa_family=AF_INET, sin_port=htons(${port}), sin_addr=inet_addr("0.0.0.0")}, 16`;
+    const refusal = ") = -1 EADDRINUSE (Address already in use)";
+    const summary = summarizeNetworkCalls(
+      [
+        `${attempt(1)}${refusal}`,
+        `${attempt(2)} <unfinished ...>`,
+        `${attempt(3)} <unfinished ...>`,
+        `${attempt(4)} <unfinished ...>`,
+        `2 1790000000.000002 <... bind resumed>${refusal}`,
+        "3 1790000000.000002 <... bind resumed>) = 0",
+        `${attempt(5)}) = 0`,
+        `${attempt(6, heldPort + 1)}${refusal}`,
+      ].join("\n"),
+      "/r",
+      heldPort,
+    );
+    expect(summary.refused).toBe(2);
+    expect(summary.outside.map((line) => line[0])).toEqual(["3", "5", "6", "4"]);
+  });
+
+  it("reports a listen on a socket its thread did not bind", () => {
+    const summary = summarizeNetworkCalls(
+      [
+        "1 bind(4, {sa_family=AF_INET, sin_port=htons(0), sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0",
+        "1 listen(4, 128) = 0",
+        "1 listen(4, 128) = 0",
+        "2 listen(5, 128) = 0",
+        `3 bind(6, {sa_family=AF_INET, sin_port=htons(${heldPort}), sin_addr=inet_addr("0.0.0.0")}, 16) = -1 EADDRINUSE (Address already in use)`,
+        "3 listen(6, 128) = 0",
+      ].join("\n"),
+      "/r",
+      heldPort,
+    );
+    expect(summary.outside).toEqual(["1 listen(4, 128) = 0", "2 listen(5, 128) = 0", "3 listen(6, 128) = 0"]);
   });
 
   it("reports multicast sends", () => {
     const summary = summarizeNetworkCalls(
       "1 sendto(9, \"x\", 1, 0, {sa_family=AF_INET, sin_port=htons(5353), sin_addr=inet_addr(\"224.0.0.251\")}, 16) = 1",
       "/r",
+      heldPort,
     );
     expect(summary.outside).toHaveLength(1);
   });
@@ -267,6 +308,7 @@ describe("summarizeNetworkCalls", () => {
         "8 <... accept4 resumed>{sa_family=AF_INET6, sin6_port=htons(50002), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, \"fe80::2\", &sin6_addr), sin6_scope_id=2}, [28], SOCK_CLOEXEC) = 11",
       ].join("\n"),
       "/r",
+      heldPort,
     );
     expect(summary.checked).toBe(4);
     expect(summary.outside).toEqual([
@@ -279,6 +321,7 @@ describe("summarizeNetworkCalls", () => {
     const summary = summarizeNetworkCalls(
       "9 sendmmsg(5, [{msg_hdr={msg_name={sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr(\"8.8.8.8\")}, msg_namelen=16}}], 1, 0) = 1",
       "/r",
+      heldPort,
     );
     expect(summary.outside).toHaveLength(1);
   });
@@ -354,53 +397,40 @@ describe("identityViewProblem", () => {
   });
 });
 
-describe("removePersonIdentity", () => {
-  /** A vault database with only the identity and card tables and the triggers that protect them. */
-  function withDatabase(schema, check) {
-    const folder = mkdtempSync(path.join(tmpdir(), "app-run-test-"));
-    const file = path.join(folder, "vault.sqlite");
+describe("coordinatorPort", () => {
+  it("reads the installed app's port from the Rust constant and not the development one", () => {
+    expect(coordinatorPort("pub const DEVELOPMENT_COORDINATOR_PORT: u16 = 2;\npub const COORDINATOR_PORT: u16 = 12_345;\n")).toBe(12_345);
+    expect(heldPort).toBeGreaterThan(1024);
+    expect(() => coordinatorPort("pub const PORT: u16 = 1;")).toThrow("declares no COORDINATOR_PORT");
+  });
+});
+
+describe("holdPort", () => {
+  const attempt = (port, host) => new Promise((resolve) => {
+    const server = createServer();
+    server.once("error", (error) => resolve(error.code));
+    server.listen({ port, host }, () => server.close(() => resolve("listening")));
+  });
+
+  it("keeps the port from a listener on every address until it is released", async () => {
+    const held = await holdPort(0);
+    const { port } = held.address();
     try {
-      const database = new DatabaseSync(file);
-      database.exec(schema);
-      database.close();
-      check(file);
+      expect(await attempt(port, "0.0.0.0")).toBe("EADDRINUSE");
+      await expect(holdPort(port)).rejects.toThrow(`port ${port}, which Ganbaru serves LAN sync on, is already in use`);
     } finally {
-      rmSync(folder, { recursive: true, force: true });
+      await new Promise((resolve) => held.close(resolve));
     }
-  }
-  const tables = "CREATE TABLE contacts_local_identity (singleton INTEGER PRIMARY KEY, public_key TEXT); CREATE TABLE contact_card (key TEXT PRIMARY KEY);";
-  const triggers = `
-    CREATE TRIGGER contacts_local_identity_immutable_delete BEFORE DELETE ON contacts_local_identity BEGIN SELECT RAISE(ABORT, 'kept'); END;
-    CREATE TRIGGER contact_card_prevent_delete BEFORE DELETE ON contact_card BEGIN SELECT RAISE(ABORT, 'kept'); END;`;
-  const rows = "INSERT INTO contacts_local_identity VALUES (1, 'key'); INSERT INTO contact_card VALUES ('card');";
-
-  it("removes the identity and its card and leaves both protected again", () => {
-    withDatabase(`${tables}${triggers}${rows}`, (file) => {
-      expect(hasPersonIdentity(file)).toBe(true);
-      removePersonIdentity(file);
-      expect(hasPersonIdentity(file)).toBe(false);
-      const database = new DatabaseSync(file);
-      expect(database.prepare("SELECT count(*) AS cards FROM contact_card").get()).toEqual({ cards: 0 });
-      database.exec(rows);
-      expect(() => database.exec("DELETE FROM contacts_local_identity")).toThrow("kept");
-      expect(() => database.exec("DELETE FROM contact_card")).toThrow("kept");
-      database.close();
-    });
+    expect(await attempt(port, "0.0.0.0")).toBe("listening");
   });
 
-  it("changes nothing when a vault does not have the triggers it expects", () => {
-    withDatabase(`${tables}${rows}`, (file) => {
-      expect(() => removePersonIdentity(file)).toThrow("has no trigger");
-      expect(hasPersonIdentity(file)).toBe(true);
-    });
-  });
-
-  it("names the triggers the product removes for a restored backup", () => {
-    const source = readFileSync(path.join(repoRoot, "apps/client/src-tauri/app/src/vault/encrypted_backup.rs"), "utf8");
-    const script = readFileSync(path.join(repoRoot, "apps/client/scripts/validation/app-run.mjs"), "utf8");
-    const names = /const IDENTITY_TRIGGERS[^=]*= \[([^\]]*)\]/.exec(source)?.[1].match(/"[^"]+"/g);
-    expect(names).toHaveLength(2);
-    for (const name of names) expect(script).toContain(name);
+  it("drops whoever connects", async () => {
+    const held = await holdPort(0);
+    const socket = createConnection({ port: held.address().port, host: "127.0.0.1" });
+    socket.on("error", () => {});
+    await new Promise((resolve) => socket.once("close", resolve));
+    expect(socket.bytesRead).toBe(0);
+    await new Promise((resolve) => held.close(resolve));
   });
 });
 

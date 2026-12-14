@@ -29,9 +29,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * Each repeat gets a throwaway home under the working folder: home, configuration, data, cache,
  * state, runtime, and documents folders all inside it, a private D-Bus session bus whose socket
  * lives there too, a throwaway keyring served only on that bus, no system bus, no X11 or Wayland
- * display, and a PATH without user-installed provider CLIs. Each copy of the vault starts without
- * a person identity, so the app never opens its LAN sync listener. The app draws on a `broadwayd`
- * display bound to 127.0.0.1 and opens a copy of a
+ * display, and a PATH without user-installed provider CLIs. The script listens on the LAN sync port
+ * on 127.0.0.1 for its whole life, so the app cannot open its own listener there and never
+ * announces itself. The app draws on a `broadwayd` display bound to 127.0.0.1 and opens a copy of a
  * measurement vault (`empty`, or `tiny`, `y1`, or `y4` from `pnpm -w run seed:vault`) that the same
  * build already opened once, so no launch counts creating the database or migrating it. A one-shot
  * request and the launch token let the app's no-click driver tour every main view, title bar
@@ -50,7 +50,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * The worktree and the target directory are deleted when the run ends. The binary stays in the
  * `--binaries` folder with a manifest naming its commit and SHA-256, and a later run of the same
  * commit reuses it after checking both. Add `--strace` to add one run per build, kept out of the
- * table, that records every connect, bind, send, and accept; the script stops before any measured
+ * table, that records every connect, bind, listen, send, and accept; the script stops before any measured
  * repeat when one leaves loopback or the throwaway folder. Keep the `--work` path short: the
  * run's Unix sockets live under it. Run `--help` for every option.
  */
@@ -79,7 +79,10 @@ export const APP_RUN_SOURCES = Object.freeze([
 ]);
 
 /** System calls a `--strace` run records: every way a socket reaches, or is reached from, an address. */
-export const TRACED_NETWORK_CALLS = Object.freeze(["connect", "bind", "sendto", "sendmsg", "sendmmsg", "accept", "accept4"]);
+export const TRACED_NETWORK_CALLS = Object.freeze(["connect", "bind", "listen", "sendto", "sendmsg", "sendmmsg", "accept", "accept4"]);
+
+/** Declares the port the installed app serves LAN sync on; development builds use another one. */
+const COORDINATOR_PORT_SOURCE = "crates/ganbaru-sync-network/src/protocol.rs";
 
 /**
  * Sockets outside the run folder a traced run may look up. The private bus daemon resolves its
@@ -101,11 +104,11 @@ export const REPORT_FILE = "benchmark-app-run-report.json";
 export const VAULT_APP_MARKER = "ganbaru";
 export const VAULT_SCHEMA_VERSION = 2;
 
+/** A refused bind in `strace` output. */
+const PORT_IN_USE = /= -1 EADDRINUSE\b/;
+
 /** Tour steps whose view needs the person identity, so each must report that it loaded. */
 export const IDENTITY_VIEW_STEPS = Object.freeze(["view notes", "view chat"]);
-
-/** Triggers that keep the person identity and contact card from being deleted. */
-const IDENTITY_TRIGGERS = Object.freeze(["contacts_local_identity_immutable_delete", "contact_card_prevent_delete"]);
 
 /**
  * Runs the command after `$1` beside a Secret Service daemon of its own, whose control folder is
@@ -124,7 +127,7 @@ kill "$keyring"
 exit "$status"
 `;
 
-const VAULT_DATABASE = "ganbaru.sqlite";
+export const VAULT_DATABASE = "ganbaru.sqlite";
 const VAULT_MARKER_FILE = "vault.json";
 const APP_STATE_FILE = "app-state.json";
 const DEVICE_PREFERENCES_FOLDER = "vault-preferences";
@@ -153,7 +156,7 @@ const MAX_SOCKET_PATH_BYTES = 107;
 /** Room for `/` and the longest socket name a run creates, Broadway's `broadway100.socket`. */
 const SOCKET_NAME_BYTES = 20;
 
-class UsageError extends Error {}
+export class UsageError extends Error {}
 
 const USAGE = `Usage: node apps/client/scripts/validation/app-run.mjs (--commit <commit> | --binary <path>) --profile <name>[,<name>] --work <folder> [options]
 
@@ -174,7 +177,7 @@ Options:
   --build-target <folder>     Cargo target folder of those builds, deleted afterwards (default ~/.cache/ganbaru-targets/app-run)
   --binaries <folder>         Where built binaries are kept by commit and reused (default ~/.cache/ganbaru-targets/app-run-binaries)
   --strace                    Add one traced run per build, outside the table, and fail when it left loopback and its folder; allows --repeats 0
-  --keep                      Keep each repeat's throwaway folder`;
+  --keep                      Keep each repeat's throwaway folder; a failed one is always kept`;
 
 /**
  * @typedef {object} AppRunOptions
@@ -395,18 +398,66 @@ export function walBytesWritten(previous, current) {
 }
 
 /**
+ * The port the installed app serves LAN sync on, read from its Rust constant.
+ * @param {string} source Text of {@link COORDINATOR_PORT_SOURCE}.
+ * @returns {number}
+ * @throws {Error} When the constant is missing.
+ */
+export function coordinatorPort(source) {
+  const literal = /^pub const COORDINATOR_PORT: u16 = ([\d_]+);$/m.exec(source)?.[1];
+  if (literal === undefined) throw new Error(`${COORDINATOR_PORT_SOURCE} declares no COORDINATOR_PORT`);
+  return Number(literal.replaceAll("_", ""));
+}
+
+/**
  * Connections and bindings in `strace` output that leave loopback, `allowedRoot`, and
  * {@link ALLOWED_SYSTEM_SOCKETS}.
  * An accepted connection names its peer, so a listener that served anyone outside shows up too.
+ * A `listen` names no address: it is reported unless the same thread bound that descriptor
+ * before, because the kernel gives an unbound socket a port on every address.
  * @param {string} text `strace -f` output of the {@link TRACED_NETWORK_CALLS}.
  * @param {string} allowedRoot Folder whose unix sockets are allowed.
- * @returns {{ checked: number, outside: string[] }}
+ * @param {number} heldPort Port this script holds on 127.0.0.1. An attempt to bind it on every
+ *   IPv4 address is counted as refused when the kernel answered that it is in use, and reported
+ *   with any other answer or none.
+ * @returns {{ checked: number, outside: string[], refused: number }}
  */
-export function summarizeNetworkCalls(text, allowedRoot) {
+export function summarizeNetworkCalls(text, allowedRoot, heldPort) {
   let checked = 0;
+  let refused = 0;
   /** @type {string[]} */
   const outside = [];
+  /**
+   * Attempts on the held port whose result is on a later line, by thread.
+   * @type {Map<string, { line: string, descriptor: string }>}
+   */
+  const pending = new Map();
+  /**
+   * Descriptors a thread bound and did not listen on yet.
+   * @type {Set<string>}
+   */
+  const bound = new Set();
   for (const line of text.split("\n")) {
+    const thread = /^(\d+)\s/.exec(line)?.[1] ?? "";
+    const waiting = pending.get(thread);
+    if (waiting !== undefined && line.includes("<... bind resumed>")) {
+      pending.delete(thread);
+      if (PORT_IN_USE.test(line)) {
+        refused++;
+        bound.delete(waiting.descriptor);
+      } else {
+        outside.push(`${waiting.line} ${line.trim()}`);
+      }
+      continue;
+    }
+    const listening = /\blisten\((\d+),/.exec(line);
+    if (listening) {
+      checked++;
+      if (!bound.delete(`${thread}:${listening[1]}`)) outside.push(line.trim());
+      continue;
+    }
+    const binding = /\bbind\((\d+),/.exec(line);
+    if (binding && !/= -1 E/.test(line)) bound.add(`${thread}:${binding[1]}`);
     // A call another thread interrupted prints its result on a separate `<... name resumed>` line,
     // which is where an accept names its peer.
     const call = /(?:\b(connect|bind|sendto|sendmsg|sendmmsg|accept4?)\(\d+,|<\.\.\. (accept4?) resumed>).*?sa_family=(AF_\w+)(.*)$/.exec(line);
@@ -427,6 +478,16 @@ export function summarizeNetworkCalls(text, allowedRoot) {
     } else if (family === "AF_INET") {
       const address = /inet_addr\("([^"]+)"\)/.exec(rest);
       if (address && address[1].startsWith("127.")) continue;
+      if (syscall === "bind" && address?.[1] === "0.0.0.0" && rest.includes(`sin_port=htons(${heldPort})`)) {
+        if (PORT_IN_USE.test(line)) {
+          refused++;
+          continue;
+        }
+        if (line.includes("<unfinished ...>")) {
+          pending.set(thread, { line: line.trim(), descriptor: `${thread}:${binding?.[1]}` });
+          continue;
+        }
+      }
     } else if (family === "AF_INET6") {
       const address = /inet_pton\(AF_INET6, "([^"]+)"/.exec(rest);
       if (address && (address[1] === "::1" || address[1] === "::ffff:127.0.0.1")) continue;
@@ -435,7 +496,7 @@ export function summarizeNetworkCalls(text, allowedRoot) {
     }
     outside.push(line.trim());
   }
-  return { checked, outside };
+  return { checked, outside: [...outside, ...[...pending.values()].map((call) => call.line)], refused };
 }
 
 /**
@@ -804,31 +865,25 @@ export function hasPersonIdentity(path) {
 }
 
 /**
- * Deletes the person identity and contact card from a throwaway vault copy, the way restoring a
- * backup does. With an identity in the vault the app starts its LAN sync listener at launch;
- * without one, Notes or Chat create a new identity whose key goes to the run's own keyring, and
- * that starts no listener.
- * @param {string} path Database of a run's own copy, never of a stored seed.
- * @throws {Error} When an identity is still there afterwards.
+ * Listens on `port` of 127.0.0.1 until this process ends and drops whoever connects. While it
+ * listens the kernel refuses the same port on every address, where the app opens its LAN sync
+ * listener; the app then logs the error and starts neither the listener nor its announcements.
+ * The server does not keep the process alive.
+ * @param {number} port
+ * @returns {Promise<import("node:net").Server>}
+ * @throws {Error} When the port is taken.
  */
-export function removePersonIdentity(path) {
-  const database = new DatabaseSync(path);
-  try {
-    database.exec("BEGIN IMMEDIATE");
-    const definition = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?");
-    const definitions = IDENTITY_TRIGGERS.map((name) => {
-      const row = definition.get(name);
-      if (typeof row?.sql !== "string") throw new Error(`${path} has no trigger ${name}`);
-      return row.sql;
+export function holdPort(port) {
+  return new Promise((resolveHeld, reject) => {
+    const server = createServer((socket) => socket.destroy());
+    server.once("error", (error) => {
+      const taken = "code" in error && error.code === "EADDRINUSE";
+      reject(taken
+        ? new Error(`port ${port}, which Ganbaru serves LAN sync on, is already in use; quit the Ganbaru or app run that holds it`)
+        : error);
     });
-    for (const name of IDENTITY_TRIGGERS) database.exec(`DROP TRIGGER "${name}"`);
-    database.exec("DELETE FROM contacts_local_identity; DELETE FROM contact_card;");
-    for (const sql of definitions) database.exec(sql);
-    database.exec("COMMIT");
-  } finally {
-    database.close();
-  }
-  if (hasPersonIdentity(path)) throw new Error(`${path} still has a person identity`);
+    server.listen({ port, host: "127.0.0.1" }, () => resolveHeld(server.unref()));
+  });
 }
 
 /**
@@ -893,13 +948,13 @@ function fileSha256(path) {
  * @param {string} path
  * @param {number} count
  */
-function logTail(path, count) {
+export function logTail(path, count) {
   const tail = tailLines(readText(path) ?? "", count);
   return tail === "" ? `(${path} is missing or empty)` : tail;
 }
 
 /** @param {number} ms */
-function sleep(ms) {
+export function sleep(ms) {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
@@ -917,7 +972,7 @@ function readText(path) {
  * @param {string} root Repository root.
  * @returns {{ identifier: string, binaryName: string }}
  */
-function tauriIdentity(root) {
+export function tauriIdentity(root) {
   const config = JSON.parse(readFileSync(join(root, "apps/client/src-tauri/tauri.conf.json"), "utf8"));
   if (typeof config.identifier !== "string" || typeof config.mainBinaryName !== "string") {
     throw new Error("tauri.conf.json has no identifier or mainBinaryName");
@@ -1159,7 +1214,7 @@ function signalGroup(group, signal) {
  * so the keyring and the bus never outlive a run and the vault's files are closed.
  * @param {import("node:child_process").ChildProcess} child
  */
-async function stopGroup(child) {
+export async function stopGroup(child) {
   if (child.pid === undefined) return;
   for (const signal of /** @type {const} */ (["SIGTERM", "SIGKILL"])) {
     if (!signalGroup(child.pid, signal)) return;
@@ -1170,6 +1225,22 @@ async function stopGroup(child) {
     }
   }
   throw new Error(`process group ${child.pid} did not stop`);
+}
+
+/** @type {Promise<number> | null} */
+let heldCoordinatorPort = null;
+
+/**
+ * Takes the LAN sync port once and keeps it until the script exits.
+ * @returns {Promise<number>} The port.
+ */
+export function holdCoordinatorPort() {
+  heldCoordinatorPort ??= (async () => {
+    const port = coordinatorPort(readFileSync(join(repoRoot, COORDINATOR_PORT_SOURCE), "utf8"));
+    await holdPort(port);
+    return port;
+  })();
+  return heldCoordinatorPort;
 }
 
 /** @type {Set<import("node:child_process").ChildProcess>} */
@@ -1215,6 +1286,7 @@ function createFolders(folders) {
  * @param {boolean} trace Record network syscalls to `strace.log`.
  */
 async function launch(folders, binary, token, trace) {
+  await holdCoordinatorPort();
   const display = await freeBroadwayDisplay();
   const env = isolatedEnv(folders, display, token);
   const broadway = startGroup(
@@ -1231,7 +1303,9 @@ async function launch(folders, binary, token, trace) {
     "/bin/sh", "-c", KEYRING_LAUNCHER, "keyring-launcher", join(folders.runtime, "keyring"), binary,
   ];
   const traced = trace
-    ? ["strace", "-f", "-qq", "-ttt", "-e", `trace=${TRACED_NETWORK_CALLS.join(",")}`, "-o", join(folders.root, "strace.log"), ...command]
+    // Without the kernel filter strace stops on every syscall, and a launch that reads a large
+    // vault then takes many times longer.
+    ? ["strace", "-f", "--seccomp-bpf", "-qq", "-ttt", "-e", `trace=${TRACED_NETWORK_CALLS.join(",")}`, "-o", join(folders.root, "strace.log"), ...command]
     : command;
   const app = startGroup(traced[0], traced.slice(1), env, join(folders.root, "app.log"));
   return { broadway, app, display };
@@ -1244,7 +1318,7 @@ async function launch(folders, binary, token, trace) {
  * @param {number} timeoutMs Longest wait for the app state.
  * @param {boolean} trace Record and print network syscalls of this launch too.
  */
-async function primeAppState(work, build, timeoutMs, trace) {
+export async function primeAppState(work, build, timeoutMs, trace) {
   const folders = runFolders(primeRoot(work, build.key));
   createFolders(folders);
   const { broadway, app } = await launch(folders, build.binary, null, trace);
@@ -1273,7 +1347,7 @@ async function primeAppState(work, build, timeoutMs, trace) {
     await stopGroup(app);
     await stopGroup(broadway);
   }
-  if (trace) checkTrace(folders, `${build.label} priming launch`, []);
+  if (trace) await checkTrace(folders, `${build.label} priming launch`, [], false);
   rmSync(folders.root, { recursive: true, force: true });
   return /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (appState));
 }
@@ -1283,13 +1357,20 @@ async function primeAppState(work, build, timeoutMs, trace) {
  * @param {RunFolders} folders
  * @param {string} label
  * @param {readonly TourStepEvidence[]} steps Tour steps of the launch, to place a violation.
- * @throws {Error} When a socket reached anything else, or when the trace recorded nothing.
+ * @param {boolean} wantsListener Whether the vault had a person identity at launch, so the app
+ *   must have tried its LAN sync listener.
+ * @throws {Error} When a socket reached anything else, or when the trace lacks the calls it must have.
  */
-function checkTrace(folders, label, steps) {
-  const summary = summarizeNetworkCalls(readText(join(folders.root, "strace.log")) ?? "", folders.root);
+export async function checkTrace(folders, label, steps, wantsListener) {
+  const summary = summarizeNetworkCalls(readText(join(folders.root, "strace.log")) ?? "", folders.root, await holdCoordinatorPort());
   if (summary.checked === 0) throw new Error(`strace, ${label}: recorded no network call, so it proves nothing`);
-  console.error(`strace, ${label}: ${summary.checked} network calls, ${summary.outside.length} outside loopback and ${folders.root}`);
-  if (summary.outside.length === 0) return;
+  console.error(`strace, ${label}: ${summary.checked} network calls, ${summary.outside.length} outside loopback and ${folders.root}, ${summary.refused} refused LAN sync listeners`);
+  if (summary.outside.length === 0) {
+    if (wantsListener && summary.refused === 0) {
+      throw new Error(`strace, ${label}: the app never tried its LAN sync listener, so the run does not prove that it stays closed`);
+    }
+    return;
+  }
   const groups = groupNetworkCalls(summary.outside)
     .map(({ call, count, firstEpochMs }) => `  ${count} x ${call}, first ${tourStepAt(steps, firstEpochMs)}`);
   throw new Error(`${label} left loopback and its folder, so no number may be recorded; its folder is kept at ${folders.root}:\n${groups.join("\n")}`);
@@ -1299,7 +1380,7 @@ function checkTrace(folders, label, steps) {
  * @param {string} work
  * @param {string} key
  */
-function primeRoot(work, key) {
+export function primeRoot(work, key) {
   return join(work, "prime", key);
 }
 
@@ -1309,7 +1390,7 @@ function primeRoot(work, key) {
  * @param {string} key
  * @param {string} runName
  */
-function runRoot(work, profile, key, runName) {
+export function runRoot(work, profile, key, runName) {
   return join(work, "runs", profile, `${key}-${runName}`);
 }
 
@@ -1318,7 +1399,7 @@ function runRoot(work, profile, key, runName) {
  * @param {string} profile
  * @param {string} folder
  */
-function prepareVault(profile, folder) {
+export function prepareVault(profile, folder) {
   if (existsSync(join(folder, VAULT_MARKER_FILE))) return;
   rmSync(folder, { recursive: true, force: true });
   if (profile === "empty") {
@@ -1336,7 +1417,7 @@ function prepareVault(profile, folder) {
  * @param {string} token
  * @returns {{ phases: { phase: string, atMs: number, detail?: Record<string, unknown> }[], tourSteps: number, steps?: TourStepEvidence[] } | null}
  */
-function readReport(path, token) {
+export function readReport(path, token) {
   const text = readText(path);
   if (!text) return null;
   const file = JSON.parse(text);
@@ -1358,13 +1439,10 @@ function readReport(path, token) {
  * @param {string} vault
  * @param {boolean} trace
  */
-async function startAppRun(options, build, root, vault, trace) {
+export async function startAppRun(options, build, root, vault, trace) {
   const folders = runFolders(root);
   createFolders(folders);
   cpSync(vault, folders.vault, { recursive: true });
-  const database = join(folders.vault, VAULT_DATABASE);
-  // An empty vault has no database before its first open.
-  if (existsSync(database)) removePersonIdentity(database);
   const configDir = join(folders.config, build.identifier);
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(configDir, APP_STATE_FILE), JSON.stringify(appStateForVault(build.appState, folders.vault)));
@@ -1383,22 +1461,28 @@ async function startAppRun(options, build, root, vault, trace) {
 /**
  * Opens a copy of the profile's vault once with `build` and keeps it for the measured repeats.
  * Creating the database, applying migrations the seed does not have, and first-open work would
- * otherwise count in every launch, the empty vault's above all.
+ * otherwise count in every launch, the empty vault's above all. The app is stopped at a fixed
+ * phase, so every build and profile keeps a vault that went through the same steps.
  * @param {AppRunOptions} options
  * @param {PrimedBuild} build
  * @param {string} profile
+ * @param {string} lastPhase Phase the driver reports once it opened everything it will.
  * @returns {Promise<string>} The opened vault.
  */
-async function openVaultOnce(options, build, profile) {
+export async function openVaultOnce(options, build, profile, lastPhase) {
   const { folders, configDir, token, broadway, app } = await startAppRun(
     options, build, primeRoot(options.work, build.key), join(options.work, "vaults", profile), false,
   );
   try {
-    const deadline = Date.now() + options.launchTimeoutSeconds * 1000;
-    while (!readReport(join(configDir, REPORT_FILE), token)?.phases.some(({ phase }) => phase === "launched")) {
+    const deadline = Date.now() + options.tourTimeoutMinutes * 60_000;
+    for (;;) {
+      const phases = readReport(join(configDir, REPORT_FILE), token)?.phases ?? [];
+      if (phases.some(({ phase }) => phase === lastPhase)) break;
+      const failed = phases.find(({ phase }) => phase === "failed");
       const exited = app.exitCode !== null || app.signalCode !== null;
-      if (exited || Date.now() > deadline) {
-        throw new Error(`${build.label} did not open the ${profile} vault; app log tail:\n${logTail(join(folders.root, "app.log"), FAILURE_LOG_LINES)}`);
+      if (failed || exited || Date.now() > deadline) {
+        const reason = failed ? `: ${String(failed.detail?.message)}` : "";
+        throw new Error(`${build.label} did not open the ${profile} vault${reason}; app log tail:\n${logTail(join(folders.root, "app.log"), FAILURE_LOG_LINES)}`);
       }
       await sleep(POLL_MS);
     }
@@ -1406,6 +1490,9 @@ async function openVaultOnce(options, build, profile) {
   } finally {
     await stopGroup(app);
     await stopGroup(broadway);
+  }
+  if (!hasPersonIdentity(join(folders.vault, VAULT_DATABASE))) {
+    throw new Error(`${build.label} opened Notes and Chat on the ${profile} vault without creating a person identity; the folder is kept at ${folders.root}`);
   }
   const opened = join(options.work, OPENED_VAULTS, profile, build.key);
   rmSync(opened, { recursive: true, force: true });
@@ -1488,11 +1575,9 @@ async function runOnce(options, build, profile, vault, runName, trace) {
     await stopGroup(app);
     await stopGroup(broadway);
   }
-  if (result.failure === null && !hasPersonIdentity(join(folders.vault, VAULT_DATABASE))) {
-    result.failure = "Notes and Chat created no person identity";
-  }
-  if (trace) checkTrace(folders, `${build.label} run ${runName}`, steps);
-  if (!options.keep) rmSync(folders.root, { recursive: true, force: true });
+  if (trace) await checkTrace(folders, `${build.label} run ${runName}`, steps, true);
+  // A failed run keeps its folder, because its logs are the only evidence of the cause.
+  if (!options.keep && result.failure === null) rmSync(folders.root, { recursive: true, force: true });
   return result;
 }
 
@@ -1587,6 +1672,13 @@ function removeBuilds(worktree, target) {
   rmSync(target, { recursive: true, force: true });
 }
 
+/** Kills every process group still running, for an interrupted or failed run. */
+export function killLiveGroups() {
+  for (const child of liveGroups) {
+    if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+  }
+}
+
 /**
  * Runs every build on every profile and prints one table per profile.
  * @param {AppRunOptions} options
@@ -1597,6 +1689,7 @@ async function main(options) {
     if (spawnSync("which", [tool]).status !== 0) throw new Error(`${tool} is not installed`);
   }
   if (options.binary !== null && !existsSync(options.binary)) throw new Error(`${options.binary} does not exist`);
+  await holdCoordinatorPort();
   /** @type {{ key: string, commit: string | null }[]} */
   const columns = [];
   if (options.baseline) columns.push({ key: "baseline", commit: resolveMeasurableCommit(options.baseline) });
@@ -1617,13 +1710,7 @@ async function main(options) {
   mkdirSync(options.work, { recursive: true, mode: 0o700 });
 
   const cleanup = () => {
-    for (const child of liveGroups) {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
+    killLiveGroups();
     if (builtHere) removeBuilds(worktree, options.buildTarget);
     rmSync(join(options.work, OPENED_VAULTS), { recursive: true, force: true });
   };
@@ -1653,7 +1740,7 @@ async function main(options) {
       const vaults = {};
       for (const profile of options.profiles) {
         console.error(`app run: ${profile}, ${build.label}, first open outside the table`);
-        vaults[profile] = await openVaultOnce(options, primed, profile);
+        vaults[profile] = await openVaultOnce(options, primed, profile, "idle");
       }
       builds.push({ ...primed, vaults, runs });
     }

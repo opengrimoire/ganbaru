@@ -335,14 +335,18 @@ export async function togglePlaybackWalk(everything: boolean): Promise<void> {
     stopRequested = false;
     if (hasStarted) {
       try {
+        if (!wasMuted && player.muted) await player.toggleMute();
+      } catch (error) {
+        outcome += `\nThe sound is still muted: ${String(error)}`;
+      }
+      try {
         if (restored.playlistId) {
           await player.loadSavedPlaylist(restored.playlistId, "", [], false, "off", false, {
             autoplay: false, ...(restored.itemId ? { explicitItemId: restored.itemId } : {}),
           });
         } else await player.stopPlayback();
-        if (!wasMuted && player.muted) await player.toggleMute();
       } catch (error) {
-        outcome += `\nThe previous playlist or sound was not restored: ${String(error)}`;
+        outcome += `\nThe previous playlist was not restored: ${String(error)}`;
       }
     }
     isRunning = false;

@@ -576,13 +576,15 @@ async fn version_count(run: &Run, project_id: &str) -> u64 {
 
 /// Opens a search tab: `api/navigation-search.ts` opens a session with the client places and
 /// weights, and the command reads the Notes places itself. The response is empty, so the rows
-/// are the Notes places the session indexes; the client's own places are left out because they
-/// cost no database work.
+/// are the Notes pages, folders, and databases the command reads for the session; the client's
+/// own places are left out because they cost no database work.
 pub(super) async fn search_tab_open(run: &mut Run) -> u64 {
     let pool = run.pool.clone();
+    let mut read = 0;
     run.calls
         .call(&pool, "navigation_search_open", async {
             let rows = ganbaru_notes::workspace_shell::load_navigation_rows(&pool).await?;
+            read = rows.pages.len() + rows.folders.len() + rows.databases.len();
             NavigationSessions::default()
                 .open(
                     "action-contracts",
@@ -593,11 +595,5 @@ pub(super) async fn search_tab_open(run: &mut Run) -> u64 {
                 .map_err(|error| error.to_string())
         })
         .await;
-    let pages = text(
-        &run.pool,
-        "SELECT CAST(count(*) AS TEXT) FROM notes_pages WHERE in_trash = 0 AND id <> ?",
-        "",
-    )
-    .await;
-    pages.parse().expect("page count")
+    read as u64
 }

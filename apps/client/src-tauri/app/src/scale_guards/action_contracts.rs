@@ -123,7 +123,7 @@ const ACTIONS: &[ActionSpec] = &[
     whole("personal-notices", "notices", "chat_"),
     bounded("quick-notes-page-1", "notes", "quick_notes"),
     bounded("quick-notes-page-10", "notes", "quick_notes"),
-    whole("search-tab-open", "Notes pages", "notes_pages"),
+    whole("search-tab-open", "Notes places", "notes_pages"),
     whole("desktop-boot", "occurrences", "calendar_events"),
     bounded("task-done-toggle", "tasks", "project_tasks"),
     bounded("task-move", "tasks", "project_tasks"),

@@ -103,7 +103,7 @@ export const titleBar = {
     volume: "Volume",
     volumeLabel: "Volume",
     volumeWithPercent: (percent: string) => `Volume (${percent})`,
-    volumeTooltip: (volume: string) => `Volume: ${volume}`,
+    volumeTooltip: (volume: string) => `Scroll over this button to change the volume (${volume})`,
     status: {
       playing: "Playing",
       paused: "Paused",

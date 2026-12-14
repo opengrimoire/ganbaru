@@ -1,5 +1,6 @@
 //! Desktop benchmark harness support: isolated database lifecycle, cross-restart state,
-//! process memory sampling, dense dataset seeding, and Chat timeline datasets.
+//! process memory sampling, dense dataset seeding, Chat timeline datasets, and, in tests, the
+//! deterministic seeded vaults measurements run against.
 
 use crate::db;
 use ganbaru_atomic_files::{FileAccess, FinalSymlink};
@@ -9,6 +10,8 @@ use tauri::Manager;
 pub(crate) mod chat_timeline;
 pub(crate) mod memory;
 pub(crate) mod seed;
+#[cfg(test)]
+pub(crate) mod seeded_vault;
 
 /// Path to the persisted benchmark state file. It lives in `app_config_dir`,
 /// not the vault, so `reset_database` (which deletes only the SQLite files)

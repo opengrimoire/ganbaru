@@ -229,4 +229,4 @@ pub(crate) async fn headless_pass(config_dir: PathBuf) -> Result<HeadlessPass, S
 }
 
 #[cfg(all(test, desktop))]
-mod headless_tests;
+pub(super) mod headless_tests;

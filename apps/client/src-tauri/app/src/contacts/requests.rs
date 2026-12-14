@@ -35,8 +35,8 @@ pub(crate) const MAX_PENDING_RECEIVED: i64 = 64;
 pub(crate) const HANDLED_REQUEST_RETENTION_DAYS: i64 = 30;
 /// Upper bound on accepted, declined, and expired requests kept at once.
 pub(crate) const MAX_HANDLED_REQUESTS: i64 = 512;
-const INITIAL_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
-const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const INITIAL_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 const BACKOFF_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 pub(crate) const CARD_REVOKED_CODE: &str = "card_revoked";

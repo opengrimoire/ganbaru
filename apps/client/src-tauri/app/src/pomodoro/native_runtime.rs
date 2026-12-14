@@ -9,6 +9,8 @@ mod delivery;
 mod effects;
 mod execution;
 use crate::vault::runtime_lifecycle as lifecycle;
+#[cfg(test)]
+pub(crate) use execution::{ObservedInTransaction, apply_observation_in_transaction};
 mod local_time;
 #[cfg(any(mobile, test))]
 mod mobile;
@@ -41,8 +43,8 @@ use tauri::{Manager, Runtime, ipc::Channel};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 const COMMAND_CAPACITY: usize = 32;
-const HEARTBEAT_INTERVAL_MS: i64 = 15_000;
-const ACTIVITY_RETRY_INTERVAL_MS: i64 = 15_000;
+pub(crate) const HEARTBEAT_INTERVAL_MS: i64 = 15_000;
+pub(crate) const ACTIVITY_RETRY_INTERVAL_MS: i64 = 15_000;
 const ACTIVE_TICK_INTERVAL_MS: i64 = 1000;
 const PAUSED_PRESENTATION_INTERVAL_MS: i64 = 180;
 const ERROR_RETRY_INTERVAL_MS: i64 = 5000;

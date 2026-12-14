@@ -170,31 +170,71 @@ impl Owner {
             .await
             .map_err(|error| error.to_string())?;
         let device_id = self.device_id()?;
-        let calendar = calendar::resolve_for_admission(&mut tx, now, &device_id).await?;
-        let calendar_commitment = calendar.commitment.is_some();
-        let context = FocusExecutionContext {
-            now_ms: now,
-            platform: platform(),
-            foreground: self.foreground,
-            device_id: Some(device_id),
-            commitment: calendar.commitment,
-            local_time: Some(Arc::new(local_time::NativeLocalTime(self.app.clone()))),
-            planned_blocks: calendar
-                .planned_blocks
-                .into_iter()
-                .map(local_time::planned_block)
-                .collect(),
-        };
-        let snapshot = focus_apply_observation_tx(&mut tx, &observation, &context).await?;
+        let local_time: Arc<dyn FocusLocalTimeResolver> =
+            Arc::new(local_time::NativeLocalTime(self.app.clone()));
+        let observed = apply_observation_in_transaction(
+            &mut tx,
+            &observation,
+            now,
+            device_id,
+            self.foreground,
+            Some(local_time),
+        )
+        .await?;
         self.verify_authority()?;
         tx.commit()
             .await
             .map_err(|error| format!("Commit native Focus observation: {error}"))?;
-        self.next_boundary_ms = calendar.next_boundary_ms;
-        self.note_calendar_commitment(calendar_commitment);
-        self.publish_committed(snapshot, now).await
+        self.next_boundary_ms = observed.next_boundary_ms;
+        self.note_calendar_commitment(observed.calendar_commitment);
+        self.publish_committed(observed.snapshot, now).await
     }
+}
 
+/// What one Focus observation produced inside its still open transaction.
+pub(crate) struct ObservedInTransaction {
+    /// The execution snapshot the observation leaves.
+    pub(crate) snapshot: FocusExecutionSnapshot,
+    /// The next Calendar boundary at which the owner observes again, if any.
+    pub(crate) next_boundary_ms: Option<i64>,
+    /// Whether a Calendar Focus occurrence commits this device at `now`.
+    pub(crate) calendar_commitment: bool,
+}
+
+/// Resolves the Calendar admission context and applies `observation` in `tx`, which the caller
+/// opened with `BEGIN IMMEDIATE` and commits once its own authority checks pass.
+pub(crate) async fn apply_observation_in_transaction(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    observation: &FocusObservation,
+    now: i64,
+    device_id: String,
+    foreground: bool,
+    local_time: Option<Arc<dyn FocusLocalTimeResolver>>,
+) -> Result<ObservedInTransaction, FocusExecutionError> {
+    let calendar = calendar::resolve_for_admission(tx, now, &device_id).await?;
+    let calendar_commitment = calendar.commitment.is_some();
+    let context = FocusExecutionContext {
+        now_ms: now,
+        platform: platform(),
+        foreground,
+        device_id: Some(device_id),
+        commitment: calendar.commitment,
+        local_time,
+        planned_blocks: calendar
+            .planned_blocks
+            .into_iter()
+            .map(local_time::planned_block)
+            .collect(),
+    };
+    let snapshot = focus_apply_observation_tx(tx, observation, &context).await?;
+    Ok(ObservedInTransaction {
+        snapshot,
+        next_boundary_ms: calendar.next_boundary_ms,
+        calendar_commitment,
+    })
+}
+
+impl Owner {
     /// Log each new degraded reason once while one keeps recurring. The transition
     /// already committed, so this runs before any check that can skip publishing.
     fn note_adaptive_degraded(&mut self, degraded: Option<String>) {

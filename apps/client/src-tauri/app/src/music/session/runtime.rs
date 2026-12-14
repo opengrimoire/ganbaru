@@ -21,6 +21,8 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(desktop)]
 mod completion;
 mod context;
+#[cfg(all(test, desktop))]
+pub(crate) use context::{CALENDAR_REFRESH_INTERVAL, read_snapshot as read_calendar_snapshot};
 #[cfg(not(target_os = "ios"))]
 mod context_soundscape;
 mod delivery;

@@ -6,7 +6,7 @@ use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_civil_time as civil_time;
 use std::time::Instant;
 
-const CALENDAR_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const CALENDAR_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const CALENDAR_EXPANSION_TIMEOUT: Duration = Duration::from_secs(10);
 static CALENDAR_WORKER_GATE: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)));
@@ -166,29 +166,10 @@ impl Owner {
         now: i64,
     ) -> MusicLibraryResult<bool> {
         let pool = self.pool.as_ref().expect("initialized music pool").clone();
-        let mut transaction = pool.begin().await.map_err(|error| {
-            MusicLibraryError::database("begin Calendar soundtrack snapshot", error)
-        })?;
-        let open_focus: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pomodoro_runs WHERE ended_at IS NULL)")
-                .fetch_one(&mut *transaction)
-                .await
-                .map_err(|error| {
-                    MusicLibraryError::database("read soundtrack Focus priority", error)
-                })?;
-        if open_focus {
+        let Some((source, automatic_soundscape)) = read_snapshot(&pool, window).await? else {
             self.calendar.key = None;
             return Ok(false);
-        }
-        let source = native_window::read(&mut transaction, window, WindowPurpose::Music, false)
-            .await
-            .map_err(|error| {
-                MusicLibraryError::runtime("read Calendar soundtrack window", error)
-            })?;
-        let automatic_soundscape =
-            super::super::context_soundscape::automatic_playing(&mut transaction).await?;
-        // Expansion is CPU work; release the shared connection before it starts.
-        drop(transaction);
+        };
         let projected = expand(source, window.clone()).await?;
         let (activation, boundary) = select(&projected, now)?;
         let pending = match &activation {
@@ -224,6 +205,34 @@ impl Owner {
         }
         Ok(())
     }
+}
+
+/// The released read snapshot of one periodic Calendar soundtrack poll: the day's Calendar
+/// source and whether an automatic soundscape plays, or `None` while a Focus run is open,
+/// which owns Music instead. The connection is released before the caller expands the source.
+pub(crate) async fn read_snapshot(
+    pool: &SqlitePool,
+    window: &Window,
+) -> MusicLibraryResult<Option<(native_window::WindowSource, bool)>> {
+    let mut transaction = pool.begin().await.map_err(|error| {
+        MusicLibraryError::database("begin Calendar soundtrack snapshot", error)
+    })?;
+    let open_focus: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pomodoro_runs WHERE ended_at IS NULL)")
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|error| {
+                MusicLibraryError::database("read soundtrack Focus priority", error)
+            })?;
+    if open_focus {
+        return Ok(None);
+    }
+    let source = native_window::read(&mut transaction, window, WindowPurpose::Music, false)
+        .await
+        .map_err(|error| MusicLibraryError::runtime("read Calendar soundtrack window", error))?;
+    let automatic_soundscape =
+        super::super::context_soundscape::automatic_playing(&mut transaction).await?;
+    Ok(Some((source, automatic_soundscape)))
 }
 
 /// Expand one Calendar source on a bounded worker that must drain before the next expansion.

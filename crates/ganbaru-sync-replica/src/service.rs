@@ -1077,10 +1077,18 @@ impl ServiceTask {
 /// Runtime internals that headless pass tests of a host drive.
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    use super::{RuntimeState, ServiceState, ServiceTask, SyncHost, SyncRuntime, SyncStatusView};
+    use super::{
+        Next, RuntimeState, ServiceState, ServiceTask, SyncHost, SyncRuntime, SyncStatusView,
+        asset_collection,
+    };
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Weak};
     use tokio::sync::Notify;
+
+    /// Quiet time after a commit before the service loop runs a pass.
+    pub const COMMIT_DEBOUNCE: std::time::Duration = super::COMMIT_DEBOUNCE;
+    /// Interval of service loop passes without commits.
+    pub const FALLBACK_INTERVAL: std::time::Duration = super::FALLBACK_INTERVAL;
 
     /// A live runtime whose task finishes each requested pass, or ignores requests when
     /// `answer` is false.
@@ -1126,6 +1134,52 @@ pub mod test_support {
             .pass(host, runtime, &gate)
             .await;
         runtime.status()
+    }
+
+    /// What the service loop waits for after a pass.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PassEnd {
+        /// Commits, a request, or the fallback interval.
+        Idle,
+        /// The retry delay after a failed exchange.
+        Retry,
+        /// Commits, a request, or news from the hub's long poll.
+        Online,
+        /// Nothing: the next pass runs at once.
+        Continue,
+    }
+
+    /// Consecutive passes of one service run, which keep the loop's state between them. The
+    /// caller owns the waits, so a test can account for an hour of passes without sleeping it.
+    /// They keep their own last asset collection, which other vaults of the process do not touch.
+    pub struct ServicePasses {
+        state: ServiceState,
+        gate: tokio::sync::Mutex<()>,
+        last_collection: asset_collection::LastCollection,
+    }
+
+    impl ServicePasses {
+        /// The passes of a service run of `runtime` that has not run one yet.
+        pub fn new(runtime: &SyncRuntime) -> Self {
+            Self {
+                state: ServiceState::for_runtime(runtime),
+                gate: tokio::sync::Mutex::new(()),
+                last_collection: std::sync::Mutex::new(None),
+            }
+        }
+
+        /// Runs the next pass and returns what the service loop would wait for.
+        pub async fn pass<H: SyncHost>(&mut self, host: &H, runtime: &SyncRuntime) -> PassEnd {
+            let pass = self
+                .state
+                .pass_collecting(host, runtime, &self.gate, &self.last_collection);
+            match pass.await {
+                Next::Idle => PassEnd::Idle,
+                Next::Retry => PassEnd::Retry,
+                Next::Online(_) => PassEnd::Online,
+                Next::Continue => PassEnd::Continue,
+            }
+        }
     }
 }
 
@@ -1732,6 +1786,18 @@ impl ServiceState {
         runtime: &RuntimeState,
         gate: &tokio::sync::Mutex<()>,
     ) -> Next {
+        self.pass_collecting(host, runtime, gate, &asset_collection::LAST_COLLECTION)
+            .await
+    }
+
+    /// [`Self::pass`] that collects unreferenced assets when `last_collection` is due.
+    async fn pass_collecting<H: SyncHost>(
+        &mut self,
+        host: &H,
+        runtime: &RuntimeState,
+        gate: &tokio::sync::Mutex<()>,
+        last_collection: &asset_collection::LastCollection,
+    ) -> Next {
         let _gate = gate.lock().await;
         let number = runtime.pass_started();
         let mut view = SyncStatusView::default();
@@ -1809,7 +1875,7 @@ impl ServiceState {
         runtime.pass_done(number);
         if succeeded {
             // Compaction ran in the pass, so retained versions no longer hold what it dropped.
-            asset_collection::collect_if_due(host).await;
+            asset_collection::collect_if_due(host, last_collection).await;
         }
         next
     }

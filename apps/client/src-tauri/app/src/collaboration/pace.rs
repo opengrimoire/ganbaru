@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 /// Wait between polls while nothing is expected.
-const RESTING_INTERVAL: Duration = Duration::from_secs(60);
+pub(crate) const RESTING_INTERVAL: Duration = Duration::from_secs(60);
 /// Wait between polls while an answer is likely on its way. A relay refills one mailbox request
 /// per source every two seconds, so this leaves room for the messages a pass sends.
 const EAGER_INTERVAL: Duration = Duration::from_secs(10);

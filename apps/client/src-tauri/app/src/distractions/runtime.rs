@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
 
-const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_ACTION_AGE: Duration = Duration::from_secs(5);
 const FREEZE_TIMEOUT: Duration = Duration::from_secs(5);
 const LIMIT_CLOSE_INTERVAL: Duration = Duration::from_secs(60);

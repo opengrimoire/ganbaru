@@ -280,9 +280,21 @@ async fn hub_vault(
 /// A hub serving `pool` over the coordinator listener as the device `device_id`, reporting a
 /// LAN contact.
 fn serving_hub(pool: SqlitePool, assets: PathBuf, device_id: &str) -> SyncHub {
+    counting_hub(pool, assets, device_id, Arc::default())
+}
+
+/// [`serving_hub`] that adds each request it answers to `requests`: a hub opens its vault once
+/// per request.
+fn counting_hub(
+    pool: SqlitePool,
+    assets: PathBuf,
+    device_id: &str,
+    requests: Arc<AtomicUsize>,
+) -> SyncHub {
     let assets: Arc<dyn AssetStore> = Arc::new(ContentAddressedStore::new(assets));
     let device_id = device_id.to_string();
     let open: OpenHubVault = Arc::new(move || {
+        requests.fetch_add(1, Ordering::SeqCst);
         let pool = pool.clone();
         let device_id = device_id.clone();
         let assets = Arc::clone(&assets);
@@ -1300,3 +1312,4 @@ async fn unsealed_keys_on_an_enrolled_phone_remove_it_from_sync_and_are_removed(
 }
 
 mod forks;
+pub(crate) mod idle;

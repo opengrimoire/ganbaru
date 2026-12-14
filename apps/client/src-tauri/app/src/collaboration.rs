@@ -36,6 +36,8 @@ pub(crate) mod transfer;
 #[cfg(desktop)]
 pub(crate) mod waiting;
 
+#[cfg(all(test, desktop))]
+pub(crate) use pace::RESTING_INTERVAL;
 #[cfg(desktop)]
 pub(crate) use pass::deposit;
 #[cfg(test)]
@@ -596,6 +598,40 @@ async fn create_person_mailbox<R: Runtime>(
     }
     pass.wake();
     emit_changed(app);
+    Ok(())
+}
+
+/// The vault reads and writes one resting [`setup`] pass makes when it has no mailbox work, in
+/// the order the pass makes them. Every step that needs the app (the keyring copy of the person
+/// key, the profile file, the device signer, and the start pruning that reads the device id) is
+/// left out, so a pass that reaches those steps costs at least this much.
+#[cfg(all(test, desktop))]
+pub(crate) async fn resting_pass_vault_work(pool: &sqlx::SqlitePool) -> Result<(), String> {
+    let now = chrono::Utc::now();
+    let mailbox_work = mailbox::load(pool).await?.is_some()
+        || !ganbaru_sync_replica::service::resends::due_acceptances(pool, now.timestamp_millis())
+            .await?
+            .is_empty()
+        || !crate::contacts::mailbox::due_answers(pool, now)
+            .await?
+            .is_empty();
+    if mailbox_work {
+        return Err("the resting pass found mailbox work".to_string());
+    }
+    // `settle_founded` and `act_on_starts` read the identity row before the keyring.
+    let identity = crate::contacts::identity::load_identity_row(pool).await?;
+    crate::contacts::identity::load_identity_row(pool).await?;
+    if identity.is_some() {
+        crate::contacts::collaboration::load(pool).await?;
+    }
+    // `publish_member_rows` reads the shared spaces, then refreshes the scope context.
+    scoped::active_shared_spaces(pool).await?;
+    if let Some(identity) = crate::contacts::identity::load_identity_row(pool).await?
+        && let Ok(own) = ganbaru_contacts::PersonPublicKey::from_text(&identity.public_key)
+    {
+        scope_context::refresh_scope_context(pool, &own, now.timestamp_millis()).await?;
+    }
+    scope_context::fill_member_shells(pool).await?;
     Ok(())
 }
 

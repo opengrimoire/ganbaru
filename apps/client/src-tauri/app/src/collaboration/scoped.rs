@@ -847,7 +847,7 @@ pub(super) async fn publish_member_rows(
 }
 
 /// The active shared spaces this device holds.
-async fn active_shared_spaces(pool: &SqlitePool) -> Result<Vec<SpaceId>, String> {
+pub(super) async fn active_shared_spaces(pool: &SqlitePool) -> Result<Vec<SpaceId>, String> {
     let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT space_id FROM sync_spaces WHERE kind = 'shared' AND state = 'active'",
     )

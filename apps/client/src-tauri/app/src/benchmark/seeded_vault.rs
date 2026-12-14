@@ -84,7 +84,7 @@ mod tests;
 
 /// Version of the seeded data shape. Raise it whenever a builder writes different rows, so a
 /// cached vault of an older shape is replaced.
-pub(crate) const SEEDER_VERSION: u32 = 3;
+pub(crate) const SEEDER_VERSION: u32 = 4;
 
 /// The seed every measurement uses unless it asks for another.
 pub(crate) const DEFAULT_SEED: u64 = 0x6761_6E62_6172_7531;
@@ -376,8 +376,9 @@ pub(crate) mod names {
     pub(crate) const PROJECT_ID_PREFIX: &str = "seeded-project-";
     /// The large Chat channel's name, in the large project.
     pub(crate) const LARGE_CHANNEL_NAME: &str = "large-channel";
-    /// The device the seeded usage totals and device-local rows belong to.
-    pub(crate) const SEEDED_DEVICE_ID: &str = "seeded-device-desktop";
+    /// The device the seeded usage totals and device-local rows belong to, in the form a device
+    /// id takes when it derives from a certificate fingerprint.
+    pub(crate) const SEEDED_DEVICE_ID: &str = "d-0qs6jwv444bdfc0pxhzvhp6evq524gtj";
     /// The title of every large Notes page, followed by its one-based number.
     pub(crate) const LARGE_PAGE_TITLE: &str = "Large page";
     /// The title of every large Notes database and its host page, followed by its number.

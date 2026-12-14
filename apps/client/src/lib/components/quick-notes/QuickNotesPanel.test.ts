@@ -278,7 +278,10 @@ describe("QuickNotesPanel", () => {
     expect(withAlt.defaultPrevented).toBe(true);
   });
 
-  it("opens a new note with the new item shortcut, even from the search field", async () => {
+  it.each([
+    { name: "the new item shortcut", shiftKey: false },
+    { name: "an extra Shift on the new item shortcut", shiftKey: true },
+  ])("opens a new note with $name, even from the search field", async ({ shiftKey }) => {
     vi.mocked(listQuickNoteTags).mockResolvedValue([]);
     vi.mocked(listQuickNotes).mockResolvedValue({ notes: [note], nextCursor: null });
     target = document.createElement("div");
@@ -289,10 +292,18 @@ describe("QuickNotesPanel", () => {
     document.querySelector("[role='dialog'][aria-modal='true']")?.append(field);
     field.focus();
 
-    const shortcut = new KeyboardEvent("keydown", { key: "n", code: "KeyN", ctrlKey: true, bubbles: true, cancelable: true });
+    const shortcut = new KeyboardEvent("keydown", { key: shiftKey ? "N" : "n", code: "KeyN", ctrlKey: true, shiftKey, bubbles: true, cancelable: true });
     field.dispatchEvent(shortcut);
 
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label="New quick note"]')).not.toBeNull());
     expect(shortcut.defaultPrevented).toBe(true);
+
+    // The shifted key stays in the panel while the note is open, so it opens no notifications over it.
+    const appShortcut = vi.fn();
+    window.addEventListener("keydown", appShortcut, { capture: true });
+    const editor = document.querySelector('[role="dialog"][aria-label="New quick note"]');
+    editor?.dispatchEvent(new KeyboardEvent("keydown", { key: "N", code: "KeyN", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    window.removeEventListener("keydown", appShortcut, { capture: true });
+    expect(appShortcut).not.toHaveBeenCalled();
   });
 });

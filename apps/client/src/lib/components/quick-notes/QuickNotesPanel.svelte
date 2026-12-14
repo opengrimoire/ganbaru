@@ -69,7 +69,7 @@
   import { TOUCH_LONG_PRESS_MS, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import { movedToIndex } from "$lib/utils/sidebar-order";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
-  import { appNavigationShortcut, formatShortcut, isNewItemShortcut } from "$lib/keyboard-shortcuts";
+  import { appNavigationShortcut, formatShortcut, hasOnlyShortcutModifier, isNewItemShortcut } from "$lib/keyboard-shortcuts";
   import { cn } from "$lib/utils";
 
   let {
@@ -171,7 +171,7 @@
   /** On phones the panel is a page that fills the area its host gives it, above the bottom bar. */
   const panelClass = $derived(mobileLayout
     ? "relative flex h-full w-full flex-col overflow-hidden text-foreground outline-none"
-    : "surface-dialog fixed inset-0 z-50 m-auto flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
+    : "surface-dialog fixed inset-0 z-50 m-auto flex w-[min(1000px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
   const panelStyle = $derived(mobileLayout
     ? "background-color:var(--cal-bg);"
     : "height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
@@ -768,7 +768,11 @@
    * Returns whether the panel claimed the key, which then reaches nothing else.
    */
   function handlePanelKeydown(event: KeyboardEvent): boolean {
-    if (editorNote !== undefined || deleteTargets.length > 0 || deleteTagTarget || confirmEmptyTrash) return false;
+    // An extra Shift on the new item shortcut is an easy slip, so it never reaches the notifications shortcut from here.
+    const shiftedNewItem = !event.isComposing && event.key.toLowerCase() === "n"
+      && hasOnlyShortcutModifier(event, { shift: true });
+    if (shiftedNewItem) event.preventDefault();
+    if (childOverlayOpen) return shiftedNewItem;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
     // Menus and dialogs above the panel keep their keys.
@@ -782,9 +786,9 @@
       else onClose();
       return true;
     }
-    if (insideOverlay) return false;
+    if (insideOverlay) return shiftedNewItem;
     // The new item shortcut opens a new note, as the composer at the top of the list does.
-    if (isNewItemShortcut(event)) {
+    if (shiftedNewItem || isNewItemShortcut(event)) {
       event.preventDefault();
       editorNote = null;
       return true;

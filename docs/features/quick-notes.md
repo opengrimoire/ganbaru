@@ -6,7 +6,7 @@ A Quick note has no project membership, page hierarchy, blocks, icons, covers, c
 
 ## Collection
 
-The title-bar control opens a floating collection panel on desktop and mobile. The panel stays within the visible viewport and adapts to narrow windows without becoming a primary destination.
+The title-bar control opens the collection as a centered modal on desktop, and the bottom bar opens it as a page on phones. It stays within the visible viewport and adapts to narrow windows without becoming a primary destination.
 
 The collection supports All, ordered tags, search, Archive, and Trash. Archive and Trash do not filter by tag, and pressing either again returns to the view it was opened from. A note has at most one tag. Numeric shortcuts can select All and the first nine tag views when the user is not typing or interacting with a nested modal, and Alt with the same digit, like the workspace tab shortcut, selects them even while typing in the panel, and the workspace tab stepping shortcuts (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PageUp, Ctrl+PageDown) step through All and the tags, wrapping at the ends. The new item shortcut (Ctrl+N, Cmd+N on macOS) opens a new note, and the desktop composer names it. While the panel is open, workspace navigation and view shortcuts behind it stay inactive.
 

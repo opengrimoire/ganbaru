@@ -310,6 +310,9 @@
 
     const observer = new ResizeObserver(updateRect);
     observer.observe(element);
+    // The centered Music modal moves its surface when its height changes, even if the surface keeps its size.
+    const surfaceDialog = element.closest("[role='dialog']");
+    if (surfaceDialog) observer.observe(surfaceDialog);
     if (hostElement) {
       observer.observe(hostElement);
     }

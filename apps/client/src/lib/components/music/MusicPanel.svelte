@@ -151,7 +151,7 @@
   );
   const mobilePresentation = $derived(presentation === "mobile");
   const mobileBuilderPanelStyle = "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);";
-  const desktopPanelStyle = $derived(`top: calc(var(--titlebar-h) + 4px); height: min(${panelMaximumHeight}, calc(100dvh - var(--titlebar-h) - 12px));`);
+  const desktopPanelStyle = $derived(`height: min(${panelMaximumHeight}, calc(100dvh - var(--titlebar-h) - 12px));`);
   const renderedPlaylistWindow = $derived(musicPlaylistWindow(
     player.queue.length,
     playlistScrollTop,
@@ -794,11 +794,11 @@
 {#if visible}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
+  <div class="surface-backdrop fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
 {/if}
   <div
     hidden={!visible}
-    class="pointer-events-none fixed right-2 z-50 w-[min(1000px,calc(100vw-1rem))] overflow-hidden rounded-floating shadow-floating"
+    class="pointer-events-none fixed inset-0 z-50 m-auto w-[min(1000px,calc(100vw-1rem))] overflow-hidden rounded-floating shadow-floating"
     style={desktopPanelStyle}
     aria-hidden="true"
   >
@@ -810,7 +810,7 @@
   inert={builderOpen}
   class={cn(
     "music-panel-root fixed z-70 flex flex-col overflow-hidden outline-none",
-    "right-2 w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
+    "inset-0 m-auto w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
   )}
   style={desktopPanelStyle}
   role="dialog"
@@ -1225,7 +1225,7 @@
 </div>
 {/if}
 
-<!-- The builder is a modal over the player, which stays open behind it. Phones show it full screen. It stays mounted while closed so its views and drafts survive reopening. -->
+<!-- The builder is a modal over the player, which stays open behind it and already dims the app. Phones show it full screen. It stays mounted while closed so its views and drafts survive reopening. -->
 {#if playlistBuilderMounted || builderOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1236,7 +1236,6 @@
     onpointerdown={builderBackdropPress.start}
     onclick={(event) => { if (!mobilePresentation && event.target === event.currentTarget && builderBackdropPress.isClick(event)) closePlaylistBuilder(); }}
   >
-    {#if !mobilePresentation}<div class="surface-backdrop pointer-events-none absolute inset-0"></div>{/if}
     <div
       bind:this={builderDialog}
       class={cn(

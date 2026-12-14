@@ -171,10 +171,10 @@
   /** On phones the panel is a page that fills the area its host gives it, above the bottom bar. */
   const panelClass = $derived(mobileLayout
     ? "relative flex h-full w-full flex-col overflow-hidden text-foreground outline-none"
-    : "surface-dialog fixed right-2 z-50 flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
+    : "surface-dialog fixed inset-0 z-50 m-auto flex w-[min(760px,calc(100vw-1rem))] flex-col overflow-hidden text-foreground outline-none");
   const panelStyle = $derived(mobileLayout
     ? "background-color:var(--cal-bg);"
-    : "top: calc(var(--titlebar-h) + 4px); height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
+    : "height: min(680px, calc(100dvh - var(--titlebar-h) - 12px)); background-color: var(--cal-bg);");
   /** Whether the phone search field is open, which hides the other header buttons so it gets their room. */
   const mobileSearching = $derived(mobileLayout && searchOpen);
   /** Whether the desktop new tag name field is open, which hides search, Archive, and Trash so it gets their room. */
@@ -910,7 +910,7 @@
 {#if !mobileLayout}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
+  <div class="surface-backdrop fixed inset-0 z-40" onclick={(event) => { if (event.target === event.currentTarget) onClose(); }}></div>
 {/if}
 <!-- On phones the page fills its host's area; desktop has no frame. -->
 <div class={mobileLayout ? "h-full" : "contents"}>

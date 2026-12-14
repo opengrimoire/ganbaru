@@ -631,3 +631,85 @@ fn native_render_window_flags_events_whose_resolved_music_plays() {
         );
     });
 }
+
+#[test]
+fn recurring_window_sends_each_template_once_and_refers_to_it_by_position() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("
+            WITH RECURSIVE n(value) AS (VALUES(1) UNION ALL SELECT value+1 FROM n WHERE value<30)
+            INSERT INTO calendar_events(id, title, start_time, end_time, timezone, calendar_id, rrule)
+            SELECT printf('6f1c2b7e-40d3-4c55-9a10-%012d', value), 'Daily series', '2024-03-01T15:00:00Z', '2024-03-01T15:30:00Z',
+                   'UTC', 'native-calendar', 'FREQ=DAILY' FROM n;
+            INSERT INTO calendar_event_overrides(id, parent_event_id, recurrence_id, title)
+            VALUES('renamed', 'series', '2024-03-10T13:00:00Z', 'Renamed');")
+            .execute(&pool).await.unwrap();
+        let result = snapshot(&pool, &window("2024-03-09", "2024-03-15"), false).await;
+        let value = serde_json::to_value(&result).unwrap();
+        let rows = value["occurrences"].as_array().unwrap();
+        assert_eq!(rows.len(), result.occurrences.len());
+        for (row, occurrence) in rows.iter().zip(&result.occurrences) {
+            let template =
+                value["events"][usize::try_from(row[0].as_u64().unwrap()).unwrap()]["id"]
+                    .as_str()
+                    .unwrap();
+            let date = row[2].as_str().unwrap();
+            let id = if row[1] == 1 {
+                template.to_owned()
+            } else {
+                format!("{template}::{date}")
+            };
+            assert_eq!(template, occurrence.template_id);
+            assert_eq!(id, occurrence.id);
+            assert_eq!(date, occurrence.recurrence_date);
+            assert_eq!(row[3], occurrence.start_time);
+            assert_eq!(row[4], occurrence.end_time);
+            let override_id = row[5]
+                .as_u64()
+                .map(|index| &value["overrides"][usize::try_from(index).unwrap()]["id"]);
+            assert_eq!(
+                override_id.and_then(serde_json::Value::as_str),
+                occurrence.override_id.as_deref()
+            );
+        }
+        // What the same occurrences cost as records that repeat their template's identity.
+        let repeated: Vec<_> = result
+            .occurrences
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "template_id": row.template_id, "id": row.id,
+                    "recurring_parent_id": row.recurring_parent_id,
+                    "recurrence_date": row.recurrence_date, "start_time": row.start_time,
+                    "end_time": row.end_time, "override_id": row.override_id,
+                })
+            })
+            .collect();
+        let repeated = serde_json::to_vec(&repeated).unwrap().len();
+        let sent = serde_json::to_vec(rows).unwrap().len();
+        println!(
+            "{} occurrences: {repeated} bytes repeated, {sent} bytes sent",
+            rows.len()
+        );
+        assert!(sent * 3 < repeated, "{sent} of {repeated} bytes");
+    });
+}
+
+#[test]
+fn window_refuses_to_send_an_occurrence_the_frontend_would_misidentify() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        let window = window("2024-03-09", "2024-03-15");
+        for corrupt in [
+            (|row: &mut NativeOccurrence| row.id = "other".into()) as fn(&mut NativeOccurrence),
+            |row| row.template_id = "other".into(),
+            |row| row.recurring_parent_id = Some("other".into()),
+            |row| row.override_id = Some("other".into()),
+        ] {
+            let mut result = snapshot(&pool, &window, false).await;
+            assert!(serde_json::to_value(&result).is_ok());
+            corrupt(&mut result.occurrences[1]);
+            assert!(serde_json::to_value(&result).is_err());
+        }
+    });
+}

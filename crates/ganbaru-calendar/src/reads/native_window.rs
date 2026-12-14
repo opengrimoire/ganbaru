@@ -1,10 +1,11 @@
 //! One consistent native Calendar read and home-zone recurrence projection.
 
 use ganbaru_db::impl_sqlite_from_row;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Serialize};
+use serde::ser::{Error as _, SerializeStruct};
+use serde::{Deserialize, Serialize, Serializer};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool};
 
@@ -51,7 +52,7 @@ pub struct NativeWindowRequest {
     pub include_total_event_count: bool,
 }
 
-#[derive(Serialize)]
+/// One expanded occurrence for native readers. The window sends it as an [`OccurrenceRow`].
 pub struct NativeOccurrence {
     pub template_id: String,
     pub id: String,
@@ -62,13 +63,20 @@ pub struct NativeOccurrence {
     pub override_id: Option<String>,
 }
 
+/// One occurrence as the window sends it: its template's index in `events`, 1 when it keeps the
+/// template's own identity, its recurrence date, start, end, and its override's index in
+/// `overrides`.
+///
+/// A recurring template repeats in every occurrence of a window, so the row names it by position
+/// and the frontend derives the occurrence and parent ids from the template and recurrence date.
+type OccurrenceRow<'a> = (usize, u8, &'a str, &'a str, &'a str, Option<usize>);
+
 #[derive(Serialize)]
 pub struct ExpansionDiagnostic {
     pub event_id: String,
     pub message: String,
 }
 
-#[derive(Serialize)]
 pub struct NativeCalendarWindow {
     pub events: Vec<DbCalendarEventRow>,
     pub overrides: Vec<DbOverrideRow>,
@@ -95,7 +103,80 @@ impl_sqlite_from_row!(ShortenedWindowText {
     location
 });
 
+impl Serialize for NativeCalendarWindow {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut window = serializer.serialize_struct("NativeCalendarWindow", 8)?;
+        window.serialize_field("events", &self.events)?;
+        window.serialize_field("overrides", &self.overrides)?;
+        window.serialize_field("attendees", &self.attendees)?;
+        window.serialize_field("total_event_count", &self.total_event_count)?;
+        let occurrences = self.occurrence_rows().map_err(S::Error::custom)?;
+        window.serialize_field("occurrences", &occurrences)?;
+        window.serialize_field("diagnostics", &self.diagnostics)?;
+        window.serialize_field("omitted_template_count", &self.omitted_template_count)?;
+        window.serialize_field("shortened_text", &self.shortened_text)?;
+        window.end()
+    }
+}
+
 impl NativeCalendarWindow {
+    /// Refers each occurrence to its template and override by position.
+    ///
+    /// Fails when an occurrence names a row the window does not hold or carries an identity other
+    /// than the one its template and recurrence date give, since the frontend would then edit
+    /// another occurrence.
+    fn occurrence_rows(&self) -> Result<Vec<OccurrenceRow<'_>>, String> {
+        let events: HashMap<&str, usize> = self
+            .events
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id.as_str(), index))
+            .collect();
+        let overrides: HashMap<&str, usize> = self
+            .overrides
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id.as_str(), index))
+            .collect();
+        self.occurrences
+            .iter()
+            .map(|row| {
+                let template = row.template_id.as_str();
+                let event = *events
+                    .get(template)
+                    .ok_or("Calendar occurrence has no template in its window")?;
+                let original = row.recurring_parent_id.is_none();
+                let canonical = if original {
+                    row.id == template
+                } else {
+                    row.recurring_parent_id.as_deref() == Some(template)
+                        && row.id == format!("{template}::{}", row.recurrence_date)
+                };
+                if !canonical {
+                    return Err("Calendar occurrence identity is not canonical".to_owned());
+                }
+                let override_index = row
+                    .override_id
+                    .as_deref()
+                    .map(|id| {
+                        overrides
+                            .get(id)
+                            .copied()
+                            .ok_or("Calendar occurrence has no override in its window")
+                    })
+                    .transpose()?;
+                Ok((
+                    event,
+                    u8::from(original),
+                    row.recurrence_date.as_str(),
+                    row.start_time.as_str(),
+                    row.end_time.as_str(),
+                    override_index,
+                ))
+            })
+            .collect()
+    }
+
     /// Removes templates with their children, occurrences, and diagnostics, so that every
     /// remaining row keeps a selected owner.
     fn remove_templates(&mut self, removed: &BTreeSet<String>) {

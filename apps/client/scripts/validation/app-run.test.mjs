@@ -1,0 +1,382 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  APP_RUN_ENV,
+  APP_RUN_HARNESS_VERSION,
+  APP_RUN_SOURCES,
+  DEFAULTS,
+  MEASUREMENT_VAULT_ID,
+  REPORT_FILE,
+  REQUEST_FILE,
+  VAULT_APP_MARKER,
+  VAULT_SCHEMA_VERSION,
+  appRunRequest,
+  appStateForVault,
+  classifyProcess,
+  emptyVaultMarker,
+  formatSpread,
+  isolatedEnv,
+  parseArgs,
+  parseProcStat,
+  parseSmapsRollupPss,
+  parseVoluntarySwitches,
+  parseWalHeader,
+  renderTable,
+  runFolders,
+  sessionBusConfig,
+  spread,
+  sumPss,
+  summarizeNetworkCalls,
+  groupNetworkCalls,
+  unchangedTourSteps,
+  walBytesWritten,
+  walFrameMatches,
+} from "./app-run.mjs";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+const required = ["--binary", "bin/ganbaru", "--profile", "y4", "--work", "runs"];
+
+describe("parseArgs", () => {
+  it("resolves paths and keeps the long idle defaults", () => {
+    const options = parseArgs(required, "/repo", "/home/me");
+    expect(options).toMatchObject({
+      binary: "/repo/bin/ganbaru",
+      profile: "y4",
+      work: "/repo/runs",
+      repeats: DEFAULTS.repeats,
+      idleMinutes: 30,
+      cpuMinutes: 10,
+      baseline: null,
+      baselineTarget: "/home/me/.cache/ganbaru-targets/app-run-baseline",
+      strace: false,
+      keep: false,
+    });
+  });
+
+  it("reads numbers, flags, and a baseline, ignoring the pnpm separator", () => {
+    const options = parseArgs(
+      ["--", ...required, "--repeats", "5", "--idle-minutes", "2", "--cpu-minutes", "1", "--calendar-week-steps", "0", "--baseline", "HEAD~1", "--strace", "--keep"],
+      "/repo",
+      "/home/me",
+    );
+    expect(options).toMatchObject({ repeats: 5, idleMinutes: 2, cpuMinutes: 1, calendarWeekSteps: 0, baseline: "HEAD~1", strace: true, keep: true });
+  });
+
+  it("refuses missing, unknown, and invalid arguments", () => {
+    expect(() => parseArgs(["--profile", "y4", "--work", "w"], "/", "/h")).toThrow("--binary is required");
+    expect(() => parseArgs([...required, "--profile", "y9"], "/", "/h")).toThrow("unknown profile y9");
+    expect(() => parseArgs([...required, "--fast"], "/", "/h")).toThrow("unknown option --fast");
+    expect(() => parseArgs([...required, "--repeats"], "/", "/h")).toThrow("--repeats needs a value");
+    expect(() => parseArgs([...required, "--repeats", "--keep"], "/", "/h")).toThrow("--repeats needs a value");
+    expect(() => parseArgs([...required, "--repeats", "0"], "/", "/h")).toThrow("at least 1");
+    expect(() => parseArgs([...required, "--repeats", "1.5"], "/", "/h")).toThrow("integer");
+    expect(() => parseArgs([...required, "--idle-minutes", "-1"], "/", "/h")).toThrow("integer");
+    expect(() => parseArgs([...required, "--idle-minutes", "5", "--cpu-minutes", "6"], "/", "/h")).toThrow("cannot exceed");
+    expect(() => parseArgs([...required, "--baseline", "a b"], "/", "/h")).toThrow("not a commit name");
+  });
+});
+
+describe("proc parsing", () => {
+  it("reads Pss from smaps_rollup", () => {
+    const text = "55a0-7ffd ---p 00000000 00:00 0 [rollup]\nRss:  204800 kB\nPss:  150321 kB\nPss_Anon: 90000 kB\n";
+    expect(parseSmapsRollupPss(text)).toBe(150321);
+    expect(parseSmapsRollupPss("Rss: 1 kB\n")).toBeNull();
+  });
+
+  it("reads stat fields after a command name holding spaces and parentheses", () => {
+    const fields = ["S", "41", ...Array.from({ length: 9 }, () => "0"), "250", "75", ...Array.from({ length: 6 }, () => "0"), "98765", "0"];
+    const stat = parseProcStat(`1234 (Web (Content) x) ${fields.join(" ")}`);
+    expect(stat).toEqual({ comm: "Web (Content) x", ppid: 41, utimeTicks: 250, stimeTicks: 75, startTicks: 98765 });
+    expect(parseProcStat("1234 (short) S 1")).toBeNull();
+    expect(parseProcStat("garbage")).toBeNull();
+  });
+
+  it("reads voluntary switches and defaults to zero", () => {
+    expect(parseVoluntarySwitches("voluntary_ctxt_switches:\t812\nnonvoluntary_ctxt_switches:\t9\n")).toBe(812);
+    expect(parseVoluntarySwitches("State: S\n")).toBe(0);
+  });
+
+  it("classifies processes by executable, then by the truncated command name", () => {
+    expect(classifyProcess("ganbaru", "/t/release/ganbaru", "/t/release/ganbaru")).toBe("main");
+    expect(classifyProcess("WebKitWebProces", "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess", "/b")).toBe("web");
+    expect(classifyProcess("WebKitNetworkPr", null, "/b")).toBe("network");
+    expect(classifyProcess("bwrap", "/usr/bin/bwrap", "/b")).toBe("other");
+  });
+
+  it("sums Pss per kind and in total", () => {
+    expect(sumPss([
+      { kind: "main", pssKb: 100 },
+      { kind: "web", pssKb: 300 },
+      { kind: "web", pssKb: 50 },
+      { kind: "other", pssKb: 5 },
+    ])).toEqual({ main: 100, web: 350, network: 0, other: 5, total: 455 });
+  });
+});
+
+/** A WAL header with the given page size and salts. */
+function walHeader(pageSize, salt1, salt2, magic = 0x377f0682) {
+  const bytes = new Uint8Array(32);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, magic);
+  view.setUint32(4, 3007000);
+  view.setUint32(8, pageSize);
+  view.setUint32(12, 7);
+  view.setUint32(16, salt1);
+  view.setUint32(20, salt2);
+  return bytes;
+}
+
+describe("WAL accounting", () => {
+  it("parses both magic numbers and the 64 KiB page encoding", () => {
+    expect(parseWalHeader(walHeader(4096, 1, 2))).toEqual({ pageSize: 4096, checkpointSeq: 7, salt1: 1, salt2: 2 });
+    expect(parseWalHeader(walHeader(1, 1, 2, 0x377f0683))?.pageSize).toBe(65536);
+  });
+
+  it("refuses short headers, other magic numbers, and invalid page sizes", () => {
+    expect(parseWalHeader(new Uint8Array(16))).toBeNull();
+    expect(parseWalHeader(walHeader(4096, 1, 2, 0xdeadbeef))).toBeNull();
+    expect(parseWalHeader(walHeader(3000, 1, 2))).toBeNull();
+    expect(parseWalHeader(walHeader(256, 1, 2))).toBeNull();
+  });
+
+  it("matches frames by the generation's salts", () => {
+    const frame = new Uint8Array(24);
+    const view = new DataView(frame.buffer);
+    view.setUint32(8, 11);
+    view.setUint32(12, 22);
+    expect(walFrameMatches(frame, { salt1: 11, salt2: 22 })).toBe(true);
+    expect(walFrameMatches(frame, { salt1: 11, salt2: 23 })).toBe(false);
+    expect(walFrameMatches(frame.subarray(0, 12), { salt1: 11, salt2: 22 })).toBe(false);
+  });
+
+  it("counts appended frames, whole new generations, and nothing on the first sight", () => {
+    const frameBytes = 4096 + 24;
+    expect(walBytesWritten(null, { generation: "a", frames: 9, frameBytes })).toBe(0);
+    expect(walBytesWritten({ generation: "a", frames: 3, frameBytes }, { generation: "a", frames: 5, frameBytes })).toBe(2 * frameBytes);
+    expect(walBytesWritten({ generation: "a", frames: 5, frameBytes }, { generation: "a", frames: 5, frameBytes })).toBe(0);
+    expect(walBytesWritten({ generation: "a", frames: 9, frameBytes }, { generation: "b", frames: 2, frameBytes })).toBe(2 * frameBytes);
+  });
+});
+
+describe("summarizeNetworkCalls", () => {
+  it("allows loopback and unix sockets inside the run root and reports everything else", () => {
+    const root = "/tmp/runs/current-1";
+    const log = [
+      `101 connect(5, {sa_family=AF_UNIX, sun_path="${root}/run/bus"}, 110) = 0`,
+      `101 connect(6, {sa_family=AF_UNIX, sun_path="/run/user/1000/bus"}, 110) = 0`,
+      `101 connect(6, {sa_family=AF_UNIX, sun_path="${root}-other/run/bus"}, 110) = 0`,
+      `101 connect(6, {sa_family=AF_UNIX, sun_path=@"/tmp/.X11-unix/X0"}, 20) = 0`,
+      `101 connect(6, {sa_family=AF_UNIX, sun_path=@"${root}/run/broadway48.socket"}, 83) = 0`,
+      `105 bind(4, {sa_family=AF_UNIX, sun_path=@"6fa7f874f3d86fa0/bus/systemd-run/"}, 36) = 0`,
+      "102 connect(7, {sa_family=AF_INET, sin_port=htons(8081), sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0",
+      "102 connect(7, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr(\"140.82.112.3\")}, 16) = -1 EINPROGRESS",
+      "102 connect(8, {sa_family=AF_INET6, sin6_port=htons(80), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, \"::1\", &sin6_addr), sin6_scope_id=0}, 28) = 0",
+      "103 bind(4, {sa_family=AF_NETLINK, nl_pid=0, nl_groups=00000000}, 12) = 0",
+      "103 sendmsg(4, {msg_name=NULL, msg_namelen=0}, 0) = 20",
+      "104 +++ exited with 0 +++",
+    ].join("\n");
+    const summary = summarizeNetworkCalls(log, root);
+    expect(summary.checked).toBe(10);
+    expect(summary.outside).toHaveLength(4);
+    expect(summary.outside.join("\n")).toContain("/run/user/1000/bus");
+    expect(summary.outside.join("\n")).toContain("-other/run/bus");
+    expect(summary.outside.join("\n")).toContain("@\"/tmp/.X11-unix/X0\"");
+    expect(summary.outside.join("\n")).toContain("140.82.112.3");
+  });
+
+  it("reports multicast sends", () => {
+    const summary = summarizeNetworkCalls(
+      "1 sendto(9, \"x\", 1, 0, {sa_family=AF_INET, sin_port=htons(5353), sin_addr=inet_addr(\"224.0.0.251\")}, 16) = 1",
+      "/r",
+    );
+    expect(summary.outside).toHaveLength(1);
+  });
+
+  it("reports connections a listener accepted from outside loopback and skips empty and unix accepts", () => {
+    const summary = summarizeNetworkCalls(
+      [
+        "7 accept4(44, {sa_family=AF_INET, sin_port=htons(50000), sin_addr=inet_addr(\"192.168.1.40\")}, [16], SOCK_CLOEXEC) = 9",
+        "7 accept4(44, {sa_family=AF_INET, sin_port=htons(50001), sin_addr=inet_addr(\"127.0.0.1\")}, [16], SOCK_CLOEXEC) = 10",
+        "7 accept4(44, 0x7ffd, [16], SOCK_CLOEXEC) = -1 EAGAIN (Resource temporarily unavailable)",
+        "7 accept4(12, {sa_family=AF_UNIX, sun_path=@\"8d5106da94fff\"}, [16 => 40], SOCK_CLOEXEC) = 13",
+        "8 accept4(44,  <unfinished ...>",
+        "8 <... accept4 resumed>{sa_family=AF_INET6, sin6_port=htons(50002), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, \"fe80::2\", &sin6_addr), sin6_scope_id=2}, [28], SOCK_CLOEXEC) = 11",
+      ].join("\n"),
+      "/r",
+    );
+    expect(summary.checked).toBe(4);
+    expect(summary.outside).toEqual([
+      expect.stringContaining("192.168.1.40"),
+      expect.stringContaining("fe80::2"),
+    ]);
+  });
+
+  it("reports batched sends to an outside address", () => {
+    const summary = summarizeNetworkCalls(
+      "9 sendmmsg(5, [{msg_hdr={msg_name={sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr(\"8.8.8.8\")}, msg_namelen=16}}], 1, 0) = 1",
+      "/r",
+    );
+    expect(summary.outside).toHaveLength(1);
+  });
+});
+
+describe("groupNetworkCalls", () => {
+  it("counts calls that differ only by process and descriptor, keeping first appearance order", () => {
+    const probe = "connect(36, {sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr(\"192.0.2.1\")}, 16) = 0";
+    const groups = groupNetworkCalls([
+      `658669 ${probe}`,
+      "658710 bind(44, {sa_family=AF_INET, sin_port=htons(43821), sin_addr=inet_addr(\"0.0.0.0\")}, 16) = 0",
+      `658710 ${probe.replace("(36,", "(47,")}`,
+      `658669 ${probe}`,
+    ]);
+    expect(groups).toEqual([
+      { call: probe.replace("(36,", "(fd,"), count: 3 },
+      { call: "bind(fd, {sa_family=AF_INET, sin_port=htons(43821), sin_addr=inet_addr(\"0.0.0.0\")}, 16) = 0", count: 1 },
+    ]);
+  });
+
+  it("returns nothing for no lines", () => {
+    expect(groupNetworkCalls([])).toEqual([]);
+  });
+});
+
+describe("spread", () => {
+  it("takes the median of odd and even counts and ignores non-finite values", () => {
+    expect(spread([5, 1, 3])).toEqual({ median: 3, min: 1, max: 5, count: 3 });
+    expect(spread([4, 1, 3, 2])).toEqual({ median: 2.5, min: 1, max: 4, count: 4 });
+    expect(spread([Number.NaN, 2])).toEqual({ median: 2, min: 2, max: 2, count: 1 });
+    expect(spread([])).toBeNull();
+  });
+
+  it("formats the range only when repeats differ", () => {
+    expect(formatSpread([10.04, 12.5, 11], 1)).toBe("11.0 (10.0 to 12.5)");
+    expect(formatSpread([7, 7], 0)).toBe("7");
+    expect(formatSpread([3], 2)).toBe("3.00");
+    expect(formatSpread([], 1)).toBe("n/a");
+  });
+});
+
+/** A complete run with every Pss sample `kb` in every column. */
+function run(kb, overrides = {}) {
+  const pss = { main: kb, web: kb * 2, network: kb / 4, other: 0, total: kb * 3.25 };
+  return {
+    launchMs: 900,
+    pss: { launched: pss, "calendar-before": pss, "calendar-after": { ...pss, total: pss.total + 2048 }, toured: pss, idle: { ...pss, total: pss.total + 1024 } },
+    cpuSeconds: 0.5,
+    voluntarySwitches: 1200,
+    walBytes: 0,
+    tourSteps: 24,
+    unchangedSteps: [],
+    weekSteps: 60,
+    failure: null,
+    ...overrides,
+  };
+}
+
+describe("renderTable", () => {
+  const options = parseArgs([...required, "--idle-minutes", "2", "--cpu-minutes", "1"], "/", "/h");
+
+  it("prints one column per build with every metric row", () => {
+    const table = renderTable(options, [
+      { label: "baseline abc1234", runs: [run(102400), run(112640)] },
+      { label: "current", runs: [run(102400)] },
+    ]);
+    const lines = table.split("\n");
+    expect(lines[2]).toBe("| Metric | baseline abc1234 (2 runs) | current (1 runs) |");
+    expect(table).toContain("| Launch to usable paint (ms) | 900 | 900 |");
+    expect(table).toContain("| Pss after launch, main process (MB) | 105.0 (100.0 to 110.0) | 100.0 |");
+    expect(table).toContain("| Pss after 2 idle min, all processes (MB) | ");
+    expect(table).toContain("| Calendar memory kept after 60 held week steps, all processes (MB) | 2.0 | 2.0 |");
+    expect(table).toContain("| Pss growth from launch to after 2 idle min, all processes (MB) | 1.0 | 1.0 |");
+    expect(table).toContain("| CPU over 1 idle min (s) | 0.50 | 0.50 |");
+    expect(table).toContain("| WAL bytes written over 1 idle min (KB) | 0.0 | 0.0 |");
+    expect(table).not.toContain("Failures:");
+  });
+
+  it("prints n/a for missing samples and lists failures and unchanged steps", () => {
+    const failed = { ...run(0), launchMs: null, pss: {}, cpuSeconds: null, failure: "usable paint was not reported" };
+    const table = renderTable(options, [{ label: "current", runs: [failed, run(1024, { unchangedSteps: ["panel Mod + Shift + M"] })] }]);
+    expect(table).toContain("| Launch to usable paint (ms) | 900 |");
+    expect(table).toContain("| Calendar memory kept after 60 held week steps, all processes (MB) | 2.0 |");
+    expect(renderTable(options, [{ label: "current", runs: [failed] }])).toContain("| CPU over 1 idle min (s) | n/a |");
+    expect(table).toContain("- current repeat 1: usable paint was not reported");
+    expect(table).toContain("- current repeat 2: panel Mod + Shift + M");
+  });
+});
+
+describe("isolation", () => {
+  const folders = runFolders("/w/runs/current-1");
+
+  it("keeps every folder under the run root", () => {
+    for (const folder of Object.values(folders)) expect(folder.startsWith("/w/runs/current-1")).toBe(true);
+  });
+
+  it("inherits nothing and points every location into the run root", () => {
+    const env = isolatedEnv(folders, 42, "token");
+    expect(env.PATH).toBe("/usr/bin:/bin");
+    expect(env.BROADWAY_DISPLAY).toBe(":42");
+    expect(env[APP_RUN_ENV]).toBe("token");
+    expect(env.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+    expect(env.DISPLAY).toBeUndefined();
+    expect(env.WAYLAND_DISPLAY).toBeUndefined();
+    for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]) {
+      expect(env[key].startsWith("/w/runs/current-1/")).toBe(true);
+    }
+    expect(isolatedEnv(folders, 42, null)[APP_RUN_ENV]).toBeUndefined();
+  });
+
+  it("listens only inside the runtime folder and activates no services", () => {
+    const config = sessionBusConfig(folders.runtime);
+    expect(config).toContain(`<listen>unix:dir=${folders.runtime}</listen>`);
+    expect(config).not.toContain("servicedir");
+    expect(config).not.toContain("tcp:");
+  });
+
+  it("activates only the run's vault", () => {
+    const state = appStateForVault({ deviceId: "d", activeVaultPath: "/old", recentVaultPaths: ["/old", "/older"], chat: {} }, "/w/v");
+    expect(state).toEqual({ deviceId: "d", activeVaultPath: "/w/v", recentVaultPaths: ["/w/v"], chat: {} });
+  });
+});
+
+describe("request and vault marker", () => {
+  it("builds the request the native claim checks", () => {
+    const options = parseArgs(required, "/", "/h");
+    expect(appRunRequest("t".repeat(32), 1000, options)).toEqual({
+      harnessVersion: APP_RUN_HARNESS_VERSION,
+      token: "t".repeat(32),
+      vaultId: MEASUREMENT_VAULT_ID,
+      createdAtMs: 1000,
+      plan: { sampleHoldMs: 3000, tourStepMs: 1500, calendarWeekSteps: 60, calendarSettleMs: 5000 },
+    });
+  });
+
+  it("marks the empty vault as a measurement vault that never held data", () => {
+    expect(emptyVaultMarker("2026-01-01T00:00:00Z")).toMatchObject({ app: VAULT_APP_MARKER, vaultId: MEASUREMENT_VAULT_ID, hasData: false });
+  });
+
+  it("lists tour steps whose open state matched the state before", () => {
+    expect(unchangedTourSteps([
+      { step: "view notes", elementsBefore: 10, elementsOpen: 50 },
+      { step: "panel Mod + Shift + Q", elementsBefore: 50, elementsOpen: 50 },
+    ])).toEqual(["panel Mod + Shift + Q"]);
+  });
+
+  it("mirrors the native names", () => {
+    const appRun = readFileSync(path.join(repoRoot, "apps/client/src-tauri/app/src/benchmark/app_run.rs"), "utf8");
+    expect(appRun).toContain(`APP_RUN_ENV: &str = "${APP_RUN_ENV}"`);
+    expect(appRun).toContain(`APP_RUN_HARNESS_VERSION: u32 = ${APP_RUN_HARNESS_VERSION};`);
+    expect(appRun).toContain(`MEASUREMENT_VAULT_ID: &str = "${MEASUREMENT_VAULT_ID}"`);
+    expect(appRun).toContain(`REQUEST_FILE: &str = "${REQUEST_FILE}"`);
+    expect(appRun).toContain(`REPORT_FILE: &str = "${REPORT_FILE}"`);
+    const marker = readFileSync(path.join(repoRoot, "crates/ganbaru-sync-replica/src/backup/extract.rs"), "utf8");
+    expect(marker).toContain(`VAULT_APP_MARKER: &str = "${VAULT_APP_MARKER}"`);
+    expect(marker).toContain(`VAULT_SCHEMA_VERSION: u32 = ${VAULT_SCHEMA_VERSION};`);
+  });
+
+  it("names the sources a baseline needs as files that exist", () => {
+    expect(APP_RUN_SOURCES.length).toBeGreaterThan(0);
+    for (const source of APP_RUN_SOURCES) expect(existsSync(path.join(repoRoot, source))).toBe(true);
+  });
+});

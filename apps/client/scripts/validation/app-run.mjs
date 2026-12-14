@@ -1,0 +1,1277 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  cpSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/**
+ * Measured app runs of a built release binary on a headless machine.
+ *
+ * Each repeat gets a throwaway home under the working folder: home, configuration, data, cache,
+ * state, runtime, and documents folders all inside it, a private D-Bus session bus whose socket
+ * lives there too, no system bus, no X11 or Wayland display, and a PATH without user-installed
+ * provider CLIs. The app draws on a `broadwayd` display bound to 127.0.0.1 and opens a copy of a
+ * measurement vault (`empty`, or `tiny`, `y1`, or `y4` from `pnpm -w run seed:vault`). A one-shot
+ * request and the launch token let the app's no-click driver tour every main view, title bar
+ * panel, and Settings section and hold Calendar's next-week key; the script samples process memory
+ * at each phase the driver reports, then idles the app and measures CPU, context switches, and WAL
+ * frames written.
+ *
+ * Usage, under the build lock because an app run must not overlap a Cargo, Vitest, or Turbo gate:
+ *
+ *   flock ~/.cache/ganbaru-build.lock node apps/client/scripts/validation/app-run.mjs \
+ *     --binary target/release/ganbaru --profile y4 --work <folder> [--repeats 3]
+ *
+ * Add `--baseline <commit>` to build that commit in a separate worktree and target directory
+ * and run it back to back with the given binary; both are deleted when the run ends. Add
+ * `--strace` to add one run per build, kept out of the table, that records every connect, bind,
+ * sendto, and sendmsg and prints the ones that leave loopback or the throwaway folder. Run
+ * `--help` for every option.
+ */
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+
+export const PROFILES = ["empty", "tiny", "y1", "y4"];
+
+/** Defaults of every tunable option; the idle windows match the scoreboard rows. */
+export const DEFAULTS = Object.freeze({
+  repeats: 3,
+  idleMinutes: 30,
+  cpuMinutes: 10,
+  sampleHoldMs: 3000,
+  tourStepMs: 1500,
+  calendarWeekSteps: 60,
+  calendarSettleMs: 5000,
+  launchTimeoutSeconds: 300,
+  tourTimeoutMinutes: 30,
+});
+
+/** Repository files a baseline commit needs for the no-click start; older commits are refused before building. */
+export const APP_RUN_SOURCES = Object.freeze([
+  "apps/client/src-tauri/app/src/benchmark/app_run.rs",
+  "apps/client/src/lib/benchmark/app-run/driver.ts",
+]);
+
+/** System calls a `--strace` run records: every way a socket reaches, or is reached from, an address. */
+export const TRACED_NETWORK_CALLS = Object.freeze(["connect", "bind", "sendto", "sendmsg", "sendmmsg", "accept", "accept4"]);
+
+/** Names shared with `apps/client/src-tauri/app/src/benchmark/app_run.rs`; a test keeps them equal. */
+export const APP_RUN_ENV = "GANBARU_BENCHMARK_APP_RUN";
+export const APP_RUN_HARNESS_VERSION = 1;
+export const MEASUREMENT_VAULT_ID = "vault-seeded-measurement";
+export const REQUEST_FILE = "benchmark-app-run-request.json";
+export const REPORT_FILE = "benchmark-app-run-report.json";
+
+/** Vault marker fields of `ganbaru-sync-replica`; a test keeps them equal. */
+export const VAULT_APP_MARKER = "ganbaru";
+export const VAULT_SCHEMA_VERSION = 2;
+
+const VAULT_MARKER_FILE = "vault.json";
+const APP_STATE_FILE = "app-state.json";
+const DEVICE_PREFERENCES_FOLDER = "vault-preferences";
+
+/**
+ * Device preferences each run starts with, through the settings a person would change. Automatic
+ * update checks are off so the app makes no network request: they would reach the update host at
+ * startup and on a timer, and gate the provider CLI update checks too.
+ */
+export const RUN_DEVICE_PREFERENCES = Object.freeze({ "updates.autoNotifications": false });
+const SAMPLED_PHASES = new Set(["launched", "calendar-before", "calendar-after", "toured"]);
+const POLL_MS = 250;
+const WAL_SAMPLE_MS = 1000;
+const STOP_GRACE_MS = 5000;
+const FIRST_BROADWAY_DISPLAY = 40;
+const LAST_BROADWAY_DISPLAY = 99;
+const BROADWAY_BASE_PORT = 8080;
+const PRIME_TIMEOUT_MS = 120_000;
+
+class UsageError extends Error {}
+
+const USAGE = `Usage: node apps/client/scripts/validation/app-run.mjs --binary <path> --profile <${PROFILES.join(" | ")}> --work <folder> [options]
+
+Options:
+  --repeats <n>               Repeats per build (default ${DEFAULTS.repeats})
+  --idle-minutes <n>          Idle time after the tour before the last memory sample (default ${DEFAULTS.idleMinutes})
+  --cpu-minutes <n>           Final part of the idle time that CPU, switches, and WAL bytes cover (default ${DEFAULTS.cpuMinutes})
+  --sample-hold-ms <n>        Driver pause after each sampled phase (default ${DEFAULTS.sampleHoldMs})
+  --tour-step-ms <n>          Driver wait after each tour step (default ${DEFAULTS.tourStepMs})
+  --calendar-week-steps <n>   Held Calendar week steps (default ${DEFAULTS.calendarWeekSteps})
+  --calendar-settle-ms <n>    Wait after the held steps before the kept memory sample (default ${DEFAULTS.calendarSettleMs})
+  --launch-timeout-s <n>      Longest wait for usable paint (default ${DEFAULTS.launchTimeoutSeconds})
+  --tour-timeout-min <n>      Longest wait for the whole tour (default ${DEFAULTS.tourTimeoutMinutes})
+  --baseline <commit>         Also build this commit and run it back to back with --binary
+  --baseline-target <folder>  Cargo target folder of the baseline build (default ~/.cache/ganbaru-targets/app-run-baseline)
+  --strace                    Add one traced run per build, outside the table, and print its network syscalls leaving the sandbox
+  --keep                      Keep each repeat's throwaway folder`;
+
+/**
+ * @typedef {object} AppRunOptions
+ * @property {string} binary
+ * @property {string} profile
+ * @property {string} work
+ * @property {number} repeats
+ * @property {number} idleMinutes
+ * @property {number} cpuMinutes
+ * @property {number} sampleHoldMs
+ * @property {number} tourStepMs
+ * @property {number} calendarWeekSteps
+ * @property {number} calendarSettleMs
+ * @property {number} launchTimeoutSeconds
+ * @property {number} tourTimeoutMinutes
+ * @property {string | null} baseline
+ * @property {string} baselineTarget
+ * @property {boolean} strace
+ * @property {boolean} keep
+ */
+
+const NUMBER_OPTIONS = /** @type {const} */ ({
+  "--repeats": ["repeats", 1],
+  "--idle-minutes": ["idleMinutes", 0],
+  "--cpu-minutes": ["cpuMinutes", 0],
+  "--sample-hold-ms": ["sampleHoldMs", 0],
+  "--tour-step-ms": ["tourStepMs", 0],
+  "--calendar-week-steps": ["calendarWeekSteps", 0],
+  "--calendar-settle-ms": ["calendarSettleMs", 0],
+  "--launch-timeout-s": ["launchTimeoutSeconds", 1],
+  "--tour-timeout-min": ["tourTimeoutMinutes", 1],
+});
+
+/** Options that take a value other than a number. */
+const VALUE_OPTIONS = ["--binary", "--profile", "--work", "--baseline", "--baseline-target"];
+
+/**
+ * Parse command line arguments, resolving paths against `cwd`.
+ * @param {readonly string[]} argv Arguments after the script path; a lone `--` is ignored.
+ * @param {string} cwd Folder relative paths resolve against.
+ * @param {string} home Home folder the default baseline target lives under.
+ * @returns {AppRunOptions}
+ * @throws {UsageError} On a missing, unknown, or invalid argument.
+ */
+export function parseArgs(argv, cwd, home) {
+  /** @type {Record<string, unknown>} */
+  const parsed = { ...DEFAULTS, baseline: null, baselineTarget: null, strace: false, keep: false };
+  const args = argv.filter((arg) => arg !== "--");
+  for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    if (flag === "--strace" || flag === "--keep") {
+      parsed[flag.slice(2)] = true;
+      continue;
+    }
+    if (!(flag in NUMBER_OPTIONS) && !VALUE_OPTIONS.includes(flag)) {
+      throw new UsageError(`unknown option ${flag}`);
+    }
+    const value = args[index + 1];
+    if (value === undefined || value.startsWith("--")) throw new UsageError(`${flag} needs a value`);
+    index++;
+    if (flag in NUMBER_OPTIONS) {
+      const [key, minimum] = NUMBER_OPTIONS[/** @type {keyof typeof NUMBER_OPTIONS} */ (flag)];
+      const number = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < minimum) {
+        throw new UsageError(`${flag} must be an integer of at least ${minimum}`);
+      }
+      parsed[key] = number;
+    } else if (flag === "--binary" || flag === "--work" || flag === "--baseline-target") {
+      parsed[flag === "--baseline-target" ? "baselineTarget" : flag.slice(2)] = resolve(cwd, value);
+    } else if (flag === "--profile") {
+      if (!PROFILES.includes(value)) throw new UsageError(`unknown profile ${value}`);
+      parsed.profile = value;
+    } else if (flag === "--baseline") {
+      if (!/^[0-9A-Za-z._/~^-]+$/.test(value)) throw new UsageError(`${value} is not a commit name`);
+      parsed.baseline = value;
+    } else {
+      throw new UsageError(`unknown option ${flag}`);
+    }
+  }
+  for (const required of ["binary", "profile", "work"]) {
+    if (typeof parsed[required] !== "string") throw new UsageError(`--${required} is required`);
+  }
+  if (/** @type {number} */ (parsed.cpuMinutes) > /** @type {number} */ (parsed.idleMinutes)) {
+    throw new UsageError("--cpu-minutes cannot exceed --idle-minutes");
+  }
+  parsed.baselineTarget ??= join(home, ".cache", "ganbaru-targets", "app-run-baseline");
+  return /** @type {AppRunOptions} */ (/** @type {unknown} */ (parsed));
+}
+
+/**
+ * Proportional set size in kB from `/proc/<pid>/smaps_rollup` text.
+ * @param {string} text
+ * @returns {number | null} Null when the file has no Pss line.
+ */
+export function parseSmapsRollupPss(text) {
+  const match = /^Pss:\s+(\d+)\s+kB$/m.exec(text);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Fields of `/proc/<pid>/stat`. The command name may hold spaces and parentheses, so the fields
+ * are read after its last closing parenthesis.
+ * @param {string} text
+ * @returns {{ comm: string, ppid: number, utimeTicks: number, stimeTicks: number, startTicks: number } | null}
+ */
+export function parseProcStat(text) {
+  const open = text.indexOf("(");
+  const close = text.lastIndexOf(")");
+  if (open < 0 || close < open) return null;
+  const rest = text.slice(close + 2).trim().split(/\s+/);
+  if (rest.length < 20) return null;
+  return {
+    comm: text.slice(open + 1, close),
+    ppid: Number(rest[1]),
+    utimeTicks: Number(rest[11]),
+    stimeTicks: Number(rest[12]),
+    startTicks: Number(rest[19]),
+  };
+}
+
+/**
+ * Voluntary context switches from one thread's `/proc/<pid>/task/<tid>/status` text.
+ * @param {string} text
+ * @returns {number}
+ */
+export function parseVoluntarySwitches(text) {
+  const match = /^voluntary_ctxt_switches:\s+(\d+)$/m.exec(text);
+  return match ? Number(match[1]) : 0;
+}
+
+/**
+ * Which column a process of the app's tree counts in.
+ * @param {string} comm Command name from `/proc/<pid>/stat`.
+ * @param {string | null} exe Resolved executable path, or null when unreadable.
+ * @param {string} binary Resolved path of the binary under test.
+ * @returns {"main" | "web" | "network" | "other"}
+ */
+export function classifyProcess(comm, exe, binary) {
+  if (exe === binary) return "main";
+  const name = exe ? basename(exe) : comm;
+  if (name.startsWith("WebKitWebProces")) return "web";
+  if (name.startsWith("WebKitNetworkPr")) return "network";
+  return "other";
+}
+
+/**
+ * @typedef {{ main: number, web: number, network: number, other: number, total: number }} PssByKind
+ */
+
+/**
+ * Sum Pss in kB per process kind.
+ * @param {readonly { kind: "main" | "web" | "network" | "other", pssKb: number }[]} processes
+ * @returns {PssByKind}
+ */
+export function sumPss(processes) {
+  const sums = { main: 0, web: 0, network: 0, other: 0, total: 0 };
+  for (const process of processes) {
+    sums[process.kind] += process.pssKb;
+    sums.total += process.pssKb;
+  }
+  return sums;
+}
+
+/**
+ * Header of a SQLite write-ahead log, or null when `bytes` is not one.
+ * @param {Uint8Array} bytes At least the first 32 bytes of the file.
+ * @returns {{ pageSize: number, checkpointSeq: number, salt1: number, salt2: number } | null}
+ */
+export function parseWalHeader(bytes) {
+  if (bytes.length < 32) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, 32);
+  const magic = view.getUint32(0);
+  if (magic !== 0x377f0682 && magic !== 0x377f0683) return null;
+  const rawPageSize = view.getUint32(8);
+  const pageSize = rawPageSize === 1 ? 65536 : rawPageSize;
+  if (pageSize < 512 || pageSize > 65536 || (pageSize & (pageSize - 1)) !== 0) return null;
+  return {
+    pageSize,
+    checkpointSeq: view.getUint32(12),
+    salt1: view.getUint32(16),
+    salt2: view.getUint32(20),
+  };
+}
+
+/**
+ * Whether a 24-byte WAL frame header belongs to the generation `header` starts.
+ * @param {Uint8Array} frame
+ * @param {{ salt1: number, salt2: number }} header
+ */
+export function walFrameMatches(frame, header) {
+  if (frame.length < 24) return false;
+  const view = new DataView(frame.buffer, frame.byteOffset, 24);
+  return view.getUint32(8) === header.salt1 && view.getUint32(12) === header.salt2;
+}
+
+/**
+ * @typedef {{ generation: string, frames: number, frameBytes: number }} WalObservation
+ */
+
+/**
+ * Bytes of WAL frames appended between two observations of one log. A new generation (a
+ * checkpoint restarted the log) counts all of its frames, since each was written after the
+ * restart; frames a previous generation gained after its last observation are not seen.
+ * @param {WalObservation | null} previous
+ * @param {WalObservation} current
+ * @returns {number}
+ */
+export function walBytesWritten(previous, current) {
+  if (previous === null) return 0;
+  if (previous.generation !== current.generation) return current.frames * current.frameBytes;
+  return Math.max(0, current.frames - previous.frames) * current.frameBytes;
+}
+
+/**
+ * Connections and bindings in `strace` output that leave loopback or `allowedRoot`.
+ * An accepted connection names its peer, so a listener that served anyone outside shows up too.
+ * @param {string} text `strace -f` output of the {@link TRACED_NETWORK_CALLS}.
+ * @param {string} allowedRoot Folder whose unix sockets are allowed.
+ * @returns {{ checked: number, outside: string[] }}
+ */
+export function summarizeNetworkCalls(text, allowedRoot) {
+  let checked = 0;
+  /** @type {string[]} */
+  const outside = [];
+  for (const line of text.split("\n")) {
+    // A call another thread interrupted prints its result on a separate `<... name resumed>` line,
+    // which is where an accept names its peer.
+    const call = /(?:\b(connect|bind|sendto|sendmsg|sendmmsg|accept4?)\(\d+,|<\.\.\. (accept4?) resumed>).*?sa_family=(AF_\w+)(.*)$/.exec(line);
+    if (!call) continue;
+    checked++;
+    const syscall = call[1] ?? call[2];
+    const [, , , family, rest] = call;
+    if (family === "AF_UNIX") {
+      // A unix socket peer is always on this machine; what it reached shows in its own connect.
+      if (syscall.startsWith("accept")) continue;
+      const path = /sun_path=(@?)"([^"]*)"/.exec(rest);
+      if (!path) continue;
+      // Binding an abstract name (sd-bus autobind) reaches nothing; Broadway's socket is an
+      // abstract name spelled as a path inside the run root.
+      if (syscall === "bind" && path[1] === "@") continue;
+      if (path[2] === allowedRoot || path[2].startsWith(`${allowedRoot}/`)) continue;
+    } else if (family === "AF_INET") {
+      const address = /inet_addr\("([^"]+)"\)/.exec(rest);
+      if (address && address[1].startsWith("127.")) continue;
+    } else if (family === "AF_INET6") {
+      const address = /inet_pton\(AF_INET6, "([^"]+)"/.exec(rest);
+      if (address && (address[1] === "::1" || address[1] === "::ffff:127.0.0.1")) continue;
+    } else if (family === "AF_NETLINK" || family === "AF_UNSPEC") {
+      continue;
+    }
+    outside.push(line.trim());
+  }
+  return { checked, outside };
+}
+
+/**
+ * Identical calls grouped with their count, ignoring the process id and descriptor so repeated
+ * probes print once.
+ * @param {readonly string[]} lines Lines from {@link summarizeNetworkCalls}.
+ * @returns {{ call: string, count: number }[]} Groups in order of first appearance.
+ */
+export function groupNetworkCalls(lines) {
+  /** @type {Map<string, number>} */
+  const counts = new Map();
+  for (const line of lines) {
+    const call = line.replace(/^\d+\s+/, "").replace(/^(\w+)\(\d+,/, "$1(fd,");
+    counts.set(call, (counts.get(call) ?? 0) + 1);
+  }
+  return [...counts].map(([call, count]) => ({ call, count }));
+}
+
+/**
+ * The median of `values` and their range.
+ * @param {readonly number[]} values
+ * @returns {{ median: number, min: number, max: number, count: number } | null}
+ */
+export function spread(values) {
+  const valid = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (valid.length === 0) return null;
+  const middle = Math.floor(valid.length / 2);
+  const median = valid.length % 2 === 1 ? valid[middle] : (valid[middle - 1] + valid[middle]) / 2;
+  return { median, min: valid[0], max: valid[valid.length - 1], count: valid.length };
+}
+
+/**
+ * One table cell: the median, then the range when repeats differ.
+ * @param {readonly number[]} values
+ * @param {number} digits Decimal places.
+ */
+export function formatSpread(values, digits) {
+  const summary = spread(values);
+  if (!summary) return "n/a";
+  const median = summary.median.toFixed(digits);
+  if (summary.count === 1 || summary.min === summary.max) return median;
+  return `${median} (${summary.min.toFixed(digits)} to ${summary.max.toFixed(digits)})`;
+}
+
+/**
+ * @typedef {object} RunResult
+ * @property {number | null} launchMs
+ * @property {Partial<Record<string, PssByKind>>} pss Pss in kB per sampled phase and `idle`.
+ * @property {number | null} cpuSeconds
+ * @property {number | null} voluntarySwitches
+ * @property {number | null} walBytes
+ * @property {number | null} tourSteps
+ * @property {string[]} unchangedSteps Tour steps whose open state had as many elements as before.
+ * @property {number | null} weekSteps
+ * @property {string | null} failure
+ */
+
+/**
+ * @typedef {{ step: string, elementsBefore: number, elementsOpen: number }} TourStepEvidence
+ */
+
+/**
+ * Tour steps that left the element count unchanged while open, which usually means the step
+ * did nothing (a shortcut that was swallowed, a view that did not mount).
+ * @param {readonly TourStepEvidence[]} steps
+ * @returns {string[]}
+ */
+export function unchangedTourSteps(steps) {
+  return steps.filter((step) => step.elementsOpen === step.elementsBefore).map((step) => step.step);
+}
+
+/**
+ * Table rows: a label and how to read one run's value.
+ * @param {AppRunOptions} options
+ * @returns {{ label: string, digits: number, value: (run: RunResult) => number | null }[]}
+ */
+export function metricRows(options) {
+  const mb = (/** @type {number | undefined} */ kb) => (kb === undefined ? null : kb / 1024);
+  /** @type {{ label: string, digits: number, value: (run: RunResult) => number | null }[]} */
+  const rows = [{ label: "Launch to usable paint (ms)", digits: 0, value: (run) => run.launchMs }];
+  const phases = [["launched", "after launch"], ["toured", "after tour"], ["idle", `after ${options.idleMinutes} idle min`]];
+  for (const [phase, phaseLabel] of phases) {
+    for (const kind of /** @type {const} */ (["main", "web", "network", "total"])) {
+      const label = kind === "total" ? "all processes" : `${kind} process`;
+      rows.push({ label: `Pss ${phaseLabel}, ${label} (MB)`, digits: 1, value: (run) => mb(run.pss[phase]?.[kind]) });
+    }
+  }
+  rows.push({
+    label: `Pss growth from launch to after ${options.idleMinutes} idle min, all processes (MB)`,
+    digits: 1,
+    value: (run) => {
+      const launched = run.pss.launched?.total;
+      const idle = run.pss.idle?.total;
+      return launched === undefined || idle === undefined ? null : (idle - launched) / 1024;
+    },
+  });
+  rows.push({
+    label: `Calendar memory kept after ${options.calendarWeekSteps} held week steps, all processes (MB)`,
+    digits: 1,
+    value: (run) => {
+      const before = run.pss["calendar-before"]?.total;
+      const after = run.pss["calendar-after"]?.total;
+      return before === undefined || after === undefined ? null : (after - before) / 1024;
+    },
+  });
+  rows.push({ label: `CPU over ${options.cpuMinutes} idle min (s)`, digits: 2, value: (run) => run.cpuSeconds });
+  rows.push({ label: `Voluntary context switches over ${options.cpuMinutes} idle min`, digits: 0, value: (run) => run.voluntarySwitches });
+  rows.push({ label: `WAL bytes written over ${options.cpuMinutes} idle min (KB)`, digits: 1, value: (run) => (run.walBytes === null ? null : run.walBytes / 1024) });
+  rows.push({ label: "Tour steps completed", digits: 0, value: (run) => run.tourSteps });
+  rows.push({ label: "Held week steps landed", digits: 0, value: (run) => run.weekSteps });
+  return rows;
+}
+
+/**
+ * The Markdown table of every build's runs, one column per build.
+ * @param {AppRunOptions} options
+ * @param {readonly { label: string, runs: readonly RunResult[] }[]} builds
+ * @returns {string}
+ */
+export function renderTable(options, builds) {
+  const header = ["Metric", ...builds.map((build) => `${build.label} (${build.runs.length} runs)`)];
+  const lines = [
+    `App runs on profile \`${options.profile}\`: median (range) over repeats.`,
+    "",
+    `| ${header.join(" | ")} |`,
+    `| ${header.map(() => "---").join(" | ")} |`,
+  ];
+  for (const row of metricRows(options)) {
+    const cells = builds.map((build) => formatSpread(
+      build.runs.map(row.value).filter((value) => value !== null).map(Number),
+      row.digits,
+    ));
+    lines.push(`| ${row.label} | ${cells.join(" | ")} |`);
+  }
+  const failures = builds.flatMap((build) => build.runs
+    .map((run, index) => (run.failure ? `- ${build.label} repeat ${index + 1}: ${run.failure}` : null))
+    .filter((line) => line !== null));
+  if (failures.length > 0) lines.push("", "Failures:", ...failures);
+  const unchanged = builds.flatMap((build) => build.runs
+    .map((run, index) => (run.unchangedSteps.length > 0
+      ? `- ${build.label} repeat ${index + 1}: ${run.unchangedSteps.join(", ")}`
+      : null))
+    .filter((line) => line !== null));
+  if (unchanged.length > 0) lines.push("", "Tour steps that changed no element count:", ...unchanged);
+  return lines.join("\n");
+}
+
+/**
+ * @typedef {object} RunFolders
+ * @property {string} root
+ * @property {string} home
+ * @property {string} config
+ * @property {string} data
+ * @property {string} cache
+ * @property {string} state
+ * @property {string} runtime
+ * @property {string} documents
+ * @property {string} vault
+ */
+
+/**
+ * Folders of one throwaway run root.
+ * @param {string} root
+ * @returns {RunFolders}
+ */
+export function runFolders(root) {
+  const home = join(root, "home");
+  return {
+    root,
+    home,
+    config: join(home, ".config"),
+    data: join(home, ".local", "share"),
+    cache: join(home, ".cache"),
+    state: join(home, ".local", "state"),
+    runtime: join(root, "run"),
+    documents: join(home, "Documents"),
+    vault: join(root, "vault"),
+  };
+}
+
+/**
+ * The whole environment of an app run: nothing is inherited, so no display, session bus,
+ * keyring, agent socket, or provider CLI of the person running the script reaches the app.
+ * @param {RunFolders} folders
+ * @param {number} display Broadway display number.
+ * @param {string | null} token App run token, or null for the priming launch.
+ * @returns {Record<string, string>}
+ */
+export function isolatedEnv(folders, display, token) {
+  /** @type {Record<string, string>} */
+  const env = {
+    HOME: folders.home,
+    USER: "app-run",
+    LOGNAME: "app-run",
+    PATH: "/usr/bin:/bin",
+    LANG: "C.UTF-8",
+    XDG_CONFIG_HOME: folders.config,
+    XDG_DATA_HOME: folders.data,
+    XDG_CACHE_HOME: folders.cache,
+    XDG_STATE_HOME: folders.state,
+    XDG_RUNTIME_DIR: folders.runtime,
+    XDG_DATA_DIRS: "/usr/local/share:/usr/share",
+    XDG_CONFIG_DIRS: "/etc/xdg",
+    DBUS_SYSTEM_BUS_ADDRESS: `unix:path=${join(folders.runtime, "no-system-bus")}`,
+    GDK_BACKEND: "broadway",
+    BROADWAY_DISPLAY: `:${display}`,
+    GSETTINGS_BACKEND: "memory",
+  };
+  if (token !== null) env[APP_RUN_ENV] = token;
+  return env;
+}
+
+/**
+ * A session bus configuration that listens only inside `runtime` and activates no services.
+ * @param {string} runtime
+ */
+export function sessionBusConfig(runtime) {
+  return `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:dir=${runtime}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+`;
+}
+
+/**
+ * The primed app state with the run's vault active and nothing else remembered.
+ * @param {Record<string, unknown>} template App state the binary wrote on its priming launch.
+ * @param {string} vault Path of the run's vault copy.
+ * @returns {Record<string, unknown>}
+ */
+export function appStateForVault(template, vault) {
+  return { ...template, activeVaultPath: vault, recentVaultPaths: [vault] };
+}
+
+/**
+ * The marker of an empty measurement vault, as the app writes for a new vault.
+ * @param {string} createdAt ISO timestamp.
+ */
+export function emptyVaultMarker(createdAt) {
+  return {
+    app: VAULT_APP_MARKER,
+    schemaVersion: VAULT_SCHEMA_VERSION,
+    vaultId: MEASUREMENT_VAULT_ID,
+    displayName: "Measurement empty",
+    createdAt,
+    hasData: false,
+  };
+}
+
+/**
+ * The one-shot request the app's claim checks.
+ * @param {string} token
+ * @param {number} nowMs
+ * @param {AppRunOptions} options
+ */
+export function appRunRequest(token, nowMs, options) {
+  return {
+    harnessVersion: APP_RUN_HARNESS_VERSION,
+    token,
+    vaultId: MEASUREMENT_VAULT_ID,
+    createdAtMs: nowMs,
+    plan: {
+      sampleHoldMs: options.sampleHoldMs,
+      tourStepMs: options.tourStepMs,
+      calendarWeekSteps: options.calendarWeekSteps,
+      calendarSettleMs: options.calendarSettleMs,
+    },
+  };
+}
+
+// The rest of the file is the process and file system side, exercised by the app runs.
+
+/** @param {number} ms */
+function sleep(ms) {
+  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
+/** @param {string} path */
+function readText(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tauri configuration fields of the repository a binary was built from.
+ * @param {string} root Repository root.
+ * @returns {{ identifier: string, binaryName: string }}
+ */
+function tauriIdentity(root) {
+  const config = JSON.parse(readFileSync(join(root, "apps/client/src-tauri/tauri.conf.json"), "utf8"));
+  if (typeof config.identifier !== "string" || typeof config.mainBinaryName !== "string") {
+    throw new Error("tauri.conf.json has no identifier or mainBinaryName");
+  }
+  return { identifier: config.identifier, binaryName: config.mainBinaryName };
+}
+
+/**
+ * Every process's parent, from `/proc`.
+ * @returns {Map<number, number>}
+ */
+function parentMap() {
+  const parents = new Map();
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    const stat = readText(`/proc/${entry}/stat`);
+    const parsed = stat ? parseProcStat(stat) : null;
+    if (parsed) parents.set(Number(entry), parsed.ppid);
+  }
+  return parents;
+}
+
+/**
+ * `root` and every process below it.
+ * @param {number} root
+ * @returns {number[]}
+ */
+function processTree(root) {
+  const parents = parentMap();
+  /** @type {Map<number, number[]>} */
+  const children = new Map();
+  for (const [pid, ppid] of parents) {
+    const list = children.get(ppid) ?? [];
+    list.push(pid);
+    children.set(ppid, list);
+  }
+  const tree = [];
+  const pending = [root];
+  while (pending.length > 0) {
+    const pid = /** @type {number} */ (pending.pop());
+    if (!parents.has(pid)) continue;
+    tree.push(pid);
+    pending.push(...(children.get(pid) ?? []));
+  }
+  return tree;
+}
+
+/** @param {number} pid */
+function processExe(pid) {
+  try {
+    return readlinkSync(`/proc/${pid}/exe`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The app's main process below `launcher`, once it exists.
+ * @param {number} launcher
+ * @param {string} binary Resolved binary path.
+ */
+function findMainProcess(launcher, binary) {
+  return processTree(launcher).find((pid) => processExe(pid) === binary) ?? null;
+}
+
+/**
+ * Pss per kind over the app's process tree.
+ * @param {number} main
+ * @param {string} binary
+ * @returns {PssByKind}
+ */
+function samplePss(main, binary) {
+  const processes = [];
+  for (const pid of processTree(main)) {
+    const stat = readText(`/proc/${pid}/stat`);
+    const parsed = stat ? parseProcStat(stat) : null;
+    const rollup = readText(`/proc/${pid}/smaps_rollup`);
+    const pssKb = rollup ? parseSmapsRollupPss(rollup) : null;
+    if (!parsed || pssKb === null) continue;
+    processes.push({ kind: classifyProcess(parsed.comm, processExe(pid), binary), pssKb });
+  }
+  return sumPss(processes);
+}
+
+/**
+ * CPU ticks per process start identity and voluntary switches per thread over the app's tree.
+ * @param {number} main
+ */
+function sampleCpu(main) {
+  /** @type {Map<string, number>} */
+  const ticks = new Map();
+  /** @type {Map<string, number>} */
+  const switches = new Map();
+  for (const pid of processTree(main)) {
+    const stat = readText(`/proc/${pid}/stat`);
+    const parsed = stat ? parseProcStat(stat) : null;
+    if (!parsed) continue;
+    ticks.set(`${pid}:${parsed.startTicks}`, parsed.utimeTicks + parsed.stimeTicks);
+    let threads = [];
+    try {
+      threads = readdirSync(`/proc/${pid}/task`);
+    } catch {
+      continue;
+    }
+    for (const tid of threads) {
+      const status = readText(`/proc/${pid}/task/${tid}/status`);
+      if (status) switches.set(`${pid}:${parsed.startTicks}:${tid}`, parseVoluntarySwitches(status));
+    }
+  }
+  return { ticks, switches };
+}
+
+/**
+ * Growth of every counter from `before` to `after`; counters that appeared count in full.
+ * @param {Map<string, number>} before
+ * @param {Map<string, number>} after
+ */
+function counterGrowth(before, after) {
+  let total = 0;
+  for (const [key, value] of after) total += Math.max(0, value - (before.get(key) ?? 0));
+  return total;
+}
+
+/**
+ * Every `-wal` file below `folders`.
+ * @param {readonly string[]} folders
+ */
+function walFiles(folders) {
+  /** @type {string[]} */
+  const files = [];
+  for (const folder of folders) {
+    let entries = [];
+    try {
+      entries = readdirSync(folder, { recursive: true, withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.endsWith("-wal")) files.push(join(entry.parentPath, entry.name));
+    }
+  }
+  return files;
+}
+
+/**
+ * The current generation and valid frame count of one WAL file, reading frame headers from where
+ * `previous` stopped when it is the same generation.
+ * @param {string} path
+ * @param {WalObservation | null} previous
+ * @returns {WalObservation | null}
+ */
+function observeWal(path, previous) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const head = Buffer.alloc(32);
+    if (readSync(fd, head, 0, 32, 0) < 32) return null;
+    const header = parseWalHeader(head);
+    if (!header) return null;
+    const generation = `${header.checkpointSeq}:${header.salt1}:${header.salt2}`;
+    const frameBytes = header.pageSize + 24;
+    const size = fstatSync(fd).size;
+    let frames = previous && previous.generation === generation ? previous.frames : 0;
+    const frame = Buffer.alloc(24);
+    while (32 + (frames + 1) * frameBytes <= size) {
+      if (readSync(fd, frame, 0, 24, 32 + frames * frameBytes) < 24 || !walFrameMatches(frame, header)) break;
+      frames++;
+    }
+    return { generation, frames, frameBytes };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Samples every WAL file below `folders` each second until `durationMs` passed, returning the
+ * frame bytes appended.
+ * @param {readonly string[]} folders
+ * @param {number} durationMs
+ */
+async function measureWalBytes(folders, durationMs) {
+  /** @type {Map<string, WalObservation>} */
+  const observations = new Map();
+  for (const path of walFiles(folders)) {
+    const observed = observeWal(path, null);
+    if (observed) observations.set(path, observed);
+  }
+  let written = 0;
+  const end = Date.now() + durationMs;
+  while (Date.now() < end) {
+    await sleep(Math.min(WAL_SAMPLE_MS, Math.max(0, end - Date.now())));
+    for (const path of walFiles(folders)) {
+      const previous = observations.get(path) ?? null;
+      const observed = observeWal(path, previous);
+      if (!observed) continue;
+      written += previous === null
+        ? observed.frames * observed.frameBytes
+        : walBytesWritten(previous, observed);
+      observations.set(path, observed);
+    }
+  }
+  return written;
+}
+
+/** A free Broadway display number whose HTTP port is free on 127.0.0.1. */
+async function freeBroadwayDisplay() {
+  for (let display = FIRST_BROADWAY_DISPLAY; display <= LAST_BROADWAY_DISPLAY; display++) {
+    const free = await new Promise((resolveFree) => {
+      const server = createServer();
+      server.once("error", () => resolveFree(false));
+      server.listen(BROADWAY_BASE_PORT + display, "127.0.0.1", () => server.close(() => resolveFree(true)));
+    });
+    if (free) return display;
+  }
+  throw new Error("no free Broadway display");
+}
+
+/**
+ * Stops a detached process group, politely first.
+ * @param {import("node:child_process").ChildProcess} child
+ */
+async function stopGroup(child) {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    return;
+  }
+  const timedOut = await Promise.race([exited.then(() => false), sleep(STOP_GRACE_MS).then(() => true)]);
+  if (timedOut) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      // The group is already gone.
+    }
+  }
+}
+
+/** @type {Set<import("node:child_process").ChildProcess>} */
+const liveGroups = new Set();
+
+/**
+ * Starts `command` detached in its own process group with output appended to `log`.
+ * @param {string} command
+ * @param {readonly string[]} args
+ * @param {Record<string, string>} env
+ * @param {string} log
+ */
+function startGroup(command, args, env, log) {
+  const output = openSync(log, "a");
+  const child = spawn(command, args, { env, detached: true, stdio: ["ignore", output, output] });
+  closeSync(output);
+  liveGroups.add(child);
+  child.once("exit", () => liveGroups.delete(child));
+  return child;
+}
+
+/**
+ * Creates the throwaway folders of one run, all private to the user.
+ * @param {RunFolders} folders
+ */
+function createFolders(folders) {
+  rmSync(folders.root, { recursive: true, force: true });
+  for (const folder of [folders.config, folders.data, folders.cache, folders.state, folders.runtime, folders.documents]) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+  }
+  writeFileSync(
+    join(folders.config, "user-dirs.dirs"),
+    `XDG_DOCUMENTS_DIR="${folders.documents}"\n`,
+  );
+  writeFileSync(join(folders.root, "session-bus.conf"), sessionBusConfig(folders.runtime));
+}
+
+/**
+ * Starts Broadway and the app with `folders` as its whole world.
+ * @param {RunFolders} folders
+ * @param {string} binary
+ * @param {string | null} token
+ * @param {boolean} trace Record network syscalls to `strace.log`.
+ */
+async function launch(folders, binary, token, trace) {
+  const display = await freeBroadwayDisplay();
+  const env = isolatedEnv(folders, display, token);
+  const broadway = startGroup(
+    "broadwayd",
+    ["--address", "127.0.0.1", "--port", String(BROADWAY_BASE_PORT + display), `:${display}`],
+    env,
+    join(folders.root, "broadwayd.log"),
+  );
+  const socket = join(folders.runtime, `broadway${display + 1}.socket`);
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(socket) && Date.now() < deadline) await sleep(50);
+  const command = ["dbus-run-session", "--config-file", join(folders.root, "session-bus.conf"), "--", binary];
+  const traced = trace
+    ? ["strace", "-f", "-qq", "-e", `trace=${TRACED_NETWORK_CALLS.join(",")}`, "-o", join(folders.root, "strace.log"), ...command]
+    : command;
+  const app = startGroup(traced[0], traced.slice(1), env, join(folders.root, "app.log"));
+  return { broadway, app, display };
+}
+
+/**
+ * Launches the binary once without a vault so it writes its own app state, and returns it.
+ * @param {string} work
+ * @param {{ label: string, binary: string, identifier: string }} build
+ * @param {boolean} trace Record and print network syscalls of this launch too.
+ */
+async function primeAppState(work, build, trace) {
+  const folders = runFolders(join(work, "prime", slug(build.label)));
+  createFolders(folders);
+  const { broadway, app } = await launch(folders, build.binary, null, trace);
+  const statePath = join(folders.config, build.identifier, APP_STATE_FILE);
+  try {
+    const deadline = Date.now() + PRIME_TIMEOUT_MS;
+    for (;;) {
+      const text = readText(statePath);
+      if (text) {
+        const parsed = JSON.parse(text);
+        if (typeof parsed.deviceId === "string") return /** @type {Record<string, unknown>} */ (parsed);
+      }
+      if (Date.now() > deadline) throw new Error(`${build.label} wrote no app state within ${PRIME_TIMEOUT_MS} ms`);
+      await sleep(POLL_MS);
+    }
+  } finally {
+    await stopGroup(app);
+    await stopGroup(broadway);
+    if (trace) printTrace(folders, `${build.label} priming launch`);
+    rmSync(folders.root, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Prints the network syscalls of a traced launch that left loopback or its run root.
+ * @param {RunFolders} folders
+ * @param {string} label
+ */
+function printTrace(folders, label) {
+  const summary = summarizeNetworkCalls(readText(join(folders.root, "strace.log")) ?? "", folders.root);
+  console.error(`strace, ${label}: ${summary.checked} network calls, ${summary.outside.length} outside loopback and ${folders.root}`);
+  for (const { call, count } of groupNetworkCalls(summary.outside)) console.error(`  ${count} x ${call}`);
+}
+
+/** @param {string} label */
+function slug(label) {
+  return label.replace(/[^0-9A-Za-z]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+}
+
+/**
+ * Writes the measurement vault of `profile` into `folder` once.
+ * @param {string} profile
+ * @param {string} folder
+ */
+function prepareVault(profile, folder) {
+  if (existsSync(join(folder, VAULT_MARKER_FILE))) return;
+  rmSync(folder, { recursive: true, force: true });
+  if (profile === "empty") {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(join(folder, VAULT_MARKER_FILE), `${JSON.stringify(emptyVaultMarker(new Date().toISOString()), null, 2)}\n`);
+    return;
+  }
+  const result = spawnSync("pnpm", ["-w", "run", "seed:vault", "--", profile, folder], { cwd: repoRoot, stdio: "inherit" });
+  if (result.status !== 0) throw new Error(`seed:vault ${profile} failed`);
+}
+
+/**
+ * Reads the app run report, or null while there is none.
+ * @param {string} path
+ * @param {string} token
+ * @returns {{ phases: { phase: string, atMs: number, detail?: Record<string, unknown> }[], tourSteps: number, steps?: TourStepEvidence[] } | null}
+ */
+function readReport(path, token) {
+  const text = readText(path);
+  if (!text) return null;
+  const file = JSON.parse(text);
+  if (file.token !== token || file.harnessVersion !== APP_RUN_HARNESS_VERSION) {
+    throw new Error("the app run report belongs to another run");
+  }
+  return file.report;
+}
+
+/**
+ * One measured repeat of `build`.
+ * @param {AppRunOptions} options
+ * @param {{ label: string, binary: string, identifier: string, appState: Record<string, unknown> }} build
+ * @param {string} vaultTemplate
+ * @param {string} runName Names the run's folder, such as `2` or `traced`.
+ * @param {boolean} trace Run under strace; such a run only proves isolation, its numbers are skewed.
+ * @returns {Promise<RunResult>}
+ */
+async function runOnce(options, build, vaultTemplate, runName, trace) {
+  /** @type {RunResult} */
+  const result = {
+    launchMs: null,
+    pss: {},
+    cpuSeconds: null,
+    voluntarySwitches: null,
+    walBytes: null,
+    tourSteps: null,
+    unchangedSteps: [],
+    weekSteps: null,
+    failure: null,
+  };
+  const folders = runFolders(join(options.work, "runs", `${slug(build.label)}-${runName}`));
+  createFolders(folders);
+  cpSync(vaultTemplate, folders.vault, { recursive: true });
+  const configDir = join(folders.config, build.identifier);
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(configDir, APP_STATE_FILE), JSON.stringify(appStateForVault(build.appState, folders.vault)));
+  mkdirSync(join(configDir, DEVICE_PREFERENCES_FOLDER), { mode: 0o700 });
+  writeFileSync(
+    join(configDir, DEVICE_PREFERENCES_FOLDER, `${MEASUREMENT_VAULT_ID}.json`),
+    JSON.stringify(RUN_DEVICE_PREFERENCES),
+    { mode: 0o600 },
+  );
+  const token = randomBytes(16).toString("hex");
+  writeFileSync(join(configDir, REQUEST_FILE), JSON.stringify(appRunRequest(token, Date.now(), options)));
+  const { broadway, app } = await launch(folders, build.binary, token, trace);
+  const reportPath = join(configDir, REPORT_FILE);
+  const clockTicks = Number(spawnSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).stdout.trim()) || 100;
+  try {
+    const started = Date.now();
+    let main = null;
+    /** @type {Set<string>} */
+    const seen = new Set();
+    for (;;) {
+      if (app.exitCode !== null || app.signalCode !== null) throw new Error("the app exited during the tour");
+      main ??= findMainProcess(/** @type {number} */ (app.pid), build.binary);
+      const report = readReport(reportPath, token);
+      for (const phase of report?.phases ?? []) {
+        if (seen.has(phase.phase)) continue;
+        seen.add(phase.phase);
+        if (phase.phase === "failed") throw new Error(`driver failed: ${String(phase.detail?.message)}`);
+        if (main !== null && SAMPLED_PHASES.has(phase.phase)) result.pss[phase.phase] = samplePss(main, build.binary);
+        if (phase.phase === "launched" && typeof phase.detail?.launchTotalMs === "number") result.launchMs = phase.detail.launchTotalMs;
+        if (phase.phase === "calendar-after" && typeof phase.detail?.moves === "number") result.weekSteps = phase.detail.moves;
+      }
+      result.tourSteps = report?.tourSteps ?? result.tourSteps;
+      if (report?.steps) result.unchangedSteps = unchangedTourSteps(report.steps);
+      if (seen.has("idle")) break;
+      const elapsed = Date.now() - started;
+      if (!seen.has("launched") && elapsed > options.launchTimeoutSeconds * 1000) throw new Error("usable paint was not reported");
+      if (elapsed > options.tourTimeoutMinutes * 60_000) throw new Error("the tour did not finish");
+      await sleep(POLL_MS);
+    }
+    if (main === null) throw new Error("the app's main process was not found");
+    await sleep((options.idleMinutes - options.cpuMinutes) * 60_000);
+    const before = sampleCpu(main);
+    result.walBytes = await measureWalBytes([folders.vault, configDir], options.cpuMinutes * 60_000);
+    const after = sampleCpu(main);
+    result.cpuSeconds = counterGrowth(before.ticks, after.ticks) / clockTicks;
+    result.voluntarySwitches = counterGrowth(before.switches, after.switches);
+    result.pss.idle = samplePss(main, build.binary);
+  } catch (error) {
+    result.failure = error instanceof Error ? error.message : String(error);
+  } finally {
+    await stopGroup(app);
+    await stopGroup(broadway);
+  }
+  if (trace) printTrace(folders, `${build.label} run ${runName}`);
+  if (!options.keep) rmSync(folders.root, { recursive: true, force: true });
+  return result;
+}
+
+/**
+ * Builds `commit` in a fresh worktree with its own Cargo target folder.
+ * @param {AppRunOptions} options
+ * @param {string} worktree
+ */
+function buildBaseline(options, worktree) {
+  const commit = /** @type {string} */ (options.baseline);
+  const run = (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {string} */ cwd, /** @type {NodeJS.ProcessEnv} */ env = process.env) => {
+    const result = spawnSync(command, args, { cwd, env, stdio: "inherit" });
+    if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd}`);
+  };
+  for (const source of APP_RUN_SOURCES) {
+    if (spawnSync("git", ["cat-file", "-e", `${commit}:${source}`], { cwd: repoRoot }).status !== 0) {
+      throw new Error(`${commit} has no ${source}, so its build cannot run the measured tour`);
+    }
+  }
+  run("git", ["worktree", "add", "--detach", worktree, commit], repoRoot);
+  run("pnpm", ["install", "--frozen-lockfile", "--offline"], worktree);
+  mkdirSync(options.baselineTarget, { recursive: true });
+  run(
+    "pnpm",
+    ["--dir", "apps/client", "tauri", "build", "--no-bundle", "--", "--locked"],
+    worktree,
+    { ...process.env, CARGO_TARGET_DIR: options.baselineTarget },
+  );
+  const { binaryName } = tauriIdentity(worktree);
+  return join(options.baselineTarget, "release", binaryName);
+}
+
+/**
+ * Removes the baseline worktree and its target folder.
+ * @param {string} worktree
+ * @param {string} target
+ */
+function removeBaseline(worktree, target) {
+  if (existsSync(worktree)) {
+    spawnSync("git", ["worktree", "remove", "--force", worktree], { cwd: repoRoot, stdio: "inherit" });
+    rmSync(worktree, { recursive: true, force: true });
+    spawnSync("git", ["worktree", "prune"], { cwd: repoRoot, stdio: "inherit" });
+  }
+  rmSync(target, { recursive: true, force: true });
+}
+
+/**
+ * Runs every build and prints the table.
+ * @param {AppRunOptions} options
+ * @returns {Promise<boolean>} Whether every repeat completed.
+ */
+async function main(options) {
+  for (const tool of ["broadwayd", "dbus-run-session", ...(options.strace ? ["strace"] : [])]) {
+    if (spawnSync("which", [tool]).status !== 0) throw new Error(`${tool} is not installed`);
+  }
+  if (!existsSync(options.binary)) throw new Error(`${options.binary} does not exist`);
+  mkdirSync(options.work, { recursive: true, mode: 0o700 });
+  const worktree = join(options.work, "baseline-worktree");
+  /** @type {{ label: string, binary: string, root: string }[]} */
+  const binaries = [];
+  const cleanup = () => {
+    for (const child of liveGroups) {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    if (options.baseline) removeBaseline(worktree, options.baselineTarget);
+  };
+  const onSignal = () => {
+    cleanup();
+    process.exit(130);
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  try {
+    if (options.baseline) {
+      if (existsSync(worktree) || existsSync(options.baselineTarget)) {
+        throw new Error(`${worktree} or ${options.baselineTarget} is left from an earlier run; remove it first`);
+      }
+      const short = spawnSync("git", ["rev-parse", "--short", options.baseline], { cwd: repoRoot, encoding: "utf8" }).stdout.trim();
+      binaries.push({ label: `baseline ${short}`, binary: buildBaseline(options, worktree), root: worktree });
+    }
+    binaries.push({ label: "current", binary: options.binary, root: repoRoot });
+    const vaultTemplate = join(options.work, "vaults", options.profile);
+    prepareVault(options.profile, vaultTemplate);
+    const builds = [];
+    for (const entry of binaries) {
+      const binary = realpathSync(entry.binary);
+      const { identifier } = tauriIdentity(entry.root);
+      const appState = await primeAppState(options.work, { label: entry.label, binary, identifier }, options.strace);
+      builds.push({ label: entry.label, binary, identifier, appState, runs: /** @type {RunResult[]} */ ([]) });
+    }
+    if (options.strace) {
+      for (const build of builds) {
+        console.error(`app run: ${build.label}, traced run outside the table`);
+        const traced = await runOnce(options, build, vaultTemplate, "traced", true);
+        if (traced.failure) console.error(`traced run failed: ${traced.failure}`);
+      }
+    }
+    for (let repeat = 0; repeat < options.repeats; repeat++) {
+      for (const build of builds) {
+        console.error(`app run: ${build.label}, repeat ${repeat + 1} of ${options.repeats}`);
+        build.runs.push(await runOnce(options, build, vaultTemplate, String(repeat + 1), false));
+      }
+    }
+    console.log(renderTable(options, builds));
+    return builds.every((build) => build.runs.every((run) => !run.failure));
+  } finally {
+    cleanup();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  let options;
+  try {
+    options = parseArgs(argv, process.env.INIT_CWD ?? process.cwd(), homedir());
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    console.error(`app-run: ${error.message}`);
+    console.error(USAGE);
+    process.exit(1);
+  }
+  main(options).then((complete) => {
+    // The table still prints, so a failed repeat keeps the numbers of the others.
+    if (!complete) process.exitCode = 2;
+  }, (error) => {
+    console.error(`app-run: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  });
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  STEP_DRIFT_LIMIT,
   UsageError,
   countDifferences,
   growingActions,
@@ -37,6 +38,7 @@ function action(id, vmSteps, overrides = {}) {
     firstCost: cost,
     medianMs: 1,
     calls: [],
+    facts: {},
     ...overrides,
   };
 }
@@ -81,16 +83,42 @@ describe("countDifferences", () => {
   it("ignores time and names every count that moved, in either counted pass", () => {
     const first = report("y1", [action("a", 1), action("b", 7)]);
     const faster = report("y1", [action("a", 1, { medianMs: 9 }), action("b", 7)]);
-    expect(countDifferences(first, faster)).toEqual([]);
+    expect(countDifferences(first, faster)).toEqual({ differences: [], notes: [] });
     const otherPages = { ...first.actions[0].cost, databaseBytesRead: 8192 };
     const replaced = report("y1", [action("a", 1, { cost: otherPages }), action("b", 7)]);
-    expect(countDifferences(first, replaced)).toEqual([]);
+    expect(countDifferences(first, replaced)).toEqual({ differences: [], notes: [] });
     const moved = report("y1", [action("a", 1), action("b", 8)]);
-    expect(countDifferences(first, moved)).toEqual([
-      "b firstCost.vmSteps: 7 and 8",
-      "b cost.vmSteps: 7 and 8",
-    ]);
+    expect(countDifferences(first, moved)).toEqual({
+      differences: ["b firstCost.vmSteps: 7 and 8", "b cost.vmSteps: 7 and 8"],
+      notes: [],
+    });
   });
+
+  it("notes a step drift up to the limit and reports a larger one", () => {
+    const steps = 1_000_000;
+    const first = report("y1", [action("a", steps)]);
+    const atLimit = report("y1", [action("a", steps * (1 - STEP_DRIFT_LIMIT))]);
+    expect(countDifferences(first, atLimit)).toEqual({
+      differences: [],
+      notes: ["a firstCost.vmSteps: 1000000 and 999900", "a cost.vmSteps: 1000000 and 999900"],
+    });
+    const past = report("y1", [action("a", steps * (1 - STEP_DRIFT_LIMIT) - 1)]);
+    expect(countDifferences(first, past).notes).toEqual([]);
+    expect(countDifferences(first, past).differences).toHaveLength(2);
+  });
+
+  it.each(["statements", "rowsFetched", "writeTransactions", "responseBytes", "responseRows"])(
+    "allows no drift in %s",
+    (column) => {
+      const large = { ...action("a", 1).cost, [column]: 71_166_943 };
+      const first = report("y1", [action("a", 1, { cost: large })]);
+      const second = report("y1", [action("a", 1, { cost: { ...large, [column]: 71_166_944 } })]);
+      expect(countDifferences(first, second)).toEqual({
+        differences: [`a cost.${column}: 71166943 and 71166944`],
+        notes: [],
+      });
+    },
+  );
 });
 
 describe("growingActions", () => {
@@ -133,5 +161,15 @@ describe("rendering", () => {
     expect(rows).toContain("Row 25, Focus write transactions of a desktop boot: y1 3, y4 3");
     expect(rows[0]).toContain("0 of 6");
     expect(rows[1]).toContain("none");
+  });
+
+  it("answers only the rows of the actions that ran", () => {
+    const only = (profile, kept) =>
+      report(profile, [
+        action("android-notification-reconcile", 10, { facts: { deliveriesKept: kept } }),
+      ]);
+    const rows = scoreboard(only("y1", 4), only("y4", 5));
+    expect(rows.map((row) => row.split(",")[0])).toEqual(["Row 2", "Row 3", "Row 29", "Row 29"]);
+    expect(rows[2]).toContain("y1 5 for 4, y4 5 for 5");
   });
 });

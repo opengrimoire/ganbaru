@@ -11,15 +11,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  * drives their ignored entry test through environment variables. It writes
  * `<target>/action-contracts/<profile>-<label>.json`. `compare` prints every action of two
  * reports with the ratio of the second over the first. Two reports of one profile list each
- * action whose counts differ and fail when there is one, which checks that a run repeats.
+ * action whose counts differ and fail when there is one, which checks that a run repeats. SQLite
+ * steps alone may drift a little, which is listed as a note. A run of one named action writes a
+ * report with that action only, which compares with another report of the same action.
  *
  * `GANBARU_VALIDATE_PROFILE=low-memory` builds with one Cargo job.
  */
 
 const USAGE = `Usage:
-  pnpm -w run action-contracts -- run <tiny | y1 | y4> [label]
+  pnpm -w run action-contracts -- run <tiny | y1 | y4> [label] [action]
   pnpm -w run action-contracts -- compare [<report> <report>]
-The label is letters, digits, dots, and dashes; it defaults to "latest". Without reports, compare reads the latest y1 and y4.`;
+The label is letters, digits, dots, and dashes; it defaults to "latest". An action name runs that action alone. Without reports, compare reads the latest y1 and y4.`;
 
 const PROFILES = ["tiny", "y1", "y4"];
 const DEFAULT_LABEL = "latest";
@@ -43,8 +45,15 @@ export const COUNT_COLUMNS = [
  * random ids, so a repeat places them on other index pages and reads a few pages more or less.
  */
 const REPEATED_COLUMNS = COUNT_COLUMNS.filter((column) => column !== "databaseBytesRead");
+/**
+ * The share of its SQLite steps an action may drift by between two runs. Every other repeated
+ * column must match exactly.
+ */
+export const STEP_DRIFT_LIMIT = 0.0001;
 /** The cost two profiles are compared by: it covers rows a statement reads and discards. */
 const RATIO_COLUMN = "vmSteps";
+/** The action that plans the Android notifications of the year ahead. */
+const RECONCILE = "android-notification-reconcile";
 /** The largest growth a window-bounded action may show between the profiles. */
 export const RATIO_LIMIT = 1.25;
 
@@ -73,6 +82,7 @@ export class UsageError extends Error {}
  * @property {PassCost} firstCost
  * @property {number} medianMs
  * @property {{ name: string, writeTransactions: number }[]} calls
+ * @property {Record<string, number>} facts
  */
 
 /**
@@ -120,21 +130,30 @@ export function requireComparable(first, second) {
 }
 
 /**
- * Every count that must repeat and differs between two reports, as one line each.
+ * Every count that must repeat and moved between two reports, as one line each. A step count
+ * that moved within the drift limit is a note, anything else is a difference.
  * @param {Report} first
  * @param {Report} second
- * @returns {string[]}
+ * @returns {{ differences: string[], notes: string[] }}
  */
 export function countDifferences(first, second) {
-  return first.actions.flatMap((action, index) => {
+  /** @type {string[]} */
+  const differences = [];
+  /** @type {string[]} */
+  const notes = [];
+  first.actions.forEach((action, index) => {
     const other = second.actions[index];
-    return /** @type {const} */ (["firstCost", "cost"]).flatMap((pass) =>
-      REPEATED_COLUMNS.filter((column) => action[pass][column] !== other[pass][column]).map(
-        (column) =>
-          `${action.id} ${pass}.${column}: ${action[pass][column]} and ${other[pass][column]}`,
-      ),
-    );
+    for (const pass of /** @type {const} */ (["firstCost", "cost"])) {
+      for (const column of REPEATED_COLUMNS) {
+        const [a, b] = [action[pass][column], other[pass][column]];
+        if (a === b) continue;
+        const drifted =
+          column === "vmSteps" && Math.abs(a - b) <= STEP_DRIFT_LIMIT * Math.max(a, b);
+        (drifted ? notes : differences).push(`${action.id} ${pass}.${column}: ${a} and ${b}`);
+      }
+    }
   });
+  return { differences, notes };
 }
 
 /**
@@ -194,7 +213,8 @@ export function renderTable(first, second) {
 }
 
 /**
- * The scoreboard rows the two reports answer, one line each.
+ * The scoreboard rows the two reports answer, one line each. A row whose action neither report
+ * ran is left out.
  * @param {Report} first
  * @param {Report} second
  * @returns {string[]}
@@ -203,31 +223,47 @@ export function scoreboard(first, second) {
   const growing = growingActions(first, second);
   const bounded = first.actions.filter((action) => action.windowBounded).length;
   /**
-   * @param {Report} report
+   * @param {string} label
    * @param {string} id
-   * @returns {ActionReport}
+   * @param {(action: ActionReport) => string | number} read
+   * @returns {string[]}
    */
-  const action = (report, id) => {
-    const found = report.actions.find((candidate) => candidate.id === id);
-    if (found === undefined) throw new UsageError(`the reports have no action ${id}`);
-    return found;
+  const row = (label, id, read) => {
+    const index = first.actions.findIndex((action) => action.id === id);
+    if (index < 0) return [];
+    const [a, b] = [first.actions[index], second.actions[index]];
+    return [`${label}: ${first.profile} ${read(a)}, ${second.profile} ${read(b)}`];
   };
-  /** @param {(report: Report) => string | number} read */
-  const both = (read) =>
-    `${first.profile} ${read(first)}, ${second.profile} ${read(second)}`;
   const completed = "task-done-toggle-16000-completed";
   const worst =
     growing.length === 0 ? "none" : `${showRatio(growing[0].ratio)} (${growing[0].id})`;
   return [
     `Row 2, window-bounded actions growing past ${RATIO_LIMIT} in VM steps: ${growing.length} of ${bounded}`,
     `Row 3, worst step ratio among them: ${worst}`,
-    `Row 4, statements of a 50-message channel page: ${both((report) => action(report, "chat-channel-page-50").cost.statements)}`,
-    `Row 5, Calendar week read, median ms: ${both((report) => action(report, "calendar-week-render").medianMs.toFixed(2))}`,
-    `Row 6, Notes search after one edit, median ms: ${both((report) => action(report, "notes-search-after-edit").medianMs.toFixed(2))}`,
-    `Row 7, mark a task done among completed tasks, rows fetched: ${both((report) => action(report, completed).cost.rowsFetched)}`,
-    `Row 7, the same, VM steps: ${both((report) => action(report, completed).cost.vmSteps)}`,
-    `Row 25, Focus write transactions of a desktop boot: ${both((report) => focusWrites(action(report, "desktop-boot")))}`,
-    `Row 29, occurrences of an Android notification reconcile: ${both((report) => action(report, "android-notification-reconcile").cost.responseRows)}`,
+    ...row(
+      "Row 4, statements of a 50-message channel page",
+      "chat-channel-page-50",
+      (action) => action.cost.statements,
+    ),
+    ...row("Row 5, Calendar week read, median ms", "calendar-week-render", (action) =>
+      action.medianMs.toFixed(2),
+    ),
+    ...row("Row 6, Notes search after one edit, median ms", "notes-search-after-edit", (action) =>
+      action.medianMs.toFixed(2),
+    ),
+    ...row(
+      "Row 7, mark a task done among completed tasks, rows fetched",
+      completed,
+      (action) => action.cost.rowsFetched,
+    ),
+    ...row("Row 7, the same, VM steps", completed, (action) => action.cost.vmSteps),
+    ...row("Row 25, Focus write transactions of a desktop boot", "desktop-boot", focusWrites),
+    ...row(
+      "Row 29, occurrences an Android notification reconcile loads for the deliveries it keeps",
+      RECONCILE,
+      (action) => `${action.cost.responseRows} for ${action.facts.deliveriesKept ?? "unknown"}`,
+    ),
+    ...row("Row 29, the same, response bytes", RECONCILE, (action) => action.cost.responseBytes),
   ];
 }
 
@@ -261,8 +297,10 @@ function cargoJobs() {
  * @returns {number} The exit status.
  */
 function runProfile(args) {
-  const [profile, label = DEFAULT_LABEL] = args;
-  if (args.length < 1 || args.length > 2) throw new UsageError("run expects a profile and a label");
+  const [profile, label = DEFAULT_LABEL, only] = args;
+  if (args.length < 1 || args.length > 3) {
+    throw new UsageError("run expects a profile, a label, and an action");
+  }
   if (!PROFILES.includes(profile)) throw new UsageError(`unknown profile ${profile}`);
   if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(label)) throw new UsageError(`unusable label ${label}`);
   const result = spawnSync(
@@ -284,7 +322,12 @@ function runProfile(args) {
     {
       cwd: repoRoot,
       stdio: "inherit",
-      env: { ...process.env, GANBARU_ACTION_PROFILE: profile, GANBARU_ACTION_LABEL: label },
+      env: {
+        ...process.env,
+        GANBARU_ACTION_PROFILE: profile,
+        GANBARU_ACTION_LABEL: label,
+        ...(only === undefined ? {} : { GANBARU_ACTION_ONLY: only }),
+      },
     },
   );
   if (result.error) throw new Error(`could not start cargo: ${result.error.message}`);
@@ -318,7 +361,8 @@ function compare(args) {
   const second = readReport(secondPath);
   requireComparable(first, second);
   if (first.profile === second.profile) {
-    const differences = countDifferences(first, second);
+    const { differences, notes } = countDifferences(first, second);
+    for (const note of notes) console.log(`Note, steps drifted within the limit: ${note}`);
     console.log(
       differences.length === 0
         ? `Both ${first.profile} reports have the same counts for ${first.actions.length} actions.`

@@ -12,7 +12,9 @@ use crate::scale_guards::actions::{
 };
 use chrono::NaiveDate;
 use ganbaru_calendar::events::commit::{CommitReply, CommitRequest, DeletionLease};
-use ganbaru_calendar::events::preview::{PreviewHost, PreviewRequest, ReviewContext, preview_edit};
+use ganbaru_calendar::events::preview::{
+    PreviewHost, PreviewRequest, PreviewResponse, ReviewContext, preview_edit,
+};
 use ganbaru_calendar::events::scope::DeviceDate;
 use ganbaru_calendar::reads::native_window::NativeCalendarWindow;
 use ganbaru_calendar::recurrence::canonical::Window;
@@ -25,7 +27,7 @@ use ganbaru_projects::task_bulk::{
 use ganbaru_projects::workspace;
 use ganbaru_sync::manifest::vault::projects::TASKS_TABLE;
 use sqlx::SqlitePool;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Tasks per List page (`components/projects/task-query-controller.svelte.ts`).
@@ -38,6 +40,18 @@ const GANTT_PAGE_SIZE: i64 = 10_000;
 const DEEP_LIST_PAGE: u64 = 5;
 /// Months the Android reconcile reads ahead (`lib/scheduling/mobile-calendar-notifications.ts`).
 const RECONCILE_MONTHS: u32 = 12;
+/// Deliveries the Android reconcile keeps, `MAX_NATIVE_DELIVERIES` in the same file.
+const MAX_NATIVE_DELIVERIES: usize = 256;
+/// Planned events the Android reconcile finds ahead on a full profile. The seeder plans nothing
+/// past the anchor beside the last series occurrences, and both full profiles get the same
+/// number, because the window is bounded.
+const PLANNED_EVENTS: u32 = 1_000;
+/// Planned events on the tiny profile, which only checks that the action works.
+const TINY_PLANNED_EVENTS: u32 = 20;
+/// Local hours the planned events start at, one after another.
+const PLANNED_HOURS: [u32; 3] = [9, 12, 15];
+/// Minutes before its start at which a planned event reminds.
+const PLANNED_REMINDER_MINUTES: u32 = 10;
 /// Occurrences of the series the edit action changes, one per pass with room to spare.
 const EDIT_SERIES_OCCURRENCES: u32 = 24;
 /// The series the edit action changes.
@@ -100,18 +114,138 @@ pub(super) async fn day_music(run: &mut Run) -> u64 {
 /// Android reconcile use.
 pub(super) async fn week_notifications(run: &mut Run) -> u64 {
     let (start, end) = run.last_full_week();
-    notification_window(run, &start, &end).await
+    let window = notification_window(run, &start, &end).await;
+    window.occurrences.len() as u64
 }
 
 /// The notification plan Android rebuilds after a Calendar change, at launch, and on resume:
 /// `scheduling/mobile-calendar-notifications.ts` reads from yesterday to twelve months ahead.
+///
+/// The first pass plans events over those months before it measures, so no other action may run
+/// after this one.
 pub(super) async fn android_reconcile(run: &mut Run) -> u64 {
+    if run.pass == 0 {
+        plan_events_ahead(run).await;
+    }
     let start = run.clock.date(-1);
     let end = run.clock.date_in_months(RECONCILE_MONTHS);
-    notification_window(run, &start, &end).await
+    let window = notification_window(run, &start, &end).await;
+    let deliveries = native_deliveries(&window, run.clock.now_ms);
+    let planned = planned_events(run);
+    assert!(
+        deliveries.len() >= planned as usize,
+        "every planned event is in the window with its reminder"
+    );
+    let kept = deliveries.len().min(MAX_NATIVE_DELIVERIES);
+    run.fact("plannedEvents", u64::from(planned));
+    run.fact("deliveriesBeforeCap", deliveries.len() as u64);
+    run.fact("deliveriesKept", kept as u64);
+    if let Some(last) = deliveries[..kept].last() {
+        let ahead = chrono::Duration::milliseconds(last - run.clock.now_ms).num_days();
+        run.fact(
+            "daysCoveredByKept",
+            u64::try_from(ahead).expect("deliveries are ahead"),
+        );
+    }
+    window.occurrences.len() as u64
 }
 
-async fn notification_window(run: &mut Run, start: &str, end: &str) -> u64 {
+/// Scheduled times of the reminders still ahead, earliest first: the filter and order of
+/// `buildNativeCalendarNotifications`, read from the response the frontend gets, before its cap.
+fn native_deliveries(window: &NativeCalendarWindow, now_ms: i64) -> Vec<i64> {
+    let response = done("serialize the window", serde_json::to_value(window));
+    let rows = |name: &str| response[name].as_array().expect("a list of rows").clone();
+    let by_id = |rows: Vec<serde_json::Value>| -> BTreeMap<String, serde_json::Value> {
+        rows.into_iter()
+            .map(|row| (row["id"].as_str().expect("a row id").to_string(), row))
+            .collect()
+    };
+    let events = by_id(rows("events"));
+    let overrides = by_id(rows("overrides"));
+    let mut deliveries = Vec::new();
+    for occurrence in &window.occurrences {
+        let event = &events[&occurrence.template_id];
+        let status = occurrence
+            .override_id
+            .as_ref()
+            .and_then(|id| overrides[id]["status"].as_str())
+            .or_else(|| event["status"].as_str());
+        if status == Some("cancelled") {
+            continue;
+        }
+        let offsets: BTreeSet<i64> = event["notifications"]
+            .as_str()
+            .map_or_else(BTreeSet::new, |list| {
+                done("reminder offsets", serde_json::from_str(list))
+            });
+        let start = done(
+            "occurrence start",
+            chrono::DateTime::parse_from_rfc3339(&occurrence.start_time),
+        )
+        .timestamp_millis();
+        deliveries.extend(
+            offsets
+                .into_iter()
+                .filter(|minutes| *minutes >= 0)
+                .map(|minutes| start - minutes * 60_000)
+                .filter(|deadline| *deadline >= now_ms),
+        );
+    }
+    deliveries.sort_unstable();
+    deliveries
+}
+
+/// Events the Android reconcile plans ahead on this profile.
+fn planned_events(run: &Run) -> u32 {
+    if run.full {
+        PLANNED_EVENTS
+    } else {
+        TINY_PLANNED_EVENTS
+    }
+}
+
+/// Creates single events with one reminder each, spread evenly over the months the Android
+/// reconcile reads ahead, the way the Calendar's create panel saves them.
+async fn plan_events_ahead(run: &mut Run) {
+    let planned = planned_events(run);
+    let first_day = run.clock.anchor;
+    let days = (first_day + chrono::Months::new(RECONCILE_MONTHS) - first_day).num_days();
+    let pool = run.pool.clone();
+    for index in 0..planned {
+        let offset = i64::from(index) * days / i64::from(planned);
+        let day = first_day + chrono::Duration::days(1 + offset);
+        let hour = PLANNED_HOURS[index as usize % PLANNED_HOURS.len()];
+        let shown = day.to_string();
+        let edit = serde_json::json!({
+            "kind": "create",
+            "draft": {
+                "timing": {
+                    "startTime": format!("{day}T{hour:02}:00"),
+                    "endTime": format!("{day}T{:02}:00", hour + 1),
+                    "timezone": run.zone,
+                    "inputZone": run.zone,
+                    "allDay": false,
+                },
+                "recurrence": { "kind": "clear" },
+                "fields": [
+                    { "field": "title", "value": format!("Planned event {index}") },
+                    { "field": "notifications", "value": format!("[{PLANNED_REMINDER_MINUTES}]") },
+                ],
+            },
+        });
+        let command_id = run.operation_id("plan");
+        let (host, request) = edit_review(run, &command_id, &edit, &shown, &shown);
+        let reviewed = done("review the new event", preview_edit(host, request).await);
+        let request = reviewed_commit(&reviewed, &command_id, &edit);
+        let reply = done(
+            "create the event",
+            commit_edit(&pool, &run.zone, &request).await,
+        );
+        assert!(reply.receipt.changed, "the create added an event");
+    }
+}
+
+async fn notification_window(run: &mut Run, start: &str, end: &str) -> NativeCalendarWindow {
     let request = calendar_window_request(start, end, &run.zone, false);
     let pool = run.pool.clone();
     let window = run
@@ -123,7 +257,7 @@ async fn notification_window(run: &mut Run, start: &str, end: &str) -> u64 {
         )
         .await;
     record_window_rows(run, &window);
-    window.occurrences.len() as u64
+    window
 }
 
 /// Records the rows that cross to the frontend beside the occurrences of a window: the events
@@ -307,7 +441,33 @@ pub(super) async fn occurrence_edit(run: &mut Run) -> u64 {
             "fields": [],
         },
     });
-    let request: PreviewRequest = done(
+    let (host, request) = edit_review(run, &command_id, &edit, &start, &end);
+    let reviewed = run
+        .calls
+        .call(&pool, "calendar_preview_edit", preview_edit(host, request))
+        .await;
+    let request = reviewed_commit(&reviewed, &command_id, &edit);
+    let reply = run
+        .calls
+        .call(
+            &pool,
+            "calendar_commit_edit",
+            commit_edit(&pool, &run.zone, &request),
+        )
+        .await;
+    assert!(reply.receipt.changed, "the edit moved the occurrence");
+    render_window(run, &start, &end, false).await
+}
+
+/// The preview the edit controller asks for before it saves `edit`, over the shown dates.
+fn edit_review(
+    run: &Run,
+    command_id: &str,
+    edit: &serde_json::Value,
+    start: &str,
+    end: &str,
+) -> (SeededPreviewHost, PreviewRequest) {
+    let request = done(
         "preview request",
         serde_json::from_value(serde_json::json!({
             "commandId": command_id,
@@ -320,16 +480,21 @@ pub(super) async fn occurrence_edit(run: &mut Run) -> u64 {
         })),
     );
     let host = SeededPreviewHost {
-        pool: pool.clone(),
+        pool: run.pool.clone(),
         zone: run.zone.clone(),
         clock_ms: chrono::Utc::now().timestamp_millis(),
     };
-    let reviewed = run
-        .calls
-        .call(&pool, "calendar_preview_edit", preview_edit(host, request))
-        .await;
-    let reviewed = done("serialize the preview", serde_json::to_value(&reviewed));
-    let request: CommitRequest = done(
+    (host, request)
+}
+
+/// The save of the reviewed revision, as `api/calendar-edit.ts` sends it.
+fn reviewed_commit(
+    reviewed: &PreviewResponse,
+    command_id: &str,
+    edit: &serde_json::Value,
+) -> CommitRequest {
+    let reviewed = done("serialize the preview", serde_json::to_value(reviewed));
+    done(
         "commit request",
         serde_json::from_value(serde_json::json!({
             "vaultId": reviewed["vaultId"],
@@ -338,17 +503,7 @@ pub(super) async fn occurrence_edit(run: &mut Run) -> u64 {
             "reviewRevision": reviewed["preview"]["reviewRevision"],
             "edit": edit,
         })),
-    );
-    let reply = run
-        .calls
-        .call(
-            &pool,
-            "calendar_commit_edit",
-            commit_edit(&pool, &run.zone, &request),
-        )
-        .await;
-    assert!(reply.receipt.changed, "the edit moved the occurrence");
-    render_window(run, &start, &end, false).await
+    )
 }
 
 /// The database work of the Focus owner's Calendar save, in its order

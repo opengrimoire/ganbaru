@@ -13,10 +13,12 @@
 //! The actions read the clock as noon on the last seeded day. Two kinds of actions read the real
 //! clock instead and are marked in the report: an occurrence edit, which the product refuses in
 //! the past, and the work that takes no clock (the sync service, a Chat post, a Quick note
-//! save, a project checkpoint, and vault open). They run last, so the real date never reaches an
-//! action that reads the seeded one.
+//! save, a project checkpoint, and vault open). They run after the others, so the real date never
+//! reaches an action that reads the seeded one. The Android notification reconcile runs after
+//! everything else, because it plans a year of events that no other action may see.
 //!
-//! `pnpm -w run action-contracts -- run <tiny | y1 | y4> [label]` writes a report and
+//! `pnpm -w run action-contracts -- run <tiny | y1 | y4> [label] [action]` writes a report, of
+//! one action when it is named, and
 //! `pnpm -w run action-contracts -- compare [<report> <report>]` compares two.
 
 mod app;
@@ -44,6 +46,8 @@ const TIMED_PASSES: usize = 5;
 const PROFILE_VARIABLE: &str = "GANBARU_ACTION_PROFILE";
 /// Label of a run started by the command, part of its report file name.
 const LABEL_VARIABLE: &str = "GANBARU_ACTION_LABEL";
+/// The only action a run started by the command performs; unset for all of them.
+const ONLY_VARIABLE: &str = "GANBARU_ACTION_ONLY";
 
 /// One user action of the registry.
 struct ActionSpec {
@@ -88,18 +92,13 @@ const fn on_wall_clock(spec: ActionSpec) -> ActionSpec {
 }
 
 /// Every action, in the order a run performs them: reads before the writes that change what
-/// they see, and the real clock last.
+/// they see, then the real clock, and last the reconcile that plans its own events.
 const ACTIONS: &[ActionSpec] = &[
     bounded("calendar-week-render", "occurrences", "calendar_events"),
     bounded("calendar-week-focus", "occurrences", "calendar_events"),
     bounded("calendar-day-music", "occurrences", "calendar_events"),
     bounded(
         "calendar-week-notifications",
-        "occurrences",
-        "calendar_events",
-    ),
-    bounded(
-        "android-notification-reconcile",
         "occurrences",
         "calendar_events",
     ),
@@ -150,6 +149,11 @@ const ACTIONS: &[ActionSpec] = &[
         "notes_project_history_versions",
     )),
     on_wall_clock(whole("vault-open", "none", "")),
+    bounded(
+        "android-notification-reconcile",
+        "occurrences",
+        "calendar_events",
+    ),
 ];
 
 /// Performs one pass of the action `id` and returns its response rows.
@@ -161,7 +165,6 @@ async fn perform(id: &str, run: &mut Run) -> u64 {
         "calendar-week-focus" => Box::pin(planning::week_focus(run)).await,
         "calendar-day-music" => Box::pin(planning::day_music(run)).await,
         "calendar-week-notifications" => Box::pin(planning::week_notifications(run)).await,
-        "android-notification-reconcile" => Box::pin(planning::android_reconcile(run)).await,
         "focus-snapshot-no-run" => Box::pin(planning::focus_snapshot(run)).await,
         "projects-workspace-load" => Box::pin(planning::projects_workspace(run)).await,
         "project-list-page-1" => Box::pin(planning::list_first_page(run)).await,
@@ -195,6 +198,7 @@ async fn perform(id: &str, run: &mut Run) -> u64 {
         "quick-note-save" => Box::pin(content::quick_note_save(run)).await,
         "project-checkpoint" => Box::pin(content::project_checkpoint(run)).await,
         "vault-open" => Box::pin(app::vault_open(run)).await,
+        "android-notification-reconcile" => Box::pin(planning::android_reconcile(run)).await,
         other => panic!("{other} has no action function"),
     }
 }
@@ -299,8 +303,8 @@ impl Run {
     }
 }
 
-/// Performs every action on a private copy of the seeded vault of `profile`.
-async fn run_actions(profile: SeedProfile) -> RunReport {
+/// Performs `actions` in order on a private copy of the seeded vault of `profile`.
+async fn run_actions(profile: SeedProfile, actions: &[ActionSpec]) -> RunReport {
     let options = SeedOptions::standalone(profile);
     let seeded = done("seed the vault", seeded_database(options).await);
     let root = seeded
@@ -356,8 +360,8 @@ async fn run_actions(profile: SeedProfile) -> RunReport {
         edit_series_start: None,
         service: None,
     };
-    let mut reports = Vec::with_capacity(ACTIONS.len());
-    for spec in ACTIONS {
+    let mut reports = Vec::with_capacity(actions.len());
+    for spec in actions {
         let report = run.measure(spec).await;
         println!(
             "{:34} {:>6} statements {:>8} rows {:>3} writes {:>12} steps {:>12} bytes read {:>10} bytes {:>6} {} {:>10.2} ms",
@@ -395,7 +399,7 @@ async fn run_actions(profile: SeedProfile) -> RunReport {
 
 #[test]
 fn every_action_reports_on_the_tiny_vault() {
-    let report = block_on(run_actions(SeedProfile::Tiny));
+    let report = block_on(run_actions(SeedProfile::Tiny, ACTIONS));
     let reported: BTreeSet<&str> = report.actions.iter().map(|action| action.id).collect();
     let registered: BTreeSet<&str> = ACTIONS.iter().map(|action| action.id).collect();
     assert_eq!(
@@ -427,6 +431,13 @@ fn write_action_contract_report_from_the_environment() {
         |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set"));
     let profile = done("profile", SeedProfile::parse(&variable(PROFILE_VARIABLE)));
     let label = variable(LABEL_VARIABLE);
-    let report = block_on(run_actions(profile));
+    let actions = std::env::var(ONLY_VARIABLE).map_or(ACTIONS, |only| {
+        let index = ACTIONS
+            .iter()
+            .position(|action| action.id == only)
+            .unwrap_or_else(|| panic!("{only} is not a registered action"));
+        &ACTIONS[index..=index]
+    });
+    let report = block_on(run_actions(profile, actions));
     println!("wrote {}", report.write(&label).display());
 }

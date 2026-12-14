@@ -190,9 +190,10 @@ Record only numbers from `--commit <commit>`, which builds a clean checkout in a
 
 ## Action contracts
 
-`pnpm -w run action-contracts -- run <tiny | y1 | y4> [label]` performs the registered user actions on a private copy of a seeded vault, each with the backend calls the frontend makes for it, and writes statements, rows fetched, write transactions, SQLite steps, database bytes read, response bytes and rows, and the median time to `target/action-contracts/`. `pnpm -w run action-contracts -- compare` prints `y1` against `y4` with the ratio per action; given two reports of one profile, it checks that their counts match.
+`pnpm -w run action-contracts -- run <tiny | y1 | y4> [label] [action]` performs the registered user actions, or only the named one, on a private copy of a seeded vault, each with the backend calls the frontend makes for it, and writes statements, rows fetched, write transactions, SQLite steps, database bytes read, response bytes and rows, and the median time to `target/action-contracts/`. `pnpm -w run action-contracts -- compare` prints `y1` against `y4` with the ratio per action; given two reports of one profile, it checks that their counts match.
 
-- Growth is judged by SQLite steps, because they cover rows a statement reads and discards and do not measure time. Statements, rows, and write transactions repeat exactly, while steps may differ by a few hundred in an action of millions. Rows fetched alone miss a scan that returns one row.
+- Growth is judged by SQLite steps, because they cover rows a statement reads and discards and do not measure time. Statements, rows, write transactions, and response sizes must repeat exactly, while a step count that moves by at most 0.01 percent is printed as a note. Rows fetched alone miss a scan that returns one row.
+- The seeder plans almost nothing after its last day, so the Android notification reconcile first creates 1,000 future events with a reminder each through the product's save path, on every full profile alike. It runs last, so no other action sees them.
 - Database bytes read start from an empty page cache in every call, so they are the page data the call brings into memory or pushes through it, not the size of its rows. A repeated run may differ by a few pages, because rows get random ids. Only Linux reports them.
 - Times come from a test build, so they are comparable only between reports of the same machine.
 - A cost never fails the run. Plan regressions fail in the hot query registry instead.

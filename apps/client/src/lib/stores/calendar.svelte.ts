@@ -12,9 +12,14 @@ import {
   nativeCalendarEventsInWindow,
   type CalendarExpansionDiagnostic,
 } from "$lib/stores/calendar/native-window";
-import { adjacentCalendarWindowRequests, calendarWindowCovers } from "$lib/stores/calendar/window-prefetch";
 import {
-  BoundedWindowCache,
+  adjacentCalendarWindowRequests,
+  calendarWindowCovers,
+  windowsAroundShown,
+  type CalendarWindowRange,
+} from "$lib/stores/calendar/window-prefetch";
+import { WindowRowCache } from "$lib/stores/calendar/window-cache";
+import {
   LatestWindowLoadCoordinator,
   type WindowLoadEvent,
   type WindowLoadOutcome,
@@ -62,7 +67,16 @@ import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { registerCalendarEventProjectAssignmentHandler } from "$lib/projects/calendar-assignments";
 import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 
-const WINDOW_CACHE_LIMIT = 12;
+/**
+ * Event rows the cached windows may hold together, template rows and occurrences alike. A month of a busy calendar
+ * (about 17 single events a day and 40 recurring series) holds about 2,000 rows and a week about 450. The budget
+ * covers the windows month browsing always keeps, which are the shown month, both neighbours, and the current one,
+ * or in week browsing the same months with several weeks around them.
+ */
+export const CALENDAR_WINDOW_ROW_BUDGET = 8_000;
+
+/** Views whose windows are smaller than a month, so the cached current month serves them. */
+const VIEWS_INSIDE_MONTH = ["day", "workweek", "week"] as const satisfies readonly CalendarViewMode[];
 
 type CalendarWindowLoadMode = "apply" | "ensure" | "prefetch";
 
@@ -96,10 +110,16 @@ interface CalendarWindowPane {
   reloadCurrentWindow(): Promise<void>;
   /** Read `windowStart` to `windowEnd` from the database and show it. */
   reloadWindow(windowStart: Temporal.PlainDate, windowEnd: Temporal.PlainDate): Promise<void>;
+  /** The loaded window the pane draws from, if it shows one. */
+  shownWindow(): (CalendarWindowRange & { renderZone: string }) | null;
 }
 
 /** Loaded windows every pane reads, so one pane's loads and prefetches serve the other too. */
-const windowCache = new BoundedWindowCache<CalendarWindowSnapshot>(WINDOW_CACHE_LIMIT);
+const windowCache = new WindowRowCache<CalendarWindowSnapshot>({
+  rowBudget: CALENDAR_WINDOW_ROW_BUDGET,
+  rowsOf: (snapshot) => snapshot.sourceEvents.length + snapshot.windowEvents.length,
+  protectedKeys: protectedWindowKeys,
+});
 let sourceVersion = 0;
 let totalEventCount = $state(0);
 const panes: CalendarWindowPane[] = [];
@@ -121,6 +141,28 @@ function calendarWindowKey(
   return `${renderZone}:${windowStart.toString()}:${windowEnd.toString()}`;
 }
 
+/** Cached windows that always stay: what each pane shows, the windows around it, and the ones holding today. */
+function protectedWindowKeys(): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const pane of panes) {
+    const shown = pane.shownWindow();
+    if (!shown) continue;
+    for (const range of [shown, ...windowsAroundShown(shown)]) {
+      keys.add(calendarWindowKey(range.start, range.end, shown.renderZone));
+    }
+  }
+  const today = new Date();
+  const todayKey = (mode: CalendarViewMode): string => {
+    const range = computeViewWindow(today, mode);
+    return calendarWindowKey(range.start, range.end, localTimezone());
+  };
+  const currentMonthKey = todayKey("month");
+  keys.add(currentMonthKey);
+  if (windowCache.has(currentMonthKey)) return keys;
+  for (const mode of VIEWS_INSIDE_MONTH) keys.add(todayKey(mode));
+  return keys;
+}
+
 function findCachedWindowCovering(
   windowStart: Temporal.PlainDate,
   windowEnd: Temporal.PlainDate,
@@ -136,12 +178,13 @@ function windowQueueKey(mode: CalendarWindowLoadMode, key: string): string {
   return `${sourceVersion}:${mode}:${key}`;
 }
 
-function rememberWindowSnapshot(snapshot: CalendarWindowSnapshot): void {
-  windowCache.set(snapshot.key, snapshot);
+function rememberWindowSnapshot(snapshot: CalendarWindowSnapshot, mode: CalendarWindowLoadMode): void {
+  windowCache.set(snapshot.key, snapshot, { shown: mode !== "prefetch" });
   perfMark("window.cache-put", {
     rows: snapshot.sourceEvents.length,
     expanded: snapshot.windowEvents.length,
     size: windowCache.size,
+    cachedRows: windowCache.rows,
   });
 }
 
@@ -182,10 +225,13 @@ interface CalendarWindowStoreOptions {
 }
 
 function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions) {
-  /** DB-backed template events for the current render window plus recurring templates. */
-  let sourceEvents = $state<CalendarEvent[]>([]);
-  let windowEvents = $state<CalendarEvent[]>([]);
-  let expansionDiagnostics = $state<CalendarExpansionDiagnostic[]>([]);
+  /**
+   * DB-backed template events for the current render window plus recurring templates. Window rows are replaced and
+   * never edited, so they stay plain objects shared with the cache.
+   */
+  let sourceEvents = $state.raw<CalendarEvent[]>([]);
+  let windowEvents = $state.raw<CalendarEvent[]>([]);
+  let expansionDiagnostics = $state.raw<CalendarExpansionDiagnostic[]>([]);
   let omittedTemplateCount = $state(0);
   // Whether a window is shown, stale, failed, or loading in the foreground. After a committed change clears the
   // cache, the last window stays on screen until its reload settles, so the grid never paints empty between
@@ -233,6 +279,9 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
       await loadWindowIntoState(target.start, target.end, false, true);
     },
     reloadWindow: (windowStart, windowEnd) => loadWindowIntoState(windowStart, windowEnd, false, true),
+    shownWindow: () => currentWindowStart && currentWindowEnd && currentWindowRenderZone !== null
+      ? { start: currentWindowStart, end: currentWindowEnd, renderZone: currentWindowRenderZone }
+      : null,
   };
   panes.push(pane);
 
@@ -299,6 +348,7 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
     currentWindowStart = snapshot.windowStart;
     currentWindowEnd = snapshot.windowEnd;
     currentWindowSourceVersion = sourceVersion;
+    windowCache.markShown(snapshot.key);
     setWindowPhase(calendarWindowShown(readWindowPhase()));
     clearPanelEventCache();
     indexVersion++;
@@ -407,7 +457,7 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
       omittedTemplateCount: mapped.omittedTemplateCount,
       totalEventCount: mapped.totalEventCount ?? totalEventCount,
     };
-    rememberWindowSnapshot(snapshot);
+    rememberWindowSnapshot(snapshot, mode);
 
     if (mode === "apply") {
       applyWindowSnapshot(snapshot);
@@ -438,7 +488,7 @@ function createCalendarWindowStore({ bootsWithApp }: CalendarWindowStoreOptions)
       && currentWindowKey === key) return;
     if (!force && !markBoot && currentWindowCovers(windowStart, windowEnd, renderZone)) return;
     if (!force && !markBoot) {
-      const cached = windowCache.get(key) ?? findCachedWindowCovering(windowStart, windowEnd, renderZone);
+      const cached = windowCache.peek(key) ?? findCachedWindowCovering(windowStart, windowEnd, renderZone);
       if (cached) {
         prefetchGeneration++;
         windowLoadCoordinator.supersedePending();

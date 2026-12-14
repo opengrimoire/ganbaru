@@ -615,7 +615,7 @@ fn partial_refresh_keeps_unseen_locations_available_and_reports_uncertainty() {
         )
         .await
         .unwrap();
-        let mut artwork_cache = traversal::ArtworkCache::new();
+        let mut artwork_cache = crate::artwork::ArtworkFolderCache::default();
         let evidence = traversal::inspect_media(&root, "seen.mp3", &mut artwork_cache).unwrap();
         persistence::reconcile_batch(&pool, &partial, initial_progress.generation, &[evidence])
             .await
@@ -947,6 +947,60 @@ fn interrupted_refreshes_settle_when_the_vault_opens() {
         .await
         .unwrap();
         assert_eq!(available, "available");
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn unchanged_rescan_follows_the_images_around_the_files() {
+    crate::test_support::block_on(async {
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        let pool = migrated_pool().await;
+        seed_root(&pool).await;
+        let root = temporary_root("covers");
+        fs::write(root.join("track.mp3"), id3_title("Track")).unwrap();
+        let mut stored = Vec::new();
+        let steps: [&dyn Fn(); 3] = [
+            &|| {},
+            &|| {
+                fs::create_dir(root.join("Scans")).unwrap();
+                fs::write(root.join("Scans/Front.png"), PNG).unwrap();
+            },
+            &|| fs::rename(root.join("Scans/Front.png"), root.join("cover.png")).unwrap(),
+        ];
+        for (index, step) in steps.iter().enumerate() {
+            step();
+            if index == 1 {
+                sqlx::query("DELETE FROM sync_capture")
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let request = request(
+                &format!("covers-{index}"),
+                &root,
+                1_700_000_000_000 + i64::try_from(index).unwrap() * 100_000,
+            );
+            prepare(&pool, &request).await.unwrap();
+            run_prepared(&pool, request).await.unwrap();
+            let cover: (Option<String>, i64) = sqlx::query_as(
+                "SELECT original_artwork_identity, version FROM music_library_items",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            stored.push(cover);
+        }
+        let version = stored[0].1;
+        assert_eq!(
+            stored,
+            [
+                (None, version),
+                (Some("sidecar:Scans/Front.png".to_string()), version),
+                (Some("sidecar:cover.png".to_string()), version),
+            ]
+        );
+        assert_eq!(capture_count(&pool).await, 0, "covers stay on this device");
         fs::remove_dir_all(root).unwrap();
     });
 }

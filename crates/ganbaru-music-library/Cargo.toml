@@ -14,6 +14,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+base64 = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
 ganbaru-db = { workspace = true }
 ganbaru-image-metadata = { workspace = true }

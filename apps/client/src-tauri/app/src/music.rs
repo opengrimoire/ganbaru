@@ -8,7 +8,7 @@ use path_authority::{MusicPathKind, authorize, grant_path};
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     fs,
     path::{Path, PathBuf},
 };
@@ -51,7 +51,8 @@ pub(crate) use media_server::setup_youtube_host;
 
 #[cfg(desktop)]
 use ganbaru_music_library::artwork::{
-    ArtworkImage, extract_embedded_artwork, find_track_artwork, read_artwork_file,
+    ArtworkFolderCache, ArtworkImage, extract_embedded_artwork, find_track_artwork,
+    read_artwork_file,
 };
 #[cfg(not(target_os = "ios"))]
 use ganbaru_music_library::managed_artwork;
@@ -716,7 +717,7 @@ fn scan_media_folder_with_cancel(
     let mut queue = VecDeque::from([folder.to_path_buf()]);
     let mut tracks = Vec::new();
     let mut truncated = false;
-    let mut artwork_cache: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    let mut artwork_cache = ArtworkFolderCache::default();
 
     while let Some(directory) = queue.pop_front() {
         if is_cancelled() {

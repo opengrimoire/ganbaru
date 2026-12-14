@@ -1,12 +1,11 @@
 use rodio::{Decoder, Source};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::fs::{self, File, ReadDir};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::artwork::{extract_embedded_artwork, find_track_artwork};
+use crate::artwork::{ArtworkFolderCache, extract_embedded_artwork, find_track_artwork};
 use crate::validation::bounded_item_description;
 
 use super::super::MusicMediaKind;
@@ -15,8 +14,6 @@ use super::metadata::{LocalTags, read_container_duration_ms, read_tags};
 pub(super) const DISCOVERY_BATCH_SIZE: usize = 128;
 pub(super) const RECONCILE_BATCH_SIZE: i64 = 256;
 const FINGERPRINT_SAMPLE_BYTES: usize = 64 * 1024;
-
-pub(crate) type ArtworkCache = HashMap<PathBuf, Vec<PathBuf>>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum DiscoveredEntryKind {
@@ -117,7 +114,7 @@ fn modified_at_ms(metadata: &fs::Metadata) -> Option<i64> {
 pub(crate) fn inspect_media(
     root: &Path,
     relative_path: &str,
-    artwork_cache: &mut ArtworkCache,
+    artwork_cache: &mut ArtworkFolderCache,
 ) -> Result<LocalMediaEvidence, String> {
     let path = join_relative(root, relative_path)?;
     let metadata = fs::metadata(&path)
@@ -149,25 +146,8 @@ pub(crate) fn inspect_media(
             LocalTags::default()
         }
     };
-    let embedded_artwork = match extract_embedded_artwork(&path) {
-        Ok(artwork) => artwork,
-        Err(error) => {
-            metadata_issues.push(error);
-            None
-        }
-    };
-    let original_artwork_identity = match embedded_artwork {
-        Some(artwork) => {
-            let mut hasher = Sha256::new();
-            hasher.update(artwork.content_type.as_bytes());
-            hasher.update(&artwork.bytes);
-            Some(format!("embedded:sha256:{:x}", hasher.finalize()))
-        }
-        None => find_track_artwork(&path, root, artwork_cache)
-            .map(|artwork_path| normalized_relative_path(root, &artwork_path))
-            .transpose()?
-            .map(|relative| format!("sidecar:{relative}")),
-    };
+    let (original_artwork_identity, artwork_issue) = artwork_identity(root, &path, artwork_cache)?;
+    metadata_issues.extend(artwork_issue);
     Ok(LocalMediaEvidence {
         relative_path: relative_path.to_string(),
         title: tags.title.unwrap_or_else(|| fallback_title(&path)),
@@ -182,6 +162,41 @@ pub(crate) fn inspect_media(
         lightweight_fingerprint: lightweight_fingerprint(&path, metadata.len())?,
         metadata_issue: (!metadata_issues.is_empty()).then(|| metadata_issues.join(" ")),
     })
+}
+
+/// Finds the cover of a media file that is already cataloged.
+pub(super) fn resolve_artwork_identity(
+    root: &Path,
+    relative_path: &str,
+    artwork_cache: &mut ArtworkFolderCache,
+) -> Result<Option<String>, String> {
+    let path = join_relative(root, relative_path)?;
+    artwork_identity(root, &path, artwork_cache).map(|(identity, _)| identity)
+}
+
+/// Returns the identity of the embedded cover of a media file or else of the one found near it,
+/// with the problem that kept an embedded cover from being read.
+fn artwork_identity(
+    root: &Path,
+    path: &Path,
+    artwork_cache: &mut ArtworkFolderCache,
+) -> Result<(Option<String>, Option<String>), String> {
+    let issue = match extract_embedded_artwork(path) {
+        Ok(Some(artwork)) => {
+            let mut hasher = Sha256::new();
+            hasher.update(artwork.content_type.as_bytes());
+            hasher.update(&artwork.bytes);
+            let identity = format!("embedded:sha256:{:x}", hasher.finalize());
+            return Ok((Some(identity), None));
+        }
+        Ok(None) => None,
+        Err(error) => Some(error),
+    };
+    let identity = find_track_artwork(path, root, artwork_cache)
+        .map(|artwork_path| normalized_relative_path(root, &artwork_path))
+        .transpose()?
+        .map(|relative| format!("sidecar:{relative}"));
+    Ok((identity, issue))
 }
 
 pub(crate) fn strong_fingerprint(path: &Path) -> Result<String, String> {

@@ -5,12 +5,13 @@ mod traversal;
 
 pub(crate) use traversal::strong_fingerprint as strong_fingerprint_for_repair;
 pub(super) use traversal::{
-    ArtworkCache as RelinkArtworkCache, LocalMediaEvidence as RelinkMediaEvidence,
-    inspect_media as inspect_for_relink,
+    LocalMediaEvidence as RelinkMediaEvidence, inspect_media as inspect_for_relink,
 };
 
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
+
+use crate::artwork::ArtworkFolderCache;
 
 use super::{
     MusicLibraryError, MusicLibraryResult, MusicLocalRefreshRequest, MusicRefreshJobProgress,
@@ -160,9 +161,15 @@ async fn catalog(
                 (relative_path, stat)
             })
             .collect();
-        let paths =
+        let batch =
             persistence::record_unchanged_batch(pool, request, generation, observed).await?;
-        let inspected = inspect_batch(root, &paths)?;
+        let covers = run_batch(&batch.without_embedded_cover, |relative_path, cache| {
+            traversal::resolve_artwork_identity(root, relative_path, cache)
+        })?;
+        persistence::record_artwork_batch(pool, request, covers).await?;
+        let inspected = run_batch(&batch.changed, |relative_path, cache| {
+            traversal::inspect_media(root, relative_path, cache)
+        })?;
         let mut evidence = Vec::with_capacity(inspected.len());
         for (relative_path, result) in inspected {
             match result {
@@ -183,10 +190,11 @@ fn inspection_worker_count(item_count: usize, available_parallelism: usize) -> u
     item_count.min(available_parallelism.clamp(1, 4)).max(1)
 }
 
-fn inspect_batch<'a>(
-    root: &'a Path,
-    paths: &'a [String],
-) -> MusicLibraryResult<Vec<(&'a str, Result<traversal::LocalMediaEvidence, String>)>> {
+/// Runs `inspect` for every path on a few workers, each with its own folder listings.
+fn run_batch<T: Send>(
+    paths: &[String],
+    inspect: impl Fn(&str, &mut ArtworkFolderCache) -> Result<T, String> + Sync,
+) -> MusicLibraryResult<Vec<(&str, Result<T, String>)>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -195,18 +203,19 @@ fn inspect_batch<'a>(
         .unwrap_or(1);
     let worker_count = inspection_worker_count(paths.len(), available);
     let chunk_size = paths.len().div_ceil(worker_count);
+    let inspect = &inspect;
     std::thread::scope(|scope| {
         let handles = paths
             .chunks(chunk_size)
             .map(|chunk| {
                 scope.spawn(move || {
-                    let mut artwork_cache = traversal::ArtworkCache::new();
+                    let mut artwork_cache = ArtworkFolderCache::default();
                     chunk
                         .iter()
                         .map(|relative_path| {
                             (
                                 relative_path.as_str(),
-                                traversal::inspect_media(root, relative_path, &mut artwork_cache),
+                                inspect(relative_path, &mut artwork_cache),
                             )
                         })
                         .collect::<Vec<_>>()

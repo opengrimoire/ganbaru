@@ -2066,6 +2066,7 @@ dependencies = [
 name = "ganbaru-music-library"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "ganbaru-atomic-files",
  "ganbaru-db",
  "ganbaru-image-metadata",

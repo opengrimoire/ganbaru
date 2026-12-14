@@ -175,6 +175,22 @@ export const DEFAULT_TITLE_BAR_VISIBILITY: TitleBarVisibility = Object.freeze({
   compactTabs: false,
 });
 
+/** Every icon of the title bar's movable row, in the order it starts with. The window controls and "More" stay fixed. */
+export const TITLE_BAR_ICON_IDS = [
+  "updates",
+  "pomodoro",
+  "syncDevices",
+  "quickNotes",
+  "music",
+  "theme",
+  "performance",
+  "help",
+  "notifications",
+  "settings",
+] as const;
+
+export type TitleBarIconId = (typeof TITLE_BAR_ICON_IDS)[number];
+
 /**
  * Clamp an arbitrary number into the supported font-scale range. Non-finite
  * inputs fall back to the default scale.
@@ -387,6 +403,22 @@ export function parseFocusPauseNotificationIntervalMinutes(
   fallback: FocusPauseNotificationIntervalMinutes,
 ): FocusPauseNotificationIntervalMinutes {
   return isFocusPauseNotificationIntervalMinutes(value) ? value : fallback;
+}
+
+/**
+ * Normalize a persisted title bar icon order. Unknown and repeated ids are dropped, and an icon the stored order does
+ * not know takes the place right after the icon it follows by default.
+ */
+export function parseTitleBarOrder(value: unknown): TitleBarIconId[] {
+  const stored: readonly unknown[] = Array.isArray(value) ? value : [];
+  const order = TITLE_BAR_ICON_IDS.filter((id) => stored.includes(id))
+    .sort((left, right) => stored.indexOf(left) - stored.indexOf(right));
+  TITLE_BAR_ICON_IDS.forEach((id, index) => {
+    if (order.includes(id)) return;
+    const previous = TITLE_BAR_ICON_IDS[index - 1];
+    order.splice(previous === undefined ? 0 : order.indexOf(previous) + 1, 0, id);
+  });
+  return order;
 }
 
 /**

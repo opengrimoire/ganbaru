@@ -22,6 +22,8 @@ The + and Ctrl+T add a real tab titled "New tab" with an empty page and the addr
 
 Tabs size like browser tabs: each has the same fixed width and all of them shrink evenly only when the bar runs out of room, dropping the inactive close button, then the label, as they narrow. Only when they no longer fit at their narrowest does the strip show just the active tab, with the address field listing every tab. The compact tabs setting shows icons only at any size, and a strip of empty title bar stays free for moving the window.
 
+The icons between the tabs and the window controls can be dragged along the bar to reorder them, and right-clicking the bar lists the ones that can be hidden in that same order. The order and the hidden icons are kept per device, and hidden icons keep their place for when they show again. The window controls, and the menu that takes the icons a narrow window has no room for, stay fixed at the end.
+
 A tab's context menu follows a browser's: a new tab to the right, adding the tab to a new or existing group or removing it from one, [split view](#split-view), moving it into a new window, reload, duplicate, pin, closing it, other tabs, or the tabs to its right, and reopening a closed tab. Grouped tabs sit together behind a colored, named group chip whose menu renames, recolors, ungroups, or closes the group. Pinned tabs keep to the start of the strip, outside every group.
 
 ## Split view

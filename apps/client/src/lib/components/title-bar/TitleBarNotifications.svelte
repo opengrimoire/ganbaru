@@ -79,7 +79,7 @@
     {/if}
   </button>
 {:else}
-  <span bind:this={anchor} class="-ms-0.5 h-7 w-0" aria-hidden="true"></span>
+  <span bind:this={anchor} class="block h-7 w-0" aria-hidden="true"></span>
 {/if}
 
 {#if open}

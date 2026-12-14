@@ -50,8 +50,11 @@
    * opens a panel with the release notes and the actions to apply each one.
    */
   let {
+    visible = $bindable(false),
     onOpened,
   }: {
+    /** Whether there is an update to show, which this control decides. */
+    visible?: boolean;
     /** Called when the panel opens, so other title bar menus can close. */
     onOpened?: () => void;
   } = $props();
@@ -88,7 +91,7 @@
       : []),
   ]);
   const otherDevices = $derived(otherDeviceUpdates(sync.status.builds, sync.status.versions, ownVersion, updates.latestVersion));
-  const visible = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
+  const hasUpdates = $derived(showApp || cliEntries.length > 0 || syncNeed !== "none" || otherDevices.length > 0);
   const triggerLabel = $derived(showApp || cliEntries.length > 0 ? t("updates.panel.trigger") : (syncHeadline ?? t("updates.panel.trigger")));
   /** The server whose update steps are open, with the release it should run. */
   let serverUpdate = $state<{ role: ServerRole; version: string | null } | null>(null);
@@ -99,8 +102,9 @@
   const runnableCli = $derived(runnableCliUpdates(cliEntries));
   const showUpdateAll = $derived(offersUpdateAll(appSelfUpdate, runnableCli.length));
 
-  $effect(() => {
-    if (!visible) open = false;
+  $effect.pre(() => {
+    visible = hasUpdates;
+    if (!hasUpdates) open = false;
   });
 
   $effect(() => sync.subscribe());
@@ -229,7 +233,7 @@
   });
 </script>
 
-{#if visible}
+{#if hasUpdates}
   <div class="relative shrink-0">
     <button
       type="button"

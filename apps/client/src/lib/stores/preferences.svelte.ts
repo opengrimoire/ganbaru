@@ -41,6 +41,7 @@ import {
   type LanguagePreference,
   type ContactTrustDuration,
   type TitleBarControlId,
+  type TitleBarIconId,
   type TitleBarVisibility,
   clampFocusIdleThresholdMinutes,
   clampFontScale,
@@ -57,6 +58,7 @@ import {
   parseFocusBreakExtensionLimit,
   parseFocusBreakSoundIntervalSeconds,
   parseFocusPauseNotificationIntervalMinutes,
+  parseTitleBarOrder,
   parseTitleBarVisibility,
   normalizeProfileDisplayName,
   normalizeProfileFullName,
@@ -133,6 +135,7 @@ const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
 const NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.notesShowPropertyIcons";
 const PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.projectsShowPropertyIcons";
 const TITLE_BAR_VISIBILITY_CONFIG_KEY = "preferences.titleBarVisibility";
+const TITLE_BAR_ORDER_CONFIG_KEY = "preferences.titleBarOrder";
 const CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.invite";
 const CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.message";
 
@@ -313,6 +316,10 @@ function loadSavedContactTrustDuration(key: string): ContactTrustDuration {
   return isContactTrustDuration(saved) ? saved : DEFAULT_CONTACT_TRUST_DURATION;
 }
 
+function loadSavedTitleBarOrder(): TitleBarIconId[] {
+  return parseTitleBarOrder(getConfigKey<unknown>(TITLE_BAR_ORDER_CONFIG_KEY, undefined));
+}
+
 function loadSavedTitleBarVisibility(): TitleBarVisibility {
   const saved = getConfigKey<unknown>(TITLE_BAR_VISIBILITY_CONFIG_KEY, undefined);
   return parseTitleBarVisibility(saved);
@@ -405,6 +412,7 @@ let projectsShowPropertyIcons = $state<boolean>(
   loadSavedBooleanPreference(PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS),
 );
 let titleBarVisibility = $state<TitleBarVisibility>(loadSavedTitleBarVisibility());
+let titleBarOrder = $state.raw<readonly TitleBarIconId[]>(loadSavedTitleBarOrder());
 let contactsInviteTrustDefault = $state<ContactTrustDuration>(
   loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY),
 );
@@ -496,6 +504,7 @@ export function reloadSavedPreferences(): void {
     DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS,
   );
   titleBarVisibility = loadSavedTitleBarVisibility();
+  titleBarOrder = loadSavedTitleBarOrder();
   contactsInviteTrustDefault = loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY);
   contactsMessageTrustDefault = loadSavedContactTrustDuration(CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY);
   applyPreferencesToDom();
@@ -770,6 +779,12 @@ function toggleTitleBarControl(id: TitleBarControlId): void {
   setTitleBarControlVisible(id, !titleBarVisibility[id]);
 }
 
+/** Reorder the title bar icons, keeping every icon exactly once. */
+function setTitleBarOrder(order: readonly string[]): void {
+  titleBarOrder = parseTitleBarOrder(order);
+  setConfigKey(TITLE_BAR_ORDER_CONFIG_KEY, [...titleBarOrder]);
+}
+
 function resetTitleBarVisibility(): void {
   titleBarVisibility = { ...DEFAULT_TITLE_BAR_VISIBILITY };
   setConfigKey(TITLE_BAR_VISIBILITY_CONFIG_KEY, titleBarVisibility);
@@ -922,6 +937,10 @@ export function getPreferences() {
     get projectsShowPropertyIcons(): boolean {
       return projectsShowPropertyIcons;
     },
+    /** Every title bar icon in the order it shows, hidden ones included. */
+    get titleBarOrder(): readonly TitleBarIconId[] {
+      return titleBarOrder;
+    },
     get titleBarVisibility(): TitleBarVisibility {
       return titleBarVisibility;
     },
@@ -973,6 +992,7 @@ export function getPreferences() {
     setProjectsShowPropertyIcons,
     setTitleBarControlVisible,
     toggleTitleBarControl,
+    setTitleBarOrder,
     setContactsInviteTrustDefault,
     setContactsMessageTrustDefault,
     resetFontFamily() {

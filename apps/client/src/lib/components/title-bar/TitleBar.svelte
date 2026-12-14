@@ -8,7 +8,7 @@
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
-  import type { TitleBarControlId } from "$lib/stores/preference-options";
+  import type { TitleBarControlId, TitleBarIconId } from "$lib/stores/preference-options";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getWorkspaceTabs, type WorkspaceTabDetachBlock } from "$lib/stores/workspace-tabs.svelte";
   import { workspaceTabGroupLabel } from "$lib/workspace-tabs/presentation";
@@ -25,8 +25,7 @@
   import { resetLocalData } from "$lib/vault/state";
   import TitleBarOverlayHost from "./TitleBarOverlayHost.svelte";
   import TitleBarTabs from "./TitleBarTabs.svelte";
-  import TitleBarMediaControls from "./TitleBarMediaControls.svelte";
-  import TitleBarUtilityControls from "./TitleBarUtilityControls.svelte";
+  import TitleBarIcons from "./TitleBarIcons.svelte";
   import { createTitleBarWindowController } from "./window-controller.svelte";
   import { createTitleBarTabWindowController } from "./tab-window-controller";
   import TitleBarMenus, { type TabMenuTarget, type TabSplitMenu } from "./TitleBarMenus.svelte";
@@ -86,7 +85,7 @@
   let tabContextMenuStyle = $state("");
   let tabContextId = $state<string | null>(null);
   let titleBarTabs: { handleWheel: (event: WheelEvent) => void; editGroup: (groupId: string) => void } | undefined;
-  let mediaControls: { handleVolumeWheel: (event: WheelEvent) => void } | undefined;
+  let titleBarIcons: { handleVolumeWheel: (event: WheelEvent) => void } | undefined;
   /** Empty title bar space after the tabs, whose end is as far right as a dragged tab may slide. */
   let tabTrackEnd: HTMLDivElement | undefined = $state();
   const settingsLauncher = getSettingsLauncher();
@@ -387,7 +386,7 @@
     },
   });
 
-  const titleBarControls: { id: TitleBarControlId; label: () => string; shortcut?: string }[] = [
+  const titleBarControlOptions: { id: Extract<TitleBarControlId, TitleBarIconId>; label: () => string; shortcut?: string }[] = [
     { id: "pomodoro", label: () => t("titleBar.control.pomodoro") },
     { id: "music", label: () => t("titleBar.control.music"), shortcut: TITLE_BAR_SHORTCUTS.music },
     { id: "theme", label: () => t("titleBar.control.theme"), shortcut: TITLE_BAR_SHORTCUTS.themeToggle },
@@ -395,6 +394,10 @@
     { id: "notifications", label: () => t("titleBar.control.notifications"), shortcut: TITLE_BAR_SHORTCUTS.notifications },
     { id: "settings", label: () => t("titleBar.control.settings"), shortcut: TITLE_BAR_SHORTCUTS.settings },
   ];
+  /** The icons that can be hidden, in the order the title bar shows them. */
+  const titleBarControls = $derived(
+    preferences.titleBarOrder.flatMap((id) => titleBarControlOptions.filter((control) => control.id === id)),
+  );
 
   const TITLE_BAR_MENU_MAX_WIDTH = FLOATING_WIDTH.lg;
   const TAB_CONTEXT_MENU_MAX_WIDTH = 260;
@@ -418,11 +421,7 @@
     return ids;
   });
   const overflowActionControls = $derived(
-    titleBarControls.filter((control) =>
-      control.id !== "compactTabs"
-      && preferences.titleBarVisibility[control.id]
-      && compactOverflowIds.has(control.id),
-    ),
+    titleBarControls.filter((control) => preferences.titleBarVisibility[control.id] && compactOverflowIds.has(control.id)),
   );
   function titleBarControlVisible(id: TitleBarControlId): boolean {
     return preferences.titleBarVisibility[id] && !compactOverflowIds.has(id);
@@ -613,7 +612,7 @@
   <TitleBarTabs
     bind:this={titleBarTabs}
     pomodoroMenuOpen={showPomodoroMenu}
-    onVolumeWheel={(event) => mediaControls?.handleVolumeWheel(event)}
+    onVolumeWheel={(event) => titleBarIcons?.handleVolumeWheel(event)}
     onOpenContextMenu={openTabContextMenu}
     trackEnd={tabTrackEnd}
   />
@@ -622,57 +621,48 @@
   <div bind:this={tabTrackEnd} data-tauri-drag-region class="min-w-8 flex-1 self-stretch"></div>
 
   <!-- Utility buttons -->
-  <div class="flex shrink-0 items-center gap-0.5">
-    <TitleBarMediaControls
-      bind:this={mediaControls}
-      showPomodoro={titleBarControlVisible("pomodoro")}
-      showMusic={titleBarControlVisible("music")}
-      quickNotesOpen={showQuickNotes}
-      musicPanelOpen={showMusicPanel}
-      bind:showMenu={showPomodoroMenu}
-      onMenuOpened={() => {
-        showNotifications = false;
-        showPerfMenu = false;
-        showTitleBarMenu = false;
-        showUtilityOverflowMenu = false;
-        showQuickNotes = false;
-        showMusicPanel = false;
-      }}
-      onToggleQuickNotes={() => { void toggleQuickNotes(); }}
-      onToggleMusic={toggleMusicPanel}
-    />
-
-    <TitleBarUtilityControls
-      showTheme={titleBarControlVisible("theme")}
-      showPerformance={titleBarControlVisible("performance")}
-      notificationsAvailable={isHostWindow}
-      showNotificationsControl={titleBarControlVisible("notifications")}
-      showSettings={titleBarControlVisible("settings")}
-      themeIsDark={theme.isDark}
-      {lockedByThemeEditor}
-      bind:showNotifications
-      bind:showOverflow={showUtilityOverflowMenu}
-      overflowControls={overflowActionControls.map((control) => ({
-        id: control.id,
-        label: control.label(),
-        disabled: overflowControlDisabled(control.id),
-      }))}
-      onToggleTheme={toggleTheme}
-      onTogglePerformance={togglePerfMenu}
-      onOpenSettings={() => openSettings()}
-      onOpenHelp={() => onboardingReplay.open()}
-      onNotificationsOpened={openNotifications}
-      onActivateOverflow={activateOverflowControl}
-      onOverflowOpened={() => {
-        showNotifications = false;
-        showPomodoroMenu = false;
-        showPerfMenu = false;
-        showQuickNotes = false;
-        showMusicPanel = false;
-      }}
-    />
-
-  </div>
+  <TitleBarIcons
+    bind:this={titleBarIcons}
+    order={preferences.titleBarOrder}
+    controlVisible={titleBarControlVisible}
+    notificationsAvailable={isHostWindow}
+    quickNotesOpen={showQuickNotes}
+    musicPanelOpen={showMusicPanel}
+    themeIsDark={theme.isDark}
+    {lockedByThemeEditor}
+    bind:showPomodoroMenu
+    bind:showNotifications
+    bind:showOverflow={showUtilityOverflowMenu}
+    overflowControls={overflowActionControls.map((control) => ({
+      id: control.id,
+      label: control.label(),
+      disabled: overflowControlDisabled(control.id),
+    }))}
+    onReorder={preferences.setTitleBarOrder}
+    onMenuOpened={() => {
+      showNotifications = false;
+      showPerfMenu = false;
+      showTitleBarMenu = false;
+      showUtilityOverflowMenu = false;
+      showQuickNotes = false;
+      showMusicPanel = false;
+    }}
+    onToggleQuickNotes={() => { void toggleQuickNotes(); }}
+    onToggleMusic={toggleMusicPanel}
+    onToggleTheme={toggleTheme}
+    onTogglePerformance={togglePerfMenu}
+    onOpenSettings={() => openSettings()}
+    onOpenHelp={() => onboardingReplay.open()}
+    onNotificationsOpened={openNotifications}
+    onActivateOverflow={activateOverflowControl}
+    onOverflowOpened={() => {
+      showNotifications = false;
+      showPomodoroMenu = false;
+      showPerfMenu = false;
+      showQuickNotes = false;
+      showMusicPanel = false;
+    }}
+  />
 
   <TitleBarWindowControls
     isMaximized={windowController.isMaximized}

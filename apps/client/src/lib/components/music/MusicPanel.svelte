@@ -39,6 +39,7 @@
   import { formatShortcut, hasShortcutModifier } from "$lib/keyboard-shortcuts";
   import { activateIsolatingKeyboardLayer, captureFocusReturn } from "$lib/modal-focus";
   import { createBackdropPress } from "$lib/utils/backdrop-press";
+  import { keepInViewport } from "$lib/utils/keep-in-viewport";
   import {
     musicBuilderLoader,
     type MusicBuilderComponent,
@@ -809,7 +810,7 @@
   hidden={!visible}
   inert={builderOpen}
   class={cn(
-    "music-panel-root fixed z-70 flex flex-col overflow-hidden outline-none",
+    "music-panel-root fixed z-70 flex flex-col outline-none",
     "inset-0 m-auto w-[min(1000px,calc(100vw-1rem))] rounded-floating border border-border",
   )}
   style={desktopPanelStyle}
@@ -827,7 +828,7 @@
   <div
     bind:this={musicHeader}
     data-music-player-header
-    class="relative flex h-(--toolbar-h) shrink-0 items-stretch"
+    class="music-panel-top relative flex h-(--toolbar-h) shrink-0 items-stretch"
     style="background-color: var(--cal-bg);"
   >
     <div class="relative flex min-w-0 flex-1 items-center gap-3 px-2">
@@ -1038,7 +1039,7 @@
 
     <div
       bind:this={playbackControls}
-      class={cn("px-2 py-2", playlistVisible && "col-span-2 max-[860px]:col-span-1")}
+      class={cn("music-panel-bottom px-2 py-2", playlistVisible && "col-span-2 max-[860px]:col-span-1")}
       style="background-color: var(--cal-bg);"
     >
       {#key player.currentSource?.identity ?? "empty"}
@@ -1167,7 +1168,7 @@
               {/if}
             </button>
             {#if volumeMenuOpen}
-              <div class="music-volume-panel absolute bottom-full left-1/2 z-30 mb-2 flex -translate-x-1/2 flex-col items-center gap-2 surface-floating p-2 text-foreground">
+              <div use:keepInViewport class="music-volume-panel absolute bottom-full left-1/2 z-30 mb-2 flex transform-[translateX(-50%)] flex-col items-center gap-2 surface-floating p-2 text-foreground">
                 <button
                   type="button"
                   onclick={() => { void player.toggleMute(); }}
@@ -1282,6 +1283,15 @@
 {/if}
 
 <style>
+  /* The panel does not clip, because its menus open past its edges. Its first and last bars round their own corners instead. */
+  .music-panel-top {
+    border-radius: calc(var(--floating-radius) - 1px) calc(var(--floating-radius) - 1px) 0 0;
+  }
+
+  .music-panel-bottom {
+    border-radius: 0 0 calc(var(--floating-radius) - 1px) calc(var(--floating-radius) - 1px);
+  }
+
   .music-header-title {
     width: clamp(3rem, 22vw, 16rem);
   }

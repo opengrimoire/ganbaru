@@ -8,9 +8,9 @@
   import type { MusicSoundscapePreset } from "$lib/music/soundscape/contracts";
   import { SOUNDSCAPE_CHIP_CLASS } from "$lib/music/soundscape/presentation";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
-  import { centeredSoundscapePanelLeft } from "$lib/music/soundscape/popover-position";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
   import { cn } from "$lib/utils";
+  import { keepInViewport } from "$lib/utils/keep-in-viewport";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { MUSIC_MOBILE_ICON_BUTTON, MUSIC_MOBILE_ICON_SIZE, MUSIC_MOBILE_ICON_STROKE } from "../mobile/controls";
   import MusicSoundscapeIcon from "./MusicSoundscapeIcon.svelte";
@@ -26,7 +26,6 @@
   let root = $state<HTMLElement | null>(null);
   let trigger = $state<HTMLButtonElement | null>(null);
   let popover = $state<HTMLElement | null>(null);
-  let popoverLeft = $state<number | null>(null);
   let open = $state(false);
   const playing = $derived(soundscape.snapshot.status === "playing");
 
@@ -46,22 +45,12 @@
     };
     window.addEventListener("pointerdown", close, true);
     window.addEventListener("keydown", closeWithKeyboard, true);
-    window.addEventListener("resize", positionPopover);
-    return () => { window.removeEventListener("pointerdown", close, true); window.removeEventListener("keydown", closeWithKeyboard, true); window.removeEventListener("resize", positionPopover); };
+    return () => { window.removeEventListener("pointerdown", close, true); window.removeEventListener("keydown", closeWithKeyboard, true); };
   });
-
-  function positionPopover(): void {
-    if (mobile || !root || !trigger || !popover) return;
-    const triggerRect = trigger.getBoundingClientRect();
-    popoverLeft = centeredSoundscapePanelLeft(triggerRect.left, triggerRect.width, popover.offsetWidth, window.innerWidth) - root.getBoundingClientRect().left;
-  }
 
   async function toggle(): Promise<void> {
     open = !open;
     if (!open) return;
-    popoverLeft = null;
-    await tick();
-    positionPopover();
     await tick();
     // The dialog itself takes focus, so the panel's S and Spacebar shortcuts keep working until a control is chosen.
     popover?.focus();
@@ -129,16 +118,14 @@
       <div bind:this={popover} tabindex="-1" class="min-h-0 overflow-y-auto overscroll-contain outline-none">{@render soundscapeBody(true)}</div>
     </BottomSheet>
   {:else if open}
-    <div bind:this={popover} tabindex="-1" class="soundscape-popover surface-floating absolute bottom-full z-40 mb-2 flex focus:outline-none w-floating-lg max-h-[calc(100vh-1rem)] flex-col overflow-hidden" style={popoverLeft === null ? "visibility:hidden" : `--soundscape-popover-left:${popoverLeft}px`} role="dialog" aria-label={t("music.soundscape.controls")}>
+    <div bind:this={popover} use:keepInViewport tabindex="-1" class="soundscape-popover surface-floating absolute bottom-full left-1/2 z-40 mb-2 flex transform-[translateX(-50%)] focus:outline-none w-floating-lg max-h-[calc(100vh-1rem)] flex-col overflow-hidden" role="dialog" aria-label={t("music.soundscape.controls")}>
       <div use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">{@render soundscapeBody(false)}</div>
     </div>
   {/if}
 </div>
 
 <style>
-  .soundscape-popover { left: var(--soundscape-popover-left, 0px); }
-
   @media (max-height: 260px) {
-    .soundscape-popover { position: fixed; inset: 0.5rem; width: auto; max-height: none; margin: 0; }
+    .soundscape-popover { position: fixed; inset: 0.5rem; width: auto; max-height: none; margin: 0; transform: none; }
   }
 </style>

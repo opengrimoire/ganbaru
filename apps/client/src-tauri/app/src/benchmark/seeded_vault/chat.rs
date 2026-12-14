@@ -10,7 +10,7 @@
 
 use super::notes::share;
 use super::rng::{SplitMix64, rank_key, stamp};
-use super::{Seed, names};
+use super::{Progress, Seed, names};
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_chat::events::{
     CanonicalEvent, CanonicalRuntimeEvent, ContentDeltaEvent, ItemLifecycleEvent,
@@ -85,6 +85,12 @@ pub(super) async fn seed(seed: &Seed<'_>) -> Result<(), String> {
         .collect();
     let mut tx = seed.pool.begin().await.map_err(|e| e.to_string())?;
     let total = seed.counts.chat_messages as usize;
+    let large_messages = seed.add_ons.large_channel_messages as usize;
+    let mut progress = Progress::new(
+        seed.options,
+        "chat message",
+        (total + large_messages) as u64,
+    );
     for (index, project) in ordinary.iter().enumerate() {
         let channel = ChannelPlan {
             conversation_id: project.conversation_id.clone(),
@@ -92,7 +98,7 @@ pub(super) async fn seed(seed: &Seed<'_>) -> Result<(), String> {
             end: seed.anchor(),
             messages: share(total, ordinary.len(), index),
         };
-        seed_messages(&mut tx, &mut rng, &person_id, &channel).await?;
+        seed_messages(&mut tx, &mut rng, &person_id, &channel, &mut progress).await?;
     }
     let large = projects
         .iter()
@@ -103,9 +109,9 @@ pub(super) async fn seed(seed: &Seed<'_>) -> Result<(), String> {
         conversation_id,
         start: large.created,
         end: seed.anchor(),
-        messages: seed.add_ons.large_channel_messages as usize,
+        messages: large_messages,
     };
-    seed_messages(&mut tx, &mut rng, &person_id, &channel).await?;
+    seed_messages(&mut tx, &mut rng, &person_id, &channel, &mut progress).await?;
     settle_activity(&mut tx).await?;
     tx.commit().await.map_err(|e| e.to_string())?;
     seed_agent_threads(seed, &ordinary).await
@@ -241,6 +247,7 @@ async fn seed_messages(
     rng: &mut SplitMix64,
     person_id: &str,
     channel: &ChannelPlan,
+    progress: &mut Progress,
 ) -> Result<(), String> {
     let span = (channel.end - channel.start).num_seconds().max(1);
     let mut roots = 0usize;
@@ -304,6 +311,7 @@ async fn seed_messages(
                 insert_reaction(tx, person_id, &message, reaction).await?;
             }
         }
+        progress.step();
     }
     Ok(())
 }
@@ -492,6 +500,7 @@ async fn seed_agent_threads(seed: &Seed<'_>, projects: &[&ProjectChat]) -> Resul
     }
     let turns = (rows / ROWS_PER_TURN) as usize;
     let total = seed.counts.provider_events as usize;
+    let mut progress = Progress::new(seed.options, "agent thread", threads as u64);
     for index in 0..threads {
         let project = projects[index % projects.len()];
         let start = seed.at_fraction(index as u64, threads as u64);
@@ -507,6 +516,7 @@ async fn seed_agent_threads(seed: &Seed<'_>, projects: &[&ProjectChat]) -> Resul
         for turn in 0..turns {
             write_turn(seed, &mut writer, turn, share(deltas, turns, turn)).await?;
         }
+        progress.step();
     }
     Ok(())
 }

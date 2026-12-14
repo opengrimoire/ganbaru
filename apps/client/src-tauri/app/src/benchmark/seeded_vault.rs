@@ -768,6 +768,69 @@ impl PhaseTimer {
     }
 }
 
+/// Most often a [`Progress`] prints.
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Reports on standard error how far a long phase is and how long the rest takes at its average
+/// rate so far, at most once per [`PROGRESS_INTERVAL`].
+struct Progress {
+    options: SeedOptions,
+    phase: &'static str,
+    total: u64,
+    done: u64,
+    started: std::time::Instant,
+    printed: std::time::Instant,
+}
+
+impl Progress {
+    /// Progress of `phase`, a noun phrase for what it counts, over `total` steps.
+    fn new(options: SeedOptions, phase: &'static str, total: u64) -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            options,
+            phase,
+            total,
+            done: 0,
+            started: now,
+            printed: now,
+        }
+    }
+
+    /// Counts one finished step.
+    fn step(&mut self) {
+        self.reach(self.done + 1);
+    }
+
+    /// Sets the finished steps.
+    fn reach(&mut self, done: u64) {
+        self.done = done;
+        if self.printed.elapsed() < PROGRESS_INTERVAL {
+            return;
+        }
+        self.printed = std::time::Instant::now();
+        eprintln!(
+            "seeding {} {}: {}",
+            self.options.profile.name(),
+            self.options.shape.name(),
+            progress_text(self.phase, done, self.total, self.started.elapsed())
+        );
+    }
+}
+
+/// `phase` at `done` of `total` steps after `elapsed`, with the time the rest takes at the
+/// average rate so far.
+fn progress_text(phase: &str, done: u64, total: u64, elapsed: std::time::Duration) -> String {
+    let elapsed = elapsed.as_secs_f64();
+    let left = match done {
+        0 => "unknown time left".to_string(),
+        _ => format!(
+            "about {:.0} s left",
+            elapsed * total.saturating_sub(done) as f64 / done as f64
+        ),
+    };
+    format!("{phase} {done} of {total}, {elapsed:.0} s so far, {left}")
+}
+
 /// The local person every seeded row is authored by, whose key pair derives from the seed so a
 /// paired build can sign its charter.
 pub(crate) fn person_key(options: SeedOptions) -> Result<ganbaru_contacts::PersonKeyPair, String> {

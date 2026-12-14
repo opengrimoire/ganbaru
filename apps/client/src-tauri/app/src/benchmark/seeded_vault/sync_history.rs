@@ -38,7 +38,7 @@
 //! stays usable. Device ids derive from fixed TLS certificate fingerprints, as a LAN pairing
 //! derives them, without certificates: no network identity exists here.
 
-use super::{DATABASE_FILE, PhaseTimer, Seed, seeding_pool};
+use super::{DATABASE_FILE, PhaseTimer, Progress, Seed, SeedOptions, seeding_pool};
 use super::{rng, seal_order};
 use ganbaru_sync::{Engine, RecordCursor, SpaceContext, StoreOutcome, local};
 use ganbaru_sync_contracts::{
@@ -249,8 +249,8 @@ pub(crate) async fn seed(seed: &Seed<'_>, device_dir: &Path) -> Result<(), Strin
         timer.lap("sync snapshot copy and enrollment");
         grow_records(seed, &engine, &mut hub, &mut member, device_dir, &mut clock).await?;
         timer.lap("sync authorization records");
-        grow_operations(seed, &engine, &mut hub, &mut member, &mut clock, &mut timer).await?;
-        timer.lap("sync operations, last edits");
+        grow_operations(seed, &engine, &mut hub, &mut member, &mut clock).await?;
+        timer.lap("sync operations");
         assert_settled(&engine, &mut hub, &mut member, &mut clock).await
     }
     .await;
@@ -359,7 +359,7 @@ async fn found_hub(
         writer,
     };
     timer.lap("sync founding and capture of the seeded rows");
-    seal_backlog(engine, &mut hub, clock.advance(1_000), timer).await?;
+    seal_backlog(engine, seed.options, &mut hub, clock.advance(1_000), timer).await?;
     let mut conn = hub.pool.acquire().await.map_err(|e| e.to_string())?;
     let mut outbox = Outbox::load(&hub.files.outbox_path())?;
     let now = clock.advance(1_000);
@@ -559,6 +559,7 @@ async fn join_member(
 /// [`seal_order`].
 async fn seal_backlog(
     engine: &Engine,
+    options: SeedOptions,
     device: &mut Device,
     now_ms: u64,
     timer: &mut PhaseTimer,
@@ -572,12 +573,14 @@ async fn seal_backlog(
     timer.lap("sync order of the first seal");
     let calls = batches.len();
     let rows: usize = batches.iter().map(Vec::len).sum();
+    let mut progress = Progress::new(options, "batch of the first seal", calls as u64);
     for batch in batches {
         {
             let mut conn = device.pool.acquire().await.map_err(|e| e.to_string())?;
             seal_order::release(&mut conn, &batch).await?;
         }
         seal_all(engine, device, now_ms).await?;
+        progress.step();
     }
     timer.lap(&format!(
         "sync first seal of {rows} rows in {calls} batches"
@@ -1020,7 +1023,6 @@ async fn grow_operations(
     hub: &mut Device,
     member: &mut Device,
     clock: &mut Clock,
-    timer: &mut PhaseTimer,
 ) -> Result<(), String> {
     let target = i64::from(seed.counts.sync_ops);
     let notes: Vec<String> =
@@ -1041,6 +1043,9 @@ async fn grow_operations(
     let first_ms = clock.now_ms;
     let finish_ms = clock.end_ms.saturating_sub(60 * 60 * 1000);
     let mut edit = 0_u64;
+    let before = stored_ops(&member.pool).await?;
+    let grown = |stored: i64| u64::try_from(stored - before).unwrap_or(0);
+    let mut progress = Progress::new(seed.options, "sync operation", grown(target));
     for round in 0..rounds {
         let missing = target - stored_ops(&member.pool).await? - reserve;
         let left = i64::try_from(rounds - round).unwrap_or(1);
@@ -1065,10 +1070,7 @@ async fn grow_operations(
             edit_notes(engine, member, member_notes, &mut member_rng, &member_edits),
         )?;
         exchange(engine, hub, member, clock.now_ms).await?;
-        if (round + 1) % (rounds / 10).max(1) == 0 {
-            let stored = stored_ops(&member.pool).await?;
-            timer.lap(&format!("sync operations up to {stored}"));
-        }
+        progress.reach(grown(stored_ops(&member.pool).await?));
     }
     loop {
         let present = stored_ops(&member.pool).await?;

@@ -14,7 +14,7 @@
 mod project_history;
 
 use super::rng::{SplitMix64, plus_minutes, rank_key, stamp};
-use super::{Seed, names};
+use super::{Progress, Seed, names};
 use chrono::{DateTime, Duration, Utc};
 use ganbaru_notes::NoteBlockRow;
 use ganbaru_notes::block_storage::split_block_payload;
@@ -86,6 +86,7 @@ pub(super) async fn seed(seed: &Seed<'_>) -> Result<(), String> {
     let mut history = ProjectHistory::default();
     let checkpoint_period = Duration::days(project_history::CHECKPOINT_DAYS);
     let mut next_checkpoint = history_floor + checkpoint_period;
+    let mut progress = Progress::new(seed.options, "notes page", pages as u64);
     for (index, size) in sizes.into_iter().enumerate() {
         let created = seed.at_fraction(index as u64, pages as u64);
         if created >= next_checkpoint {
@@ -152,6 +153,7 @@ pub(super) async fn seed(seed: &Seed<'_>) -> Result<(), String> {
             history.record(project_id, &page.id, &page.title);
         }
         written.push((page.id.clone(), page.project_id.clone()));
+        progress.step();
     }
     if history.has_changes() {
         tx.commit().await.map_err(|e| e.to_string())?;

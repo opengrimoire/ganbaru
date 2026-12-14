@@ -925,3 +925,20 @@ async fn write_seeded_vault_folder_from_the_environment() {
     });
     println!("SEEDED_VAULT_REPORT {summary}");
 }
+
+#[test]
+fn progress_estimates_the_time_left_from_the_average_rate() {
+    let elapsed = std::time::Duration::from_secs(30);
+    assert_eq!(
+        progress_text("batch", 10, 40, elapsed),
+        "batch 10 of 40, 30 s so far, about 90 s left"
+    );
+    assert_eq!(
+        progress_text("batch", 0, 40, elapsed),
+        "batch 0 of 40, 30 s so far, unknown time left"
+    );
+    assert_eq!(
+        progress_text("batch", 41, 40, elapsed),
+        "batch 41 of 40, 30 s so far, about 0 s left"
+    );
+}

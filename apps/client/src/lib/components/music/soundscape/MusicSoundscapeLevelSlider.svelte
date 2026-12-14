@@ -51,25 +51,20 @@
 />
 
 <style>
-  .centered-level {
-    --centered-level-thumb-border: color-mix(in srgb, var(--foreground) 18%, transparent);
-  }
-
   .centered-level::-webkit-slider-thumb {
     width: var(--sound-slider-hit-height);
     height: var(--sound-slider-hit-height);
     margin-top: calc((var(--sound-slider-track-height) - var(--sound-slider-hit-height)) / 2);
-    border: 1px solid var(--centered-level-thumb-border);
+    border: 0;
     border-radius: 999px;
-    background: var(--card);
+    background: var(--sound-slider-fill-color);
   }
 
   .centered-level::-moz-range-thumb {
-    box-sizing: border-box;
     width: var(--sound-slider-hit-height);
     height: var(--sound-slider-hit-height);
-    border: 1px solid var(--centered-level-thumb-border);
+    border: 0;
     border-radius: 999px;
-    background: var(--card);
+    background: var(--sound-slider-fill-color);
   }
 </style>

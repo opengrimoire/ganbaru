@@ -8,7 +8,11 @@
 //! Both registries hold today's known costs, so the tests pass on the current code and fail on a
 //! new cost or on an entry that no longer matches. A scale step that removes a cost removes its
 //! entry in the same change.
+//!
+//! [`action_contracts`] reports what each common user action costs on a seeded vault. It fails on
+//! no cost; its reports are compared between profiles and between commits.
 
+mod action_contracts;
 mod actions;
 mod growth_registry;
 mod hot_queries;

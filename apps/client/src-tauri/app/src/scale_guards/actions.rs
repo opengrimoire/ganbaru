@@ -35,6 +35,7 @@ pub(super) fn next_cursor(page: &impl serde::Serialize) -> Option<String> {
 
 /// Dates and the instant the actions treat as now: noon UTC on the seed anchor.
 pub(super) struct Clock {
+    pub(super) anchor: chrono::NaiveDate,
     pub(super) now_ms: i64,
     pub(super) today: String,
     pub(super) week_end: String,
@@ -49,12 +50,9 @@ impl Clock {
             .and_hms_opt(12, 0, 0)
             .expect("anchor noon")
             .and_utc();
-        let date = |days: i64| {
-            (options.anchor + chrono::Duration::days(days))
-                .format("%Y-%m-%d")
-                .to_string()
-        };
+        let date = |days: i64| iso_date(options.anchor + chrono::Duration::days(days));
         Self {
+            anchor: options.anchor,
             now_ms: noon.timestamp_millis(),
             today: date(0),
             week_end: date(6),
@@ -67,10 +65,34 @@ impl Clock {
         chrono::DateTime::from_timestamp_millis(self.now_ms).expect("anchor instant")
     }
 
+    /// The date `days` after the anchor.
+    pub(super) fn date(&self, days: i64) -> String {
+        iso_date(self.anchor + chrono::Duration::days(days))
+    }
+
+    /// The date `months` after the anchor, or the last day of a shorter month.
+    pub(super) fn date_in_months(&self, months: u32) -> String {
+        iso_date(self.anchor + chrono::Months::new(months))
+    }
+
     pub(super) fn rfc3339(&self) -> String {
         self.now_utc()
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     }
+}
+
+fn iso_date(day: chrono::NaiveDate) -> String {
+    day.format("%Y-%m-%d").to_string()
+}
+
+/// The dates the Calendar reads to show the week of `day`: Monday to Sunday with one day on each
+/// side (`computeViewWindow` in `lib/calendar/utils.ts`).
+pub(super) fn week_view(day: chrono::NaiveDate) -> (String, String) {
+    let monday = day.week(chrono::Weekday::Mon).first_day();
+    (
+        iso_date(monday - chrono::Duration::days(1)),
+        iso_date(monday + chrono::Duration::days(7)),
+    )
 }
 
 /// The parts of a task view request that differ between actions.

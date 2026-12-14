@@ -187,6 +187,14 @@ Record only numbers from `--commit <commit>`, which builds a clean checkout in a
 - A seeded vault's own messages and project history consequently belong to another person than the one using the app in the run, so Chat may count them as unread and offers no own-message actions on them. This holds for every build measured.
 - The tour fails when Notes or Chat shows an error or keeps loading, when either holds no rows on a seeded vault, and when the run ends without a person identity, because both views need one and an element count alone cannot tell an error from a loaded view.
 
+## Action contracts
+
+`pnpm -w run action-contracts -- run <tiny | y1 | y4> [label]` performs the registered user actions on a private copy of a seeded vault, each with the backend calls the frontend makes for it, and writes statements, rows fetched, write transactions, SQLite steps, response bytes and rows, and the median time to `target/action-contracts/`. `pnpm -w run action-contracts -- compare` prints `y1` against `y4` with the ratio per action; given two reports of one profile, it checks that their counts match.
+
+- Growth is judged by SQLite steps, because they cover rows a statement reads and discards and do not depend on the machine. Rows fetched alone miss a scan that returns one row.
+- Times come from a test build, so they are comparable only between reports of the same machine.
+- A cost never fails the run. Plan regressions fail in the hot query registry instead.
+
 ## Critical files
 
 - `apps/client/src/lib/benchmark/types.ts`: scenario contract, versions, sampling constants, and state types.

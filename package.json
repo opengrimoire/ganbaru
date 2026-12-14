@@ -23,6 +23,7 @@
     "test:benchmark-contracts:rust": "cargo test -p ganbaru-tauri-app --lib -j 1 music::library::fixtures::tests::dense_fixture_is_complete_deterministic_and_repeatable -- --ignored --test-threads=1",
     "test:benchmark-contracts:frontend": "pnpm --dir apps/client exec vitest run src/lib/benchmark --maxWorkers=1",
     "seed:vault": "node apps/client/scripts/validation/seed-vault.mjs",
+    "action-contracts": "node apps/client/scripts/validation/action-contracts.mjs",
     "test:benchmark-contracts": "pnpm -w run test:benchmark-contracts:rust && pnpm -w run test:benchmark-contracts:frontend",
     "editor-check": "turbo editor-check --concurrency=1",
     "bundle-contracts": "turbo bundle-contracts --concurrency=1",

@@ -131,3 +131,4 @@ ganbaru-sync-network = { workspace = true, features = ["test-support"] }
 ganbaru-sync-replica = { workspace = true, features = ["test-support"] }
 rcgen = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+tracing = { workspace = true }

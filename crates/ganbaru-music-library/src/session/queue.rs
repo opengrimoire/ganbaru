@@ -166,12 +166,17 @@ fn local_backend(path: &str, media_kind: Option<&str>) -> SessionBackend {
     }
 }
 
+/// Joins a library path to the folder of its root on this device.
+///
+/// A colon is an ordinary file name character everywhere except on Windows, where it can name a
+/// drive or an alternate data stream.
 fn resolve_path(root: Option<&String>, relative: Option<&str>) -> Option<String> {
     let root = root?;
     let relative = relative?;
     if relative.is_empty()
         || relative.starts_with(['/', '\\'])
-        || relative.contains(['\0', ':'])
+        || relative.contains('\0')
+        || (cfg!(windows) && relative.contains(':'))
         || relative
             .split(['/', '\\'])
             .any(|part| part.is_empty() || part == "." || part == "..")

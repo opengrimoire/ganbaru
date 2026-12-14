@@ -260,6 +260,42 @@ async fn native_music_queue_sources_prefer_edited_artist_and_album_over_tags() {
     pool.close().await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn native_music_queue_binds_files_with_a_colon_in_their_path() {
+    let pool = pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO music_local_roots (id, name, created_at_ms, updated_at_ms) VALUES ('root', 'Music', 1, 1);
+         INSERT INTO music_local_locations (id, item_id, root_id, relative_path, availability, first_seen_at_ms, updated_at_ms) VALUES ('location', 'item', 'root', 'Re:Zero/Opening: 1.webm', 'available', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut state = SessionPolicy::new("session".into(), 1);
+    let definition = SessionQueueIntent::LibraryItems {
+        item_ids: vec!["item".into()],
+        selected_item_id: None,
+        name: "Queue".into(),
+    };
+    let mut transaction = pool.begin().await.unwrap();
+    queue::load_queue(
+        &mut transaction,
+        &BTreeMap::from([("root".to_string(), "/library".to_string())]),
+        &definition,
+        &mut state,
+        10,
+    )
+    .await
+    .unwrap();
+    transaction.rollback().await.unwrap();
+    let entry = &state.queue[0];
+    assert_eq!(
+        (entry.source.path.as_deref(), entry.bound),
+        (Some("/library/Re:Zero/Opening: 1.webm"), true)
+    );
+    pool.close().await;
+}
+
 #[cfg(not(target_os = "android"))]
 #[tokio::test]
 async fn native_music_queue_carries_the_stored_cover_of_each_item() {

@@ -6,7 +6,7 @@ const EMOJI_PREFIX = "emoji:";
 const MAX_EMOJI_LENGTH = 40;
 const EMOJI_CHARACTER = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 
-/** The icon that can stand for a person, a project, or a project group in place of the initials. */
+/** The icon that can stand for a project or a project group in place of the initials. */
 export interface PictureIcon {
   /** Lucide slug, such as `book-open`, or `emoji:` followed by an emoji. */
   name: string;

@@ -1,3 +1,15 @@
+<script lang="ts" module>
+  /** The icon a picture can show in place of the initials. */
+  export interface PicturePanelIconChoice {
+    /** Name of the chosen icon, or null before one is chosen. */
+    icon: string | null;
+    /** Whether the picture shows the icon. */
+    shown: boolean;
+    /** Receives the chosen icon and whether it shows. */
+    onChange: (icon: string, shown: boolean) => void;
+  }
+</script>
+
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import Crop from "@lucide/svelte/icons/crop";
@@ -16,22 +28,20 @@
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
-  /** The choices behind a picture: an image with its crop, an icon, and the color shown without an image. */
+  /** The choices behind a picture: an image with its crop, an icon where the picture can have one, and the color shown without an image. */
   let {
     anchor,
     label,
     align = "end",
     hasImage,
     useImage,
-    icon,
-    useIcon,
+    iconChoice = null,
     color,
     busy = false,
     onUpload,
     onAdjust,
     onRemove,
     onUseImageChange,
-    onIconChange,
     onColorChange,
     onClose,
     children,
@@ -43,9 +53,8 @@
     align?: "start" | "end";
     hasImage: boolean;
     useImage: boolean;
-    /** Slug of the chosen icon, or null before one is chosen. */
-    icon: string | null;
-    useIcon: boolean;
+    /** The icon of a project or a group. A person has none, so the panel leaves the choice out. */
+    iconChoice?: PicturePanelIconChoice | null;
     /** The current color, or null while the picture keeps the neutral surface. */
     color: EventColor | null;
     busy?: boolean;
@@ -53,8 +62,6 @@
     onAdjust: () => void;
     onRemove: () => void;
     onUseImageChange: (useImage: boolean) => void;
-    /** Receives the chosen icon and whether it shows. */
-    onIconChange: (icon: string, useIcon: boolean) => void;
     onColorChange: (color: EventColor) => void;
     onClose: () => void;
     /** More choices about what the picture stands for, after the color. */
@@ -83,8 +90,8 @@
   let iconButton = $state<ReturnType<typeof PictureIconButton> | null>(null);
   let iconPickerOpen = $state(false);
 
-  function toggleUseIcon(next: boolean): void {
-    if (icon !== null) onIconChange(icon, next);
+  function toggleUseIcon(choice: PicturePanelIconChoice, next: boolean): void {
+    if (choice.icon !== null) choice.onChange(choice.icon, next);
     else if (next) iconButton?.open();
   }
 
@@ -178,28 +185,30 @@
 
     <div class="menu-separator" aria-hidden="true"></div>
 
-    <p class="menu-label">{t("settings.profileIdentity.iconHeading")}</p>
-    <div class="flex min-h-(--panel-row-height) w-full min-w-0 items-center gap-2 px-2">
-      <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.useIcon")}</span>
-      <Switch
-        size="compact"
-        checked={useIcon}
-        ariaLabel={t("settings.profileIdentity.useIcon")}
-        onChange={toggleUseIcon}
-      />
-    </div>
-    <!-- The picker wraps its button in a span, which takes the row's width. -->
-    <div class="flex flex-col *:w-full">
-      <PictureIconButton
-        bind:this={iconButton}
-        {icon}
-        class="menu-item"
-        onChange={(chosen) => onIconChange(chosen, true)}
-        onOpenChange={(open) => (iconPickerOpen = open)}
-      />
-    </div>
+    {#if iconChoice}
+      <p class="menu-label">{t("settings.profileIdentity.iconHeading")}</p>
+      <div class="flex min-h-(--panel-row-height) w-full min-w-0 items-center gap-2 px-2">
+        <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.useIcon")}</span>
+        <Switch
+          size="compact"
+          checked={iconChoice.shown}
+          ariaLabel={t("settings.profileIdentity.useIcon")}
+          onChange={(next) => toggleUseIcon(iconChoice, next)}
+        />
+      </div>
+      <!-- The picker wraps its button in a span, which takes the row's width. -->
+      <div class="flex flex-col *:w-full">
+        <PictureIconButton
+          bind:this={iconButton}
+          icon={iconChoice.icon}
+          class="menu-item"
+          onChange={(chosen) => iconChoice.onChange(chosen, true)}
+          onOpenChange={(open) => (iconPickerOpen = open)}
+        />
+      </div>
 
-    <div class="menu-separator" aria-hidden="true"></div>
+      <div class="menu-separator" aria-hidden="true"></div>
+    {/if}
 
     <p class="menu-label">{t("settings.profileIdentity.colorHeading")}</p>
     <div class="px-2 pt-1 pb-2">

@@ -259,8 +259,6 @@ pub(crate) const REGISTRY: &[PreferenceSpec] = &[
     portable("profile.useImage", BOOL),
     portable("profile.color", PALETTE_COLOR),
     portable("profile.imageCrop", SMALL_JSON),
-    portable("profile.icon", LABEL),
-    portable("profile.useIcon", BOOL),
     portable("preferences.language", ValueRule::Text { max_bytes: 64 }),
     portable(
         "preferences.eventTimezoneDisplay",
@@ -541,7 +539,7 @@ mod tests {
         for key in device {
             assert!(device_spec(key).is_some(), "{key}");
         }
-        assert_eq!(specs(Scope::Portable).count(), 63);
+        assert_eq!(specs(Scope::Portable).count(), 61);
         assert_eq!(specs(Scope::Device).count(), 23);
     }
 

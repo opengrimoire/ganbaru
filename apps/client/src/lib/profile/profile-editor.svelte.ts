@@ -9,7 +9,6 @@ import {
   profileImageCropsEqual,
   type ProfileImageCrop,
 } from "$lib/profile/identity";
-import { drawnPictureIcon, pictureIconsEqual, type PictureIcon } from "$lib/profile/picture-icon";
 import {
   PROFILE_DISPLAY_NAME_MAX_CHARS,
   PROFILE_FULL_NAME_MAX_CHARS,
@@ -54,7 +53,6 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
   let draftImage = $state<ProfileImage | null>(preferences.profileImage);
   let draftImageCrop = $state<ProfileImageCrop>({ ...preferences.profileImageCrop });
   let draftUseImage = $state(preferences.profileUseImage);
-  let draftIcon = $state<PictureIcon | undefined>(preferences.profileIcon);
   let draftColor = $state<EventColor>(preferences.profileColor);
   let cropEditor = $state<ProfileCropEditor | null>(null);
   let savingImage = $state(false);
@@ -81,7 +79,6 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
   const pictureChanged = $derived(
     draftImagePath !== preferences.profileImagePath
       || draftUseImage !== preferences.profileUseImage
-      || !pictureIconsEqual(draftIcon, preferences.profileIcon)
       || draftColor !== preferences.profileColor
       || !profileImageCropsEqual(draftImageCrop, preferences.profileImageCrop),
   );
@@ -113,7 +110,6 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
     draftImage = preferences.profileImage;
     draftImageCrop = { ...preferences.profileImageCrop };
     draftUseImage = preferences.profileUseImage;
-    draftIcon = preferences.profileIcon;
     draftColor = preferences.profileColor;
   });
 
@@ -176,7 +172,7 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
     const imageSaved = current === previous
       ? preferences.setProfileImageCrop(draftImageCrop)
       : preferences.setProfileImage(draftImage, draftImageCrop);
-    if (!imageSaved || !preferences.setProfileIcon(draftIcon) || !preferences.setProfileColor(draftColor)) {
+    if (!imageSaved || !preferences.setProfileColor(draftColor)) {
       throw new LocalizedError(t("settings.profileIdentity.invalidPicture"));
     }
     preferences.setProfileUseImage(draftUseImage);
@@ -261,7 +257,7 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
       : null;
     draftImage = editor.image;
     draftImageCrop = { ...crop };
-    if (editor.fromUpload) showImage(true);
+    if (editor.fromUpload) draftUseImage = true;
     pendingImagePath = editor.image.path === preferences.profileImagePath ? null : editor.image.path;
     if (replacedPending) void discardImageFile(replacedPending);
     void persistPicture();
@@ -273,28 +269,6 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
     if (!editor) return;
     closeCropEditor();
     if (editor.ownsFile) void discardImageFile(editor.image.path);
-  }
-
-  /** Show the image or not. Showing it turns the icon off and keeps it for later. */
-  function showImage(shown: boolean): void {
-    draftUseImage = shown;
-    if (shown && draftIcon?.shown) draftIcon = { ...draftIcon, shown: false };
-  }
-
-  /** Choose the icon and whether it shows. Showing it turns the image off and keeps it for later. */
-  function setIcon(name: string, shown: boolean): void {
-    draftIcon = { name, shown };
-    if (shown) draftUseImage = false;
-    saveError = null;
-    void persistPicture();
-  }
-
-  /** Take the icon away, which brings back an image it stood in for. */
-  function removeIcon(): void {
-    draftIcon = undefined;
-    draftUseImage = true;
-    saveError = null;
-    void persistPicture();
   }
 
   function removeImage(): void {
@@ -334,14 +308,6 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
     get shownImagePath() {
       return imageShown ? draftImagePath : null;
     },
-    /** Slug of the chosen icon, shown or not. */
-    get icon() {
-      return draftIcon?.name ?? null;
-    },
-    /** Slug of the icon to show, or null while the picture or the initials show. */
-    get shownIcon() {
-      return drawnPictureIcon(draftIcon, imageShown);
-    },
     get imageCrop() {
       return draftImageCrop;
     },
@@ -349,7 +315,7 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
       return draftUseImage;
     },
     set useImage(value: boolean) {
-      showImage(value);
+      draftUseImage = value;
       saveError = null;
       void persistPicture();
     },
@@ -379,8 +345,6 @@ export function createProfileEditor(host: ProfileEditorHost = {}) {
     chooseImage,
     adjustImage,
     removeImage,
-    setIcon,
-    removeIcon,
     applyCrop,
     cancelCrop,
   };

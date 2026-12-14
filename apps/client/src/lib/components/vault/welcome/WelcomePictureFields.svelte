@@ -14,38 +14,39 @@
   import { ONBOARDING_SECONDARY_BUTTON_CLASS } from "$lib/vault/welcome-layout";
 
   /**
-   * How an onboarding screen edits a picture: the picture, its image and icon actions, and the color behind the
-   * icon or the initials. The color stays selectable beside an image, for when the image is removed.
+   * How an onboarding screen edits a picture: the picture, its image actions, its icon actions where it can have one, and
+   * the color behind the icon or the initials. The color stays selectable beside an image, for when the image is removed.
    */
   let {
     avatar,
     title,
     hasImage,
-    icon,
+    iconChoice = null,
     color,
     busy = false,
     uploadButton = $bindable(null),
     onUpload,
     onAdjust,
     onRemove,
-    onIconChange,
-    onIconRemove,
     onColorChange,
   }: {
     avatar: Snippet;
     /** What the picture stands for, above the actions, where the screen does not already say it. */
     title?: Snippet;
     hasImage: boolean;
-    /** Slug of the icon the picture shows, or null while it shows an image or the initials. */
-    icon: string | null;
+    /** The icon of a project or a group. A person has none, so the screen leaves the choice out. */
+    iconChoice?: {
+      /** Name of the icon the picture shows, or null while it shows an image or the initials. */
+      icon: string | null;
+      onChange: (icon: string) => void;
+      onRemove: () => void;
+    } | null;
     color: EventColor | null;
     busy?: boolean;
     uploadButton?: HTMLButtonElement | null;
     onUpload: () => void;
     onAdjust: () => void;
     onRemove: () => void;
-    onIconChange: (icon: string) => void;
-    onIconRemove: () => void;
     onColorChange: (color: EventColor) => void;
   } = $props();
 
@@ -80,14 +81,16 @@
           </button>
         {/if}
       </div>
-      <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <PictureIconButton {icon} class={ONBOARDING_SECONDARY_BUTTON_CLASS} onChange={onIconChange} />
-        {#if icon !== null}
-          <button type="button" class={ICON_BUTTON_CLASS} aria-label={t("settings.profileIdentity.removeIcon")} onclick={onIconRemove}>
-            <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        {/if}
-      </div>
+      {#if iconChoice}
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <PictureIconButton icon={iconChoice.icon} class={ONBOARDING_SECONDARY_BUTTON_CLASS} onChange={iconChoice.onChange} />
+          {#if iconChoice.icon !== null}
+            <button type="button" class={ICON_BUTTON_CLASS} aria-label={t("settings.profileIdentity.removeIcon")} onclick={iconChoice.onRemove}>
+              <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          {/if}
+        </div>
+      {/if}
     </div>
   </div>
 </div>

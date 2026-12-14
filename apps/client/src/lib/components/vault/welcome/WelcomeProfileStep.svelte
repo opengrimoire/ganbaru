@@ -128,14 +128,11 @@
           <WelcomePictureFields
             bind:uploadButton={pictureButton}
             hasImage={profile.shownImagePath !== null}
-            icon={profile.shownIcon}
             color={profile.color}
             busy={profile.savingImage}
             onUpload={() => void profile.chooseImage()}
             onAdjust={profile.adjustImage}
             onRemove={profile.removeImage}
-            onIconChange={(icon) => profile.setIcon(icon, true)}
-            onIconRemove={profile.removeIcon}
             onColorChange={(slot) => (profile.color = slot)}
           >
             {#snippet avatar()}
@@ -143,7 +140,6 @@
                 displayName={profile.displayName || PROFILE_DISPLAY_NAME_FALLBACK}
                 imagePath={profile.shownImagePath}
                 crop={profile.imageCrop}
-                icon={profile.shownIcon}
                 color={profile.color}
                 size={AVATAR_SIZE}
               />

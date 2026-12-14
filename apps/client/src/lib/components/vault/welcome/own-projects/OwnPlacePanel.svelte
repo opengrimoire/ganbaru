@@ -77,15 +77,17 @@
   align="start"
   hasImage={place.image !== undefined}
   useImage={place.image?.shown ?? false}
-  icon={place.icon?.name ?? null}
-  useIcon={drawnPictureIcon(place.icon, place.image?.shown ?? false) !== null}
+  iconChoice={{
+    icon: place.icon?.name ?? null,
+    shown: drawnPictureIcon(place.icon, place.image?.shown ?? false) !== null,
+    onChange: changeIcon,
+  }}
   color={place.color}
   {busy}
   {onUpload}
   {onAdjust}
   onRemove={removeImage}
   onUseImageChange={(shown) => { if (place.image) editor.setImage(place.key, { ...place.image, shown }); }}
-  onIconChange={changeIcon}
   onColorChange={(color) => editor.setColor(place.key, color)}
   {onClose}
 >

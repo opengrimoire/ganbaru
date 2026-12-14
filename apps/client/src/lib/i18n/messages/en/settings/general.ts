@@ -40,7 +40,7 @@ export const general = {
   profileIdentity: {
     heading: "Identity",
     picture: "Profile picture",
-    pictureDescription: "Select a color with an icon, an emoji, or your initials, or use a PNG, JPG, or WebP image up to 3 MB",
+    pictureDescription: "Select a color for your initials, or use a PNG, JPG, or WebP image up to 3 MB",
     editPicture: "Edit profile picture",
     imageHeading: "Image",
     useImage: "Use image",

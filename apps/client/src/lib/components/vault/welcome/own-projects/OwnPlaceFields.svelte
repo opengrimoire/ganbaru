@@ -52,14 +52,16 @@
 
 <WelcomePictureFields
   hasImage={place.image?.shown ?? false}
-  icon={drawnPictureIcon(place.icon, place.image?.shown ?? false)}
+  iconChoice={{
+    icon: drawnPictureIcon(place.icon, place.image?.shown ?? false),
+    onChange: (name) => editor.setIcon(place.key, { name, shown: true }),
+    onRemove: () => editor.removeIcon(place.key),
+  }}
   color={place.color}
   {busy}
   {onUpload}
   {onAdjust}
   onRemove={() => editor.setImage(place.key, undefined)}
-  onIconChange={(name) => editor.setIcon(place.key, { name, shown: true })}
-  onIconRemove={() => editor.removeIcon(place.key)}
   onColorChange={(color) => editor.setColor(place.key, color)}
 >
   {#snippet avatar()}

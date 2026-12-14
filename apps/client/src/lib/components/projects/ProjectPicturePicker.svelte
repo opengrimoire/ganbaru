@@ -114,15 +114,17 @@
     {label}
     hasImage={image !== undefined}
     useImage={image?.shown ?? false}
-    icon={icon?.name ?? null}
-    useIcon={drawnPictureIcon(icon, image?.shown ?? false) !== null}
+    iconChoice={{
+      icon: icon?.name ?? null,
+      shown: drawnPictureIcon(icon, image?.shown ?? false) !== null,
+      onChange: (name, shown) => onChange({ color, ...withProjectIcon({ image, icon }, { name, shown }) }),
+    }}
     {color}
     {busy}
     onUpload={() => { if (!saving) void picture.choose(target); }}
     onAdjust={() => { if (!saving) picture.adjust(target); }}
     onRemove={() => changeImage(undefined)}
     onUseImageChange={(shown) => { if (image) changeImage({ ...image, shown }); }}
-    onIconChange={(name, shown) => onChange({ color, ...withProjectIcon({ image, icon }, { name, shown }) })}
     onColorChange={(next) => onChange({ color: next, image, icon })}
     onClose={() => (panelOpen = false)}
   />

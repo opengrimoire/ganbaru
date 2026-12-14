@@ -9,7 +9,6 @@
     displayName,
     imagePath = null,
     crop,
-    icon = null,
     color = null,
     size = 36,
   }: {
@@ -17,9 +16,7 @@
     imagePath?: string | null;
     /** Square crop of the picture; the default fills the avatar from the image center. */
     crop?: ProfileImageCrop;
-    /** Slug of the icon drawn instead of the initials. */
-    icon?: string | null;
-    /** Theme palette slot behind the icon or the initials; null keeps the neutral surface. */
+    /** Theme palette slot behind the initials; null keeps the neutral surface. */
     color?: EventColor | null;
     size?: number;
   } = $props();
@@ -31,7 +28,6 @@
   loadImageUrl={profileImageAssetUrl}
   imageRevision={profileImageFiles.revision}
   {crop}
-  {icon}
   {color}
   {size}
 />

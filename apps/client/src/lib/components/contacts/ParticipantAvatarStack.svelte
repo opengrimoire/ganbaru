@@ -39,7 +39,6 @@
       displayName={preferences.profileDisplayName || t("contacts.you")}
       imagePath={preferences.profileAvatarImagePath}
       crop={preferences.profileImageCrop}
-      icon={preferences.profileAvatarIcon}
       color={preferences.profileColor}
       {size}
     />

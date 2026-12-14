@@ -109,6 +109,22 @@ describe("local video playback", () => {
     await vi.waitFor(() => expect(observedStatuses().at(-1)).toBe("ended"));
   });
 
+  it("applies the volume, mute, and rate another window or a media key changed", async () => {
+    const { player, element } = await playingVideo();
+    receive(3, snapshot(3, { volume: 0.3, muted: true, rate: 1.5 }), [{ kind: "settings", generation: 1, volume: 0.3, muted: true, rate: 1.5 }]);
+    await vi.waitFor(() => expect(element.playbackRate).toBe(1.5));
+    expect(player.volumeControlValue).toBe(0.3);
+    expect(player.muted).toBe(true);
+  });
+
+  it("goes quiet for the Focus completion sound and returns to the session volume", async () => {
+    const { element } = await playingVideo();
+    receive(3, snapshot(3, { volume: 0.8 }), [{ kind: "settings", generation: 1, volume: 0, muted: false, rate: 1 }]);
+    await vi.waitFor(() => expect(element.volume).toBe(0));
+    receive(4, snapshot(4, { volume: 0.8 }), [{ kind: "settings", generation: 1, volume: 0.8, muted: false, rate: 1 }]);
+    await vi.waitFor(() => expect(element.volume).toBeCloseTo(0.8));
+  });
+
   it("pauses a video whose play request never settles", async () => {
     const { element } = await playingVideo();
     receive(3, snapshot(3, { status: "paused" }), [{ kind: "pause", generation: 1 }]);

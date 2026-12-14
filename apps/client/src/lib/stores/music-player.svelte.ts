@@ -302,7 +302,7 @@ class MusicPlayerStore {
   }
 
   get volumeFeedbackLabel(): string {
-    return `Sound ${formatVolumePercent(this.muted ? 0 : this.volumeControlValue)}`;
+    return `Sound ${formatVolumePercent(this.muted && !this.volumeRequest?.unmutes ? 0 : this.volumeControlValue)}`;
   }
 
   get isYouTubeActive(): boolean {
@@ -344,7 +344,7 @@ class MusicPlayerStore {
   }
 
   destroy(): void {
-    this.initialized = false;
+    this.initialized = false; this.volumeRequest = null;
     if (this.observationTimer) clearInterval(this.observationTimer);
     this.observationTimer = null;
     this.client.disconnect(); this.stopBrowser(); this.externalControls.destroy(); this.artworkPresenter.present(null);
@@ -506,11 +506,10 @@ class MusicPlayerStore {
     }
     if (effect.generation !== this.browserGeneration || !this.browserSessionId) return;
     if (effect.kind === "settings") {
-      // A command reply can overtake the frame that carries this effect, so the accepted snapshot holds the newest settings.
-      const { muted, volume, rate } = this.native ?? effect;
-      this.muted = muted; this.snapshot = { ...this.snapshot, volume, rate };
-      if (this.isYouTubeActive) { this.youtubeAdapter.post({ action: "volume", volume: this.effectiveVolume() }); this.youtubeAdapter.post({ action: "rate", rate }); }
-      else { this.webviewLocalAdapter.applyVolume(); if (this.localMediaElement) this.localMediaElement.playbackRate = rate; }
+      // The effect can be quieter than the session volume, such as while the Focus completion sound plays.
+      this.muted = effect.muted; this.snapshot = { ...this.snapshot, volume: effect.volume, rate: effect.rate };
+      if (this.isYouTubeActive) { this.youtubeAdapter.post({ action: "volume", volume: this.effectiveVolume() }); this.youtubeAdapter.post({ action: "rate", rate: effect.rate }); }
+      else { this.webviewLocalAdapter.applyVolume(); if (this.localMediaElement) this.localMediaElement.playbackRate = effect.rate; }
     } else if (this.isYouTubeActive) {
       this.youtubeAdapter.post(effect.kind === "seek" ? { action: "seek", positionMs: effect.positionMs } : { action: effect.kind, volume: this.effectiveVolume() });
     } else if (effect.kind === "play") this.webviewLocalAdapter.play();
@@ -631,6 +630,9 @@ class MusicPlayerStore {
       await this.command({ kind: "volume", volume: request.volume });
       if (request.unmutes && this.volumeRequest) await this.command({ kind: "muted", muted: false });
       if (this.volumeRequest === request) this.persistPlayerSettings();
+    } catch (error) {
+      // A vault change drops the request, so its interrupted command is no problem of the vault that is open now.
+      if (this.volumeRequest) throw error;
     } finally {
       if (this.volumeRequest === request) this.volumeRequest = null;
     }

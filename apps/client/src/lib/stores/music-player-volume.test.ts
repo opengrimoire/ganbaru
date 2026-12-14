@@ -115,6 +115,42 @@ describe("Music volume", () => {
     expect(player.volumeControlValue).toBeCloseTo(0.6);
   });
 
+  it("sends the newest volume after the one before it is refused", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { player, session } = await connectedPlayer();
+    const changes = [player.setVolume(0.6), player.setVolume(0.9)];
+    await session.refuse();
+    expect(player.volumeControlValue).toBe(0.9);
+    await session.settle();
+    await Promise.all(changes);
+    expect(session.intents).toEqual([{ kind: "volume", volume: 0.6 }, { kind: "volume", volume: 0.9 }]);
+    expect(player.snapshot.volume).toBe(0.9);
+  });
+
+  it("drops a waiting volume when the vault changes", async () => {
+    const { setActiveVaultIdentity } = await import("$lib/vault/active-vault");
+    setActiveVaultIdentity("first");
+    const { player, session } = await connectedPlayer();
+    const changes = [player.setVolume(0.6), player.setVolume(0.9)];
+    await vi.waitFor(() => expect(session.waiting).toBe(1));
+    setActiveVaultIdentity("second");
+    await session.settle();
+    await Promise.all(changes);
+    expect(session.intents).toEqual([{ kind: "volume", volume: 0.6 }]);
+    expect(player.playerError).toBeNull();
+  });
+
+  it("shows the chosen volume instead of zero while its unmute is on the way", async () => {
+    const { player, session } = await connectedPlayer(true);
+    expect(player.volumeFeedbackLabel).toContain("0%");
+    const change = player.setVolume(0.7);
+    expect(player.volumeFeedbackLabel).toContain("70%");
+    await session.settle();
+    await session.settle();
+    await change;
+    expect(player.volumeFeedbackLabel).toContain("70%");
+  });
+
   it("returns to the session volume and reports the problem when a change is refused", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { player, session } = await connectedPlayer();

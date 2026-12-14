@@ -78,7 +78,7 @@ mod tests;
 
 /// Version of the seeded data shape. Raise it whenever a builder writes different rows, so a
 /// cached vault of an older shape is replaced.
-pub(crate) const SEEDER_VERSION: u32 = 1;
+pub(crate) const SEEDER_VERSION: u32 = 2;
 
 /// The seed every measurement uses unless it asks for another.
 pub(crate) const DEFAULT_SEED: u64 = 0x6761_6E62_6172_7531;
@@ -427,6 +427,8 @@ pub(crate) struct Seed<'a> {
     pub options: SeedOptions,
     pub counts: SeedCounts,
     pub add_ons: AddOnFixtures,
+    /// The local person's Chat participant id, which authors every seeded row that names one.
+    pub participant_id: String,
 }
 
 impl Seed<'_> {
@@ -634,32 +636,114 @@ async fn seed_all(
         options,
         counts: options.profile.counts(),
         add_ons: options.profile.add_ons(),
+        participant_id: person_participant_id(options)?,
     };
+    let mut timer = PhaseTimer::new(options);
     seed_identity(&seed).await?;
     quick_notes::seed(&seed).await?;
+    timer.lap("quick notes");
     projects::seed(&seed).await?;
+    timer.lap("projects");
     calendar::seed(&seed).await?;
+    timer.lap("calendar");
     focus::seed(&seed).await?;
+    timer.lap("focus");
     distractions::seed(&seed).await?;
+    timer.lap("distractions");
     notes::seed(&seed).await?;
+    timer.lap("notes");
     chat::seed(&seed).await?;
+    timer.lap("chat");
     ganbaru_music_library::fixtures::seed_dense_music_fixture(pool)
         .await
         .map_err(|e| format!("seed dense Music fixture: {e}"))?;
     restamp_build_time_rows(&seed).await?;
+    timer.lap("music");
     receipts::seed(&seed).await?;
+    timer.lap("receipts");
     normalize_capture_stamps(&seed).await?;
+    timer.lap("capture stamps");
     if options.shape == SeedShape::Paired {
         let device_dir =
             device_dir.ok_or_else(|| "a paired build needs a device folder".to_string())?;
         sync_history::seed(&seed, device_dir).await?;
+        timer.lap("sync history");
     }
     Ok(())
 }
 
-/// The local person every seeded row is authored by: the shared test identity and its card.
+/// Reports how long each builder of a cached profile took on standard error, so a slow build
+/// shows where its time goes. Silent for `tiny`.
+struct PhaseTimer {
+    options: SeedOptions,
+    lap_started: std::time::Instant,
+}
+
+impl PhaseTimer {
+    fn new(options: SeedOptions) -> Self {
+        Self {
+            options,
+            lap_started: std::time::Instant::now(),
+        }
+    }
+
+    fn lap(&mut self, phase: &str) {
+        if self.options.profile.cached() {
+            eprintln!(
+                "seeding {} {}: {phase} {:.1} s",
+                self.options.profile.name(),
+                self.options.shape.name(),
+                self.lap_started.elapsed().as_secs_f64()
+            );
+        }
+        self.lap_started = std::time::Instant::now();
+    }
+}
+
+/// The local person every seeded row is authored by, whose key pair derives from the seed so a
+/// paired build can sign its charter.
+pub(crate) fn person_key(options: SeedOptions) -> Result<ganbaru_contacts::PersonKeyPair, String> {
+    let mut rng = rng::SplitMix64::fork(options.seed, "person");
+    let mut bytes = [0_u8; 32];
+    for chunk in bytes.chunks_mut(8) {
+        chunk.copy_from_slice(&rng.next_u64().to_le_bytes());
+    }
+    ganbaru_contacts::PersonKeyPair::from_seed(&bytes)
+        .map_err(|e| format!("derive the seeded person key: {e}"))
+}
+
+/// The Chat participant id of the person [`person_key`] derives.
+fn person_participant_id(options: SeedOptions) -> Result<String, String> {
+    let key = person_key(options)?.public_key().to_text();
+    ganbaru_sync_contracts::chat_agents::person_participant_key(&key)
+        .ok_or_else(|| "the seeded person key has no participant id".to_string())
+}
+
+/// The local person's identity row, its Chat participant, and its contact card, created at the
+/// history start.
 async fn seed_identity(seed: &Seed<'_>) -> Result<(), String> {
-    ganbaru_db::test_support::seed_test_local_person(seed.pool).await?;
+    let at = rng::stamp(seed.history_start());
+    let key = person_key(seed.options)?.public_key().to_text();
+    sqlx::query(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at) VALUES (1, ?, ?)",
+    )
+    .bind(&key)
+    .bind(&at)
+    .execute(seed.pool)
+    .await
+    .map_err(|e| format!("seed person identity: {e}"))?;
+    sqlx::query(
+        "INSERT INTO chat_participants
+            (id, participant_kind, display_name, avatar_schema_version, avatar_data, revision,
+             archived_at, created_at, updated_at)
+         VALUES (?, 'local_user', 'You', 1, '{\"kind\":\"initials\"}', 1, NULL, ?, ?)",
+    )
+    .bind(&seed.participant_id)
+    .bind(&at)
+    .bind(&at)
+    .execute(seed.pool)
+    .await
+    .map_err(|e| format!("seed local participant: {e}"))?;
     let nonce = ganbaru_contacts::encode_nonce(&[7; ganbaru_contacts::CARD_NONCE_BYTES]);
     sqlx::query(
         "INSERT INTO contact_card (key, card_nonce, card_revision, updated_at)

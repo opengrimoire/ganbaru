@@ -252,25 +252,78 @@ async fn no_row_carries_the_build_date() {
     };
     let seeded = seeded_database(options).await.unwrap();
     let pool = open(&seeded.path).await;
+    assert_no_build_date(&pool).await;
+    pool.close().await;
+}
+
+/// The full-size builders write rows the tiny build has too few of to reach, such as receipts
+/// across a year, so `y1` is built once more, uncached, on an anchor far in the past.
+#[tokio::test]
+#[ignore = "builds the y1 vault uncached, minutes"]
+async fn y1_rows_never_carry_the_build_date() {
+    let options = SeedOptions {
+        anchor: NaiveDate::from_ymd_opt(2001, 6, 15).unwrap(),
+        ..SeedOptions::standalone(SeedProfile::Y1)
+    };
+    let folder = unique_temp_dir("seeded-y1-build-date").unwrap();
+    let path = folder.join(DATABASE_FILE);
+    let built = build_seeded_database(&path, None, options).await;
+    let checked = async {
+        built?;
+        let pool = open(&path).await;
+        assert_no_build_date(&pool).await;
+        pool.close().await;
+        Ok::<_, String>(())
+    }
+    .await;
+    std::fs::remove_dir_all(&folder).unwrap();
+    checked.unwrap();
+}
+
+/// Fails when a row holds today's date, which only the wall clock can have written. The match
+/// runs in SQL so a full-size profile is never loaded into memory.
+async fn assert_no_build_date(pool: &SqlitePool) {
     let today = chrono::Utc::now().date_naive();
     let needles = [
         today.format("%Y-%m-%d").to_string(),
         today.format("%Y%m%d").to_string(),
     ];
-    let leaking: Vec<String> = row_texts(&pool)
+    let report = table_counts(pool).await.unwrap();
+    let mut leaking = Vec::new();
+    // SQLx records when each migration ran; that bookkeeping is not seeded data.
+    for table in report.tables.keys().filter(|t| *t != "_sqlx_migrations") {
+        let row = row_text_expression(pool, table).await;
+        let found: Vec<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {row} FROM \"{table}\" WHERE instr({row}, ?1) > 0 OR instr({row}, ?2) > 0
+             LIMIT 5"
+        )))
+        .bind(&needles[0])
+        .bind(&needles[1])
+        .fetch_all(pool)
         .await
-        .into_iter()
-        // SQLx records when each migration ran; that bookkeeping is not seeded data.
-        .filter(|(table, _)| table != "_sqlx_migrations")
-        .filter(|(_, text)| needles.iter().any(|needle| text.contains(needle)))
-        .map(|(table, text)| format!("{table}: {text}"))
-        .take(20)
-        .collect();
+        .unwrap();
+        leaking.extend(
+            found
+                .into_iter()
+                .map(|text| format!("{table}: {}", text.unwrap_or_default())),
+        );
+    }
     assert!(
         leaking.is_empty(),
         "rows carry the build date: {leaking:#?}"
     );
-    pool.close().await;
+}
+
+/// The SQL expression that renders a row of `table` as one quoted text line.
+async fn row_text_expression(pool: &SqlitePool, table: &str) -> String {
+    let columns: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT name FROM pragma_table_info('{table}') ORDER BY cid"
+    )))
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let quoted: Vec<String> = columns.iter().map(|c| format!("quote(\"{c}\")")).collect();
+    format!("({})", quoted.join(" || ',' || "))
 }
 
 /// Every row of every table as one quoted text line, with its table name.
@@ -278,16 +331,9 @@ async fn row_texts(pool: &SqlitePool) -> Vec<(String, String)> {
     let report = table_counts(pool).await.unwrap();
     let mut texts = Vec::new();
     for table in report.tables.keys() {
-        let columns: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT name FROM pragma_table_info('{table}') ORDER BY cid"
-        )))
-        .fetch_all(pool)
-        .await
-        .unwrap();
-        let quoted: Vec<String> = columns.iter().map(|c| format!("quote(\"{c}\")")).collect();
+        let row = row_text_expression(pool, table).await;
         let rows: Vec<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {} FROM \"{table}\"",
-            quoted.join(" || ',' || ")
+            "SELECT {row} FROM \"{table}\""
         )))
         .fetch_all(pool)
         .await
@@ -351,14 +397,39 @@ async fn a_seeded_vault_opens_through_the_real_open_path() {
     let checked = match &opened {
         Ok(pool) => {
             assert_schema_invariants(pool).await;
-            table_counts(pool).await
+            let participants = local_participants(pool).await;
+            table_counts(pool)
+                .await
+                .map(|counts| (counts, participants))
         }
         Err(error) => Err(error.clone()),
     };
     registry.close_all().await.unwrap();
     let _ = std::fs::remove_dir_all(&scratch);
-    let after_open = checked.unwrap();
+    let (after_open, participants) = checked.unwrap();
     assert_profile_counts(&after_open, SeedProfile::Tiny);
+    let expected = person_participant_id(SeedOptions::standalone(SeedProfile::Tiny)).unwrap();
+    assert_eq!(participants, Ok(vec![expected]));
+}
+
+/// The ids of the local user's Chat participants, after checking that the Chat crate resolves
+/// the local participant to the same one.
+async fn local_participants(pool: &SqlitePool) -> Result<Vec<String>, String> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM chat_participants WHERE participant_kind = 'local_user' ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let resolved = ganbaru_chat::local_participant::local_participant_id(pool)
+        .await
+        .map_err(|error| error.message)?;
+    if ids != [resolved.clone()] {
+        return Err(format!(
+            "the Chat crate resolves {resolved}, the table holds {ids:?}"
+        ));
+    }
+    Ok(ids)
 }
 
 #[tokio::test]
@@ -478,16 +549,31 @@ async fn check_cached_profile(options: SeedOptions) {
     let seeded = seeded_database(options).await.unwrap();
     let bytes = std::fs::metadata(&seeded.path).unwrap().len();
     println!(
-        "seeded {} {}: {:.1} s (cache hit or build), {} MiB",
+        "seeded {} {}: {:.1} s (cache hit or build), {} MiB, peak RSS {}",
         options.profile.name(),
         options.shape.name(),
         started.elapsed().as_secs_f64(),
-        bytes / (1024 * 1024)
+        bytes / (1024 * 1024),
+        peak_resident_memory()
     );
     assert_profile_counts(&seeded.report, options.profile);
     let pool = open(&seeded.path).await;
+    // The default anchor sits near the build date, so seeded due dates and future events share
+    // it; `no_row_carries_the_build_date` runs the same builders on an anchor far in the past.
     assert_schema_invariants(&pool).await;
     pool.close().await;
+}
+
+/// The process's peak resident memory as Linux reports it, or `unknown` elsewhere.
+fn peak_resident_memory() -> String {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("VmHWM:").map(|v| v.trim().to_string()))
+        })
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 #[tokio::test]

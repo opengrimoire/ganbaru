@@ -7,7 +7,6 @@
 use super::rng::{SplitMix64, date, rank_key, stamp};
 use super::{Seed, names, unique_temp_dir};
 use chrono::{DateTime, Duration, Utc};
-use ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 use ganbaru_projects::keys;
 use sqlx::{Sqlite, Transaction};
 
@@ -339,7 +338,7 @@ impl TaskWriter<'_, '_> {
         }
         for (event_type, at, new_value) in events {
             let key = keys::adopted_change_event_key(
-                TEST_LOCAL_PARTICIPANT_ID,
+                &self.seed.participant_id,
                 &format!("seeded-{task_id}-{event_type}"),
             )?;
             sqlx::query(
@@ -354,7 +353,7 @@ impl TaskWriter<'_, '_> {
             .bind(new_value.map(|_| "status"))
             .bind(new_value)
             .bind(stamp(at))
-            .bind(TEST_LOCAL_PARTICIPANT_ID)
+            .bind(&self.seed.participant_id)
             .execute(&mut **tx)
             .await
             .map_err(|e| format!("seed task history: {e}"))?;

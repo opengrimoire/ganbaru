@@ -87,7 +87,8 @@ async fn seed_series(
     }
     for (k, moved, title) in [(5, 60, None), (9, 0, Some(rng.sentence(2, 4)))] {
         let original = occurrence(k);
-        let created = stamp(original - Duration::days(2));
+        // Planned two days ahead, and never after the anchor, the last day of the history.
+        let created = stamp((original - Duration::days(2)).min(seed.anchor()));
         sqlx::query(
             "INSERT INTO calendar_event_overrides
                 (parent_event_id, recurrence_id, id, title, start_time, end_time, created_at,

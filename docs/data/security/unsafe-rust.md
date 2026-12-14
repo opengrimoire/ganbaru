@@ -165,9 +165,9 @@ Each entry names the owning modules, why the boundary exists, its key safety inv
 
 **Owned module:** `apps/client/src-tauri/app/src/first_use_contracts.rs`, compiled only for tests.
 
-**Contract:** First-use contract tests install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html) because SQLx exposes no safe statement-trace hook. This must never enter production behavior.
+**Contract:** First-use contract tests and the query plan guard install [`sqlite3_trace_v2`](https://www.sqlite.org/c3ref/trace_v2.html) because SQLx exposes no safe statement-trace hook. The plan guard calls the same wrapper from a sibling test module and adds no unsafe code. This must never enter production behavior.
 
-**Safety invariants:** SQLx holds the connection lock while the hook changes. The in-memory fixture caps its pool at one connection and installs and removes the hook through it; this is not a general pool-safe abstraction. On normal completion the context outlives unregistration and the raw `Arc` reference is balanced once. Cancellation deliberately leaks that reference because SQLite may still hold the pointer. The callback checks every pointer before borrowing, copies SQL before the native lifetime ends, synchronizes shared state, ignores a poisoned counter instead of unwinding, and contains every panic.
+**Safety invariants:** SQLx holds the connection lock while the hook changes. Every traced pool, the in-memory first-use fixture and the plan guard's seeded vault, holds at most one connection and installs and removes the hook through it; this is not a general pool-safe abstraction. On normal completion the context outlives unregistration and the raw `Arc` reference is balanced once. Cancellation deliberately leaks that reference because SQLite may still hold the pointer. The callback checks every pointer before borrowing, copies SQL before the native lifetime ends, synchronizes shared state, ignores a poisoned counter instead of unwinding, and contains every panic.
 
 **Replacement trigger:** SQLx exposes a safe trace callback with explicit registration lifetime and cleanup.
 

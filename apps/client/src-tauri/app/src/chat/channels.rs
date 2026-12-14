@@ -803,6 +803,16 @@ pub(crate) async fn read_channel(
     channel_from_row(pool, &row).await
 }
 
+/// Lists channels as `chat_list_channels` and `chat_list_navigation_channels` do, for the query
+/// plan guard.
+#[cfg(test)]
+pub(crate) async fn read_channels_for_plan_guard(
+    pool: &SqlitePool,
+    project_id: Option<&str>,
+) -> ChatResult<Vec<ChatChannelRead>> {
+    read_channels(pool, project_id, false).await
+}
+
 async fn read_channels(
     pool: &SqlitePool,
     project_id: Option<&str>,

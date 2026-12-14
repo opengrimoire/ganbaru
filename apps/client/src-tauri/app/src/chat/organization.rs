@@ -1236,6 +1236,25 @@ pub async fn chat_read_channel_page(
     read_channel_page(&pool, channel_id, cursor.as_deref(), limit).await
 }
 
+/// Reads the newest channel page as `chat_read_channel_page` does, for the query plan guard.
+#[cfg(test)]
+pub(crate) async fn read_channel_page_for_plan_guard(
+    pool: &sqlx::SqlitePool,
+    channel_id: ChatChannelId,
+) -> ChatResult<ChatChannelPageRead> {
+    read_channel_page(pool, channel_id, None, None).await
+}
+
+/// Reads the newest reply thread page as `chat_read_reply_thread_page` does, for the query plan
+/// guard.
+#[cfg(test)]
+pub(crate) async fn read_reply_thread_page_for_plan_guard(
+    pool: &sqlx::SqlitePool,
+    reply_thread_id: &ChatReplyThreadId,
+) -> ChatResult<ChatReplyThreadPageRead> {
+    read_reply_thread_page(pool, reply_thread_id, None, DEFAULT_PAGE_SIZE).await
+}
+
 /// Reads one page of a channel's root messages ending at `cursor`, oldest first.
 async fn read_channel_page(
     pool: &sqlx::SqlitePool,

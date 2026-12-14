@@ -13,6 +13,10 @@ doctest = false
 [lints]
 workspace = true
 
+[features]
+# Exposes pool-level adaptive evidence reads to other crates' tests, such as the query plan guard.
+test-support = []
+
 [dependencies]
 chrono = { workspace = true }
 ganbaru-db = { workspace = true }

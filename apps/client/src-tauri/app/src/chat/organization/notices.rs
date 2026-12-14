@@ -84,6 +84,18 @@ pub async fn chat_list_personal_notices(
     .await
 }
 
+/// Lists notices as `chat_list_personal_notices` does, for the query plan guard.
+#[cfg(test)]
+pub(crate) async fn list_personal_notices_for_plan_guard(
+    pool: &SqlitePool,
+) -> ChatResult<Vec<ChatPersonalNotice>> {
+    list_personal_notices(
+        pool,
+        &window_start(DateTime::<Utc>::from(SystemTime::now())),
+    )
+    .await
+}
+
 /// The notices of this device's person among messages created at or after `since`.
 async fn list_personal_notices(
     pool: &SqlitePool,

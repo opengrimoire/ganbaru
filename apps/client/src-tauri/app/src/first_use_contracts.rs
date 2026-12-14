@@ -46,9 +46,9 @@ struct SqlStatementCounts {
 }
 
 #[derive(Debug, Default)]
-struct SqlTraceState {
+pub(crate) struct SqlTraceState {
     counts: SqlStatementCounts,
-    statements: Vec<String>,
+    pub(crate) statements: Vec<String>,
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -71,14 +71,16 @@ impl FirstUseContractMetrics {
 /// `finish` before dropping it. Cancellation intentionally leaves the raw Arc
 /// reference live because SQLite may still hold the callback context; leaking in
 /// that exceptional test path is safer than reclaiming a potentially live pointer.
-struct SqlTrace {
+/// The pool must hold at most one connection, so the connection that installs the
+/// trace is the one every traced statement runs on.
+pub(crate) struct SqlTrace {
     pool: SqlitePool,
     state: Arc<Mutex<SqlTraceState>>,
     context: *const Mutex<SqlTraceState>,
 }
 
 impl SqlTrace {
-    async fn start(pool: &SqlitePool) -> Self {
+    pub(crate) async fn start(pool: &SqlitePool) -> Self {
         let state = Arc::new(Mutex::new(SqlTraceState::default()));
         let context = Arc::into_raw(Arc::clone(&state));
         let mut connection = pool.acquire().await.expect("acquire trace connection");
@@ -96,7 +98,7 @@ impl SqlTrace {
         }
     }
 
-    async fn finish(self) -> SqlTraceState {
+    pub(crate) async fn finish(self) -> SqlTraceState {
         let mut connection = self
             .pool
             .acquire()

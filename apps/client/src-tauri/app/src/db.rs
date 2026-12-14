@@ -298,7 +298,10 @@ async fn connect_read_write(
 /// keys left by migrations are rewritten and Chat attachment files take their digest names before any command or sync
 /// capture reads them. The passes are idempotent, so
 /// a concurrent first open that runs them twice changes nothing the second time.
-async fn convert_sync_keys(pool: &sqlx::SqlitePool, database_path: &Path) -> Result<(), String> {
+pub(crate) async fn convert_sync_keys(
+    pool: &sqlx::SqlitePool,
+    database_path: &Path,
+) -> Result<(), String> {
     let vault_root = database_path
         .parent()
         .ok_or_else(|| format!("database {} has no folder", database_path.display()))?;

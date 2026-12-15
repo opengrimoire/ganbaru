@@ -33,7 +33,7 @@ import type {
   NotesPaginatedBlockList,
   NotesTrashBlocksRequest,
 } from "$lib/notes/types";
-import { invokeNotesMutation } from "./mutation";
+import { invokeNotesMutation, type NotesMutationEffects } from "./mutation";
 
 export async function createNotesPage(page: NotesPageCreate): Promise<NotesLoadedPage> {
   const dbUrl = await ensureDbUrl();
@@ -206,12 +206,14 @@ export async function appendNotesBlockChildren(
 
 /**
  * Save one block's content. With `expectedContentRevision`, the write is refused as a Notes edit conflict when the
- * stored type and payload no longer match that revision, so a stale window cannot overwrite newer content.
+ * stored type and payload no longer match that revision, so a stale window cannot overwrite newer content. `effects`
+ * says whether database views can show the edit.
  */
 export async function updateNotesBlock(
   blockId: string,
   update: NotesBlockUpdate,
   expectedContentRevision?: string,
+  effects: NotesMutationEffects = {},
 ): Promise<NotesBlock> {
   const dbUrl = await ensureDbUrl();
   const block = mapNotesBlockDto(
@@ -220,7 +222,7 @@ export async function updateNotesBlock(
       blockId,
       update,
       expectedContentRevision: expectedContentRevision ?? null,
-    }),
+    }, effects),
   );
   invalidateNotesNotificationSchedule();
   return block;

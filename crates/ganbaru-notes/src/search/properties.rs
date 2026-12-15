@@ -1,32 +1,47 @@
+use super::index::Scope;
 use crate::data_sources;
 use crate::models::NotePageRow;
 use serde_json::{Map, Value};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{AssertSqlSafe, FromRow, SqliteConnection};
 use std::collections::HashMap;
 
-pub struct PropertySearchEntry {
+pub(super) struct PropertySearchEntry {
     pub id: String,
     pub page_id: String,
     pub property_id: String,
     pub title: String,
     pub body: String,
     pub metadata: String,
+    /// The latest edit of the row page or of its cached rollup. An edit of the data source also
+    /// dates the entry; the search adds it when it reads.
     pub source_last_edited_time: String,
 }
 
-pub async fn property_search_entries(
-    pool: &SqlitePool,
+pub(super) async fn property_search_entries(
+    connection: &mut SqliteConnection,
+    scope: Scope,
 ) -> Result<Vec<PropertySearchEntry>, String> {
-    let data_sources = sqlx::query_as::<_, PropertySearchDataSourceRow>(concat!(
-        "SELECT data_source.id, ",
-        crate::note_data_source_properties_json!("data_source"),
-        " AS properties, data_source.last_edited_time
+    let in_scope = match scope {
+        Scope::All => "1 = 1",
+        Scope::Queued => {
+            "data_source.id IN (
+                SELECT page.parent_data_source_id
+                FROM notes_search_dirty AS queued
+                CROSS JOIN notes_pages AS page ON page.id = queued.id
+                WHERE queued.kind = 'page'
+             )"
+        }
+    };
+    let data_sources = sqlx::query_as::<_, PropertySearchDataSourceRow>(AssertSqlSafe(format!(
+        "SELECT data_source.id, {} AS properties
          FROM notes_data_sources AS data_source
          JOIN notes_databases AS database ON database.id = data_source.database_id
          WHERE data_source.in_trash = 0
-           AND database.in_trash = 0"
-    ))
-    .fetch_all(pool)
+           AND database.in_trash = 0
+           AND {in_scope}",
+        crate::note_data_source_properties_json!("data_source"),
+    )))
+    .fetch_all(&mut *connection)
     .await
     .map_err(|e| format!("load notes data sources for property search: {e}"))?;
 
@@ -37,45 +52,41 @@ pub async fn property_search_entries(
         if schema.is_empty() {
             continue;
         }
-        let mut tx = pool
-            .begin()
-            .await
-            .map_err(|e| format!("begin notes property search read: {e}"))?;
-        let mut rows = load_active_row_pages_tx(&mut tx, &data_source.id).await?;
-        data_sources::relations::hydrate_relation_titles_tx(&mut tx, &mut rows).await?;
+        let mut rows = load_active_row_pages(connection, &data_source.id, scope).await?;
+        data_sources::relations::hydrate_relation_titles_tx(connection, &mut rows).await?;
         let cache_times =
-            apply_cached_rollups_tx(&mut tx, &data_source.id, &schema, &mut rows).await?;
-        tx.commit()
-            .await
-            .map_err(|e| format!("commit notes property search read: {e}"))?;
+            apply_cached_rollups(connection, &data_source.id, scope, &schema, &mut rows).await?;
         data_sources::formulas::hydrate_formulas(&schema_properties, &mut rows)?;
-        append_row_property_entries(&mut entries, &data_source, &schema, rows, &cache_times)?;
+        append_row_property_entries(&mut entries, &schema, rows, &cache_times)?;
     }
     Ok(entries)
 }
 
-async fn load_active_row_pages_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+async fn load_active_row_pages(
+    connection: &mut SqliteConnection,
     data_source_id: &str,
+    scope: Scope,
 ) -> Result<Vec<NotePageRow>, String> {
-    sqlx::query_as::<_, NotePageRow>(sqlx::AssertSqlSafe(format!(
+    sqlx::query_as::<_, NotePageRow>(AssertSqlSafe(format!(
         "SELECT {}
-         FROM notes_pages AS page
+         FROM {}
          WHERE page.parent_type = 'data_source_id'
            AND page.parent_data_source_id = ?
            AND page.in_trash = 0
            AND page.archived = 0",
-        crate::structure::page_row_columns("page")
+        crate::structure::page_row_columns("page"),
+        scope.from("page", "notes_pages", "page", "id"),
     )))
     .bind(data_source_id)
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *connection)
     .await
     .map_err(|e| format!("load notes row pages for property search: {e}"))
 }
 
-async fn apply_cached_rollups_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+async fn apply_cached_rollups(
+    connection: &mut SqliteConnection,
     data_source_id: &str,
+    scope: Scope,
     schema: &[SearchProperty],
     rows: &mut [NotePageRow],
 ) -> Result<HashMap<(String, String), String>, String> {
@@ -93,16 +104,25 @@ async fn apply_cached_rollups_tx(
         .enumerate()
         .map(|(index, row)| (row.id.clone(), index))
         .collect::<HashMap<_, _>>();
-    let cache_rows = sqlx::query_as::<_, RollupCacheRow>(
-        "SELECT source_page_id,
-            source_property_id,
-            value,
-            computed_time
-         FROM notes_data_source_rollup_cache
-         WHERE source_data_source_id = ?",
-    )
+    // The unary plus keeps the read on the primary key: the data source index would visit every
+    // cached rollup of the data source.
+    let cache_rows = sqlx::query_as::<_, RollupCacheRow>(AssertSqlSafe(format!(
+        "SELECT cache.source_page_id,
+            cache.source_property_id,
+            cache.value,
+            cache.computed_time
+         FROM {}
+         WHERE {}cache.source_data_source_id = ?",
+        scope.from(
+            "page",
+            "notes_data_source_rollup_cache",
+            "cache",
+            "source_page_id",
+        ),
+        if scope == Scope::Queued { "+" } else { "" },
+    )))
     .bind(data_source_id)
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *connection)
     .await
     .map_err(|e| format!("load notes rollup cache for property search: {e}"))?;
 
@@ -134,7 +154,6 @@ async fn apply_cached_rollups_tx(
 
 fn append_row_property_entries(
     entries: &mut Vec<PropertySearchEntry>,
-    data_source: &PropertySearchDataSourceRow,
     schema: &[SearchProperty],
     rows: Vec<NotePageRow>,
     cache_times: &HashMap<(String, String), String>,
@@ -166,10 +185,7 @@ fn append_row_property_entries(
                     "database property {}",
                     property.property_type.replace('_', " ")
                 ),
-                source_last_edited_time: latest_time(
-                    &source_last_edited_time,
-                    &data_source.last_edited_time,
-                ),
+                source_last_edited_time,
             });
         }
     }
@@ -362,7 +378,6 @@ struct SearchProperty {
 struct PropertySearchDataSourceRow {
     id: String,
     properties: String,
-    last_edited_time: String,
 }
 
 #[derive(FromRow)]

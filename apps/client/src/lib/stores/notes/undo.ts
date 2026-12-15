@@ -27,6 +27,12 @@ import type { NotesBlock, NotesChildDatabaseBlock } from "$lib/notes/types";
 
 const EMPTY_UNDO_STATE: NotesUndoState = { undo: [], redo: [] };
 
+/**
+ * Idle time before undo history is saved. Typing pauses are shorter, so a burst saves once at
+ * rest; leaving the page, hiding the window, and closing save at once.
+ */
+export const NOTES_UNDO_PERSIST_IDLE_MS = 2_000;
+
 export interface NotesUndoControllerContext {
   loadUndoReferences?: (pageId: string, blockIds: readonly string[]) => Promise<NotesBlock[]>;
   readCanonicalRevision?: (id: string) => string | undefined;
@@ -62,6 +68,7 @@ export interface NotesUndoController {
     blockIds: readonly string[],
     extraBlocks?: readonly NotesBlock[],
     focusSelection?: NotesTextSelection | null,
+    includeChildLists?: boolean,
   ) => NotesUndoSnapshot | null;
   record: (options: Omit<NotesUndoRecordOptions, "id">) => void;
   reconcileDatabaseIdentity: (block: NotesChildDatabaseBlock) => void;
@@ -131,19 +138,29 @@ export function createNotesUndoController(
       ?? hydratedPageId;
   }
 
-  async function persistNow(): Promise<void> {
-    if (persistTimer) {
-      clearTimeout(persistTimer);
-      persistTimer = null;
-    }
+  function cancelScheduledPersist(): boolean {
+    if (!persistTimer) return false;
+    clearTimeout(persistTimer);
+    persistTimer = null;
+    return true;
+  }
+
+  /** The recovery state of the current page as it stands now, or null when no page has history. */
+  function captureRecovery(): { pageId: string; recovery: NotesUndoState } | null {
     const pageId = persistPageId();
-    if (!pageId) return;
+    if (!pageId) return null;
     state = trimNotesUndoStateToByteLimit(state);
     // A later session has no record of the merge, so entries it refuses are not recovered.
-    const recovery = {
-      undo: state.undo.filter((entry) => !isStale(entry)),
-      redo: state.redo.filter((entry) => !isStale(entry)),
+    return {
+      pageId,
+      recovery: {
+        undo: state.undo.filter((entry) => !isStale(entry)),
+        redo: state.redo.filter((entry) => !isStale(entry)),
+      },
     };
+  }
+
+  async function writeRecovery({ pageId, recovery }: { pageId: string; recovery: NotesUndoState }): Promise<void> {
     try {
       if (recovery.undo.length === 0 && recovery.redo.length === 0) {
         await clearNotesUndoState(pageId);
@@ -155,13 +172,39 @@ export function createNotesUndoController(
     }
   }
 
+  async function persistNow(): Promise<void> {
+    cancelScheduledPersist();
+    const captured = captureRecovery();
+    if (captured) await writeRecovery(captured);
+  }
+
+  /**
+   * Saves history that is waiting for rest before it is lost: the page is left, the window is
+   * hidden, or the controller is disposed. The state is captured at once, since leaving clears it,
+   * and written after the block edits it refers to.
+   */
+  function persistScheduledNow(): Promise<void> {
+    if (!cancelScheduledPersist()) return Promise.resolve();
+    const captured = captureRecovery();
+    if (!captured) return Promise.resolve();
+    return context.flushPendingMutations().then(() => writeRecovery(captured))
+      .catch((error: unknown) => console.warn("Notes history is waiting for unsaved edits", error));
+  }
+
   function schedulePersist(): void {
-    if (persistTimer) clearTimeout(persistTimer);
+    cancelScheduledPersist();
     persistTimer = setTimeout(() => {
+      persistTimer = null;
       void context.flushPendingMutations().then(persistNow)
         .catch((error: unknown) => console.warn("Notes history is waiting for unsaved edits", error));
-    }, 250);
+    }, NOTES_UNDO_PERSIST_IDLE_MS);
   }
+
+  function persistWhenHidden(): void {
+    if (document.visibilityState === "hidden") void persistScheduledNow();
+  }
+  const listensForHide = typeof document !== "undefined";
+  if (listensForHide) document.addEventListener("visibilitychange", persistWhenHidden);
 
   async function hydrate(pageId: string | null): Promise<void> {
     const requestId = ++hydrateRequestId;
@@ -188,6 +231,10 @@ export function createNotesUndoController(
   }
 
   function reset(pageId: string | null): void {
+    // Opening another page saves the history of the one left. A reset of the same page starts a
+    // new boundary, and closing a removed page has nothing to save.
+    const leftPageId = persistPageId();
+    if (pageId !== null && leftPageId !== null && leftPageId !== pageId) void persistScheduledNow();
     hydrateRequestId += 1;
     hydratedPageId = pageId;
     state = EMPTY_UNDO_STATE;
@@ -214,6 +261,7 @@ export function createNotesUndoController(
     blockIds: readonly string[],
     extraBlocks: readonly NotesBlock[] = [],
     focusSelection: NotesTextSelection | null = null,
+    includeChildLists = true,
   ): NotesUndoSnapshot | null {
     return withToken(createNotesUndoSnapshotForBlocks(
       context.readSelectedPageId(),
@@ -222,6 +270,7 @@ export function createNotesUndoController(
       blockIds,
       extraBlocks,
       focusSelection,
+      includeChildLists,
     ));
   }
 
@@ -382,8 +431,8 @@ export function createNotesUndoController(
   return {
     persist: persistNow,
     dispose: () => {
-      if (persistTimer) clearTimeout(persistTimer);
-      persistTimer = null;
+      if (listensForHide) document.removeEventListener("visibilitychange", persistWhenHidden);
+      void persistScheduledNow();
       hydrateRequestId += 1;
       pendingEntries.clear();
     },

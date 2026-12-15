@@ -69,12 +69,10 @@ const CA1_RECURRING_REASON: &str = "A window always selects recurring templates 
                                     with recurrence dates or overrides; it reads the partial index \
                                     of templates with a rule and the keys of those two tables, \
                                     which grow with recurrence, not with single events.";
-const NO1_FINGERPRINT: &str = "SELECT 'pages' AS source, COUNT(*) AS source_count";
-const NO1_REASON: &str = "Search fingerprints every Notes table before each query; NO1 \
-                          fingerprints by a maintained revision.";
 const NO9_RELATIONS: &str = "relation_property.data_source_id GROUP BY link.target_page_id";
 const NO9_REASON: &str = "Page open resolves relation links through a view without a usable \
-                          index; NO9 bounds the outline and its predicates.";
+                          index. NO9 reads the breadcrumb in one statement and leaves the page row's \
+                          relation links to a later step.";
 const NO11_CHUNKS: &str = "DELETE FROM notes_history_bundle_chunks WHERE parent_hash NOT IN";
 const NO11_BUNDLES: &str = "DELETE FROM notes_history_bundles WHERE NOT EXISTS";
 const NO11_REASON: &str = "History retention collects unreferenced bundles across the whole \
@@ -114,37 +112,16 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          count.",
     ),
     // Notes.
-    expected("NO1", "notes_pages", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_page_aliases", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_blocks", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_comment_threads", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_comments", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_data_sources", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_databases", NO1_FINGERPRINT, NO1_REASON),
-    expected(
-        "NO1",
-        "notes_data_source_properties",
-        NO1_FINGERPRINT,
-        NO1_REASON,
+    accepted(
+        "notes_search_dirty",
+        "EXISTS (SELECT 1 FROM notes_search_dirty)",
+        "An unfiltered EXISTS stops at the first row.",
     ),
-    expected(
-        "NO1",
-        "notes_data_source_rollup_cache",
-        NO1_FINGERPRINT,
-        NO1_REASON,
-    ),
-    expected(
-        "NO1",
-        "notes_search_index",
-        "SELECT COUNT(*) FROM notes_search_index",
-        "Search counts the whole index to decide whether it is stale; NO1 tracks dirty pages.",
-    ),
-    expected(
-        "NO2",
+    accepted(
         "notes_blocks",
         "WITH RECURSIVE subtree(id, path, depth)",
-        "Every block save loads the whole page subtree before the edit session check; NO2 checks \
-         the session first.",
+        "The first block save of an edit session reads the page subtree for its history \
+         snapshot; later saves in the session skip it.",
     ),
     expected("NO9", "notes_pages", NO9_RELATIONS, NO9_REASON),
     expected(
@@ -804,6 +781,9 @@ async fn observe(
             continue;
         }
         let plan = done("explain", plan_guard::explain(pool, &sql).await);
+        if let Some(detail) = plan_guard::unindexed_search_delete(&sql, &plan) {
+            panic!("a delete reads a whole search index ({detail}): {normalized}");
+        }
         for scan in plan_guard::growing_scans(&sql, &views, &plan, GROWING_TABLES) {
             observed.push(ObservedScan {
                 sql: normalized.clone(),

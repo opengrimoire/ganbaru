@@ -149,6 +149,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         Retention("Receipts older than seven days are pruned."),
     ),
     vault("chat_communication_search_fts", SEARCH_INDEX),
+    vault("chat_communication_search_rows", SEARCH_INDEX),
     vault(
         "chat_conversation_audience_state",
         FollowsContent("One row per conversation."),
@@ -328,6 +329,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
     ),
     vault("music_search_fts", SEARCH_INDEX),
     vault("music_search_index_state", INDEX_STATE),
+    vault("music_search_rows", SEARCH_INDEX),
     vault(
         "music_session_checkpoints",
         Fixed("One checkpoint per device."),
@@ -399,6 +401,10 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         "notes_project_history_versions",
         Retention("Project history retention prunes old versions."),
     ),
+    vault(
+        "notes_search_dirty",
+        Transient("Emptied by the next Notes search."),
+    ),
     vault("notes_search_fts", SEARCH_INDEX),
     vault("notes_search_index", SEARCH_INDEX),
     vault("notes_search_index_state", INDEX_STATE),
@@ -408,10 +414,10 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
     ),
     vault(
         "notes_undo_state",
-        Bound::Unbounded {
-            owner: Owner::Step("NO8"),
-            reason: "Undo state of up to 512 KB per edited page, with no byte budget.",
-        },
+        SizeCap(
+            "Saving evicts the least recently edited pages beyond a 256 MB budget; a deleted \
+             page takes its row.",
+        ),
     ),
     vault("notes_unresolved_link_index", SEARCH_INDEX),
     vault("notes_unresolved_link_index_state", INDEX_STATE),
@@ -466,6 +472,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         FollowsContent("One location per project managed folder on this device."),
     ),
     vault("quick_notes_search_fts", SEARCH_INDEX),
+    vault("quick_notes_search_rows", SEARCH_INDEX),
     vault("sync_anchor_marks", Fixed("One mark per space.")),
     vault("sync_apply_state", Fixed("One apply state row per space.")),
     vault(

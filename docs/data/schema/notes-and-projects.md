@@ -82,7 +82,7 @@ Block nesting is not an engine tree, so each device that applies Notes operation
 
 ## Search and derived indexes
 
-Full-text search, backlinks, unresolved links, sidebar summaries, computed database values, and previews are rebuildable, each with an explicit source revision and invalidation rule. Authorization and project scope are applied before results leave Rust. A rebuild never changes canonical identities.
+Full-text search, backlinks, unresolved links, sidebar summaries, computed database values, and previews are rebuildable, each with an explicit source revision and invalidation rule. Authorization and project scope are applied before results leave Rust. A rebuild never changes canonical identities. Triggers queue every changed Notes source in `notes_search_dirty` inside the transaction that changes it, sync apply included, and the next search derives only the queued entries; the full build runs only for a new index or a new entry format.
 
 ## Project planning
 

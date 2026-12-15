@@ -266,7 +266,7 @@ describe("notes block persistence", () => {
 
     await expect(persistence.saveBlockNow(blockId, update)).resolves.toBeUndefined();
 
-    expect(updateNotesBlock).toHaveBeenCalledWith(blockId, update, "a".repeat(64));
+    expect(updateNotesBlock).toHaveBeenCalledWith(blockId, update, "a".repeat(64), { changesDatabases: true });
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
     expect(onConflict).toHaveBeenCalledOnce();
     expect(onCommitted).not.toHaveBeenCalled();
@@ -345,7 +345,7 @@ describe("notes block persistence after a remote change", () => {
 
     await persistence.resolveBlockConflict(blockId, "mine");
 
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.objectContaining({ type: "paragraph" }), "b".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.objectContaining({ type: "paragraph" }), "b".repeat(64), { changesDatabases: true });
     expect(presentText(read())).toBe("Mine");
     expect(conflicts.at(-1)).toBeNull();
     expect(persistence.readBlockConflict(blockId)).toBeUndefined();
@@ -438,7 +438,7 @@ describe("notes block persistence after a remote change", () => {
     await persistence.resolveBlockConflict(blockId, "mine");
 
     expect(trashNotesBlock).toHaveBeenCalledWith(blockId, false);
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.anything(), "c".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, expect.anything(), "c".repeat(64), { changesDatabases: true });
     expect(onCanonicalChanged).toHaveBeenCalledOnce();
   });
 
@@ -478,7 +478,7 @@ describe("notes block persistence after a remote change", () => {
 
     expect(readCanonicalBlock).toHaveBeenLastCalledWith(blockId, pageId);
     expect(trashNotesBlock).not.toHaveBeenCalled();
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, draft, "b".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, draft, "b".repeat(64), { changesDatabases: true });
   });
 
   it("holds typing made during a replay that clashes with the text the replay took", async () => {
@@ -549,7 +549,7 @@ describe("notes block persistence when both sides changed the text", () => {
     await persistence.saveBlockNow(blockId, draft);
 
     expect(mergeNotesBlockText).toHaveBeenCalledWith(textGroup("one two"), textGroup("1 two"), textGroup("one 2"));
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2"), "b".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2"), "b".repeat(64), { changesDatabases: true });
     expect(presentText(read())).toBe("1 2");
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
     expect(conflicts).toEqual([]);
@@ -605,7 +605,7 @@ describe("notes block persistence when both sides changed the text", () => {
     await persistence.saveBlockNow(blockId, draft);
 
     expect(mergeNotesBlockText).toHaveBeenLastCalledWith(textGroup("one two"), textGroup("1 two"), textGroup("one 2 three"));
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 three"), "c".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 three"), "c".repeat(64), { changesDatabases: true });
     expect(presentText(read())).toBe("1 2 three");
   });
 
@@ -635,7 +635,7 @@ describe("notes block persistence when both sides changed the text", () => {
 
     await persistence.flushPendingBlockSaves();
 
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 more"), "c".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 more"), "c".repeat(64), { changesDatabases: true });
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
   });
 
@@ -670,7 +670,7 @@ describe("notes block persistence when both sides changed the text", () => {
     await flushed;
 
     expect(updateNotesBlock).toHaveBeenCalledTimes(3);
-    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 more"), "c".repeat(64));
+    expect(updateNotesBlock).toHaveBeenLastCalledWith(blockId, blockWithText(base, "1 2 more"), "c".repeat(64), { changesDatabases: true });
     expect(presentText(read())).toBe("1 2 more");
     expect(persistence.hasLocalChanges(blockId)).toBe(false);
   });

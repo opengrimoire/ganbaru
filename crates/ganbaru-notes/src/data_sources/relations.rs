@@ -2,7 +2,7 @@ use crate::models::NotePageRow;
 use crate::validation::require_uuid;
 use crate::{data_sources, page_property_storage};
 use serde_json::{Map, Value, json};
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Sqlite, SqliteConnection, Transaction};
 use std::collections::{HashMap, HashSet};
 
 const MAX_RELATION_REFERENCES: usize = 100;
@@ -279,7 +279,7 @@ async fn replace_relation_property_links_inner_tx(
 }
 
 pub async fn hydrate_relation_titles_tx(
-    tx: &mut Transaction<'_, Sqlite>,
+    connection: &mut SqliteConnection,
     rows: &mut [NotePageRow],
 ) -> Result<(), String> {
     let mut target_ids = HashSet::new();
@@ -298,7 +298,7 @@ pub async fn hydrate_relation_titles_tx(
             "SELECT title FROM notes_pages WHERE id = ? AND in_trash = 0 AND archived = 0",
         )
         .bind(&target_id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(&mut *connection)
         .await
         .map_err(|e| format!("load notes relation target title: {e}"))?
         {

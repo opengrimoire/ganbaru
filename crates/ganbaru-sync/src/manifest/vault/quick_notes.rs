@@ -602,7 +602,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange { first: 1, last: 15 },
     tables: &[TAGS, NOTES, ITEMS, REMINDERS],
-    derived: &["quick_notes_search_fts"],
+    derived: &["quick_notes_search_fts", "quick_notes_search_rows"],
     local: &[],
     engine: &[],
     unconverted: &[],

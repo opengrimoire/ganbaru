@@ -718,6 +718,102 @@ fn page_history_coalesces_rapid_editor_snapshots() {
     });
 }
 
+/// Moves every page history snapshot past the window that joins edits into one session.
+async fn end_edit_session(pool: &SqlitePool) {
+    sqlx::query(
+        "UPDATE notes_page_history_snapshots
+         SET created_time = strftime('%Y-%m-%dT%H:%M:%fZ', created_time, '-6 minutes')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn edit_block(pool: &SqlitePool, text: &str) {
+    writes::update_block(
+        pool,
+        BLOCK_A,
+        block_update("paragraph", paragraph_payload(text)),
+    )
+    .await
+    .unwrap();
+}
+
+async fn record_page_history(pool: &SqlitePool, reason: &str) -> Option<String> {
+    let mut tx = pool.begin().await.unwrap();
+    let snapshot = page_history::record_page_snapshot_tx(&mut tx, PAGE_A, reason)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    snapshot
+}
+
+#[test]
+fn page_history_keeps_one_version_per_session_and_every_forced_one() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+
+        // A version holds the page as it was before the edit that records it.
+        edit_block(&pool, "one").await;
+        edit_block(&pool, "two").await;
+        end_edit_session(&pool).await;
+        edit_block(&pool, "three").await;
+        assert!(record_page_history(&pool, "update_block").await.is_none());
+        end_edit_session(&pool).await;
+        assert!(record_page_history(&pool, "trash_blocks").await.is_some());
+        end_edit_session(&pool).await;
+        assert!(
+            record_page_history(&pool, "append_block_children")
+                .await
+                .is_none(),
+            "an unchanged page was recorded again"
+        );
+        edit_block(&pool, "four").await;
+        edit_block(&pool, "five").await;
+        writes::archive_page(&pool, PAGE_A, true).await.unwrap();
+        writes::archive_page(&pool, PAGE_A, false).await.unwrap();
+        edit_block(&pool, "six").await;
+        edit_block(&pool, "seven").await;
+        assert!(record_page_history(&pool, "move_page").await.is_some());
+        writes::trash_page(&pool, PAGE_A, true).await.unwrap();
+
+        let ids: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, reason FROM notes_page_history_snapshots ORDER BY rowid")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let mut versions = Vec::new();
+        for (id, reason) in &ids {
+            let loaded = serde_json::to_value(
+                page_history::load_page_history_snapshot(&pool, PAGE_A, id)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let text = &loaded["blocks"]["results"][0]["paragraph"]["rich_text"][0]["plain_text"];
+            versions.push((reason.as_str(), text.as_str().unwrap().to_string()));
+        }
+        let versions: Vec<(&str, &str)> = versions
+            .iter()
+            .map(|(reason, text)| (*reason, text.as_str()))
+            .collect();
+        assert_eq!(
+            versions,
+            [
+                ("update_block", ""),
+                ("update_block", "two"),
+                ("trash_blocks", "three"),
+                ("update_block", "four"),
+                ("archive_page", "five"),
+                ("archive_page", "five"),
+                ("update_block", "five"),
+                ("move_page", "seven"),
+            ]
+        );
+    });
+}
+
 #[test]
 fn sidebar_pages_load_roots_expanded_children_and_selected_ancestors() {
     crate::test_block_on(async {

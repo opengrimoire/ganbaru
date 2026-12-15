@@ -11,19 +11,16 @@
  * dispatch at most one scroll event per frame, so per event here equals per frame there.
  *
  * Counted units:
- * - `heightLookups`: `Map.prototype.get` calls whose key is a fixture block ID, that is, measured-height lookups in
- *   `notesVisibleRange`, `notesScrollAnchor`, and `notesScrollOffsetForAnchor`. Every recompute of the range maps
- *   every outline, so one scroll frame costs one lookup per block.
+ * - `heightLookups`: `Map.prototype.get` calls whose key is a fixture block ID, that is, measured-height lookups.
+ *   The virtualizer keeps heights in a `NotesHeightIndex` built when the outline changes, so a scroll frame walks
+ *   the index instead of looking up every block.
  * - `layoutReads`: `getBoundingClientRect` calls, two per scroll event.
- * - `hydrateCalls`: `hydrateBlockRange` calls. The visible slice is a new array on every range change, so hydration
- *   is requested on every scroll frame even when the same blocks stay visible.
+ * - `hydrateCalls`: `hydrateBlockRange` calls, one per frame that changes the rendered bounds.
  * - `measureLookups`: height lookups for one measured block height, with its scroll anchor correction.
  *
- * At the pin, 10 scroll frames on the 5,000-block page do 50,000 lookups, 5,000 per frame, against 5,000 on the
- * 500-block page, a ratio of 10. One measured height does a full range scan plus the anchor and offset scans.
- * "Done when" (scroll work per frame is logarithmic or constant at 5,000 blocks) expects the per-frame lookups to stop
- * growing with the page: flip the ratio assertion to `toBeLessThanOrEqual(2)` and the per-frame lookups to a small
- * constant (about log2 of 5,000, 13, for a Fenwick tree).
+ * Before NO7, every scroll frame looked up every block height: 5,000 lookups per frame on the 5,000-block page
+ * against 500 on the 500-block page, and one measured height scanned the outline three times. Now neither a frame
+ * nor a measurement looks up more heights on the larger page.
  */
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -181,14 +178,15 @@ describe("NO7: Notes block virtualizer scroll work", () => {
     vi.unstubAllGlobals();
   });
 
-  it("looks up every block height on every scroll frame", async () => {
+  it("looks up no more block heights per scroll frame or measurement on a larger page", async () => {
     const large = await measurePage("NO7 scroll frame, 5000 blocks", LARGE_PAGE);
     const small = await measurePage("NO7 scroll frame, 500 blocks", SMALL_PAGE);
-    reportCount("NO7 ratio 5000/500", { lookupsPerFrame: (large.lookupsPerFrame / small.lookupsPerFrame).toFixed(2) });
+    reportCount("NO7 lookups per frame 5000/500", { large: large.lookupsPerFrame, small: small.lookupsPerFrame });
 
-    expect(large.lookupsPerFrame).toBe(LARGE_PAGE);
-    expect(small.lookupsPerFrame).toBe(SMALL_PAGE);
-    expect(large.lookupsPerFrame / small.lookupsPerFrame).toBe(10);
+    expect(large.lookupsPerFrame).toBeLessThanOrEqual(small.lookupsPerFrame);
+    expect(large.lookupsPerFrame).toBeLessThanOrEqual(13);
+    expect(large.measureLookups).toBeLessThanOrEqual(small.measureLookups);
+    expect(large.measureLookups).toBeLessThanOrEqual(13);
     expect(large.layoutReads).toBe(2 * FRAMES);
     expect(large.hydrateCalls).toBe(FRAMES);
   });

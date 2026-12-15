@@ -1453,7 +1453,11 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         ASSIGNMENTS,
         ROOT_LINKS,
     ],
-    derived: &["music_search_fts", "music_search_index_state"],
+    derived: &[
+        "music_search_fts",
+        "music_search_rows",
+        "music_search_index_state",
+    ],
     local: &[
         device("music_recent_selections"),
         device("music_refresh_job_entries"),

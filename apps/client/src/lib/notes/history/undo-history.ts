@@ -508,17 +508,29 @@ export function trimNotesUndoStateToByteLimit(
   state: NotesUndoState,
   maxBytes = NOTES_UNDO_STATE_MAX_BYTES,
 ): NotesUndoState {
-  let undo = [...state.undo];
-  let redo = [...state.redo];
-  while (undo.length > 0 || redo.length > 0) {
-    const candidate = { undo, redo };
-    if (notesUndoStateByteLength(candidate) <= maxBytes) return candidate;
-    const oldestUndo = undo[0];
-    const oldestRedo = redo[0];
+  // Each entry serializes to the same text inside the state as alone, with one comma between
+  // neighbours, so the state's size is the empty state's plus each entry's and the commas.
+  const encoder = new TextEncoder();
+  const entryBytes = (entry: NotesUndoEntry) => encoder.encode(JSON.stringify(entry)).byteLength;
+  const undoBytes = state.undo.map(entryBytes);
+  const redoBytes = state.redo.map(entryBytes);
+  const commas = (count: number) => Math.max(0, count - 1);
+  const sum = (sizes: readonly number[]) => sizes.reduce((total, size) => total + size, 0);
+  let total = notesUndoStateByteLength({ undo: [], redo: [] })
+    + sum(undoBytes) + commas(undoBytes.length)
+    + sum(redoBytes) + commas(redoBytes.length);
+  let undoStart = 0;
+  let redoStart = 0;
+  while (undoStart < state.undo.length || redoStart < state.redo.length) {
+    if (total <= maxBytes) return { undo: state.undo.slice(undoStart), redo: state.redo.slice(redoStart) };
+    const oldestUndo = state.undo[undoStart];
+    const oldestRedo = state.redo[redoStart];
     if (!oldestRedo || (oldestUndo && oldestUndo.updatedAt <= oldestRedo.updatedAt)) {
-      undo = undo.slice(1);
+      total -= (undoBytes[undoStart] ?? 0) + (undoStart < state.undo.length - 1 ? 1 : 0);
+      undoStart += 1;
     } else {
-      redo = redo.slice(1);
+      total -= (redoBytes[redoStart] ?? 0) + (redoStart < state.redo.length - 1 ? 1 : 0);
+      redoStart += 1;
     }
   }
   return { undo: [], redo: [] };

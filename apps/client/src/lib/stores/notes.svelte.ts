@@ -310,6 +310,10 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
     flushPendingWrites: async () => {
       for (const pane of panes) await pane.store.flushPendingWrites();
     },
+    /** Saves every pane's edits, then its undo history, before the window closes. */
+    prepareWindowClose: async () => {
+      for (const pane of panes) await pane.store.prepareToClose();
+    },
   };
   return new Proxy(workspace as NotesEditorStore & typeof workspace, {
     get(target, key): unknown {
@@ -328,7 +332,7 @@ const workspaces: Record<WorkspacePaneScope, NotesWorkspace> = {
   primary: createNotesWorkspace({ scope: "primary", remembersSelection: true }),
   secondary: createNotesWorkspace({ scope: "secondary", remembersSelection: false }),
 };
-for (const workspace of Object.values(workspaces)) registerWindowCloseFlusher(() => workspace.flushPendingWrites());
+for (const workspace of Object.values(workspaces)) registerWindowCloseFlusher(() => workspace.prepareWindowClose());
 
 /**
  * The window's primary Notes workspace: its shared workspace controls and the live editor that currently owns input

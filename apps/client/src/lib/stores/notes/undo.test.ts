@@ -1,6 +1,6 @@
 import { createNotesCompoundTestAdapter } from "./compound-edits.test-helpers";
 import type { NotesCompoundEdit } from "$lib/api/notes/compound-edits";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   blockPlainText,
   createBlockWrite,
@@ -13,7 +13,7 @@ import {
 } from "$lib/notes/history/undo-history";
 import { notesUndoSnapshotOperations } from "$lib/notes/history/undo-operations";
 import type { NotesBlock, NotesChildDatabaseBlock, NotesParent } from "$lib/notes/types";
-import { createNotesUndoController } from "./undo";
+import { createNotesUndoController, NOTES_UNDO_PERSIST_IDLE_MS } from "./undo";
 
 const notesApi = vi.hoisted(() => ({
   clearNotesUndoState: vi.fn(async () => undefined),
@@ -563,4 +563,111 @@ describe("notes undo controller", () => {
     expect(events.indexOf(`move:${childId}`)).toBeLessThan(events.indexOf(`trash:${secondBlockId}`));
   });
 
+});
+
+describe("notes undo persistence", () => {
+  const otherPageId = "00000000-0000-4000-8000-000000000004";
+
+  /** A controller over one paragraph whose `type` records one typing entry per call. */
+  function typingController() {
+    let text = "";
+    let selectedPageId: string | null = pageId;
+    const flushPendingMutations = vi.fn(async () => undefined);
+    const controller = createNotesUndoController({
+      applyPostMutation: () => undefined,
+      enqueueEditorMutation: async (mutation) => mutation(),
+      readSelectedPageId: () => selectedPageId,
+      readTreeState: () => tree(paragraph(text)),
+      loadPageTreeForUndo: async () => undefined,
+      requestBlockFocus: () => undefined,
+      flushPendingMutations,
+      applyLocalSnapshot: () => undefined,
+    });
+    const type = (key: string) => {
+      const before = controller.snapshotBlocks(blockId, [blockId]);
+      text += key;
+      const after = controller.snapshotBlocks(blockId, [blockId]);
+      if (!before || !after) throw new Error("expected undo snapshots");
+      controller.record({ kind: "typing", before, after, groupKey: null });
+    };
+    const open = (id: string) => {
+      selectedPageId = id;
+      controller.reset(id);
+    };
+    return { controller, type, open, flushPendingMutations };
+  }
+
+  const saves = () => notesApi.saveNotesUndoState.mock.calls as unknown as [string, string][];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("saves a minute of typing once, at rest", async () => {
+    const { controller, type } = typingController();
+    for (let elapsed = 0; elapsed < 60_000; elapsed += 300) {
+      type("a");
+      await vi.advanceTimersByTimeAsync(300);
+    }
+    expect(saves()).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(NOTES_UNDO_PERSIST_IDLE_MS);
+
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0]?.[0]).toBe(pageId);
+    controller.dispose();
+  });
+
+  it("saves the history of the page left before opening another", async () => {
+    const { controller, type, open, flushPendingMutations } = typingController();
+    type("a");
+    open(otherPageId);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(flushPendingMutations).toHaveBeenCalled();
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0]?.[0]).toBe(pageId);
+    expect(JSON.parse(saves()[0]?.[1] ?? "{}").undo).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(NOTES_UNDO_PERSIST_IDLE_MS);
+    expect(saves()).toHaveLength(1);
+    controller.dispose();
+  });
+
+  it("saves pending history when the window is hidden", async () => {
+    const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", page);
+    const { controller, type } = typingController();
+    type("a");
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(saves()).toHaveLength(1);
+    controller.dispose();
+    type("b");
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saves()).toHaveLength(1);
+  });
+
+  it("saves pending history when the editor closes", async () => {
+    const { controller, type } = typingController();
+    type("a");
+    await controller.persist();
+
+    expect(saves()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(NOTES_UNDO_PERSIST_IDLE_MS);
+    expect(saves()).toHaveLength(1);
+
+    type("b");
+    controller.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saves()).toHaveLength(2);
+    expect(JSON.parse(saves()[1]?.[1] ?? "{}").undo).toHaveLength(2);
+  });
 });

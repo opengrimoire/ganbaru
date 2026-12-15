@@ -357,6 +357,40 @@ describe("notes undo history", () => {
     expect(trimmed.redo).toEqual([]);
   });
 
+  it("trims to the same entries as measuring the whole state after every drop", () => {
+    const measuredTrim = (state: NotesUndoState, maxBytes: number): NotesUndoState => {
+      let undo = [...state.undo];
+      let redo = [...state.redo];
+      while (undo.length > 0 || redo.length > 0) {
+        if (notesUndoStateByteLength({ undo, redo }) <= maxBytes) return { undo, redo };
+        const oldestUndo = undo[0];
+        const oldestRedo = redo[0];
+        if (!oldestRedo || (oldestUndo && oldestUndo.updatedAt <= oldestRedo.updatedAt)) undo = undo.slice(1);
+        else redo = redo.slice(1);
+      }
+      return { undo: [], redo: [] };
+    };
+    let seed = 7;
+    const next = (limit: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % limit;
+    };
+    const randomEntry = (id: string): NotesUndoEntry => ({
+      ...entry(pageSnapshot("頑".repeat(next(40))), pageSnapshot("b".repeat(next(200))), id),
+      updatedAt: next(30),
+    });
+    for (let round = 0; round < 60; round += 1) {
+      const state = {
+        undo: Array.from({ length: next(8) }, (_, index) => randomEntry(`u${round}-${index}`)),
+        redo: Array.from({ length: next(5) }, (_, index) => randomEntry(`r${round}-${index}`)),
+      };
+      const full = notesUndoStateByteLength(state);
+      for (const maxBytes of [full, full - 1, Math.floor(full / 2), next(full + 1), 0]) {
+        expect(trimNotesUndoStateToByteLimit(state, maxBytes)).toEqual(measuredTrim(state, maxBytes));
+      }
+    }
+  });
+
   it("drops a single entry when one page snapshot cannot fit", () => {
     const oversized = {
       undo: [entry(pageSnapshot("x".repeat(1024)), pageSnapshot("y".repeat(1024)))],

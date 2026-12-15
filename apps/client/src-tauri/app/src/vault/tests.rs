@@ -201,13 +201,15 @@ fn initialize_vault_creates_manifest_database_and_dirs_without_config() {
 #[cfg(desktop)]
 fn background_vault_resolution_waits_for_selection_but_rejects_invalid_manifests() {
     let path = unique_path("background-vault");
-    assert_eq!(available_vault_path(None).unwrap(), None);
-    assert_eq!(available_vault_path(Some(path.clone())).unwrap(), None);
+    assert!(available_vault_path(None).unwrap().is_none());
+    assert!(available_vault_path(Some(path.clone())).unwrap().is_none());
     fs::create_dir_all(&path).unwrap();
     assert!(available_vault_path(Some(path.clone())).is_err());
     initialize_vault(&path).unwrap();
     assert_eq!(
-        available_vault_path(Some(path.clone())).unwrap(),
+        available_vault_path(Some(path.clone()))
+            .unwrap()
+            .map(|(root, _)| root),
         Some(path.clone())
     );
     fs::write(path.join(VAULT_MANIFEST_FILE), "invalid json").unwrap();

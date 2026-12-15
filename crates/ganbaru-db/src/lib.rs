@@ -161,6 +161,18 @@ impl DatabasePoolRegistry {
             .map(|registered| registered.access)
     }
 
+    /// The pool open with write access on a path, without opening one.
+    pub async fn open_pool(&self, path: impl AsRef<Path>) -> Option<SqlitePool> {
+        self.pools
+            .lock()
+            .await
+            .get(path.as_ref())
+            .filter(|registered| {
+                registered.access == DatabaseAccessMode::ReadWrite && !registered.pool.is_closed()
+            })
+            .map(|registered| registered.pool.clone())
+    }
+
     async fn connect_path_with_access(
         &self,
         path: impl AsRef<Path>,

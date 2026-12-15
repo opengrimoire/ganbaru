@@ -28,17 +28,16 @@ pub(crate) struct RulesSnapshot {
 /// Reads the active vault's rules. The vault must stay active through the read.
 pub(crate) async fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<RulesSnapshot, String> {
     let revision = REVISION.load(Ordering::Acquire);
-    let vault_id = vault::active_vault_id(app)?;
-    let pool = crate::db::connect_vault(app).await?;
-    let config = store::read(&pool)
+    let active = crate::db::connect_active_vault(app).await?;
+    let config = store::read(&active.pool)
         .await
         .map_err(|error| error.to_string())?;
-    if vault::active_vault_id(app)? != vault_id {
+    if !active.is_current() && vault::active_vault_id(app)? != active.vault_id {
         return Err("vault changed while reading distraction rules".into());
     }
     Ok(RulesSnapshot {
         revision,
-        vault_id,
+        vault_id: active.vault_id,
         root: config.to_root_value()?,
     })
 }

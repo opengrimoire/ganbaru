@@ -6,7 +6,7 @@ Phones keep a bottom bar of icons for Calendar, Projects, Quick notes, Music, en
 
 The shell uses touch-sized controls, visible selection, localized accessible names, system safe areas, and the current theme. It does not spend scarce phone width repeating the active destination label.
 
-Loading indicators sit on the content surface color. Startup shows a single loading indicator until the database, Calendar, Pomodoro recovery, and the Pomodoro and devices controls are ready. Once Calendar paints, the remaining destinations are prepared in prioritized background batches rather than on first interaction, so opening them later rarely waits. Heavy detail workflows stay lazy only where desktop also defers them.
+Loading indicators sit on the content surface color. Startup shows a single loading indicator until the database, Calendar, Pomodoro recovery, and the Pomodoro and devices controls are ready. Once Calendar paints, the remaining destinations are prepared in prioritized background batches rather than on first interaction, so opening them later rarely waits. Heavy detail workflows stay lazy only where desktop also defers them. Bottom bar places stay mounted and hidden after they are left, and once Android reports the app out of sight while trimming memory, the shell lets go of them and of the tab switcher images, as described in [frontend architecture](../../architecture/frontend.md); tab switcher images are JPEG copies that Rust hands to the WebView as bytes and the WebView keeps as blobs in its own storage.
 
 ## Hierarchical navigation
 

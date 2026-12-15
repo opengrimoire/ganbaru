@@ -150,6 +150,12 @@ Focused Cargo commands use four build jobs and test threads, or one build job un
 
 See [Validation infrastructure](validation-infrastructure.md) for ordering, heap limits, caches, bundle contracts, and topology changes.
 
+## Performance measurements
+
+The [benchmark harness](../performance/harness.md) owns the seeded vaults and the measurements on them. The normal Rust and frontend tests run everything that fits in seconds: the `tiny` seeded vault, the plan guard and hot query registry, the growth registry, the idle ledger on `tiny`, and the frontend count and hot path tests under `apps/client/src/lib/benchmark/`.
+
+Everything on `y1` or `y4` or in a real window is run by hand, under the build lock, when a measurement is recorded: `pnpm -w run seed:vault`, `pnpm -w run action-contracts`, the ignored `y1` idle ledger and seeded vault tests, `node apps/client/scripts/validation/app-run.mjs`, and `node apps/client/scripts/validation/stability-probe.mjs`. On the reference mini PC, seeding `y1` takes about 16 minutes on a cold cache, an app run on `y1` with the tour about 8 minutes, the `y1` long run with 30 idle minutes and 5 rounds about 1.5 hours, and a stability probe run 8 to 10 minutes once built.
+
 ## Writing tests
 
 Test names describe observable behavior. Prefer pure decisions and narrow external boundaries. Cover invalid input, boundaries, ordering, recovery, permissions, transactions, interoperability, and forbidden transitions, not shallow existence.

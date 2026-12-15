@@ -171,6 +171,12 @@ Diagnostics such as move counts, skipped ticks, raw averages, and smaller import
 
 `Launch median ms` measures Rust process start through `boot.usable-paint`, when calendar data has loaded and rendered a frame. The 10-second closed-process cooldown reduces instant-relaunch cache bias without pretending to be a first launch after reboot. `buildRef` combines the app version and short git commit, with `-dirty` for a dirty worktree. The platform label comes from the native memory report.
 
+## Seeded vaults
+
+App runs, the stability probe, action contracts, and the scale guards measure deterministic seeded vaults instead of `benchmark.sqlite`. `apps/client/src-tauri/app/src/benchmark/seeded_vault.rs` builds three profiles from a fixed seed and anchor date: `tiny`, a few rows of everything that builds in under a second for the normal test gate; `y1`, one heavy all-day user after a year; and `y4`, exactly four times `y1` in every growing dimension over four years, so visible windows hold the same rows and only the totals grow. Both full profiles also hold the same fixed large objects (a 5,000-task project, 5,000-block pages, 2,000-row databases, a 500-message channel), so an action on them shows how surrounding growth affects one object. A seeded vault is its database only, without managed files or working folders.
+
+`y1` and `y4` are built once into `target/seeded-vaults/` and reused by file copy. The cache key holds the seeder version, the migration set, the profile, the shape, the anchor, and the seed; an entry of an older migration set is upgraded by applying the missing migrations rather than seeded again. `pnpm -w run seed:vault -- <tiny | y1 | y4> <path>` writes a seeded vault folder that a release build opens as a normal vault.
+
 ## Release app runs on a headless machine
 
 `apps/client/scripts/validation/app-run.mjs` measures a release binary without a display or a person: launch to usable paint, memory of the main, web, and network processes after launch, after a tour, and after an idle window, Calendar memory kept after held week steps, and idle CPU, voluntary context switches, and SQLite WAL bytes. Take the build lock for a run whose numbers are recorded, so no Cargo, Vitest, or Turbo gate disturbs it; a trial run needs no lock, and its times are then not comparable.
@@ -209,6 +215,15 @@ Record only numbers from `--commit <commit>`, which builds a clean checkout in a
 - Database bytes read start from an empty page cache in every call, so they are the page data the call brings into memory or pushes through it, not the size of its rows. A repeated run may differ by a few pages, because rows get random ids. Only Linux reports them.
 - Times come from a test build, so they are comparable only between reports of the same machine.
 - A cost never fails the run. Plan regressions fail in the hot query registry instead.
+
+## Scale guards
+
+The scale guards in `apps/client/src-tauri/app/src/scale_guards/` are tests that fail when a cost starts to grow with the age of a vault, judged by counts and plans rather than times.
+
+- The plan guard (`crates/ganbaru-db/src/test_support/plan_guard.rs`) reads `EXPLAIN QUERY PLAN` after clearing SQLite statistics and reports every full scan of a table that grows with the vault, so a plan reflects the query and its indexes rather than the row counts of small test data.
+- The hot query registry runs the statements of hot backend actions on `tiny` and applies the plan guard to each. Every growing scan must match a registry entry, either accepted with a reason or an expected failure owned by a scale step, and every entry must still match a scan.
+- The growth registry lists every device-local table, in the vault or in a device store outside it, with the bound that keeps it from growing with age, and fails on an unlisted, stale, or replicated entry.
+- The idle ledger drives each background owner through one simulated hour without input and counts wakes, SQL statements, write transactions, processes, round trips, and events. None of them may grow with the vault: it runs on `tiny` in the normal gate and on `y1` in an ignored test.
 
 ## Critical files
 

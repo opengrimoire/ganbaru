@@ -308,7 +308,7 @@ mod tests {
 
     /// The last migration of the older installs these tests upgrade. Every migration after it runs
     /// on seeded rows here.
-    const OLDER_VERSION: i64 = 20261213100000;
+    const OLDER_VERSION: i64 = 20261213230300;
     /// A file planted in an entry. An upgrade copies it, and a build never writes it.
     const ORIGIN_FILE: &str = "origin";
 

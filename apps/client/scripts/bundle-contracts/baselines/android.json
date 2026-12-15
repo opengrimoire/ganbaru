@@ -8,7 +8,7 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 193
+      "maxSourceModules": 196
     },
     {
       "name": "calendar",
@@ -23,14 +23,14 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 392
+      "maxSourceModules": 404
     },
     {
       "name": "notes",
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 542
+      "maxSourceModules": 560
     },
     {
       "name": "quick-notes",
@@ -52,10 +52,11 @@
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 513
+      "maxSourceModules": 528
     }
   ],
-  "maxTotalSourceModules": 1875,
+  "maxTotalSourceModules": 1884,
+  "moduleLimitsNote": "Module counts are set to the measured build. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged.",
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",

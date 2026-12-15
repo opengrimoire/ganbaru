@@ -19,6 +19,7 @@ import { notesConflicts } from "$lib/stores/notes-conflicts.svelte";
 import { registerWindowCloseFlusher } from "$lib/windows/close-flush";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 
 export interface NotesEditorPane {
   id: string;
@@ -235,14 +236,15 @@ function createNotesWorkspace({ scope, remembersSelection }: NotesWorkspaceOptio
   let recoveryListener: Promise<() => void> | null = null;
   let stopLocalRecoveryListener: (() => void) | null = null;
 
-  /** Refresh every pane and the sidebar after sync changed Notes rows outside this workspace. */
-  function refreshAfterSync(): void {
+  /**
+   * Refresh every pane and the sidebar after sync changed Notes rows outside this workspace, at once for the first
+   * notice of a burst and once more for the rest.
+   */
+  const refreshAfterSync = coalesceRefresh(async () => {
     notesConflicts.invalidate();
-    for (const pane of panes) {
-      void pane.store.refreshAfterSync()
-        .catch((error: unknown) => console.warn("Notes refresh after sync failed", error));
-    }
-  }
+    await Promise.all(Array.from(panes, (pane) => pane.store.refreshAfterSync()
+      .catch((error: unknown) => console.warn("Notes refresh after sync failed", error))));
+  }, (error: unknown) => console.warn("Notes refresh after sync failed", error));
 
   /**
    * Refresh every pane after sync applied Notes rows from another device, or after a recovery offer restored Notes

@@ -8,6 +8,7 @@ import {
   listenWindowSync,
 } from "$lib/windows/sync-transport";
 import { listenSyncApplied } from "$lib/api/sync";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 import { invalidateQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
 
 const QUICK_NOTES_SYNC_EVENT = "quick-notes-window-sync";
@@ -66,9 +67,13 @@ export async function listenForQuickNotesChanges(onChange: () => void): Promise<
     if (!isWindowSyncEnvelope(envelope, isPayload) || !isForeignWindowSyncEnvelope(envelope)) return;
     changed();
   });
+  // A catch-up applies a burst of notices; the first reloads at once and the rest fold into one more reload.
+  const replicated = coalesceRefresh(changed, (error: unknown) => {
+    console.warn("Quick notes reload after sync failed", error);
+  });
   try {
     const stopReplicated = await listenSyncApplied((tables) => {
-      if (touchesQuickNotes(tables)) changed();
+      if (touchesQuickNotes(tables)) replicated();
     });
     return () => {
       stopWindows();

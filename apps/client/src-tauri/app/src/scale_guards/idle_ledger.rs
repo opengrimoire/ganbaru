@@ -10,6 +10,8 @@
 //!
 //! - Wakes: how often the owner ran. The Focus owner also wakes every second of a running run to
 //!   refresh its presentation, which touches neither the vault nor a process and is left out.
+//!   The sync service's wakes are its passes: the check that ends a commit's debounce counts its
+//!   statements but no wake.
 //! - SQL: statements SQLite ran, without the `BEGIN` and `COMMIT` around them.
 //! - Writes: write transactions, as the commit hook of the vault connection sees them. One that
 //!   changed no row counts, because it holds the write lock and wakes the sync service.
@@ -499,13 +501,25 @@ async fn start_focus_run(pool: &SqlitePool, device_id: &str, now: i64) {
 /// What the sync service loop waits for between passes.
 #[derive(Clone, Copy, Debug)]
 enum SyncWait {
-    /// The long poll of an online pass, or the fallback interval of an idle one.
-    Quiet { since: i64, polls: bool },
-    /// A commit ended the wait and the debounce runs until `at`. A later commit stays stored in
-    /// the notice and starts another debounce after the pass.
-    Debounce { at: i64, queued: bool },
+    /// The long poll of an online pass, or the fallback interval of an idle one. A commit
+    /// debounces inside the wait, and one the check finds nothing for leaves the wait in place
+    /// and ends it by `deferred`.
+    Quiet {
+        since: i64,
+        polls: bool,
+        deferred: Option<i64>,
+        debounce: Option<Debounce>,
+    },
     /// An exchange stopped at its byte bound, so the next pass runs at once.
     Continue { at: i64 },
+}
+
+/// A commit's debounce that ends at `at`. A later commit stays stored in the notice and starts
+/// another debounce once this one is over.
+#[derive(Clone, Copy, Debug)]
+struct Debounce {
+    at: i64,
+    queued: bool,
 }
 
 struct SyncLoop {
@@ -516,15 +530,60 @@ struct SyncLoop {
 impl SyncLoop {
     fn next_wake(&self) -> i64 {
         match self.wait {
-            SyncWait::Quiet { polls: true, .. } => i64::MAX,
-            SyncWait::Quiet { since, .. } => since + millis(FALLBACK_INTERVAL),
-            SyncWait::Debounce { at, .. } | SyncWait::Continue { at } => at,
+            SyncWait::Quiet {
+                since,
+                polls,
+                deferred,
+                debounce,
+            } => {
+                let fallback = (!polls).then(|| since + millis(FALLBACK_INTERVAL));
+                [fallback, deferred, debounce.map(|debounce| debounce.at)]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                    .unwrap_or(i64::MAX)
+            }
+            SyncWait::Continue { at } => at,
         }
+    }
+
+    /// Runs what the sync service does at `now`: the check that ends a commit's debounce, which
+    /// keeps the wait when the commit gave a pass nothing to do, or else a pass. The check counts
+    /// its statements but no wake, so the wakes of the service are its passes.
+    async fn wake(&mut self, meter: &mut Meter, paired: Option<&PairedVault>, now: i64) {
+        if let SyncWait::Quiet {
+            debounce: Some(debounce),
+            ..
+        } = self.wait
+            && debounce.at == now
+        {
+            let (quiet, writes) = meter.run(Owner::Sync, self.service.commit_quiet()).await;
+            assert_eq!(writes, 0, "the check after a commit commits nothing");
+            if quiet {
+                if let SyncWait::Quiet {
+                    deferred,
+                    debounce: pending,
+                    ..
+                } = &mut self.wait
+                {
+                    *pending = None;
+                    deferred.get_or_insert(now + millis(FALLBACK_INTERVAL));
+                }
+                if debounce.queued {
+                    self.commit(now);
+                }
+                return;
+            }
+        }
+        self.pass(meter, paired, now).await;
     }
 
     /// Books the long polls the hub answered or lost since the wait began.
     fn book_polls(&self, meter: &mut Meter, now: i64) {
-        if let SyncWait::Quiet { since, polls: true } = self.wait {
+        if let SyncWait::Quiet {
+            since, polls: true, ..
+        } = self.wait
+        {
             let polls = (now - since).unsigned_abs().div_ceil(
                 u64::try_from(WAIT_TIMEOUT.as_millis()).expect("long poll duration fits"),
             );
@@ -532,23 +591,31 @@ impl SyncLoop {
         }
     }
 
-    fn commit(&mut self, meter: &mut Meter, now: i64) {
+    fn commit(&mut self, now: i64) {
         match &mut self.wait {
-            SyncWait::Quiet { .. } => {
-                self.book_polls(meter, now);
-                self.wait = SyncWait::Debounce {
+            SyncWait::Quiet {
+                debounce: Some(debounce),
+                ..
+            } => debounce.queued = true,
+            SyncWait::Quiet { debounce, .. } => {
+                *debounce = Some(Debounce {
                     at: now + millis(COMMIT_DEBOUNCE),
                     queued: false,
-                };
+                });
             }
-            SyncWait::Debounce { queued, .. } => *queued = true,
             SyncWait::Continue { .. } => {}
         }
     }
 
     async fn pass(&mut self, meter: &mut Meter, paired: Option<&PairedVault>, now: i64) {
         self.book_polls(meter, now);
-        let queued = matches!(self.wait, SyncWait::Debounce { queued: true, .. });
+        let queued = matches!(
+            self.wait,
+            SyncWait::Quiet {
+                debounce: Some(Debounce { queued: true, .. }),
+                ..
+            }
+        );
         let before = paired.map_or(0, PairedVault::round_trips);
         let pool = meter.pool.clone();
         let service = &mut self.service;
@@ -571,16 +638,20 @@ impl SyncLoop {
             PassEnd::Idle => SyncWait::Quiet {
                 since: now,
                 polls: false,
+                deferred: None,
+                debounce: None,
             },
             PassEnd::Online => SyncWait::Quiet {
                 since: now,
                 polls: true,
+                deferred: None,
+                debounce: None,
             },
             PassEnd::Continue => SyncWait::Continue { at: now },
             PassEnd::Retry => panic!("the hub stays reachable through the hour"),
         };
         if queued || writes > 0 {
-            self.commit(meter, now);
+            self.commit(now);
         }
     }
 }
@@ -620,12 +691,14 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
         wait: SyncWait::Quiet {
             since: start,
             polls: false,
+            deferred: None,
+            debounce: None,
         },
     };
     let mut settled = false;
     for _ in 0..MAX_SETTLING_PASSES {
         sync.pass(&mut meter, vault.paired, start).await;
-        settled = matches!(sync.wait, SyncWait::Quiet { .. });
+        settled = matches!(sync.wait, SyncWait::Quiet { debounce: None, .. });
         if settled {
             break;
         }
@@ -723,12 +796,12 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
                 0
             }
             Owner::Sync => {
-                sync.pass(&mut meter, vault.paired, now).await;
+                sync.wake(&mut meter, vault.paired, now).await;
                 0
             }
         };
         for _ in 0..writes {
-            sync.commit(&mut meter, now);
+            sync.commit(now);
         }
     }
     sync.book_polls(&mut meter, end);
@@ -862,7 +935,7 @@ const PAIRED_IDLE: Ledger = [
     cost(0, 0, 0, 0, 0, 0),
     cost(720, 10_080, 0, 0, 0, 0),
     cost(720, 2_160, 0, 0, 0, 0),
-    cost(298, 83_738, 0, 0, 1_672, 298),
+    cost(47, 13_541, 0, 0, 524, 47),
     cost(60, 120, 0, 0, 0, 0),
     cost(60, 540, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -874,7 +947,7 @@ const PAIRED_FOCUS: Ledger = [
     cost(240, 0, 0, 240, 0, 0),
     cost(720, 10_080, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
-    cost(478, 137_181, 6, 0, 2_394, 478),
+    cost(49, 15_002, 6, 0, 536, 49),
     cost(60, 120, 0, 0, 0, 0),
     cost(60, 540, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -886,7 +959,7 @@ const PAIRED_IDLE_GATE: Ledger = [
     cost(0, 0, 0, 0, 0, 0),
     cost(60, 7, 0, 0, 0, 0),
     cost(60, 180, 0, 0, 0, 0),
-    cost(4, 1_160, 0, 0, 41, 4),
+    cost(3, 869, 0, 0, 40, 3),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 5, 0, 0, 0),
     cost(1, 0, 0, 0, 0, 0),
@@ -898,7 +971,7 @@ const PAIRED_FOCUS_GATE: Ledger = [
     cost(20, 0, 0, 20, 0, 0),
     cost(60, 7, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
-    cost(38, 10_887, 0, 0, 192, 38),
+    cost(3, 914, 0, 0, 40, 3),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 5, 0, 0, 0),
     cost(1, 0, 0, 0, 0, 0),

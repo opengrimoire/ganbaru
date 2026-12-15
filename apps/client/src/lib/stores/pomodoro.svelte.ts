@@ -6,7 +6,7 @@ import type { PersistedSegment } from "$lib/calendar/types";
 
 const FOCUS_EXTENSION_SECONDS = 180;
 let projection = $state.raw<FocusProjection | null>(null);
-let segments = $state<PersistedSegment[]>([]);
+let segments = $state.raw<PersistedSegment[]>([]);
 let segmentVersion = $state(0);
 let visualNow = $state(0);
 let receivedAt = 0;

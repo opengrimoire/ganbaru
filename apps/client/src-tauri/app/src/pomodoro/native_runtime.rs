@@ -258,8 +258,9 @@ struct Owner {
     heartbeat_date: Option<chrono::NaiveDate>,
     next_activity_ms: i64,
     next_boundary_ms: Option<i64>,
-    /// Whether the last canonical Calendar resolution held a current commitment.
-    /// Unknown starts as true so the first tick still probes activity.
+    /// Whether the last canonical Calendar resolution left automatic admission open: a current
+    /// commitment that is neither suppressed nor dismissed. Unknown starts as true so the first
+    /// tick still probes activity.
     calendar_commitment: bool,
     next_retry_ms: Option<i64>,
     last_clock: Option<clock::ClockObservation>,

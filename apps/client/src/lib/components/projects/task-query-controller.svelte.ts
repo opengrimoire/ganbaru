@@ -85,6 +85,8 @@ export class ProjectTaskQueryController {
   #calculationRequestKey = $state<string | null>(null);
   #calculationRequestGeneration = 0;
   #lastTaskViewLoadKey: string | null = null;
+  /** The project whose task page was last asked for, so coming back to another one can show its kept page. */
+  #lastTaskViewProjectId: string | null = null;
   #presentationWriteGeneration = 0;
   #presentationWriteViewId = $state<string | null>(null);
   #presentationWriteError = $state<{ viewId: string; message: string } | null>(null);
@@ -493,7 +495,10 @@ export class ProjectTaskQueryController {
     return JSON.stringify([request, this.#projects.taskMutationRevision ?? 0]);
   }
 
-  /** Reload changed queries and committed mutations once while keeping selected details retained. */
+  /**
+   * Reload changed queries and committed mutations once while keeping selected details retained. A project that comes
+   * back with its page still in memory shows it without a read.
+   */
   loadCurrent(selectedTaskIds: readonly string[], selectedTaskId: string | null): void {
     const request = this.request();
     if (!request || !this.queryReady || !this.#projects.isProjectDataLoaded(request.projectId)) return;
@@ -503,6 +508,12 @@ export class ProjectTaskQueryController {
     if (this.#lastTaskViewLoadKey === loadKey) return;
     this.#lastTaskViewLoadKey = loadKey;
     const generation = ++this.#calculationRequestGeneration;
+    const projectChanged = this.#lastTaskViewProjectId !== request.projectId;
+    this.#lastTaskViewProjectId = request.projectId;
+    if (projectChanged && this.#projects.restoreTaskView(request)) {
+      this.#calculationRequestKey = queryKey;
+      return;
+    }
     void this.#projects.loadTaskView(request, false, retained).then(() => {
       if (generation === this.#calculationRequestGeneration) this.#calculationRequestKey = queryKey;
     }).catch((error) => {

@@ -27,6 +27,7 @@ import {
   showWorkspaceTabNeighbor,
   splitWorkspaceTabs,
   swapWorkspaceSplit,
+  tabProjectIds,
   takeWorkspaceTab,
   unsplitWorkspaceTab,
   updateWorkspaceTab,
@@ -83,6 +84,16 @@ const pageOne: WorkspaceTabLocation = {
   projectId: "a",
   item: { type: "notes-page", id: "page-1" },
 };
+
+describe("projects held by tabs", () => {
+  it("lists the projects of Projects tabs, shown or not, and no other kind", () => {
+    const tabs = [
+      tab("a", "projects", { location: projectA }), tab("page", "notes", { location: pageOne }),
+      tab("b", "projects", { location: projectB }), tab("none", "projects"),
+    ];
+    expect(tabProjectIds(tabs)).toEqual(["a", "b"]);
+  });
+});
 
 describe("workspace tab defaults", () => {
   it("opens only Calendar on first use", () => {

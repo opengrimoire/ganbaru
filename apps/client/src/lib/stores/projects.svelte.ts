@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import {
   loadProjectTaskDetail,
   loadProjectTaskView,
@@ -7,6 +8,9 @@ import {
 } from "$lib/api/projects";
 import { ProjectTaskDetailCache } from "$lib/projects/tasks/detail-cache";
 import { ProjectTaskViewRequestGate } from "$lib/projects/tasks/view-request-gate";
+import { KeptTaskPages } from "$lib/projects/tasks/kept-pages";
+import { mutationTouchesTaskRows, withoutTaskRowsOutside } from "$lib/projects/snapshot/task-rows";
+import { onCalendarDataChanged } from "$lib/calendar/changes";
 import {
   mergeProjectOptionalData,
   PROJECT_SCOPED_OPTIONAL_DATA_KINDS,
@@ -16,7 +20,7 @@ import {
 import { mergeProjectSnapshot } from "$lib/projects/snapshot/queries";
 import { projectOrderRanks } from "$lib/projects/order";
 import { buildProjectLists, type ProjectList } from "$lib/projects/lists";
-import { PROJECTS_SYNC_CHANGE_KEY, listenForProjectChanges, projectsStillLoaded, publishProjectChanges, publishProjectIdChanges } from "$lib/projects/window-sync";
+import { PROJECTS_SYNC_CHANGE_KEY, PROJECTS_WORKSPACE_CHANGE_KEY, listenForProjectChanges, projectMutationChangeKeys, projectsStillLoaded, publishProjectChanges, publishProjectIdChanges } from "$lib/projects/window-sync";
 import { onProjectsSyncChanged } from "$lib/projects/sync-events";
 import { projectConflicts } from "./project-conflicts.svelte";
 import { invalidateProjectTaskReminderSchedule } from "$lib/projects/task-reminder-schedule.svelte";
@@ -50,7 +54,7 @@ import { getPreferences } from "$lib/stores/preferences.svelte";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { sortSidebarItems, starredFirst, withStarredId } from "$lib/utils/sidebar-order";
-import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
+import { registerNotesMentionLabelSource, rememberNotesMentionLabel } from "$lib/notes/rich-text/mention-labels";
 import type {
   Project,
   ProjectChecklistItem,
@@ -128,6 +132,15 @@ const taskDetailRequests = new Map<string, Promise<ProjectTaskDetailData>>();
 /** Task details requested most recently, newest last; refreshed in place when another window changes their project. */
 const recentDetailTaskIds: string[] = [];
 const RECENT_DETAIL_TASK_LIMIT = 4;
+/** Projects whose task rows stay loaded by recency, the shown one included; projects in panes and tabs stay besides. */
+const RECENT_PROJECT_LIMIT = 5;
+/** Projects shown most recently, newest last. */
+const recentProjectIds: string[] = [];
+const keptTaskPages = new KeptTaskPages();
+/** Reads which projects this window's tabs hold, once the shell connects its tabs. */
+let readTabProjectIds: () => readonly string[] = () => [];
+// A Calendar edit can change which events a task links.
+onCalendarDataChanged(() => keptTaskPages.invalidate());
 /** Quiet reloads tried while this window keeps committing before waiting for the next change. */
 const OTHER_WINDOW_REFRESH_ATTEMPTS = 3;
 let listeningForOtherWindows = false;
@@ -199,7 +212,45 @@ function setSelectedProjectId(pane: ProjectsPane, projectId: string | null): voi
   if (pane.selectedProjectId === projectId) return;
   cancelTaskView(pane);
   pane.selectedProjectId = projectId;
+  if (projectId) rememberRecentProject(projectId);
   if (pane.owner) saveActiveProjectId(projectId);
+}
+
+function rememberRecentProject(projectId: string): void {
+  const index = recentProjectIds.indexOf(projectId);
+  if (index >= 0) recentProjectIds.splice(index, 1);
+  recentProjectIds.push(projectId);
+  if (recentProjectIds.length > RECENT_PROJECT_LIMIT) recentProjectIds.shift();
+}
+
+/**
+ * Drops the task rows of projects that no pane or tab shows and that were not shown recently. Their structure stays,
+ * so opening one again reads only its task page. While a command or a read of task data is in flight nothing is dropped,
+ * since either may still need a task's row; a running command drops them once it settles.
+ */
+function dropUnkeptTaskRows(): void {
+  if (actions.readMutationActivity().pending > 0) {
+    void actions.whenMutationsIdle().then(dropUnkeptTaskRows);
+    return;
+  }
+  if (taskDetailRequests.size > 0 || optionalDataRequests.size > 0) return;
+  const kept = new Set([
+    ...recentProjectIds,
+    ...readTabProjectIds(),
+    ...shownProjectIds().filter((projectId): projectId is string => Boolean(projectId)),
+  ]);
+  const { snapshot: remaining, dropped } = withoutTaskRowsOutside(snapshot, kept);
+  if (dropped.length === 0) return;
+  for (const task of dropped) rememberNotesMentionLabel("project_task", task.id, task.title);
+  for (const projectId of new Set(dropped.map((task) => task.projectId))) {
+    // View preferences are structure; the other kinds are rows of the dropped tasks.
+    for (const kind of PROJECT_SCOPED_OPTIONAL_DATA_KINDS) {
+      if (kind !== "view_preferences") optionalDataLoadedKeys.delete(projectOptionalDataKey(kind, projectId));
+    }
+  }
+  keptTaskPages.retain(kept);
+  snapshot = remaining;
+  optionalDataVersion += 1;
 }
 
 function isProjectDataLoaded(projectId: string | null | undefined): boolean {
@@ -310,6 +361,7 @@ function applyLoadedSnapshot(incoming: ProjectsSnapshot, projectId: string | nul
     };
     return;
   }
+  keptTaskPages.invalidate([projectId]);
   snapshot = mergeProjectSnapshot(
     snapshot,
     {
@@ -601,6 +653,7 @@ async function loadTaskView(
 ): Promise<void> {
   const gate = pane.taskViewRequestGate;
   const requestId = gate.begin();
+  const keptRevision = keptTaskPages.revision;
   pane.taskViewLoading = true;
   pane.taskViewError = null;
   try {
@@ -608,12 +661,16 @@ async function loadTaskView(
     if (!gate.isCurrent(requestId) || page.projectId !== request.projectId || page.view !== request.view) return;
     mergeTaskViewPage(page, append, retainedTaskIds);
     const current = pane.taskViewPage;
-    pane.taskViewPage = append && current
+    const shown = append && current
       ? {
           ...page,
           tasks: [...new Map([...current.tasks, ...page.tasks].map((task) => [task.id, task])).values()],
         }
       : page;
+    pane.taskViewPage = shown;
+    keptTaskPages.keep(request, shown, append, keptRevision);
+    rememberRecentProject(page.projectId);
+    dropUnkeptTaskRows();
   } catch (error) {
     if (!gate.isCurrent(requestId)) return;
     pane.taskViewError = error instanceof Error ? error.message : String(error);
@@ -621,6 +678,22 @@ async function loadTaskView(
   } finally {
     if (gate.isCurrent(requestId)) pane.taskViewLoading = false;
   }
+}
+
+/**
+ * Shows the page a pane's project kept in memory, with every page appended to it, when it answers `request`.
+ *
+ * @returns Whether the page is shown; otherwise the request still has to be read.
+ */
+function restoreTaskView(pane: ProjectsPane, request: ProjectTaskViewRequest): boolean {
+  return untrack(() => {
+    const page = keptTaskPages.find(request);
+    if (!page) return false;
+    cancelTaskView(pane);
+    pane.taskViewError = null;
+    pane.taskViewPage = page;
+    return true;
+  });
 }
 
 function mergeTaskDetail(detail: ProjectTaskDetailData): void {
@@ -729,6 +802,7 @@ async function refreshTaskDetail(projectId: string, taskId: string): Promise<Pro
   const detail = await loadProjectTaskDetail(taskId);
   if (detail.task.projectId !== projectId) throw new Error("Task detail project mismatch");
   taskDetailCache.set(detail);
+  keptTaskPages.invalidate([projectId]);
   mergeTaskDetail(detail);
   taskMutationRevision += 1;
   return detail.task;
@@ -757,6 +831,13 @@ function listenForOtherWindows(): void {
   });
 }
 
+/** Makes the projects a change names read their task page again when next shown, or every project when it names none. */
+function forgetChangedPages(changedKeys: readonly string[]): void {
+  const everyProject = changedKeys.includes(PROJECTS_SYNC_CHANGE_KEY)
+    || changedKeys.includes(PROJECTS_WORKSPACE_CHANGE_KEY);
+  keptTaskPages.invalidate(everyProject ? undefined : changedKeys);
+}
+
 /**
  * Show what another window committed or sync applied. Changed projects no pane shows reload when next selected; the
  * shown ones reload quietly once local commands settle, and again if this window commits while they read. Task
@@ -765,6 +846,7 @@ function listenForOtherWindows(): void {
 function refreshFromOtherWindow(projectIds: ReadonlySet<string>): Promise<void> {
   const shown = new Set(shownProjectIds().filter((projectId): projectId is string => Boolean(projectId)));
   loadedProjectIds = projectsStillLoaded(loadedProjectIds, shown, projectIds);
+  forgetChangedPages([...projectIds]);
   projectConflicts.invalidate();
   invalidateProjectTaskReminderSchedule();
   if (otherWindowRefresh) {
@@ -832,6 +914,9 @@ const actions = createProjectStoreActions({
     if (mutation.changed.dependencies.length > 0 || mutation.removals.some((removal) => removal.kind === "dependency")) {
       projectConflicts.invalidate();
     }
+    const changedKeys = projectMutationChangeKeys(mutation, []);
+    const namesNoProject = changedKeys.includes(PROJECTS_WORKSPACE_CHANGE_KEY);
+    if (!namesNoProject || mutationTouchesTaskRows(mutation)) forgetChangedPages(changedKeys);
     publishProjectChanges(mutation, shownProjectIds());
   },
 });
@@ -1061,6 +1146,14 @@ function createProjectsStore(pane: ProjectsPane) {
     loadTaskView(request: ProjectTaskViewRequest, append = false, retainedTaskIds: readonly string[] = []): Promise<void> {
       return loadTaskView(pane, request, append, retainedTaskIds);
     },
+    /** Shows the task page kept for a project shown recently instead of reading it; false when it has to be read. */
+    restoreTaskView(request: ProjectTaskViewRequest): boolean {
+      return restoreTaskView(pane, request);
+    },
+    /** Keeps the task rows of the projects `readProjectIds` returns, which the window's tabs hold. */
+    keepProjectsOpenInTabs(readProjectIds: () => readonly string[]): void {
+      readTabProjectIds = readProjectIds;
+    },
     ensureTaskDetailData,
     ensureCustomEmojis,
     isProjectOptionalDataLoaded,
@@ -1077,6 +1170,13 @@ function createProjectsStore(pane: ProjectsPane) {
       pane.taskOpenRequest = null;
       await selectProject(pane, projectId);
       if (pane.selectedProjectId !== projectId) return;
+      if (!selectors.taskById(taskId)) {
+        // The task may be outside the loaded page, or its project's rows may have left memory.
+        await ensureTaskDetailData(projectId, taskId).catch((error: unknown) => {
+          console.error(`Loading linked task ${taskId} failed`, error);
+        });
+        if (pane.selectedProjectId !== projectId) return;
+      }
       showProjectView(pane);
       pane.taskOpenRequest = { projectId, taskId };
     },

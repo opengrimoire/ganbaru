@@ -7,6 +7,7 @@
  * runs, over the counting IPC mock and a fixture of 20 projects whose tasks carry tag links, assignees, select
  * values, and dependencies. Each visit is the real `selectProject`, after which the hosted controller loads the
  * project's first list page. Rows are counted in the store's snapshot: tasks plus the task-scoped relationship rows.
+ * The store keeps the rows of the five projects shown last, so the count stays level from the fifth visit on.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { getProjects, type ProjectsStore } from "$lib/stores/projects.svelte";
@@ -18,10 +19,6 @@ import { reportCount } from "../bench-kit/timer";
 const PROJECT_COUNT = 20;
 const SHORT_VISITS = 5;
 const LIST_PAGE_SIZE = 100;
-/**
- * Visits take longer as held rows grow: in jsdom the twentieth visit takes about seven times the second, and the
- * whole run about nine seconds.
- */
 const VISITS_TIMEOUT_MS = 30_000;
 
 /** Tasks and task-scoped relationship rows the store holds, in total and outside the shown project. */
@@ -46,7 +43,7 @@ describe("row 33: Projects rows held after project visits", () => {
     ipc = undefined;
   });
 
-  it("holds the first page of every visited project", async () => {
+  it("holds the first pages of the five projects shown last", async () => {
     const fixture = denseProjectsFixture(PROJECT_COUNT);
     ipc = installCountingIpc(fixture.handlers());
     const projects = getProjects();
@@ -78,19 +75,26 @@ describe("row 33: Projects rows held after project visits", () => {
 
     // A dense page of 100 tasks carries 200 tag links, 100 assignees, 100 select values, and 100 dependencies.
     const rowsPerVisit = LIST_PAGE_SIZE + 5 * LIST_PAGE_SIZE;
-    expect(afterShort).toEqual({
+    const fiveProjects = {
       tasks: SHORT_VISITS * LIST_PAGE_SIZE,
       relationships: SHORT_VISITS * 5 * LIST_PAGE_SIZE,
       total: SHORT_VISITS * rowsPerVisit,
       tasksOutsideShown: (SHORT_VISITS - 1) * LIST_PAGE_SIZE,
-    });
-    expect(afterLong).toEqual({
-      tasks: PROJECT_COUNT * LIST_PAGE_SIZE,
-      relationships: PROJECT_COUNT * 5 * LIST_PAGE_SIZE,
-      total: PROJECT_COUNT * rowsPerVisit,
-      tasksOutsideShown: (PROJECT_COUNT - 1) * LIST_PAGE_SIZE,
-    });
-    expect(ratio).toBe(PROJECT_COUNT / SHORT_VISITS);
+    };
+    expect(afterShort).toEqual(fiveProjects);
+    expect(afterLong).toEqual(fiveProjects);
+    expect(ratio).toBeLessThanOrEqual(1.1);
+
+    // The five projects shown last come back without any call for their data.
+    ipc.reset();
+    for (const projectId of visited.slice(-SHORT_VISITS)) await visit(projectId);
+    expect(ipc.calls("projects_load_task_view") + ipc.calls("projects_refresh_workspace")
+      + ipc.calls("projects_load_workspace") + ipc.calls("projects_load_optional_data")).toBe(0);
+
+    // A project whose rows left memory kept its structure, so it reads its page alone.
+    await visit(visited[0] ?? "");
+    expect(ipc.calls("projects_load_task_view")).toBe(1);
+    expect(ipc.calls("projects_refresh_workspace") + ipc.calls("projects_load_workspace")).toBe(0);
     expect(ipc.unhandled()).toEqual([]);
   }, VISITS_TIMEOUT_MS);
 });

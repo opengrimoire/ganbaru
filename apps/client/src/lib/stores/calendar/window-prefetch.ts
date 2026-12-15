@@ -33,6 +33,18 @@ export function adjacentCalendarWindowRequests(
   return [];
 }
 
+/**
+ * The windows next to or around a shown one that one step or a view switch opens: both neighbours, and the months its
+ * first and last visible days fall in.
+ */
+export function windowsAroundShown(shown: CalendarWindowRange): CalendarWindowRange[] {
+  return [
+    ...adjacentCalendarWindowRequests(shown.start, shown.end),
+    monthWindow(shown.start.add({ days: 1 })),
+    monthWindow(shown.end.subtract({ days: 1 })),
+  ];
+}
+
 function shiftWindowByDays(
   windowStart: Temporal.PlainDate,
   windowEnd: Temporal.PlainDate,

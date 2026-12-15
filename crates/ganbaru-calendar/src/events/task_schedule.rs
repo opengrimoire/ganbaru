@@ -73,7 +73,7 @@ pub(super) struct SchedulePreview {
     review_revision: String,
     changed: bool,
     scope: CreateScope,
-    window: NativeCalendarWindow,
+    pub(super) window: NativeCalendarWindow,
     previewed_ids: Vec<String>,
     editing_id: Option<String>,
     scheduled_tasks: Vec<ScheduledTaskIdentity>,

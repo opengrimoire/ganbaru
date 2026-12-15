@@ -255,25 +255,19 @@ fn scheduling_reviews_project_defaults_and_uses_elapsed_dst_intervals() {
                 &ganbaru_civil_time::zone("America/New_York").unwrap(),
             )
             .unwrap();
-            let preview =
-                serde_json::to_value(prepared.project("schedule-1", &window).unwrap()).unwrap();
-            let occurrences = preview["window"]["occurrences"].as_array().unwrap();
+            let preview = prepared.project("schedule-1", &window).unwrap();
+            let occurrences = &preview.window.occurrences;
             assert_eq!(occurrences.len(), 2);
             for occurrence in occurrences {
-                let start = chrono::DateTime::parse_from_rfc3339(
-                    occurrence["start_time"].as_str().unwrap(),
-                )
-                .unwrap();
-                let end =
-                    chrono::DateTime::parse_from_rfc3339(occurrence["end_time"].as_str().unwrap())
-                        .unwrap();
+                let start = chrono::DateTime::parse_from_rfc3339(&occurrence.start_time).unwrap();
+                let end = chrono::DateTime::parse_from_rfc3339(&occurrence.end_time).unwrap();
                 assert_eq!(
                     end.timestamp_millis() - start.timestamp_millis(),
                     30 * 60 * 1000
                 );
             }
-            assert_eq!(occurrences[0]["end_time"], expected_end);
-            assert_eq!(occurrences[0]["end_time"], occurrences[1]["start_time"]);
+            assert_eq!(occurrences[0].end_time, expected_end);
+            assert_eq!(occurrences[0].end_time, occurrences[1].start_time);
             tx.rollback().await.unwrap();
         }
         let request = request("2099-05-10T09:00", "UTC");

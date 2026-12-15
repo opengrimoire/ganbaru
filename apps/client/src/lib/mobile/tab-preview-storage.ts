@@ -1,3 +1,4 @@
+import { VIEW_SNAPSHOT_TYPE } from "$lib/api/view-snapshot";
 import { parseWorkspaceTabLocation, type WorkspaceTabLocation } from "$lib/workspace-tabs/model";
 
 /** The image of a tab's page, with the place and theme it shows and when it was copied. */
@@ -5,7 +6,7 @@ export interface MobileTabPreview {
   tabId: string;
   location: WorkspaceTabLocation;
   themeId: string;
-  image: string;
+  image: Blob;
   capturedAtMs: number;
 }
 
@@ -21,10 +22,10 @@ export interface MobileTabPreviewStorage {
 }
 
 const DATABASE_NAME = "ganbaru.tab-previews";
-const DATABASE_VERSION = 1;
+/** Raise it when the shape of a stored preview changes; opening the database then starts an empty store. */
+const DATABASE_VERSION = 2;
 const PREVIEWS = "previews";
 const CAPTURED_AT = "capturedAtMs";
-const IMAGE_PREFIX = "data:image/jpeg;base64,";
 
 /** Reads a stored preview, or null when it does not have the current shape. */
 export function parseMobileTabPreview(value: unknown): MobileTabPreview | null {
@@ -32,7 +33,7 @@ export function parseMobileTabPreview(value: unknown): MobileTabPreview | null {
   const { tabId, location: storedLocation, themeId, image, capturedAtMs } = value as Readonly<Record<string, unknown>>;
   const location = parseWorkspaceTabLocation(storedLocation);
   if (typeof tabId !== "string" || typeof themeId !== "string" || !location) return null;
-  if (typeof image !== "string" || !image.startsWith(IMAGE_PREFIX)) return null;
+  if (!(image instanceof Blob) || image.type !== VIEW_SNAPSHOT_TYPE) return null;
   if (typeof capturedAtMs !== "number" || !Number.isFinite(capturedAtMs)) return null;
   return { tabId, location, themeId, image, capturedAtMs };
 }
@@ -51,10 +52,18 @@ function completed(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+/** Creates the store of this version, over the previews an earlier version stored in another shape. */
+export function upgradePreviewDatabase(
+  database: Pick<IDBDatabase, "objectStoreNames" | "deleteObjectStore" | "createObjectStore">,
+): void {
+  if (database.objectStoreNames.contains(PREVIEWS)) database.deleteObjectStore(PREVIEWS);
+  database.createObjectStore(PREVIEWS, { keyPath: "tabId" }).createIndex(CAPTURED_AT, CAPTURED_AT);
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
   request.onupgradeneeded = () => {
-    request.result.createObjectStore(PREVIEWS, { keyPath: "tabId" }).createIndex(CAPTURED_AT, CAPTURED_AT);
+    upgradePreviewDatabase(request.result);
   };
   return requested(request);
 }

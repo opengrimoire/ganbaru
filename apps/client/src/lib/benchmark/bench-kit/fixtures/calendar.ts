@@ -1,6 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { DbCalendarEvent } from "$lib/calendar/db-rows";
 import type { DbFullEvent } from "$lib/stores/calendar/event-hydration";
+import type { NativeOccurrenceRow } from "$lib/stores/calendar/native-window";
 
 /**
  * Deterministic native Calendar windows for count benches.
@@ -17,24 +18,13 @@ import type { DbFullEvent } from "$lib/stores/calendar/event-hydration";
 /** Months the Android Calendar notification window covers, matching its scheduling horizon. */
 export const CALENDAR_FIXTURE_MONTHS = 12;
 
-/** One expanded occurrence as the native window commands return it. */
-export interface NativeOccurrenceWire {
-  template_id: string;
-  id: string;
-  recurring_parent_id: string | null;
-  recurrence_date: string;
-  start_time: string;
-  end_time: string;
-  override_id: string | null;
-}
-
 /** The native Calendar window payload as the native window commands return it. */
 export interface NativeCalendarWindowWire {
   events: DbCalendarEvent[];
   overrides: never[];
   attendees: never[];
   total_event_count: number | null;
-  occurrences: NativeOccurrenceWire[];
+  occurrences: NativeOccurrenceRow[];
   diagnostics: never[];
   omitted_template_count: number;
   shortened_text: never[];
@@ -110,32 +100,30 @@ function templateRow(series: FixtureSeries, anchor: Temporal.PlainDate): DbCalen
  * expanded over every day from the window start to its end inclusive. A 12 month window holds about 780 occurrences.
  *
  * @param request The window request the Calendar API wrapper sent.
+ * @param included The series to send, all of them unless given.
  * @returns The payload in the wire shape of the native window commands.
  */
-export function nativeCalendarWindowFixture(request: NativeCalendarWindowRequestWire): NativeCalendarWindowWire {
+export function nativeCalendarWindowFixture(
+  request: NativeCalendarWindowRequestWire,
+  included: readonly FixtureSeries[] = FIXTURE_SERIES,
+): NativeCalendarWindowWire {
   const first = Temporal.PlainDate.from(request.windowStartDate);
   const last = Temporal.PlainDate.from(request.windowEndDate);
-  const occurrences: NativeOccurrenceWire[] = [];
+  const occurrences: NativeOccurrenceRow[] = [];
   for (let day = first; Temporal.PlainDate.compare(day, last) <= 0; day = day.add({ days: 1 })) {
-    for (const series of FIXTURE_SERIES) {
+    for (const [index, series] of included.entries()) {
       if (!series.weekdays.includes(day.dayOfWeek)) continue;
       const start = Temporal.PlainTime.from(series.startTime);
-      occurrences.push({
-        template_id: series.id,
-        id: `${series.id}::${day.toString()}`,
-        recurring_parent_id: series.id,
-        recurrence_date: day.toString(),
-        start_time: instant(day, start),
-        end_time: instant(day, start.add({ minutes: series.durationMinutes })),
-        override_id: null,
-      });
+      occurrences.push([
+        index, 0, day.toString(), instant(day, start), instant(day, start.add({ minutes: series.durationMinutes })), null,
+      ]);
     }
   }
   return {
-    events: FIXTURE_SERIES.map((series) => templateRow(series, first)),
+    events: included.map((series) => templateRow(series, first)),
     overrides: [],
     attendees: [],
-    total_event_count: request.includeTotalEventCount ? FIXTURE_SERIES.length : null,
+    total_event_count: request.includeTotalEventCount ? included.length : null,
     occurrences,
     diagnostics: [],
     omitted_template_count: 0,
@@ -221,15 +209,10 @@ function calendarPreviewEnvelope(vaultId: string, args: unknown): Record<string,
   if (typeof selection !== "object" || selection === null) throw new Error("bench Calendar preview handles edits of occurrences only");
   const { templateId, recurrenceDate, scope } = selection as Record<string, unknown>;
   if (typeof templateId !== "string" || typeof recurrenceDate !== "string") throw new Error("bench Calendar preview selection is incomplete");
-  const fullWindow = nativeCalendarWindowFixture(window);
   // The native preview projects only the edited series; the Calendar keeps its own rows for every other one.
-  const nativeWindow: NativeCalendarWindowWire = {
-    ...fullWindow,
-    events: fullWindow.events.filter((event) => event.id === templateId),
-    occurrences: fullWindow.occurrences.filter((occurrence) => occurrence.template_id === templateId),
-  };
+  const nativeWindow = nativeCalendarWindowFixture(window, FIXTURE_SERIES.filter((series) => series.id === templateId));
   const occurrenceId = `${templateId}::${recurrenceDate}`;
-  const shown = nativeWindow.occurrences.some((occurrence) => occurrence.id === occurrenceId);
+  const shown = nativeWindow.occurrences.some(([, , date]) => date === recurrenceDate);
   return {
     vaultId,
     vaultGeneration: 1,

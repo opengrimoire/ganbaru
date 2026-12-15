@@ -54,6 +54,7 @@ function createController(activeView: "list" | "kanban" = "list") {
     sectionsForProject: () => [{ id: "section-1" }],
     sectionsForProjectIncludingInactive: () => [{ id: "section-1" }],
     loadTaskView,
+    restoreTaskView: () => false,
   } as unknown as ControllerInput["projects"];
   const controller = new ProjectTaskQueryController({
     projects,

@@ -105,6 +105,11 @@ export function kindLocation(kind: View): WorkspaceTabLocation {
   return { kind, projectId: null, item: null };
 }
 
+/** Return the projects that tabs of Projects hold, shown or not. */
+export function tabProjectIds(tabs: readonly Pick<WorkspaceTab, "location">[]): string[] {
+  return tabs.flatMap(({ location }) => location?.kind === "projects" && location.projectId ? [location.projectId] : []);
+}
+
 function samePlace(a: ProjectContentPlace | null, b: ProjectContentPlace | null): boolean {
   if (!a || !b) return a === b;
   if (a.type !== b.type || a.id !== b.id) return false;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * PR12 (`interaction.md`): the task view derivation reads every visited project's rows.
+ * PR12 (`interaction.md`): the task view derivation reads the rows of every project kept in memory.
  *
  * Drives the real Projects store and the real task query controller, hosted with the effects `ProjectsView.svelte`
  * runs, over the counting IPC mock and 12 dense projects of 50 tasks (two tag links, one assignee, and one option
@@ -11,12 +11,11 @@
  * the entries read from them. The derivation is the controller's own `localView`, read once with the last visited
  * project shown; the hosted effects do not read it, so each read computes it.
  *
- * Counted unit: entries of those collections one `localView` derivation reads. At the pin the derivation scans
- * every loaded row of every visited project, since the store keeps visited projects' pages, `READS_PER_PROJECT`
- * (248) each: `READS_AFTER_SHORT` (744) after 3 visits and `READS_AFTER_LONG` (2,976) after 12, a ratio of 4 for four
- * times the visits while the shown project is the same size. "Done when" (derivation cost is independent of the
- * number of visited projects) expects the ratio to fall to 1, both counts equal to the shown project's 248. The
- * derivation time is printed, not asserted.
+ * Counted unit: entries of those collections one `localView` derivation reads. The derivation scans
+ * every loaded row, and the store keeps the rows of the five projects shown last, `READS_PER_PROJECT` (248) each:
+ * `READS_AFTER_SHORT` (744) after 3 visits and `READS_AFTER_LONG` (1,240) after 12. "Done when" (derivation cost is
+ * independent of the number of visited projects) expects both counts to equal the shown project's 248. The derivation
+ * time is printed, not asserted.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { getProjects, type ProjectsStore } from "$lib/stores/projects.svelte";
@@ -28,6 +27,8 @@ import { countReads, createWorkCounter, type WorkCounter } from "../bench-kit/wo
 
 const PROJECT_COUNT = 12;
 const SHORT_VISITS = 3;
+/** Projects whose rows the store keeps by recency. */
+const KEPT_PROJECTS = 5;
 const TASKS_PER_PROJECT = 50;
 /**
  * Entries one derivation reads per loaded project: 50 option values, 100 tag links, and the project's 49
@@ -36,8 +37,8 @@ const TASKS_PER_PROJECT = 50;
 const READS_PER_PROJECT = 248;
 /** Three loaded projects of `READS_PER_PROJECT`. */
 const READS_AFTER_SHORT = 744;
-/** Twelve loaded projects of `READS_PER_PROJECT`. */
-const READS_AFTER_LONG = 2_976;
+/** Five kept projects of `READS_PER_PROJECT`. */
+const READS_AFTER_LONG = 1_240;
 const VISITS_TIMEOUT_MS = 30_000;
 
 /** Task-scoped row collections the derivation reads straight from the store. */
@@ -75,7 +76,7 @@ describe("PR12: view derivation reads after project visits", () => {
     ipc = undefined;
   });
 
-  it("reads every visited project's rows to derive the shown project's view", async () => {
+  it("reads every kept project's rows to derive the shown project's view", async () => {
     const fixture = denseProjectsFixture(PROJECT_COUNT, TASKS_PER_PROJECT);
     ipc = installCountingIpc(fixture.handlers());
     const projects = getProjects();
@@ -120,7 +121,7 @@ describe("PR12: view derivation reads after project visits", () => {
     expect(afterShort.reads).toBe(READS_AFTER_SHORT);
     expect(afterLong.reads).toBe(READS_AFTER_LONG);
     expect(afterShort.reads).toBe(SHORT_VISITS * READS_PER_PROJECT);
-    expect(afterLong.reads).toBe(PROJECT_COUNT * READS_PER_PROJECT);
+    expect(afterLong.reads).toBe(KEPT_PROJECTS * READS_PER_PROJECT);
     expect(ipc.unhandled()).toEqual([]);
   }, VISITS_TIMEOUT_MS);
 });

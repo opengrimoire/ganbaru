@@ -112,15 +112,17 @@ export class ChatCommunicationController {
   async loadChannel(channelId: ChatChannelId, force = false): Promise<void> {
     if (!force && this.showCachedChannel(channelId)) return;
     const request = ++this.channelRequest;
-    const shown = this.channelMessagesChannelId === channelId ? this.channelPages : [];
     this.channelLoading = true;
     this.channelError = null;
     try {
       const page = await chatApi.readChatChannelPage(channelId);
       if (!this.isCurrentChannelRequest(request, channelId)) return;
+      const shown = this.channelMessagesChannelId === channelId ? this.channelPages : [];
       const pages = (force && joinNewestChannelPage(shown, page, MAX_PAGES_PER_CONVERSATION)) || [page];
       this.channelPages = pages;
-      this.channelMessages = pages.length === 1 ? page.messages : mergeMessages(pages.flatMap((entry) => entry.messages));
+      this.channelMessages = pages.length === 1 && pages[0] === page
+        ? page.messages
+        : mergeMessages(pages.flatMap((entry) => entry.messages));
       this.channelMessagesChannelId = channelId;
       this.channelCache.set(channelId, this.channelPages);
     } catch (error: unknown) {

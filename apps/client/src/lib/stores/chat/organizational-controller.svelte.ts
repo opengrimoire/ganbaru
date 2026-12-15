@@ -59,7 +59,7 @@ export interface ChatOrganizationalControllerOptions {
   upsertChannel: (channel: ChatChannelRead) => void;
   loadChannelMessages: (channelId: ChatChannelId, force?: boolean) => Promise<void>;
   /** Shows a message this window just changed wherever the open channel holds it, older loaded pages included. */
-  applyChannelMessage?: (message: ChatMessageRead) => void;
+  applyChannelMessage: (message: ChatMessageRead) => void;
   loadReplyThread: (replyThreadId: ChatReplyThreadId, force?: boolean) => Promise<void>;
   openReplyThread: (replyThreadId: ChatReplyThreadId) => Promise<void>;
 }
@@ -258,7 +258,7 @@ export class ChatOrganizationalController {
 
   /** Shows `changed` in place, since a channel reread covers only its newest page, then rereads the open messages. */
   private async reloadOpenMessages(changed: ChatMessageRead): Promise<void> {
-    this.options.applyChannelMessage?.(changed);
+    this.options.applyChannelMessage(changed);
     const channelId = this.options.selectedChannelId();
     if (channelId) await this.options.loadChannelMessages(channelId, true);
     const replyThreadId = this.options.openReplyThreadId();

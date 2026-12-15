@@ -158,6 +158,20 @@ describe("ChatCommunicationController channel history ownership", () => {
     expect(communication.channelMessages).toHaveLength(5);
   });
 
+  it("shows every message of the joined page when one page is loaded and one message arrives", async () => {
+    const communication = controller();
+    selectedChannelId = "channel:a";
+    api.readChannelPage.mockResolvedValueOnce(pageOf("channel:a", [1, 2, 3], "cursor:1"));
+    await communication.loadChannel("channel:a");
+
+    api.readChannelPage.mockResolvedValueOnce(pageOf("channel:a", [2, 3, 4], "cursor:2"));
+    await communication.loadChannel("channel:a", true);
+
+    const paged = communication.channelPages.flatMap((entry) => entry.messages.map((item) => item.itemId));
+    expect(paged).toEqual(["m:1", "m:2", "m:3", "m:4"]);
+    expect(communication.channelMessages.map((entry) => entry.itemId)).toEqual(paged);
+  });
+
   it("forgets the history owner on reset", async () => {
     const communication = controller();
     selectedChannelId = "channel:a";

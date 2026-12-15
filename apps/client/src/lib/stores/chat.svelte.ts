@@ -374,6 +374,7 @@ export class ChatStore {
         this.publishChanges({ channelIds: [channel.id] });
       },
       loadChannelMessages: (channelId, force) => this.loadChannelMessages(channelId, force),
+      applyChannelMessage: (message) => this.communicationController.applyChannelMessage(message),
       loadReplyThread: (replyThreadId, force) => this.loadReplyThread(replyThreadId, force),
       openReplyThread: (replyThreadId) => this.openReplyThread(replyThreadId),
     });

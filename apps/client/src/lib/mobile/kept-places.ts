@@ -17,7 +17,7 @@ export function isMobileKeptPlace(surface: string): surface is MobileKeptPlaceNa
 
 /**
  * Decides which place views stay mounted after the shown place changes: the shown one first, then the places left
- * most recently, one instance per place, up to `keptLimit` hidden ones.
+ * most recently, one instance per place (the first listed wins), up to `keptLimit` hidden ones.
  * @param previous The mounted places before the change, the shown or most recent first.
  * @param shown The place on screen now, or null when no kept place is on screen.
  * @param keptLimit The most hidden places to keep; 0 keeps none.
@@ -28,7 +28,15 @@ export function nextMobilePlaces(
   shown: MobilePlaceEntry | null,
   keptLimit: number,
 ): MobilePlaceEntry[] {
-  const kept = previous.filter((entry) => entry.place !== shown?.place).slice(0, Math.max(0, Math.floor(keptLimit)));
+  const max = Math.max(0, Math.floor(keptLimit));
+  const seen = new Set<MobileKeptPlaceName>(shown ? [shown.place] : []);
+  const kept: MobilePlaceEntry[] = [];
+  for (const entry of previous) {
+    if (kept.length >= max) break;
+    if (seen.has(entry.place)) continue;
+    seen.add(entry.place);
+    kept.push(entry);
+  }
   return shown ? [shown, ...kept] : kept;
 }
 

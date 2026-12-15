@@ -28,6 +28,11 @@ describe("nextMobilePlaces", () => {
     expect(nextMobilePlaces([projects, calendar], null, 1)).toEqual([projects]);
   });
 
+  it("keeps the first listed instance of a place listed twice", () => {
+    const restored = [projects, calendar, { place: "projects", inProject: true } as const, notes];
+    expect(nextMobilePlaces(restored, chat, 3)).toEqual([chat, projects, calendar, notes]);
+  });
+
   it("keeps nothing hidden for a zero or negative limit", () => {
     expect(nextMobilePlaces([projects, calendar], notes, 0)).toEqual([notes]);
     expect(nextMobilePlaces([projects, calendar], null, -1)).toEqual([]);

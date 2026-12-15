@@ -97,6 +97,18 @@ export class MobileTabPreviews {
     this.#expireOnce();
   }
 
+  /** Lets go of every image in memory, for a memory trim. The stored copies stay for `restore`. */
+  release(): void {
+    this.#request += 1;
+    this.#lastCopiedTabId = null;
+    this.#show(new Map());
+  }
+
+  /** Loads the stored images of the open tabs back after `release`. Settles once they are there, and never rejects. */
+  async restore(): Promise<void> {
+    if (this.#open.size > 0) await this.#load([...this.#open]);
+  }
+
   /** Deletes the stored images that expired, whichever tab they belong to, once in the life of the app process. */
   #expireOnce(): void {
     if (this.#expiryScheduled) return;

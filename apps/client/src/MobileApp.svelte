@@ -27,6 +27,7 @@
   } from "$lib/module-load-recovery";
   import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
+  import { listenForMemoryTrims, MemoryTrim, runAtIdle } from "$lib/mobile/memory-trim.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
   import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
@@ -267,9 +268,25 @@
   let placesBefore: MobilePlaceEntry[] = [];
   /** The mounted places, the shown one first: a place left stays mounted and hidden, so coming back rebuilds nothing. */
   const mountedPlaces = $derived.by(() => {
-    placesBefore = nextMobilePlaces(placesBefore, shownPlace, MOBILE_KEPT_PLACE_LIMIT);
+    placesBefore = nextMobilePlaces(placesBefore, shownPlace, memoryTrim.released ? 0 : MOBILE_KEPT_PLACE_LIMIT);
     return placesBefore;
   });
+  /** The places mounted when a memory trim let go of the hidden ones, to mount again once the page is idle. */
+  let placesReleased: MobilePlaceEntry[] = [];
+  /** A memory trim from Android lets go of the hidden places and the tab images, built again at idle after resume. */
+  const memoryTrim = new MemoryTrim({
+    release: () => {
+      placesReleased = placesBefore;
+      tabPreviews.release();
+    },
+    rebuild: () => {
+      placesBefore = [...placesBefore, ...placesReleased];
+      placesReleased = [];
+      void tabPreviews.restore();
+    },
+    atIdle: runAtIdle,
+  });
+  $effect(() => listenForMemoryTrims(memoryTrim));
   /** Whether a tab's page is what the phone shows, as far as the shell knows. */
   const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !projectSetupShown && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);

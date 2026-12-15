@@ -467,3 +467,203 @@ fn a_blocked_person_or_their_published_agent_causes_no_notice() {
     other.person_key = Some("another-key".to_owned());
     assert!(admit(candidate(), Some(other), &blocked).is_some());
 }
+
+/// A candidate: its item, conversation, thread, time, channel, text, and whether it is a mention.
+type CandidateRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+    bool,
+);
+
+/// The candidates of `local_id` since `since` as `query` reads them.
+async fn candidate_rows(
+    pool: &SqlitePool,
+    query: &str,
+    local_id: &str,
+    since: &str,
+    limit: i64,
+) -> Vec<CandidateRow> {
+    sqlx::query(sqlx::AssertSqlSafe(query.to_owned()))
+        .bind(local_id)
+        .bind(since)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row.get("id"),
+                row.get("conversation_id"),
+                row.get("reply_thread_id"),
+                row.get("created_at"),
+                row.get("channel_id"),
+                row.get("normalized_markdown"),
+                row.get("mentioned"),
+            )
+        })
+        .collect()
+}
+
+/// Asserts that the candidates equal those found by reading every message, for each start in
+/// `starts` and for a limit that cuts them, and returns how many the first start has.
+async fn assert_candidates_match_reference(
+    pool: &SqlitePool,
+    local_id: &str,
+    starts: &[&str],
+) -> usize {
+    // The unary plus keeps SQLite from seeking the creation time, so it walks every item.
+    let reference =
+        NOTICE_CANDIDATES_SQL.replace("item.created_at >= ?2", "+item.created_at >= ?2");
+    assert_ne!(reference, NOTICE_CANDIDATES_SQL);
+    for since in starts {
+        for limit in [i64::MAX, MAX_NOTICE_CANDIDATES, 2] {
+            assert_eq!(
+                candidate_rows(pool, NOTICE_CANDIDATES_SQL, local_id, since, limit).await,
+                candidate_rows(pool, &reference, local_id, since, limit).await,
+                "since {since}, at most {limit}"
+            );
+        }
+    }
+    candidate_rows(pool, NOTICE_CANDIDATES_SQL, local_id, starts[0], i64::MAX)
+        .await
+        .len()
+}
+
+#[test]
+fn candidates_equal_a_read_of_every_message() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        for message in [
+            Message {
+                item: "item:old",
+                order_key: "a1",
+                mentions: &[LOCAL],
+                created_at: "2026-07-31T23:59:59.999Z",
+                ..Message::default()
+            },
+            Message {
+                item: "item:edge",
+                order_key: "a2",
+                mentions: &[LOCAL],
+                created_at: SINCE,
+                ..Message::default()
+            },
+            Message {
+                item: "item:same-time-a",
+                order_key: "a3",
+                mentions: &[EVE, LOCAL],
+                ..Message::default()
+            },
+            Message {
+                item: "item:same-time-b",
+                order_key: "a4",
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+            Message {
+                item: "item:own",
+                order_key: "a5",
+                author: LOCAL,
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+            Message {
+                item: "item:unnamed",
+                order_key: "a6",
+                ..Message::default()
+            },
+            Message {
+                item: "item:direct",
+                conversation: DIRECT,
+                ..Message::default()
+            },
+            Message {
+                item: "item:deleted",
+                order_key: "a7",
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+        ] {
+            insert(&pool, message).await;
+        }
+        sqlx::query("UPDATE chat_communication_messages SET deleted_at = ? WHERE item_id = ?")
+            .bind("2026-08-04T13:00:00.000Z")
+            .bind("item:deleted")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let starts = [
+            SINCE,
+            "2026-08-04T12:00:00.000Z",
+            "2026-09-01T00:00:00.000Z",
+        ];
+        assert_eq!(
+            assert_candidates_match_reference(&pool, LOCAL, &starts).await,
+            4
+        );
+    });
+}
+
+#[test]
+fn candidates_of_the_seeded_vault_equal_a_read_of_every_message() {
+    use crate::benchmark::seeded_vault::{SeedOptions, SeedProfile, seeded_database};
+    tauri::async_runtime::block_on(async {
+        let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
+            .await
+            .unwrap();
+        let pool = crate::db::vault_pools()
+            .connect_path(&seeded.path)
+            .await
+            .unwrap();
+        let local_id = local_participant_id(&pool).await.unwrap();
+        let middle: String = sqlx::query_scalar(
+            "SELECT created_at FROM chat_conversation_items WHERE item_kind = 'message'
+             ORDER BY created_at LIMIT 1
+             OFFSET (SELECT count(*) / 2 FROM chat_conversation_items WHERE item_kind = 'message')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        assert_candidates_match_reference(&pool, &local_id, &["", &middle]).await;
+        // The seeded person wrote every message that mentions them and read every channel. Giving
+        // half of their messages to the most active other author and forgetting what they read
+        // makes those mentions candidates.
+        sqlx::query(
+            "UPDATE chat_communication_messages
+             SET author_participant_id = (
+                 SELECT author_participant_id FROM chat_communication_messages
+                 WHERE author_participant_id <> ?1
+                 GROUP BY author_participant_id
+                 ORDER BY count(*) DESC, author_participant_id LIMIT 1
+             )
+             WHERE author_participant_id = ?1 AND rowid % 2 = 0",
+        )
+        .bind(&local_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for table in [
+            "chat_conversation_read_cursors",
+            "chat_reply_thread_read_cursors",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE participant_id = ?"
+            )))
+            .bind(&local_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let count = assert_candidates_match_reference(&pool, &local_id, &["", &middle]).await;
+
+        assert!(count > 0);
+        pool.close().await;
+    });
+}

@@ -180,6 +180,19 @@ pub fn store(
     Ok(relative)
 }
 
+/// Matches attachment rows whose path is not [`relative_path`]. It repeats the condition of the
+/// partial index `idx_chat_attachments_unconverted`, so a converted vault answers it from an empty
+/// index.
+const UNCONVERTED_CONDITION: &str =
+    "managed_relative_path <> 'assets/chat/attachments/' || sha256 || '.' || CASE mime_type
+    WHEN 'image/png' THEN 'png'
+    WHEN 'image/jpeg' THEN 'jpg'
+    WHEN 'image/webp' THEN 'webp'
+    WHEN 'image/gif' THEN 'gif'
+    WHEN 'text/plain' THEN 'txt'
+    ELSE 'bin'
+END";
+
 /// One attachment row whose file name is not its digest name.
 struct Unconverted {
     id: String,
@@ -203,10 +216,10 @@ struct Unconverted {
 ///
 /// Returns an error when the rows cannot be read or written, or a file cannot be moved.
 pub async fn convert(pool: &SqlitePool, vault_root: &Path) -> Result<u64, String> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT id, sha256, mime_type, byte_size, managed_relative_path FROM chat_attachments
-         ORDER BY id",
-    )
+         WHERE {UNCONVERTED_CONDITION} ORDER BY id"
+    )))
     .fetch_all(pool)
     .await
     .map_err(|error| format!("read Chat attachments: {error}"))?;
@@ -302,20 +315,12 @@ fn rename_to_digest(old: &Path, target: &Path, attachment: &Unconverted) -> io::
 ///
 /// Returns an error naming the count of attachments that [`convert`] has not renamed.
 pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
-    let rows = sqlx::query("SELECT sha256, mime_type, managed_relative_path FROM chat_attachments")
-        .fetch_all(pool)
-        .await
-        .map_err(|error| format!("read Chat attachments: {error}"))?;
-    let mut remaining = 0_u64;
-    for row in rows {
-        let read = |column: &str| {
-            row.try_get::<String, _>(column)
-                .map_err(|error| format!("read Chat attachment {column}: {error}"))
-        };
-        if read("managed_relative_path")? != relative_path(&read("sha256")?, &read("mime_type")?) {
-            remaining += 1;
-        }
-    }
+    let remaining: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM chat_attachments WHERE {UNCONVERTED_CONDITION}"
+    )))
+    .fetch_one(pool)
+    .await
+    .map_err(|error| format!("read Chat attachments: {error}"))?;
     if remaining == 0 {
         Ok(())
     } else {

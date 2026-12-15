@@ -8,7 +8,8 @@
 //! reference of live rows, open conflicts, and recovery offers, which sync moves between devices.
 //! A `Local` table, or an unconverted table a domain declares for its asset columns, may also
 //! declare [`LocalAssetColumn`]s, whose files the sweep keeps without moving them, and
-//! [`crate::Engine::kept_asset_digests`] lists both kinds.
+//! [`crate::Engine::kept_asset_digests`] lists both kinds. [`AssetReferenceScan`] reads the same
+//! places in bounded batches for the files a sweep listed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -26,7 +27,10 @@ use crate::merge::group_id;
 use crate::seal::read_group_value;
 use crate::sql::ident;
 
+mod kept;
 mod reach;
+
+pub use kept::{AssetDigest, AssetReferenceScan};
 
 /// Vault-relative directory holding every asset class.
 pub const ASSETS_DIR: &str = "assets";
@@ -453,8 +457,8 @@ impl Engine {
     /// undecided late change or a displaced version references, which only exclusion can bring
     /// back.
     ///
-    /// Every read runs in one transaction, so the set describes one database state even while
-    /// a pass applies or seals on another connection.
+    /// Every read runs in one transaction and holds the whole set in memory, so a sweep asks
+    /// [`AssetReferenceScan`] instead, which must name the same files.
     pub async fn kept_asset_digests(
         &self,
         conn: &mut SqliteConnection,

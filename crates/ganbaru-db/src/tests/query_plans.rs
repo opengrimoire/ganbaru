@@ -111,3 +111,102 @@ fn assignment_attention_indexes_serve_the_review_queue_and_successor_probe() {
         assert_plan_uses(&successor, "idx_chat_work_assignments_previous");
     });
 }
+
+#[test]
+fn conversion_passes_read_only_the_rows_that_need_them() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        for table in [
+            "calendar_event_archive_import_objects",
+            "chat_agent_channel_memberships",
+            "chat_conversation_memberships",
+            "chat_conversation_read_cursors",
+            "chat_reply_thread_read_cursors",
+            "notes_comment_reactions",
+            "notes_data_source_properties",
+            "notes_data_source_property_options",
+            "notes_page_property_values",
+            "notes_relation_edges",
+            "project_agents",
+            "project_custom_field_values",
+            "project_priorities",
+            "project_task_dependencies",
+            "project_task_event_links",
+            "project_task_people",
+            "project_task_tag_links",
+            "project_view_preferences",
+        ] {
+            let plan = query_plan(
+                &pool,
+                &format!("SELECT * FROM {table} WHERE sync_key >= ?1 AND sync_key < ?2"),
+            )
+            .await;
+            assert!(
+                plan.contains(&format!("SEARCH {table} USING")) && plan.contains("sync_key>?"),
+                "{table} reads more than its placeholder keys:\n{plan}"
+            );
+        }
+        let emojis = query_plan(
+            &pool,
+            "SELECT id, asset_path FROM project_custom_emojis WHERE asset_byte_size IS NULL
+             ORDER BY id",
+        )
+        .await;
+        assert_plan_uses(&emojis, "idx_project_custom_emojis_unsized");
+    });
+}
+
+#[test]
+fn the_sync_status_and_seal_reads_seek_their_rows() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+
+        let clocks = query_plan(
+            &pool,
+            "SELECT writer_id, max(clock) FROM sync_register_versions WHERE clock >= ?
+             GROUP BY writer_id ORDER BY writer_id",
+        )
+        .await;
+        assert_plan_uses(&clocks, "idx_sync_register_versions_clock (clock>?)");
+
+        let conflicts = query_plan(
+            &pool,
+            "SELECT r.table_id, count(*) FROM sync_rows r
+             WHERE r.conflict_mask <> 0 GROUP BY r.table_id ORDER BY r.table_id",
+        )
+        .await;
+        assert_plan_uses(&conflicts, "idx_sync_rows_conflicts");
+
+        let flagged = query_plan(
+            &pool,
+            "SELECT EXISTS (SELECT 1 FROM sync_rows WHERE recovery = 1)",
+        )
+        .await;
+        assert_plan_uses(&flagged, "idx_sync_rows_recovery");
+
+        let captured = "SELECT c.table_id, c.row_key, r.state FROM sync_capture c
+             LEFT JOIN sync_rows r ON r.table_id = c.table_id AND r.row_key = c.row_key";
+        let head = query_plan(
+            &pool,
+            &format!(
+                "{captured} WHERE c.table_id = ?
+                 AND c.created = 1 AND c.deleted = 0 AND c.held_until_ms IS NULL
+                 ORDER BY c.row_key LIMIT ?"
+            ),
+        )
+        .await;
+        assert_plan_uses(&head, "SEARCH c USING PRIMARY KEY (table_id=?)");
+        assert!(!head.contains("TEMP B-TREE"), "the head sorts:\n{head}");
+
+        let edits = query_plan(
+            &pool,
+            &format!(
+                "{captured}
+                 WHERE (c.created = 0 OR c.deleted = 1 OR c.held_until_ms IS NOT NULL)
+                   AND (c.held_until_ms IS NULL OR c.held_until_ms <= ?)"
+            ),
+        )
+        .await;
+        assert_plan_uses(&edits, "idx_sync_capture_edits");
+    });
+}

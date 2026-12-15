@@ -76,6 +76,12 @@ impl Firewall {
         })
     }
 
+    /// Whether the sealed space is the personal space of a vault that shares nothing, so no
+    /// recorded home, pending bind, or baseline decides what seals.
+    pub(crate) fn seals_everything(&self) -> bool {
+        self.open && self.seals_personal()
+    }
+
     /// Whether the sealed space is the personal space.
     fn seals_personal(&self) -> bool {
         self.personal == Some(self.space)

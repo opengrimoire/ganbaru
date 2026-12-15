@@ -709,7 +709,7 @@ async fn check_cached_profile(options: SeedOptions) {
 }
 
 /// The process's peak resident memory as Linux reports it, or `unknown` elsewhere.
-fn peak_resident_memory() -> String {
+pub(super) fn peak_resident_memory() -> String {
     std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|status| {
@@ -806,7 +806,7 @@ async fn tiny_paired_reaches_the_sync_counts_on_both_devices() {
 
 /// The digests of the replicated columns of every table that replicates, read from the database
 /// at `path`. Columns each replica keeps for itself, such as local revisions, are left out.
-async fn replicated_rows(path: &Path) -> BTreeMap<String, String> {
+pub(super) async fn replicated_rows(path: &Path) -> BTreeMap<String, String> {
     let pool = open(path).await;
     let engine = ganbaru_sync::Engine::vault();
     let mut digests = BTreeMap::new();

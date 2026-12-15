@@ -37,6 +37,7 @@ fn local_rows_keep_bare_digests_asset_ids_and_json_references() {
         let mut conn = pool.acquire().await.unwrap();
 
         let kept = engine.kept_asset_digests(&mut conn).await.unwrap();
+        super::asset_scan::check(&engine, &mut conn).await;
 
         let expected = [bare, id, listed, nested]
             .into_iter()

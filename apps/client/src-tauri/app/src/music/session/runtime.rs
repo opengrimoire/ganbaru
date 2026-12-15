@@ -71,6 +71,7 @@ enum Request {
         id: String,
     },
     /// A closed window drops its subscription whatever its id.
+    #[cfg(desktop)]
     ReleaseWindow {
         window: String,
     },
@@ -799,6 +800,7 @@ impl Owner {
                 self.release_lost_browser_host().await?;
                 return Ok(self.state.projection(false, now_ms()));
             }
+            #[cfg(desktop)]
             Request::ReleaseWindow { window } => {
                 self.subscriptions.release_window(&window);
                 self.release_lost_browser_host().await?;
@@ -983,8 +985,9 @@ impl Owner {
             | Request::ResumeVault { .. }
             | Request::Acknowledge { .. }
             | Request::ReadFrame { .. }
-            | Request::Unsubscribe { .. }
-            | Request::ReleaseWindow { .. } => (),
+            | Request::Unsubscribe { .. } => (),
+            #[cfg(desktop)]
+            Request::ReleaseWindow { .. } => (),
             #[cfg(desktop)]
             Request::CalendarChanged => (),
         }

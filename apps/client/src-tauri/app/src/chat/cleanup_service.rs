@@ -1,6 +1,7 @@
 //! Background runner for due Chat cleanup jobs: checkpoint refs and managed
 //! attachment and browser artifact files queued by permanent deletion, expired
-//! timeline removal records, and settled command receipts past their retention.
+//! timeline removal records, and settled command receipts past their retention. The same hourly pass
+//! prunes the command receipts of the other domains.
 
 use super::checkpoints::run_checkpoint_cleanup;
 use crate::{db, vault};
@@ -9,6 +10,7 @@ use ganbaru_chat::repository::attachments::run_due_attachment_cleanup;
 use ganbaru_chat::repository::reads::prune_timeline_removals;
 use ganbaru_chat::repository::receipts::{COMMAND_RECEIPT_RETENTION, prune_command_receipts};
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
+use ganbaru_db::retention::prune_receipts;
 use sqlx::SqlitePool;
 use std::time::Duration;
 
@@ -60,6 +62,9 @@ pub(crate) fn start(app: &tauri::AppHandle) {
                     continue;
                 }
             };
+            if let Err(error) = prune_receipts(&pool, std::time::SystemTime::now()).await {
+                eprintln!("Receipt cleanup failed: {error}");
+            }
             if let Err(error) = run_due_chat_cleanup(&app, &pool).await {
                 eprintln!("Chat cleanup failed with code {:?}", error.code);
             }

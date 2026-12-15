@@ -132,6 +132,14 @@ impl VaultLockRegistry {
             .map_or(VaultLockStatus::NotHeld, HeldVaultLock::status)
     }
 
+    /// Whether this process holds the lock of the vault at the canonical `root`, or opened it on
+    /// a file system without locks.
+    pub(crate) fn holds(&self, root: &Path) -> bool {
+        self.held()
+            .as_ref()
+            .is_some_and(|current| current.root == root)
+    }
+
     /// Runs `swap`, which moves the folder `staging` to `target`, while keeping the vault fenced.
     ///
     /// On Unix the lock moves with its directory, so `staging/vault.lock` is locked first, the

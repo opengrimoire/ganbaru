@@ -8,6 +8,7 @@
 //! good file or an ignored temporary file. Vault entries the app manages must
 //! not be symlinks; see `reject_symlinked_vault_entries`.
 
+use crate::db::resolved_vault::{ResolvedVault, resolved_vault};
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_atomic_files::FileAccess;
 #[cfg(target_os = "android")]
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 use tauri::{Manager, Runtime};
 #[cfg(desktop)]
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -360,7 +362,12 @@ fn update_app_state_in<T>(
         return Ok(result);
     }
     let json = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
-    write_app_state_json(&path, &json)?;
+    let written = write_app_state_json(&path, &json);
+    // A failed write may still have replaced the file, so the resolved vault goes either way.
+    if state.active_vault_path != current.active_vault_path {
+        resolved_vault().invalidate();
+    }
+    written?;
     *cache = match app_state_stamp(&path) {
         Ok(stamp) => Some(CachedAppState {
             path,
@@ -438,7 +445,7 @@ fn manifest_path(path: &Path) -> PathBuf {
     path.join(VAULT_MANIFEST_FILE)
 }
 
-fn database_path(path: &Path) -> PathBuf {
+pub(crate) fn database_path(path: &Path) -> PathBuf {
     path.join(APP_SQLITE_FILE)
 }
 
@@ -986,6 +993,29 @@ fn active_vault<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(PathBuf, Vault
 /// Resolve the active folder of the app config directory `config_dir` and its validated marker
 /// with one marker read.
 fn active_vault_in(config_dir: &Path) -> Result<(PathBuf, VaultManifest), String> {
+    active_vault_checked_by(resolved_vault(), config_dir)
+}
+
+/// Runs every check of the active folder of `config_dir` and reports the outcome to `resolved`, so
+/// a vault that fails a check anywhere stops answering from the remembered resolution.
+pub(crate) fn active_vault_checked_by(
+    resolved: &ResolvedVault,
+    config_dir: &Path,
+) -> Result<(PathBuf, VaultManifest), String> {
+    let started = Instant::now();
+    let found = check_active_vault(config_dir);
+    resolved.observe(
+        config_dir,
+        started,
+        found
+            .as_ref()
+            .ok()
+            .map(|(root, manifest)| (root.as_path(), manifest)),
+    );
+    found
+}
+
+fn check_active_vault(config_dir: &Path) -> Result<(PathBuf, VaultManifest), String> {
     let Some(path) = read_app_state_in(config_dir)?.active_vault_path.clone() else {
         return Err("no active Ganbaru folder selected".to_string());
     };
@@ -1001,16 +1031,25 @@ fn active_vault_in(config_dir: &Path) -> Result<(PathBuf, VaultManifest), String
 pub(crate) fn available_active_vault_path<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<Option<PathBuf>, String> {
-    available_vault_path(
-        read_app_state(app)?
-            .active_vault_path
+    let config_dir = app_config_dir(app)?;
+    let started = Instant::now();
+    let found = read_app_state_in(&config_dir).and_then(|state| {
+        available_vault_path(state.active_vault_path.as_ref().map(PathBuf::from))
+    });
+    resolved_vault().observe(
+        &config_dir,
+        started,
+        found
             .as_ref()
-            .map(PathBuf::from),
-    )
+            .ok()
+            .and_then(Option::as_ref)
+            .map(|(root, manifest)| (root.as_path(), manifest)),
+    );
+    Ok(found?.map(|(root, _)| root))
 }
 
 #[cfg(desktop)]
-fn available_vault_path(path: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+fn available_vault_path(path: Option<PathBuf>) -> Result<Option<(PathBuf, VaultManifest)>, String> {
     let Some(path) = path else { return Ok(None) };
     if !path
         .try_exists()
@@ -1020,8 +1059,8 @@ fn available_vault_path(path: Option<PathBuf>) -> Result<Option<PathBuf>, String
     }
     let path = canonical_vault_path(path)?;
     reject_symlinked_vault_entries(&path)?;
-    read_vault_manifest(&path)?;
-    Ok(Some(path))
+    let manifest = read_vault_manifest(&path)?;
+    Ok(Some((path, manifest)))
 }
 
 pub(crate) struct WritableVaultPath {

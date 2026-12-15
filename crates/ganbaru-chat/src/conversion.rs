@@ -7,7 +7,7 @@
 //! the row's key columns. It is idempotent, so a vault that is already converted is left
 //! unchanged.
 
-use ganbaru_sync_contracts::{PENDING_KEY_PREFIX, derived_key};
+use ganbaru_sync_contracts::{PENDING_KEY_END, PENDING_KEY_PREFIX, derived_key};
 use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
 
 /// Prefix of conversation membership keys, over the conversation and participant.
@@ -109,8 +109,8 @@ const KEYED_TABLES: [KeyedTable; 4] = [
     },
 ];
 
-/// Matches placeholder keys.
-const PENDING_CONDITION: &str = "substr(sync_key, 1, length(?1)) = ?1";
+/// Matches placeholder keys through the unique `sync_key` index.
+const PENDING_CONDITION: &str = "sync_key >= ?1 AND sync_key < ?2";
 
 /// Converts the Chat tables in one transaction and returns how many keys it rewrote.
 pub async fn convert(pool: &SqlitePool) -> Result<u64, String> {
@@ -140,6 +140,7 @@ pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
             table.table
         )))
         .bind(PENDING_KEY_PREFIX)
+        .bind(PENDING_KEY_END)
         .fetch_one(&mut *conn)
         .await
         .map_err(|error| format!("check {} keys: {error}", table.table))?;
@@ -162,6 +163,7 @@ async fn rekey_table(conn: &mut SqliteConnection, table: &KeyedTable) -> Result<
         table.table
     )))
     .bind(PENDING_KEY_PREFIX)
+    .bind(PENDING_KEY_END)
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| format!("load {} placeholder keys: {error}", table.table))?;

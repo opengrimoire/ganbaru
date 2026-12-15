@@ -19,6 +19,7 @@ mod project_fk_actions;
 mod projects;
 mod query_plans;
 mod quick_notes;
+mod retention;
 mod schema_catalog;
 mod sync;
 mod sync_spaces;

@@ -4,13 +4,13 @@
 //! import object `sync_key`. This pass rewrites each placeholder to the key every device derives
 //! from the same row. It is idempotent, so a vault that is already converted is left unchanged.
 
-use ganbaru_sync_contracts::PENDING_KEY_PREFIX;
+use ganbaru_sync_contracts::{PENDING_KEY_END, PENDING_KEY_PREFIX};
 use sqlx::SqlitePool;
 
 use crate::keys::archive_import_object_key;
 
-/// Matches placeholder keys.
-const PENDING_CONDITION: &str = "substr(sync_key, 1, length(?1)) = ?1";
+/// Matches placeholder keys through the unique `sync_key` index.
+const PENDING_CONDITION: &str = "sync_key >= ?1 AND sync_key < ?2";
 
 /// Rewrites placeholder archive import object keys in one transaction. Returns the rewritten count.
 pub async fn convert(pool: &SqlitePool) -> Result<u64, String> {
@@ -23,6 +23,7 @@ pub async fn convert(pool: &SqlitePool) -> Result<u64, String> {
          WHERE {PENDING_CONDITION} ORDER BY rowid"
     )))
     .bind(PENDING_KEY_PREFIX)
+    .bind(PENDING_KEY_END)
     .fetch_all(&mut *tx)
     .await
     .map_err(|error| format!("load calendar archive import object placeholder keys: {error}"))?;
@@ -48,6 +49,7 @@ pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
         "SELECT count(*) FROM calendar_event_archive_import_objects WHERE {PENDING_CONDITION}"
     )))
     .bind(PENDING_KEY_PREFIX)
+    .bind(PENDING_KEY_END)
     .fetch_one(pool)
     .await
     .map_err(|error| format!("check calendar archive import object keys: {error}"))?;

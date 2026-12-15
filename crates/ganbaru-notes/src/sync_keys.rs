@@ -6,7 +6,7 @@
 //! migrations that create these tables leave `pending:` placeholders, which [`convert`] rewrites
 //! to the derived keys before sync captures are seeded.
 
-use ganbaru_sync_contracts::{PENDING_KEY_PREFIX, derived_key};
+use ganbaru_sync_contracts::{PENDING_KEY_END, PENDING_KEY_PREFIX, derived_key};
 use serde_json::Value;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
@@ -65,8 +65,8 @@ pub const DERIVED_KEY_TABLES: &[DerivedKeyTable] = &[
     COMMENT_REACTIONS,
 ];
 
-/// Matches placeholder keys.
-const PENDING_CONDITION: &str = "substr(sync_key, 1, length(?1)) = ?1";
+/// Matches placeholder keys through the unique `sync_key` index.
+const PENDING_CONDITION: &str = "sync_key >= ?1 AND sync_key < ?2";
 
 impl DerivedKeyTable {
     /// The derived key of the row with identity `parts`.
@@ -124,6 +124,7 @@ async fn convert_table(
         table.table
     )))
     .bind(PENDING_KEY_PREFIX)
+    .bind(PENDING_KEY_END)
     .fetch_all(&mut *connection)
     .await
     .map_err(|error| format!("load {} placeholder keys: {error}", table.table))?;
@@ -157,6 +158,7 @@ pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
             table.table
         )))
         .bind(PENDING_KEY_PREFIX)
+        .bind(PENDING_KEY_END)
         .fetch_one(pool)
         .await
         .map_err(|error| format!("check {} keys: {error}", table.table))?;

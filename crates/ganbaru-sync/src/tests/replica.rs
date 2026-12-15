@@ -16,6 +16,7 @@ use ganbaru_sync_contracts::{
 use sqlx::sqlite::SqliteOwnedBuf;
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 
+use super::asset_scan;
 use super::authorization::{forge, view};
 use super::fixture::{NODE_MAX_DEPTH, after_local_edit, fixture_pool, test_engine};
 use crate::manifest::Manifest;
@@ -1455,8 +1456,10 @@ impl Replica {
         );
     }
 
-    /// Domain tables only.
+    /// Domain tables only. Also asserts that the asset sweep would keep the files these rows
+    /// reference.
     pub(super) async fn domain_dump(&mut self) -> Vec<(&'static str, Vec<String>)> {
+        asset_scan::check(&self.engine, &mut self.conn).await;
         let mut dump = self.dump().await;
         dump.retain(|(table, _)| !table.starts_with("sync_"));
         dump

@@ -274,6 +274,10 @@ impl fmt::Display for RowKey {
 /// Prefix of the placeholder keys a converting migration writes before the domain's conversion
 /// pass derives the real ones; no published key starts with it.
 pub const PENDING_KEY_PREFIX: &str = "pending:";
+/// First text after every key with [`PENDING_KEY_PREFIX`] in byte order, so
+/// `key >= PENDING_KEY_PREFIX AND key < PENDING_KEY_END` matches exactly the placeholders and can
+/// use a key index.
+pub const PENDING_KEY_END: &str = "pending;";
 /// Prefix of `collab_scope_context` keys, derived over the space id and the ancestor position.
 pub const SCOPE_CONTEXT_KEY_PREFIX: &str = "scope-context";
 /// Longest prefix [`derived_key`] accepts.

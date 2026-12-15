@@ -344,6 +344,25 @@ describe("Notes critical page opening", () => {
     expect(notes.flatBlocks.map((row) => row.depth)).toEqual([0]);
   });
 
+  it("keeps the open page, its loaded rows, and its scroll for a rebuilt Notes view, without a read", async () => {
+    backend.frontier = async () => ({ blocks: [] });
+    await notes.selectPage(pageAId, { openMode: "full" });
+    notes.rememberEditorScroll(pageAId, 640);
+    const loadedBlocks = Object.keys(notes.blocksById);
+    backend.clear();
+
+    // A rebuilt view runs its mount load again on the same store.
+    await notes.ensureLoaded();
+
+    expect(notes.selectedPageId).toBe(pageAId);
+    expect(Object.keys(notes.blocksById)).toEqual(loadedBlocks);
+    expect(notes.editorScrollTop).toBe(640);
+    expect(backend.count("open")).toBe(0);
+
+    await notes.selectPage(pageBId);
+    expect(notes.editorScrollTop).toBe(0);
+  });
+
   it("returns to the primary note after closing a contextual page", async () => {
     backend.frontier = async () => ({ blocks: [] });
     await notes.selectPage(pageAId, { openMode: "full" });

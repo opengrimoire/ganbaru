@@ -44,7 +44,9 @@ pub(crate) use firewall::recorded_in;
 
 #[cfg(test)]
 pub(crate) use capture::sink_roots;
-use capture::{PlannedCaptures, delete_captures, pending_captures, plan_captures, plan_rows};
+use capture::{
+    CaptureWindow, PlannedCaptures, delete_captures, pending_captures, plan_captures, plan_rows,
+};
 pub(crate) use capture::{
     capture_edit, captured, captured_in, delete_capture, existence_write, force_capture,
     force_delete_capture,
@@ -928,10 +930,11 @@ impl Sealer {
         now_ms: u64,
     ) -> SyncResult<SealReport> {
         let mut report = SealReport::default();
-        let captures = pending_captures(conn, now_ms).await?;
+        let captures = pending_captures(conn, now_ms, None).await?;
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
-        route(engine, conn, ctx, batch, &mut planned, &mut report).await?;
+        let firewall = Firewall::load(engine, conn, ctx).await?;
+        route(engine, conn, &firewall, batch, &mut planned, &mut report).await?;
         baseline::gate(
             engine,
             conn,
@@ -970,22 +973,56 @@ impl Sealer {
         now_ms: u64,
     ) -> SyncResult<SealReport> {
         let mut report = SealReport::default();
-        let captures = pending_captures(conn, now_ms).await?;
         let device = writer.certificate.certificate.device_id.as_str();
-        let mut planned = plan_captures(engine, conn, captures, Some(device), &mut report).await?;
-        route(engine, conn, ctx, batch, &mut planned, &mut report).await?;
+        let firewall = Firewall::load(engine, conn, ctx).await?;
         let mut restating = BTreeSet::new();
-        if baseline::emits(conn, ctx.space, device).await? {
-            let mut changes = baseline::restatements(engine, conn, ctx.space).await?;
-            restating.extend(
-                changes
-                    .iter()
-                    .map(|change| (change.table, change.row.as_str().to_string())),
-            );
-            changes.append(&mut planned.changes);
-            planned.changes = changes;
+        #[cfg(test)]
+        assert_windows_plan_the_backlog(engine, conn, &firewall, batch, device, now_ms).await?;
+        // Where a row of a space that shares rows lives may depend on a row that names it, so
+        // only a vault that shares nothing plans part of its backlog.
+        let window = firewall
+            .seals_everything()
+            .then(|| engine.seal_window.saturating_add(1));
+        let mut captures = pending_captures(conn, now_ms, window).await?;
+        let mut windowed = None;
+        if window.is_some_and(|window| captures.len() >= window) {
+            let bounds = (engine.seal_window, SEAL_LIMITS);
+            windowed = window_batch(
+                engine,
+                conn,
+                &firewall,
+                batch,
+                device,
+                bounds,
+                now_ms,
+                &mut report,
+            )
+            .await?;
+            if windowed.is_none() {
+                captures = pending_captures(conn, now_ms, None).await?;
+            }
         }
-        let (selected, rest) = select_batch(engine, std::mem::take(&mut planned.changes));
+        let (mut planned, rest) = if let Some(windowed) = windowed {
+            windowed
+        } else {
+            let mut planned =
+                plan_captures(engine, conn, captures, Some(device), &mut report).await?;
+            route(engine, conn, &firewall, batch, &mut planned, &mut report).await?;
+            if baseline::emits(conn, ctx.space, device).await? {
+                let mut changes = baseline::restatements(engine, conn, ctx.space).await?;
+                restating.extend(
+                    changes
+                        .iter()
+                        .map(|change| (change.table, change.row.as_str().to_string())),
+                );
+                changes.append(&mut planned.changes);
+                planned.changes = changes;
+            }
+            let (selected, rest) =
+                select_batch(engine, std::mem::take(&mut planned.changes), SEAL_LIMITS);
+            planned.changes = selected;
+            (planned, rest)
+        };
         if !rest.is_empty() {
             let left: BTreeSet<(i64, &str)> = rest
                 .iter()
@@ -996,7 +1033,6 @@ impl Sealer {
                 .retain(|(table, key)| !left.contains(&(*table, key.as_str())));
             report.more = true;
         }
-        planned.changes = selected;
         baseline::gate(
             engine,
             conn,
@@ -1038,7 +1074,8 @@ impl Sealer {
     ) -> SyncResult<()> {
         let device = writer.certificate.certificate.device_id.as_str();
         let mut planned = plan_rows(engine, conn, rows, Some(device), report).await?;
-        route(engine, conn, ctx, batch, &mut planned, report).await?;
+        let firewall = Firewall::load(engine, conn, ctx).await?;
+        route(engine, conn, &firewall, batch, &mut planned, report).await?;
         baseline::gate(
             engine,
             conn,
@@ -1078,21 +1115,21 @@ impl Sealer {
     }
 }
 
-/// Keeps the planned changes whose rows live in `ctx.space`, see [`firewall`]. A row whose
-/// deletion waits for another seal joins [`Batch::held_local`], so materializing this call
-/// leaves it deleted for that seal: a cascade that crosses a space boundary deletes rows of
-/// both spaces, and the space sealed second must still find its deletions.
+/// Keeps the planned changes whose rows live in the space `firewall` seals, see
+/// [`firewall`]. A row whose deletion waits for another seal joins [`Batch::held_local`], so
+/// materializing this call leaves it deleted for that seal: a cascade that crosses a space
+/// boundary deletes rows of both spaces, and the space sealed second must still find its
+/// deletions.
 async fn route(
     engine: &Engine,
     conn: &mut SqliteConnection,
-    ctx: &SpaceContext,
+    firewall: &Firewall,
     batch: &mut Batch,
     planned: &mut PlannedCaptures,
     report: &mut SealReport,
 ) -> SyncResult<()> {
     let changes = std::mem::take(&mut planned.changes);
-    planned.changes = Firewall::load(engine, conn, ctx)
-        .await?
+    planned.changes = firewall
         .route(
             engine,
             conn,
@@ -1419,10 +1456,9 @@ fn group_value(
 /// Most operations one seal transaction commits. A receiver applies them over several
 /// transactions of at most [`crate::MAX_OPS_PER_APPLY`] operations each.
 ///
-/// The seal cap stays well above the apply cap because every seal call plans the whole
-/// capture backlog before it selects a batch, and deletions cascade only among deletions
-/// planned together. Small seal batches would make a large first seal quadratic and split
-/// cascade families across operations.
+/// The seal cap stays well above the apply cap because deletions cascade only among deletions
+/// planned together, so small seal batches would split cascade families across operations, and
+/// because every seal call plans at least [`SEAL_WINDOW`] captures of a larger backlog.
 pub const MAX_OPS_PER_SEAL: usize = 256;
 /// Most change bytes one seal transaction commits, matching what one apply transaction takes
 /// after its first operation.
@@ -1443,6 +1479,22 @@ pub(crate) const MAX_CHANGES_PER_SEALED_OPERATION: usize =
 /// Most changes one seal transaction commits: [`MAX_OPS_PER_SEAL`] full sealed operations.
 pub const MAX_CHANGES_PER_SEAL: usize =
     MAX_OPS_PER_SEAL.saturating_mul(MAX_CHANGES_PER_SEALED_OPERATION);
+
+/// What one seal transaction takes at most. A first change past a bound is still taken.
+#[derive(Debug, Clone, Copy)]
+struct SealLimits {
+    bytes: usize,
+    changes: usize,
+}
+
+const SEAL_LIMITS: SealLimits = SealLimits {
+    bytes: MAX_BYTES_PER_SEAL,
+    changes: MAX_CHANGES_PER_SEAL,
+};
+
+/// Plain inserts one seal call plans first when more are pending. Rows of the usual size fill
+/// [`MAX_BYTES_PER_SEAL`] within this many, and a window that does not fill a batch grows.
+pub(crate) const SEAL_WINDOW: usize = 1_024;
 
 /// Encoded bytes of `change` in its operation, header and body.
 fn change_cost(change: &Change) -> usize {
@@ -1649,17 +1701,125 @@ fn constrained_first(engine: &Engine, changes: Vec<Change>) -> (Vec<Change>, usi
     )
 }
 
-/// The changes one seal transaction takes, in planned order, within [`MAX_BYTES_PER_SEAL`]
-/// and [`MAX_CHANGES_PER_SEAL`], and whether changes remain. A change is taken
-/// together with the planned changes of every row it depends on, so a batch never names a
-/// row that a later batch creates.
+/// The batch within `limits` the next seal call takes from a backlog of more than `window`
+/// captures, and the changes of the window it leaves; `None` when the caller has to plan the
+/// whole backlog, because no window of its plain inserts fills a batch.
+///
+/// The batch is the one [`select_batch`] would take from the whole backlog. It visits changes
+/// in planned order and stops at the first that does not fit, so a window that holds every
+/// write and deletion, the first creates in that order, and everything a change of it must
+/// seal with decides alike as long as the selection stops before the window's own creates run
+/// out. When it does not, because the rows are small, invalid, or waiting, a larger window is
+/// planned.
+#[allow(clippy::too_many_arguments)]
+async fn window_batch(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    firewall: &Firewall,
+    batch: &mut Batch,
+    device: &str,
+    (mut window, limits): (usize, SealLimits),
+    now_ms: u64,
+    report: &mut SealReport,
+) -> SyncResult<Option<(PlannedCaptures, Vec<Change>)>> {
+    while let Some(mut opened) = CaptureWindow::open(engine, conn, window, now_ms).await? {
+        let mut attempt = SealReport::default();
+        let mut planned = opened
+            .plan(engine, conn, Some(device), now_ms, &mut attempt)
+            .await?;
+        route(engine, conn, firewall, batch, &mut planned, &mut attempt).await?;
+        let (selected, rest) = select_batch(engine, std::mem::take(&mut planned.changes), limits);
+        if rest.iter().any(|change| opened.opened_with(change)) {
+            planned.changes = selected;
+            *report = attempt;
+            return Ok(Some((planned, rest)));
+        }
+        window = if window <= limits.changes {
+            limits.changes + 1
+        } else {
+            window.saturating_mul(2)
+        };
+    }
+    Ok(None)
+}
+
+/// Asserts that windows over the pending captures take the batches a plan of the whole backlog
+/// takes, at limits small enough to bind for the few rows of a test.
+#[cfg(test)]
+async fn assert_windows_plan_the_backlog(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    firewall: &Firewall,
+    batch: &Batch,
+    device: &str,
+    now_ms: u64,
+) -> SyncResult<()> {
+    /// Backlogs past this take the test suite too long to plan again at every limit.
+    const LARGEST: usize = 300;
+    let captures = pending_captures(conn, now_ms, Some(LARGEST + 1)).await?;
+    if !firewall.seals_everything() || captures.len() > LARGEST {
+        return Ok(());
+    }
+    let mut batch = batch.clone();
+    let mut full = plan_captures(
+        engine,
+        conn,
+        captures,
+        Some(device),
+        &mut SealReport::default(),
+    )
+    .await?;
+    let mut ignored = SealReport::default();
+    route(engine, conn, firewall, &mut batch, &mut full, &mut ignored).await?;
+    for (window, changes, bytes) in [(1, 1, usize::MAX), (2, 7, usize::MAX), (3, 40, 2_048)] {
+        let limits = SealLimits { bytes, changes };
+        let windowed = window_batch(
+            engine,
+            conn,
+            firewall,
+            &mut batch,
+            device,
+            (window, limits),
+            now_ms,
+            &mut ignored,
+        )
+        .await?;
+        let Some((windowed, rest)) = windowed else {
+            continue;
+        };
+        let (selected, left) = select_batch(engine, full.changes.clone(), limits);
+        assert_eq!(
+            windowed.changes, selected,
+            "a window of {window} at {limits:?}"
+        );
+        assert!(!rest.is_empty() && rest.iter().all(|change| left.contains(change)));
+        assert_eq!(windowed.covered, full.covered);
+        assert_eq!(windowed.held, full.held);
+        assert!(
+            windowed
+                .consumed
+                .iter()
+                .all(|capture| full.consumed.contains(capture)),
+            "a window consumed a capture the backlog keeps"
+        );
+    }
+    Ok(())
+}
+
+/// The changes one seal transaction takes, in planned order, within `limits`, and the changes
+/// that remain. A change is taken together with the planned changes of every row it depends on, so
+/// a batch never names a row that a later batch creates.
 ///
 /// Writes and tombstones of a table whose constraint reads several rows together seal as one
 /// group ahead of every other change, so a create never seals before the rename or delete that
 /// frees its unique value, tree position, or edge, and repairs never act on the stale value.
 /// A deleted row is taken with every deletion that names it as its cause, so a cascade seals
 /// whole, and a published parent with the `published_with` children it publishes.
-fn select_batch(engine: &Engine, changes: Vec<Change>) -> (Vec<Change>, Vec<Change>) {
+fn select_batch(
+    engine: &Engine,
+    changes: Vec<Change>,
+    limits: SealLimits,
+) -> (Vec<Change>, Vec<Change>) {
     let index = change_index(&changes);
     let constrained = constrained_changes(engine, &changes);
     let cascaded = cascaded_changes(&changes);
@@ -1705,8 +1865,7 @@ fn select_batch(engine: &Engine, changes: Vec<Change>) -> (Vec<Change>, Vec<Chan
             .map(|position| change_cost(&changes[*position]))
             .sum();
         if count > 0
-            && (bytes.saturating_add(cost) > MAX_BYTES_PER_SEAL
-                || count + group.len() > MAX_CHANGES_PER_SEAL)
+            && (bytes.saturating_add(cost) > limits.bytes || count + group.len() > limits.changes)
         {
             break;
         }

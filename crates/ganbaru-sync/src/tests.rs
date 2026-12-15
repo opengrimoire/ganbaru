@@ -54,6 +54,7 @@ mod replica;
 mod retirement;
 mod scopes;
 mod seal_firewall;
+mod seal_window;
 mod settle;
 mod settle_base;
 mod sim;

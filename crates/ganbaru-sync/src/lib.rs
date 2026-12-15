@@ -213,6 +213,8 @@ pub struct Engine {
     components: BTreeMap<TableId, TableId>,
     /// The default value of every group the manifest history adds, see [`upgrade`].
     defaults: upgrade::Defaults,
+    /// Plain inserts a seal call plans first when more are pending.
+    seal_window: usize,
 }
 
 impl Engine {
@@ -291,9 +293,19 @@ impl Engine {
             bodies: hydrate::BodyCache::default(),
             components: manifest.reference_components(),
             defaults: upgrade::Defaults::new(),
+            seal_window: seal::SEAL_WINDOW,
         };
         engine.defaults = upgrade::defaults(&engine)?;
         Ok(engine)
+    }
+
+    /// The engine planning `captures` plain inserts of a larger backlog per seal call, at least
+    /// one. `usize::MAX` plans the whole backlog every time. Every value seals the same batches;
+    /// the window only bounds the work of one call.
+    #[must_use]
+    pub fn with_seal_window(mut self, captures: usize) -> Self {
+        self.seal_window = captures.max(1);
+        self
     }
 
     /// Whether two replicated tables share a reference component.

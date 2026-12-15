@@ -17,12 +17,14 @@ use crate::error::{SyncResult, corrupt};
 use crate::log::{self, clamp_ms};
 use crate::manifest::{MergeKind, TableSpec};
 use crate::merge::{self, RowState, mask_param, table_param};
+use crate::sql::ident;
 use crate::visibility::{RowRef, Visibility};
 use crate::{Engine, validate};
 
 use super::{DomainRow, InvalidRow, SealReport, change_dependencies, fits_alone, read_domain};
 
 /// One row of `sync_capture`.
+#[derive(Debug, Clone)]
 pub(super) struct Capture {
     table: i64,
     key: String,
@@ -32,8 +34,8 @@ pub(super) struct Capture {
     /// Whether the row was inserted locally since the last seal.
     created: bool,
     deleted: bool,
-    /// Whether the capture is held for Undo, expired or not.
-    held: bool,
+    /// When the hold of a capture held for Undo ends, expired or not.
+    held_until_ms: Option<u64>,
     replaced_by: Option<String>,
     /// Sync state of the row when planning started.
     state: Option<RowState>,
@@ -65,27 +67,223 @@ fn capture_from_row(row: &SqliteRow) -> SyncResult<Capture> {
         forced: GroupMask(forced as u64),
         created: row.try_get::<i64, _>(7)? != 0,
         deleted: row.try_get::<i64, _>(4)? != 0,
-        held: row.try_get::<Option<i64>, _>(8)?.is_some(),
+        held_until_ms: row
+            .try_get::<Option<i64>, _>(8)?
+            .map(|until| u64::try_from(until).unwrap_or(0)),
         replaced_by: row.try_get(5)?,
         state: merge::parse_row_state(row.try_get::<Option<&str>, _>(6)?)?,
     })
 }
 
-/// Every capture except those still held at `now_ms`, in table and key order.
+/// Every capture except those still held at `now_ms`, in table and key order, or the first
+/// `limit` of them.
 pub(super) async fn pending_captures(
     conn: &mut SqliteConnection,
     now_ms: u64,
+    limit: Option<usize>,
 ) -> SyncResult<Vec<Capture>> {
     let sql = format!(
         "{CAPTURE_SELECT}
          WHERE c.held_until_ms IS NULL OR c.held_until_ms <= ?
-         ORDER BY c.table_id, c.row_key"
+         ORDER BY c.table_id, c.row_key LIMIT ?"
     );
     let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
         .bind(clamp_ms(now_ms))
+        // A negative limit is none.
+        .bind(limit.map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX)))
         .fetch_all(&mut *conn)
         .await?;
     rows.iter().map(capture_from_row).collect()
+}
+
+/// Whether a capture `c` is a plain insert, as seeding and the insert triggers record one.
+const PLAIN_INSERT: &str = "c.created = 1 AND c.deleted = 0 AND c.held_until_ms IS NULL";
+
+/// Every capture that is not a plain insert, the exact condition of the partial index
+/// `idx_sync_capture_edits`.
+const NOT_PLAIN_INSERT: &str = "(c.created = 0 OR c.deleted = 1 OR c.held_until_ms IS NOT NULL)";
+
+/// A bounded part of the pending captures that plans the batch the whole backlog would plan.
+pub(super) struct CaptureWindow {
+    captures: BTreeMap<RowRef, Capture>,
+    /// The plain inserts the window opened with: the first of the backlog in planned order.
+    head: BTreeSet<RowRef>,
+}
+
+impl CaptureWindow {
+    /// The window over the first `limit` plain inserts of the backlog, in manifest table order
+    /// and then key order, which is the order their creates are planned in. `None` when fewer
+    /// are pending, so the whole backlog is no larger than a window.
+    ///
+    /// The window also holds every capture that is not a plain insert, and every plain insert of
+    /// a row that already has sync state in a table whose constraint reads several rows
+    /// together: their changes are writes and deletions, which seal ahead of the creates, as one
+    /// group per table or per cascade. Only creates are left for later windows.
+    pub(super) async fn open(
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        limit: usize,
+        now_ms: u64,
+    ) -> SyncResult<Option<Self>> {
+        let sql = format!(
+            "{CAPTURE_SELECT} WHERE c.table_id = ? AND {PLAIN_INSERT} ORDER BY c.row_key LIMIT ?"
+        );
+        let mut captures = BTreeMap::new();
+        for table in engine.manifest().tables {
+            let left = limit - captures.len();
+            if left == 0 {
+                break;
+            }
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+                .bind(table_param(table.id))
+                .bind(i64::try_from(left).unwrap_or(i64::MAX))
+                .fetch_all(&mut *conn)
+                .await?;
+            for row in &rows {
+                let capture = capture_from_row(row)?;
+                captures.insert((table.id, capture.key.clone()), capture);
+            }
+        }
+        if captures.len() < limit {
+            return Ok(None);
+        }
+        let head = captures.keys().cloned().collect();
+        let mut window = Self { captures, head };
+        let sql = format!(
+            "{CAPTURE_SELECT}
+             WHERE {NOT_PLAIN_INSERT} AND (c.held_until_ms IS NULL OR c.held_until_ms <= ?)"
+        );
+        let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+            .bind(clamp_ms(now_ms))
+            .fetch_all(&mut *conn)
+            .await?;
+        for row in &rows {
+            window.add(capture_from_row(row)?)?;
+        }
+        // The existence check answers without reading a capture for every table nothing has
+        // sealed into yet.
+        let sql = format!(
+            "SELECT c.table_id, c.row_key, c.mask, c.forced_mask, c.deleted, c.replaced_by, r.state,
+                c.created, c.held_until_ms
+             FROM sync_capture c
+             CROSS JOIN sync_rows r ON r.table_id = c.table_id AND r.row_key = c.row_key
+             WHERE c.table_id = ?1 AND {PLAIN_INSERT}
+                AND EXISTS (SELECT 1 FROM sync_rows WHERE table_id = ?1)"
+        );
+        for table in engine.manifest().tables {
+            if !table.constrains_rows_together() {
+                continue;
+            }
+            let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+                .bind(table_param(table.id))
+                .fetch_all(&mut *conn)
+                .await?;
+            for row in &rows {
+                window.add(capture_from_row(row)?)?;
+            }
+        }
+        Ok(Some(window))
+    }
+
+    fn add(&mut self, capture: Capture) -> SyncResult<()> {
+        let table = u16::try_from(capture.table).map_err(|_| corrupt("table id out of range"))?;
+        self.captures
+            .insert((TableId(table), capture.key.clone()), capture);
+        Ok(())
+    }
+
+    /// Whether `change` creates one of the rows the window opened with.
+    pub(super) fn opened_with(&self, change: &Change) -> bool {
+        change.action == ChangeAction::Create
+            && self
+                .head
+                .contains(&(change.table, change.row.as_str().to_string()))
+    }
+
+    /// Adds every pending capture that must seal with one of the window's changes: the rows a
+    /// change depends on, so a batch never names a row that a later batch creates, and the
+    /// `published_with` children of a created parent, in turn.
+    async fn close(
+        &mut self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        local_device: Option<&str>,
+        now_ms: u64,
+    ) -> SyncResult<()> {
+        let mut asked: BTreeSet<RowRef> = self.captures.keys().cloned().collect();
+        let mut unread: Vec<Capture> = self.captures.values().cloned().collect();
+        while !unread.is_empty() {
+            let planned = plan_captures(
+                engine,
+                conn,
+                unread,
+                local_device,
+                &mut SealReport::default(),
+            )
+            .await?;
+            let mut named = BTreeSet::new();
+            for change in &planned.changes {
+                named.extend(change_dependencies(engine, change));
+                if change.action == ChangeAction::Create {
+                    named.extend(published_children(engine, conn, change).await?);
+                }
+            }
+            named.retain(|row| asked.insert(row.clone()));
+            unread = row_captures(conn, &named)
+                .await?
+                .into_iter()
+                .filter(|capture| capture.held_until_ms.is_none_or(|until| until <= now_ms))
+                .collect();
+            for capture in &unread {
+                self.add(capture.clone())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Plans the window's changes, after closing it over the rows that must seal together.
+    pub(super) async fn plan(
+        &mut self,
+        engine: &Engine,
+        conn: &mut SqliteConnection,
+        local_device: Option<&str>,
+        now_ms: u64,
+        report: &mut SealReport,
+    ) -> SyncResult<PlannedCaptures> {
+        self.close(engine, conn, local_device, now_ms).await?;
+        let captures = self.captures.values().cloned().collect();
+        plan_captures(engine, conn, captures, local_device, report).await
+    }
+}
+
+/// The domain rows that publish with the row `change` creates, see
+/// [`crate::manifest::PublishedWith`].
+async fn published_children(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    change: &Change,
+) -> SyncResult<Vec<RowRef>> {
+    let mut children = Vec::new();
+    for table in engine.manifest().tables {
+        let Some(with) = table
+            .published_with
+            .filter(|with| with.parent == change.table)
+        else {
+            continue;
+        };
+        let sql = format!(
+            "SELECT {key} FROM {name} WHERE {column} = ?",
+            key = ident(table.key_column),
+            name = ident(table.name),
+            column = ident(with.column),
+        );
+        let keys: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
+            .bind(change.row.as_str())
+            .fetch_all(&mut *conn)
+            .await?;
+        children.extend(keys.into_iter().map(|key| (table.id, key)));
+    }
+    Ok(children)
 }
 
 /// The captures of `rows`, held ones included.
@@ -391,7 +589,9 @@ pub(super) async fn plan_captures(
     report: &mut SealReport,
 ) -> SyncResult<PlannedCaptures> {
     let invalid_from = report.invalid_rows.len();
-    let held = captures.iter().any(|capture| capture.held);
+    let held = captures
+        .iter()
+        .any(|capture| capture.held_until_ms.is_some());
     let order: BTreeMap<TableId, usize> = engine
         .manifest()
         .tables

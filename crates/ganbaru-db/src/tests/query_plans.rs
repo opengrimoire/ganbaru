@@ -183,5 +183,30 @@ fn the_sync_status_and_seal_reads_seek_their_rows() {
         )
         .await;
         assert_plan_uses(&flagged, "idx_sync_rows_recovery");
+
+        let captured = "SELECT c.table_id, c.row_key, r.state FROM sync_capture c
+             LEFT JOIN sync_rows r ON r.table_id = c.table_id AND r.row_key = c.row_key";
+        let head = query_plan(
+            &pool,
+            &format!(
+                "{captured} WHERE c.table_id = ?
+                 AND c.created = 1 AND c.deleted = 0 AND c.held_until_ms IS NULL
+                 ORDER BY c.row_key LIMIT ?"
+            ),
+        )
+        .await;
+        assert_plan_uses(&head, "SEARCH c USING PRIMARY KEY (table_id=?)");
+        assert!(!head.contains("TEMP B-TREE"), "the head sorts:\n{head}");
+
+        let edits = query_plan(
+            &pool,
+            &format!(
+                "{captured}
+                 WHERE (c.created = 0 OR c.deleted = 1 OR c.held_until_ms IS NOT NULL)
+                   AND (c.held_until_ms IS NULL OR c.held_until_ms <= ?)"
+            ),
+        )
+        .await;
+        assert_plan_uses(&edits, "idx_sync_capture_edits");
     });
 }

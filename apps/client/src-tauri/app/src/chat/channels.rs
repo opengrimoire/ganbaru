@@ -872,8 +872,27 @@ const CHANNEL_AUDIENCE_SQL: &str = "CASE
     ELSE 'project'
 END";
 
+/// Whether the person `local_sql` wrote the root of the reply thread aliased `thread` or a reply
+/// in it. The two halves are separate lookups, because one condition over both reads every
+/// message of the vault for each reply it tests.
+fn took_part_in_thread_sql(local_sql: &str) -> String {
+    format!(
+        "(EXISTS (
+                    SELECT 1 FROM chat_communication_messages own_root
+                    WHERE own_root.item_id = thread.root_item_id
+                      AND own_root.author_participant_id = {local_sql}
+               ) OR EXISTS (
+                    SELECT 1 FROM chat_conversation_items own
+                    JOIN chat_communication_messages own_reply ON own_reply.item_id = own.id
+                    WHERE own.reply_thread_id = thread.id
+                      AND own_reply.author_participant_id = {local_sql}
+               ))"
+    )
+}
+
 fn channel_read_query(local_sql: &str, predicate: &str, order: Option<&str>) -> String {
     let seen_at = channel_seen_at_sql(local_sql);
+    let took_part = took_part_in_thread_sql(local_sql);
     let unseen_failure = unseen_thread_failure_sql(
         local_sql,
         &format!("AND failure_item.created_at > {seen_at}"),
@@ -929,12 +948,7 @@ fn channel_read_query(local_sql: &str, predicate: &str, order: Option<&str>) -> 
                       AND (thread_cursor.last_read_order_key, thread_cursor.last_read_item_id)
                           >= (item.order_key, item.id)
                )
-               AND EXISTS (
-                    SELECT 1 FROM chat_conversation_items own
-                    JOIN chat_communication_messages own_message ON own_message.item_id = own.id
-                    WHERE (own.id = thread.root_item_id OR own.reply_thread_id = thread.id)
-                      AND own_message.author_participant_id = {local_sql}
-               )) AS unread_reply_count,
+               AND {took_part}) AS unread_reply_count,
             EXISTS (
                 SELECT 1 FROM chat_reply_threads thread
                 WHERE thread.conversation_id = channel.conversation_id
@@ -965,7 +979,8 @@ fn channel_read_query(local_sql: &str, predicate: &str, order: Option<&str>) -> 
 
 /// The `open_assignment_attention` common table expression: every open assignment that still
 /// asks for attention, ranked per conversation by priority, then newest update, then id, so
-/// rank 1 is the channel's attention state. It binds the failure window start.
+/// rank 1 is the channel's attention state. It binds the failure window start. The cross join starts
+/// from the open assignments, which are few, instead of every reply thread.
 fn open_assignment_attention_cte() -> String {
     format!(
         "WITH open_assignment_attention AS (
@@ -978,7 +993,7 @@ fn open_assignment_attention_cte() -> String {
                 SELECT thread.conversation_id, assignment.state, assignment.updated_at,
                        assignment.id, {ASSIGNMENT_ATTENTION_PRIORITY_SQL} AS priority
                 FROM chat_work_assignments assignment
-                JOIN chat_reply_threads thread ON thread.id = assignment.reply_thread_id
+                CROSS JOIN chat_reply_threads thread ON thread.id = assignment.reply_thread_id
                 WHERE assignment.state IN ({CHANNEL_ATTENTION_STATES_SQL})
                   AND {ASSIGNMENT_ATTENTION_PREDICATE_SQL}
             )

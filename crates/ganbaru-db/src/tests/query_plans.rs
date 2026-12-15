@@ -65,6 +65,26 @@ fn hot_domain_queries_use_expected_indexes() {
                 "SELECT max(stored_order) FROM sync_ops WHERE space_id = zeroblob(16)",
                 "idx_sync_ops_stored_order",
             ),
+            (
+                "Chat reply page",
+                "SELECT id, order_key FROM chat_conversation_items WHERE reply_thread_id = 'reply-thread:a' AND item_kind = 'message' ORDER BY order_key DESC, id DESC LIMIT 50",
+                "idx_chat_conversation_items_reply_thread",
+            ),
+            (
+                "recent Chat messages",
+                "SELECT id FROM chat_conversation_items WHERE item_kind = 'message' AND created_at >= '2026-12-07T00:00:00.000Z' ORDER BY created_at DESC, id DESC LIMIT 50",
+                "idx_chat_conversation_items_message_created",
+            ),
+            (
+                "Chat message revision number",
+                "SELECT revision FROM chat_communication_message_revisions_numbered WHERE id = 'revision:a'",
+                "idx_chat_communication_message_revisions_message",
+            ),
+            (
+                "open Chat work",
+                "SELECT thread.conversation_id, assignment.state FROM chat_work_assignments assignment CROSS JOIN chat_reply_threads thread ON thread.id = assignment.reply_thread_id WHERE assignment.state IN ('queued', 'working', 'waiting_for_answer', 'waiting_for_approval', 'ready_for_review')",
+                "idx_chat_work_assignments_open",
+            ),
         ];
         for (name, sql, expected) in cases {
             let plan = query_plan(&pool, sql).await;

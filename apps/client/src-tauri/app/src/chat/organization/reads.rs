@@ -568,12 +568,20 @@ pub(crate) async fn read_reply_thread_summary(
     .await
     .map_err(persistence_error)?
     .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Reply thread was not found", true))?;
+    // Each author stands at their first reply, so the three shown are the latest to join.
     let participants = sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT message.author_participant_id
-         FROM chat_conversation_items item
-         JOIN chat_communication_messages message ON message.item_id = item.id
-         WHERE item.reply_thread_id = ? AND message.author_participant_id IS NOT NULL
-         ORDER BY item.order_key DESC, item.id DESC LIMIT 3",
+        "SELECT author_id FROM (
+             SELECT message.author_participant_id AS author_id, item.order_key, item.id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY message.author_participant_id
+                        ORDER BY item.order_key, item.id
+                    ) AS occurrence
+             FROM chat_conversation_items item
+             JOIN chat_communication_messages message ON message.item_id = item.id
+             WHERE item.reply_thread_id = ? AND message.author_participant_id IS NOT NULL
+         )
+         WHERE occurrence = 1
+         ORDER BY order_key DESC, id DESC LIMIT 3",
     )
     .bind(reply_thread_id.as_str())
     .fetch_all(pool)

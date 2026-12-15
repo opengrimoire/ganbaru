@@ -1004,7 +1004,7 @@
                     {@const queueEntry = player.savedQueueEntries[index]}
                     {@const snoozed = queueEntry
                       ? queueEntry.snoozedIndefinitely || (queueEntry.snoozedUntil !== null && queueEntry.snoozedUntil > Date.now())
-                      : player.sourceQueueSnoozedItemIds.includes(player.activeQueueItemIds[index] ?? "")}
+                      : player.sourceQueueSnoozedItemIds.has(player.activeQueueItemIds[index] ?? "")}
                     <div
                       class={cn(
                         "relative flex h-9 w-full min-w-0 shrink-0 items-center px-2 text-left text-[0.8rem]",

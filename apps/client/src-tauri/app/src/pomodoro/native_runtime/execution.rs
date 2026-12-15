@@ -128,7 +128,7 @@ impl Owner {
             Ok(snapshot) => {
                 self.projection.snapshot = Some(snapshot);
                 self.projection.error = Some("Native Focus startup recovery is pending".into());
-                self.subscriptions.publish(&self.projection, Instant::now());
+                self.subscriptions.publish(&self.projection);
             }
             Err(error) => {
                 self.projection.snapshot = None;
@@ -321,7 +321,7 @@ impl Owner {
         );
         self.projection.error = self.effects.message(&self.projection);
         self.next_retry_ms = None;
-        self.subscriptions.publish(&self.projection, Instant::now());
+        self.subscriptions.publish(&self.projection);
         self.deliver_effects(now);
         // Effect delivery cannot turn an already committed command into a failed
         // mutation. The canonical result includes any pending effect error.
@@ -338,7 +338,7 @@ impl Owner {
         }
         if let Err(error) = self.effects.publish(&self.projection, self.pool.as_ref()) {
             self.projection.error = Some(error.to_string());
-            self.subscriptions.publish(&self.projection, Instant::now());
+            self.subscriptions.publish(&self.projection);
         }
         self.sync_delivery_feedback();
     }
@@ -347,7 +347,7 @@ impl Owner {
         let delivery_error = self.effects.message(&self.projection);
         if self.next_retry_ms.is_none() && self.projection.error != delivery_error {
             self.projection.error = delivery_error;
-            self.subscriptions.publish(&self.projection, Instant::now());
+            self.subscriptions.publish(&self.projection);
         }
     }
 
@@ -355,7 +355,7 @@ impl Owner {
         self.clear_effect_authority();
         self.projection.error = Some(failure.to_string());
         self.next_retry_ms = now_ms().ok().map(|now| now + ERROR_RETRY_INTERVAL_MS);
-        self.subscriptions.publish(&self.projection, Instant::now());
+        self.subscriptions.publish(&self.projection);
     }
 
     fn publish_effect_authority(&self, now_ms: i64) {

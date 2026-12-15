@@ -51,6 +51,11 @@ function beginPresentation(): void {
   visualNow = performance.now();
   syncVisualClock();
   void client.initialize().catch(recordFailure);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void client.resume().catch(recordFailure);
+    });
+  }
 }
 function command(intent: FocusIntent): Promise<void> { return client.command(intent); }
 function dispatch(intent: FocusIntent): void { void command(intent).catch(recordFailure); }
@@ -156,7 +161,7 @@ export function getPomodoro() {
     skip() { dispatch({ kind: "advance" }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
     async cleanupOrphans() { await client.initialize(); await client.refresh(); },
-    async recoverMobileRun() { beginPresentation(); await client.initialize(); return client.refresh(); },
+    async recoverMobileRun() { beginPresentation(); await client.initialize(); await client.resume(); return client.refresh(); },
     prepareForMobileBackground() { presentationActive = false; syncVisualClock(); },
     get nativeSnapshot() { return projection?.snapshot ?? null; },
     async controlOverlay(intent: FocusIntent, scope: FocusControlScope) { await client.command(intent, scope); },

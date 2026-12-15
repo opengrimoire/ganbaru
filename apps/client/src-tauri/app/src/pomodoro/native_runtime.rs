@@ -221,6 +221,10 @@ enum Request {
         id: String,
         window_label: String,
     },
+    /// A native window closed, so its presentation streams end.
+    ReleaseWindow {
+        window_label: String,
+    },
 }
 impl Request {
     fn is_presentation(&self) -> bool {
@@ -229,7 +233,8 @@ impl Request {
             | Self::CalendarDismissUndo { .. }
             | Self::Subscribe { .. }
             | Self::Renew { .. }
-            | Self::Unsubscribe { .. } => true,
+            | Self::Unsubscribe { .. }
+            | Self::ReleaseWindow { .. } => true,
             #[cfg(not(target_os = "ios"))]
             Self::NotificationCopy(_) => true,
             _ => false,
@@ -409,7 +414,6 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
         let mut delivery_feedback_open = true;
         loop {
             owner.prune_calendar_undo();
-            owner.subscriptions.prune(Instant::now());
             // Presentation traffic can introduce an earlier wake, but cannot
             // repeatedly reset a pending execution tick into the future.
             next_wake =
@@ -682,6 +686,26 @@ pub(crate) async fn focus_renew_subscription(
     .map(|reply| reply.projection)
 }
 
+/// End the presentation streams of a native window that closed.
+#[cfg(desktop)]
+pub(crate) fn release_window_subscriptions<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    window_label: &str,
+) {
+    let Some(state) = app.try_state::<FocusRuntimeState>() else {
+        return;
+    };
+    let message = Message {
+        request: Request::ReleaseWindow {
+            window_label: window_label.into(),
+        },
+        response: None,
+    };
+    if state.sender.try_send(message).is_err() {
+        eprintln!("Release native Focus streams of a closed window: the owner queue is full");
+    }
+}
+
 /// A window can release only its own presentation stream.
 #[tauri::command]
 pub(crate) async fn focus_unsubscribe(
@@ -837,18 +861,20 @@ impl Owner {
                 window_label,
                 channel,
             } => {
-                self.subscriptions
-                    .subscribe(id, window_label, channel, Instant::now())?;
-                self.subscriptions.publish(&self.projection, Instant::now());
+                self.subscriptions.subscribe(id, window_label, channel)?;
+                self.subscriptions.publish(&self.projection);
                 return Ok(self.projection.clone().into());
             }
             Request::Renew { id, window_label } => {
-                self.subscriptions
-                    .renew(&id, &window_label, Instant::now())?;
+                self.subscriptions.renew(&id, &window_label)?;
                 return Ok(self.projection.clone().into());
             }
             Request::Unsubscribe { id, window_label } => {
                 self.subscriptions.unsubscribe(&id, &window_label);
+                return Ok(self.projection.clone().into());
+            }
+            Request::ReleaseWindow { window_label } => {
+                self.subscriptions.release_window(&window_label);
                 return Ok(self.projection.clone().into());
             }
             Request::Freeze { revision } => {
@@ -875,7 +901,7 @@ impl Owner {
                     .state::<FocusRuntimeState>()
                     .controls
                     .send_replace(None);
-                self.subscriptions.publish(&self.projection, Instant::now());
+                self.subscriptions.publish(&self.projection);
                 self.effects.freeze().await?;
                 if !self
                     .app
@@ -911,7 +937,7 @@ impl Owner {
                         .state::<FocusRuntimeState>()
                         .controls
                         .send_replace(None);
-                    self.subscriptions.publish(&self.projection, Instant::now());
+                    self.subscriptions.publish(&self.projection);
                 }
                 self.effects.begin_freeze()?;
                 self.access = VaultAccess::Resuming { revision };
@@ -1086,7 +1112,10 @@ impl Owner {
             | Request::CalendarDismissUndo { .. } => {
                 unreachable!("Calendar requests are dispatched before Focus execution")
             }
-            Request::Subscribe { .. } | Request::Renew { .. } | Request::Unsubscribe { .. } => {
+            Request::Subscribe { .. }
+            | Request::Renew { .. }
+            | Request::Unsubscribe { .. }
+            | Request::ReleaseWindow { .. } => {
                 unreachable!("presentation request handled before execution")
             }
             #[cfg(not(target_os = "ios"))]
@@ -1123,7 +1152,7 @@ impl Owner {
                 .controls
                 .send_replace(None);
             self.projection.error = None;
-            self.subscriptions.publish(&self.projection, Instant::now());
+            self.subscriptions.publish(&self.projection);
             self.pool = Some(crate::db::connect_vault(&self.app).await?);
             self.verify_authority()?;
         }
@@ -1201,12 +1230,7 @@ impl Owner {
     }
 
     fn next_delay(&self) -> Duration {
-        let expiry = self
-            .subscriptions
-            .next_expiry()
-            .map(|expiry| expiry.saturating_duration_since(Instant::now()));
-        let delay = self.execution_delay();
-        expiry.map_or(delay, |expiry| delay.min(expiry))
+        self.execution_delay()
     }
 
     fn execution_delay(&self) -> Duration {

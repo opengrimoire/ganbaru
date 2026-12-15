@@ -23,6 +23,10 @@ vi.mock("../../../MobileApp.svelte", () => {
   timeline.events.push("import:MobileApp");
   return { default: () => undefined };
 });
+vi.mock("$lib/components/calendar/CalendarView.svelte", () => {
+  timeline.events.push("import:CalendarView");
+  return { default: () => undefined };
+});
 vi.mock("$lib/stores/viewport.svelte", async (importOriginal) => {
   timeline.events.push("import:viewport");
   return importOriginal();
@@ -89,7 +93,7 @@ describe("row 24: Android bootstrap order", () => {
     window.localStorage.clear();
   });
 
-  it("awaits five IPC rounds and four imports in series before requesting the shell", async () => {
+  it("requests the shell after one IPC round and keeps the order of the startup side effects", async () => {
     window.localStorage.setItem("ganbaru.mobile-focus-onboarding.v1", "complete");
     window.localStorage.setItem(`ganbaru.add-device-onboarding.v1:${VAULT_ID}`, "complete");
     // The bootstrap installs scroll fades that schedule an animation frame on every DOM change, and jsdom has none.
@@ -100,10 +104,15 @@ describe("row 24: Android bootstrap order", () => {
 
     const bootstrap = await import("../../../main-mobile");
     const failures: unknown[] = [];
-    void bootstrap.default.catch((error: unknown) => failures.push(error));
+    let settled = false;
+    void bootstrap.default
+      .catch((error: unknown) => failures.push(error))
+      .finally(() => {
+        settled = true;
+      });
     const blockingRounds: string[][] = [];
     const deadline = performance.now() + 5_000;
-    while (!timeline.events.includes("import:MobileApp") && performance.now() < deadline) {
+    while (!settled && performance.now() < deadline) {
       await idle();
       const commands = ipc.pending().map((call) => call.command);
       if (commands.length === 0) continue;
@@ -113,19 +122,26 @@ describe("row 24: Android bootstrap order", () => {
       await ipc.releasePending();
     }
 
+    expect(settled, "the bootstrap never finished").toBe(true);
     const shellIndex = timeline.events.indexOf("import:MobileApp");
     expect(shellIndex, "the bootstrap never requested the shell module").toBeGreaterThan(0);
     expect(failures).toEqual([]);
     expect(ipc.unhandled()).toEqual([]);
     const before = timeline.events.slice(0, shellIndex);
+    const roundsBefore = before.filter((event) => event.startsWith("ipc:"));
     const awaitedImports = before.filter((event) => event.startsWith("import:"));
 
     reportCount("row 24 Android bootstrap steps before the shell request", {
-      serialSteps: blockingRounds.length + awaitedImports.length,
-      ipcRounds: blockingRounds.length,
+      serialSteps: roundsBefore.length + awaitedImports.length,
+      ipcRounds: roundsBefore.length,
       awaitedImports: awaitedImports.length,
-      order: before.join(" > "),
+      order: timeline.events.join(" > "),
     });
+    // The Calendar view is requested with the shell, before the vault's config is read.
+    expect(timeline.events.indexOf("import:CalendarView")).toBeLessThan(
+      timeline.events.indexOf("ipc:vault_read_config"),
+    );
+    // Config, language, and themes are still applied in the same order before the shell mounts.
     expect(blockingRounds).toEqual([
       ["vault_active_info"],
       ["vault_read_config"],
@@ -133,12 +149,7 @@ describe("row 24: Android bootstrap order", () => {
       ["select_database_target"],
       ["themes_load_all", "themes_load_dismissals"],
     ]);
-    expect(awaitedImports).toEqual([
-      "import:viewport",
-      "import:mobile-background-execution",
-      "import:add-device-onboarding",
-      "import:welcome-tour",
-    ]);
-    expect(blockingRounds.length + awaitedImports.length).toBe(9);
+    expect(roundsBefore).toEqual(["ipc:vault_active_info"]);
+    expect(awaitedImports).toEqual(["import:viewport"]);
   });
 });

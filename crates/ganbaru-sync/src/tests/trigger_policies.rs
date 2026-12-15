@@ -363,6 +363,16 @@ async fn assert_policies(manifest: &Manifest, pool: &SqlitePool) {
             );
             continue;
         }
+        // A derived table has no manifest entry to declare triggers in, and whoever writes it,
+        // its triggers may only keep other derived tables.
+        if manifest.classify(&table) == Classification::Derived
+            && !declared.contains_key(name.as_str())
+        {
+            if let Some(problem) = policy_violation(manifest, TriggerPolicy::DerivedIndex, &sql) {
+                panic!("{name} on derived table {table}: {problem}");
+            }
+            continue;
+        }
         let Some((trigger, tables)) = declared.get(name.as_str()) else {
             panic!("{name} on {table} has no declared policy");
         };

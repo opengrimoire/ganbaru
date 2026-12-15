@@ -1,6 +1,6 @@
 import { notesErrorDetail } from "$lib/notes/failure";
 import { appendNotesBlockChildren, trashNotesBlock, updateNotesBlock } from "$lib/api/notes";
-import { isNotesEditConflict } from "$lib/api/notes/mutation";
+import { isNotesEditConflict, type NotesMutationEffects } from "$lib/api/notes/mutation";
 import { mergeNotesBlockText, recordNotesSetAsideEdit } from "$lib/api/notes/conflicts";
 import { applyBlockUpdate, blockUpdateFromBlock } from "$lib/notes/blocks/factory";
 import { rebaseNotesBlockEdit } from "$lib/notes/editor/block-rebase";
@@ -47,6 +47,8 @@ export interface NotesBlockPersistenceContext {
   readCanonicalBlock?: (blockId: string, pageId: string | null) => Promise<NotesBlock | null>;
   /** Whether an input composition is open in the block, whose end writes text from before any merge made meanwhile. */
   isComposing?: (blockId: string) => boolean;
+  /** Whether saving the block can change what a database view shows; without it, every save counts. */
+  blockSaveChangesDatabases?: (blockId: string) => boolean;
   /** The page the editor shows now; a held edit keeps the page it was made on. */
   currentPageId?: () => string | null;
   /** Called when a block edit is held or its held text changes, and with `null` once the user's choice settles it. */
@@ -200,6 +202,10 @@ export function createNotesBlockPersistence(
     return readState(blockId).phase !== "clean";
   }
 
+  function saveEffects(blockId: string): NotesMutationEffects {
+    return { changesDatabases: context.blockSaveChangesDatabases?.(blockId) ?? true };
+  }
+
   function localApplyBlockUpdate(blockId: string, update: NotesBlockUpdate): void {
     const block = context.readBlock(blockId);
     if (!block) return;
@@ -231,7 +237,7 @@ export function createNotesBlockPersistence(
       let saved: NotesBlock;
       let rebased = false;
       try {
-        saved = await updateNotesBlock(blockId, update, readCanonicalContentRevision(blockId));
+        saved = await updateNotesBlock(blockId, update, readCanonicalContentRevision(blockId), saveEffects(blockId));
       } catch (error) {
         const readCanonicalBlock = context.readCanonicalBlock;
         if (!isNotesEditConflict(error) || !readCanonicalBlock) {
@@ -319,7 +325,7 @@ export function createNotesBlockPersistence(
       if (saveGeneration !== queue.generation) return null;
       if (canonical && result.kind === "rebased" && !isCaptured(blockId)) {
         try {
-          return await updateNotesBlock(blockId, result.update, canonical.content_revision);
+          return await updateNotesBlock(blockId, result.update, canonical.content_revision, saveEffects(blockId));
         } catch (error) {
           if (!isNotesEditConflict(error)) throw error;
           if (saveGeneration !== queue.generation) return null;
@@ -482,7 +488,7 @@ export function createNotesBlockPersistence(
         return;
       }
       const revision = canonical ? canonical.content_revision : (await trashNotesBlock(blockId, false)).content_revision;
-      const saved = await updateNotesBlock(blockId, mine, revision);
+      const saved = await updateNotesBlock(blockId, mine, revision, saveEffects(blockId));
       dispatch(blockId, { type: "settled" });
       acknowledgeCanonicalBlocks([saved]);
       context.reconcileCanonicalBlocks?.([saved]);

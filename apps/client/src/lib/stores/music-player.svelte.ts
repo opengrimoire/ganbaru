@@ -41,6 +41,7 @@ import {
 } from "$lib/stores/music-player/local-media-state";
 import { MusicBrowserPlayback } from "$lib/stores/music-player/browser-playback";
 import { LatestStateSender } from "$lib/stores/music-player/latest-state-sender";
+import { presentMusicQueue, sameIdSet, sameMusicSource, sameSkipBreakdown } from "$lib/stores/music-player/queue-presentation";
 
 export type MusicPlaybackContextOwner = "manual" | "review" | "calendar-event" | "pomodoro" | "soundscape";
 
@@ -89,16 +90,18 @@ export interface MusicReviewPlaybackCheckpoint { checkpointId: string }
 
 const PROGRESS_MAX_FALLBACK = 1;
 const BROWSER_OBSERVATION_MS = 1_000;
+/** The longest delay a timer keeps; a longer one fires at once. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const initialPlayerSettings = loadMusicPlayerSettings();
 
 /** Presents the native Music session and runs the browser playback it delegates. */
 class MusicPlayerStore {
   sourceInput = $state("");
-  currentSource = $state<MusicSource | null>(null);
+  currentSource = $state.raw<MusicSource | null>(null);
   parseError = $state<string | null>(null);
   playerError = $state<string | null>(null);
   snapshot = $state<PlaybackSnapshot>(initialMusicSnapshot(initialPlayerSettings));
-  queue = $state<MusicSource[]>([]);
+  queue = $state.raw<MusicSource[]>([]);
   folderScanTruncated = $state(false);
   shuffleEnabled = $state(initialPlayerSettings.shuffleEnabled);
   mixEnabled = $state(initialPlayerSettings.mixEnabled);
@@ -136,18 +139,21 @@ class MusicPlayerStore {
   activePlaylistId = $state<string | null>(null);
   activePlaylistName = $state<string | null>(null);
   activeSourceQueueId = $state<string | null>(null);
-  activeQueueItemIds = $state<string[]>([]);
-  sourceQueueSnoozedItemIds = $state<string[]>([]);
+  activeQueueItemIds = $state.raw<string[]>([]);
+  /** Item ids of the native queue whose snooze is still running. */
+  sourceQueueSnoozedItemIds = $state.raw<ReadonlySet<string>>(new Set());
   activePlaylistRepeatMode = $state<MusicRepeatMode>("off");
-  savedQueueEntries = $state<MusicSavedQueueEntry[]>([]);
+  savedQueueEntries = $state.raw<MusicSavedQueueEntry[]>([]);
   savedQueueRecentItemIds = $state<string[]>([]);
-  savedQueueSkipBreakdown = $state<Record<MusicPlaylistSkipReason, number>>(emptyMusicSkipBreakdown());
+  savedQueueSkipBreakdown = $state.raw<Readonly<Record<MusicPlaylistSkipReason, number>>>(emptyMusicSkipBreakdown());
   online = $state(typeof navigator === "undefined" || navigator.onLine);
 
-  private native = $state<NativeMusicSnapshot | null>(null);
+  private native = $state.raw<NativeMusicSnapshot | null>(null);
   /** Identifies native background state for a read-only presentation refresh. */
   get soundscapeVersion(): number | null { return this.native?.soundscapeVersion ?? null; }
-  private entries = $state<NativeMusicQueueEntry[]>([]);
+  private entries = $state.raw<NativeMusicQueueEntry[]>([]);
+  /** Presents the queue again when the next snooze ends, since no frame carries the queue then. */
+  private snoozeEndTimer: ReturnType<typeof setTimeout> | null = null;
   private initialized = false;
   private isHeartbeatRunning = false;
   private observationTimer: ReturnType<typeof setInterval> | null = null;
@@ -346,6 +352,8 @@ class MusicPlayerStore {
   destroy(): void {
     this.initialized = false; this.volumeRequest = null;
     if (this.observationTimer) clearInterval(this.observationTimer);
+    if (this.snoozeEndTimer !== null) clearTimeout(this.snoozeEndTimer);
+    this.snoozeEndTimer = null;
     this.observationTimer = null;
     this.client.disconnect(); this.stopBrowser(); this.externalControls.destroy(); this.artworkPresenter.present(null);
     this.unsubscribeVault?.(); this.unsubscribeVault = null;
@@ -356,6 +364,7 @@ class MusicPlayerStore {
 
   private readonly handleConnectivityChange = (): void => {
     this.online = navigator.onLine;
+    this.presentQueue();
     void this.command({ kind: "online", online: this.online }, "system").catch((error: unknown) => this.reportError(error));
   };
   private readonly handleVisibilityChange = (): void => { this.refreshDeviceVolume(); void this.heartbeat(); };
@@ -397,7 +406,9 @@ class MusicPlayerStore {
     this.native = null; this.entries = []; this.currentSource = null;
     this.queue = []; this.activeQueueItemIds = []; this.savedQueueEntries = [];
     this.activePlaylistId = null; this.activePlaylistName = null; this.activeSourceQueueId = null;
-    this.activePlaylistRepeatMode = "off"; this.sourceQueueSnoozedItemIds = []; this.savedQueueRecentItemIds = [];
+    this.activePlaylistRepeatMode = "off"; this.sourceQueueSnoozedItemIds = new Set(); this.savedQueueRecentItemIds = [];
+    if (this.snoozeEndTimer !== null) clearTimeout(this.snoozeEndTimer);
+    this.snoozeEndTimer = null;
     this.savedQueueSkipBreakdown = emptyMusicSkipBreakdown();
     this.contextOwner = "manual"; this.contextPlayback = null;
     this.snapshot = { ...this.snapshot, status: "idle", positionMs: 0, durationMs: null, error: null };
@@ -420,8 +431,11 @@ class MusicPlayerStore {
         volume: entry.volume, rate: entry.rate,
       })) : [];
     }
-    this.currentSource = value.currentSource;
-    this.snapshot = { status: value.status, positionMs: value.positionMs, durationMs: value.durationMs, volume: value.volume, rate: value.rate, error: value.error };
+    if (!sameMusicSource(this.currentSource, value.currentSource)) this.currentSource = value.currentSource;
+    // Fields are set one by one, so a position frame wakes only what reads the position.
+    const snapshot = this.snapshot;
+    snapshot.status = value.status; snapshot.positionMs = value.positionMs; snapshot.durationMs = value.durationMs;
+    snapshot.volume = value.volume; snapshot.rate = value.rate; snapshot.error = value.error;
     const { t } = getLocalization();
     this.playerError = nativeMusicSnapshotMessage(value.error, value.issue, this.decodesBrowserMedia);
     this.muted = value.muted; this.shuffleEnabled = value.order !== "in-order"; this.mixEnabled = value.order === "mix";
@@ -434,17 +448,28 @@ class MusicPlayerStore {
       this.contextPlayback = { ...value.context, owner: value.owner === "calendar-event" ? "calendar-event" : "pomodoro", playlistName: value.queueName || null,
         displayLabel: t("music.assignment.context.selectedBy", t(phaseKey), value.context.eventTitle) };
     } else if (value.owner === "manual") this.contextPlayback = null;
-    this.sourceQueueSnoozedItemIds = this.entries.filter((entry) => entry.snoozedIndefinitely || (entry.snoozedUntil ?? 0) > Date.now()).flatMap((entry) => entry.itemId ? [entry.itemId] : []);
-    this.savedQueueSkipBreakdown = emptyMusicSkipBreakdown();
-    for (const entry of this.entries) {
-      const reason = !entry.enabled ? "disabled" : !entry.phaseAllowed ? "phase-constraint"
-        : entry.snoozedIndefinitely || (entry.snoozedUntil ?? 0) > Date.now() ? "snoozed"
-        : !entry.bound ? "unbound-root" : !this.online && entry.source.kind !== "local-file" ? "offline"
-        : entry.embeddingBlocked ? "embedding-blocked" : entry.availability !== "available" ? "unavailable" : null;
-      if (reason) this.savedQueueSkipBreakdown[reason] += 1;
-    }
+    if (value.queue) this.presentQueue();
     this.presentArtwork(value);
     this.externalControls.updateBrowser();
+  }
+
+  /**
+   * Reads the snoozed items and skip counts of the queue. They change only with the queue, the connection, or a snooze
+   * ending, so a position frame does not visit the queue.
+   */
+  private presentQueue(): void {
+    if (this.snoozeEndTimer !== null) clearTimeout(this.snoozeEndTimer);
+    this.snoozeEndTimer = null;
+    const now = Date.now();
+    const presentation = presentMusicQueue(this.entries, this.online, now);
+    if (!sameIdSet(this.sourceQueueSnoozedItemIds, presentation.snoozedItemIds)) this.sourceQueueSnoozedItemIds = presentation.snoozedItemIds;
+    if (!sameSkipBreakdown(this.savedQueueSkipBreakdown, presentation.skipBreakdown)) this.savedQueueSkipBreakdown = presentation.skipBreakdown;
+    if (presentation.nextSnoozeEnd !== null) {
+      this.snoozeEndTimer = setTimeout(() => {
+        this.snoozeEndTimer = null;
+        this.presentQueue();
+      }, Math.min(MAX_TIMER_DELAY_MS, Math.max(0, presentation.nextSnoozeEnd - now)));
+    }
   }
 
   /** Shows the cover of a track the native backend plays; a browser source presents its own video instead. */

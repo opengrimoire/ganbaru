@@ -125,6 +125,7 @@ fn schema_keeps_notes_page_project_and_trash_owner_in_columns() {
         let notes_triggers: Vec<String> = sqlx::query_scalar(
             "SELECT name FROM sqlite_schema
              WHERE type = 'trigger' AND tbl_name LIKE 'notes_%' AND name NOT LIKE 'sync\\_%' ESCAPE '\\'
+               AND name NOT LIKE 'notes\\_search\\_%' ESCAPE '\\'
              ORDER BY name",
         )
         .fetch_all(&pool)
@@ -138,7 +139,7 @@ fn schema_keeps_notes_page_project_and_trash_owner_in_columns() {
                 "notes_pages_park_child_page_blocks",
             ],
             "Notes rules are checked by writes, except moved-out child_page block parking \
-             through foreign key cascades and local nested page pairing"
+             through foreign key cascades, local nested page pairing, and the search index"
         );
 
         sqlx::query("INSERT INTO project_groups (id, name, order_key) VALUES ('folder-group', 'Folders', 'a0')")
@@ -763,7 +764,7 @@ fn fresh_vault_notes_blocks_store_split_content_and_order_keys() {
             );
         }
         let notes_triggers: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name IN ('notes_blocks', 'notes_pages', 'notes_folders') AND name NOT LIKE 'sync\\_%' ESCAPE '\\' AND name NOT LIKE 'notes\\_pages\\_local\\_nesting\\_%' ESCAPE '\\' AND name <> 'notes_pages_park_child_page_blocks'",
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name IN ('notes_blocks', 'notes_pages', 'notes_folders') AND name NOT LIKE 'sync\\_%' ESCAPE '\\' AND name NOT LIKE 'notes\\_pages\\_local\\_nesting\\_%' ESCAPE '\\' AND name <> 'notes_pages_park_child_page_blocks' AND name NOT LIKE 'notes\\_search\\_dirty\\_%' ESCAPE '\\'",
         )
         .fetch_one(&pool)
         .await

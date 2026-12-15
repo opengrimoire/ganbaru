@@ -10,6 +10,8 @@
 //!
 //! - Wakes: how often the owner ran. The Focus owner also wakes every second of a running run to
 //!   refresh its presentation, which touches neither the vault nor a process and is left out.
+//!   The sync service's wakes are its passes: the check that ends a commit's debounce counts its
+//!   statements but no wake.
 //! - SQL: statements SQLite ran, without the `BEGIN` and `COMMIT` around them.
 //! - Writes: write transactions, as the commit hook of the vault connection sees them. One that
 //!   changed no row counts, because it holds the write lock and wakes the sync service.
@@ -241,8 +243,17 @@ struct FocusOwner {
     next_boundary_ms: Option<i64>,
     calendar_commitment: bool,
     next_heartbeat_ms: i64,
+    /// The device-local date of the last heartbeat, which the attach observes.
+    heartbeat_date: chrono::NaiveDate,
     next_activity_ms: i64,
     ticked_ms: i64,
+}
+
+fn local_date(now: i64) -> chrono::NaiveDate {
+    let zone = ganbaru_civil_time::system_zone().expect("device zone");
+    ganbaru_civil_time::instant_to_local(now, &zone)
+        .expect("local day")
+        .date()
 }
 
 impl FocusOwner {
@@ -264,6 +275,7 @@ impl FocusOwner {
             next_boundary_ms: boundary,
             calendar_commitment: commitment,
             next_heartbeat_ms: now + focus_runtime::HEARTBEAT_INTERVAL_MS,
+            heartbeat_date: local_date(now),
             next_activity_ms: now + focus_runtime::ACTIVITY_RETRY_INTERVAL_MS,
             ticked_ms: now,
         }
@@ -311,7 +323,21 @@ impl FocusOwner {
         self.ticked_ms = now;
         meter.cost(Owner::Focus).wakes += 1;
         let mut writes = 0;
+        let today = local_date(now);
         let mut heartbeat_due = now >= self.next_heartbeat_ms;
+        if heartbeat_due
+            && !focus_runtime::heartbeat_needs_write(
+                Some(&self.snapshot),
+                Some(self.heartbeat_date),
+                today,
+            )
+        {
+            heartbeat_due = false;
+            self.next_heartbeat_ms = now + focus_runtime::HEARTBEAT_INTERVAL_MS;
+        }
+        if heartbeat_due {
+            self.heartbeat_date = today;
+        }
         if self
             .next_boundary_ms
             .is_some_and(|boundary| now >= boundary)
@@ -475,13 +501,25 @@ async fn start_focus_run(pool: &SqlitePool, device_id: &str, now: i64) {
 /// What the sync service loop waits for between passes.
 #[derive(Clone, Copy, Debug)]
 enum SyncWait {
-    /// The long poll of an online pass, or the fallback interval of an idle one.
-    Quiet { since: i64, polls: bool },
-    /// A commit ended the wait and the debounce runs until `at`. A later commit stays stored in
-    /// the notice and starts another debounce after the pass.
-    Debounce { at: i64, queued: bool },
+    /// The long poll of an online pass, or the fallback interval of an idle one. A commit
+    /// debounces inside the wait, and one the check finds nothing for leaves the wait in place
+    /// and ends it by `deferred`.
+    Quiet {
+        since: i64,
+        polls: bool,
+        deferred: Option<i64>,
+        debounce: Option<Debounce>,
+    },
     /// An exchange stopped at its byte bound, so the next pass runs at once.
     Continue { at: i64 },
+}
+
+/// A commit's debounce that ends at `at`. A later commit stays stored in the notice and starts
+/// another debounce once this one is over.
+#[derive(Clone, Copy, Debug)]
+struct Debounce {
+    at: i64,
+    queued: bool,
 }
 
 struct SyncLoop {
@@ -492,15 +530,60 @@ struct SyncLoop {
 impl SyncLoop {
     fn next_wake(&self) -> i64 {
         match self.wait {
-            SyncWait::Quiet { polls: true, .. } => i64::MAX,
-            SyncWait::Quiet { since, .. } => since + millis(FALLBACK_INTERVAL),
-            SyncWait::Debounce { at, .. } | SyncWait::Continue { at } => at,
+            SyncWait::Quiet {
+                since,
+                polls,
+                deferred,
+                debounce,
+            } => {
+                let fallback = (!polls).then(|| since + millis(FALLBACK_INTERVAL));
+                [fallback, deferred, debounce.map(|debounce| debounce.at)]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                    .unwrap_or(i64::MAX)
+            }
+            SyncWait::Continue { at } => at,
         }
+    }
+
+    /// Runs what the sync service does at `now`: the check that ends a commit's debounce, which
+    /// keeps the wait when the commit gave a pass nothing to do, or else a pass. The check counts
+    /// its statements but no wake, so the wakes of the service are its passes.
+    async fn wake(&mut self, meter: &mut Meter, paired: Option<&PairedVault>, now: i64) {
+        if let SyncWait::Quiet {
+            debounce: Some(debounce),
+            ..
+        } = self.wait
+            && debounce.at == now
+        {
+            let (quiet, writes) = meter.run(Owner::Sync, self.service.commit_quiet()).await;
+            assert_eq!(writes, 0, "the check after a commit commits nothing");
+            if quiet {
+                if let SyncWait::Quiet {
+                    deferred,
+                    debounce: pending,
+                    ..
+                } = &mut self.wait
+                {
+                    *pending = None;
+                    deferred.get_or_insert(now + millis(FALLBACK_INTERVAL));
+                }
+                if debounce.queued {
+                    self.commit(now);
+                }
+                return;
+            }
+        }
+        self.pass(meter, paired, now).await;
     }
 
     /// Books the long polls the hub answered or lost since the wait began.
     fn book_polls(&self, meter: &mut Meter, now: i64) {
-        if let SyncWait::Quiet { since, polls: true } = self.wait {
+        if let SyncWait::Quiet {
+            since, polls: true, ..
+        } = self.wait
+        {
             let polls = (now - since).unsigned_abs().div_ceil(
                 u64::try_from(WAIT_TIMEOUT.as_millis()).expect("long poll duration fits"),
             );
@@ -508,23 +591,31 @@ impl SyncLoop {
         }
     }
 
-    fn commit(&mut self, meter: &mut Meter, now: i64) {
+    fn commit(&mut self, now: i64) {
         match &mut self.wait {
-            SyncWait::Quiet { .. } => {
-                self.book_polls(meter, now);
-                self.wait = SyncWait::Debounce {
+            SyncWait::Quiet {
+                debounce: Some(debounce),
+                ..
+            } => debounce.queued = true,
+            SyncWait::Quiet { debounce, .. } => {
+                *debounce = Some(Debounce {
                     at: now + millis(COMMIT_DEBOUNCE),
                     queued: false,
-                };
+                });
             }
-            SyncWait::Debounce { queued, .. } => *queued = true,
             SyncWait::Continue { .. } => {}
         }
     }
 
     async fn pass(&mut self, meter: &mut Meter, paired: Option<&PairedVault>, now: i64) {
         self.book_polls(meter, now);
-        let queued = matches!(self.wait, SyncWait::Debounce { queued: true, .. });
+        let queued = matches!(
+            self.wait,
+            SyncWait::Quiet {
+                debounce: Some(Debounce { queued: true, .. }),
+                ..
+            }
+        );
         let before = paired.map_or(0, PairedVault::round_trips);
         let pool = meter.pool.clone();
         let service = &mut self.service;
@@ -547,16 +638,20 @@ impl SyncLoop {
             PassEnd::Idle => SyncWait::Quiet {
                 since: now,
                 polls: false,
+                deferred: None,
+                debounce: None,
             },
             PassEnd::Online => SyncWait::Quiet {
                 since: now,
                 polls: true,
+                deferred: None,
+                debounce: None,
             },
             PassEnd::Continue => SyncWait::Continue { at: now },
             PassEnd::Retry => panic!("the hub stays reachable through the hour"),
         };
         if queued || writes > 0 {
-            self.commit(meter, now);
+            self.commit(now);
         }
     }
 }
@@ -596,12 +691,14 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
         wait: SyncWait::Quiet {
             since: start,
             polls: false,
+            deferred: None,
+            debounce: None,
         },
     };
     let mut settled = false;
     for _ in 0..MAX_SETTLING_PASSES {
         sync.pass(&mut meter, vault.paired, start).await;
-        settled = matches!(sync.wait, SyncWait::Quiet { .. });
+        settled = matches!(sync.wait, SyncWait::Quiet { debounce: None, .. });
         if settled {
             break;
         }
@@ -612,6 +709,7 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
     let spool = vault.device_dir.join("distraction-spool.sqlite");
     let zone = ganbaru_civil_time::system_zone().expect("device zone");
     let mut next_distraction = start + millis(distraction_runtime::OBSERVATION_INTERVAL);
+    let mut distraction_rules_read = false;
     let mut next_music = start + millis(music_runtime::CALENDAR_REFRESH_INTERVAL);
     let mut next_contacts = start + millis(requests::INITIAL_POLL_DELAY);
     let mut next_collaboration = start + millis(collaboration::RESTING_INTERVAL);
@@ -640,10 +738,13 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
                 next_distraction = now + millis(distraction_runtime::OBSERVATION_INTERVAL);
                 meter.cost(owner).wakes += 1;
                 let device_id = &vault.device_id;
+                let read_rules = !distraction_rules_read;
+                distraction_rules_read = true;
                 let (pending, writes) = meter
                     .run(owner, async {
-                        // One read decides what blocks, the second publishes the limit state.
-                        for _ in 0..2 {
+                        // Rules are read once and reused until a rule change, which an idle hour
+                        // does not have.
+                        if read_rules {
                             ganbaru_distractions::config::store::read(&pool)
                                 .await
                                 .expect("read distraction rules");
@@ -695,12 +796,12 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
                 0
             }
             Owner::Sync => {
-                sync.pass(&mut meter, vault.paired, now).await;
+                sync.wake(&mut meter, vault.paired, now).await;
                 0
             }
         };
         for _ in 0..writes {
-            sync.commit(&mut meter, now);
+            sync.commit(now);
         }
     }
     sync.book_polls(&mut meter, end);
@@ -800,11 +901,11 @@ fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
 
 /// Target: no SQL, no write, and no process in the whole hour.
 const STANDALONE_IDLE: Ledger = [
-    cost(240, 1_200, 240, 0, 0, 0),
+    cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
+    cost(720, 7, 0, 0, 0, 0),
     cost(720, 6_480, 0, 0, 0, 0),
-    cost(358, 358, 0, 0, 0, 0),
+    cost(119, 119, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
     cost(60, 660, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -819,7 +920,7 @@ const Y1_IDLE_FOCUS: Cost = cost(240, 2_640, 240, 0, 0, 0);
 const STANDALONE_FOCUS: Ledger = [
     cost(240, 9_906, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
+    cost(720, 7, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(538, 538, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
@@ -834,7 +935,7 @@ const PAIRED_IDLE: Ledger = [
     cost(0, 0, 0, 0, 0, 0),
     cost(720, 10_080, 0, 0, 0, 0),
     cost(720, 2_160, 0, 0, 0, 0),
-    cost(298, 83_738, 0, 0, 1_672, 298),
+    cost(47, 13_541, 0, 0, 524, 47),
     cost(60, 120, 0, 0, 0, 0),
     cost(60, 540, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -846,7 +947,7 @@ const PAIRED_FOCUS: Ledger = [
     cost(240, 0, 0, 240, 0, 0),
     cost(720, 10_080, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
-    cost(478, 137_181, 6, 0, 2_394, 478),
+    cost(49, 15_002, 6, 0, 536, 49),
     cost(60, 120, 0, 0, 0, 0),
     cost(60, 540, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -854,11 +955,11 @@ const PAIRED_FOCUS: Ledger = [
 
 /// The start of [`PAIRED_IDLE`], with its targets.
 const PAIRED_IDLE_GATE: Ledger = [
-    cost(20, 100, 20, 0, 0, 0),
+    cost(20, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(60, 840, 0, 0, 0, 0),
+    cost(60, 7, 0, 0, 0, 0),
     cost(60, 180, 0, 0, 0, 0),
-    cost(23, 6_463, 0, 0, 132, 23),
+    cost(2, 568, 0, 0, 34, 2),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 5, 0, 0, 0),
     cost(1, 0, 0, 0, 0, 0),
@@ -868,9 +969,9 @@ const PAIRED_IDLE_GATE: Ledger = [
 const PAIRED_FOCUS_GATE: Ledger = [
     cost(20, 820, 40, 0, 0, 0),
     cost(20, 0, 0, 20, 0, 0),
-    cost(60, 840, 0, 0, 0, 0),
+    cost(60, 7, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
-    cost(38, 10_887, 0, 0, 192, 38),
+    cost(3, 914, 0, 0, 40, 3),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 5, 0, 0, 0),
     cost(1, 0, 0, 0, 0, 0),

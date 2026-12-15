@@ -31,20 +31,49 @@ class DistractionsCheckpointScheduleTest {
     }
   }
 
-  /**
-   * Holds the cost of one idle hour with the screen off, not a wanted behavior: nothing tells the
-   * schedule that the screen is off. The target is 0, and the change that reaches it lowers this
-   * number. The service adds one checkpoint of its own when the screen goes off.
-   */
+  /** The service pauses the schedule when the screen goes off, after its own screen-off checkpoint. */
   @Test
-  fun screenOffHourRunsACheckpointEveryThirtySeconds() {
+  fun screenOffHourRunsNoCheckpoints() {
     val timer = TestTimer()
     var checkpoints = 0
-    DistractionsCheckpointSchedule(timer) { checkpoints += 1 }.start()
+    val schedule = DistractionsCheckpointSchedule(timer) { checkpoints += 1 }
+    schedule.start()
+    schedule.pause()
 
     timer.advanceBy(HOUR_MS)
 
-    assertEquals(120, checkpoints)
+    assertEquals(0, checkpoints)
+  }
+
+  @Test
+  fun screenOnRunsOneCheckpointAtOnceAndResumesTheInterval() {
+    val timer = TestTimer()
+    var checkpoints = 0
+    val schedule = DistractionsCheckpointSchedule(timer) { checkpoints += 1 }
+    schedule.start()
+    schedule.pause()
+    timer.advanceBy(HOUR_MS)
+
+    schedule.resume()
+    assertEquals(1, checkpoints)
+    timer.advanceBy(DistractionsCheckpointSchedule.CHECKPOINT_INTERVAL_MS - 1)
+    assertEquals(1, checkpoints)
+    timer.advanceBy(1)
+    assertEquals(2, checkpoints)
+  }
+
+  @Test
+  fun stoppedScheduleDoesNotResume() {
+    val timer = TestTimer()
+    var checkpoints = 0
+    val schedule = DistractionsCheckpointSchedule(timer) { checkpoints += 1 }
+    schedule.start()
+    schedule.stop()
+
+    schedule.resume()
+    timer.advanceBy(HOUR_MS)
+
+    assertEquals(0, checkpoints)
   }
 
   @Test

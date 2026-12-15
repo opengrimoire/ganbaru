@@ -14,6 +14,7 @@ pub mod asset_collection;
 #[cfg(desktop)]
 mod checkpoint_upload;
 mod child_relay;
+pub(crate) mod commit_wake;
 pub mod connectivity;
 pub mod devices;
 pub mod dial_report;
@@ -262,6 +263,9 @@ pub struct RuntimeState {
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,
+    /// Whether the app left the foreground, which parks the service loop until a pass is
+    /// requested. False until the frontend reports the app hidden, so desktop never parks.
+    background: watch::Sender<bool>,
     /// Recovery actions waiting for the next pass.
     recovery: Mutex<Vec<RecoveryRequest>>,
     /// Reset sync state requests waiting for the next pass, with where each answer goes.
@@ -326,6 +330,7 @@ impl Default for RuntimeState {
             #[cfg(desktop)]
             child_requests_served: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
+            background: watch::Sender::new(false),
             recovery: Mutex::default(),
             resets: Mutex::default(),
             status: Mutex::default(),
@@ -379,9 +384,12 @@ impl RuntimeState {
     }
 
     /// Records whether the app is in the foreground. A pass serves the member listener only
-    /// while it is.
+    /// while it is. Leaving the foreground parks the service loop after the pass in flight: it
+    /// then runs a pass only when one is requested, and background sync belongs to the
+    /// platform's scheduled work.
     pub fn set_foreground(&self, visible: bool) {
         self.foreground.store(visible, Ordering::SeqCst);
+        self.background.send_replace(!visible);
     }
 
     /// Whether the app is in the foreground.
@@ -1183,6 +1191,12 @@ pub mod test_support {
                 Next::Continue => PassEnd::Continue,
             }
         }
+
+        /// Whether a commit after the last pass leaves the service loop waiting, the check
+        /// the loop runs once a commit's debounce ends.
+        pub async fn commit_quiet<H: SyncHost>(&self, host: &H) -> bool {
+            self.state.commit_quiet(host).await
+        }
     }
 }
 
@@ -1273,6 +1287,7 @@ fn start<H: SyncHost>(
         stop: stop.clone(),
         commits: start_with.commits.clone(),
         now: runtime.now.clone(),
+        background: runtime.background.subscribe(),
     };
     let handle = start_with
         .spawner
@@ -1359,11 +1374,11 @@ async fn delegate_pass(runtime: &RuntimeState, wait: Duration) -> Result<SyncSta
 /// What ends a wait between passes.
 enum Wake {
     Stop,
-    /// A commit, debounced before the next pass.
-    Commit,
     Pass,
     /// The long poll failed; the next pass waits for the retry delay.
     WaitFailed,
+    /// The app left the foreground; the loop parks until a pass is requested.
+    Background,
 }
 
 /// What the service waits for after a pass.
@@ -1396,41 +1411,144 @@ struct Signals {
     stop: Arc<Notify>,
     commits: Arc<Notify>,
     now: Arc<Notify>,
+    /// Whether the app left the foreground.
+    background: watch::Receiver<bool>,
+}
+
+/// Answers, after a commit's debounce, whether a pass would find nothing to do. A plain closure
+/// returning a `Send` future stands in for an async closure, whose future the service task
+/// cannot prove `Send`.
+trait QuietCheck {
+    fn check(&self) -> impl Future<Output = bool> + Send;
+}
+
+impl<F, C> QuietCheck for F
+where
+    F: Fn() -> C,
+    C: Future<Output = bool> + Send,
+{
+    fn check(&self) -> impl Future<Output = bool> + Send {
+        self()
+    }
+}
+
+/// The commits of one wait: one waiting out the debounce, and how long commits that gave a pass
+/// nothing to do may keep the wait going.
+#[derive(Default)]
+struct CommitWait {
+    debounce: Option<tokio::time::Instant>,
+    deferred: Option<tokio::time::Instant>,
+}
+
+impl CommitWait {
+    fn start(&mut self) {
+        self.debounce = Some(tokio::time::Instant::now() + COMMIT_DEBOUNCE);
+    }
+
+    /// Ends the debounce and returns whether the wait goes on because `quiet` found nothing
+    /// for a pass to do. Such a wait ends by the fallback interval after its first quiet
+    /// commit, so a local write the check does not read still reaches a pass.
+    async fn settle(&mut self, quiet: &impl QuietCheck) -> bool {
+        self.debounce = None;
+        if !quiet.check().await {
+            return false;
+        }
+        self.deferred
+            .get_or_insert_with(|| tokio::time::Instant::now() + FALLBACK_INTERVAL);
+        true
+    }
+
+    /// `deadline`, moved earlier to the end of deferred commits.
+    fn bound(&self, deadline: Option<tokio::time::Instant>) -> Option<tokio::time::Instant> {
+        match (deadline, self.deferred) {
+            (Some(deadline), Some(deferred)) => Some(deadline.min(deferred)),
+            (deadline, deferred) => deadline.or(deferred),
+        }
+    }
 }
 
 impl Signals {
-    async fn idle(&self, delay: Duration) -> Wake {
-        tokio::select! {
-            () = self.stop.notified() => Wake::Stop,
-            () = self.commits.notified() => Wake::Commit,
-            () = self.now.notified() => Wake::Pass,
-            () = tokio::time::sleep(delay) => Wake::Pass,
+    /// Whether the app is out of the foreground now.
+    fn in_background(&self) -> bool {
+        *self.background.borrow()
+    }
+
+    /// Resolves once the app leaves the foreground, and never while it stays there.
+    async fn left_foreground(&self) {
+        let mut background = self.background.clone();
+        if background.wait_for(|hidden| *hidden).await.is_err() {
+            std::future::pending::<()>().await;
         }
     }
 
-    /// Long polls the hub until it holds operations this replica lacks, a local commit, a
-    /// request, or `hold` elapses. A wait the hub answers without news is repeated. A wait on
-    /// the anchor while the coordinator is away also ends at the fallback interval, so the
-    /// coordinator is dialed again.
-    async fn online(&self, wait: &OnlineWait, hold: Option<Duration>) -> Wake {
+    /// Waits in the background for a requested pass or a stop. Commits wait for the next pass,
+    /// which a return to the foreground or the platform's scheduled work requests.
+    async fn parked(&self) -> Wake {
+        tokio::select! {
+            () = self.stop.notified() => Wake::Stop,
+            () = self.now.notified() => Wake::Pass,
+        }
+    }
+
+    /// Waits for `delay`, a request, leaving the foreground, or a commit that gives a pass
+    /// something to do, which `quiet` checks after the debounce.
+    async fn idle(&self, delay: Duration, quiet: &impl QuietCheck) -> Wake {
+        let deadline = Some(tokio::time::Instant::now() + delay);
+        let mut commit = CommitWait::default();
+        loop {
+            tokio::select! {
+                () = self.stop.notified() => return Wake::Stop,
+                () = self.now.notified() => return Wake::Pass,
+                () = self.left_foreground() => return Wake::Background,
+                () = sleep_until(commit.bound(deadline)) => return Wake::Pass,
+                () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
+                () = sleep_until(commit.debounce) => {
+                    if !commit.settle(quiet).await {
+                        return Wake::Pass;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Long polls the hub until it holds operations this replica lacks, a local commit that
+    /// gives a pass something to do, a request, or `hold` elapses. A wait the hub answers
+    /// without news is repeated, and a commit `quiet` finds nothing for leaves the poll
+    /// running. A wait on the anchor while the coordinator is away also ends at the fallback
+    /// interval, so the coordinator is dialed again.
+    async fn online(
+        &self,
+        wait: &OnlineWait,
+        hold: Option<Duration>,
+        quiet: &impl QuietCheck,
+    ) -> Wake {
         let hold = match wait.poll {
             Some(_) => Some(capped(FALLBACK_INTERVAL, hold)),
             None => hold,
         };
         let hold_expiry = hold.map(|delay| tokio::time::Instant::now() + delay);
+        let mut commit = CommitWait::default();
         loop {
-            let poll = async {
+            let mut poll = std::pin::pin!(async {
                 match &wait.poll {
                     Some(anchor) => crate::client::wait(anchor, &wait.ids, &wait.known).await,
                     None => crate::client::wait(&wait.transport, &wait.ids, &wait.known).await,
                 }
-            };
-            let result = tokio::select! {
-                () = self.stop.notified() => return Wake::Stop,
-                () = self.commits.notified() => return Wake::Commit,
-                () = self.now.notified() => return Wake::Pass,
-                () = sleep_until(hold_expiry) => return Wake::Pass,
-                result = poll => result,
+            });
+            let result = loop {
+                tokio::select! {
+                    () = self.stop.notified() => return Wake::Stop,
+                    () = self.now.notified() => return Wake::Pass,
+                    () = self.left_foreground() => return Wake::Background,
+                    () = sleep_until(commit.bound(hold_expiry)) => return Wake::Pass,
+                    () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
+                    () = sleep_until(commit.debounce) => {
+                        if !commit.settle(quiet).await {
+                            return Wake::Pass;
+                        }
+                    }
+                    result = &mut poll => break result,
+                }
             };
             match result {
                 Ok(hub) if !wait.known.dominates(&hub) => return Wake::Pass,
@@ -1458,43 +1576,56 @@ async fn run<H: SyncHost>(host: H, runtime: SyncRuntime, signals: Signals) {
     loop {
         let next = state.pass(&host, &runtime, &PASS_GATE).await;
         let hold = state.until_hold_expiry();
-        let wake = match next {
-            Next::Idle => {
-                failures = 0;
-                signals.idle(capped(FALLBACK_INTERVAL, hold)).await
-            }
-            Next::Retry => {
-                failures += 1;
-                signals.idle(capped(retry_delay(failures), hold)).await
-            }
-            Next::Online(wait) => {
-                failures = 0;
-                // The long poll watches the personal space alone, so shared spaces bound it.
-                let hold = if state.spaces.any() {
-                    Some(capped(FALLBACK_INTERVAL, hold))
-                } else {
-                    hold
-                };
-                signals.online(&wait, hold).await
-            }
-            Next::Continue => {
-                failures = 0;
-                Wake::Pass
+        let (state_ref, host_ref) = (&state, &host);
+        let quiet = move || state_ref.commit_quiet(host_ref);
+        let wake = if signals.in_background() {
+            Wake::Background
+        } else {
+            match next {
+                Next::Idle => {
+                    failures = 0;
+                    signals.idle(capped(FALLBACK_INTERVAL, hold), &quiet).await
+                }
+                Next::Retry => {
+                    failures += 1;
+                    signals
+                        .idle(capped(retry_delay(failures), hold), &quiet)
+                        .await
+                }
+                Next::Online(wait) => {
+                    failures = 0;
+                    // The long poll watches the personal space alone, so shared spaces bound it.
+                    let hold = if state.spaces.any() {
+                        Some(capped(FALLBACK_INTERVAL, hold))
+                    } else {
+                        hold
+                    };
+                    signals.online(&wait, hold, &quiet).await
+                }
+                Next::Continue => {
+                    failures = 0;
+                    Wake::Pass
+                }
             }
         };
         match wake {
             Wake::Stop => return,
-            Wake::Commit => {
-                tokio::select! {
-                    () = signals.stop.notified() => return,
-                    () = tokio::time::sleep(COMMIT_DEBOUNCE) => {}
+            Wake::Background => {
+                if let Wake::Stop = signals.parked().await {
+                    return;
                 }
             }
             Wake::Pass => {}
             Wake::WaitFailed => {
                 failures += 1;
-                if let Wake::Stop = signals.idle(retry_delay(failures)).await {
-                    return;
+                match signals.idle(retry_delay(failures), &quiet).await {
+                    Wake::Stop => return,
+                    Wake::Background => {
+                        if let Wake::Stop = signals.parked().await {
+                            return;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1542,6 +1673,9 @@ struct ServiceState {
     hold_expiry: Option<u64>,
     /// When the last apply ran, so the next one waits for something to change.
     applied: ApplyMark,
+    /// The pass inputs at the start of the last pass that reached a session and did not fail,
+    /// so a commit that moved none of them starts no pass.
+    inputs: Option<commit_wake::PassInputs>,
     /// The engine counts of the personal space, read again only after the vault changed.
     counts: Option<Counts>,
     /// Which managed assets the hub holds or lacks, so passes do not ask again.
@@ -1707,6 +1841,21 @@ struct AssetPeer {
 impl ServiceState {
     /// Time left until the earliest delete hold expires. A hold that already expired was
     /// offered to the pass's seal, so it waits for the usual schedule instead of spinning.
+    /// Whether a commit gives a pass nothing to do: the last pass reached a session without
+    /// failing, and no pass input moved since it started apart from the captures its seals
+    /// left. Any failure to tell answers no, so the commit starts a pass.
+    async fn commit_quiet<H: SyncHost>(&self, host: &H) -> bool {
+        let Some(before) = self.inputs.as_ref() else {
+            return false;
+        };
+        let Ok(pool) = host.connect_for_sync().await else {
+            return false;
+        };
+        commit_wake::PassInputs::read(&pool)
+            .await
+            .is_ok_and(|now| now.quiet_since(before, self.spaces.leftover()))
+    }
+
     fn until_hold_expiry(&self) -> Option<Duration> {
         let expiry = self.hold_expiry?;
         let now = now_ms().ok()?;
@@ -1888,6 +2037,7 @@ impl ServiceState {
             }
             Err(error) => {
                 eprintln!("sync: {error}");
+                self.inputs = None;
                 host.recover_lost_keys().await;
                 view.set_phase(SyncPhase::error(error, None));
                 Next::Retry
@@ -1951,6 +2101,7 @@ impl ServiceState {
         resets: &mut Vec<ResetReply>,
         took_turns: &mut bool,
     ) -> Result<Next, String> {
+        self.inputs = None;
         let enabled = host.sync_enabled()?;
         if !enabled {
             host.stop_serving_members().await;
@@ -1960,6 +2111,7 @@ impl ServiceState {
             }
         }
         let pool = host.connect_for_sync().await?;
+        let inputs = commit_wake::PassInputs::read(&pool).await.ok();
         let vault_id = host.active_vault_id()?;
         if self.vault_id.as_deref() != Some(vault_id.as_str()) {
             self.enter_vault(vault_id.clone(), runtime, host.active_vault_path()?);
@@ -2031,6 +2183,7 @@ impl ServiceState {
         };
         // Every step that takes queued requests runs from here unless the pass fails.
         *took_turns = true;
+        self.inputs = inputs;
         if peer.is_none() {
             let charter = session.found_space(&manager).await?;
             #[cfg(desktop)]
@@ -3408,6 +3561,92 @@ where
 mod tests {
     use super::*;
     use ganbaru_sync_contracts::WriterId;
+
+    fn signals() -> Signals {
+        Signals {
+            stop: Arc::new(Notify::new()),
+            commits: Arc::new(Notify::new()),
+            now: Arc::new(Notify::new()),
+            background: watch::channel(false).1,
+        }
+    }
+
+    /// Passes the idle wait starts over `span` while a commit lands every `every`, as a Focus
+    /// heartbeat does, with `quiet` answering every check.
+    async fn passes_under_commits(quiet: bool, span: Duration, every: Duration) -> usize {
+        let signals = signals();
+        let commits = signals.commits.clone();
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                commits.notify_one();
+            }
+        });
+        let end = tokio::time::Instant::now() + span;
+        let mut passes = 0;
+        while tokio::time::Instant::now() < end {
+            match signals
+                .idle(FALLBACK_INTERVAL, &move || std::future::ready(quiet))
+                .await
+            {
+                Wake::Pass if tokio::time::Instant::now() <= end => passes += 1,
+                Wake::Pass => {}
+                Wake::Stop | Wake::WaitFailed | Wake::Background => break,
+            }
+        }
+        heartbeat.abort();
+        passes
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commits_that_give_a_pass_nothing_to_do_start_no_more_passes_than_the_fallback() {
+        let hour = Duration::from_secs(3600);
+        let heartbeat = Duration::from_secs(15);
+        let busy = passes_under_commits(false, hour, heartbeat).await;
+        let quiet = passes_under_commits(true, hour, heartbeat).await;
+        // One pass per heartbeat, but the last heartbeat's pass lands after its debounce, past the hour.
+        assert_eq!(busy, 239);
+        assert!(quiet <= 60, "{quiet} passes");
+        assert!(
+            quiet >= 59,
+            "the fallback interval still runs passes: {quiet}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_with_something_to_do_starts_a_pass_after_the_debounce() {
+        let signals = signals();
+        signals.commits.notify_one();
+        let started = tokio::time::Instant::now();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(false))
+            .await;
+        assert!(matches!(wake, Wake::Pass));
+        assert_eq!(started.elapsed(), COMMIT_DEBOUNCE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_commit_leaves_requests_and_stops_waking_at_once() {
+        let signals = signals();
+        signals.commits.notify_one();
+        let now = signals.now.clone();
+        let request = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            now.notify_one();
+        });
+        let started = tokio::time::Instant::now();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(true))
+            .await;
+        assert!(matches!(wake, Wake::Pass));
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+        request.await.expect("request task");
+        signals.stop.notify_one();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(true))
+            .await;
+        assert!(matches!(wake, Wake::Stop));
+    }
 
     fn grant_from(
         sender: &ganbaru_contacts::PersonKeyPair,

@@ -47,6 +47,54 @@ fn an_idle_member_pass_commits_nothing() {
     });
 }
 
+/// Waits until `device` finished `passes` passes of its running service.
+async fn passes_finished(device: &Device, passes: u64) {
+    let mut done = device.runtime.passes_done.subscribe();
+    done.wait_for(|done| *done >= passes)
+        .await
+        .expect("the service keeps running");
+}
+
+#[test]
+fn a_backgrounded_service_parks_until_the_app_returns() {
+    block_on(|| async {
+        let device = Device::new("parked", Arc::new(NoDialer)).await;
+        crate::service::start(
+            &device.host,
+            &device.runtime,
+            &crate::service::ServiceStart {
+                commits: device.commits.clone(),
+                spawner: tokio::runtime::Handle::current(),
+            },
+        )
+        .expect("start the service");
+        passes_finished(&device, 1).await;
+        // The first pass commits, and the pass that commit wakes ends the startup work.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        device.runtime.set_foreground(false);
+        let parked_at = device.runtime.passes_started.load(Ordering::SeqCst);
+        // The paused clock skips the hour; passes that do run fail fast on it but still count. A local commit made in
+        // the background wakes the service, which then sets its waits on the paused clock.
+        tokio::time::pause();
+        device.commits.notify_one();
+        tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+        tokio::time::resume();
+        let background_passes = device.runtime.passes_started.load(Ordering::SeqCst) - parked_at;
+        println!("sync passes in a background hour: {background_passes}");
+        assert_eq!(background_passes, 0, "a backgrounded service ran passes");
+
+        device.runtime.set_foreground(true);
+        device.runtime.sync_now();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            passes_finished(&device, parked_at + 1),
+        )
+        .await
+        .expect("returning to the app runs a pass at once");
+    });
+}
+
 #[test]
 fn an_idle_pass_reuses_the_status_counts_and_a_local_edit_reads_them_again() {
     block_on(|| async {

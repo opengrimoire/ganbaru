@@ -476,6 +476,7 @@
     renderEntries;
     chat.timelineItems;
     chat.timelinePages;
+    chat.timelineRowChanges;
     followNewContentIfAtBottom();
   });
 

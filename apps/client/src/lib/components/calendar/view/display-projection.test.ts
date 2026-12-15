@@ -8,6 +8,7 @@ import {
   projectCalendarSurfaceStatuses,
   projectCalendarDisplay,
   buildCalendarSaveFreeze,
+  reuseUnchangedCalendarEvents,
   visibleCalendarEvents,
 } from "./display-projection";
 
@@ -117,5 +118,51 @@ describe("projectCalendarSurfaceStatuses", () => {
       pendingEventId: selected.id,
     });
     expect(projected.surfaceStatus).toBe("declined");
+  });
+});
+
+describe("reuseUnchangedCalendarEvents", () => {
+  it("returns the previous array when every occurrence holds the same content", () => {
+    const previous = [event("a"), { ...event("b"), attendees: [{ id: "x", email: "x@example.com" }] }] as CalendarEvent[];
+    const next = previous.map((candidate) => structuredClone(candidate));
+    expect(reuseUnchangedCalendarEvents(previous, next)).toBe(previous);
+  });
+
+  it("keeps unchanged occurrence objects and takes the changed one", () => {
+    const previous = [event("a"), event("b"), event("c")];
+    const next = [{ ...previous[0] }, { ...previous[1], title: "edited" }, { ...previous[2] }];
+    const result = reuseUnchangedCalendarEvents(previous, next);
+    expect(result).not.toBe(previous);
+    expect(result[0]).toBe(previous[0]);
+    expect(result[1]).toBe(next[1]);
+    expect(result[2]).toBe(previous[2]);
+  });
+
+  it("takes a new array when occurrences are added or removed", () => {
+    const previous = [event("a"), event("b")];
+    const removed = reuseUnchangedCalendarEvents(previous, [{ ...previous[1] }]);
+    expect(removed).not.toBe(previous);
+    expect(removed).toEqual([previous[1]]);
+    expect(removed[0]).toBe(previous[1]);
+    const added = reuseUnchangedCalendarEvents(previous, [event("c"), { ...previous[0] }, { ...previous[1] }]);
+    expect(added.map((candidate) => candidate.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps the previous order when a projection only reorders occurrences", () => {
+    const previous = [event("a"), event("b"), event("c")];
+    expect(reuseUnchangedCalendarEvents(previous, [{ ...previous[2] }, { ...previous[0] }, { ...previous[1] }])).toBe(previous);
+    // A native preview appends the edited series after the other occurrences; the edited one keeps its place.
+    const edited = { ...previous[0], title: "edited" };
+    const result = reuseUnchangedCalendarEvents(previous, [{ ...previous[1] }, { ...previous[2] }, edited]);
+    expect(result).toEqual([edited, previous[1], previous[2]]);
+    expect(result[1]).toBe(previous[1]);
+  });
+
+  it("treats a changed nested field or an added field as a change", () => {
+    const previous = [{ ...event("a"), attendees: [{ id: "x", email: "x@example.com", status: "accepted" }] }] as CalendarEvent[];
+    const nested = [{ ...previous[0], attendees: [{ id: "x", email: "x@example.com", status: "declined" }] }] as CalendarEvent[];
+    expect(reuseUnchangedCalendarEvents(previous, nested)[0]).toBe(nested[0]);
+    const added = [{ ...previous[0], surfaceStatus: "tentative" }] as CalendarEvent[];
+    expect(reuseUnchangedCalendarEvents(previous, added)[0]).toBe(added[0]);
   });
 });

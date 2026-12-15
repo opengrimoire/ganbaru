@@ -312,7 +312,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                     overlays.focus(window);
                 }
             }
-            tauri::WindowEvent::Destroyed => music::media_server::release_window_media(window),
+            tauri::WindowEvent::Destroyed => {
+                music::media_server::release_window_media(window);
+                pomodoro::native_runtime::release_window_subscriptions(
+                    window.app_handle(),
+                    window.label(),
+                );
+            }
             _ => {}
         })
         // The `unstable` feature builds every page as a child webview, so file drops arrive as

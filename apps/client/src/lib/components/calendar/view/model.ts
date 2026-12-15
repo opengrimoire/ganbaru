@@ -29,7 +29,10 @@ export interface CalendarViewModelBuildInput {
 
 export interface CalendarViewModelBuilder {
   build(input: CalendarViewModelBuildInput): CalendarViewModel;
+  /** Full builds: memo misses of the whole view model. */
   readonly buildCount: number;
+  /** Day columns laid out again; a build keeps the layout of every day whose occurrences kept their identity. */
+  readonly columnBuildCount: number;
 }
 
 function isSameBuildInput(previous: CalendarViewModelBuildInput, next: CalendarViewModelBuildInput): boolean {
@@ -50,26 +53,45 @@ export function createCalendarViewModelBuilder(): CalendarViewModelBuilder {
   let previousInput: CalendarViewModelBuildInput | undefined;
   let previousModel: CalendarViewModel | undefined;
   let buildCount = 0;
+  let columnBuildCount = 0;
   return {
     build(input) {
       if (previousInput && previousModel && isSameBuildInput(previousInput, input)) return previousModel;
       previousInput = input;
-      previousModel = buildCalendarViewModel(input);
+      previousModel = buildCalendarViewModel(input, previousModel, () => { columnBuildCount += 1; });
       buildCount += 1;
       return previousModel;
     },
     get buildCount() {
       return buildCount;
     },
+    get columnBuildCount() {
+      return columnBuildCount;
+    },
   };
 }
 
-/** Build the immutable, render-owned indexes and layouts for one Calendar view. */
-export function buildCalendarViewModel(input: CalendarViewModelBuildInput): CalendarViewModel {
+function sameItems<T>(a: readonly T[] | undefined, b: readonly T[]): boolean {
+  return a !== undefined && a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+/**
+ * Build the immutable, render-owned indexes and layouts for one Calendar view.
+ * @param input The occurrences, visible days, and render key.
+ * @param previous The model built last for the same view; a day whose timed occurrences are the same objects in the
+ * same order keeps its arrays, so its column sees no change.
+ * @param onColumnLayout Called for every day laid out again.
+ */
+export function buildCalendarViewModel(
+  input: CalendarViewModelBuildInput,
+  previous?: CalendarViewModel,
+  onColumnLayout?: () => void,
+): CalendarViewModel {
   const eventsByDay = buildEventsByDay(input.events);
   const timedEventsByDay = new Map<string, CalendarEvent[]>();
   const allDayEventsByDay = new Map<string, CalendarEvent[]>();
   const positionedTimedEventsByDay = new Map<string, PositionedEvent[]>();
+  const reusable = previous?.key.timezone === input.key.timezone ? previous : undefined;
 
   for (const [date, events] of eventsByDay) {
     const timed: CalendarEvent[] = [];
@@ -78,8 +100,16 @@ export function buildCalendarViewModel(input: CalendarViewModelBuildInput): Cale
       (event.allDay ? allDay : timed).push(event);
     }
     if (timed.length > 0) {
-      timedEventsByDay.set(date, timed);
-      positionedTimedEventsByDay.set(date, layoutEventsForDay(timed, date));
+      const previousTimed = reusable?.timedEventsByDay.get(date);
+      const previousPositioned = reusable?.positionedTimedEventsByDay.get(date);
+      if (previousTimed && previousPositioned && sameItems(previousTimed, timed)) {
+        timedEventsByDay.set(date, previousTimed);
+        positionedTimedEventsByDay.set(date, previousPositioned);
+      } else {
+        timedEventsByDay.set(date, timed);
+        positionedTimedEventsByDay.set(date, layoutEventsForDay(timed, date));
+        onColumnLayout?.();
+      }
     }
     if (allDay.length > 0) {
       allDay.sort((a, b) => {

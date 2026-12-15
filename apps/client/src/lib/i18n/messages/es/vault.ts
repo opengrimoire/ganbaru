@@ -192,6 +192,7 @@ export const vaultSetup = {
   sourceOpenError: "No se pudo abrir el código fuente. Visita github.com/opengrimoire/ganbaru en tu navegador.",
   continue: "Continuar",
   openFailed: "Ganbaru no pudo abrir tu bóveda; reintenta o reinicia la aplicación si continúa.",
+  busy: "Tu bóveda está ocupada terminando otro trabajo, así que reintenta en un momento.",
   openFailedPairing:
     "Ganbaru no pudo abrir tu bóveda porque los datos de dispositivos de sincronización guardados en esta computadora están dañados o son de otra versión.",
   title: "Elige dónde guardar tus datos",

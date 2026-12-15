@@ -126,6 +126,54 @@ fn window_start(now: DateTime<Utc>) -> String {
     (now - chrono::Duration::days(NOTICE_WINDOW_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+/// The notice candidates of the person `?1` since `?2`, at most `?3`, newest first.
+///
+/// The cross joins start from the items of the window. With table statistics SQLite would otherwise
+/// start from the few conversations and read every message they hold.
+const NOTICE_CANDIDATES_SQL: &str =
+    "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at,
+            conversation.project_id, conversation.conversation_kind,
+            channel.id AS channel_id, channel.name AS channel_name,
+            revision.normalized_markdown,
+            EXISTS (
+                SELECT 1 FROM chat_message_references reference
+                JOIN chat_participant_reference_targets target
+                  ON target.reference_id = reference.id
+                WHERE reference.message_revision_id = message.current_revision_id
+                  AND target.participant_id = ?1
+            ) AS mentioned
+     FROM chat_conversation_items item
+     CROSS JOIN chat_communication_messages message ON message.item_id = item.id
+     JOIN chat_communication_message_revisions revision
+       ON revision.id = message.current_revision_id
+     CROSS JOIN chat_conversations conversation ON conversation.id = item.conversation_id
+     LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
+     WHERE item.item_kind = 'message'
+       AND message.deleted_at IS NULL
+       AND message.author_participant_id IS NOT ?1
+       AND item.created_at >= ?2
+       AND conversation.archived_at IS NULL
+       AND channel.archived_at IS NULL
+       AND (item.reply_thread_id IS NULL OR channel.id IS NOT NULL)
+       AND (mentioned
+            OR (conversation.conversation_kind = 'direct_message'
+                AND item.reply_thread_id IS NULL))
+       AND CASE WHEN item.reply_thread_id IS NULL THEN NOT EXISTS (
+                SELECT 1 FROM chat_conversation_read_cursors cursor
+                WHERE cursor.conversation_id = item.conversation_id
+                  AND cursor.participant_id = ?1
+                  AND (cursor.last_read_order_key, cursor.last_read_item_id)
+                      >= (item.order_key, item.id)
+            ) ELSE NOT EXISTS (
+                SELECT 1 FROM chat_reply_thread_read_cursors cursor
+                WHERE cursor.reply_thread_id = item.reply_thread_id
+                  AND cursor.participant_id = ?1
+                  AND (cursor.last_read_order_key, cursor.last_read_item_id)
+                      >= (item.order_key, item.id)
+            ) END
+     ORDER BY item.created_at DESC, item.id DESC
+     LIMIT ?3";
+
 /// The live, unread messages since `since` that mention `local_id` or sit at the root of a direct
 /// conversation, newest first. A root message is unread past the conversation cursor and a reply
 /// past its thread cursor, both of which are personal and never leave the person's devices. A
@@ -136,56 +184,13 @@ async fn notice_candidates(
     local_id: &str,
     since: &str,
 ) -> ChatResult<Vec<NoticeCandidate>> {
-    let rows = sqlx::query(
-        "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at,
-                conversation.project_id, conversation.conversation_kind,
-                channel.id AS channel_id, channel.name AS channel_name,
-                revision.normalized_markdown,
-                EXISTS (
-                    SELECT 1 FROM chat_message_references reference
-                    JOIN chat_participant_reference_targets target
-                      ON target.reference_id = reference.id
-                    WHERE reference.message_revision_id = message.current_revision_id
-                      AND target.participant_id = ?1
-                ) AS mentioned
-         FROM chat_conversation_items item
-         JOIN chat_communication_messages message ON message.item_id = item.id
-         JOIN chat_communication_message_revisions revision
-           ON revision.id = message.current_revision_id
-         JOIN chat_conversations conversation ON conversation.id = item.conversation_id
-         LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
-         WHERE item.item_kind = 'message'
-           AND message.deleted_at IS NULL
-           AND message.author_participant_id IS NOT ?1
-           AND item.created_at >= ?2
-           AND conversation.archived_at IS NULL
-           AND channel.archived_at IS NULL
-           AND (item.reply_thread_id IS NULL OR channel.id IS NOT NULL)
-           AND (mentioned
-                OR (conversation.conversation_kind = 'direct_message'
-                    AND item.reply_thread_id IS NULL))
-           AND CASE WHEN item.reply_thread_id IS NULL THEN NOT EXISTS (
-                    SELECT 1 FROM chat_conversation_read_cursors cursor
-                    WHERE cursor.conversation_id = item.conversation_id
-                      AND cursor.participant_id = ?1
-                      AND (cursor.last_read_order_key, cursor.last_read_item_id)
-                          >= (item.order_key, item.id)
-                ) ELSE NOT EXISTS (
-                    SELECT 1 FROM chat_reply_thread_read_cursors cursor
-                    WHERE cursor.reply_thread_id = item.reply_thread_id
-                      AND cursor.participant_id = ?1
-                      AND (cursor.last_read_order_key, cursor.last_read_item_id)
-                          >= (item.order_key, item.id)
-                ) END
-         ORDER BY item.created_at DESC, item.id DESC
-         LIMIT ?3",
-    )
-    .bind(local_id)
-    .bind(since)
-    .bind(MAX_NOTICE_CANDIDATES)
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?;
+    let rows = sqlx::query(NOTICE_CANDIDATES_SQL)
+        .bind(local_id)
+        .bind(since)
+        .bind(MAX_NOTICE_CANDIDATES)
+        .fetch_all(pool)
+        .await
+        .map_err(persistence_error)?;
     rows.iter()
         .map(|row| {
             let mentioned: bool = row.try_get("mentioned").map_err(persistence_error)?;

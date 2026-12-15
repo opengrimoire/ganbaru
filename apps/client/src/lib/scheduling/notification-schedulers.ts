@@ -32,7 +32,9 @@ export interface EventNotificationDelivery {
 
 interface EventNotificationSchedulerOptions {
   readonly clock?: SchedulerClock;
-  readonly getEvents: () => readonly CalendarEvent[];
+  readonly getEvents: () => readonly CalendarEvent[] | Promise<readonly CalendarEvent[]>;
+  /** When the occurrences `getEvents` returns go stale on their own, such as a window moving to the next day. */
+  readonly nextRefreshMs?: (nowMs: number) => number | null;
   readonly deliver: (delivery: EventNotificationDelivery) => void | Promise<void>;
   readonly onError?: (error: unknown) => void;
 }
@@ -55,16 +57,18 @@ export function createEventNotificationScheduler(
     onError: options.onError,
     errorRetryMs: 60_000,
     run: async (context) => {
+      const events = await options.getEvents();
+      if (!context.isCurrent()) return null;
       const nowMs = clock.now();
       const previousCheckMs = lastCheckMs === null
         ? nowMs - EVENT_STARTUP_CATCH_UP_MS
         : Math.min(lastCheckMs, nowMs);
       lastCheckMs = nowMs;
-      let nextDeadlineMs: number | null = null;
+      let nextDeadlineMs = options.nextRefreshMs?.(nowMs) ?? null;
       const due: EventNotificationDelivery[] = [];
       const dueKeys = new Set<string>();
 
-      for (const event of options.getEvents()) {
+      for (const event of events) {
         if (!event.notifications || event.notifications.length === 0) continue;
         const startMs = parseCalendarDate(event.start).getTime();
         if (!Number.isFinite(startMs)) continue;

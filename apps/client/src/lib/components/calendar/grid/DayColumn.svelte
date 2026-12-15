@@ -246,7 +246,7 @@
 
   const timeline = $derived.by(() => {
     void pomodoro.breakOvertimeSeconds;
-    void currentTimeMinute; // re-run every second (even during pause)
+    void currentTimeMinute; // Re-run when the drawn now-line moves; only today's column receives it.
     const dayMidnight = parseCalendarDate(`${dateStr} 00:00`);
     const dayStartMs = dayMidnight.getTime();
     const nowMs = Date.now();

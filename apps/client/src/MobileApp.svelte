@@ -28,6 +28,8 @@
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
+  import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
+  import { fingerprintOf, localDayFingerprint, ResumeReconcileGate } from "$lib/mobile/resume-gate";
   import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { availableAppViews, type View } from "$lib/navigation";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -150,8 +152,27 @@
   /** The projects screen opened and has not finished, so a save that stops halfway keeps what the person typed. */
   let projectSetupStarted = $state(false);
   let deferredLoadErrors = $state<Partial<Record<DeferredSurface, LoadFailure>>>({});
-  const deferredSurfaceLoads = new Map<DeferredSurface, Promise<void>>();
+  const deferredSurfaces = new DeferredSurfaceQueue<DeferredSurface>({
+    load: prepareDeferredSurfaceNow,
+    isReady: deferredSurfaceReady,
+    idle: browserIdleScheduler(),
+    onPrepared: (surface) => {
+      if (!mobileAppDisposed) perfMark(`boot.mobile-${surface}-ready`);
+    },
+    onFailed: (surface, error) => {
+      if (mobileAppDisposed) return;
+      deferredLoadErrors[surface] = classifyLoadFailure(error);
+      console.error(`Failed to prepare the mobile ${surface} surface`, error);
+    },
+    onDrained: () => {
+      if (!mobileAppDisposed) perfMark("boot.mobile-standard-surfaces-ready");
+    },
+  });
   let deferredPreparationStarted = false;
+  /** Reconcile work a return to the foreground repeats only when its inputs changed or a while has passed. */
+  const resumeGate = new ResumeReconcileGate<
+    "calendarNotifications" | "quickNoteReminders" | "focusSchedule" | "distractionsCopy" | "distractionsUsage" | "trashPurge"
+  >();
   let mobileAppDisposed = false;
   let stopMusicPreload = (): void => undefined;
   let stopNotifications = (): void => undefined;
@@ -380,6 +401,38 @@
     }
   }
 
+  /** What the Calendar notifications and the Focus schedule are built from. */
+  function calendarScheduleFingerprint(): string {
+    return fingerprintOf(calendar.indexVersion, localization.locale, preferences.calendarTimeFormat, localDayFingerprint());
+  }
+
+  /** What schedules and copy built from the language and the local day depend on. */
+  function localizedFingerprint(): string {
+    return fingerprintOf(localization.locale, localDayFingerprint());
+  }
+
+  /**
+   * Brings Android's Calendar notifications, Quick note reminders, and Focus schedule in line with the vault, skipping
+   * each one whose inputs have not changed since it last succeeded.
+   */
+  async function reconcileNotificationSchedules(): Promise<void> {
+    const calendarScheduler = calendarNotificationScheduler;
+    const focusScheduler = pomodoroScheduleScheduler;
+    const reminderScheduler = quickNoteReminderScheduler;
+    await Promise.all([
+      calendarScheduler
+        ? resumeGate.run("calendarNotifications", calendarScheduleFingerprint(), () => calendarScheduler.reconcile())
+        : undefined,
+      reminderScheduler
+        ? resumeGate.run("quickNoteReminders", localizedFingerprint(), () => reminderScheduler.reconcile())
+          .catch((error: unknown) => console.error("Failed to schedule Android Quick note reminders", error))
+        : undefined,
+      focusScheduler
+        ? resumeGate.run("focusSchedule", calendarScheduleFingerprint(), () => focusScheduler.reconcile())
+        : undefined,
+    ]);
+  }
+
   /** Opens the note of a reminder notification the user tapped, showing Quick notes first. */
   async function openTappedQuickNoteReminder(): Promise<void> {
     const noteId = await quickNoteReminderScheduler?.takeAction();
@@ -411,11 +464,7 @@
           else stopQuickNoteReminderWatch = stop;
         })
         .catch((error: unknown) => console.error("Failed to watch Quick notes changes for reminders", error));
-      await Promise.all([
-        calendarNotificationScheduler.reconcile(),
-        reconcileQuickNoteReminders(),
-        pomodoroScheduleScheduler.reconcile(),
-      ]);
+      await reconcileNotificationSchedules();
       const eventId = await calendarNotificationScheduler.takeAction();
       if (eventId) showSection("calendar");
       await openTappedQuickNoteReminder();
@@ -610,27 +659,13 @@
     stopMusicPreload = preloadModule.startMusicFirstUsePreload();
   }
 
+  /** Prepares a surface the person asked for at once; a request while it loads waits for the same load. */
   function prepareDeferredSurface(surface: DeferredSurface): Promise<void> {
-    if (deferredSurfaceReady(surface)) return Promise.resolve();
-    const existing = deferredSurfaceLoads.get(surface);
-    if (existing) return existing;
-    delete deferredLoadErrors[surface];
-    const request = prepareDeferredSurfaceNow(surface)
-      .then(() => {
-        if (!mobileAppDisposed) perfMark(`boot.mobile-${surface}-ready`);
-      })
-      .catch((error: unknown) => {
-        if (mobileAppDisposed) return;
-        deferredLoadErrors[surface] = classifyLoadFailure(error);
-        console.error(`Failed to prepare the mobile ${surface} surface`, error);
-      })
-      .finally(() => {
-        deferredSurfaceLoads.delete(surface);
-      });
-    deferredSurfaceLoads.set(surface, request);
-    return request;
+    if (!deferredSurfaceReady(surface)) delete deferredLoadErrors[surface];
+    return deferredSurfaces.prepare(surface);
   }
 
+  /** Warms the other surfaces up in idle periods, the one the restored tab shows first. */
   async function prepareDeferredSurfacesAfterPaint(): Promise<void> {
     if (deferredPreparationStarted) return;
     deferredPreparationStarted = true;
@@ -639,21 +674,24 @@
     perfMark("boot.mobile-calendar-presented");
     void synchronizeMobileDistractions();
     void ensureCalendarNotificationScheduler();
-    const batches: readonly (readonly DeferredSurface[])[] = [
-      ["projects"],
-      ["settings"],
-      ["notifications"],
-      ["quickNotes"],
-      ["notes"],
-      ["chat"],
-      ["music"],
-    ];
-    for (const batch of batches) {
-      await Promise.all(batch.map((surface) => prepareDeferredSurface(surface)));
-      await afterAnimationFrames(1);
-      if (mobileAppDisposed) return;
-    }
-    perfMark("boot.mobile-standard-surfaces-ready");
+    const restored = untrack(() => currentDeferredSurface);
+    deferredSurfaces.start([
+      ...(restored ? [restored] : []),
+      "projects",
+      "settings",
+      "notifications",
+      "quickNotes",
+      "notes",
+      "chat",
+      "music",
+    ]);
+  }
+
+  /** Starts loading what a bottom bar item opens as soon as a finger lands on it. */
+  function prepareBarDestination(destination: MobileBarDestination | "notifications"): void {
+    if (!backendReady || destination === "calendar") return;
+    const surface = destination === "projects" ? currentDeferredSurface ?? "projects" : destination;
+    void prepareDeferredSurface(surface);
   }
 
   /** A failed window stays on the Calendar view with a retry; the rest of the shell still opens. */
@@ -701,8 +739,8 @@
         import("$lib/stores/distractions-usage.svelte"),
         import("$lib/scheduling/mobile-distractions"),
       ]);
-      await storeModule.getDistractions().publishMobileRules();
-      await usageModule.getDistractionsUsage().refresh();
+      await resumeGate.run("distractionsCopy", localizedFingerprint(), () => storeModule.getDistractions().publishMobileRules());
+      await resumeGate.run("distractionsUsage", null, () => usageModule.getDistractionsUsage().refresh());
       const target = await mobileModule.takeMobileDistractionsNotificationAction();
       if (target) settingsLauncher.open("distractions", { distractionsTab: target });
     } catch (error) {
@@ -889,6 +927,7 @@
     mobileAppDisposed = false;
     loadSearchField();
     const detachPersistenceLifecycle = persistenceLifecycle.attach();
+    const stopInteractionHolds = watchInteractionHolds(document, deferredSurfaces);
     let schedulerResume: Promise<void> | null = null;
     const handleMusicAssignmentInspection = (event: Event): void => {
       if (!(event instanceof CustomEvent) || event.detail?.ready === true || (section === "calendar" && page === null)) return;
@@ -903,16 +942,14 @@
     };
     const resumeLifecycleSchedulers = (): void => {
       if (document.visibilityState !== "visible" || !backendReady) return;
-      quickNotesTrashPurge?.scheduler.resume();
       if (schedulerResume) return;
+      if (quickNotesTrashPurge && resumeGate.due("trashPurge", null)) {
+        quickNotesTrashPurge.scheduler.resume();
+        resumeGate.record("trashPurge", null);
+      }
       schedulerResume = (async () => {
         await recoverFocusRun();
-        await Promise.all([
-          calendarNotificationScheduler?.reconcile(),
-          reconcileQuickNoteReminders(),
-          pomodoroScheduleScheduler?.reconcile(),
-          synchronizeMobileDistractions(),
-        ]);
+        await Promise.all([reconcileNotificationSchedules(), synchronizeMobileDistractions()]);
         const eventId = await calendarNotificationScheduler?.takeAction();
         if (eventId) showSection("calendar");
         await openTappedQuickNoteReminder();
@@ -953,6 +990,8 @@
 
     return () => {
       mobileAppDisposed = true;
+      stopInteractionHolds();
+      deferredSurfaces.dispose();
       stopQuickNoteReminderWatch?.();
       stopQuickNoteReminderWatch = null;
       window.removeEventListener("hashchange", openLinkedNote);
@@ -1188,6 +1227,7 @@
         pagesDisabled={!backendReady}
         musicVisible={musicAvailable}
         onSelect={selectBarDestination}
+        onPrepare={prepareBarDestination}
         unreadNotifications={notificationsStore?.unread ?? 0}
         notificationsOpen={notificationsAnchor !== null}
         onToggleNotifications={toggleNotifications}

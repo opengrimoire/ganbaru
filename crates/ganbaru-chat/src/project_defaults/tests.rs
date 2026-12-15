@@ -338,3 +338,70 @@ async fn default_chat_rows_refuse_a_missing_project_or_folder() {
             .unwrap_err();
     assert_eq!(error.code, ChatErrorCode::NotFound);
 }
+
+async fn lacking(pool: &SqlitePool, scope: ChatDefaultsScope<'_>) -> Vec<String> {
+    let mut connection = pool.acquire().await.unwrap();
+    projects_lacking_chat_defaults(&mut connection, scope)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn only_a_project_that_lacks_a_default_is_listed() {
+    let pool = migrated_pool().await;
+    insert_project_without_chat_rows(&pool).await;
+    let scopes = [
+        ChatDefaultsScope::Project(PROJECT_ID),
+        ChatDefaultsScope::WorkingFolder(EXTERNAL_FOLDER_ID),
+        ChatDefaultsScope::AllProjects,
+    ];
+    for scope in scopes {
+        assert!(
+            lacking(&pool, scope).await.contains(&PROJECT_ID.to_owned()),
+            "{scope:?} without Chat rows"
+        );
+    }
+
+    let mut connection = pool.acquire().await.unwrap();
+    ensure_all_project_chat_defaults(&mut connection, &now())
+        .await
+        .unwrap();
+    drop(connection);
+    for scope in scopes {
+        assert_eq!(
+            lacking(&pool, scope).await,
+            Vec::<String>::new(),
+            "{scope:?} with every default"
+        );
+    }
+
+    for missing in [
+        ChatDefaultsScope::Project("project-missing"),
+        ChatDefaultsScope::WorkingFolder("working-folder:missing"),
+    ] {
+        assert_eq!(lacking(&pool, missing).await, Vec::<String>::new());
+    }
+
+    // A folder added later lacks its environment until it is archived.
+    sqlx::raw_sql(
+        "INSERT INTO project_working_folders
+             (id, project_id, display_name, kind, repository_kind, sort_order)
+         VALUES ('working-folder:later', 'project-defaults', 'Later', 'external', 'none', 20);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for scope in scopes {
+        assert_eq!(lacking(&pool, scope).await, [PROJECT_ID], "{scope:?}");
+    }
+    sqlx::query(
+        "UPDATE project_working_folders SET archived_at = '2026-10-24T08:00:00.000Z'
+         WHERE id = 'working-folder:later'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for scope in scopes {
+        assert_eq!(lacking(&pool, scope).await, Vec::<String>::new());
+    }
+}

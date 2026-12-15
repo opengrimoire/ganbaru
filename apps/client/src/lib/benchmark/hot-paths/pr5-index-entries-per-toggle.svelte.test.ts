@@ -14,8 +14,8 @@
  * snapshot identity rebuilds about 60 maps from every loaded row, about 12 entries per loaded task. At the pin one
  * toggle builds the index `TOGGLE_BUILDS` (2) times: once for the optimistic snapshot and once for the snapshot the
  * page reload writes. The entries grow with the loaded rows: `ENTRIES_AT_ONE_PAGE` (2,476, two builds of 1,238 over
- * 100 tasks) with one page loaded and `ENTRIES_AT_FIVE_PAGES` (7,261) with five, where the first build covers all
- * 500 tasks (6,023) and the reload then keeps only the first page (1,238). "Done when" (one task change updates a
+ * 100 tasks) with one page loaded and `ENTRIES_AT_FIVE_PAGES` (12,058) with five, two builds over 500 tasks,
+ * since the reload keeps every loaded page. "Done when" (one task change updates a
  * constant number of map entries) expects both counts to equal the same small constant; flip the inequality to
  * equality and pin the constant. The median full index build is printed, not asserted.
  */
@@ -34,8 +34,8 @@ const PAGES = 5;
 const TOGGLE_BUILDS = 2;
 /** Two builds over the 100 loaded tasks, 1,238 entries each. */
 const ENTRIES_AT_ONE_PAGE = 2_476;
-/** 6,023 entries over the 500 loaded tasks, then 1,238 after the reload keeps one page. */
-const ENTRIES_AT_FIVE_PAGES = 7_261;
+/** Two builds over the 500 loaded tasks, since the reload keeps all five pages. */
+const ENTRIES_AT_FIVE_PAGES = 12_058;
 
 const indexWork = vi.hoisted(() => ({ builds: 0, entries: 0, perBuild: [] as string[] }));
 

@@ -263,7 +263,7 @@ pub(crate) async fn import_comments(
 }
 
 pub(crate) async fn rebuild_indexes_after_import(pool: &SqlitePool) -> Result<(), String> {
-    search::rebuild_index(pool).await?;
+    search::ensure_current(pool).await?;
     crate::links::backlinks::rebuild_index(pool).await?;
     crate::links::facts::rebuild_index(pool).await?;
     Ok(())

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectTaskViewPage, ProjectTaskViewRequest } from "$lib/projects/types";
-import { KeptTaskPages } from "./kept-pages";
+import { KeptTaskPages, LIST_RANGE_PAGE_SIZE_MAX, loadedRangePageSize } from "./kept-pages";
 
 function request(projectId: string, overrides: Partial<ProjectTaskViewRequest> = {}): ProjectTaskViewRequest {
   return { projectId, view: "list", pageSize: 100, columnCursors: {}, search: "", ...overrides } as ProjectTaskViewRequest;
@@ -18,6 +18,13 @@ describe("kept task pages", () => {
     expect(pages.find(request("a", { cursor: "100" }))).toBe(kept);
     expect(pages.find(request("a", { search: "x" }))).toBeNull();
     expect(pages.find(request("b"))).toBeNull();
+  });
+
+  it("answers a page read again with every loaded row as the same query", () => {
+    const pages = new KeptTaskPages();
+    const kept = page("a");
+    pages.keep(request("a", { pageSize: 500 }), kept, false, pages.revision);
+    expect(pages.find(request("a"))).toBe(kept);
   });
 
   it("does not keep a page read before a change", () => {
@@ -50,5 +57,20 @@ describe("kept task pages", () => {
     fill();
     pages.invalidate();
     expect(held()).toEqual([]);
+  });
+});
+
+describe("loadedRangePageSize", () => {
+  it("reads every loaded row in whole pages", () => {
+    expect(loadedRangePageSize(500, 100)).toBe(500);
+    expect(loadedRangePageSize(430, 100)).toBe(500);
+  });
+
+  it("reads at least one page", () => {
+    expect(loadedRangePageSize(0, 100)).toBe(100);
+  });
+
+  it("stays within the most rows one read returns", () => {
+    expect(loadedRangePageSize(LIST_RANGE_PAGE_SIZE_MAX * 3, 100)).toBe(LIST_RANGE_PAGE_SIZE_MAX);
   });
 });

@@ -169,7 +169,7 @@
     const entry = player.savedQueueEntries[index];
     return entry
       ? entry.snoozedIndefinitely || (entry.snoozedUntil !== null && entry.snoozedUntil > Date.now())
-      : player.sourceQueueSnoozedItemIds.includes(player.activeQueueItemIds[index] ?? "");
+      : player.sourceQueueSnoozedItemIds.has(player.activeQueueItemIds[index] ?? "");
   }
 
   function releaseRangeFocus(event: Event): void {

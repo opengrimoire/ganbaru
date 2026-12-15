@@ -32,6 +32,7 @@
     unreadNotifications,
     notificationsOpen,
     onSelect,
+    onPrepare,
     onToggleNotifications,
     onSyncOpened,
   }: {
@@ -47,6 +48,8 @@
     unreadNotifications: number;
     notificationsOpen: boolean;
     onSelect: (destination: MobileBarDestination) => void;
+    /** Called when a finger lands on a destination or the notifications button, before the tap ends. */
+    onPrepare?: (destination: MobileBarDestination | "notifications") => void;
     /** Opens the notifications list above `anchor`, or closes it. */
     onToggleNotifications: (anchor: HTMLElement) => void;
     /** Called when the Sync panel opens, so other panels can close. */
@@ -83,6 +86,7 @@
     aria-label={label}
     aria-current={current === target ? "page" : undefined}
     {disabled}
+    onpointerdown={() => onPrepare?.(target)}
     onclick={() => onSelect(target)}
     data-mobile-bar-item={target}
   >
@@ -136,6 +140,7 @@
     aria-haspopup="dialog"
     aria-expanded={notificationsOpen}
     disabled={pagesDisabled}
+    onpointerdown={() => onPrepare?.("notifications")}
     onclick={(event) => onToggleNotifications(event.currentTarget)}
     data-mobile-notifications-trigger
   >

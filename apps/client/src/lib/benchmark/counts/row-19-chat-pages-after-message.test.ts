@@ -28,7 +28,7 @@ describe("row 19: Chat pages kept when a new message arrives", () => {
     ipc = undefined;
   });
 
-  it("keeps 1 of 5 loaded channel pages after an organizational change", async () => {
+  it("keeps all 5 loaded channel pages after an organizational change", async () => {
     const channel = chatChannelFixture();
     ipc = installCountingIpc({
       ...createVaultConfigHandlers(),
@@ -66,8 +66,8 @@ describe("row 19: Chat pages kept when a new message arrives", () => {
       ipcCalls: ipc.calls(),
     });
     expect(messages.at(-1)?.itemId).toBe(arrived);
-    expect(kept).toBe(1);
-    expect(messages).toHaveLength(PAGE_SIZE);
+    expect(kept).toBe(LOADED_PAGES);
+    expect(messages).toHaveLength(LOADED_PAGES * PAGE_SIZE + 1);
     expect(ipc.counts()).toEqual({ chat_list_review_queue: 1, chat_read_channel_page: 1 });
     expect(ipc.unhandled()).toEqual([]);
   });

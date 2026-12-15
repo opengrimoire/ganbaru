@@ -149,7 +149,20 @@ async function mountMobileSetupOnboarding(
   return onboardingView;
 }
 
+/**
+ * Requests the shell and the Calendar view it opens on, so their chunks load while the vault's config, language, and
+ * themes are read. Only their modules load here; nothing mounts until those are applied.
+ */
+function requestShellModules(): Promise<typeof import("./MobileApp.svelte")> {
+  const shell = import("./MobileApp.svelte");
+  void shell.catch(() => undefined);
+  void import("$lib/components/calendar/CalendarView.svelte").catch(() => undefined);
+  return shell;
+}
+
 const appPromise = (async () => {
+  const activeVaultRead = getActiveVaultInfo();
+  void activeVaultRead.catch(() => undefined);
   await viewportTracking;
   const preVaultPreference = readPreVaultLanguagePreference(safeStorage());
   await getLocalization().setLanguagePreference(
@@ -157,9 +170,18 @@ const appPromise = (async () => {
     { persist: false },
   );
 
+  let shellModule: Promise<typeof import("./MobileApp.svelte")>;
   try {
-    const activeVault = await getActiveVaultInfo();
+    const activeVault = await activeVaultRead;
     if (!activeVault) return mountMobileVaultSetup(null);
+    // The shell's modules are evaluated once the active vault identity is set.
+    shellModule = requestShellModules();
+    const onboardingModules = Promise.all([
+      import("$lib/scheduling/mobile-background-execution"),
+      import("$lib/sync/add-device-onboarding"),
+      import("$lib/vault/welcome-tour"),
+    ]);
+    void onboardingModules.catch(() => undefined);
     await ensureConfigLoaded();
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
@@ -167,13 +189,11 @@ const appPromise = (async () => {
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
     await hydrateUserThemes();
-    const { mobileFocusOnboardingCompleted } = await import(
-      "$lib/scheduling/mobile-background-execution"
-    );
-    const { addDeviceOnboardingCompleted } = await import(
-      "$lib/sync/add-device-onboarding"
-    );
-    const { adoptPendingWelcomeTour, welcomeTourPending } = await import("$lib/vault/welcome-tour");
+    const [
+      { mobileFocusOnboardingCompleted },
+      { addDeviceOnboardingCompleted },
+      { adoptPendingWelcomeTour, welcomeTourPending },
+    ] = await onboardingModules;
     adoptPendingWelcomeTour(safeStorage(), activeVault.vaultId);
     const tourPending = welcomeTourPending(safeStorage(), activeVault.vaultId);
     const accessPending = !mobileFocusOnboardingCompleted(safeStorage());
@@ -186,7 +206,7 @@ const appPromise = (async () => {
     return mountMobileVaultError(error);
   }
 
-  const { default: MobileApp } = await import("./MobileApp.svelte");
+  const { default: MobileApp } = await shellModule;
   await createDefaultsForNewVault();
   return mountMobileApp(MobileApp, document.getElementById("app")!);
 })();

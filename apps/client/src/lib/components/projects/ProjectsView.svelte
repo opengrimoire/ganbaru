@@ -24,6 +24,7 @@
   } from "$lib/projects/toolbar";
   import { projectPlaceShortcut } from "$lib/projects/places";
   import { rememberProjectViewScroll } from "$lib/projects/view-scroll";
+  import { recallProjectRouteSelection, rememberProjectRouteSelection } from "$lib/projects/route-selection-memory";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -119,6 +120,14 @@
   const priorities = $derived(taskQuery.priorities);
   const archivedProjectTaskCount = $derived(taskQuery.archivedTaskCount);
   const allProjectTasks = $derived(taskQuery.allTasks);
+  // A rebuilt view keeps the tasks it had open and selected, as long as they are still loaded.
+  untrack(() => {
+    const recalled = recallProjectRouteSelection(paneScope, selectedProjectId, (taskId) =>
+      allProjectTasks.some((task) => task.id === taskId));
+    if (!recalled) return;
+    routeUi.selectedTaskId = recalled.taskId;
+    routeUi.selectedTaskIds = recalled.taskIds;
+  });
   const projectTags = $derived(taskQuery.projectTags);
   const projectCustomFields = $derived(taskQuery.customFields);
   const todayDate = $derived(taskQuery.today);
@@ -196,7 +205,13 @@
     void projects.ensureLoaded().catch((error) => {
       console.error("load projects failed", error);
     });
-    return () => taskQuery.dispose();
+    return () => {
+      rememberProjectRouteSelection(paneScope, selectedProjectId, {
+        taskId: routeUi.selectedTaskId,
+        taskIds: routeUi.selectedTaskIds,
+      });
+      taskQuery.dispose();
+    };
   });
 
   let viewDataFailure = $state<{ projectId: string; view: ProjectViewId } | null>(null);
@@ -493,6 +508,12 @@
       data-collection-selection-scope
       class="relative min-h-0 flex-1"
       style="background-color: var(--cal-bg);"
+      use:rememberProjectViewScroll={{
+        key: selectedProject && projects.activeTaskView !== null && taskQuery.queryReady
+          ? `${paneScope}:${projects.activeViewId}`
+          : null,
+        rowsKept: () => projects.taskViewPage?.projectId === selectedProjectId && !projects.taskViewLoading,
+      }}
     >
       {#if selectedProject}
         {#if routeUi.selectedTaskIds.length > 0}
@@ -548,13 +569,6 @@
             {/if}
           {:else}
           {#key projects.activeViewId}
-          <div
-            class="h-full min-h-0"
-            use:rememberProjectViewScroll={{
-              key: `${paneScope}:${projects.activeViewId}`,
-              rowsKept: () => projects.taskViewPage?.projectId === selectedProjectId && !projects.taskViewLoading,
-            }}
-          >
           {#if projects.activeTaskView === "list"}
             {@const ProjectListView = viewComponents?.list ?? null}
             {#if ProjectListView}
@@ -656,7 +670,6 @@
           {:else}
             <Loading layout="fill" />
           {/if}
-          </div>
           {/key}
           {/if}
       {:else}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * PR8 (`interaction.md`): another window's Projects change reloads the shown project's workspace and first page.
+ * PR8 (`interaction.md`): another window's Projects change reads only the shown project it names, keeping its pages.
  *
  * Drives the real Projects store and the real task query controller, hosted with the effects `ProjectsView.svelte`
  * runs, over the counting IPC mock and two projects of 500 tasks each. The first project is shown with five list
@@ -10,12 +10,10 @@
  * 300 ms quiet period and then handed to `refreshFromOtherWindow`.
  *
  * Counted units: the IPC reads the change causes (`projects_refresh_workspace` and `projects_load_task_view`) and
- * the list pages still shown afterwards. At the pin `reloadQuietlyBetweenCommands` reloads every shown project
- * whatever the change named, and the quiet workspace load bumps the task mutation revision, so a change naming the
- * other project and a change naming the shown project each cost one workspace refresh and one first page reload,
- * and leave one page of five. "Done when" (reads scoped to the changed project and loaded pages kept) expects zero
- * reads for a change naming a project that is not shown, reads of the shown project's loaded range only for a
- * change naming it, and five pages kept in both cases.
+ * the list pages still shown afterwards. Before PR8 every change reloaded each shown project and its first page,
+ * whatever it named: one workspace refresh and one page reload for either change, leaving one page of five. Now a
+ * change naming a project no pane shows reads nothing, and a change naming the shown project reads its workspace
+ * once and its five loaded pages in one List read; both keep five pages.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { getProjects } from "$lib/stores/projects.svelte";
@@ -31,10 +29,9 @@ const PAGES = 5;
 const VAULT_ID = "bench-vault";
 const OTHER_WINDOW_SOURCE = "bench-other-window";
 
-/** Reads one change costs today, for a change naming the shown project or another one. */
-const WORKSPACE_REFRESHES_TODAY = 1;
-const PAGE_RELOADS_TODAY = 1;
-const PAGES_KEPT_TODAY = 1;
+/** Reads a change naming the shown project costs; a change naming another project costs none. */
+const SHOWN_WORKSPACE_REFRESHES = 1;
+const SHOWN_PAGE_RELOADS = 1;
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -52,7 +49,7 @@ describe("PR8: reads after another window's Projects change", () => {
     setActiveVaultIdentity(null);
   });
 
-  it("reloads the shown project and drops its loaded pages whichever project changed", async () => {
+  it("reads only the shown project a change names and keeps its loaded pages", async () => {
     const fixture = createProjectsFixture({ projectCount: 2, tasksPerProject: PAGES * LIST_PAGE_SIZE, dense: false });
     const [shownProjectId, otherProjectId] = fixture.projectIds;
     if (!shownProjectId || !otherProjectId) throw new Error("fixture needs two projects");
@@ -110,11 +107,12 @@ describe("PR8: reads after another window's Projects change", () => {
     const samplesMs = [otherChanged.elapsedMs, shownChanged.elapsedMs];
     reportTiming({ label: "pr8 refresh after the quiet period", medianMs: median(samplesMs), samplesMs }, { runs: samplesMs.length });
 
-    for (const change of [otherChanged, shownChanged]) {
-      expect(change.workspaceRefreshes).toBe(WORKSPACE_REFRESHES_TODAY);
-      expect(change.pageReloads).toBe(PAGE_RELOADS_TODAY);
-      expect(change.pagesKept).toBe(PAGES_KEPT_TODAY);
-    }
+    expect(otherChanged).toMatchObject({ workspaceRefreshes: 0, pageReloads: 0, pagesKept: PAGES });
+    expect(shownChanged).toMatchObject({
+      workspaceRefreshes: SHOWN_WORKSPACE_REFRESHES,
+      pageReloads: SHOWN_PAGE_RELOADS,
+      pagesKept: PAGES,
+    });
     expect(counting.unhandled()).toEqual([]);
   });
 });

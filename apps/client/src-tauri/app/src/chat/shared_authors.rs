@@ -43,6 +43,10 @@ pub(crate) struct SharedAuthors {
     full_names: HashMap<(SpaceId, PersonPublicKey), String>,
     /// The published agents read so far, keyed by space and agent id.
     agents: HashMap<(SpaceId, String), Option<PublishedAgentLook>>,
+    /// The homes of the records read so far.
+    homes: Resolver,
+    /// The local participant id, once read.
+    own_participant_id: Option<String>,
 }
 
 /// The verified author of message `item_id`, or `None` when the message lives in the personal
@@ -56,7 +60,8 @@ pub(crate) async fn shared_message_author(
 ) -> ChatResult<Option<ChatSharedAuthorRead>> {
     let engine = Engine::vault();
     let mut conn = pool.acquire().await.map_err(read_error)?;
-    let home = Resolver::new()
+    let home = authors
+        .homes
         .resolve(&engine, &mut conn, MESSAGES_TABLE, item_id)
         .await
         .map_err(read_error)?;
@@ -96,12 +101,13 @@ pub(crate) async fn reaction_people(
     let engine = Engine::vault();
     let home = {
         let mut conn = pool.acquire().await.map_err(read_error)?;
-        Resolver::new()
+        authors
+            .homes
             .resolve(&engine, &mut conn, MESSAGES_TABLE, item_id)
             .await
             .map_err(read_error)?
     };
-    let own_id = ganbaru_chat::local_participant::local_participant_id(pool).await?;
+    let own_id = authors.own_participant_id(pool).await?.to_owned();
     let mut people = Vec::with_capacity(person_ids.len());
     for participant_id in person_ids {
         let is_self = own_id == participant_id;
@@ -232,6 +238,15 @@ fn standing_of(status: Option<MemberStatus>) -> ChatSharedAuthorStanding {
 }
 
 impl SharedAuthors {
+    /// The participant id of the person using this device, read once.
+    pub(crate) async fn own_participant_id(&mut self, pool: &SqlitePool) -> ChatResult<&str> {
+        let own_id = match self.own_participant_id.take() {
+            Some(own_id) => own_id,
+            None => ganbaru_chat::local_participant::local_participant_id(pool).await?,
+        };
+        Ok(self.own_participant_id.insert(own_id))
+    }
+
     /// Describes the verified author `participant_id` of a message in `space`.
     async fn describe(
         &mut self,

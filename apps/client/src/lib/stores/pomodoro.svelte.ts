@@ -6,7 +6,7 @@ import type { PersistedSegment } from "$lib/calendar/types";
 
 const FOCUS_EXTENSION_SECONDS = 180;
 let projection = $state.raw<FocusProjection | null>(null);
-let segments = $state<PersistedSegment[]>([]);
+let segments = $state.raw<PersistedSegment[]>([]);
 let segmentVersion = $state(0);
 let visualNow = $state(0);
 let receivedAt = 0;
@@ -51,6 +51,12 @@ function beginPresentation(): void {
   visualNow = performance.now();
   syncVisualClock();
   void client.initialize().catch(recordFailure);
+  // The mobile shell checks the stream through `recoverMobileRun` when the app returns to the foreground.
+  if (BUILD_PLATFORM_PROFILE.shell === "desktop" && typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void client.resume().catch(recordFailure);
+    });
+  }
 }
 function command(intent: FocusIntent): Promise<void> { return client.command(intent); }
 function dispatch(intent: FocusIntent): void { void command(intent).catch(recordFailure); }
@@ -155,8 +161,10 @@ export function getPomodoro() {
     start() { dispatch({ kind: projection?.snapshot?.mode === "manual_pause" ? "resume" : "advance" }); },
     skip() { dispatch({ kind: "advance" }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
-    async cleanupOrphans() { await client.initialize(); await client.refresh(); },
-    async recoverMobileRun() { beginPresentation(); await client.initialize(); return client.refresh(); },
+    /** Subscribe and read the startup projection once; native execution reconciles orphans on its own tick. */
+    async cleanupOrphans() { await client.initialize(); },
+    /** Start the presentation, or check its stream and read the projection once when the app returns. */
+    async recoverMobileRun() { beginPresentation(); await client.initialize(); await client.resume(); },
     prepareForMobileBackground() { presentationActive = false; syncVisualClock(); },
     get nativeSnapshot() { return projection?.snapshot ?? null; },
     async controlOverlay(intent: FocusIntent, scope: FocusControlScope) { await client.command(intent, scope); },

@@ -4,6 +4,7 @@ import { mount, tick, unmount } from "svelte";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ensureConfigLoaded, flushConfig, startConfigWindowSync } from "./lib/vault/config";
+import { loadRetryingBusy } from "./lib/vault/busy-retry";
 import { listenSyncApplied } from "./lib/api/sync";
 import { startProfileImageFileSync } from "./lib/stores/profile-image-files.svelte";
 import { startProjectPictureFileSync } from "./lib/stores/project-picture-files.svelte";
@@ -33,6 +34,7 @@ import {
 } from "./lib/themes/native-background";
 import { mark as perfMark } from "$lib/stores/perf-log.svelte";
 import { appRunRequested } from "$lib/benchmark/app-run/marker";
+import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 
 applyPlatformProfileToDocument();
 installModalKeyboardRouter();
@@ -74,7 +76,7 @@ async function hasFreshBenchmarkResumeState(): Promise<boolean> {
       isFreshBenchmarkPendingAge,
       isFreshBenchmarkTotalAge,
     } = await import("./lib/benchmark/types");
-    const json = await invoke<string | null>("read_benchmark_state");
+    const json = await readBootBenchmarkState();
     if (!json) return false;
     const parsed = JSON.parse(json) as BenchmarkBootProbe;
     return parsed.vaultMode === "benchmark"
@@ -139,6 +141,24 @@ const appPromise = (async () => {
     );
     return mount(PomodoroOverlayBlocker, {
       target: document.getElementById("app")!,
+    });
+  }
+
+  /** Shows that the vault database stayed busy, with a retry, and resolves when the user retries. */
+  async function waitForBusyRetry(): Promise<void> {
+    const { default: Notice } = await import("$lib/components/ui/Notice.svelte");
+    await new Promise<void>((resolve) => {
+      const notice = mount(Notice, {
+        target,
+        props: {
+          message: getLocalization().t("vaultSetup.busy"),
+          layout: "fill",
+          onRetry: () => {
+            void unmount(notice);
+            resolve();
+          },
+        },
+      });
     });
   }
 
@@ -318,12 +338,18 @@ const appPromise = (async () => {
   }
 
   let benchmarkResumePending = false;
+  let appModule: Promise<typeof import("./App.svelte")>;
   try {
     const activeVault = await getActiveVaultInfo();
     if (!activeVault) {
       return await mountVaultSetupView(null);
     }
-    await ensureConfigLoaded();
+    // The shell's chunk loads while the vault's config, language, and themes are read; it is evaluated only once the
+    // active vault identity is set and mounts only after those are applied.
+    appModule = import("./App.svelte");
+    void appModule.catch(() => undefined);
+    // A busy database leaves the vault fine, so it is retried here instead of opening setup.
+    await loadRetryingBusy(ensureConfigLoaded, waitForBusyRetry);
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
     startProjectPictureFileSync();
@@ -354,7 +380,7 @@ const appPromise = (async () => {
     return await mountVaultSetupView(vaultError);
   }
 
-  const { default: App } = await import("./App.svelte");
+  const { default: App } = await appModule;
   if (!benchmarkResumePending && isMainWindow) {
     const { prepareDesktopWorkspace } = await import("./lib/windows/desktop-workspace-readiness");
     await prepareDesktopWorkspace().catch((error: unknown) => {

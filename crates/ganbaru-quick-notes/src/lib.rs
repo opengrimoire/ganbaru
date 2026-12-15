@@ -44,7 +44,8 @@ pub use reminders::{
 pub use tags::{QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder, QuickNoteTagWrite};
 
 const DEFAULT_PAGE_SIZE: i64 = 60;
-const MAX_PAGE_SIZE: i64 = 60;
+/// The largest page, which lets a view reload every note it has loaded in one request.
+const MAX_PAGE_SIZE: i64 = 1_000;
 const MAX_TITLE_CHARS: usize = 200;
 const PREVIEW_CHARS: usize = 4_096;
 const TRASH_RETENTION_DAYS: i64 = 7;
@@ -578,6 +579,91 @@ fn cursor_sort_time(row: &QuickNoteRow, collection: QuickNotesCollection) -> Str
     }
 }
 
+/// What a page of one collection keeps, before the cursor.
+struct WindowFilter {
+    collection: QuickNotesCollection,
+    tag_id: Option<String>,
+    search: String,
+}
+
+/// The reads that fill one page after `cursor`, in display order, each without its `LIMIT`.
+///
+/// Every read seeks its collection index from the cursor, so a later page costs what the first
+/// one does. All splits into a pinned read and an unpinned one, because its index orders
+/// `pinned` descending and the rest ascending, which one row-value comparison cannot follow.
+fn window_queries(
+    filter: &WindowFilter,
+    cursor: Option<&QuickNotesCursor>,
+) -> Result<Vec<QueryBuilder<Sqlite>>, String> {
+    if filter.collection != QuickNotesCollection::Active {
+        let column = if filter.collection == QuickNotesCollection::Trash {
+            "q.trashed_at"
+        } else {
+            "q.updated_at"
+        };
+        let mut sql = window_query(filter);
+        if let Some(cursor) = cursor {
+            // The leading bound lets the index seek; the second keeps ties after the cursor id.
+            sql.push(format!(" AND {column} <= "))
+                .push_bind(cursor.sort_time.clone())
+                .push(format!(" AND ({column} < "))
+                .push_bind(cursor.sort_time.clone())
+                .push(" OR q.id > ")
+                .push_bind(cursor.id.clone())
+                .push(")");
+        }
+        sql.push(format!(" ORDER BY {column} DESC, q.id ASC"));
+        return Ok(vec![sql]);
+    }
+    let segments: &[i64] = match cursor.map(|cursor| cursor.pinned) {
+        None | Some(1) => &[1, 0],
+        Some(0) => &[0],
+        Some(_) => return Err("invalid quick notes cursor".to_string()),
+    };
+    Ok(segments
+        .iter()
+        .enumerate()
+        .map(|(index, &pinned)| {
+            let mut sql = window_query(filter);
+            sql.push(" AND q.pinned = ").push_bind(pinned);
+            if let Some(cursor) = cursor.filter(|_| index == 0) {
+                sql.push(" AND (q.order_key, q.id) > (")
+                    .push_bind(cursor.order_key.clone())
+                    .push(", ")
+                    .push_bind(cursor.id.clone())
+                    .push(")");
+            }
+            sql.push(" ORDER BY q.order_key ASC, q.id ASC");
+            sql
+        })
+        .collect())
+}
+
+/// Selects the notes `filter` keeps, open for more conditions.
+fn window_query(filter: &WindowFilter) -> QueryBuilder<Sqlite> {
+    let mut sql = QueryBuilder::<Sqlite>::new("SELECT q.*, ");
+    sql.push(has_conflict_column()).push(" FROM quick_notes q");
+    if !filter.search.is_empty() {
+        sql.push(" JOIN quick_notes_search_fts ON quick_notes_search_fts.note_id = q.id");
+    }
+    sql.push(" WHERE ")
+        .push(collection_predicate(filter.collection));
+    if filter.collection == QuickNotesCollection::Trash {
+        // Trash past its retention is hidden until the purge job deletes it.
+        sql.push(" AND q.trashed_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ")
+            .push_bind(trash_expiry_modifier())
+            .push(")");
+    }
+    if let Some(tag_id) = &filter.tag_id {
+        sql.push(" AND q.tag_id = ").push_bind(tag_id.clone());
+    }
+    if !filter.search.is_empty() {
+        sql.push(" AND quick_notes_search_fts MATCH ")
+            .push_bind(fts_query(&filter.search));
+    }
+    sql
+}
+
 /// One page of a collection, filtered by search and tag, in display order.
 pub async fn list_window_from_pool(
     pool: &SqlitePool,
@@ -603,68 +689,27 @@ pub async fn list_window_from_pool(
         return Err("quick note tag filters are available only in All".to_string());
     }
 
-    let mut sql = QueryBuilder::<Sqlite>::new("SELECT q.*, ");
-    sql.push(has_conflict_column()).push(" FROM quick_notes q");
-    if !search.is_empty() {
-        sql.push(" JOIN quick_notes_search_fts ON quick_notes_search_fts.note_id = q.id");
-    }
-    sql.push(" WHERE ")
-        .push(collection_predicate(request.collection));
-    if request.collection == QuickNotesCollection::Trash {
-        // Trash past its retention is hidden until the purge job deletes it.
-        sql.push(" AND q.trashed_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ")
-            .push_bind(trash_expiry_modifier())
-            .push(")");
-    }
-    if let Some(tag_id) = &request.tag_id {
-        sql.push(" AND q.tag_id = ").push_bind(tag_id);
-    }
-    if !search.is_empty() {
-        sql.push(" AND quick_notes_search_fts MATCH ")
-            .push_bind(fts_query(&search));
-    }
-    if let Some(cursor) = &cursor {
-        if request.collection == QuickNotesCollection::Active {
-            sql.push(" AND (q.pinned < ").push_bind(cursor.pinned);
-            sql.push(" OR (q.pinned = ").push_bind(cursor.pinned);
-            sql.push(" AND (q.order_key > ")
-                .push_bind(cursor.order_key.clone());
-            sql.push(" OR (q.order_key = ")
-                .push_bind(cursor.order_key.clone());
-            sql.push(" AND q.id > ")
-                .push_bind(cursor.id.clone())
-                .push("))))");
-        } else if request.collection == QuickNotesCollection::Archive {
-            sql.push(" AND (q.updated_at < ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" OR (q.updated_at = ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" AND q.id > ")
-                .push_bind(cursor.id.clone())
-                .push("))");
-        } else {
-            sql.push(" AND (q.trashed_at < ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" OR (q.trashed_at = ")
-                .push_bind(cursor.sort_time.clone());
-            sql.push(" AND q.id > ")
-                .push_bind(cursor.id.clone())
-                .push("))");
-        }
-    }
-    match request.collection {
-        QuickNotesCollection::Active => {
-            sql.push(" ORDER BY q.pinned DESC, q.order_key ASC, q.id ASC")
-        }
-        QuickNotesCollection::Archive => sql.push(" ORDER BY q.updated_at DESC, q.id ASC"),
-        QuickNotesCollection::Trash => sql.push(" ORDER BY q.trashed_at DESC, q.id ASC"),
+    let filter = WindowFilter {
+        collection: request.collection,
+        tag_id: request.tag_id,
+        search,
     };
-    sql.push(" LIMIT ").push_bind(page_size + 1);
-    let mut rows = sql
-        .build_query_as::<QuickNoteRow>()
-        .fetch_all(pool)
-        .await
-        .map_err(|error| format!("list quick notes: {error}"))?;
+    let limit = page_size + 1;
+    let mut rows = Vec::new();
+    for query in window_queries(&filter, cursor.as_ref())? {
+        let remaining = limit - rows.len() as i64;
+        if remaining <= 0 {
+            break;
+        }
+        let mut sql = query;
+        sql.push(" LIMIT ").push_bind(remaining);
+        rows.extend(
+            sql.build_query_as::<QuickNoteRow>()
+                .fetch_all(pool)
+                .await
+                .map_err(|error| format!("list quick notes: {error}"))?,
+        );
+    }
     let has_more = rows.len() > page_size as usize;
     if has_more {
         rows.truncate(page_size as usize);

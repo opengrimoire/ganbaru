@@ -95,3 +95,29 @@ fn idle_pause(idle_overlay_visible_at_ms: Option<i64>) -> FocusModeState {
         paused_prompts_dismissed: false,
     }
 }
+
+#[test]
+fn heartbeats_without_an_open_run_write_once_per_device_date() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 3).unwrap();
+    let tomorrow = today.succ_opt().unwrap();
+    let open = idle();
+    assert!(heartbeat_needs_write(Some(&open), Some(today), today));
+    let mut stopped = idle();
+    stopped.mode = FocusModeState::Stopped;
+    stopped.run.as_mut().unwrap().ended_at_ms = Some(700_000);
+    assert!(heartbeat_needs_write(None, Some(today), today));
+    assert!(heartbeat_needs_write(Some(&stopped), None, today));
+    assert!(!heartbeat_needs_write(Some(&stopped), Some(today), today));
+    assert!(heartbeat_needs_write(Some(&stopped), Some(today), tomorrow));
+    stopped.run = None;
+    assert!(!heartbeat_needs_write(Some(&stopped), Some(today), today));
+    stopped.mode = FocusModeState::Expired;
+    assert!(!heartbeat_needs_write(Some(&stopped), Some(today), today));
+    let mut disagreeing = stopped.clone();
+    disagreeing.run = open.run.clone();
+    assert!(heartbeat_needs_write(
+        Some(&disagreeing),
+        Some(today),
+        today
+    ));
+}

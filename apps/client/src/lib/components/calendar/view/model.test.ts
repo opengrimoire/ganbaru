@@ -84,4 +84,24 @@ describe("calendar view model", () => {
     builder.build({ ...input(events), key: { ...input(events).key, storeVersion: 5 } });
     expect(builder.buildCount).toBe(2);
   });
+
+  it("lays out again only the day whose occurrences changed", () => {
+    const saturday = event("saturday", "2026-03-07 09:00", "2026-03-07 10:00");
+    const sunday = event("sunday", "2026-03-08 09:00", "2026-03-08 10:00");
+    const builder = createCalendarViewModelBuilder();
+    const first = builder.build(input([saturday, sunday]));
+    expect(builder.columnBuildCount).toBe(2);
+
+    const edited = { ...sunday, title: "edited" };
+    const second = builder.build(input([saturday, edited]));
+    expect(builder.buildCount).toBe(2);
+    expect(builder.columnBuildCount).toBe(3);
+    expect(second.positionedTimedEventsByDay.get("2026-03-07")).toBe(first.positionedTimedEventsByDay.get("2026-03-07"));
+    expect(second.positionedTimedEventsByDay.get("2026-03-08")).not.toBe(first.positionedTimedEventsByDay.get("2026-03-08"));
+    expect(second.positionedTimedEventsByDay.get("2026-03-08")?.[0].event).toBe(edited);
+
+    const otherZone = { ...input([saturday, edited]), key: { ...input([saturday, edited]).key, timezone: "UTC" } };
+    builder.build(otherZone);
+    expect(builder.columnBuildCount).toBe(5);
+  });
 });

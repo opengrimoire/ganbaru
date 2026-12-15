@@ -5,7 +5,7 @@
  * standalone vault (never synced, no limits, nothing playing, no Focus run).
  *
  * The desktop test mounts the owners an idle main window keeps alive: the Music player store with its one second
- * heartbeat, the Focus presentation with its ten second subscription renewal, the sync devices control in the title
+ * heartbeat, the Focus presentation, whose subscription renews every ten seconds only during a run, the sync devices control in the title
  * bar with its five second pairing status poll, and the Calendar week view with its one second now-line tick. Each runs
  * under fake timers for one hour visible, then one hour hidden; the week view, which issues no IPC, runs in its own
  * test, which samples ten minutes per visibility state one second at a time and scales to the hour. Each IPC call is attributed to its owner by
@@ -326,13 +326,13 @@ describe("ME5 frontend idle ledger", () => {
     reportCount("row 12 frontend IPC calls per idle hour (desktop, visible, standalone)", { calls: rowTwelve });
     reportCount("ME5 desktop idle ledger wall time", { ms: Math.round(performance.now() - wallStart), visibleHourMs: visible.wallMs, hiddenHourMs: hidden.wallMs });
 
-    // MQ9 is done when Music shows 0 IPC; SH1 when the pairing poll shows 0 IPC. The Focus renewal has no step yet.
+    // MQ9 is done when Music shows 0 IPC. Focus renews only during a run, and the pairing status is not polled.
     expect(rows).toEqual([
       { owner: "Music heartbeat", visibleIpc: 3_600, hiddenIpc: 3_600, visibleWrites: 0, hiddenWrites: 0 },
-      { owner: "Focus subscription renewal", visibleIpc: 360, hiddenIpc: 360, visibleWrites: 360, hiddenWrites: 360 },
-      { owner: "Sync pairing status poll", visibleIpc: 720, hiddenIpc: 720, visibleWrites: 720, hiddenWrites: 720 },
+      { owner: "Focus subscription renewal", visibleIpc: 0, hiddenIpc: 0, visibleWrites: 0, hiddenWrites: 0 },
+      { owner: "Sync pairing status poll", visibleIpc: 0, hiddenIpc: 0, visibleWrites: 0, hiddenWrites: 0 },
     ]);
-    expect(rowTwelve).toBe(4_680);
+    expect(rowTwelve).toBe(3_600);
   }, 60_000);
 
   it("desktop window: Calendar week view now-line tick", async () => {
@@ -371,10 +371,10 @@ describe("ME5 frontend idle ledger", () => {
     observer.observe(weekTarget, { subtree: true, attributes: true, characterData: true, childList: true });
     cleanups.push(() => observer.disconnect());
 
-    // Each tick recomputes the timeline of all seven day columns, about a millisecond per tick under jsdom, so a full
-    // hour of ticks would take ten seconds. The tick is a fixed one second interval with nothing hourly in it, so the
-    // ledger runs a sample of WEEK_SAMPLE_MS one second at a time and scales it to the hour. A second that changed the
-    // DOM is one write.
+    // The tick is a fixed one second interval with nothing hourly in it, so the ledger runs a sample of WEEK_SAMPLE_MS
+    // one second at a time and scales it to the hour. A second that changed the DOM is one write; the day columns it
+    // changed are counted to show that only today's column follows the clock.
+    let widestWriteColumns = 0;
     const runHour = (): number => {
       observer.takeRecords();
       counting.reset();
@@ -382,7 +382,14 @@ describe("ME5 frontend idle ledger", () => {
       for (let second = 0; second < WEEK_SAMPLE_MS / 1_000; second += 1) {
         vi.advanceTimersByTime(1_000);
         flushSync();
-        if (observer.takeRecords().length > 0) writes += 1;
+        const records = observer.takeRecords();
+        if (records.length === 0) continue;
+        writes += 1;
+        const columns = new Set(records.map((record) => {
+          const node = record.target instanceof Element ? record.target : record.target.parentElement;
+          return node?.closest("[data-day-column-shell]") ?? null;
+        }).filter((column) => column !== null));
+        widestWriteColumns = Math.max(widestWriteColumns, columns.size);
       }
       expect(counting.log()).toEqual([]);
       return writes * (HOUR_MS / WEEK_SAMPLE_MS);
@@ -396,10 +403,10 @@ describe("ME5 frontend idle ledger", () => {
 
     const row: LedgerRow = { owner: "Calendar now-line tick", visibleIpc: 0, hiddenIpc: 0, visibleWrites, hiddenWrites };
     ledger.push(row);
-    reportCount("ME5 week view idle ledger wall time", { ms: Math.round(performance.now() - wallStart) });
-    // Every second, visible or hidden, the tick rebuilds the timelines and moves the now-line. CA4 is done when the
-    // hidden hour shows 0.
-    expect(row).toEqual({ owner: "Calendar now-line tick", visibleIpc: 0, hiddenIpc: 0, visibleWrites: 3_600, hiddenWrites: 3_600 });
+    reportCount("ME5 week view idle ledger wall time", { ms: Math.round(performance.now() - wallStart), widestWriteColumns });
+    // The now-line moves once per drawn pixel, only in today's column, and the clock stops while the window is hidden.
+    expect(row).toEqual({ owner: "Calendar now-line tick", visibleIpc: 0, hiddenIpc: 0, visibleWrites: 48, hiddenWrites: 0 });
+    expect(widestWriteColumns).toBe(1);
   }, 30_000);
 
   it("Android bundle: collaboration and backup timers with notifications started", async () => {

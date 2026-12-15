@@ -8,8 +8,9 @@
  * write makes. The card layout is replaced by a bench stub so 600 cards do not dominate the run time; the panel's
  * load, mutation, and reload code is the real one.
  *
- * The edit is a pin, which goes through the panel's `applyMutation`. A text edit saves in place and reloads when the
- * editor closes; both paths call the same `load(true, notes.length)`, so both read every loaded page again.
+ * The edit is a pin, which can move the note, so the panel reads the view again: the first page, which is the window it
+ * caches, then the rest in one request. A color, tag, or reminder change and a text edit that keep every note in place
+ * patch the loaded notes and read nothing.
  */
 import { mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,7 +84,7 @@ describe("row 18: Quick notes list reads after one edit", () => {
     vi.unstubAllGlobals();
   });
 
-  it("re-reads every loaded page after pinning one note", async () => {
+  it("reads the loaded notes again in two requests after pinning one note", async () => {
     const fixture = createQuickNotesFixture({ count: NOTE_COUNT });
     const counting = installCountingIpc({ ...dbUrlHandlers, ...syncNoticeHandlers, ...createVaultConfigHandlers(), ...fixture.handlers });
     ipc = counting;
@@ -127,9 +128,9 @@ describe("row 18: Quick notes list reads after one edit", () => {
     expect(counting.unhandled()).toEqual([]);
     expect(edited?.pinned).toBe(true);
     expect(cards()).toBe(NOTE_COUNT);
-    // The reload starts from the first page and walks the cursor until it has read as many notes as were loaded.
+    // The reload reads the first page, then every other loaded note in one request.
     expect(listCursors(counting)[0]).toBeNull();
-    expect(counting.counts()).toEqual({ quick_notes_set_pinned: 1, quick_notes_list: pages });
-    expect(listReads).toBe(10);
+    expect(counting.counts()).toEqual({ quick_notes_set_pinned: 1, quick_notes_list: 2 });
+    expect(listReads).toBe(2);
   }, BENCH_TIMEOUT_MS);
 });

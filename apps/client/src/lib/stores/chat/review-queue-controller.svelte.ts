@@ -1,6 +1,11 @@
 import * as chatApi from "$lib/api/chat";
 import type { ChatChannelId, ChatReviewQueueRead, ChatWorkAssignmentId } from "$lib/chat/contracts";
 import { chatErrorCode, chatErrorMessage } from "$lib/chat/error-presentation";
+import {
+  chatReviewQueueReads,
+  type ChatReadClaim,
+  type CoalescedRead,
+} from "$lib/chat/notifications/background-reads";
 import { translate } from "$lib/i18n/translator.svelte";
 import {
   batchAcceptCandidates,
@@ -12,6 +17,8 @@ import {
 export interface ChatReviewQueueControllerOptions {
   /** Called after a batch accept recorded at least one outcome, with the channels it touched. */
   onReviewed: (channelIds: ChatChannelId[]) => void;
+  /** The queue reads to share; the window's shared reads by default. */
+  reads?: CoalescedRead<ChatReviewQueueRead>;
 }
 
 /**
@@ -26,36 +33,44 @@ export class ChatReviewQueueController {
   error = $state<string | null>(null);
 
   private generation = 0;
-  private inFlight: Promise<void> | null = null;
-  private queued: Promise<void> | null = null;
+  /** The read `queue` holds, so callers that shared a read apply it once. */
+  private appliedRead: ChatReviewQueueRead | null = null;
+  private readonly reads: CoalescedRead<ChatReviewQueueRead>;
 
-  constructor(private readonly options: ChatReviewQueueControllerOptions) {}
+  constructor(private readonly options: ChatReviewQueueControllerOptions) {
+    this.reads = options.reads ?? chatReviewQueueReads;
+  }
 
   /** Forgets the queue of the previous vault and drops pending reads. */
   reset(): void {
     this.generation += 1;
     this.queue = null;
+    this.appliedRead = null;
     this.error = null;
-    this.inFlight = null;
-    this.queued = null;
   }
 
   /**
-   * Rereads the queue. One read runs at a time and at most one more waits behind it, so a burst
-   * of changes costs two reads. A failed read keeps the previous queue and sets `error`.
+   * Rereads the queue through the shared reads, so every reader of one change shares a read and a
+   * burst of changes costs two reads. Shared reads settle in the order they started, so each
+   * result is newer than the one before. A failed read keeps the previous queue and sets `error`.
+   *
+   * @param claim The reader and native change notice that asked for the read, when a notice did.
    */
-  refresh(): Promise<void> {
-    if (this.queued) return this.queued;
-    const running = this.inFlight;
-    if (!running) return this.startRefresh();
+  async refresh(claim: ChatReadClaim | null = null): Promise<void> {
     const generation = this.generation;
-    const queued = running.then(() => {
+    try {
+      const queue = await this.reads.request(claim);
       if (generation !== this.generation) return;
-      this.queued = null;
-      return this.startRefresh();
-    });
-    this.queued = queued;
-    return queued;
+      if (queue !== this.appliedRead) {
+        this.appliedRead = queue;
+        this.queue = queue;
+      }
+      this.error = null;
+    } catch (error: unknown) {
+      if (generation !== this.generation) return;
+      console.error("Chat review queue could not be read", error);
+      this.error = chatErrorMessage(error, translate("chatErrors.actions.reviewQueueAction"));
+    }
   }
 
   /**
@@ -84,27 +99,5 @@ export class ChatReviewQueueController {
     if (reviewedChannelIds.size > 0) this.options.onReviewed([...reviewedChannelIds]);
     await this.refresh();
     return summarizeBatchAccept(results);
-  }
-
-  private startRefresh(): Promise<void> {
-    const generation = this.generation;
-    const read = this.read(generation).finally(() => {
-      if (this.inFlight === read) this.inFlight = null;
-    });
-    this.inFlight = read;
-    return read;
-  }
-
-  private async read(generation: number): Promise<void> {
-    try {
-      const queue = await chatApi.listChatReviewQueue(null);
-      if (generation !== this.generation) return;
-      this.queue = queue;
-      this.error = null;
-    } catch (error: unknown) {
-      if (generation !== this.generation) return;
-      console.error("Chat review queue could not be read", error);
-      this.error = chatErrorMessage(error, translate("chatErrors.actions.reviewQueueAction"));
-    }
   }
 }

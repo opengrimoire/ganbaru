@@ -7,8 +7,9 @@ internal interface CheckpointTimer {
 }
 
 /**
- * Repeats [checkpoint] every [CHECKPOINT_INTERVAL_MS] from [start] until [stop], whether or not the
- * screen is on. A stopped schedule does not start again.
+ * Repeats [checkpoint] every [CHECKPOINT_INTERVAL_MS] from [start] while the screen is on. The
+ * service [pause]s it when the screen goes off and [resume]s it when the screen comes back, so a
+ * device with its screen off runs no checkpoints. A stopped schedule does not start again.
  */
 internal class DistractionsCheckpointSchedule(
   private val timer: CheckpointTimer,
@@ -25,8 +26,21 @@ internal class DistractionsCheckpointSchedule(
 
   /** Starts a full interval from now, replacing the pending checkpoint if there is one. */
   fun start() {
+    if (stopped) return
     timer.cancel(task)
     timer.postDelayed(task, CHECKPOINT_INTERVAL_MS)
+  }
+
+  /** Cancels the pending checkpoint until [resume] or [start]. */
+  fun pause() {
+    timer.cancel(task)
+  }
+
+  /** Runs a checkpoint now, for the screen that just came on, and starts a full interval from it. */
+  fun resume() {
+    if (stopped) return
+    checkpoint()
+    start()
   }
 
   /** Cancels the pending checkpoint for good. */

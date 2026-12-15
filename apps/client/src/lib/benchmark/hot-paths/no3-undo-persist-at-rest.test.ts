@@ -9,18 +9,15 @@
  * in bursts. The counting IPC mock answers block saves and undo persists, so every native write shows in its counts.
  *
  * Counted units over the 60 s:
- * - `undoPersists`: `notes_save_undo_state` calls. `record()` restarts a 250 ms timer on every keystroke
- *   (`undo.ts` `schedulePersist`), so each pause longer than 250 ms writes the whole serialized history once.
- * - `flushedBlockSaves`: `notes_update_block` calls sent by that persist, before the block's own 350 ms debounce.
- *   The persist awaits `flushPendingBlockSaves`, which sends every scheduled block save at once, so the block save
- *   rides the undo timer instead of its debounce.
+ * - `undoPersists`: `notes_save_undo_state` calls. `record()` restarts a 2 s idle timer on every keystroke
+ *   (`undo.ts` `schedulePersist`), so pauses between words do not write the history.
+ * - `flushedBlockSaves`: `notes_update_block` calls sent by an undo persist before the block's own 350 ms debounce.
+ *   A persist awaits `flushPendingBlockSaves`, which sends every scheduled block save at once.
  * - `blockSaves`: every `notes_update_block` call.
  * - `persistedBytes`: summed length of the persisted history JSON, reported only.
  *
- * At the pin, the 68 words give 68 undo persists, and all 68 block saves are flushed early by those persists. "Done
- * when" (typing for 60 s produces persists only at rest) expects one undo persist, after the 2 s idle that follows
- * the last word, and the block saves to fire from their own debounce: flip the assertion to `undoPersists: 1` and
- * `flushedBlockSaves: 0`, keeping `blockSaves: 68` (each 400 ms pause still exceeds the 350 ms block debounce).
+ * Before NO3, a 250 ms undo timer gave 68 undo persists for the 68 words and flushed all 68 block saves early. Now
+ * one undo persist follows the 2 s idle after the last word, and every block save fires from its own debounce.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installCountingIpc, type CountingIpc, type IpcArgs } from "$lib/benchmark/bench-kit/ipc";
@@ -38,7 +35,7 @@ const BLOCK_SAVE_DEBOUNCE_MS = 350;
 const TYPING_MS = 60_000;
 const WORD_LENGTH = 5;
 const KEY_INTERVAL_MS = 120;
-/** Pause after the last key of a word, longer than both the 250 ms undo timer and the block-save debounce. */
+/** Pause after the last key of a word, longer than the block-save debounce and shorter than the undo idle. */
 const WORD_PAUSE_MS = 400;
 /** Rest after typing; longer than the 2 s idle "Done when" names. */
 const REST_MS = 3_000;
@@ -185,7 +182,7 @@ describe("NO3: Notes undo history persists at rest", () => {
     ipc.dispose();
   });
 
-  it("writes the undo history after every pause in a minute of typing", async () => {
+  it("writes the undo history once, at rest, after a minute of typing", async () => {
     ipc = installCountingIpc({ ...dbUrlHandlers });
     const fixture = createNotesPageFixture({ blockCount: 500 });
     const { work, ms } = await typeForAMinute(ipc, fixture);
@@ -194,11 +191,11 @@ describe("NO3: Notes undo history persists at rest", () => {
     reportCount("NO3 60 s of typing, 500-block page", { words: WORDS, ...work });
     expect(ipc.unhandled()).toEqual([]);
     expect(WORDS).toBe(68);
-    // One persist per pause; each persist flushes the word's block save before the 350 ms debounce.
+    // One persist at rest; every block save fires from its own 350 ms debounce.
     expect({ ...work, persistedBytes: undefined }).toEqual({
-      undoPersists: 68,
+      undoPersists: 1,
       blockSaves: 68,
-      flushedBlockSaves: 68,
+      flushedBlockSaves: 0,
       persistedBytes: undefined,
     });
   });

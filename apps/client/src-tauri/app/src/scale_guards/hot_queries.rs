@@ -65,31 +65,20 @@ const fn accepted(
 const UNOWNED: &str = "unowned";
 
 const CA1_WINDOW: &str = "WITH selected AS MATERIALIZED";
-const CA1_REASON: &str = "The window filter wraps columns in functions inside an OR with three \
-                          EXISTS, so every window read walks all events and their children; \
-                          CA1 makes the bounds indexable.";
-const CH1_CHILDREN: &str = "SELECT item.conversation_id, item.reply_thread_id, item.order_key, \
-                            item.created_at, EXISTS";
-const CH1_REASON: &str = "The channel page reads children per message through correlated \
-                          subqueries; CH1 reads each child kind once per page.";
-const CH3_REASON: &str = "No index leads with reply_thread_id on chat_conversation_items; CH3 \
-                          adds (reply_thread_id, order_key, id) and splits the OR.";
-const CH5_CHANNELS: &str = "WITH open_assignment_attention AS";
-const CH5_REASON: &str = "The channel summary read counts messages and threads per channel \
-                          through correlated reads; CH5 groups the counts in one read.";
-const NO1_FINGERPRINT: &str = "SELECT 'pages' AS source, COUNT(*) AS source_count";
-const NO1_REASON: &str = "Search fingerprints every Notes table before each query; NO1 \
-                          fingerprints by a maintained revision.";
+const CA1_RECURRING_REASON: &str = "A window always selects recurring templates and templates \
+                                    with recurrence dates or overrides; it reads the partial index \
+                                    of templates with a rule and the keys of those two tables, \
+                                    which grow with recurrence, not with single events.";
 const NO9_RELATIONS: &str = "relation_property.data_source_id GROUP BY link.target_page_id";
 const NO9_REASON: &str = "Page open resolves relation links through a view without a usable \
-                          index; NO9 bounds the outline and its predicates.";
+                          index. NO9 reads the breadcrumb in one statement and leaves the page row's \
+                          relation links to a later step.";
 const NO11_CHUNKS: &str = "DELETE FROM notes_history_bundle_chunks WHERE parent_hash NOT IN";
 const NO11_BUNDLES: &str = "DELETE FROM notes_history_bundles WHERE NOT EXISTS";
 const NO11_REASON: &str = "History retention collects unreferenced bundles across the whole \
                            vault after each snapshot; NO11 scopes it to the page.";
 const PR15_REASON: &str = "Kanban counts and ranks tasks per status with a lookup by status \
                            that no index leads with; PR15 loads one grouped and one ranked read.";
-const MQ3A_PAGE: &str = "FROM quick_notes q WHERE q.archived = 0 AND q.trashed_at IS NULL";
 const WORKSPACE_REASON: &str = "The Projects workspace reads every project, group, and view on \
                                 open; no scale step bounds it yet.";
 
@@ -107,37 +96,14 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "The partial index holds only emojis that still need a size.",
     ),
     // CA1: Calendar window reads.
-    expected("CA1", "calendar_events", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_attendees", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_exdates", CA1_WINDOW, CA1_REASON),
-    expected(
-        "CA1",
-        "calendar_event_notifications",
-        CA1_WINDOW,
-        CA1_REASON,
-    ),
-    expected("CA1", "calendar_event_overrides", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_rdates", CA1_WINDOW, CA1_REASON),
-    expected(
-        "CA1",
+    accepted("calendar_events", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted("calendar_event_overrides", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted("calendar_event_rdates", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted(
         "calendar_events",
         "SELECT COUNT(*) FROM calendar_events",
-        "The boot count walks every event; CA1 replaces it with a maintained or cheaper read.",
-    ),
-    // CA7: adaptive Focus history.
-    expected(
-        "CA7",
-        "pomodoro_segments",
-        "FROM pomodoro_segments WHERE planned_start < ? AND status IN",
-        "No index on planned_start, so the adaptive history sorts all segments inside the write \
-         transaction; CA7 adds a partial index.",
-    ),
-    expected(
-        "CA7",
-        "distractions_block_events",
-        "FROM distractions_block_events WHERE occurred_at < ?",
-        "No index on occurred_at, so the adaptive history sorts all block events; CA7 adds a \
-         partial index.",
+        "The total runs once per launch with the first window and counts through the smallest \
+         index; only boot marks and the benchmark runner read it.",
     ),
     accepted(
         "pomodoro_device_activity",
@@ -146,37 +112,16 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          count.",
     ),
     // Notes.
-    expected("NO1", "notes_pages", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_page_aliases", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_blocks", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_comment_threads", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_comments", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_data_sources", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_databases", NO1_FINGERPRINT, NO1_REASON),
-    expected(
-        "NO1",
-        "notes_data_source_properties",
-        NO1_FINGERPRINT,
-        NO1_REASON,
+    accepted(
+        "notes_search_dirty",
+        "EXISTS (SELECT 1 FROM notes_search_dirty)",
+        "An unfiltered EXISTS stops at the first row.",
     ),
-    expected(
-        "NO1",
-        "notes_data_source_rollup_cache",
-        NO1_FINGERPRINT,
-        NO1_REASON,
-    ),
-    expected(
-        "NO1",
-        "notes_search_index",
-        "SELECT COUNT(*) FROM notes_search_index",
-        "Search counts the whole index to decide whether it is stale; NO1 tracks dirty pages.",
-    ),
-    expected(
-        "NO2",
+    accepted(
         "notes_blocks",
         "WITH RECURSIVE subtree(id, path, depth)",
-        "Every block save loads the whole page subtree before the edit session check; NO2 checks \
-         the session first.",
+        "The first block save of an edit session reads the page subtree for its history \
+         snapshot; later saves in the session skip it.",
     ),
     expected("NO9", "notes_pages", NO9_RELATIONS, NO9_REASON),
     expected(
@@ -233,13 +178,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          the sort key.",
     ),
     expected(
-        "PR10",
-        "project_tasks",
-        "t.start_reminder_minutes AS minutes_before",
-        "The reminders read is unbounded and unindexed; PR10 adds a partial index on pending \
-         reminders.",
-    ),
-    expected(
         "PR15",
         "project_tasks",
         "EXISTS(SELECT 1 FROM project_tasks t WHERE t.status_id",
@@ -275,71 +213,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "project_views",
         "SELECT * FROM project_views",
         WORKSPACE_REASON,
-    ),
-    // Chat.
-    expected(
-        "CH1",
-        "chat_agent_policy_revisions",
-        CH1_CHILDREN,
-        CH1_REASON,
-    ),
-    expected(
-        "CH1",
-        "chat_communication_message_revisions",
-        CH1_CHILDREN,
-        CH1_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT DISTINCT message.author_participant_id FROM chat_conversation_items",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT EXISTS( SELECT 1 FROM chat_conversation_items item",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT id, order_key FROM chat_conversation_items WHERE reply_thread_id = ?",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT order_key, id FROM chat_conversation_items WHERE reply_thread_id = ?",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT thread.last_activity_at, (SELECT count(*) FROM chat_conversation_items",
-        CH3_REASON,
-    ),
-    expected(
-        "CH4",
-        "chat_conversation_items",
-        "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at",
-        "Personal notices filter by an unindexed created_at; CH4 adds the index for the 7-day \
-         bound.",
-    ),
-    expected(
-        "CH5",
-        "chat_communication_messages",
-        CH5_CHANNELS,
-        CH5_REASON,
-    ),
-    expected("CH5", "chat_reply_threads", CH5_CHANNELS, CH5_REASON),
-    // Quick notes.
-    expected(
-        "MQ3a",
-        "quick_notes",
-        MQ3A_PAGE,
-        "The cursor predicate is a nested OR, so pages walk the active index from the start; \
-         MQ3a uses a row-value seek.",
     ),
     // Sync bookkeeping.
     accepted(
@@ -908,6 +781,9 @@ async fn observe(
             continue;
         }
         let plan = done("explain", plan_guard::explain(pool, &sql).await);
+        if let Some(detail) = plan_guard::unindexed_search_delete(&sql, &plan) {
+            panic!("a delete reads a whole search index ({detail}): {normalized}");
+        }
         for scan in plan_guard::growing_scans(&sql, &views, &plan, GROWING_TABLES) {
             observed.push(ObservedScan {
                 sql: normalized.clone(),

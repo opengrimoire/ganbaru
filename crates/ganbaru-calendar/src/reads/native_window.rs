@@ -281,27 +281,34 @@ const EVENT_COLUMNS_SQL: &str = r#"
 "#;
 
 /// Every template a window selects. `?1` is the serialized selection.
+///
+/// Each branch of the candidate union reads through an index: recurring templates through the
+/// partial index of templates with a rule, templates with recurrence dates or overrides through
+/// the keys of those tables, single all-day events by the date of their end, and single timed
+/// events by the julian day of their end. `all_day` only holds 0 or 1.
 const SELECTED_SOURCE_SQL: &str = r#"
     FROM calendar_events ce
     LEFT JOIN calendar_event_pomodoro_configs pc ON pc.event_id = ce.id
     LEFT JOIN calendar_event_pomodoro_config_count_rhythms pcc ON pcc.event_id = ce.id
-    WHERE (json_extract(?1, '$.purpose') <> 'focus' OR pc.event_id IS NOT NULL)
+    WHERE ce.id IN (
+      SELECT id FROM calendar_events WHERE rrule IS NOT NULL AND rrule <> ''
+      UNION SELECT event_id FROM calendar_event_rdates
+      UNION SELECT parent_event_id FROM calendar_event_overrides
+      UNION SELECT id FROM calendar_events WHERE all_day = 1
+        AND substr(end_time, 1, 10) >= json_extract(?1, '$.start_date')
+        AND substr(start_time, 1, 10) <= json_extract(?1, '$.end_date')
+      UNION SELECT id FROM calendar_events WHERE all_day = 0
+        AND julianday(end_time) >= julianday(json_extract(?1, '$.start_utc'))
+            + json_extract(?1, '$.minimum_home_offset_days')
+        AND julianday(start_time) < julianday(json_extract(?1, '$.end_exclusive_utc'))
+            + json_extract(?1, '$.maximum_home_offset_days')
+    )
+    AND (json_extract(?1, '$.purpose') <> 'focus' OR pc.event_id IS NOT NULL)
     AND (json_extract(?1, '$.purpose') <> 'music' OR
          (pc.event_id IS NULL AND ce.all_day = 0 AND ce.status <> 'cancelled'))
     AND (json_extract(?1, '$.purpose') <> 'notifications' OR EXISTS (
       SELECT 1 FROM calendar_event_notifications n WHERE n.event_id = ce.id
-    )) AND (
-      (ce.rrule IS NOT NULL AND ce.rrule <> '')
-      OR EXISTS (SELECT 1 FROM calendar_event_rdates r WHERE r.event_id = ce.id)
-      OR EXISTS (SELECT 1 FROM calendar_event_overrides o WHERE o.parent_event_id = ce.id)
-      OR (ce.all_day = 1 AND substr(ce.end_time, 1, 10) >= json_extract(?1, '$.start_date')
-          AND substr(ce.start_time, 1, 10) <= json_extract(?1, '$.end_date'))
-      OR (ce.all_day <> 1
-          AND julianday(ce.end_time) >= julianday(json_extract(?1, '$.start_utc'))
-              + json_extract(?1, '$.minimum_home_offset_days')
-          AND julianday(ce.start_time) < julianday(json_extract(?1, '$.end_exclusive_utc'))
-              + json_extract(?1, '$.maximum_home_offset_days'))
-    )
+    ))
 "#;
 
 /// The SQL sum of the stored bytes of each column.
@@ -321,6 +328,8 @@ fn window_text_sql(column: &str) -> String {
 /// Price every selected template with what it owns, then admit a prefix of them, lightest tier
 /// first, so that a flood of templates cannot displace honest ones or fail the read. A template
 /// the frontend cannot represent is never admitted, and neither are the ones past a budget.
+/// Children are priced with the selection as the outer loop (`CROSS JOIN` fixes the order), so
+/// each child table is searched by its key per selected template rather than walked whole.
 fn admission_sql() -> String {
     let id_bytes = stored_bytes_sql(&["ce.id"]);
     let rule_bytes = stored_bytes_sql(&["ce.rrule"]);
@@ -392,20 +401,20 @@ fn admission_sql() -> String {
     ),
     owned(event_id, records, bytes) AS (
       SELECT o.parent_event_id, 1, {ROW_OVERHEAD_BYTES} + {override_bytes}
-        FROM calendar_event_overrides o JOIN selected s ON s.id = o.parent_event_id
+        FROM selected s CROSS JOIN calendar_event_overrides o ON o.parent_event_id = s.id
       UNION ALL
       SELECT a.event_id, 1, {ROW_OVERHEAD_BYTES} + {attendee_bytes}
-        FROM calendar_event_attendees a JOIN selected s ON s.id = a.event_id
+        FROM selected s CROSS JOIN calendar_event_attendees a ON a.event_id = s.id
         WHERE json_extract(?1, '$.purpose') = 'render'
       UNION ALL
       SELECT n.event_id, 1, {NOTIFICATION_ROW_BYTES}
-        FROM calendar_event_notifications n JOIN selected s ON s.id = n.event_id
+        FROM selected s CROSS JOIN calendar_event_notifications n ON n.event_id = s.id
       UNION ALL
       SELECT x.event_id, 1, {LIST_VALUE_OVERHEAD_BYTES} + {exdate_bytes}
-        FROM calendar_event_exdates x JOIN selected s ON s.id = x.event_id
+        FROM selected s CROSS JOIN calendar_event_exdates x ON x.event_id = s.id
       UNION ALL
       SELECT r.event_id, 1, {LIST_VALUE_OVERHEAD_BYTES} + {rdate_bytes}
-        FROM calendar_event_rdates r JOIN selected s ON s.id = r.event_id
+        FROM selected s CROSS JOIN calendar_event_rdates r ON r.event_id = s.id
     ),
     totals AS (
       SELECT event_id, SUM(records) AS records, SUM(bytes) AS bytes FROM owned GROUP BY event_id
@@ -549,18 +558,13 @@ pub(super) async fn load(
     .map_err(|error| format!("native Calendar expansion worker: {error}"))?
 }
 
-/// Reuse the accepted transaction for Focus admission, with no pool re-entry.
-pub async fn read(
-    connection: &mut SqliteConnection,
-    window: &Window,
-    purpose: WindowPurpose,
-    include_total: bool,
-) -> Result<WindowSource, String> {
-    let render = matches!(purpose, WindowPurpose::Render);
-    // SQLite treats offset-free labels as UTC, whereas canonical expansion
-    // resolves them in their home zone. This prefilter must admit every possible
-    // supported offset; native expansion then applies the exact viewport.
-    let selection = serde_json::to_string(&Selection {
+/// The serialized selection `SELECTED_SOURCE_SQL` reads as `?1`.
+///
+/// SQLite treats offset-free labels as UTC, whereas canonical expansion resolves them in their
+/// home zone. This prefilter must admit every possible supported offset; native expansion then
+/// applies the exact viewport.
+fn selection(window: &Window, purpose: WindowPurpose) -> Result<String, String> {
+    serde_json::to_string(&Selection {
         start_date: window.start_date.to_string(),
         end_date: window.end_date.to_string(),
         start_utc: utc(window.start_ms)?,
@@ -569,7 +573,18 @@ pub async fn read(
         maximum_home_offset_days: f64::from(jiff::tz::Offset::MAX.seconds()) / SECONDS_PER_DAY,
         purpose,
     })
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())
+}
+
+/// Reuse the accepted transaction for Focus admission, with no pool re-entry.
+pub async fn read(
+    connection: &mut SqliteConnection,
+    window: &Window,
+    purpose: WindowPurpose,
+    include_total: bool,
+) -> Result<WindowSource, String> {
+    let render = matches!(purpose, WindowPurpose::Render);
+    let selection = selection(window, purpose)?;
     let admission: WindowAdmission = sqlx::query_as(AssertSqlSafe(admission_sql()))
         .bind(&selection)
         .fetch_one(&mut *connection)

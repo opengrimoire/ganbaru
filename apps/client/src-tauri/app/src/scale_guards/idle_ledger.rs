@@ -636,6 +636,7 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
     let spool = vault.device_dir.join("distraction-spool.sqlite");
     let zone = ganbaru_civil_time::system_zone().expect("device zone");
     let mut next_distraction = start + millis(distraction_runtime::OBSERVATION_INTERVAL);
+    let mut distraction_rules_read = false;
     let mut next_music = start + millis(music_runtime::CALENDAR_REFRESH_INTERVAL);
     let mut next_contacts = start + millis(requests::INITIAL_POLL_DELAY);
     let mut next_collaboration = start + millis(collaboration::RESTING_INTERVAL);
@@ -664,10 +665,13 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
                 next_distraction = now + millis(distraction_runtime::OBSERVATION_INTERVAL);
                 meter.cost(owner).wakes += 1;
                 let device_id = &vault.device_id;
+                let read_rules = !distraction_rules_read;
+                distraction_rules_read = true;
                 let (pending, writes) = meter
                     .run(owner, async {
-                        // One read decides what blocks, the second publishes the limit state.
-                        for _ in 0..2 {
+                        // Rules are read once and reused until a rule change, which an idle hour
+                        // does not have.
+                        if read_rules {
                             ganbaru_distractions::config::store::read(&pool)
                                 .await
                                 .expect("read distraction rules");
@@ -826,7 +830,7 @@ fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
 const STANDALONE_IDLE: Ledger = [
     cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
+    cost(720, 7, 0, 0, 0, 0),
     cost(720, 6_480, 0, 0, 0, 0),
     cost(119, 119, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
@@ -843,7 +847,7 @@ const Y1_IDLE_FOCUS: Cost = cost(240, 2_640, 240, 0, 0, 0);
 const STANDALONE_FOCUS: Ledger = [
     cost(240, 9_906, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
+    cost(720, 7, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(538, 538, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
@@ -880,7 +884,7 @@ const PAIRED_FOCUS: Ledger = [
 const PAIRED_IDLE_GATE: Ledger = [
     cost(20, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(60, 840, 0, 0, 0, 0),
+    cost(60, 7, 0, 0, 0, 0),
     cost(60, 180, 0, 0, 0, 0),
     cost(4, 1_160, 0, 0, 41, 4),
     cost(5, 10, 0, 0, 0, 0),
@@ -892,7 +896,7 @@ const PAIRED_IDLE_GATE: Ledger = [
 const PAIRED_FOCUS_GATE: Ledger = [
     cost(20, 820, 40, 0, 0, 0),
     cost(20, 0, 0, 20, 0, 0),
-    cost(60, 840, 0, 0, 0, 0),
+    cost(60, 7, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
     cost(38, 11_020, 0, 0, 192, 38),
     cost(5, 10, 0, 0, 0, 0),

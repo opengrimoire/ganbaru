@@ -1,5 +1,5 @@
-//! Device-local receipts and Notes undo state, at the growth a vault reaches today: none of
-//! these tables is pruned, so every day of the profile leaves its rows behind.
+//! Device-local receipts and Notes undo state, as a vault that keeps
+//! every day of the profile holds them. Opening the vault in the app prunes older receipts.
 //!
 //! Every receipt holds the request identity and the result in the exact shape its domain write
 //! stores: requests and results are the crates' own types, hashed and serialized as the write

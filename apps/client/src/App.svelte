@@ -78,7 +78,6 @@
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
   import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
   import "$lib/stores/app-session";
-  import { Temporal } from "@js-temporal/polyfill";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -124,6 +123,8 @@
     createProjectTaskReminderScheduler,
     createQuickNoteReminderScheduler,
   } from "$lib/scheduling/notification-schedulers";
+  import { createEventNotificationWindow } from "$lib/scheduling/event-notification-window";
+  import { onCalendarDataChanged } from "$lib/calendar/changes";
   import { onMount, untrack } from "svelte";
   import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -1192,14 +1193,10 @@
   });
 
   // Event notifications
+  const eventNotificationWindow = createEventNotificationWindow();
   const eventNotificationScheduler = createEventNotificationScheduler({
-    getEvents: () => {
-      const today = Temporal.Now.plainDateISO();
-      return calendar.eventsInWindow(
-        today.subtract({ days: 1 }),
-        today.add({ days: 7 }),
-      );
-    },
+    getEvents: () => eventNotificationWindow.events(),
+    nextRefreshMs: (nowMs) => eventNotificationWindow.nextRolloverMs(nowMs),
     deliver: async ({ event }) => {
       const now = new Date();
       const title = event.title.trim() || t("calendar.notification.titleFallback");
@@ -1215,14 +1212,15 @@
     },
   });
 
-  // Recompute the exact next deadline whenever the calendar window changes.
   $effect(() => {
-    const _v = calendar.indexVersion;
-    const enabled = isMainWindow && calendar.loaded;
-    const wasEnabled = eventNotificationScheduler.isEnabled();
-    eventNotificationScheduler.setEnabled(enabled);
-    if (enabled && wasEnabled) eventNotificationScheduler.invalidate();
+    eventNotificationScheduler.setEnabled(isMainWindow && calendar.loaded);
   });
+
+  // Recompute the exact next deadline after Calendar data changes, not when the grid moves.
+  $effect(() => onCalendarDataChanged(() => {
+    eventNotificationWindow.invalidate();
+    eventNotificationScheduler.invalidate();
+  }));
 
   // Projects task date reminders
   const projectTaskReminderScheduler = createProjectTaskReminderScheduler({

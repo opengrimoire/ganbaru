@@ -969,6 +969,44 @@ fn writable_connections_accept_every_domain_and_signal_commits() {
 }
 
 #[test]
+fn reading_the_pass_inputs_signals_no_commit_and_a_local_edit_moves_them() {
+    use super::service::commit_wake::PassInputs;
+    block_on(async {
+        let directory = TestDirectory::new("pass-inputs");
+        let path = directory.path().join("vault.sqlite");
+        let setup = DatabasePoolRegistry::default();
+        create_vault(&setup, &path).await;
+        setup.close_all().await.expect("close setup pools");
+
+        let commits = Arc::new(Notify::new());
+        let registry = DatabasePoolRegistry::default();
+        registry.set_connection_hook(Some(vault_connection_hook(commits.clone())));
+        let pool = registry.connect_path(&path).await.expect("open vault");
+        // Opening the vault may commit, and the stored wake of that commit is not the read's.
+        let _ = tokio::time::timeout(Duration::from_millis(50), commits.notified()).await;
+        let before = PassInputs::read(&pool).await.expect("read inputs");
+        let again = PassInputs::read(&pool).await.expect("read inputs again");
+        assert!(again.quiet_since(&before, 0));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), commits.notified())
+                .await
+                .is_err(),
+            "reading the inputs commits nothing"
+        );
+
+        let mut conn = acquire(&pool).await;
+        add_note(&mut conn, "note-captured").await;
+        drop(conn);
+        let after = PassInputs::read(&pool)
+            .await
+            .expect("read inputs after an edit");
+        assert!(!after.quiet_since(&before, 0));
+        drop(pool);
+        registry.close_all().await.expect("close pools");
+    });
+}
+
+#[test]
 fn a_kept_founding_that_is_cut_short_padded_or_damaged_is_unusable() {
     use super::writer::KeptFounding;
     let directory = TestDirectory::new("founding-malformed");

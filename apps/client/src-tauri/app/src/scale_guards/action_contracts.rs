@@ -135,7 +135,9 @@ const ACTIONS: &[ActionSpec] = &[
         "occurrences",
         "calendar_events",
     )),
-    on_wall_clock(whole("sync-launch-pass", "none", "sync_")),
+    // A launch reads asset references only for managed files older than the collection grace, so
+    // a vault without such files reads no sync table.
+    on_wall_clock(whole("sync-launch-pass", "none", "")),
     on_wall_clock(whole("sync-idle-pass", "none", "")),
     on_wall_clock(bounded(
         "chat-message-post",

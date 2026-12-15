@@ -3604,3 +3604,15 @@ fn open_root_groups_and_decisions_name_real_groups_of_an_authored_row() {
         write_problems_editing(notes::SUGGESTIONS_TABLE, |write| write.decided(decision));
     assert_eq!(problems, Vec::<String>::new());
 }
+
+#[test]
+fn receipts_pruned_by_age_are_local_to_their_device() {
+    let manifest = &*VAULT_MANIFEST;
+    for table in ganbaru_db::retention::receipt_tables() {
+        assert_eq!(
+            manifest.classify(table),
+            Classification::Local,
+            "pruning {table} would lose rows that replicate"
+        );
+    }
+}

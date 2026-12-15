@@ -713,3 +713,125 @@ fn window_refuses_to_send_an_occurrence_the_frontend_would_misidentify() {
         }
     });
 }
+
+/// The template selection before it read through indexes, kept to prove the indexed form selects
+/// the same templates.
+const UNINDEXED_SELECTED_SOURCE_SQL: &str = r#"
+    FROM calendar_events ce
+    LEFT JOIN calendar_event_pomodoro_configs pc ON pc.event_id = ce.id
+    LEFT JOIN calendar_event_pomodoro_config_count_rhythms pcc ON pcc.event_id = ce.id
+    WHERE (json_extract(?1, '$.purpose') <> 'focus' OR pc.event_id IS NOT NULL)
+    AND (json_extract(?1, '$.purpose') <> 'music' OR
+         (pc.event_id IS NULL AND ce.all_day = 0 AND ce.status <> 'cancelled'))
+    AND (json_extract(?1, '$.purpose') <> 'notifications' OR EXISTS (
+      SELECT 1 FROM calendar_event_notifications n WHERE n.event_id = ce.id
+    )) AND (
+      (ce.rrule IS NOT NULL AND ce.rrule <> '')
+      OR EXISTS (SELECT 1 FROM calendar_event_rdates r WHERE r.event_id = ce.id)
+      OR EXISTS (SELECT 1 FROM calendar_event_overrides o WHERE o.parent_event_id = ce.id)
+      OR (ce.all_day = 1 AND substr(ce.end_time, 1, 10) >= json_extract(?1, '$.start_date')
+          AND substr(ce.start_time, 1, 10) <= json_extract(?1, '$.end_date'))
+      OR (ce.all_day <> 1
+          AND julianday(ce.end_time) >= julianday(json_extract(?1, '$.start_utc'))
+              + json_extract(?1, '$.minimum_home_offset_days')
+          AND julianday(ce.start_time) < julianday(json_extract(?1, '$.end_exclusive_utc'))
+              + json_extract(?1, '$.maximum_home_offset_days'))
+    )
+"#;
+
+async fn selected_ids(pool: &SqlitePool, source: &str, selection: &str) -> Vec<String> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT ce.id {source} ORDER BY ce.id"
+    )))
+    .bind(selection)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn indexed_selection_matches_the_unindexed_one_on_zone_and_all_day_edges() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("INSERT INTO calendar_events(id, title, start_time, end_time, timezone, calendar_id, all_day, rrule, status)
+            VALUES ('utc-inside', '', '2024-06-12T10:00:00Z', '2024-06-12T11:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('offset-edge', '', '2024-06-10T23:30:00-11:00', '2024-06-11T00:30:00-11:00', 'Pacific/Pago_Pago', 'native-calendar', 0, '', 'confirmed'),
+                   ('label-east', '', '2024-06-17 00:15', '2024-06-17 00:45', 'Pacific/Kiritimati', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('label-west', '', '2024-06-09 23:00', '2024-06-09 23:30', 'America/Adak', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('long-span', '', '2024-01-01T00:00:00Z', '2024-12-31T00:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'cancelled'),
+                   ('far-past', '', '2023-01-01T09:00:00Z', '2023-01-01T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('far-future', '', '2025-06-12T09:00:00Z', '2025-06-12T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('ends-at-start', '', '2024-06-09T22:00:00Z', '2024-06-10T00:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('day-inside', '', '2024-06-12', '2024-06-13', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-before', '', '2024-06-08', '2024-06-09', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-ends-on-start', '', '2024-06-09', '2024-06-10', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-starts-on-end', '', '2024-06-16', '2024-06-17', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-span', '', '2024-05-01', '2024-07-01', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-after', '', '2024-06-18', '2024-06-19', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('ruled-far', '', '2020-01-01T09:00:00Z', '2020-01-01T10:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=WEEKLY', 'confirmed'),
+                   ('rdate-only', '', '2020-01-01T09:00:00Z', '2020-01-01T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('override-only', '', '2020-01-01', '2020-01-02', 'UTC', 'native-calendar', 1, '', 'confirmed'),
+                   ('focus-inside', '', '2024-06-13T09:00:00Z', '2024-06-13T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('noticed-inside', '', '2024-06-14T09:00:00Z', '2024-06-14T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed');
+            INSERT INTO calendar_event_rdates(event_id, occurrence_start, id) VALUES ('rdate-only', '2024-06-12T09:00:00Z', 'rdate-1');
+            INSERT INTO calendar_event_overrides(parent_event_id, recurrence_id, id, start_time, end_time)
+                VALUES ('override-only', '2020-01-01', 'override-1', '2024-06-12', '2024-06-13');
+            INSERT INTO calendar_event_pomodoro_configs(event_id, rhythm_kind, rhythm_source)
+                VALUES ('focus-inside', 'count', 'custom'), ('ruled-far', 'count', 'custom');
+            INSERT INTO calendar_event_notifications(id, event_id, offset_minutes)
+                VALUES ('notice-1', 'noticed-inside', 10), ('notice-2', 'day-inside', 0);")
+            .execute(&pool).await.unwrap();
+        let mut selected_total = 0;
+        for (start, end) in [
+            ("2024-06-10", "2024-06-16"),
+            ("2024-06-01", "2024-06-30"),
+            ("2019-12-31", "2020-01-01"),
+        ] {
+            let window = window(start, end);
+            for purpose in [
+                WindowPurpose::Render,
+                WindowPurpose::Focus,
+                WindowPurpose::Notifications,
+                WindowPurpose::Music,
+            ] {
+                let selection = selection(&window, purpose).unwrap();
+                let indexed = selected_ids(&pool, SELECTED_SOURCE_SQL, &selection).await;
+                let unindexed =
+                    selected_ids(&pool, UNINDEXED_SELECTED_SOURCE_SQL, &selection).await;
+                assert_eq!(indexed, unindexed, "{start}..{end} {selection}");
+                selected_total += indexed.len();
+            }
+        }
+        // The fixtures exercise selection: windows select most templates, not none.
+        assert!(selected_total > 30, "{selected_total}");
+        pool.close().await;
+    });
+}
+
+#[test]
+fn window_selection_reaches_events_only_through_indexes() {
+    use ganbaru_db::test_support::plan_guard;
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        plan_guard::clear_statistics(&pool).await.unwrap();
+        let sql = admission_sql();
+        let plan = plan_guard::explain(&pool, &sql).await.unwrap();
+        let scans: Vec<String> =
+            plan_guard::growing_scans(&sql, &[], &plan, plan_guard::GROWING_TABLES)
+                .into_iter()
+                .map(|scan| scan.detail)
+                .collect();
+        // Recurring templates, recurrence dates, and overrides are always selected; each of
+        // these reads only an index whose size follows recurrence, not every event.
+        assert_eq!(
+            scans,
+            [
+                "SCAN calendar_events USING INDEX idx_calendar_events_recurring",
+                "SCAN calendar_event_rdates USING COVERING INDEX sqlite_autoindex_calendar_event_rdates_1",
+                "SCAN calendar_event_overrides USING COVERING INDEX sqlite_autoindex_calendar_event_overrides_1",
+            ],
+            "{plan:#?}"
+        );
+        pool.close().await;
+    });
+}

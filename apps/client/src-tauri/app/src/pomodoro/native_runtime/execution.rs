@@ -80,7 +80,6 @@ impl Owner {
             _ => None,
         };
         let calendar = calendar::resolve(&mut tx, now, requested).await?;
-        let calendar_commitment = calendar.commitment.is_some();
         let context = FocusExecutionContext {
             now_ms: now,
             platform: platform(),
@@ -95,12 +94,13 @@ impl Owner {
                 .collect(),
         };
         let snapshot = focus_execute_command_tx(&mut tx, command, &context).await?;
+        let admission = admission_open(context.commitment.as_ref(), &snapshot);
         self.verify_authority()?;
         tx.commit()
             .await
             .map_err(|error| format!("Commit native Focus action: {error}"))?;
         self.next_boundary_ms = calendar.next_boundary_ms;
-        self.note_calendar_commitment(calendar_commitment);
+        self.note_calendar_commitment(admission);
         self.publish_committed(snapshot.clone(), now).await?;
         Ok(snapshot)
     }
@@ -128,7 +128,7 @@ impl Owner {
             Ok(snapshot) => {
                 self.projection.snapshot = Some(snapshot);
                 self.projection.error = Some("Native Focus startup recovery is pending".into());
-                self.subscriptions.publish(&self.projection, Instant::now());
+                self.subscriptions.publish(&self.projection);
             }
             Err(error) => {
                 self.projection.snapshot = None;
@@ -197,8 +197,21 @@ pub(crate) struct ObservedInTransaction {
     pub(crate) snapshot: FocusExecutionSnapshot,
     /// The next Calendar boundary at which the owner observes again, if any.
     pub(crate) next_boundary_ms: Option<i64>,
-    /// Whether a Calendar Focus occurrence commits this device at `now`.
+    /// Whether automatic admission can use an activity probe at `now`; see [`admission_open`].
     pub(crate) calendar_commitment: bool,
+}
+
+/// Whether automatic admission can use an activity probe: a Calendar Focus occurrence commits
+/// this device, and the user has neither suppressed automatic admission nor dismissed that
+/// occurrence. Admission ignores the probe otherwise, so the owner does not run it.
+pub(crate) fn admission_open(
+    commitment: Option<&ganbaru_pomodoro::FocusCommitment>,
+    snapshot: &FocusExecutionSnapshot,
+) -> bool {
+    commitment.is_some_and(|commitment| {
+        !snapshot.automatic_admission_suppressed
+            && snapshot.dismissed_occurrence_id.as_deref() != Some(&commitment.occurrence_id)
+    })
 }
 
 /// Resolves the Calendar admission context and applies `observation` in `tx`, which the caller
@@ -212,7 +225,6 @@ pub(crate) async fn apply_observation_in_transaction(
     local_time: Option<Arc<dyn FocusLocalTimeResolver>>,
 ) -> Result<ObservedInTransaction, FocusExecutionError> {
     let calendar = calendar::resolve_for_admission(tx, now, &device_id).await?;
-    let calendar_commitment = calendar.commitment.is_some();
     let context = FocusExecutionContext {
         now_ms: now,
         platform: platform(),
@@ -228,9 +240,9 @@ pub(crate) async fn apply_observation_in_transaction(
     };
     let snapshot = focus_apply_observation_tx(tx, observation, &context).await?;
     Ok(ObservedInTransaction {
+        calendar_commitment: admission_open(context.commitment.as_ref(), &snapshot),
         snapshot,
         next_boundary_ms: calendar.next_boundary_ms,
-        calendar_commitment,
     })
 }
 
@@ -309,7 +321,7 @@ impl Owner {
         );
         self.projection.error = self.effects.message(&self.projection);
         self.next_retry_ms = None;
-        self.subscriptions.publish(&self.projection, Instant::now());
+        self.subscriptions.publish(&self.projection);
         self.deliver_effects(now);
         // Effect delivery cannot turn an already committed command into a failed
         // mutation. The canonical result includes any pending effect error.
@@ -326,7 +338,7 @@ impl Owner {
         }
         if let Err(error) = self.effects.publish(&self.projection, self.pool.as_ref()) {
             self.projection.error = Some(error.to_string());
-            self.subscriptions.publish(&self.projection, Instant::now());
+            self.subscriptions.publish(&self.projection);
         }
         self.sync_delivery_feedback();
     }
@@ -335,7 +347,7 @@ impl Owner {
         let delivery_error = self.effects.message(&self.projection);
         if self.next_retry_ms.is_none() && self.projection.error != delivery_error {
             self.projection.error = delivery_error;
-            self.subscriptions.publish(&self.projection, Instant::now());
+            self.subscriptions.publish(&self.projection);
         }
     }
 
@@ -343,7 +355,7 @@ impl Owner {
         self.clear_effect_authority();
         self.projection.error = Some(failure.to_string());
         self.next_retry_ms = now_ms().ok().map(|now| now + ERROR_RETRY_INTERVAL_MS);
-        self.subscriptions.publish(&self.projection, Instant::now());
+        self.subscriptions.publish(&self.projection);
     }
 
     fn publish_effect_authority(&self, now_ms: i64) {

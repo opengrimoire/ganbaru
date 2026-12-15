@@ -1,10 +1,9 @@
 //! Engine state for status reporting, and re-evaluation of held operations after an update.
 
-use std::collections::BTreeMap;
-
 use ganbaru_sync_contracts::hlc::{self, CLOCK_WARNING_AHEAD_MS, Hlc};
 use ganbaru_sync_contracts::{Envelope, OperationKind, Seq, TableId, WriterId};
 use sqlx::{Connection, Row, SqliteConnection};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{SyncResult, corrupt, failpoint};
 use crate::log::{self, WriterState, clamp_ms, seq_i64, stored_u64};
@@ -50,6 +49,68 @@ impl HeldCounts {
             HoldReason::NewerManifest => self.newer_manifest += count,
             HoldReason::Invalid => self.invalid += count,
         }
+    }
+}
+
+/// What a connection changed so far. Two equal marks of the one writable connection of a vault
+/// mean no row changed between them, so anything read from the database at the first still holds
+/// at the second. A changed mark says nothing about what changed: it also moves for rolled back
+/// and unrelated writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeMark {
+    /// The open of the connection in this process, so a connection that was replaced never
+    /// matches, even when a reopened vault gets the same handle address and change totals.
+    opened: u64,
+    /// Rows this connection wrote, including those its triggers and foreign keys wrote.
+    changes: i64,
+    /// Moves when another connection commits.
+    foreign: i64,
+}
+
+/// Prefix of the temporary view whose name carries the open number of a connection.
+const OPENED_VIEW_PREFIX: &str = "sync_change_mark_";
+
+/// The last open number handed to a connection by [`ChangeMark::read`].
+static LAST_OPENED: AtomicU64 = AtomicU64::new(0);
+
+impl ChangeMark {
+    /// Reads the mark of `conn` from the connection itself, without reading a table. The open
+    /// number is the name suffix of a view in the connection's own temporary schema, which every
+    /// new connection starts empty; the first read of a connection creates it with the next
+    /// number.
+    pub async fn read(conn: &mut SqliteConnection) -> SyncResult<Self> {
+        let (changes, foreign, opened): (i64, i64, Option<i64>) = sqlx::query_as(
+            "SELECT total_changes(), d.data_version,
+                    (SELECT CAST(substr(name, length(?1) + 1) AS INTEGER) FROM temp.sqlite_schema
+                     WHERE type = 'view' AND substr(name, 1, length(?1)) = ?1)
+             FROM pragma_data_version d",
+        )
+        .bind(OPENED_VIEW_PREFIX)
+        .fetch_one(&mut *conn)
+        .await?;
+        let opened = match opened.map(u64::try_from) {
+            Some(Ok(opened)) if opened > 0 => opened,
+            Some(_) => {
+                return Err(corrupt(
+                    "the connection's change mark view has no open number",
+                ));
+            }
+            None => {
+                let opened = LAST_OPENED.fetch_add(1, Ordering::Relaxed) + 1;
+                // A fixed prefix and an integer, so the formatted statement injects nothing.
+                sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                    "CREATE TEMP VIEW {OPENED_VIEW_PREFIX}{opened} AS SELECT 1"
+                )))
+                .execute(&mut *conn)
+                .await?;
+                opened
+            }
+        };
+        Ok(Self {
+            opened,
+            changes,
+            foreign,
+        })
     }
 }
 
@@ -168,7 +229,8 @@ impl Engine {
                 .await?,
         )?;
         let sql = format!(
-            "SELECT r.table_id, count(*) FROM sync_rows r WHERE {OPEN_CONFLICT_MASK_SQL} <> 0
+            "SELECT r.table_id, count(*) FROM sync_rows r
+             WHERE r.conflict_mask <> 0 AND {OPEN_CONFLICT_MASK_SQL} <> 0
              GROUP BY r.table_id ORDER BY r.table_id"
         );
         let conflicts: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
@@ -181,11 +243,7 @@ impl Engine {
                 .ok_or_else(|| corrupt("conflict on a row of an unknown table"))?;
             status.conflicts.push((table.name, count(rows)?));
         }
-        let mut offers: BTreeMap<TableId, usize> = BTreeMap::new();
-        for entry in self.recovery_entries(conn, ctx).await? {
-            *offers.entry(entry.table).or_default() += 1;
-        }
-        for (table, offers) in offers {
+        for (table, offers) in self.recovery_counts(conn, ctx).await? {
             let table = self
                 .manifest()
                 .table(table)

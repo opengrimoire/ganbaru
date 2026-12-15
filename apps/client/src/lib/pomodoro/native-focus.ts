@@ -152,6 +152,25 @@ export function parseFocusNotice(value: unknown): FocusNotice {
   return value;
 }
 
+/**
+ * Whether two projections hold the same native state, so accepting the second would change nothing shown.
+ *
+ * @param previous The accepted projection, or null before the first one.
+ * @param next A projection native code returned.
+ */
+export function focusProjectionsEqual(previous: FocusProjection | null, next: FocusProjection): boolean {
+  return previous !== null && JSON.stringify(previous) === JSON.stringify(next);
+}
+
+/**
+ * Whether a run is open: started, not ended, and neither stopped nor expired.
+ *
+ * @param snapshot The accepted native snapshot, if any.
+ */
+export function focusRunIsOpen(snapshot: FocusSnapshot | null | undefined): boolean {
+  return Boolean(snapshot?.run && snapshot.run.endedAtMs === null && snapshot.mode !== "stopped" && snapshot.mode !== "expired");
+}
+
 /** Older responses cannot restore previous vaults, revisions, or countdown bases. */
 export function focusProjectionIsCurrent(previous: FocusProjection | null, next: FocusProjection): boolean {
   if (!previous || next.vaultGeneration > previous.vaultGeneration) return true;

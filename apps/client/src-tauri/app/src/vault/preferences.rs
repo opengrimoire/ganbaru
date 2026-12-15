@@ -117,6 +117,47 @@ pub(crate) fn reset<R: Runtime>(app: &AppHandle<R>) {
 
 /// The active vault's effective preference view.
 pub(crate) async fn effective_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Value>, String> {
+    read_view(app).await.map_err(|error| error.to_string())
+}
+
+/// Why the effective preference view could not be read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ViewReadError {
+    /// The database stayed busy for the whole wait. The vault is fine, so a later read can
+    /// succeed.
+    Busy(String),
+    /// Any other failure, with its message.
+    Failed(String),
+}
+
+impl std::fmt::Display for ViewReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy(message) | Self::Failed(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<String> for ViewReadError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl ViewReadError {
+    fn reading_rows(error: sqlx::Error) -> Self {
+        let message = format!("read portable preferences: {error}");
+        if ganbaru_db::is_busy(&error) {
+            Self::Busy(message)
+        } else {
+            Self::Failed(message)
+        }
+    }
+}
+
+/// The active vault's effective preference view, telling a busy database apart from a vault
+/// that cannot be read.
+pub(crate) async fn read_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Value>, ViewReadError> {
     let state = managed_state(app)?;
     let vault_id = active_vault_id(app)?;
     if let Some(view) = state.cached(&vault_id) {
@@ -141,10 +182,12 @@ async fn load_locked<R: Runtime>(
     app: &AppHandle<R>,
     state: &PreferencesState,
     vault_id: &str,
-) -> Result<Arc<Value>, String> {
+) -> Result<Arc<Value>, ViewReadError> {
     let generation = state.generation.load(Ordering::Acquire);
     let pool = crate::db::connect_vault(app).await?;
-    let rows = view::load_portable_rows(&pool).await?;
+    let rows = view::load_portable_rows(&pool)
+        .await
+        .map_err(ViewReadError::reading_rows)?;
     let device_path = device_path(app, vault_id)?;
     let device = match blocking(move || device::read_device_file(&device_path)).await {
         Ok(device) => device,

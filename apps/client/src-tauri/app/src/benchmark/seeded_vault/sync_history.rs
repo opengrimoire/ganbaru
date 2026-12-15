@@ -42,8 +42,8 @@ use super::{DATABASE_FILE, PhaseTimer, Progress, Seed, SeedOptions, seeding_pool
 use super::{rng, seal_order};
 use ganbaru_sync::{Engine, RecordCursor, SpaceContext, StoreOutcome, local};
 use ganbaru_sync_contracts::{
-    DeviceKeyPair, DeviceKind, Entry, RecoverySeed, Server, ServerConfig, ServerMode,
-    SignedCharter, SpaceId,
+    DeviceKeyPair, DeviceKind, Entry, RecoveryPublicKeys, RecoverySeed, Server, ServerConfig,
+    ServerMode, SignedCharter, SpaceId,
 };
 use ganbaru_sync_network::key_wrap::{KeyWrapper, NONCE_BYTES, TAG_BYTES, WrapError};
 use ganbaru_sync_replica::authority::{
@@ -290,22 +290,29 @@ fn seed_bytes(seed: &Seed<'_>, domain: &str) -> [u8; 32] {
     bytes
 }
 
-/// Founds the personal space on the anchor: recovery kit, charter, writer, device key, and the
-/// first key epoch.
-async fn found_hub(
+/// A device that founded the personal space and captured its rows but sealed none of them.
+struct Founded {
+    device: Device,
+    charter: SignedCharter,
+    anchor: AnchorKeys,
+    kit: RecoveryPublicKeys,
+    space_keys: Arc<SpaceKeys>,
+}
+
+/// Founds the personal space on the anchor: recovery kit, charter, and writer, with every row
+/// captured for the first seal.
+async fn found_space(
     seed: &Seed<'_>,
     engine: &Engine,
     pool: SqlitePool,
     hub_dir: &Path,
-    clock: &mut Clock,
-    timer: &mut PhaseTimer,
-) -> Result<(Device, SignedCharter), String> {
+    now: u64,
+) -> Result<Founded, String> {
     let vault_id = super::SEEDED_VAULT_ID;
     let keys = seeded_key_store(hub_dir, HUB_DEVICE_ID);
     store_seeded_keys(seed, &keys, HUB_DEVICE_ID)?;
     let files = seeded_space_files(hub_dir)?;
     let person = super::person_key(seed.options)?;
-    let now = clock.now_ms;
     let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
     let kit = local::store_recovery_kit_keys_if_absent(
         &mut conn,
@@ -351,13 +358,38 @@ async fn found_hub(
         .await
         .map_err(|e| format!("capture the anchor's rows: {e}"))?;
     drop(conn);
-    let mut hub = Device {
-        device_id: HUB_DEVICE_ID,
-        pool,
-        ctx,
-        files,
-        writer,
-    };
+    Ok(Founded {
+        device: Device {
+            device_id: HUB_DEVICE_ID,
+            pool,
+            ctx,
+            files,
+            writer,
+        },
+        charter,
+        anchor,
+        kit,
+        space_keys,
+    })
+}
+
+/// Founds the personal space on the anchor, seals the seeded rows, publishes the device key, and
+/// opens the first key epoch.
+async fn found_hub(
+    seed: &Seed<'_>,
+    engine: &Engine,
+    pool: SqlitePool,
+    hub_dir: &Path,
+    clock: &mut Clock,
+    timer: &mut PhaseTimer,
+) -> Result<(Device, SignedCharter), String> {
+    let Founded {
+        device: mut hub,
+        charter,
+        anchor,
+        kit,
+        space_keys,
+    } = found_space(seed, engine, pool, hub_dir, clock.now_ms).await?;
     timer.lap("sync founding and capture of the seeded rows");
     seal_backlog(engine, seed.options, &mut hub, clock.advance(1_000), timer).await?;
     let mut conn = hub.pool.acquire().await.map_err(|e| e.to_string())?;
@@ -400,9 +432,7 @@ async fn found_hub(
     Ok((hub, charter))
 }
 
-fn recovery_public_keys(
-    seed: &RecoverySeed,
-) -> Result<ganbaru_sync_contracts::RecoveryPublicKeys, String> {
+fn recovery_public_keys(seed: &RecoverySeed) -> Result<RecoveryPublicKeys, String> {
     authority::recovery_public_keys(seed)
 }
 
@@ -1217,3 +1247,6 @@ async fn assert_settled(
 fn millis_u64(at: chrono::DateTime<chrono::Utc>) -> Result<u64, String> {
     u64::try_from(rng::millis(at)).map_err(|_| "a seeded time precedes 1970".to_string())
 }
+
+#[cfg(test)]
+mod first_seal;

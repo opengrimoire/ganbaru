@@ -131,6 +131,46 @@ fn file_names_follow_the_sync_asset_naming() {
     assert!(!is_sha256_hex(&sha[1..]));
 }
 
+#[tokio::test]
+async fn the_unconverted_condition_matches_exactly_the_rows_without_their_digest_path() {
+    let pool = migrated_pool().await;
+    let types = ATTACHMENT_EXTENSIONS
+        .iter()
+        .map(|(mime, _)| *mime)
+        .chain(["application/x-unknown"]);
+    for (index, mime) in types.enumerate() {
+        let bytes = format!("attachment {index}").into_bytes();
+        let path = relative_path(&digest(&bytes), mime);
+        insert_attachment(&pool, &format!("converted-{index}"), &bytes, mime, &path).await;
+    }
+    assert_converted(&pool).await.unwrap();
+
+    let old = format!("{ATTACHMENT_DIRECTORY}/old.png");
+    insert_attachment(&pool, "older", PNG, "image/png", &old).await;
+    let wrong_extension = relative_path(&digest(b"text"), "image/png");
+    insert_attachment(&pool, "renamed", b"text", "text/plain", &wrong_extension).await;
+    let found: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM chat_attachments WHERE {UNCONVERTED_CONDITION} ORDER BY id"
+    )))
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(found, ["older", "renamed"]);
+
+    let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN QUERY PLAN SELECT id, byte_size FROM chat_attachments
+         WHERE {UNCONVERTED_CONDITION} ORDER BY id"
+    )))
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        plan.iter()
+            .any(|row| row.3.contains("idx_chat_attachments_unconverted")),
+        "{plan:?}"
+    );
+}
+
 #[test]
 fn resolve_refuses_paths_outside_the_attachment_directory() {
     let vault = TestVault::new();

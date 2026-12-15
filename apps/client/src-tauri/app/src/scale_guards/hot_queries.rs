@@ -64,23 +64,11 @@ const fn accepted(
 /// Step label of an expected failure that no step of the scale plan owns yet.
 const UNOWNED: &str = "unowned";
 
-const RT2_CONVERSION: &str = "substr(sync_key, 1, length(?1)) = ?1";
-const RT2_REASON: &str = "Sync key conversion runs at every vault open and filters with a \
-                          substr prefix that no index answers; RT2 uses the range form or \
-                          records completion.";
 const CA1_WINDOW: &str = "WITH selected AS MATERIALIZED";
-const CA1_REASON: &str = "The window filter wraps columns in functions inside an OR with three \
-                          EXISTS, so every window read walks all events and their children; \
-                          CA1 makes the bounds indexable.";
-const CH1_CHILDREN: &str = "SELECT item.conversation_id, item.reply_thread_id, item.order_key, \
-                            item.created_at, EXISTS";
-const CH1_REASON: &str = "The channel page reads children per message through correlated \
-                          subqueries; CH1 reads each child kind once per page.";
-const CH3_REASON: &str = "No index leads with reply_thread_id on chat_conversation_items; CH3 \
-                          adds (reply_thread_id, order_key, id) and splits the OR.";
-const CH5_CHANNELS: &str = "WITH open_assignment_attention AS";
-const CH5_REASON: &str = "The channel summary read counts messages and threads per channel \
-                          through correlated reads; CH5 groups the counts in one read.";
+const CA1_RECURRING_REASON: &str = "A window always selects recurring templates and templates \
+                                    with recurrence dates or overrides; it reads the partial index \
+                                    of templates with a rule and the keys of those two tables, \
+                                    which grow with recurrence, not with single events.";
 const NO1_FINGERPRINT: &str = "SELECT 'pages' AS source, COUNT(*) AS source_count";
 const NO1_REASON: &str = "Search fingerprints every Notes table before each query; NO1 \
                           fingerprints by a maintained revision.";
@@ -94,144 +82,31 @@ const NO11_REASON: &str = "History retention collects unreferenced bundles acros
 const PR15_REASON: &str = "Kanban counts and ranks tasks per status with a lookup by status \
                            that no index leads with; PR15 loads one grouped and one ranked read.";
 const MQ3A_PAGE: &str = "FROM quick_notes q WHERE q.archived = 0 AND q.trashed_at IS NULL";
-const SY3A_REASON: &str = "Status counts walk sync bookkeeping on every pass; SY3a counts \
-                           through the partial index without building offers.";
 const WORKSPACE_REASON: &str = "The Projects workspace reads every project, group, and view on \
                                 open; no scale step bounds it yet.";
 
 /// Every full scan of a growing table that the hot actions run today.
 const HOT_QUERY_SCANS: &[RegisteredScan] = &[
-    // RT2: sync key conversion at vault open.
-    expected(
-        "RT2",
-        "calendar_event_archive_import_objects",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_agent_channel_memberships",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_conversation_memberships",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_conversation_read_cursors",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_reply_thread_read_cursors",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "notes_comment_reactions", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "notes_data_source_properties",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "notes_data_source_property_options",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "notes_page_property_values",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "notes_relation_edges", RT2_CONVERSION, RT2_REASON),
-    expected("RT2", "project_agents", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "project_custom_field_values",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "project_priorities", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "project_task_dependencies",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "project_task_event_links",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "project_task_people", RT2_CONVERSION, RT2_REASON),
-    expected("RT2", "project_task_tag_links", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "project_view_preferences",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
+    // Vault open.
+    accepted(
         "chat_attachments",
-        "managed_relative_path FROM chat_attachments ORDER BY id",
-        "Conversion reads every Chat attachment at each vault open; RT2 records completion.",
+        "FROM chat_attachments WHERE managed_relative_path <>",
+        "The partial index holds only attachments that still need conversion.",
     ),
-    expected(
-        "RT2",
-        "chat_attachments",
-        "SELECT sha256, mime_type, managed_relative_path FROM chat_attachments",
-        "Conversion reads every Chat attachment a second time at each vault open; RT2 records \
-         completion.",
-    ),
-    expected(
-        "RT2",
+    accepted(
         "project_custom_emojis",
         "FROM project_custom_emojis WHERE asset_byte_size IS NULL",
-        "The Projects conversion looks for emojis without a byte size at each vault open; RT2 \
-         records completion.",
+        "The partial index holds only emojis that still need a size.",
     ),
     // CA1: Calendar window reads.
-    expected("CA1", "calendar_events", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_attendees", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_exdates", CA1_WINDOW, CA1_REASON),
-    expected(
-        "CA1",
-        "calendar_event_notifications",
-        CA1_WINDOW,
-        CA1_REASON,
-    ),
-    expected("CA1", "calendar_event_overrides", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_rdates", CA1_WINDOW, CA1_REASON),
-    expected(
-        "CA1",
+    accepted("calendar_events", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted("calendar_event_overrides", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted("calendar_event_rdates", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted(
         "calendar_events",
         "SELECT COUNT(*) FROM calendar_events",
-        "The boot count walks every event; CA1 replaces it with a maintained or cheaper read.",
-    ),
-    // CA7: adaptive Focus history.
-    expected(
-        "CA7",
-        "pomodoro_segments",
-        "FROM pomodoro_segments WHERE planned_start < ? AND status IN",
-        "No index on planned_start, so the adaptive history sorts all segments inside the write \
-         transaction; CA7 adds a partial index.",
-    ),
-    expected(
-        "CA7",
-        "distractions_block_events",
-        "FROM distractions_block_events WHERE occurred_at < ?",
-        "No index on occurred_at, so the adaptive history sorts all block events; CA7 adds a \
-         partial index.",
+        "The total runs once per launch with the first window and counts through the smallest \
+         index; only boot marks and the benchmark runner read it.",
     ),
     accepted(
         "pomodoro_device_activity",
@@ -370,63 +245,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "SELECT * FROM project_views",
         WORKSPACE_REASON,
     ),
-    // Chat.
-    expected(
-        "CH1",
-        "chat_agent_policy_revisions",
-        CH1_CHILDREN,
-        CH1_REASON,
-    ),
-    expected(
-        "CH1",
-        "chat_communication_message_revisions",
-        CH1_CHILDREN,
-        CH1_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT DISTINCT message.author_participant_id FROM chat_conversation_items",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT EXISTS( SELECT 1 FROM chat_conversation_items item",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT id, order_key FROM chat_conversation_items WHERE reply_thread_id = ?",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT order_key, id FROM chat_conversation_items WHERE reply_thread_id = ?",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT thread.last_activity_at, (SELECT count(*) FROM chat_conversation_items",
-        CH3_REASON,
-    ),
-    expected(
-        "CH4",
-        "chat_conversation_items",
-        "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at",
-        "Personal notices filter by an unindexed created_at; CH4 adds the index for the 7-day \
-         bound.",
-    ),
-    expected(
-        "CH5",
-        "chat_communication_messages",
-        CH5_CHANNELS,
-        CH5_REASON,
-    ),
-    expected("CH5", "chat_reply_threads", CH5_CHANNELS, CH5_REASON),
     // Quick notes.
     expected(
         "MQ3a",
@@ -436,36 +254,26 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          MQ3a uses a row-value seek.",
     ),
     // Sync bookkeeping.
-    expected(
-        "SY2",
-        "sync_register_versions",
-        "SELECT writer_id, max(clock) FROM sync_register_versions",
-        "The clock check walks every register version on each pass; SY2 indexes (clock, \
-         writer_id).",
-    ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_capture",
         "SELECT count(*) FROM sync_capture",
-        SY3A_REASON,
+        "Captures wait only until they seal, and the count runs only after the vault changed.",
     ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_displaced_versions",
         "SELECT count(*) FROM sync_displaced_versions",
-        SY3A_REASON,
+        "Displaced versions wait only until the anchor confirms the operation that displaced \
+         them, and the count runs only after the vault changed.",
     ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_rows",
-        "SELECT count(*) FROM sync_rows WHERE recovery",
-        SY3A_REASON,
+        "SELECT EXISTS (SELECT 1 FROM sync_rows WHERE recovery",
+        "The partial index holds only rows with a recovery offer.",
     ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_rows",
         "SELECT r.table_id, count(*) FROM sync_rows r",
-        SY3A_REASON,
+        "The partial index holds only rows with a conflict.",
     ),
     accepted(
         "sync_scopes",

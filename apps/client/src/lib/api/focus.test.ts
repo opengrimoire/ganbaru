@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { focusProjection } from "$lib/pomodoro/native-focus.test-helpers";
+import { focusProjection, idlePausedFocusSnapshot } from "$lib/pomodoro/native-focus.test-helpers";
 import type { FocusRequest } from "$lib/pomodoro/native-focus";
 
 const mocks = vi.hoisted(() => ({
@@ -162,5 +162,50 @@ describe("native Focus command connection", () => {
     expect(mocks.invoke).toHaveBeenCalledWith("focus_unsubscribe", { subscriptionId: expect.any(String) });
     await instance.initialize();
     expect(mocks.invoke.mock.calls.filter(([command]) => command === "focus_subscribe")).toHaveLength(2);
+  });
+
+  it("renews on a timer only while a run is open", async () => {
+    vi.useFakeTimers();
+    const renewals = () => mocks.invoke.mock.calls.filter(([command]) => command === "focus_renew_subscription").length;
+    const { instance } = client();
+    await instance.initialize();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(renewals()).toBe(0);
+
+    const open = idlePausedFocusSnapshot(50_000);
+    const running = { ...focusProjection(2), snapshot: { ...open, revision: 2 } };
+    mocks.read.mockResolvedValue(running);
+    await instance.refresh();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(renewals()).toBe(6);
+
+    mocks.read.mockResolvedValue(focusProjection(3));
+    await vi.advanceTimersByTimeAsync(10_000);
+    const afterStop = renewals();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(renewals()).toBe(afterStop);
+  });
+
+  it("publishes nothing when a renewed projection equals the shown one", async () => {
+    const { instance, publish } = client();
+    await instance.initialize();
+    const published = publish.mock.calls.length;
+    await instance.resume();
+    await instance.refresh();
+    expect(publish).toHaveBeenCalledTimes(published);
+  });
+
+  it("subscribes again on return when native code ended the window's stream", async () => {
+    const { instance, fail } = client();
+    await instance.initialize();
+    mocks.invoke.mockImplementationOnce(async (command: string) => {
+      expect(command).toBe("focus_renew_subscription");
+      throw { code: "unavailable", message: "Focus subscription ended or belongs to another window" };
+    });
+    await instance.resume();
+    expect(fail).toHaveBeenCalledOnce();
+    const subscriptions = mocks.invoke.mock.calls.filter(([command]) => command === "focus_subscribe");
+    expect(subscriptions).toHaveLength(2);
+    expect(mocks.invoke).toHaveBeenCalledWith("focus_unsubscribe", { subscriptionId: expect.any(String) });
   });
 });

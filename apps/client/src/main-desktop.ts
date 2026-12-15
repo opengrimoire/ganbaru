@@ -4,6 +4,7 @@ import { mount, tick, unmount } from "svelte";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ensureConfigLoaded, flushConfig, startConfigWindowSync } from "./lib/vault/config";
+import { loadRetryingBusy } from "./lib/vault/busy-retry";
 import { listenSyncApplied } from "./lib/api/sync";
 import { startProfileImageFileSync } from "./lib/stores/profile-image-files.svelte";
 import { startProjectPictureFileSync } from "./lib/stores/project-picture-files.svelte";
@@ -140,6 +141,24 @@ const appPromise = (async () => {
     );
     return mount(PomodoroOverlayBlocker, {
       target: document.getElementById("app")!,
+    });
+  }
+
+  /** Shows that the vault database stayed busy, with a retry, and resolves when the user retries. */
+  async function waitForBusyRetry(): Promise<void> {
+    const { default: Notice } = await import("$lib/components/ui/Notice.svelte");
+    await new Promise<void>((resolve) => {
+      const notice = mount(Notice, {
+        target,
+        props: {
+          message: getLocalization().t("vaultSetup.busy"),
+          layout: "fill",
+          onRetry: () => {
+            void unmount(notice);
+            resolve();
+          },
+        },
+      });
     });
   }
 
@@ -329,7 +348,8 @@ const appPromise = (async () => {
     // active vault identity is set and mounts only after those are applied.
     appModule = import("./App.svelte");
     void appModule.catch(() => undefined);
-    await ensureConfigLoaded();
+    // A busy database leaves the vault fine, so it is retried here instead of opening setup.
+    await loadRetryingBusy(ensureConfigLoaded, waitForBusyRetry);
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
     startProjectPictureFileSync();

@@ -657,6 +657,11 @@ impl Spaces {
         !self.states.is_empty()
     }
 
+    /// Captures the seals of the last pass left in the vault.
+    pub(super) fn leftover(&self) -> u64 {
+        self.leftover
+    }
+
     /// The active shared spaces of the vault in space id order. The state of a space that is
     /// no longer among them is dropped, so a closed space stops, and a new space starts with
     /// fresh state.

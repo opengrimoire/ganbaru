@@ -2,7 +2,7 @@
   "commit": "87728833fb4481f9c150c4cfab4ca9399d39a671",
   "runs": 3,
   "profile": "y1",
-  "vault": "57c886a5e68b0332",
+  "vault": "79d72f951b08b47c",
   "startAt": "2026-11-25T10:00:00",
   "probedFrames": 60,
   "windows": {

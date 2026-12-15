@@ -4,11 +4,11 @@
 //! replicate, its existing rows are captured once as creates, and `sync_seeded_tables` records
 //! the table so later vault opens leave it alone.
 
-use ganbaru_sync_contracts::PENDING_KEY_PREFIX;
+use ganbaru_sync_contracts::{PENDING_KEY_END, PENDING_KEY_PREFIX};
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 
 use crate::Engine;
-use crate::error::{SyncError, SyncResult, corrupt};
+use crate::error::{SyncError, SyncResult};
 use crate::log::clamp_ms;
 use crate::manifest::{Manifest, TableSpec};
 use crate::merge::{mask_param, table_param};
@@ -20,11 +20,6 @@ pub(crate) async fn refuse_pending_key(
     conn: &mut SqliteConnection,
     table: &TableSpec,
 ) -> SyncResult<()> {
-    // The prefix range compares bytes, so it uses the key index.
-    let end = PENDING_KEY_PREFIX
-        .strip_suffix(':')
-        .map(|stem| format!("{stem};"))
-        .ok_or_else(|| corrupt("pending key prefix ends with a colon"))?;
     let sql = format!(
         "SELECT 1 FROM {table} WHERE {key} >= ? AND {key} < ? LIMIT 1",
         table = ident(table.name),
@@ -32,7 +27,7 @@ pub(crate) async fn refuse_pending_key(
     );
     let found: Option<i64> = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
         .bind(PENDING_KEY_PREFIX)
-        .bind(&end)
+        .bind(PENDING_KEY_END)
         .fetch_optional(&mut *conn)
         .await?;
     match found {

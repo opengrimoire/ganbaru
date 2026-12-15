@@ -609,6 +609,15 @@ async fn read_visibility(engine: &Engine, conn: &mut SqliteConnection) -> SyncRe
     Visibility::read(engine, conn).await
 }
 
+/// Whether any row carries the recovery flag.
+async fn any_flagged(conn: &mut SqliteConnection) -> SyncResult<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_rows WHERE recovery = 1)")
+            .fetch_one(conn)
+            .await?,
+    )
+}
+
 /// Every row carrying the recovery flag, by table and key.
 pub(crate) async fn flagged_rows(conn: &mut SqliteConnection) -> SyncResult<Vec<RowRef>> {
     let rows: Vec<(i64, String)> = sqlx::query_as(
@@ -668,10 +677,7 @@ impl Engine {
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
     ) -> SyncResult<Vec<RecoveryEntry>> {
-        let flagged: i64 = sqlx::query_scalar("SELECT count(*) FROM sync_rows WHERE recovery = 1")
-            .fetch_one(&mut *conn)
-            .await?;
-        if flagged == 0 {
+        if !any_flagged(conn).await? {
             return Ok(Vec::new());
         }
         let devices: HashMap<WriterId, String> = log::writers(conn, ctx.space)
@@ -733,6 +739,48 @@ impl Engine {
             });
         }
         Ok(entries)
+    }
+
+    /// How many offers [`Engine::recovery_entries`] lists per table of their root row, in table
+    /// order, without building them: a group counts once one of its rows holds an unseen edit.
+    pub(crate) async fn recovery_counts(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<BTreeMap<TableId, usize>> {
+        let mut counts = BTreeMap::new();
+        if !any_flagged(conn).await? {
+            return Ok(counts);
+        }
+        let mut batch = Batch::load(conn, ctx.space).await?;
+        let mut visibility = read_visibility(self, conn).await?;
+        for (root, members) in recovery_groups(self, conn, &mut visibility).await? {
+            let mut offered = false;
+            for row in group_rows(&root, &members, &[]) {
+                if newest_unseen(self, conn, &mut batch, &mut visibility, &row)
+                    .await?
+                    .is_some()
+                {
+                    offered = true;
+                    break;
+                }
+            }
+            if !offered {
+                for row in descendants(self, conn, &mut visibility, &root).await? {
+                    if newest_unseen(self, conn, &mut batch, &mut visibility, &row)
+                        .await?
+                        .is_some()
+                    {
+                        offered = true;
+                        break;
+                    }
+                }
+            }
+            if offered {
+                *counts.entry(root.0).or_default() += 1;
+            }
+        }
+        Ok(counts)
     }
 
     /// Winning retained value of every group of a row offered for recovery, or `None` when the

@@ -97,10 +97,7 @@ const fn spool(table: &'static str, bound: Bound) -> GrowthEntry {
 
 use Bound::{Fixed, FollowsContent, KeptHistory, Retention, SizeCap, Transient};
 
-const RT6_RECEIPT: Bound = Bound::Unbounded {
-    owner: Owner::Step("RT6"),
-    reason: "One idempotency receipt per command, never pruned.",
-};
+const RECEIPT: Bound = Retention("Receipts older than seven days are pruned.");
 const ADAPTIVE_DECISION: Bound = Bound::Unbounded {
     owner: Owner::Unowned,
     reason: "Adaptive Focus bookkeeping written per segment decision; deleting the run only \
@@ -117,7 +114,7 @@ const SYNC_PENDING: Bound = Transient("Pending sync work, removed once applied o
 
 /// Every device-local table and its bound.
 const GROWTH_REGISTRY: &[GrowthEntry] = &[
-    vault("calendar_edit_receipts", RT6_RECEIPT),
+    vault("calendar_edit_receipts", RECEIPT),
     vault(
         "chat_access_revocation_jobs",
         Bound::Unbounded {
@@ -335,9 +332,9 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         "music_session_checkpoints",
         Fixed("One checkpoint per device."),
     ),
-    vault("music_session_receipts", RT6_RECEIPT),
+    vault("music_session_receipts", RECEIPT),
     vault("music_soundscape_state", Fixed("One soundscape state row.")),
-    vault("music_transfer_receipts", RT6_RECEIPT),
+    vault("music_transfer_receipts", RECEIPT),
     vault("notes_asset_references", SEARCH_INDEX),
     vault("notes_backlink_index", SEARCH_INDEX),
     vault("notes_backlink_index_state", INDEX_STATE),
@@ -357,7 +354,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         "notes_data_source_rollup_cache",
         FollowsContent("One cache row per rollup property and page."),
     ),
-    vault("notes_edit_receipts", RT6_RECEIPT),
+    vault("notes_edit_receipts", RECEIPT),
     vault(
         "notes_history_bundle_chunks",
         Retention("Removed with unreferenced history bundles."),
@@ -452,7 +449,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         "pomodoro_adaptive_policy_bounds",
         Fixed("Parameter bounds per policy."),
     ),
-    vault("pomodoro_execution_receipts", RT6_RECEIPT),
+    vault("pomodoro_execution_receipts", RECEIPT),
     vault(
         "pomodoro_execution_state",
         Fixed("One execution state row."),
@@ -461,9 +458,9 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         "pomodoro_run_adaptive_snapshots",
         FollowsContent("One row per Focus run, deleted with it."),
     ),
-    vault("project_dependency_cascade_receipts", RT6_RECEIPT),
-    vault("project_reorder_receipts", RT6_RECEIPT),
-    vault("project_task_bulk_receipts", RT6_RECEIPT),
+    vault("project_dependency_cascade_receipts", RECEIPT),
+    vault("project_reorder_receipts", RECEIPT),
+    vault("project_task_bulk_receipts", RECEIPT),
     vault(
         "project_managed_folder_locations",
         FollowsContent("One location per project managed folder on this device."),

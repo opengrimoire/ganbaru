@@ -3,6 +3,8 @@
 //! Domain values are read with their storage class, so a value is never converted on the way
 //! into an operation: a real number or text that is not UTF-8 is reported as unreadable.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use ganbaru_sync_contracts::Field;
 use sqlx::sqlite::{SqliteArguments, SqliteRow};
 use sqlx::{AssertSqlSafe, Row, Sqlite, SqliteConnection};
@@ -90,6 +92,32 @@ pub(crate) async fn read_columns(
         .transpose()
 }
 
+/// Columns of every row of `keys` that exists, by key.
+pub(crate) async fn read_columns_of(
+    conn: &mut SqliteConnection,
+    table: &str,
+    key_column: &str,
+    keys: &str,
+    columns: &[&str],
+) -> Result<BTreeMap<String, Vec<Option<Field>>>, sqlx::Error> {
+    let select = columns
+        .iter()
+        .map(|column| format!(", {}", typed_columns([*column])))
+        .collect::<String>();
+    let sql = format!(
+        "SELECT {key}{select} FROM {table} WHERE {key} IN (SELECT value FROM json_each(?))",
+        key = ident(key_column),
+        table = ident(table),
+    );
+    sqlx::query(AssertSqlSafe(sql.as_str()))
+        .bind(keys)
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(|row| Ok((row.try_get(0)?, read_fields(row, 1, columns.len())?)))
+        .collect()
+}
+
 /// Owned rows of an owner in order with their nested rows, or `None` when a field has no
 /// field form.
 pub(crate) async fn read_owned(
@@ -97,39 +125,123 @@ pub(crate) async fn read_owned(
     owned: &OwnedTable,
     parent: &str,
 ) -> Result<Option<Vec<OwnedRow>>, sqlx::Error> {
-    // Nested rows name their parent row by its ordinal.
-    let ordinal = match owned.order {
+    let rows = select_owned(conn, owned, owned_position(owned), parent).await?;
+    let mut nested_rows = Vec::with_capacity(owned.nested.len());
+    for nested in owned.nested {
+        nested_rows.push(match nested.order {
+            OwnedOrder::Nested { parent_ordinal, .. } => {
+                Some(select_owned(conn, nested, Some(parent_ordinal), parent).await?)
+            }
+            OwnedOrder::Ordinal(_) | OwnedOrder::Key(_) => None,
+        });
+    }
+    Ok(nest_owned(rows, nested_rows))
+}
+
+/// What [`read_owned`] returns for each owner of `keys` that has owned rows, by owner.
+pub(crate) async fn read_owned_of(
+    conn: &mut SqliteConnection,
+    owned: &OwnedTable,
+    keys: &str,
+) -> Result<BTreeMap<String, Option<Vec<OwnedRow>>>, sqlx::Error> {
+    let rows = select_owned_of(conn, owned, owned_position(owned), keys).await?;
+    let mut nested_tables = Vec::with_capacity(owned.nested.len());
+    for nested in owned.nested {
+        nested_tables.push(match nested.order {
+            OwnedOrder::Nested { parent_ordinal, .. } => {
+                Some(select_owned_of(conn, nested, Some(parent_ordinal), keys).await?)
+            }
+            OwnedOrder::Ordinal(_) | OwnedOrder::Key(_) => None,
+        });
+    }
+    // A nested row whose owner has no owned row makes that owner unreadable, as it does when
+    // the owner is read alone.
+    let parents = rows
+        .keys()
+        .chain(nested_tables.iter().flatten().flat_map(BTreeMap::keys))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut rows = rows;
+    Ok(parents
+        .into_iter()
+        .map(|parent| {
+            let nested_rows = nested_tables
+                .iter_mut()
+                .map(|table| {
+                    table
+                        .as_mut()
+                        .map(|table| table.remove(&parent).unwrap_or_default())
+                })
+                .collect();
+            let owned_rows = rows.remove(&parent).unwrap_or_default();
+            let read = nest_owned(owned_rows, nested_rows);
+            (parent, read)
+        })
+        .collect())
+}
+
+/// Owned rows as read: the position nested rows name them by, and their data fields, or `None`
+/// when a field has no field form.
+type PositionedRows = Vec<(Option<i64>, Option<Vec<Field>>)>;
+
+/// The column nested rows name an owned row by, its ordinal.
+fn owned_position(owned: &OwnedTable) -> Option<&'static str> {
+    match owned.order {
         OwnedOrder::Ordinal(ordinal) => Some(ordinal),
         OwnedOrder::Nested { .. } | OwnedOrder::Key(_) => None,
-    };
-    let rows = select_owned(conn, owned, ordinal, parent).await?;
-    let mut parents = Vec::with_capacity(rows.len());
-    for (position, fields) in rows {
-        let Some(fields) = fields else {
-            return Ok(None);
-        };
-        parents.push((position, OwnedRow::flat(fields)));
     }
-    for nested in owned.nested {
+}
+
+/// The owned rows of one owner with their nested rows, one entry per nested table and `None`
+/// for a table that does not nest. `None` when a field has no field form or a nested row names
+/// no owned row.
+fn nest_owned(rows: PositionedRows, nested: Vec<Option<PositionedRows>>) -> Option<Vec<OwnedRow>> {
+    let mut parents = rows
+        .into_iter()
+        .map(|(position, fields)| Some((position, OwnedRow::flat(fields?))))
+        .collect::<Option<Vec<_>>>()?;
+    for nested_rows in nested {
         for (_, row) in &mut parents {
             row.nested.push(Vec::new());
         }
-        let OwnedOrder::Nested { parent_ordinal, .. } = nested.order else {
-            continue;
-        };
-        for (position, fields) in select_owned(conn, nested, Some(parent_ordinal), parent).await? {
-            let Some(fields) = fields else {
-                return Ok(None);
-            };
-            let Some((_, row)) = parents.iter_mut().find(|(at, _)| *at == position) else {
-                return Ok(None);
-            };
+        for (position, fields) in nested_rows.into_iter().flatten() {
+            let fields = fields?;
+            let (_, row) = parents.iter_mut().find(|(at, _)| *at == position)?;
             if let Some(rows) = row.nested.last_mut() {
                 rows.push(OwnedRow::flat(fields));
             }
         }
     }
-    Ok(Some(parents.into_iter().map(|(_, row)| row).collect()))
+    Some(parents.into_iter().map(|(_, row)| row).collect())
+}
+
+/// The select list and order of the rows of one owned table, see [`select_owned`].
+fn owned_select(owned: &OwnedTable, position: Option<&str>) -> (String, String) {
+    let order = owned
+        .order
+        .order_columns()
+        .into_iter()
+        .map(ident)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let position_column = position.map_or_else(|| "NULL".to_string(), ident);
+    let select = format!(
+        "{position_column}, {}",
+        typed_columns(owned.columns.iter().map(|column| column.name))
+    );
+    (select, order)
+}
+
+/// The position and data fields of an owned row selected at column `offset`.
+fn positioned_row(
+    row: &SqliteRow,
+    offset: usize,
+    owned: &OwnedTable,
+) -> Result<(Option<i64>, Option<Vec<Field>>), sqlx::Error> {
+    let fields = read_fields(row, offset + 1, owned.columns.len())?
+        .into_iter()
+        .collect::<Option<Vec<_>>>();
+    Ok((row.try_get(offset)?, fields))
 }
 
 /// Rows of one owned table for an owner in order: the value of `position` when given, and the
@@ -139,34 +251,48 @@ async fn select_owned(
     owned: &OwnedTable,
     position: Option<&str>,
     parent: &str,
-) -> Result<Vec<(Option<i64>, Option<Vec<Field>>)>, sqlx::Error> {
-    let order = owned
-        .order
-        .order_columns()
-        .into_iter()
-        .map(ident)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let position_column = position.map_or_else(|| "NULL".to_string(), ident);
+) -> Result<PositionedRows, sqlx::Error> {
+    let (select, order) = owned_select(owned, position);
     let sql = format!(
-        "SELECT {position_column}, {} FROM {} WHERE {} = ? ORDER BY {order}",
-        typed_columns(owned.columns.iter().map(|column| column.name)),
+        "SELECT {select} FROM {} WHERE {} = ? ORDER BY {order}",
         ident(owned.table),
         ident(owned.parent_column),
     );
-    let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+    sqlx::query(AssertSqlSafe(sql.as_str()))
         .bind(parent)
         .fetch_all(&mut *conn)
-        .await?;
-    rows.iter()
-        .map(|row| {
-            let position: Option<i64> = row.try_get(0)?;
-            let fields = read_fields(row, 1, owned.columns.len())?
-                .into_iter()
-                .collect::<Option<Vec<_>>>();
-            Ok((position, fields))
-        })
+        .await?
+        .iter()
+        .map(|row| positioned_row(row, 0, owned))
         .collect()
+}
+
+/// What [`select_owned`] reads for each owner of `keys`, by owner.
+async fn select_owned_of(
+    conn: &mut SqliteConnection,
+    owned: &OwnedTable,
+    position: Option<&str>,
+    keys: &str,
+) -> Result<BTreeMap<String, PositionedRows>, sqlx::Error> {
+    let (select, order) = owned_select(owned, position);
+    let sql = format!(
+        "SELECT {parent}, {select} FROM {table}
+         WHERE {parent} IN (SELECT value FROM json_each(?)) ORDER BY {parent}, {order}",
+        parent = ident(owned.parent_column),
+        table = ident(owned.table),
+    );
+    let rows = sqlx::query(AssertSqlSafe(sql.as_str()))
+        .bind(keys)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut owners: BTreeMap<String, PositionedRows> = BTreeMap::new();
+    for row in &rows {
+        owners
+            .entry(row.try_get(0)?)
+            .or_default()
+            .push(positioned_row(row, 1, owned)?);
+    }
+    Ok(owners)
 }
 
 /// Whether an owner's owned rows, and its nested rows under each parent row, number their

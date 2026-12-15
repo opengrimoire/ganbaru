@@ -74,9 +74,11 @@ pub fn distractions_load_usage_projection<R: Runtime>(
     runtime::usage_projection(&app)
 }
 
-/// Derive exhaustion from the vault's rules and usage, never from a frontend total.
+/// Derive exhaustion from the vault's `rules` and usage, never from a frontend total. The
+/// publication rechecks that `rules` is still the current revision.
 pub(super) async fn derive_usage_projection<R: Runtime>(
     app: tauri::AppHandle<R>,
+    rules: rule_store::RulesSnapshot,
 ) -> Result<UsageProjection, String> {
     let _guard = READ_GATE
         .try_lock()
@@ -84,7 +86,6 @@ pub(super) async fn derive_usage_projection<R: Runtime>(
     let publication_token = runtime::publication_token(&app)?;
     let vault_id = vault::active_vault_id(&app)?;
     let database_path = vault::active_database_path(&app)?;
-    let rules = rule_store::snapshot(&app).await?;
     if rules.vault_id != vault_id {
         return Err("native usage vault changed before its rules were read".into());
     }

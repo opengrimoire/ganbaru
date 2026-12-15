@@ -249,13 +249,33 @@ fn initialize_pairing<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), Strin
     }
 }
 
+/// Starts the desktop's sync listening at launch. Deciding whether the coordinator listens opens
+/// the vault, so it runs in a task and `setup` returns while the webview boots.
 #[cfg(desktop)]
 pub(crate) fn start_desktop(app: &tauri::AppHandle) -> Result<(), String> {
     if app.state::<PairingManager>().coordinator_pin()?.is_some() {
         receiver::start_enrollment_reconciliation(app.clone());
         return Ok(());
     }
-    tauri::async_runtime::block_on(start_desktop_when_reachable(app))
+    let app = app.clone();
+    spawn_logged(
+        async move { start_desktop_when_reachable(&app).await },
+        "sync coordinator is unavailable",
+    );
+    Ok(())
+}
+
+/// Runs `task` in the background and logs its error with `context`.
+#[cfg(desktop)]
+fn spawn_logged(
+    task: impl Future<Output = Result<(), String>> + Send + 'static,
+    context: &'static str,
+) -> tauri::async_runtime::JoinHandle<()> {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = task.await {
+            eprintln!("{context}: {error}");
+        }
+    })
 }
 
 /// Whether the desktop coordinator listens before the user asks for it. Enrolled devices, a
@@ -1009,6 +1029,27 @@ mod tests {
         assert!(coordinator_needed_at_launch(true, false, false));
         assert!(coordinator_needed_at_launch(false, true, false));
         assert!(coordinator_needed_at_launch(false, false, true));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_launch_start_returns_before_its_task_runs() {
+        let (open, opened) = std::sync::mpsc::channel::<()>();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let task = spawn_logged(
+            async move {
+                let _ = released.await;
+                open.send(()).map_err(|error| error.to_string())
+            },
+            "test task",
+        );
+        assert!(
+            opened.try_recv().is_err(),
+            "the caller returns while the task still waits for the vault"
+        );
+        release.send(()).expect("the task waits");
+        tauri::async_runtime::block_on(task).expect("the task ends");
+        opened.try_recv().expect("the task ran to its end");
     }
 
     #[test]

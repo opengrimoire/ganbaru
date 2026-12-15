@@ -123,7 +123,8 @@ async function waitForCommand(ipc: CountingIpc, command: string, limitMs: number
  *
  * The shell warms up Projects, Settings, Notifications, Quick notes, Notes, Chat, and Music one after another in the
  * background, at the speed their modules load. Settings never finishes loading here, so the warm-up always stops after
- * Projects and what a bench counts does not depend on how far it got.
+ * Projects. Mounting waits for the Projects warm-up's workspace load, since its module imports issue no IPC and on a
+ * busy machine can outlast the quiet wait; otherwise the first workspace load could land inside what a bench counts.
  *
  * @param extraHandlers Answers added to, or replacing, the startup answers, such as a Projects fixture's.
  * @returns The mounted shell with its IPC mock.
@@ -160,6 +161,7 @@ export async function mountMobileShell(extraHandlers: Record<string, IpcHandler>
   const app = mount(MobileApp, { target });
   // The startup notification reconcile runs only after the shell reports its backend ready.
   await waitForCommand(ipc, "quick_notes_upcoming_reminders", 20_000);
+  await waitForCommand(ipc, "projects_load_workspace", 20_000);
   await waitForQuietIpc(ipc, 600, 15_000);
 
   return {

@@ -231,6 +231,7 @@ pub const GROWING_TABLES: &[&str] = &[
     "notes_project_history_dirty",
     "notes_project_history_versions",
     "notes_relation_edges",
+    "notes_search_dirty",
     "notes_search_index",
     "notes_suggestions",
     "notes_sync_repair_pending",

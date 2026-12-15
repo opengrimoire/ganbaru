@@ -404,6 +404,10 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         "notes_project_history_versions",
         Retention("Project history retention prunes old versions."),
     ),
+    vault(
+        "notes_search_dirty",
+        Transient("Emptied by the next Notes search."),
+    ),
     vault("notes_search_fts", SEARCH_INDEX),
     vault("notes_search_index", SEARCH_INDEX),
     vault("notes_search_index_state", INDEX_STATE),

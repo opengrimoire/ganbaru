@@ -81,9 +81,6 @@ const CH3_REASON: &str = "No index leads with reply_thread_id on chat_conversati
 const CH5_CHANNELS: &str = "WITH open_assignment_attention AS";
 const CH5_REASON: &str = "The channel summary read counts messages and threads per channel \
                           through correlated reads; CH5 groups the counts in one read.";
-const NO1_FINGERPRINT: &str = "SELECT 'pages' AS source, COUNT(*) AS source_count";
-const NO1_REASON: &str = "Search fingerprints every Notes table before each query; NO1 \
-                          fingerprints by a maintained revision.";
 const NO9_RELATIONS: &str = "relation_property.data_source_id GROUP BY link.target_page_id";
 const NO9_REASON: &str = "Page open resolves relation links through a view without a usable \
                           index; NO9 bounds the outline and its predicates.";
@@ -240,30 +237,10 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          count.",
     ),
     // Notes.
-    expected("NO1", "notes_pages", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_page_aliases", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_blocks", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_comment_threads", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_comments", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_data_sources", NO1_FINGERPRINT, NO1_REASON),
-    expected("NO1", "notes_databases", NO1_FINGERPRINT, NO1_REASON),
-    expected(
-        "NO1",
-        "notes_data_source_properties",
-        NO1_FINGERPRINT,
-        NO1_REASON,
-    ),
-    expected(
-        "NO1",
-        "notes_data_source_rollup_cache",
-        NO1_FINGERPRINT,
-        NO1_REASON,
-    ),
-    expected(
-        "NO1",
-        "notes_search_index",
-        "SELECT COUNT(*) FROM notes_search_index",
-        "Search counts the whole index to decide whether it is stale; NO1 tracks dirty pages.",
+    accepted(
+        "notes_search_dirty",
+        "EXISTS (SELECT 1 FROM notes_search_dirty)",
+        "An unfiltered EXISTS stops at the first row.",
     ),
     expected(
         "NO2",

@@ -175,3 +175,164 @@ fn triggers_delete_search_rows_by_rowid() {
         }
     });
 }
+
+/// The relation link definition that resolves pairs over every relation property of the vault.
+/// `notes_relation_links` must return the same rows while reading only the properties of one link.
+const LINKS_THROUGH_EVERY_PAIR: &str = "SELECT
+        edge.source_page_id, property.data_source_id, edge.source_property_id, property.name,
+        edge.target_page_id, target_page.parent_data_source_id, edge.created_time
+     FROM notes_relation_edges AS edge
+     JOIN notes_pages AS source_page ON source_page.id = edge.source_page_id
+     JOIN notes_pages AS target_page ON target_page.id = edge.target_page_id
+     JOIN notes_data_source_properties AS property
+       ON property.data_source_id = source_page.parent_data_source_id
+      AND property.property_id = edge.source_property_id
+      AND property.type = 'relation'
+     WHERE target_page.parent_data_source_id = json_extract(property.config, '$.relation.data_source_id')
+     UNION ALL
+     SELECT
+        edge.target_page_id, peer.data_source_id, peer.property_id, peer.name,
+        edge.source_page_id, property.data_source_id, edge.created_time
+     FROM notes_relation_edges AS edge
+     JOIN notes_pages AS source_page ON source_page.id = edge.source_page_id
+     JOIN notes_pages AS target_page ON target_page.id = edge.target_page_id
+     JOIN notes_data_source_properties AS property
+       ON property.data_source_id = source_page.parent_data_source_id
+      AND property.property_id = edge.source_property_id
+      AND property.type = 'relation'
+     JOIN notes_relation_pairs AS pair
+       ON pair.data_source_id = property.data_source_id
+      AND pair.property_id = property.property_id
+     JOIN notes_data_source_properties AS peer
+       ON peer.data_source_id = pair.peer_data_source_id
+      AND peer.property_id = pair.peer_property_id
+     WHERE peer.data_source_id = target_page.parent_data_source_id
+       AND NOT (peer.data_source_id = property.data_source_id
+            AND peer.property_id = property.property_id
+            AND edge.source_page_id = edge.target_page_id)
+     ORDER BY 1, 2, 3, 5, 6, 7";
+
+/// A small deterministic generator, so a failing relation schema can be rebuilt from its seed.
+struct RelationSchemaSeed(u64);
+
+impl RelationSchemaSeed {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % limit as u64).unwrap()
+    }
+}
+
+#[test]
+fn relation_links_equal_the_links_of_every_pair_on_random_schemas() {
+    const SOURCES: [&str; 3] = ["a", "b", "c"];
+    const PROPERTIES: [&str; 4] = ["p", "q", "r", "s"];
+    const PAGES: [&str; 8] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        sqlx::raw_sql("PRAGMA foreign_keys=OFF; PRAGMA ignore_check_constraints=ON")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let triggers: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type = 'trigger'")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        for trigger in triggers {
+            sqlx::query(sqlx::AssertSqlSafe(format!("DROP TRIGGER \"{trigger}\"")))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let mut compared = 0;
+        for seed in 1..=150_u64 {
+            let mut random = RelationSchemaSeed(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            sqlx::raw_sql(
+                "DELETE FROM notes_relation_edges;
+                 DELETE FROM notes_data_source_properties;
+                 DELETE FROM notes_pages;",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let sources = &SOURCES[..=random.below(SOURCES.len())];
+            for source in sources {
+                for property in &PROPERTIES[..=random.below(PROPERTIES.len())] {
+                    let target = sources[random.below(sources.len())];
+                    let synced = PROPERTIES[random.below(PROPERTIES.len())];
+                    let (kind, config) = match random.below(8) {
+                        0 => ("number", "{}".to_string()),
+                        1 | 2 => (
+                            "relation",
+                            format!(r#"{{"relation":{{"data_source_id":"{target}"}}}}"#),
+                        ),
+                        _ => (
+                            "relation",
+                            format!(
+                                r#"{{"relation":{{"data_source_id":"{target}","dual_property":{{"synced_property_id":"{synced}"}}}}}}"#
+                            ),
+                        ),
+                    };
+                    sqlx::query(
+                        "INSERT INTO notes_data_source_properties
+                            (data_source_id, property_id, sync_key, name, type, config, order_key)
+                         VALUES (?1, ?2, ?3, ?3, ?4, ?5, 'a0')",
+                    )
+                    .bind(source)
+                    .bind(property)
+                    .bind(format!("{source}{property}"))
+                    .bind(kind)
+                    .bind(config)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+            }
+            for page in PAGES {
+                sqlx::query(
+                    "INSERT INTO notes_pages (id, parent_type, parent_data_source_id)
+                     VALUES (?, 'data_source_id', ?)",
+                )
+                .bind(page)
+                .bind(sources[random.below(sources.len())])
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            for edge in 0..40 {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO notes_relation_edges
+                        (source_page_id, source_property_id, target_page_id, sync_key, created_time)
+                     VALUES (?, ?, ?, ?, ?)",
+                )
+                .bind(PAGES[random.below(PAGES.len())])
+                .bind(PROPERTIES[random.below(PROPERTIES.len())])
+                .bind(PAGES[random.below(PAGES.len())])
+                .bind(format!("edge-{edge}"))
+                .bind(format!("2026-12-14T00:00:{edge:02}.000Z"))
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            type Link = (String, String, String, String, String, String, String);
+            let expected: Vec<Link> = sqlx::query_as(LINKS_THROUGH_EVERY_PAIR)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            let links: Vec<Link> = sqlx::query_as(
+                "SELECT source_page_id, source_data_source_id, source_property_id,
+                        source_property_name, target_page_id, target_data_source_id, created_time
+                 FROM notes_relation_links
+                 ORDER BY 1, 2, 3, 5, 6, 7",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(links, expected, "seed {seed}");
+            compared += links.len();
+        }
+        assert!(compared > 1_000, "only {compared} links were compared");
+    });
+}

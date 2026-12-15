@@ -191,7 +191,7 @@ describe("row 28: Android return to the foreground", () => {
     vi.unstubAllGlobals();
   });
 
-  it("issues eighteen IPC calls on a return with nothing changed", async () => {
+  it("issues seventeen IPC calls on a return with nothing changed", async () => {
     // The shell installs scroll fades, frame waits, and resize observers, which jsdom does not provide.
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
     vi.stubGlobal("cancelAnimationFrame", (handle: number) => clearTimeout(handle));
@@ -256,8 +256,7 @@ describe("row 28: Android return to the foreground", () => {
     expect(unhandled).toEqual([]);
     // Nothing changed, so the return schedules and cancels nothing and the queue keeps what startup scheduled.
     expect(queues.calendar.size).toBe(scheduledAtStartup);
-    // Both events fire. The in-flight guard folds them into one notification and distractions sequence, while the
-    // Quick notes trash purge runs once per event.
+    // Both events fire. The in-flight guard folds them into one notification, distractions, and trash purge sequence.
     expect([...calls].sort()).toEqual([
       "calendar_load_native_notification_window",
       "calendar_load_native_notification_window",
@@ -274,11 +273,10 @@ describe("row 28: Android return to the foreground", () => {
       "plugin:ganbaru-mobile-notifications|takeCalendarNotificationAction",
       "plugin:ganbaru-mobile-notifications|takeQuickNoteReminderAction",
       "quick_notes_purge_expired_trash",
-      "quick_notes_purge_expired_trash",
       "quick_notes_upcoming_reminders",
       "sync_set_foreground",
     ]);
-    expect(calls).toHaveLength(18);
+    expect(calls).toHaveLength(17);
     expect([...firstReturn].sort()).toEqual([...calls].sort());
   }, 30_000);
 });

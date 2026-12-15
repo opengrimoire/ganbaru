@@ -903,8 +903,8 @@
     };
     const resumeLifecycleSchedulers = (): void => {
       if (document.visibilityState !== "visible" || !backendReady) return;
-      quickNotesTrashPurge?.scheduler.resume();
       if (schedulerResume) return;
+      quickNotesTrashPurge?.scheduler.resume();
       schedulerResume = (async () => {
         await recoverFocusRun();
         await Promise.all([

@@ -5,6 +5,8 @@ mod calendar;
 pub(crate) mod calendar_edit;
 pub(crate) use calendar_edit::{calendar_review_context, commit_calendar_edit};
 mod clock;
+#[cfg(test)]
+pub(crate) use clock::heartbeat_needs_write;
 mod delivery;
 mod effects;
 mod execution;
@@ -252,6 +254,8 @@ struct Owner {
     device_id: Option<String>,
     access: VaultAccess,
     next_heartbeat_ms: i64,
+    /// The device-local date a heartbeat without an open run last reconciled Calendar on.
+    heartbeat_date: Option<chrono::NaiveDate>,
     next_activity_ms: i64,
     next_boundary_ms: Option<i64>,
     /// Whether the last canonical Calendar resolution held a current commitment.
@@ -384,6 +388,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             device_id: None,
             access: VaultAccess::Attached,
             next_heartbeat_ms: 0,
+            heartbeat_date: None,
             next_activity_ms: 0,
             next_boundary_ms: None,
             calendar_commitment: true,
@@ -1061,9 +1066,13 @@ impl Owner {
                 self.execute(&command, observed_now, Some(generation))
                     .await?;
             }
-            Request::Snapshot | Request::Resume { .. } => {
+            read @ (Request::Snapshot | Request::Resume { .. }) => {
                 let now = observed_now?;
-                self.observe(FocusObservation::CalendarChanged, now).await?;
+                // Calendar edits reconcile through the invalidation wake, so a presentation
+                // read only reads; a resume reconciles because the vault may have changed.
+                if matches!(read, Request::Resume { .. }) {
+                    self.observe(FocusObservation::CalendarChanged, now).await?;
+                }
                 let pool = self.pool.as_ref().ok_or_else(|| {
                     error(FocusErrorCode::Unavailable, "Focus vault is unavailable")
                 })?;
@@ -1131,6 +1140,7 @@ impl Owner {
         if !attached {
             self.next_activity_ms = 0;
             self.next_heartbeat_ms = 0;
+            self.heartbeat_date = None;
         }
         Ok(())
     }
@@ -1298,7 +1308,19 @@ impl Owner {
             )
             .await?;
         }
+        let today =
+            ganbaru_civil_time::instant_to_local(now, &ganbaru_civil_time::system_zone()?)?.date();
         let mut heartbeat_due = now >= self.next_heartbeat_ms;
+        if heartbeat_due
+            && !clock::heartbeat_needs_write(
+                self.projection.snapshot.as_ref(),
+                self.heartbeat_date,
+                today,
+            )
+        {
+            heartbeat_due = false;
+            self.next_heartbeat_ms = now + HEARTBEAT_INTERVAL_MS;
+        }
         if calendar_dirty
             || self
                 .next_boundary_ms
@@ -1309,6 +1331,7 @@ impl Owner {
             if heartbeat_due {
                 self.observe(FocusObservation::Heartbeat, now).await?;
                 self.next_heartbeat_ms = now + HEARTBEAT_INTERVAL_MS;
+                self.heartbeat_date = Some(today);
                 heartbeat_due = false;
             } else {
                 self.observe(FocusObservation::CalendarChanged, now).await?;
@@ -1338,6 +1361,7 @@ impl Owner {
         if heartbeat_due {
             self.observe(FocusObservation::Heartbeat, now).await?;
             self.next_heartbeat_ms = now + HEARTBEAT_INTERVAL_MS;
+            self.heartbeat_date = Some(today);
         }
         if now >= self.next_activity_ms {
             let active = self.projection.snapshot.as_ref().is_some_and(|snapshot| {
@@ -1347,7 +1371,7 @@ impl Owner {
                     .is_some_and(|run| run.ended_at_ms.is_none())
             });
             // Automatic admission ignores activity without a current commitment, and
-            // the heartbeat already reconciled expiry and Calendar state this tick.
+            // Calendar state reconciles through its own wakes and the date heartbeat.
             if !active && !self.calendar_commitment {
                 self.next_activity_ms = now + ACTIVITY_RETRY_INTERVAL_MS;
                 self.deliver_effects(now);

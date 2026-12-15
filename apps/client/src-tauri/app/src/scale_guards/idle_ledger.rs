@@ -241,8 +241,17 @@ struct FocusOwner {
     next_boundary_ms: Option<i64>,
     calendar_commitment: bool,
     next_heartbeat_ms: i64,
+    /// The device-local date of the last heartbeat, which the attach observes.
+    heartbeat_date: chrono::NaiveDate,
     next_activity_ms: i64,
     ticked_ms: i64,
+}
+
+fn local_date(now: i64) -> chrono::NaiveDate {
+    let zone = ganbaru_civil_time::system_zone().expect("device zone");
+    ganbaru_civil_time::instant_to_local(now, &zone)
+        .expect("local day")
+        .date()
 }
 
 impl FocusOwner {
@@ -264,6 +273,7 @@ impl FocusOwner {
             next_boundary_ms: boundary,
             calendar_commitment: commitment,
             next_heartbeat_ms: now + focus_runtime::HEARTBEAT_INTERVAL_MS,
+            heartbeat_date: local_date(now),
             next_activity_ms: now + focus_runtime::ACTIVITY_RETRY_INTERVAL_MS,
             ticked_ms: now,
         }
@@ -311,7 +321,21 @@ impl FocusOwner {
         self.ticked_ms = now;
         meter.cost(Owner::Focus).wakes += 1;
         let mut writes = 0;
+        let today = local_date(now);
         let mut heartbeat_due = now >= self.next_heartbeat_ms;
+        if heartbeat_due
+            && !focus_runtime::heartbeat_needs_write(
+                Some(&self.snapshot),
+                Some(self.heartbeat_date),
+                today,
+            )
+        {
+            heartbeat_due = false;
+            self.next_heartbeat_ms = now + focus_runtime::HEARTBEAT_INTERVAL_MS;
+        }
+        if heartbeat_due {
+            self.heartbeat_date = today;
+        }
         if self
             .next_boundary_ms
             .is_some_and(|boundary| now >= boundary)
@@ -800,11 +824,11 @@ fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
 
 /// Target: no SQL, no write, and no process in the whole hour.
 const STANDALONE_IDLE: Ledger = [
-    cost(240, 1_200, 240, 0, 0, 0),
+    cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(720, 10_080, 0, 0, 0, 0),
     cost(720, 6_480, 0, 0, 0, 0),
-    cost(358, 358, 0, 0, 0, 0),
+    cost(119, 119, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
     cost(60, 660, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -854,11 +878,11 @@ const PAIRED_FOCUS: Ledger = [
 
 /// The start of [`PAIRED_IDLE`], with its targets.
 const PAIRED_IDLE_GATE: Ledger = [
-    cost(20, 100, 20, 0, 0, 0),
+    cost(20, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(60, 840, 0, 0, 0, 0),
     cost(60, 180, 0, 0, 0, 0),
-    cost(23, 6_670, 0, 0, 132, 23),
+    cost(4, 1_160, 0, 0, 41, 4),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 5, 0, 0, 0),
     cost(1, 0, 0, 0, 0, 0),

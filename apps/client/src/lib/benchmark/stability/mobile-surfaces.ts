@@ -22,7 +22,7 @@ function pressBar(destination: string): void {
 
 /** Closes what is on top, as Android's Back does. */
 function goBack(): void {
-  if (!getMobileBackStack().consume()) throw new Error("nothing is open to go back from");
+  if (!getMobileBackStack(() => true).consume()) throw new Error("nothing is open to go back from");
 }
 
 function showInTab(view: View): void {

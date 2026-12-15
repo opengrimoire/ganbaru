@@ -63,9 +63,11 @@
     onClose();
   }
 
+  const mobileBackStack = getMobileBackStack();
+
   onMount(() => {
     const deactivateBack = platformHasCapability(BUILD_PLATFORM_PROFILE, "system.android-back")
-      ? getMobileBackStack().activate({ handle: onClose })
+      ? mobileBackStack.activate({ handle: onClose })
       : () => undefined;
     const deactivateKeyboard = activateModalKeyboardLayer(handleKeydown);
     let deactivateFocus = (): void => undefined;

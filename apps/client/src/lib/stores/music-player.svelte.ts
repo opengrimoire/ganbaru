@@ -173,7 +173,7 @@ class MusicPlayerStore {
   private readonly artworkPresenter = createMusicArtworkPresenter({ state: this, hostedMedia: this.hostedMediaController, load: loadTrackArtwork });
   private readonly client = new NativeMusicSessionClient({
     snapshot: (snapshot) => this.applySnapshot(snapshot), effect: (effect) => this.applyEffect(effect), error: (error) => this.reportError(error),
-    resetProjection: () => this.clearNativePresentation(),
+    resetProjection: () => this.clearNativePresentation(), unsettled: () => this.syncObservation(),
   });
   private readonly youtubeAdapter = createMusicYouTubeAdapter({
     state: this, playback: this.browserPlayback, loadRuntime: this.loadRuntime, effectiveVolume: () => this.effectiveVolume(),
@@ -334,14 +334,36 @@ class MusicPlayerStore {
     this.unsubscribeVault = onActiveVaultIdentityChange((previous, next) => {
       if (previous !== next && next) {
         this.stopBrowser(); this.client.reset();
-        void this.connect().catch((error: unknown) => this.reportError(error));
+        void this.connect().catch((error: unknown) => this.reportError(error)).finally(() => this.syncObservation());
       }
     });
-    void this.connect().catch((error: unknown) => this.reportError(error));
-    this.observationTimer = setInterval(() => {
-      void this.heartbeat();
-      if (this.isYouTubeActive) this.youtubeAdapter.post({ action: "snapshot" });
-    }, BROWSER_OBSERVATION_MS);
+    void this.connect().catch((error: unknown) => this.reportError(error)).finally(() => this.syncObservation());
+  }
+
+  /**
+   * Whether the one second observation loop has work: browser playback in this window, whose host lease and position
+   * reports it renews, or a lost native connection, frame read, or acknowledgement to retry. Otherwise native frames
+   * arrive on their own and an idle window sends no Music IPC.
+   */
+  private get needsObservation(): boolean {
+    if (!this.initialized) return false;
+    if (this.client.needsRetry) return true;
+    const status = this.native?.status;
+    return this.decodesBrowserMedia && this.native?.backend === "browser" && this.currentSource !== null
+      && (status === "playing" || status === "loading");
+  }
+
+  private syncObservation(): void {
+    const needed = this.needsObservation;
+    if (needed && this.observationTimer === null) {
+      this.observationTimer = setInterval(() => {
+        void this.heartbeat();
+        if (this.isYouTubeActive) this.youtubeAdapter.post({ action: "snapshot" });
+      }, BROWSER_OBSERVATION_MS);
+    } else if (!needed && this.observationTimer !== null) {
+      clearInterval(this.observationTimer);
+      this.observationTimer = null;
+    }
   }
 
   private async connect(): Promise<void> {
@@ -393,7 +415,7 @@ class MusicPlayerStore {
       void this.observationSender.retry();
     }
     catch (error) { this.reportError(error); }
-    finally { this.isHeartbeatRunning = false; }
+    finally { this.isHeartbeatRunning = false; this.syncObservation(); }
   }
   private reportError(error: unknown): void {
     console.error("Music player command failed.", error);
@@ -414,6 +436,7 @@ class MusicPlayerStore {
     this.snapshot = { ...this.snapshot, status: "idle", positionMs: 0, durationMs: null, error: null };
     this.playerError = null; this.sourceActionBusy = false; this.volumeRequest = null;
     this.externalControls.updateBrowser();
+    this.syncObservation();
   }
 
   private applySnapshot(value: NativeMusicSnapshot): void {
@@ -451,6 +474,7 @@ class MusicPlayerStore {
     if (value.queue) this.presentQueue();
     this.presentArtwork(value);
     this.externalControls.updateBrowser();
+    this.syncObservation();
   }
 
   /**

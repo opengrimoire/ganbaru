@@ -6,12 +6,13 @@ import type {
 
 type Identified = { id: string };
 
+/** Upserts `changed` by key, keeping the same array when nothing changes so its index stays cached. */
 function upsertByKey<T>(
-  current: readonly T[],
+  current: T[],
   changed: readonly T[],
   key: (value: T) => string,
 ): T[] {
-  if (changed.length === 0) return current.slice();
+  if (changed.length === 0) return current;
   const changedByKey = new Map(changed.map((value) => [key(value), value]));
   const result = current.map((value) => changedByKey.get(key(value)) ?? value);
   const currentKeys = new Set(current.map(key));
@@ -21,12 +22,12 @@ function upsertByKey<T>(
   return result;
 }
 
-function upsertById<T extends Identified>(current: readonly T[], changed: readonly T[]): T[] {
+function upsertById<T extends Identified>(current: T[], changed: readonly T[]): T[] {
   return upsertByKey(current, changed, (value) => value.id);
 }
 
 /** A delayed command or receipt must not replace a newer native revision. */
-function upsertRevisioned<T extends Identified & { revision?: number }>(current: readonly T[], changed: readonly T[]): T[] {
+function upsertRevisioned<T extends Identified & { revision?: number }>(current: T[], changed: readonly T[]): T[] {
   const currentById = new Map(current.map((task) => [task.id, task]));
   return upsertById(current, changed.filter((task) => {
     const existing = currentById.get(task.id);

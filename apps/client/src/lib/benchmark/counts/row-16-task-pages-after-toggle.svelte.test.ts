@@ -6,8 +6,8 @@
  * Drives the real Projects store and the real task query controller, hosted with the effects `ProjectsView.svelte`
  * runs, over the counting IPC mock and a 5,000-task fixture. Five list pages load through the controller's own
  * `loadNextList`; then the real `toggleTaskDone` commits through `projects_apply_task_bulk`. The commit bumps the
- * store's task mutation revision, which is part of the controller's query key, so the first page reloads and
- * replaces the loaded pages.
+ * store's task mutation revision, which is part of the controller's query key, so the list reloads once with
+ * every loaded row in one read and the five pages stay.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { getProjects } from "$lib/stores/projects.svelte";
@@ -30,7 +30,7 @@ describe("row 16: task pages kept after marking a task done", () => {
     ipc = undefined;
   });
 
-  it("keeps the first page of five after one task on the third page is marked done", async () => {
+  it("keeps all five pages after one task on the third page is marked done", async () => {
     const fixture = largeProjectFixture();
     const [projectId] = fixture.projectIds;
     if (!projectId) throw new Error("fixture has no project");
@@ -74,9 +74,9 @@ describe("row 16: task pages kept after marking a task done", () => {
       pageReloads,
     });
     expect(pageReloads).toBe(1);
-    expect(shownAfter).toBe(LIST_PAGE_SIZE);
-    expect(pagesKept).toBe(1);
-    expect(heldAfter).toBe(LIST_PAGE_SIZE + 1);
+    expect(shownAfter).toBe(PAGES_BEFORE_TOGGLE * LIST_PAGE_SIZE);
+    expect(pagesKept).toBe(PAGES_BEFORE_TOGGLE);
+    expect(heldAfter).toBe(PAGES_BEFORE_TOGGLE * LIST_PAGE_SIZE);
     expect(ipc.unhandled()).toEqual([]);
   });
 });

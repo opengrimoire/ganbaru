@@ -1036,15 +1036,19 @@ function readRecoveryText(value: unknown, label: string): SyncRecoveryText {
 }
 
 /** A notice the sync service sends to subscribed WebViews. */
-export type SyncNotice = { kind: "status"; status: SyncStatusView } | { kind: "applied"; tables: string[] };
+export type SyncNotice =
+  | { kind: "status"; status: SyncStatusView }
+  | { kind: "applied"; tables: string[] }
+  | { kind: "collaboration" };
 
-const SYNC_NOTICE_KINDS = ["status", "applied"] as const;
+const SYNC_NOTICE_KINDS = ["status", "applied", "collaboration"] as const;
 
 /** Validates a notice from the sync subscription channel. */
 export function mapSyncNotice(value: unknown): SyncNotice {
   const row = readRecord(value, "sync notice");
   const kind = readEnum(row.kind, SYNC_NOTICE_KINDS, "sync notice.kind");
   if (kind === "status") return { kind, status: mapSyncStatus(row.status) };
+  if (kind === "collaboration") return { kind };
   return { kind, tables: readArray(row.tables, "sync notice.tables", readString) };
 }
 
@@ -1496,4 +1500,20 @@ export function listenSyncApplied(onApplied: (tables: string[]) => void): Promis
   return listenSyncNotices((notice) => {
     if (notice.kind === "applied") onApplied(notice.tables);
   });
+}
+
+/**
+ * Runs `onChange` when collaboration state may have changed: the Android shell's collaboration notice, or replicated
+ * changes to collaboration or contact tables.
+ */
+export function listenSyncCollaboration(onChange: () => void): Promise<() => void> {
+  return listenSyncNotices((notice) => {
+    if (notice.kind === "collaboration") onChange();
+    else if (notice.kind === "applied" && notice.tables.some(isCollaborationTable)) onChange();
+  });
+}
+
+/** Whether a replicated table holds collaboration records, shared space rows, or contacts. */
+function isCollaborationTable(table: string): boolean {
+  return table.startsWith("collab") || table.startsWith("contact");
 }

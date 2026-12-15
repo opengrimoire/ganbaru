@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildProjectLoadedDataIndex,
   createProjectLoadedDataIndexReader,
+  type ProjectLoadedDataIndex,
 } from "./loaded-data-index";
 import * as indexed from "./queries";
 import { applyProjectMutation } from "./mutations";
@@ -352,5 +353,81 @@ describe("ProjectLoadedDataIndex", () => {
     selectors.taskById("task-parent");
     selectors.tasksForProject("project-a");
     expect(builds).toBe(2);
+  });
+
+  /** Every map and list of an index as plain data, with each row named by its identity, shared across calls. */
+  const rowName = new Map<object, string>();
+  function indexContents(index: ProjectLoadedDataIndex): Record<string, unknown> {
+    const name = (value: unknown): unknown => {
+      if (value instanceof Map) return [...value.entries()].map(([key, entry]) => [key, name(entry)]).sort();
+      if (value instanceof Set) return [...value].sort();
+      if (Array.isArray(value)) return value.map(name);
+      if (typeof value === "object" && value !== null) {
+        const existing = rowName.get(value);
+        if (existing) return existing;
+        const named = `row-${rowName.size}:${JSON.stringify(value)}`;
+        rowName.set(value, named);
+        return named;
+      }
+      return value;
+    };
+    return Object.fromEntries(Object.entries(index)
+      .filter(([key, value]) => key !== "source" && typeof value !== "function")
+      .map(([key, value]) => [key, name(value)]));
+  }
+
+  function patchTasks(snapshot: ProjectsSnapshot, tasks: ProjectTask[]): ProjectsSnapshot {
+    return applyProjectMutation(snapshot, {
+      changed: { ...emptySnapshot(), tasks },
+      removals: [],
+      calendarEventProjectAssignments: [],
+    });
+  }
+
+  it("keeps an updated index equal to a fresh build across task edits, moves, archives, and removals", () => {
+    let snapshot: ProjectsSnapshot = { ...nestedFixture(), tasks: [...nestedFixture().tasks, ...denseFixture(40).tasks] };
+    const reader = createProjectLoadedDataIndexReader();
+    reader.read(snapshot);
+    const at = (id: string) => snapshot.tasks.find((value) => value.id === id)!;
+    const steps: Array<(current: ProjectsSnapshot) => ProjectsSnapshot> = [
+      (current) => patchTasks(current, [{ ...at("dense-3"), title: "Renamed" }]),
+      (current) => patchTasks(current, [{ ...at("dense-4"), statusId: "status-retired", sectionOrderKey: "000000" }]),
+      (current) => patchTasks(current, [{ ...at("dense-5"), sectionId: "section-a", parentTaskId: "task-parent" }]),
+      (current) => patchTasks(current, [{ ...at("dense-6"), archivedAt: updatedAt }, { ...at("task-archived"), archivedAt: undefined }]),
+      (current) => patchTasks(current, [{ ...at("dense-7"), projectId: "project-c", priority: "priority-gone" }]),
+      (current) => patchTasks(current, [task("added", "project-a", "section-b", "status-gone", 7)]),
+      (current) => ({ ...current, tasks: current.tasks.filter((value) => value.id !== "task-retired") }),
+      (current) => ({ ...current, tasks: current.tasks.filter((value) => value.id !== "dense-4" && value.id !== "added") }),
+      (current) => ({ ...current, tasks: current.tasks.map((value) => ({ ...value, title: `${value.title}!` })) }),
+    ];
+    for (const step of steps) {
+      snapshot = step(snapshot);
+      expect(indexContents(reader.read(snapshot))).toEqual(indexContents(buildProjectLoadedDataIndex(snapshot)));
+      compareEverySelector(snapshot);
+    }
+  });
+
+  it("updates a constant number of map entries for one task change, whatever the number of loaded tasks", () => {
+    const writesForOneChange = (count: number) => {
+      const snapshot = denseFixture(count);
+      const reader = createProjectLoadedDataIndexReader();
+      const before = reader.read(snapshot);
+      const next = patchTasks(snapshot, [{ ...snapshot.tasks[count / 2]!, statusId: "status-done", title: "Done" }]);
+      const mapSet = vi.spyOn(Map.prototype, "set");
+      try {
+        const after = reader.read(next);
+        expect(after.tagById).toBe(before.tagById);
+        expect(after.sectionById).toBe(before.sectionById);
+        expect(after.statusById).toBe(before.statusById);
+        return { mapWrites: mapSet.mock.calls.length };
+      } finally {
+        mapSet.mockRestore();
+      }
+    };
+    const small = writesForOneChange(1_000);
+    const large = writesForOneChange(8_000);
+
+    expect(large.mapWrites).toBe(small.mapWrites);
+    expect(small.mapWrites).toBeLessThan(32);
   });
 });

@@ -690,3 +690,188 @@ fn task_view_counts_a_person_only_value_as_filled() {
         assert_eq!(owner.filled, 1);
     });
 }
+
+/// Seeds `count` tasks whose sort fields repeat and go missing, so every sort key has ties and NULLs.
+async fn insert_paging_fixture(pool: &sqlx::SqlitePool, count: usize) {
+    insert_project_graph_fixture(pool).await;
+    sqlx::raw_sql("DELETE FROM project_tasks;
+        INSERT INTO project_statuses (id, project_id, name, category, order_key, terminal) VALUES ('status-b', 'project-a', 'Doing', 'active', 'a2', 0);
+        INSERT INTO project_priorities (id, project_id, name, color, order_key, sync_key) VALUES ('high', 'project-a', 'High', 1, 'a1', 'priority-high'), ('low', 'project-a', 'Low', 2, 'a2', 'priority-low');
+        INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key) VALUES ('points', 'project-a', 'Points', 'number', 'a1');")
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    for index in 0..count {
+        let id = format!("task-{index:05}");
+        let parent = (index % 11 == 3 && index > 3).then(|| format!("task-{:05}", index - 3));
+        let due_date = (index % 4 != 0).then(|| format!("2026-07-{:02}", 1 + index % 5));
+        let due_time = (index % 8 == 1).then(|| format!("{:02}:00", 8 + index % 3));
+        let start_date = (index % 3 == 0).then(|| format!("2026-06-{:02}", 1 + index % 4));
+        let estimate = (index % 5 != 0).then_some((1 + index % 6) as i64 * 15);
+        sqlx::query(
+            "INSERT INTO project_tasks
+             (id, project_id, section_id, status_id, parent_task_id, title, priority, estimate_minutes,
+              due_date, due_time, start_date, section_order_key, status_order_key, created_at, updated_at)
+             VALUES (?, 'project-a', 'section-a', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(if index % 2 == 0 { "status-a" } else { "status-b" })
+        .bind(parent)
+        .bind(format!("Task {}", ["alpha", "Beta", "gamma", "alpha"][index % 4]))
+        .bind(["high", "low", "normal"][index % 3])
+        .bind(estimate)
+        .bind(due_date)
+        .bind(due_time)
+        .bind(start_date)
+        .bind(crate::order::rank_key(index % 17).unwrap().into_string())
+        .bind(crate::order::rank_key(index % 13).unwrap().into_string())
+        .bind(format!("2026-05-{:02}T00:00:00.000Z", 1 + index % 7))
+        .bind(format!("2026-05-{:02}T00:00:00.000Z", 1 + index % 9))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        if index % 3 != 2 {
+            sqlx::query(
+                "INSERT INTO project_custom_field_values (task_id, field_id, sync_key, number_value) VALUES (?, 'points', ?, ?)",
+            )
+            .bind(&id)
+            .bind(format!("points-{id}"))
+            .bind((index % 4) as f64)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+    }
+    tx.commit().await.unwrap();
+}
+
+/// Every id of `request`, read page by page through the cursor.
+async fn paged_ids(pool: &sqlx::SqlitePool, mut request: ProjectTaskViewRequest) -> Vec<String> {
+    let mut ids = Vec::new();
+    loop {
+        let page = load_task_view(pool, request.clone()).await.unwrap();
+        ids.extend(page.tasks.iter().map(|task| task.id.clone()));
+        match page.next_cursor {
+            Some(cursor) => request.cursor = Some(cursor),
+            None => return ids,
+        }
+    }
+}
+
+#[test]
+fn task_view_pages_join_into_the_single_read_order_for_every_sort() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_paging_fixture(&pool, 157).await;
+        let modes = [
+            "manual",
+            "title",
+            "start",
+            "status",
+            "section",
+            "priority",
+            "due",
+            "scheduled",
+            "created",
+            "updated",
+            "estimate",
+            "custom:points",
+        ];
+        for mode in modes {
+            for direction in ["asc", "desc"] {
+                let mut whole = list_task_view_request(1_000);
+                whole.sort_mode = mode.to_string();
+                whole.sort_direction = direction.to_string();
+                let expected = load_task_view(&pool, whole.clone()).await.unwrap();
+                assert_eq!(expected.tasks.len(), 157, "{mode} {direction}");
+                assert!(expected.next_cursor.is_none());
+                let expected: Vec<_> = expected.tasks.iter().map(|task| task.id.clone()).collect();
+                for page_size in [1, 7, 50] {
+                    let mut paged = whole.clone();
+                    paged.page_size = page_size;
+                    assert_eq!(
+                        paged_ids(&pool, paged).await,
+                        expected,
+                        "{mode} {direction} pages of {page_size}"
+                    );
+                }
+            }
+        }
+        let mut board = list_task_view_request(50);
+        board.view = ProjectViewId::Kanban;
+        for direction in ["asc", "desc"] {
+            board.sort_direction = direction.to_string();
+            let first = load_task_view(&pool, board.clone()).await.unwrap();
+            for column in &first.column_counts {
+                let expected = column_ids(&pool, &board, &column.status_id).await;
+                assert_eq!(expected.len() as i64, column.count);
+                let mut paged = board.clone();
+                paged.page_size = 3;
+                assert_eq!(
+                    column_ids(&pool, &paged, &column.status_id).await,
+                    expected,
+                    "column {} {direction}",
+                    column.status_id
+                );
+            }
+        }
+    });
+}
+
+/// Every id of one Kanban column, read page by page through its column cursor.
+async fn column_ids(
+    pool: &sqlx::SqlitePool,
+    board: &ProjectTaskViewRequest,
+    status_id: &str,
+) -> Vec<String> {
+    let mut request = board.clone();
+    let mut ids = Vec::new();
+    loop {
+        let page = load_task_view(pool, request.clone()).await.unwrap();
+        ids.extend(
+            page.tasks
+                .iter()
+                .filter(|task| task.status_id == status_id)
+                .map(|task| task.id.clone()),
+        );
+        let cursor = page
+            .column_counts
+            .iter()
+            .find(|count| count.status_id == status_id)
+            .and_then(|count| count.next_cursor.clone());
+        match cursor {
+            Some(cursor) => {
+                request.column_cursors = HashMap::from([(status_id.to_string(), cursor)]);
+            }
+            None => return ids,
+        }
+    }
+}
+
+/// Prints the read time of list pages 1 and 5 for the sort modes, for the PR2 scoreboard.
+#[test]
+#[ignore = "timing probe"]
+fn task_view_page_timing_probe() {
+    block_on(async {
+        for count in [1_000, 5_000, 20_000] {
+            let pool = migrated_memory_pool().await;
+            insert_paging_fixture(&pool, count).await;
+            for mode in ["manual", "due", "title", "custom:points"] {
+                let mut request = list_task_view_request(100);
+                request.sort_mode = mode.to_string();
+                let mut timings = Vec::new();
+                for _ in 0..5 {
+                    let started = std::time::Instant::now();
+                    let page = load_task_view(&pool, request.clone()).await.unwrap();
+                    timings.push(started.elapsed().as_secs_f64() * 1_000.0);
+                    request.cursor = page.next_cursor;
+                }
+                println!(
+                    "[probe] tasks={count} sort={mode} page1={:.1}ms page5={:.1}ms",
+                    timings[0], timings[4]
+                );
+            }
+        }
+    });
+}

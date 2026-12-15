@@ -65,3 +65,5 @@ pub(crate) use service::{
 pub(crate) use status::SyncSubscribers;
 #[cfg(desktop)]
 pub(crate) use status::emit_applied;
+#[cfg(mobile)]
+pub(crate) use status::emit_collaboration;

@@ -835,3 +835,166 @@ fn window_selection_reaches_events_only_through_indexes() {
         pool.close().await;
     });
 }
+
+/// The deliveries the Android scheduler builds from a window, as `buildNativeCalendarNotifications` does before
+/// its cap: `(fire time, occurrence id)` for each distinct offset of each occurrence that is not cancelled.
+fn scheduler_deliveries(result: &NativeCalendarWindow, now_ms: i64) -> Vec<(i64, String)> {
+    let mut deliveries = Vec::new();
+    for occurrence in &result.occurrences {
+        let event = result
+            .events
+            .iter()
+            .find(|event| event.id == occurrence.template_id)
+            .unwrap();
+        let status = occurrence
+            .override_id
+            .as_deref()
+            .and_then(|id| result.overrides.iter().find(|row| row.id == id))
+            .and_then(|row| row.status.as_deref())
+            .unwrap_or(&event.status);
+        let Some(text) = event.notifications.as_deref() else {
+            continue;
+        };
+        if status == "cancelled" {
+            continue;
+        }
+        let offsets: BTreeSet<i64> = serde_json::from_str::<Vec<i64>>(text)
+            .unwrap()
+            .into_iter()
+            .filter(|minutes| *minutes >= 0)
+            .collect();
+        // The test window renders in UTC, so an all-day start is midnight UTC of its date.
+        let start_ms = DateTime::parse_from_rfc3339(&occurrence.start_time)
+            .unwrap()
+            .timestamp_millis();
+        for minutes in offsets {
+            let deadline = start_ms - minutes * 60_000;
+            if deadline < now_ms - NOTIFICATION_CATCH_UP_MS {
+                continue;
+            }
+            deliveries.push((
+                deadline.max(now_ms + NOTIFICATION_MIN_FUTURE_MS),
+                occurrence.id.clone(),
+            ));
+        }
+    }
+    deliveries.sort();
+    deliveries
+}
+
+#[test]
+fn notification_window_keeps_every_occurrence_of_the_earliest_deliveries_on_recurring_heavy_data() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("DELETE FROM calendar_events;
+            INSERT INTO calendar_events(id, title, start_time, end_time, timezone, calendar_id, all_day, rrule, status) VALUES
+              ('standup', 'Standup', '2025-06-02T09:00:00Z', '2025-06-02T09:15:00Z', 'UTC', 'native-calendar', 0, 'FREQ=DAILY', 'confirmed'),
+              ('lunch', 'Lunch', '2025-06-02T12:00:00Z', '2025-06-02T13:00:00Z', 'Europe/Madrid', 'native-calendar', 0, 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'confirmed'),
+              ('review', 'Review', '2025-06-06T16:00:00Z', '2025-06-06T17:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=WEEKLY', 'confirmed'),
+              ('journal', 'Journal', '2025-06-01', '2025-06-02', 'UTC', 'native-calendar', 1, 'FREQ=DAILY', 'confirmed'),
+              ('ended', 'Ended', '2025-01-01T08:00:00Z', '2025-01-01T09:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=DAILY;UNTIL=20260301T000000Z', 'confirmed'),
+              ('called-off', 'Called off', '2026-02-01T10:00:00Z', '2026-02-01T11:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=DAILY', 'cancelled'),
+              ('far-reminder', 'Trip', '2026-11-20T08:00:00Z', '2026-11-20T09:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+              ('late-single', 'Dentist', '2026-09-01T08:00:00Z', '2026-09-01T09:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed');
+            INSERT INTO calendar_event_notifications(id, event_id, offset_minutes) VALUES
+              ('a', 'standup', 10), ('b', 'standup', 0), ('c', 'standup', 10), ('d', 'lunch', 30), ('e', 'lunch', 1440),
+              ('f', 'review', 10080), ('g', 'review', -5), ('h', 'journal', 0), ('i', 'journal', 600), ('j', 'ended', 5),
+              ('k', 'called-off', 0), ('l', 'far-reminder', 432000), ('m', 'late-single', 15);
+            INSERT INTO calendar_event_overrides(id, parent_event_id, recurrence_id, status) VALUES
+              ('skip', 'standup', '2026-01-08T09:00:00Z', 'cancelled'),
+              ('back', 'called-off', '2026-02-03T10:00:00Z', 'confirmed');")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let window = window("2026-01-04", "2027-01-05");
+        let read_window = async || {
+            let mut tx = pool.begin().await.unwrap();
+            let source = read(&mut tx, &window, WindowPurpose::Notifications, false)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            source.expand(&window).unwrap()
+        };
+        for now in [
+            "2026-01-05T08:59:59.000Z",
+            "2026-01-07T23:30:00.000Z",
+            "2026-06-15T12:00:00.000Z",
+        ] {
+            let now_ms = DateTime::parse_from_rfc3339(now)
+                .unwrap()
+                .timestamp_millis();
+            let whole = read_window().await;
+            let mut trimmed = read_window().await;
+            trimmed.keep_earliest_deliveries(now_ms);
+
+            let expected = scheduler_deliveries(&whole, now_ms);
+            assert!(expected.len() > NOTIFICATION_DELIVERY_CAP, "{now}");
+            let cap_fire = expected[NOTIFICATION_DELIVERY_CAP - 1].0;
+            let needed: BTreeSet<&str> = expected
+                .iter()
+                .filter(|(fire, _)| *fire <= cap_fire)
+                .map(|(_, id)| id.as_str())
+                .collect();
+            let kept: BTreeSet<&str> = trimmed
+                .occurrences
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect();
+            assert!(
+                needed.is_subset(&kept),
+                "{now}: {:?}",
+                needed.difference(&kept).collect::<Vec<_>>()
+            );
+            // Every delivery the scheduler could keep is kept, with the same fire time, so its earliest deliveries
+            // are the ones the whole window gives.
+            let kept_deliveries = scheduler_deliveries(&trimmed, now_ms);
+            assert_eq!(
+                kept_deliveries
+                    .iter()
+                    .filter(|(fire, _)| *fire <= cap_fire)
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .filter(|(fire, _)| *fire <= cap_fire)
+                    .collect::<Vec<_>>(),
+                "{now}"
+            );
+            assert!(
+                trimmed.occurrences.len() <= NOTIFICATION_DELIVERY_CAP + 8,
+                "{now}: kept {} of {}",
+                trimmed.occurrences.len(),
+                whole.occurrences.len()
+            );
+            assert!(trimmed.overrides.iter().all(|row| {
+                kept.iter()
+                    .any(|id| id.starts_with(row.parent_event_id.as_str()))
+            }));
+        }
+    });
+}
+
+#[test]
+fn notification_window_keeps_everything_when_fewer_deliveries_than_the_cap_are_certain() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("INSERT INTO calendar_event_notifications(id, event_id, offset_minutes) VALUES('notice', 'series', 10);")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let window = window("2024-03-09", "2024-03-15");
+        let mut tx = pool.begin().await.unwrap();
+        let source = read(&mut tx, &window, WindowPurpose::Notifications, false)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut result = source.expand(&window).unwrap();
+        let before = result.occurrences.len();
+        result.keep_earliest_deliveries(
+            DateTime::parse_from_rfc3339("2024-03-01T00:00:00Z")
+                .unwrap()
+                .timestamp_millis(),
+        );
+        assert_eq!(result.occurrences.len(), before);
+        assert_eq!(result.events.len(), 1);
+    });
+}

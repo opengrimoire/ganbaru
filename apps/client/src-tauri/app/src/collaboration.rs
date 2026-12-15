@@ -343,11 +343,32 @@ async fn send_contact_answers<R: Runtime>(
     .await
 }
 
-/// Tells every window that collaboration state changed.
+/// Tells every window that collaboration state changed. Android windows hear it as a sync
+/// notice, since their bundle keeps the event module out.
 pub(crate) fn emit_changed<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = app.emit(COLLABORATION_CHANGED_EVENT, ()) {
         eprintln!("collaboration: emit the change event: {error}");
     }
+    #[cfg(mobile)]
+    crate::sync::emit_collaboration(app);
+}
+
+/// Forwards the changes the sync service notes to collaboration state, such as a join pass or a
+/// space pass, to the windows for as long as the app runs. The desktop mailbox loop forwards
+/// them itself.
+#[cfg(any(mobile, test))]
+pub(crate) fn forward_sync_changes<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Manager;
+    let app = app.clone();
+    let mut changes = app
+        .state::<crate::sync::SyncRuntime>()
+        .collaboration_changes();
+    tauri::async_runtime::spawn(async move {
+        // The sync runtime lives as long as the app, so this ends only at shutdown.
+        while changes.changed().await.is_ok() {
+            emit_changed(&app);
+        }
+    });
 }
 
 /// Publishes this person's member directory rows from the current profile, then the scope

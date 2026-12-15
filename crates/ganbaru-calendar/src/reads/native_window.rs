@@ -225,6 +225,152 @@ impl NativeCalendarWindow {
             text_units(&value).saturating_mul(FRONTEND_BYTES_PER_TEXT_UNIT) <= MAX_EXPORT_BYTES
         })
     }
+
+    /// Keeps only the occurrences that can hold one of the earliest
+    /// [`NOTIFICATION_DELIVERY_CAP`] reminder deliveries after `now_ms`, with the templates and
+    /// children they use.
+    ///
+    /// The Android scheduler keeps the earliest deliveries by fire time, so a delivery can be
+    /// among them only when it fires no later than the cap-th delivery that certainly fires. The
+    /// bounds are conservative: an all-day start is known only to within
+    /// [`ALL_DAY_START_SLACK_MS`], and the scheduler reads its clock up to
+    /// [`NOTIFICATION_READ_LAG_MS`] later. Whatever this keeps is a superset of what the scheduler
+    /// keeps, so its scheduled set is the one the whole window gives.
+    pub fn keep_earliest_deliveries(&mut self, now_ms: i64) {
+        let events: HashMap<&str, &DbCalendarEventRow> = self
+            .events
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect();
+        let overrides: HashMap<&str, &DbOverrideRow> = self
+            .overrides
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect();
+        let bounds: Vec<DeliveryBounds> = self
+            .occurrences
+            .iter()
+            .map(|occurrence| delivery_bounds(occurrence, &events, &overrides))
+            .collect();
+        let earliest_certain = now_ms.saturating_add(NOTIFICATION_READ_LAG_MS);
+        let mut certain: Vec<i64> = bounds
+            .iter()
+            .filter_map(|bounds| match bounds {
+                DeliveryBounds::Known(deadlines) => Some(deadlines),
+                DeliveryBounds::Unknown => None,
+            })
+            .flatten()
+            .filter(|(earliest, _)| *earliest >= earliest_certain)
+            .map(|(_, latest)| *latest)
+            .collect();
+        if certain.len() < NOTIFICATION_DELIVERY_CAP {
+            return;
+        }
+        let (_, cap_latest, _) = certain.select_nth_unstable(NOTIFICATION_DELIVERY_CAP - 1);
+        let cutoff = (*cap_latest).max(earliest_certain.saturating_add(NOTIFICATION_MIN_FUTURE_MS));
+        let oldest_kept = now_ms.saturating_sub(NOTIFICATION_CATCH_UP_MS);
+        let mut keep = bounds.iter().map(|bounds| match bounds {
+            DeliveryBounds::Unknown => true,
+            DeliveryBounds::Known(deadlines) => deadlines
+                .iter()
+                .any(|(earliest, latest)| *earliest <= cutoff && *latest >= oldest_kept),
+        });
+        self.occurrences.retain(|_| keep.next().unwrap_or(true));
+        let used: HashSet<String> = self
+            .occurrences
+            .iter()
+            .map(|row| row.template_id.clone())
+            .collect();
+        self.events.retain(|row| used.contains(&row.id));
+        self.overrides
+            .retain(|row| used.contains(&row.parent_event_id));
+        self.attendees.retain(|row| used.contains(&row.event_id));
+        self.shortened_text
+            .retain(|row| used.contains(&row.event_id));
+    }
+}
+
+/// Most reminder deliveries the Android scheduler keeps: `MAX_NATIVE_DELIVERIES` in
+/// `mobile-calendar-notifications.ts`.
+pub const NOTIFICATION_DELIVERY_CAP: usize = 256;
+/// How long past its time the scheduler still delivers a reminder: `STARTUP_CATCH_UP_MS`.
+const NOTIFICATION_CATCH_UP_MS: i64 = 2_500;
+/// The earliest the scheduler sets a delivery after its clock: `MIN_FUTURE_SCHEDULE_MS`.
+const NOTIFICATION_MIN_FUTURE_MS: i64 = 750;
+/// How much later than this read the scheduler may read its own clock.
+const NOTIFICATION_READ_LAG_MS: i64 = 5 * 60_000;
+/// How far an all-day start the scheduler reads as local midnight can be from the window's UTC
+/// start of that day.
+const ALL_DAY_START_SLACK_MS: i64 = 2 * 86_400_000;
+/// Largest reminder offset the scheduler accepts: `Number.MAX_SAFE_INTEGER` minutes.
+const MAX_NOTIFICATION_OFFSET_MINUTES: i64 = WINDOW_MAX_SAFE_INTEGER;
+
+/// The earliest and latest time each reminder of an occurrence can fire.
+enum DeliveryBounds {
+    /// One pair per distinct reminder offset; empty when the scheduler delivers nothing.
+    Known(Vec<(i64, i64)>),
+    /// The occurrence cannot be bounded, so it is always kept.
+    Unknown,
+}
+
+/// The reminder bounds of one occurrence as the scheduler reads it: nothing for a cancelled
+/// occurrence, and one delivery per distinct offset that is a whole number of minutes at or
+/// after zero.
+fn delivery_bounds(
+    occurrence: &NativeOccurrence,
+    events: &HashMap<&str, &DbCalendarEventRow>,
+    overrides: &HashMap<&str, &DbOverrideRow>,
+) -> DeliveryBounds {
+    let Some(event) = events.get(occurrence.template_id.as_str()) else {
+        return DeliveryBounds::Unknown;
+    };
+    let override_status = occurrence
+        .override_id
+        .as_deref()
+        .and_then(|id| overrides.get(id))
+        .and_then(|row| row.status.as_deref())
+        .filter(|status| matches!(*status, "confirmed" | "tentative" | "cancelled"));
+    if override_status.unwrap_or(&event.status) == "cancelled" {
+        return DeliveryBounds::Known(Vec::new());
+    }
+    let Some(text) = event.notifications.as_deref() else {
+        return DeliveryBounds::Known(Vec::new());
+    };
+    let Ok(offsets) = serde_json::from_str::<Vec<i64>>(text) else {
+        return DeliveryBounds::Unknown;
+    };
+    // The scheduler drops the whole list when one value is not a safe integer.
+    if offsets
+        .iter()
+        .any(|minutes| minutes.unsigned_abs() > MAX_NOTIFICATION_OFFSET_MINUTES.unsigned_abs())
+    {
+        return DeliveryBounds::Known(Vec::new());
+    }
+    let Ok(start) = DateTime::parse_from_rfc3339(&occurrence.start_time) else {
+        return DeliveryBounds::Unknown;
+    };
+    let start_ms = start.timestamp_millis();
+    let slack = if event.all_day == 1 {
+        ALL_DAY_START_SLACK_MS
+    } else {
+        0
+    };
+    let offsets: BTreeSet<i64> = offsets
+        .into_iter()
+        .filter(|minutes| (0..=MAX_NOTIFICATION_OFFSET_MINUTES).contains(minutes))
+        .collect();
+    DeliveryBounds::Known(
+        offsets
+            .into_iter()
+            .map(|minutes| {
+                let deadline = start_ms.saturating_sub(minutes.saturating_mul(60_000));
+                (
+                    deadline.saturating_sub(slack),
+                    deadline.saturating_add(slack),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// UTF-16 units across every string value of a serialized window.
@@ -537,6 +683,7 @@ pub(super) async fn load(
         .acquire()
         .await
         .map_err(|_| "The Calendar window gate is closed")?;
+    let notifications = matches!(purpose, WindowPurpose::Notifications);
     let window = Window::new(
         &request.window_start_date,
         &request.window_end_date,
@@ -552,12 +699,24 @@ pub(super) async fn load(
         .map_err(|error| format!("finish native Calendar window snapshot: {error}"))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        source.expand(&window)
+        let mut expanded = source.expand(&window)?;
+        if notifications {
+            expanded.keep_earliest_deliveries(epoch_now_ms());
+        }
+        Ok(expanded)
     })
     .await
     .map_err(|error| format!("native Calendar expansion worker: {error}"))?
 }
 
+/// The wall clock in Unix milliseconds, or zero when it reads before the epoch.
+fn epoch_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
 /// The serialized selection `SELECTED_SOURCE_SQL` reads as `?1`.
 ///
 /// SQLite treats offset-free labels as UTC, whereas canonical expansion resolves them in their

@@ -144,8 +144,16 @@ mod scheduler {
             .min(i64::MAX as u128) as i64
     }
 
-    /// Schedules one debounced refresh of the roots that sync change `notices` report.
+    /// Wakes the Calendar soundtrack check when sync changed Calendar rows or soundtrack
+    /// assignments, and schedules one debounced refresh of the roots that `notices` report.
     pub(crate) async fn on_sync_notices<R: Runtime>(app: &AppHandle<R>, notices: &[ChangeNotice]) {
+        if notices.iter().any(|notice| {
+            notice.topic == ganbaru_sync::manifest::vault::music::ASSIGNMENTS.name
+                || ganbaru_calendar::sync_apply::is_calendar_topic(notice.topic)
+        }) && let Err(error) = crate::music::session::calendar_changed(app)
+        {
+            eprintln!("wake the Calendar soundtrack check after sync: {error}");
+        }
         let roots = reported_roots(notices.iter());
         if roots.is_empty() {
             return;

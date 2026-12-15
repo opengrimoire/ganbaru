@@ -12,7 +12,7 @@ pub(crate) use runtime::{
 };
 
 #[cfg(desktop)]
-pub(crate) use runtime::{calendar_changed, dispatch_control};
+pub(crate) use runtime::{calendar_changed, dispatch_control, release_window_subscription};
 
 #[cfg(desktop)]
 pub(crate) use models::{PlaybackOrder, SessionIntent, SessionProjection, SourceKind};

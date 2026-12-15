@@ -222,6 +222,7 @@ enum Request {
         window_label: String,
     },
     /// A native window closed, so its presentation streams end.
+    #[cfg(desktop)]
     ReleaseWindow {
         window_label: String,
     },
@@ -233,8 +234,9 @@ impl Request {
             | Self::CalendarDismissUndo { .. }
             | Self::Subscribe { .. }
             | Self::Renew { .. }
-            | Self::Unsubscribe { .. }
-            | Self::ReleaseWindow { .. } => true,
+            | Self::Unsubscribe { .. } => true,
+            #[cfg(desktop)]
+            Self::ReleaseWindow { .. } => true,
             #[cfg(not(target_os = "ios"))]
             Self::NotificationCopy(_) => true,
             _ => false,
@@ -873,6 +875,7 @@ impl Owner {
                 self.subscriptions.unsubscribe(&id, &window_label);
                 return Ok(self.projection.clone().into());
             }
+            #[cfg(desktop)]
             Request::ReleaseWindow { window_label } => {
                 self.subscriptions.release_window(&window_label);
                 return Ok(self.projection.clone().into());
@@ -1112,10 +1115,11 @@ impl Owner {
             | Request::CalendarDismissUndo { .. } => {
                 unreachable!("Calendar requests are dispatched before Focus execution")
             }
-            Request::Subscribe { .. }
-            | Request::Renew { .. }
-            | Request::Unsubscribe { .. }
-            | Request::ReleaseWindow { .. } => {
+            Request::Subscribe { .. } | Request::Renew { .. } | Request::Unsubscribe { .. } => {
+                unreachable!("presentation request handled before execution")
+            }
+            #[cfg(desktop)]
+            Request::ReleaseWindow { .. } => {
                 unreachable!("presentation request handled before execution")
             }
             #[cfg(not(target_os = "ios"))]

@@ -1,20 +1,19 @@
 // @vitest-environment jsdom
 /**
- * CA5 (`interaction.md`): opening or editing a Calendar occurrence rebuilds the whole Calendar view model.
+ * CA5 (`interaction.md`): opening the panel of a Calendar occurrence rebuilds nothing, and editing it lays out only its
+ * day column again.
  *
  * Mounts the real `MobileApp.svelte` shell (through the bench kit's mobile shell, the row 28 setup), which shows
  * the Calendar in day mode over the bench kit's Calendar fixture, clicks today's "Morning planning" occurrence so the
  * event panel opens, then types into the panel's title field.
  *
- * Counted unit: full view model builds, read from the `buildCount` of every `createCalendarViewModelBuilder` the
- * Calendar created. The module is passed through by `vi.mock` unchanged; the bench only keeps the builders it hands
- * out. A build is the memo miss of `CalendarView.svelte`'s `displayResult`: `visibleEvents` is a new array on every
- * run, so any change the derived chain sees (the panel opening, each title keystroke previewing the edit) misses the
- * memo and rebuilds every column. The fixture answers `calendar_preview_edit` with the fixture window, so each preview
- * that lands rebuilds once more. Today opening the panel costs 2 to 3 full builds and 5 keystrokes cost 5 to 7 (one
- * per keystroke plus the previews that land between them, which depends on timing), so the pins are lower bounds:
- * at least 2 on open and at least one per keystroke. "Done when" (zero column rebuilds on panel open and one per
- * edited occurrence) expects `openBuilds` to be 0 and edits to rebuild only the edited occurrence's column.
+ * Counted units: full view model builds and day columns laid out again, read from the `buildCount` and
+ * `columnBuildCount` of every `createCalendarViewModelBuilder` the Calendar created. The module is passed through by
+ * `vi.mock` unchanged; the bench only keeps the builders it hands out. `CalendarView.svelte` keeps `visibleEvents`
+ * identity-stable, so the panel opening, which changes no occurrence, misses no memo, and a build keeps the layout of
+ * every day whose occurrences kept their identity. Before CA5, opening the panel cost 2 to 3 full builds of every
+ * column. The fixture answers `calendar_preview_edit` with the fixture window, so each preview that lands between
+ * keystrokes is one more change of the edited occurrence.
  */
 import { Temporal } from "@js-temporal/polyfill";
 import { flushSync } from "svelte";
@@ -32,7 +31,7 @@ import type { CalendarViewModelBuilder } from "$lib/components/calendar/view/mod
 const builders = vi.hoisted(() => {
   // Builds run with the Android platform injected, so the shell takes its Android paths.
   (globalThis as Record<string, unknown>).__GANBARU_BUILD_PLATFORM__ = "android";
-  return [] as { readonly buildCount: number }[];
+  return [] as { readonly buildCount: number; readonly columnBuildCount: number }[];
 });
 
 vi.mock("$lib/components/calendar/view/model", async (importOriginal) => {
@@ -53,6 +52,10 @@ const DAILY_SERIES = "bench-planning";
 
 function totalBuilds(): number {
   return builders.reduce((total, builder) => total + builder.buildCount, 0);
+}
+
+function totalColumnBuilds(): number {
+  return builders.reduce((total, builder) => total + builder.columnBuildCount, 0);
 }
 
 /** The block of today's occurrence of the daily series in the shown day. */
@@ -99,6 +102,7 @@ describe("CA5 Calendar view model builds on panel open and edit", () => {
     expect(totalBuilds()).toBeGreaterThan(0);
 
     const beforeOpen = totalBuilds();
+    const beforeOpenColumns = totalColumnBuilds();
     const openStarted = performance.now();
     todaysOccurrence().click();
     flushSync();
@@ -106,8 +110,10 @@ describe("CA5 Calendar view model builds on panel open and edit", () => {
     const field = await titleField(translate("calendar.eventPanel.titlePlaceholder"), shell);
     await waitForQuietIpc(shell.ipc);
     const openBuilds = totalBuilds() - beforeOpen;
+    const openColumnBuilds = totalColumnBuilds() - beforeOpenColumns;
 
     const beforeEdit = totalBuilds();
+    const beforeEditColumns = totalColumnBuilds();
     const keystrokeMs: number[] = [];
     for (let key = 0; key < KEYSTROKES; key += 1) {
       const started = performance.now();
@@ -118,8 +124,9 @@ describe("CA5 Calendar view model builds on panel open and edit", () => {
     }
     await waitForQuietIpc(shell.ipc);
     const editBuilds = totalBuilds() - beforeEdit;
+    const editColumnBuilds = totalColumnBuilds() - beforeEditColumns;
     reportCount("CA5 Calendar view model builds", {
-      builders: builders.length, openBuilds, keystrokes: KEYSTROKES, editBuilds,
+      builders: builders.length, openBuilds, openColumnBuilds, keystrokes: KEYSTROKES, editBuilds, editColumnBuilds,
     });
     reportTiming({ label: "CA5 panel open click", medianMs: openClickMs, samplesMs: [openClickMs] });
     reportTiming({ label: "CA5 title keystroke", medianMs: median(keystrokeMs), samplesMs: keystrokeMs });
@@ -127,7 +134,11 @@ describe("CA5 Calendar view model builds on panel open and edit", () => {
     expect(shell.ipc.unhandled()).toEqual([]);
     expect(field.value.endsWith("x".repeat(KEYSTROKES))).toBe(true);
     expect(shell.ipc.counts().calendar_preview_edit ?? 0).toBeGreaterThan(0);
-    expect(openBuilds).toBeGreaterThanOrEqual(2);
+    // Opening the panel changes no occurrence, so nothing is built or laid out again.
+    expect({ openBuilds, openColumnBuilds }).toEqual({ openBuilds: 0, openColumnBuilds: 0 });
+    // Every edit build lays out only the edited occurrence's column. The fixture's preview returns the stored title,
+    // so a preview landing between keystrokes is one more change of the same occurrence.
     expect(editBuilds).toBeGreaterThanOrEqual(KEYSTROKES);
+    expect(editColumnBuilds).toBe(editBuilds);
   }, 60_000);
 });

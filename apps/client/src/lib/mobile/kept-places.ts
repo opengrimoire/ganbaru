@@ -1,0 +1,36 @@
+/** The bottom bar places whose views the phone keeps mounted and hidden after leaving them. */
+export type MobileKeptPlaceName = "calendar" | "projects" | "notes" | "chat";
+
+/** A place's mounted view and the props it was last shown with, which a hidden view keeps. */
+export interface MobilePlaceEntry {
+  place: MobileKeptPlaceName;
+  /** Whether the view shows inside a project tab, as Notes and Chat do when opened from a project. */
+  inProject: boolean;
+}
+
+const KEPT_PLACE_NAMES: ReadonlySet<string> = new Set<MobileKeptPlaceName>(["calendar", "projects", "notes", "chat"]);
+
+/** Whether a shown surface is one of the places the phone keeps mounted. */
+export function isMobileKeptPlace(surface: string): surface is MobileKeptPlaceName {
+  return KEPT_PLACE_NAMES.has(surface);
+}
+
+/**
+ * Decides which place views stay mounted after the shown place changes: the shown one first, then the places left
+ * most recently, one instance per place, up to `keptLimit` hidden ones.
+ * @param previous The mounted places before the change, the shown or most recent first.
+ * @param shown The place on screen now, or null when no kept place is on screen.
+ * @param keptLimit The most hidden places to keep; 0 keeps none.
+ * @returns The mounted places, the shown one first.
+ */
+export function nextMobilePlaces(
+  previous: readonly MobilePlaceEntry[],
+  shown: MobilePlaceEntry | null,
+  keptLimit: number,
+): MobilePlaceEntry[] {
+  const kept = previous.filter((entry) => entry.place !== shown?.place).slice(0, Math.max(0, Math.floor(keptLimit)));
+  return shown ? [shown, ...kept] : kept;
+}
+
+/** How many places the phone keeps mounted and hidden: every bottom bar place but the shown one, once each. */
+export const MOBILE_KEPT_PLACE_LIMIT = KEPT_PLACE_NAMES.size - 1;

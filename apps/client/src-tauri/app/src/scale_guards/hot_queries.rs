@@ -327,13 +327,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          the sort key.",
     ),
     expected(
-        "PR10",
-        "project_tasks",
-        "t.start_reminder_minutes AS minutes_before",
-        "The reminders read is unbounded and unindexed; PR10 adds a partial index on pending \
-         reminders.",
-    ),
-    expected(
         "PR15",
         "project_tasks",
         "EXISTS(SELECT 1 FROM project_tasks t WHERE t.status_id",

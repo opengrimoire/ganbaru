@@ -28,6 +28,7 @@
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
+  import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
   import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { availableAppViews, type View } from "$lib/navigation";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -150,7 +151,22 @@
   /** The projects screen opened and has not finished, so a save that stops halfway keeps what the person typed. */
   let projectSetupStarted = $state(false);
   let deferredLoadErrors = $state<Partial<Record<DeferredSurface, LoadFailure>>>({});
-  const deferredSurfaceLoads = new Map<DeferredSurface, Promise<void>>();
+  const deferredSurfaces = new DeferredSurfaceQueue<DeferredSurface>({
+    load: prepareDeferredSurfaceNow,
+    isReady: deferredSurfaceReady,
+    idle: browserIdleScheduler(),
+    onPrepared: (surface) => {
+      if (!mobileAppDisposed) perfMark(`boot.mobile-${surface}-ready`);
+    },
+    onFailed: (surface, error) => {
+      if (mobileAppDisposed) return;
+      deferredLoadErrors[surface] = classifyLoadFailure(error);
+      console.error(`Failed to prepare the mobile ${surface} surface`, error);
+    },
+    onDrained: () => {
+      if (!mobileAppDisposed) perfMark("boot.mobile-standard-surfaces-ready");
+    },
+  });
   let deferredPreparationStarted = false;
   let mobileAppDisposed = false;
   let stopMusicPreload = (): void => undefined;
@@ -610,27 +626,13 @@
     stopMusicPreload = preloadModule.startMusicFirstUsePreload();
   }
 
+  /** Prepares a surface the person asked for at once; a request while it loads waits for the same load. */
   function prepareDeferredSurface(surface: DeferredSurface): Promise<void> {
-    if (deferredSurfaceReady(surface)) return Promise.resolve();
-    const existing = deferredSurfaceLoads.get(surface);
-    if (existing) return existing;
-    delete deferredLoadErrors[surface];
-    const request = prepareDeferredSurfaceNow(surface)
-      .then(() => {
-        if (!mobileAppDisposed) perfMark(`boot.mobile-${surface}-ready`);
-      })
-      .catch((error: unknown) => {
-        if (mobileAppDisposed) return;
-        deferredLoadErrors[surface] = classifyLoadFailure(error);
-        console.error(`Failed to prepare the mobile ${surface} surface`, error);
-      })
-      .finally(() => {
-        deferredSurfaceLoads.delete(surface);
-      });
-    deferredSurfaceLoads.set(surface, request);
-    return request;
+    if (!deferredSurfaceReady(surface)) delete deferredLoadErrors[surface];
+    return deferredSurfaces.prepare(surface);
   }
 
+  /** Warms the other surfaces up in idle periods, the one the restored tab shows first. */
   async function prepareDeferredSurfacesAfterPaint(): Promise<void> {
     if (deferredPreparationStarted) return;
     deferredPreparationStarted = true;
@@ -639,21 +641,24 @@
     perfMark("boot.mobile-calendar-presented");
     void synchronizeMobileDistractions();
     void ensureCalendarNotificationScheduler();
-    const batches: readonly (readonly DeferredSurface[])[] = [
-      ["projects"],
-      ["settings"],
-      ["notifications"],
-      ["quickNotes"],
-      ["notes"],
-      ["chat"],
-      ["music"],
-    ];
-    for (const batch of batches) {
-      await Promise.all(batch.map((surface) => prepareDeferredSurface(surface)));
-      await afterAnimationFrames(1);
-      if (mobileAppDisposed) return;
-    }
-    perfMark("boot.mobile-standard-surfaces-ready");
+    const restored = untrack(() => currentDeferredSurface);
+    deferredSurfaces.start([
+      ...(restored ? [restored] : []),
+      "projects",
+      "settings",
+      "notifications",
+      "quickNotes",
+      "notes",
+      "chat",
+      "music",
+    ]);
+  }
+
+  /** Starts loading what a bottom bar item opens as soon as a finger lands on it. */
+  function prepareBarDestination(destination: MobileBarDestination | "notifications"): void {
+    if (!backendReady || destination === "calendar") return;
+    const surface = destination === "projects" ? currentDeferredSurface ?? "projects" : destination;
+    void prepareDeferredSurface(surface);
   }
 
   /** A failed window stays on the Calendar view with a retry; the rest of the shell still opens. */
@@ -889,6 +894,7 @@
     mobileAppDisposed = false;
     loadSearchField();
     const detachPersistenceLifecycle = persistenceLifecycle.attach();
+    const stopInteractionHolds = watchInteractionHolds(document, deferredSurfaces);
     let schedulerResume: Promise<void> | null = null;
     const handleMusicAssignmentInspection = (event: Event): void => {
       if (!(event instanceof CustomEvent) || event.detail?.ready === true || (section === "calendar" && page === null)) return;
@@ -953,6 +959,8 @@
 
     return () => {
       mobileAppDisposed = true;
+      stopInteractionHolds();
+      deferredSurfaces.dispose();
       stopQuickNoteReminderWatch?.();
       stopQuickNoteReminderWatch = null;
       window.removeEventListener("hashchange", openLinkedNote);
@@ -1188,6 +1196,7 @@
         pagesDisabled={!backendReady}
         musicVisible={musicAvailable}
         onSelect={selectBarDestination}
+        onPrepare={prepareBarDestination}
         unreadNotifications={notificationsStore?.unread ?? 0}
         notificationsOpen={notificationsAnchor !== null}
         onToggleNotifications={toggleNotifications}

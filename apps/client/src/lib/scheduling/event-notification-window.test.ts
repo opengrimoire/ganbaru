@@ -24,7 +24,7 @@ function reminder(start: string): CalendarEvent {
 function nativeRead(events: CalendarEvent[]) {
   return vi.fn(async (
     _request: NativeCalendarWindowRequest,
-    _purpose: string,
+    _purpose?: string,
   ): Promise<MappedNativeCalendarWindow> => ({
     sourceEvents: events,
     windowEvents: events,

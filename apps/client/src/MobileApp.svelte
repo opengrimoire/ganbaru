@@ -49,7 +49,7 @@
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { flushConfig } from "$lib/vault/config";
-  import { sameTabLocation } from "$lib/workspace-tabs/model";
+  import { sameTabLocation, tabProjectIds } from "$lib/workspace-tabs/model";
 
   type CalendarComponent = typeof import("$lib/components/calendar/CalendarView.svelte").default;
   type ProjectsComponent = typeof import("$lib/components/projects/ProjectsView.svelte").default;
@@ -274,6 +274,7 @@
     await prepareDeferredSurface("projects");
     const projects = projectsStore;
     if (!projects) throw new Error("The Projects store did not load, so tab locations cannot be restored");
+    projects.keepProjectsOpenInTabs(() => tabProjectIds(workspaceTabs.tabs));
     const [adapterModule, notesModule, chatModule] = await Promise.all([
       import("$lib/workspace-tabs/app-location-adapter"),
       import("$lib/stores/notes.svelte"),

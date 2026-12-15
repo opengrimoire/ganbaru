@@ -13,7 +13,7 @@
   import { buildDesktopFocusNotificationCopy, type DesktopFocusNotificationCopy } from "$lib/api/focus";
   import { getNotes, getNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
-  import type { WorkspacePaneScope, WorkspaceTabLocation } from "$lib/workspace-tabs/model";
+  import { tabProjectIds, type WorkspacePaneScope, type WorkspaceTabLocation } from "$lib/workspace-tabs/model";
   import { projectViewLocation } from "$lib/workspace-tabs/place-open";
   import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
@@ -185,6 +185,7 @@
       return true;
     },
   });
+  projects.keepProjectsOpenInTabs(() => tabProjectIds(workspaceTabs.tabs));
 
   /** Whether a new tab would have nothing to show: the vault holds no projects and nobody shares anything with it. */
   function needsFirstProject(): boolean {

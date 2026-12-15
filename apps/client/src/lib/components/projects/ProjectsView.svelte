@@ -23,6 +23,7 @@
     type ProjectToolbarPanel,
   } from "$lib/projects/toolbar";
   import { projectPlaceShortcut } from "$lib/projects/places";
+  import { rememberProjectViewScroll } from "$lib/projects/view-scroll";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -35,6 +36,7 @@
   import { ProjectRouteLoadController } from "./route-load-controller.svelte";
   import { ProjectRouteUiController } from "./route-ui-controller.svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { projectEditAccess } from "$lib/projects/edit-access";
   import { setProjectEditAccessContext } from "./edit-access-context";
@@ -51,6 +53,7 @@
   } = $props();
 
   const projects = useProjects();
+  const paneScope = getWorkspacePaneScope();
   const mobileBackStack = getMobileBackStack();
   const calendar = getCalendar();
   const preferences = getPreferences();
@@ -545,6 +548,13 @@
             {/if}
           {:else}
           {#key projects.activeViewId}
+          <div
+            class="h-full min-h-0"
+            use:rememberProjectViewScroll={{
+              key: `${paneScope}:${projects.activeViewId}`,
+              rowsKept: () => projects.taskViewPage?.projectId === selectedProjectId && !projects.taskViewLoading,
+            }}
+          >
           {#if projects.activeTaskView === "list"}
             {@const ProjectListView = viewComponents?.list ?? null}
             {#if ProjectListView}
@@ -646,6 +656,7 @@
           {:else}
             <Loading layout="fill" />
           {/if}
+          </div>
           {/key}
           {/if}
       {:else}

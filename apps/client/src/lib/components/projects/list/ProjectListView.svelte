@@ -624,6 +624,7 @@
   class="project-list-scroll h-full min-h-0 overflow-auto overscroll-contain"
   style={`--project-list-divider-left: ${taskListContentStart};`}
   data-mobile-layout={mobileLayout}
+  data-view-scroll="list"
   onscroll={handleScroll}
 >
   <!-- While tasks are selected the bottom padding clears the floating selection toolbar so the last row stays reachable. -->

@@ -28,6 +28,7 @@ import type { IcsImportSummary } from "$lib/calendar/ics/types";
 import { mark as perfMark } from "./perf-log.svelte";
 import { getPreferences } from "$lib/stores/preferences.svelte";
 import { onCalendarSyncChanged } from "$lib/calendar/sync-events";
+import { notifyCalendarDataChanged } from "$lib/calendar/changes";
 import { calendarConflicts } from "$lib/stores/calendar-conflicts.svelte";
 import {
   initCalendarWindowSync,
@@ -198,6 +199,7 @@ function adjacentWindowRequests(snapshot: CalendarWindowSnapshot): Array<{
 function clearWindowCache(): void {
   sourceVersion++;
   windowCache.clear();
+  notifyCalendarDataChanged();
   for (const pane of panes) pane.supersedePending();
 }
 

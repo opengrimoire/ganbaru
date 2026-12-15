@@ -314,6 +314,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             }
             tauri::WindowEvent::Destroyed => {
                 music::media_server::release_window_media(window);
+                music::session::release_window_subscription(window.app_handle(), window.label());
                 pomodoro::native_runtime::release_window_subscriptions(
                     window.app_handle(),
                     window.label(),

@@ -32,5 +32,13 @@ export function nextMobilePlaces(
   return shown ? [shown, ...kept] : kept;
 }
 
-/** How many places the phone keeps mounted and hidden: every bottom bar place but the shown one, once each. */
-export const MOBILE_KEPT_PLACE_LIMIT = KEPT_PLACE_NAMES.size - 1;
+/**
+ * How many hidden instances the phone keeps of each bottom bar place. One per place makes every return through the bar
+ * instant, while a phone has far less memory than a desktop and Android ends a background app that holds too much, so
+ * a place never keeps a second instance, such as Notes of another project.
+ * Places mount under their name, so 1 is the most this can be; 0 keeps none.
+ */
+export const MOBILE_KEPT_INSTANCES_PER_PLACE: 0 | 1 = 1;
+
+/** How many places the phone keeps mounted and hidden: every bottom bar place but the shown one, each up to its instances. */
+export const MOBILE_KEPT_PLACE_LIMIT: number = (KEPT_PLACE_NAMES.size - 1) * MOBILE_KEPT_INSTANCES_PER_PLACE;

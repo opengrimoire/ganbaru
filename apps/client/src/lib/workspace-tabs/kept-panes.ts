@@ -46,5 +46,9 @@ export function nextKeptPanes(
   return { shown: nextShown, kept };
 }
 
-/** How many main views the desktop content area keeps mounted and hidden: every main view but the shown one. */
-export const DESKTOP_KEPT_VIEW_LIMIT = 3;
+/**
+ * How many main views the desktop content area keeps mounted and hidden. Two covers the common back and forth between
+ * the shown view and one or two others, while every kept view holds its whole tree and data in memory for the rest of
+ * the session; memory over a long day weighs slightly more than the rare third view rebuilt on return.
+ */
+export const DESKTOP_KEPT_VIEW_LIMIT: number = 2;

@@ -35,6 +35,8 @@
 //! Device and writer keys live outside the vault, so a paired build also returns the device
 //! folder holding them. Signatures and key generation in a paired build are not deterministic;
 //! the row data is.
+//! The tests check the paired shape on `tiny` only. A paired `y1` takes more than an hour and a
+//! paired `y4` many hours, and neither has completed a build, so their sync counts are unverified.
 //!
 //! # What is not on disk
 //!

@@ -436,9 +436,19 @@ async fn private_copies_are_independent() {
 
 #[tokio::test]
 async fn a_seeded_vault_opens_through_the_real_open_path() {
-    let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
-        .await
-        .unwrap();
+    check_real_open_path(SeedOptions::standalone(SeedProfile::Tiny)).await;
+}
+
+#[tokio::test]
+#[ignore = "opens the y1 vault, minutes on a cold cache"]
+async fn a_y1_vault_opens_through_the_real_open_path() {
+    check_real_open_path(SeedOptions::standalone(SeedProfile::Y1)).await;
+}
+
+/// Opens the database of `options` as an active vault opens, then checks its schema, its counts,
+/// and its local participant.
+async fn check_real_open_path(options: SeedOptions) {
+    let seeded = seeded_database(options).await.unwrap();
     let scratch = unique_temp_dir("seeded-open").unwrap();
     let config = scratch.join("config");
     let database = crate::vault::activate_test_vault(
@@ -466,8 +476,8 @@ async fn a_seeded_vault_opens_through_the_real_open_path() {
     registry.close_all().await.unwrap();
     let _ = std::fs::remove_dir_all(&scratch);
     let (after_open, participants) = checked.unwrap();
-    assert_profile_counts(&after_open, SeedOptions::standalone(SeedProfile::Tiny));
-    let expected = person_participant_id(SeedOptions::standalone(SeedProfile::Tiny)).unwrap();
+    assert_profile_counts(&after_open, options);
+    let expected = person_participant_id(options).unwrap();
     assert_eq!(participants, Ok(vec![expected]));
 }
 
@@ -887,13 +897,13 @@ fn the_seeded_device_key_round_trips_through_its_stored_encoding() {
 }
 
 #[tokio::test]
-#[ignore = "builds the paired y1 vaults, minutes on a cold cache"]
+#[ignore = "builds the paired y1 vaults on demand, more than an hour"]
 async fn y1_paired_reaches_the_sync_counts_on_both_devices() {
     check_paired_profile(SeedOptions::paired(SeedProfile::Y1)).await;
 }
 
 #[tokio::test]
-#[ignore = "builds the paired y4 vaults, an hour or more on a cold cache"]
+#[ignore = "builds the paired y4 vaults on demand, many hours"]
 async fn y4_paired_reaches_the_sync_counts_on_both_devices() {
     check_paired_profile(SeedOptions::paired(SeedProfile::Y4)).await;
 }

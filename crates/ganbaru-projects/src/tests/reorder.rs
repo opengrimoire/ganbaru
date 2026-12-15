@@ -126,6 +126,54 @@ fn reorder_order_key_ties_resolve_by_id_before_the_move() {
 }
 
 #[test]
+fn reorder_neighbour_reads_seek_an_order_index() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        for axis in [TaskOrderAxis::Section, TaskOrderAxis::Status] {
+            for has_parent in [false, true] {
+                for direction in [-1, 1] {
+                    let sql = crate::reorder::neighbour_sql(axis, has_parent, direction);
+                    let plan = ganbaru_db::test_support::plan_guard::explain(&pool, &sql)
+                        .await
+                        .unwrap();
+                    if matches!(axis, TaskOrderAxis::Status) && has_parent {
+                        continue;
+                    }
+                    assert!(
+                        plan.iter().all(|row| !row.detail.starts_with("SCAN")
+                            && !row.detail.contains("TEMP B-TREE")),
+                        "{sql}: {plan:?}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn reorder_moves_a_task_among_more_than_ten_thousand_siblings() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        seed(&pool).await;
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10001)
+             INSERT INTO project_tasks
+                (id, project_id, section_id, status_id, title, section_order_key, status_order_key)
+             SELECT printf('task-z%05d', i), 'project-a', 'section-a', 'status-a', 'Task', ?, ?
+             FROM n",
+        )
+        .bind(key(9))
+        .bind(key(5))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let result = reorder_item(&pool, &request()).await.unwrap();
+        assert_eq!(result.tasks.len(), 1);
+        assert_eq!(&order(&pool).await[..3], ["task-b", "task-a", "task-c"]);
+    });
+}
+
+#[test]
 fn reorder_rejects_changed_placement_and_never_moves_into_another_parent() {
     block_on(async {
         let pool = migrated_memory_pool().await;

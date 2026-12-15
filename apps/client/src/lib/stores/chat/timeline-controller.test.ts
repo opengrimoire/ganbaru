@@ -161,6 +161,25 @@ describe("ChatTimelineController live refresh", () => {
     expect(timeline.rowChanges).toBe(changesBefore + 1);
   });
 
+  it("updates a streamed turn in every loaded page that holds it", async () => {
+    const timeline = controller();
+    api.readPage.mockImplementation((_threadId, cursor) => Promise.resolve({
+      ...thread.page(cursor),
+      turns: [turn("turn-1", "active")],
+    }));
+    await timeline.load("thread-1");
+    await timeline.loadOlder();
+    thread.edit(9, "streamed");
+    api.readSince.mockImplementationOnce((_threadId, afterChange) => Promise.resolve({
+      ...thread.since(afterChange),
+      turns: [turn("turn-1", "completed")],
+    }));
+
+    await timeline.refreshLatest("thread-1");
+
+    expect(timeline.pages.map((entry) => entry.turns.map((held) => held.state))).toEqual([["completed"], ["completed"]]);
+  });
+
   it("merges the whole since-read when it adds a row next to a changed one", async () => {
     const timeline = controller();
     await timeline.load("thread-1");

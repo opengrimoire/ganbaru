@@ -197,9 +197,12 @@ export class ChatTimelineController {
     }
     const turns: Array<{ turn: ChatTimelineTurnRead; page: number; index: number }> = [];
     for (const turn of delta.turns) {
-      const page = this.pages.findIndex((entry) => entry.turns.some((held) => held.turnId === turn.turnId));
-      if (page < 0) return false;
-      turns.push({ turn, page, index: this.pages[page].turns.findIndex((held) => held.turnId === turn.turnId) });
+      const held = this.pages.flatMap((entry, page) => {
+        const index = entry.turns.findIndex((candidate) => candidate.turnId === turn.turnId);
+        return index < 0 ? [] : [{ turn, page, index }];
+      });
+      if (held.length === 0) return false;
+      turns.push(...held);
     }
     for (const { entry, place } of rows) {
       this.items[place.item] = entry;

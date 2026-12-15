@@ -204,7 +204,14 @@ impl DatabasePoolRegistry {
                 .journal_mode(SqliteJournalMode::Wal)
                 .synchronous(SqliteSynchronous::Full),
         };
-        let mut pool_options = SqlitePoolOptions::new().max_connections(1);
+        // The one connection is a file handle, not a network peer: it does not go stale, and
+        // replacing it drops the page cache and reparses the schema. Releasing it still tests it,
+        // so a connection that broke closes and the next acquire opens another.
+        let mut pool_options = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .test_before_acquire(false);
         if access == DatabaseAccessMode::ReadWrite
             && let Some(hook) = self.connection_hook()
         {

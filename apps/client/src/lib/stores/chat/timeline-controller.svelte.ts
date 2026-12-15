@@ -24,6 +24,11 @@ export class ChatTimelineController {
   items = $state<ChatTimelineItemRead[]>([]);
   loading = $state(false);
   error = $state<string | null>(null);
+  /**
+   * Counts every change to the loaded rows, including rows replaced in place, for readers that follow new content
+   * without reading the rows themselves.
+   */
+  rowChanges = $state(0);
 
   /** Paging request token; a newer full or older-page load discards an older one. */
   private request = 0;
@@ -35,6 +40,8 @@ export class ChatTimelineController {
   private holdsNewest = false;
   /** The change clock the loaded rows are current at, or null before a full load; a live refresh reads after it. */
   private changeCursor: number | null = null;
+  /** Places of the loaded rows by activity id, as `setPages` laid them out; checked against the rows before use. */
+  private rowPlaces = new Map<string, TimelineRowPlace>();
 
   constructor(private readonly options: ChatTimelineControllerOptions) {}
 
@@ -48,6 +55,7 @@ export class ChatTimelineController {
   clear(): void {
     this.pages = [];
     this.items = [];
+    this.rowPlaces.clear();
     this.error = null;
     this.holdsNewest = false;
     this.changeCursor = null;
@@ -119,7 +127,9 @@ export class ChatTimelineController {
           const delta = await chatApi.readChatTimelineSince(threadId, sent);
           if (!this.isCurrentRefresh(generation, refresh, threadId)) return;
           if (delta.resetRequired) break;
-          this.applyPages(mergeTimelineDelta(this.pages, delta, this.holdsNewest), selectedSequence);
+          if (!this.replaceInPlace(delta)) {
+            this.applyPages(mergeTimelineDelta(this.pages, delta, this.holdsNewest), selectedSequence);
+          }
           this.error = null;
           // An older page that landed during the read lowered the cursor; changes after that lower cursor may touch
           // the page and the delta did not cover them, so the next pass reads from the lower cursor.
@@ -160,9 +170,65 @@ export class ChatTimelineController {
   }
 
   private setPages(pages: ChatTimelinePageRead[]): void {
+    const items = mergeTimelineItems([], pages.flatMap((entry) => entry.items));
+    this.rowPlaces = timelineRowPlaces(pages, items);
     this.pages = pages;
-    this.items = mergeTimelineItems([], pages.flatMap((entry) => entry.items));
+    this.items = items;
+    this.rowChanges += 1;
   }
+
+  /**
+   * Applies a since-read that only rewrites loaded rows in their places, the shape of a streaming reply's flush, by
+   * replacing each row where it stands instead of merging and sorting every loaded row. Returns false, changing
+   * nothing, when the read removes or adds a row, moves one, brings a turn the pages do not hold, or a held place is
+   * stale; the caller then merges the whole read.
+   */
+  private replaceInPlace(delta: ChatTimelineDeltaRead): boolean {
+    if (delta.removedItemIds.length > 0) return false;
+    const rows: Array<{ entry: ChatTimelineItemRead; place: TimelineRowPlace }> = [];
+    for (const entry of delta.items) {
+      const place = this.rowPlaces.get(entry.activityId);
+      if (!place) return false;
+      const item = this.items[place.item];
+      const pageRow = this.pages[place.page]?.items[place.row];
+      if (item?.activityId !== entry.activityId || pageRow?.activityId !== entry.activityId) return false;
+      if (item.sequenceAnchor !== entry.sequenceAnchor) return false;
+      rows.push({ entry, place });
+    }
+    const turns: Array<{ turn: ChatTimelineTurnRead; page: number; index: number }> = [];
+    for (const turn of delta.turns) {
+      const page = this.pages.findIndex((entry) => entry.turns.some((held) => held.turnId === turn.turnId));
+      if (page < 0) return false;
+      turns.push({ turn, page, index: this.pages[page].turns.findIndex((held) => held.turnId === turn.turnId) });
+    }
+    for (const { entry, place } of rows) {
+      this.items[place.item] = entry;
+      this.pages[place.page].items[place.row] = entry;
+    }
+    for (const { turn, page, index } of turns) this.pages[page].turns[index] = turn;
+    this.rowChanges += 1;
+    return true;
+  }
+}
+
+/** Where a loaded row stands: its index in the flat items and its page and index within that page. */
+interface TimelineRowPlace {
+  item: number;
+  page: number;
+  row: number;
+}
+
+function timelineRowPlaces(
+  pages: readonly ChatTimelinePageRead[],
+  items: readonly ChatTimelineItemRead[],
+): Map<string, TimelineRowPlace> {
+  const itemIndex = new Map(items.map((item, index) => [item.activityId, index]));
+  const places = new Map<string, TimelineRowPlace>();
+  pages.forEach((page, pageIndex) => page.items.forEach((row, rowIndex) => {
+    const item = itemIndex.get(row.activityId);
+    if (item !== undefined) places.set(row.activityId, { item, page: pageIndex, row: rowIndex });
+  }));
+  return places;
 }
 
 /**

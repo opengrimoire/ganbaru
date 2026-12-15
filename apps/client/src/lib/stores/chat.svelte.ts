@@ -548,6 +548,8 @@ export class ChatStore {
   set timelinePages(pages: ChatTimelinePageRead[]) { this.timelineController.pages = pages; }
   get timelineItems(): ChatTimelineItemRead[] { return this.timelineController.items; }
   set timelineItems(items: ChatTimelineItemRead[]) { this.timelineController.items = items; }
+  /** Changes with every change to the loaded timeline rows, including a streamed row replaced in place. */
+  get timelineRowChanges(): number { return this.timelineController.rowChanges; }
   get timelineLoading(): boolean { return this.timelineController.loading; }
   set timelineLoading(loading: boolean) { this.timelineController.loading = loading; }
   get timelineError(): string | null { return this.timelineController.error; }

@@ -9,13 +9,14 @@
  *
  * Counted units, per flush, with 250 rows loaded (five pages of 50) and the streaming reply as the newest row:
  * - `rowsMerged`: rows passed to `mergeTimelineItems` (wrapped in a counting passthrough with `vi.mock`) during the
- *   flush. `setPages` flattens every loaded page and merges and sorts all of them again, so a one-row change costs
- *   every loaded row: 250 at the pin. Object identity of `timeline.items` entries is not a useful count here: the deep
- *   `$state` proxy hands back the same proxy for an unchanged row, so only the streamed row changes identity today.
+ *   flush. A merge through `setPages` flattens every loaded page and merges and sorts all of them again, 250 rows here;
+ *   a since-read that only rewrites loaded rows replaces them where they stand and merges none. Object identity of
+ *   `timeline.items` entries is not a useful count here: the deep `$state` proxy hands back the same proxy for an
+ *   unchanged row either way.
  * - `textCharsReceived`: characters of row text the since-read carries for the flush. The read returns the whole reply,
  *   so this grows with the reply: at the pin it equals the reply length (800 and 8,000 characters here, a ratio of 10).
  *
- * "Done when" (per-flush work constant in the message length) expects `rowsMerged` to fall to 1 (the streamed row is
+ * "Done when" (per-flush work constant in the message length) expects `rowsMerged` to fall to 0 (the streamed row is
  * replaced in place without re-sorting the loaded rows) and, if append offsets are adopted, `textCharsReceived` to be the appended
  * chunk only (40 characters here) at both reply lengths, a ratio of 1.
  */
@@ -168,13 +169,13 @@ describe("CH7: Chat streaming flush work", () => {
     vi.clearAllMocks();
   });
 
-  it("re-merges every loaded row and receives the whole reply on each flush", async () => {
+  it("replaces the streamed row in place and receives the whole reply on each flush", async () => {
     const short = await measureFlush("CH7 flush, 800-character reply", SHORT_REPLY);
     const long = await measureFlush("CH7 flush, 8000-character reply", LONG_REPLY);
     reportCount("CH7 ratio 8000/800", { textCharsReceived: (long.textCharsReceived / short.textCharsReceived).toFixed(2) });
 
     // The flushed reply is its old length plus one chunk.
-    expect(short).toEqual({ loadedRows: 250, rowsMerged: 250, textCharsReceived: SHORT_REPLY + CHUNK.length });
-    expect(long).toEqual({ loadedRows: 250, rowsMerged: 250, textCharsReceived: LONG_REPLY + CHUNK.length });
+    expect(short).toEqual({ loadedRows: 250, rowsMerged: 0, textCharsReceived: SHORT_REPLY + CHUNK.length });
+    expect(long).toEqual({ loadedRows: 250, rowsMerged: 0, textCharsReceived: LONG_REPLY + CHUNK.length });
   });
 });

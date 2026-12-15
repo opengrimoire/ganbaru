@@ -145,6 +145,46 @@ describe("ChatTimelineController live refresh", () => {
     expect(api.readPage).toHaveBeenCalledTimes(2);
   });
 
+  it("replaces a streamed row where it stands in the items and its page, and counts the row change", async () => {
+    const timeline = controller();
+    await timeline.load("thread-1");
+    await timeline.loadOlder();
+    const changesBefore = timeline.rowChanges;
+    thread.edit(9, "streamed");
+
+    await timeline.refreshLatest("thread-1");
+
+    expect(sequences(timeline.items)).toEqual([5, 6, 7, 8, 9, 10]);
+    expect(timeline.items[4]?.data.value).toEqual({ markdown: "streamed" });
+    expect(timeline.pages.map((entry) => sequences(entry.items))).toEqual([[5, 6, 7], [8, 9, 10]]);
+    expect(timeline.pages[1]?.items[1]?.data.value).toEqual({ markdown: "streamed" });
+    expect(timeline.rowChanges).toBe(changesBefore + 1);
+  });
+
+  it("merges the whole since-read when it adds a row next to a changed one", async () => {
+    const timeline = controller();
+    await timeline.load("thread-1");
+    thread.edit(10, "finished");
+    thread.append(11);
+
+    await timeline.refreshLatest("thread-1");
+
+    expect(sequences(timeline.items)).toEqual([8, 9, 10, 11]);
+    expect(timeline.items[2]?.data.value).toEqual({ markdown: "finished" });
+  });
+
+  it("merges the whole since-read when the held row places are stale", async () => {
+    const timeline = controller();
+    await timeline.load("thread-1");
+    timeline.items = [];
+    thread.edit(9, "edited");
+
+    await timeline.refreshLatest("thread-1");
+
+    expect(sequences(timeline.items)).toEqual([8, 9, 10]);
+    expect(timeline.items[1]?.data.value).toEqual({ markdown: "edited" });
+  });
+
   it("pages the since-read until no change is pending, without rereading pages", async () => {
     const timeline = controller();
     await timeline.load("thread-1");

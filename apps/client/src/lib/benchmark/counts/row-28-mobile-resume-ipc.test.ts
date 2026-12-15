@@ -61,6 +61,8 @@ function shellHandlers(queues: NativeQueues): Record<string, IpcHandler> {
     sync_set_foreground: () => null,
     focus_subscribe: () => null,
     focus_snapshot: () => ({ vaultId: VAULT_ID, vaultGeneration: 1, snapshot: null, error: null }),
+    focus_renew_subscription: () => ({ vaultId: VAULT_ID, vaultGeneration: 1, snapshot: null, error: null }),
+    focus_unsubscribe: () => null,
     "plugin:webview|set_webview_zoom": () => null,
     calendar_list_calendars: () => [],
     calendar_load_native_window: (args) => nativeCalendarWindowFixtureFromArgs(args),
@@ -265,7 +267,8 @@ describe("row 28: Android return to the foreground", () => {
       "distractions_mobile_load_usage_projection",
       "distractions_mobile_update_copy",
       "focus_notification_copy",
-      "focus_snapshot",
+      // The Focus presentation checks its stream, which also answers with the projection.
+      "focus_renew_subscription",
       "mobile_notification_ensure_calendar_channel",
       "mobile_notification_ensure_quick_note_channel",
       "plugin:ganbaru-mobile-distractions|takeNotificationAction",

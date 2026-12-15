@@ -99,6 +99,7 @@
     buildCalendarSaveFreeze,
     projectCalendarDisplay,
     projectCalendarSurfaceStatuses,
+    reuseUnchangedCalendarEvents,
     visibleCalendarEvents,
   } from "$lib/components/calendar/view/display-projection";
   import { CalendarMobileSwipeController } from "$lib/components/calendar/view/mobile-swipe-controller";
@@ -324,12 +325,17 @@
     return identities;
   });
 
-  const visibleEvents = $derived(projectCalendarSurfaceStatuses({
-    events: displayResult.events,
-    identityByCalendarId: calendarIdentityById,
-    pendingStatus: panelLifecycle.surfaceStatus,
-    pendingEventId: panelLifecycle.surfaceStatusEventId,
-  }));
+  // Identity-stable, so opening the panel or editing one occurrence leaves the other day columns untouched.
+  let lastVisibleEvents: CalendarEvent[] = [];
+  const visibleEvents = $derived.by(() => {
+    lastVisibleEvents = reuseUnchangedCalendarEvents(lastVisibleEvents, projectCalendarSurfaceStatuses({
+      events: displayResult.events,
+      identityByCalendarId: calendarIdentityById,
+      pendingStatus: panelLifecycle.surfaceStatus,
+      pendingEventId: panelLifecycle.surfaceStatusEventId,
+    }));
+    return lastVisibleEvents;
+  });
   const persistedSegments = createPersistedPomodoroSegmentsController({
     getSegmentVersion: () => pomodoro.segmentVersion,
     visibleStoreEventsForWindow,

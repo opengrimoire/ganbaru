@@ -10,6 +10,7 @@
     visibleMinuteRangeForScroll,
   } from "$lib/calendar/utils";
   import { createTimelineWheelScroll } from "$lib/calendar/timeline-scroll";
+  import { drawnNowMinute, startNowLineClock } from "$lib/calendar/now-line-clock";
   import TimeGutter from "./TimeGutter.svelte";
   import { calendarZoomKeyAction } from "./zoom-keys";
   import DayColumn from "./DayColumn.svelte";
@@ -241,7 +242,7 @@
     if (calendarZoom.isAnimating) return;
     if (performance.now() - lastScrollAt < SCROLL_SETTLE_MS) return;
     const now = new Date();
-    currentTimeMinute = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    currentTimeMinute = drawnNowMinute(now, calendarZoom.hourHeight);
     const nowStr = formatDatePart(now);
     if (nowStr !== todayStr) todayStr = nowStr;
   }
@@ -249,14 +250,10 @@
   const paneFocused = getWorkspacePaneFocus();
 
   onMount(() => {
-    updateCurrentTime();
-    const interval = setInterval(updateCurrentTime, 1000);
-
-    // Immediately refresh time on wake from sleep / tab re-focus
-    function onVisibilityChange() {
-      if (!document.hidden) updateCurrentTime();
-    }
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    // The now-line ticks only while the timeline is on screen and samples once more when it returns.
+    let stopNowLineClock = (): void => {};
+    if (scrollContainer) stopNowLineClock = startNowLineClock({ element: scrollContainer, sample: updateCurrentTime });
+    else updateCurrentTime();
 
     if (scrollContainer) {
       // Set --hour-h before any scroll/layout so the initial paint is correct
@@ -291,8 +288,7 @@
     if (!peek) window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopNowLineClock();
       window.removeEventListener("keydown", handleKeyDown);
       scrollContainer?.removeEventListener("scroll", handleScroll);
       scrollContainer?.removeEventListener("zoomcommit", handleScroll);
@@ -742,9 +738,9 @@
               date={day}
               positionedEvents={positionedTimedEventsByDay.get(dateStr) ?? EMPTY_POSITIONED}
               {theme}
-              isToday={formatDatePart(day) === todayStr}
-              isPast={formatDatePart(day) < todayStr}
-              {currentTimeMinute}
+              isToday={dateStr === todayStr}
+              isPast={dateStr < todayStr}
+              currentTimeMinute={dateStr === todayStr ? currentTimeMinute : -1}
               {editingId}
               {gridMovesEdit}
               {previewedIds}

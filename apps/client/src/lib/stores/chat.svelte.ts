@@ -54,6 +54,7 @@ import { listenForChatChanges, publishChatChanges, type ChatWindowChanges } from
 import { listenForChatSyncChanges, onChatSyncChanged } from "$lib/chat/sync-events";
 import { CHAT_PROVIDER_STATUS_SYNC_TABLE, CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
 import { listenSyncApplied } from "$lib/api/sync";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 import { ChatPaneStores, chatWindowChanges, type ChatChangeIds } from "$lib/stores/chat/pane-stores";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
@@ -1896,8 +1897,12 @@ export class ChatStore {
     void listenForChatSyncChanges(refresh).catch((error: unknown) => {
       console.error("Chat could not listen for changes other windows made outside Chat", error);
     });
+    // A catch-up applies a burst of notices; the first rereads at once and the rest fold into one more reread.
+    const refreshReplicated = coalesceRefresh(() => this.refreshFromSync(), (error: unknown) => {
+      console.error("Chat refresh after sync failed", error);
+    });
     void listenSyncApplied((tables) => {
-      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refresh();
+      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refreshReplicated();
       else if (this.owner && this.loaded && tables.includes(CHAT_PROVIDER_STATUS_SYNC_TABLE)) {
         void this.refreshAgents().catch((error: unknown) => {
           console.error("Chat could not reread agents after an enrolled desktop shared its providers", error);

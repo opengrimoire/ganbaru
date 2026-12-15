@@ -1,4 +1,5 @@
 import { listenSyncApplied } from "$lib/api/sync";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 import type { ProjectMutation } from "$lib/projects/types";
 import { createVaultChangeChannel } from "$lib/windows/vault-change-channel";
 import { PROJECTS_SYNC_TABLES } from "./sync-events";
@@ -70,9 +71,14 @@ export function touchesProjects(tables: readonly string[]): boolean {
  */
 export async function listenForProjectChanges(onChange: (keys: ReadonlySet<string>) => void): Promise<() => void> {
   const stopWindows = await projectChanges.listen(onChange);
+  // A catch-up applies a burst of notices; the first reloads at once and the rest fold into one more reload.
+  const replicated = coalesceRefresh(
+    () => onChange(new Set([PROJECTS_SYNC_CHANGE_KEY])),
+    (error: unknown) => console.warn("Projects reload after sync failed", error),
+  );
   try {
     const stopReplicated = await listenSyncApplied((tables) => {
-      if (touchesProjects(tables)) onChange(new Set([PROJECTS_SYNC_CHANGE_KEY]));
+      if (touchesProjects(tables)) replicated();
     });
     return () => {
       stopWindows();

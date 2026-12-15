@@ -191,7 +191,7 @@ describe("row 28: Android return to the foreground", () => {
     vi.unstubAllGlobals();
   });
 
-  it("issues nineteen IPC calls on a return with nothing changed", async () => {
+  it("issues eighteen IPC calls on a return with nothing changed", async () => {
     // The shell installs scroll fades, frame waits, and resize observers, which jsdom does not provide.
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
     vi.stubGlobal("cancelAnimationFrame", (handle: number) => clearTimeout(handle));
@@ -200,7 +200,7 @@ describe("row 28: Android return to the foreground", () => {
       unobserve(): void {}
       disconnect(): void {}
     });
-    // Periodic polls (such as the five second sync pairing poll) would land in the counted window by wall-clock chance,
+    // Periodic polls would land in the counted window by wall-clock chance,
     // so intervals of a second or more are registered but never fire; the count is the return alone.
     const realSetInterval = window.setInterval.bind(window);
     let frozenIntervals = 0;
@@ -257,8 +257,7 @@ describe("row 28: Android return to the foreground", () => {
     // Nothing changed, so the return schedules and cancels nothing and the queue keeps what startup scheduled.
     expect(queues.calendar.size).toBe(scheduledAtStartup);
     // Both events fire. The in-flight guard folds them into one notification and distractions sequence, while the
-    // Quick notes trash purge runs once per event, and the sync devices control reads its pairing status once on
-    // visibilitychange.
+    // Quick notes trash purge runs once per event.
     expect([...calls].sort()).toEqual([
       "calendar_load_native_notification_window",
       "calendar_load_native_notification_window",
@@ -277,10 +276,9 @@ describe("row 28: Android return to the foreground", () => {
       "quick_notes_purge_expired_trash",
       "quick_notes_purge_expired_trash",
       "quick_notes_upcoming_reminders",
-      "sync_pairing_status",
       "sync_set_foreground",
     ]);
-    expect(calls).toHaveLength(19);
+    expect(calls).toHaveLength(18);
     expect([...firstReturn].sort()).toEqual([...calls].sort());
   }, 30_000);
 });

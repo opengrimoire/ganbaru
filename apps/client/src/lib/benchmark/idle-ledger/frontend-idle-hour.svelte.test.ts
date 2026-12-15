@@ -326,13 +326,13 @@ describe("ME5 frontend idle ledger", () => {
     reportCount("row 12 frontend IPC calls per idle hour (desktop, visible, standalone)", { calls: rowTwelve });
     reportCount("ME5 desktop idle ledger wall time", { ms: Math.round(performance.now() - wallStart), visibleHourMs: visible.wallMs, hiddenHourMs: hidden.wallMs });
 
-    // MQ9 is done when Music shows 0 IPC; SH1 when the pairing poll shows 0 IPC. The Focus renewal has no step yet.
+    // MQ9 is done when Music shows 0 IPC. The Focus renewal has no step yet.
     expect(rows).toEqual([
       { owner: "Music heartbeat", visibleIpc: 3_600, hiddenIpc: 3_600, visibleWrites: 0, hiddenWrites: 0 },
       { owner: "Focus subscription renewal", visibleIpc: 360, hiddenIpc: 360, visibleWrites: 360, hiddenWrites: 360 },
-      { owner: "Sync pairing status poll", visibleIpc: 720, hiddenIpc: 720, visibleWrites: 720, hiddenWrites: 720 },
+      { owner: "Sync pairing status poll", visibleIpc: 0, hiddenIpc: 0, visibleWrites: 0, hiddenWrites: 0 },
     ]);
-    expect(rowTwelve).toBe(4_680);
+    expect(rowTwelve).toBe(3_960);
   }, 60_000);
 
   it("desktop window: Calendar week view now-line tick", async () => {

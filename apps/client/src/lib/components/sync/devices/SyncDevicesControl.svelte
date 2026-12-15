@@ -285,17 +285,23 @@
     void refreshStatus();
     // The panel names this device by its system name; reading it now lets the panel open with it.
     readSuggestedDeviceName().catch((error: unknown) => console.warn("Failed to read the system device name:", error));
-    const timer = window.setInterval(() => {
+    // The closed control needs the status only for its halt and reachability marks. Enrollment changes with the sync
+    // status below; local network access on desktop can also change outside the app, so a desktop window rereads it
+    // when it regains focus.
+    if (platform !== "desktop") return;
+    const handleFocus = (): void => {
       if (!open) void refreshStatus();
-    }, 5_000);
-    const handleVisibility = (): void => {
-      if (document.visibilityState === "visible") void refreshStatus();
     };
-    document.addEventListener("visibilitychange", handleVisibility);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", handleVisibility);
-    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  });
+
+  /** The sync state and role the status was last read for, so enrolling or leaving rereads it. */
+  let statusReadFor: string | null = null;
+  $effect(() => {
+    const key = `${sync.status.state}:${sync.status.role ?? ""}`;
+    if (statusReadFor !== null && statusReadFor !== key && !open) void refreshStatus();
+    statusReadFor = key;
   });
 
   $effect(() => {

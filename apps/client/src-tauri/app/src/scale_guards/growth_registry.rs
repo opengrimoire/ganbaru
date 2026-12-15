@@ -417,10 +417,10 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
     ),
     vault(
         "notes_undo_state",
-        Bound::Unbounded {
-            owner: Owner::Step("NO8"),
-            reason: "Undo state of up to 512 KB per edited page, with no byte budget.",
-        },
+        SizeCap(
+            "Saving evicts the least recently edited pages beyond a 256 MB budget; a deleted \
+             page takes its row.",
+        ),
     ),
     vault("notes_unresolved_link_index", SEARCH_INDEX),
     vault("notes_unresolved_link_index_state", INDEX_STATE),

@@ -48,7 +48,7 @@ The [Notes clipboard interoperability contract](../../interop/notes-clipboard.md
 
 ## Undo and redo
 
-Undo and redo record page-local before and after snapshots at the same semantic boundaries as normal commands. Text bursts and consecutive Enter presses can group; formatting, links, paste, template use, and structural edits stay discrete. Snapshots restore focus and the complete selection, including document ranges. The stack is bounded by count and size and is derived state, not a second content source.
+Undo and redo record page-local before and after snapshots at the same semantic boundaries as normal commands. Text bursts and consecutive Enter presses can group; formatting, links, paste, template use, and structural edits stay discrete. Snapshots restore focus and the complete selection, including document ranges. The stack is bounded by count and size and is derived state, not a second content source. Saved stacks survive a restart with no age limit; past a vault-wide byte budget far above normal use, the least recently edited pages lose theirs first.
 
 Undo replays only changed payloads and placements, using canonical evidence from native receipts for content the editor did not have loaded. A later external change to an affected row rejects a stale undo instead of silently overwriting it, an undo or redo of text from before a merge is rejected the same way, and an undo failure never prevents the page from loading. Converting a block into a child page starts a new undo boundary, because replaying the old paragraph over the new page identity would break the paired page and block lifecycle.
 

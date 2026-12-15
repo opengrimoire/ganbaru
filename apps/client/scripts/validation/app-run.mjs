@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+  appendFileSync,
   closeSync,
   cpSync,
   existsSync,
@@ -210,7 +211,8 @@ Options:
   --build-target <folder>     Cargo target folder of those builds, deleted afterwards (default ~/.cache/ganbaru-targets/app-run)
   --binaries <folder>         Where built binaries are kept by commit and reused (default ~/.cache/ganbaru-targets/app-run-binaries)
   --strace                    Add one traced run per build, outside the table, and fail when it left loopback and its folder; allows --repeats 0
-  --keep                      Keep each repeat's throwaway folder; a failed one is always kept`;
+  --keep                      Keep each repeat's throwaway folder; a failed one is always kept
+  --log-gc                    Log every JavaScript garbage collection of the web process to app.log, with a line per sampled phase; implies --keep`;
 
 /**
  * @typedef {object} AppRunOptions
@@ -236,6 +238,7 @@ Options:
  * @property {string} binaries Folder of built binaries by commit.
  * @property {boolean} strace
  * @property {boolean} keep
+ * @property {boolean} [logGc] Log JavaScriptCore collections and the sampled phases to `app.log`.
  */
 
 const NUMBER_OPTIONS = /** @type {const} */ ({
@@ -266,12 +269,17 @@ const VALUE_OPTIONS = ["--binary", "--commit", "--profile", "--work", "--allow-f
  */
 export function parseArgs(argv, cwd, home) {
   /** @type {Record<string, unknown>} */
-  const parsed = { ...DEFAULTS, allowFailedViews: [], binary: null, commit: null, baseline: null, buildTarget: null, binaries: null, strace: false, keep: false };
+  const parsed = { ...DEFAULTS, allowFailedViews: [], binary: null, commit: null, baseline: null, buildTarget: null, binaries: null, strace: false, keep: false, logGc: false };
   const args = argv.filter((arg) => arg !== "--");
   for (let index = 0; index < args.length; index++) {
     const flag = args[index];
     if (flag === "--strace" || flag === "--keep") {
       parsed[flag.slice(2)] = true;
+      continue;
+    }
+    if (flag === "--log-gc") {
+      parsed.logGc = true;
+      parsed.keep = true;
       continue;
     }
     if (!(flag in NUMBER_OPTIONS) && !VALUE_OPTIONS.includes(flag)) {
@@ -986,9 +994,10 @@ export function runFolders(root) {
  * @param {RunFolders} folders
  * @param {number} display Broadway display number.
  * @param {string | null} token App run token, or null for the priming launch.
+ * @param {boolean} [logGc] Ask JavaScriptCore to log every collection with the heap size it left.
  * @returns {Record<string, string>}
  */
-export function isolatedEnv(folders, display, token) {
+export function isolatedEnv(folders, display, token, logGc = false) {
   /** @type {Record<string, string>} */
   const env = {
     HOME: folders.home,
@@ -1010,6 +1019,7 @@ export function isolatedEnv(folders, display, token) {
     GSETTINGS_BACKEND: "memory",
   };
   if (token !== null) env[APP_RUN_ENV] = token;
+  if (logGc) env.JSC_logGC = "1";
   return env;
 }
 
@@ -1655,11 +1665,12 @@ function createFolders(folders) {
  * @param {string} binary
  * @param {string | null} token
  * @param {boolean} trace Record network syscalls to `strace.log`.
+ * @param {boolean} [logGc] Log JavaScriptCore collections to `app.log`.
  */
-async function launch(folders, binary, token, trace) {
+async function launch(folders, binary, token, trace, logGc = false) {
   await holdCoordinatorPort();
   const display = await freeBroadwayDisplay();
-  const env = isolatedEnv(folders, display, token);
+  const env = isolatedEnv(folders, display, token, logGc);
   const broadway = startGroup(
     "broadwayd",
     ["--address", "127.0.0.1", "--port", String(BROADWAY_BASE_PORT + display), `:${display}`],
@@ -1835,7 +1846,7 @@ export async function startAppRun(options, build, root, vault, trace) {
   );
   const token = randomBytes(16).toString("hex");
   writeFileSync(join(configDir, REQUEST_FILE), JSON.stringify(appRunRequest(token, Date.now(), options)));
-  const { broadway, app } = await launch(folders, build.binary, token, trace);
+  const { broadway, app } = await launch(folders, build.binary, token, trace, options.logGc === true);
   return { folders, configDir, token, broadway, app };
 }
 
@@ -1987,6 +1998,7 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
       for (const phase of report?.phases ?? []) {
         if (seen.has(phase.phase)) continue;
         seen.add(phase.phase);
+        if (options.logGc) appendFileSync(join(folders.root, "app.log"), `app run phase: ${phase.phase}\n`);
         if (phase.phase === "failed") throw new Error(`driver failed: ${String(phase.detail?.message)}`);
         // The driver holds still after every phase but the last, which is sampled after the idle time.
         if (main !== null && phase.phase !== "idle") result.memory[phase.phase] = sampleMemory(main, build.binary);
@@ -2027,6 +2039,7 @@ async function runOnce(runOptions, build, profile, vault, runName, trace) {
     result.cpuSeconds = counterGrowth(before.ticks, after.ticks) / clockTicks;
     result.voluntarySwitches = counterGrowth(before.switches, after.switches);
     result.memory.idle = sampleMemory(main, build.binary);
+    if (options.logGc) appendFileSync(join(folders.root, "app.log"), "app run phase: idle sampled\n");
     result.otherCpuRun = readOtherCpu(main);
   } catch (error) {
     if (error instanceof LaunchFailure) launchFailure = error;

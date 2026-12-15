@@ -1,4 +1,5 @@
 mod acknowledgements;
+mod asset_scan;
 mod authorization;
 mod bind;
 mod budgets;

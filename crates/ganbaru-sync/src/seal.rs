@@ -20,6 +20,7 @@ use sqlx::{Connection, SqliteConnection};
 
 use crate::apply::{Constrained, MAX_BYTES_PER_APPLY, MAX_CHANGES_PER_APPLY, finish_sealed};
 use crate::authorization::{self, Enrollment};
+use crate::codec::OwnedRow;
 use crate::enforce::{Judge, Seen, Siblings};
 use crate::error::{SyncResult, corrupt, failpoint};
 use crate::exclusion::{self, Excluding};
@@ -1359,24 +1360,60 @@ pub(crate) async fn read_group_value(
     else {
         return Ok(None);
     };
-    let Some(mut group_fields) = fields.into_iter().collect::<Option<Vec<Field>>>() else {
-        return Ok(None);
-    };
+    let mut owned_rows = Vec::with_capacity(group.owned_tables().len());
     for owned in group.owned_tables() {
-        let Some(rows) = sql::read_owned(conn, owned, key).await? else {
-            return Ok(None);
-        };
-        match codec::encode_table(engine, table, owned, rows) {
-            Ok(bytes) => group_fields.push(Field::Blob(bytes)),
-            Err(_) => return Ok(None),
-        }
+        owned_rows.push(sql::read_owned(conn, owned, key).await?);
     }
-    let Ok(value) = Value::new(group_fields) else {
-        return Ok(None);
-    };
-    Ok(validate::group_value(engine, table, group, &value)
-        .is_ok()
-        .then_some(value))
+    Ok(group_value(engine, table, group, fields, owned_rows))
+}
+
+/// What [`read_group_value`] returns for each row of `keys` that exists, by key, read with one
+/// statement per table.
+pub(crate) async fn read_group_values(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    table: &TableSpec,
+    group: &GroupSpec,
+    keys: &[String],
+) -> SyncResult<BTreeMap<String, Option<Value>>> {
+    let keys = serde_json::to_string(keys).map_err(|_| corrupt("row keys do not encode"))?;
+    let columns: Vec<&str> = group.columns().iter().map(|column| column.name).collect();
+    let rows = sql::read_columns_of(conn, table.name, table.key_column, &keys, &columns).await?;
+    let mut owned_tables = Vec::with_capacity(group.owned_tables().len());
+    for owned in group.owned_tables() {
+        owned_tables.push(sql::read_owned_of(conn, owned, &keys).await?);
+    }
+    Ok(rows
+        .into_iter()
+        .map(|(key, fields)| {
+            let owned_rows = owned_tables
+                .iter_mut()
+                // An owner without owned rows holds an empty list.
+                .map(|owners| owners.remove(&key).unwrap_or_else(|| Some(Vec::new())))
+                .collect();
+            let value = group_value(engine, table, group, fields, owned_rows);
+            (key, value)
+        })
+        .collect())
+}
+
+/// One group value from the columns and owned rows of a domain row, or `None` when it is
+/// invalid.
+fn group_value(
+    engine: &Engine,
+    table: &TableSpec,
+    group: &GroupSpec,
+    fields: Vec<Option<Field>>,
+    owned_rows: Vec<Option<Vec<OwnedRow>>>,
+) -> Option<Value> {
+    let mut group_fields = fields.into_iter().collect::<Option<Vec<Field>>>()?;
+    for (owned, rows) in group.owned_tables().iter().zip(owned_rows) {
+        let bytes = codec::encode_table(engine, table, owned, rows?).ok()?;
+        group_fields.push(Field::Blob(bytes));
+    }
+    let value = Value::new(group_fields).ok()?;
+    validate::group_value(engine, table, group, &value).ok()?;
+    Some(value)
 }
 
 /// Most operations one seal transaction commits. A receiver applies them over several

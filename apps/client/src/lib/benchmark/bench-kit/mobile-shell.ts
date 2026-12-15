@@ -37,6 +37,9 @@ function shellHandlers(): Record<string, IpcHandler> {
     sync_set_foreground: () => null,
     focus_subscribe: () => null,
     focus_snapshot: () => ({ vaultId: MOBILE_SHELL_VAULT_ID, vaultGeneration: 1, snapshot: null, error: null }),
+    // The Focus presentation checks its stream when the app resumes.
+    focus_renew_subscription: () => ({ vaultId: MOBILE_SHELL_VAULT_ID, vaultGeneration: 1, snapshot: null, error: null }),
+    focus_unsubscribe: () => null,
     "plugin:webview|set_webview_zoom": () => null,
     calendar_list_calendars: () => [],
     calendar_load_native_window: (args) => nativeCalendarWindowFixtureFromArgs(args),

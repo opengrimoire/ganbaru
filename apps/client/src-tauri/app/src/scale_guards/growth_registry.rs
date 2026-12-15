@@ -152,6 +152,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         Retention("Receipts older than seven days are pruned."),
     ),
     vault("chat_communication_search_fts", SEARCH_INDEX),
+    vault("chat_communication_search_rows", SEARCH_INDEX),
     vault(
         "chat_conversation_audience_state",
         FollowsContent("One row per conversation."),
@@ -331,6 +332,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
     ),
     vault("music_search_fts", SEARCH_INDEX),
     vault("music_search_index_state", INDEX_STATE),
+    vault("music_search_rows", SEARCH_INDEX),
     vault(
         "music_session_checkpoints",
         Fixed("One checkpoint per device."),
@@ -469,6 +471,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         FollowsContent("One location per project managed folder on this device."),
     ),
     vault("quick_notes_search_fts", SEARCH_INDEX),
+    vault("quick_notes_search_rows", SEARCH_INDEX),
     vault("sync_anchor_marks", Fixed("One mark per space.")),
     vault("sync_apply_state", Fixed("One apply state row per space.")),
     vault(

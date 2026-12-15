@@ -1012,6 +1012,9 @@ async fn observe(
             continue;
         }
         let plan = done("explain", plan_guard::explain(pool, &sql).await);
+        if let Some(detail) = plan_guard::unindexed_search_delete(&sql, &plan) {
+            panic!("a delete reads a whole search index ({detail}): {normalized}");
+        }
         for scan in plan_guard::growing_scans(&sql, &views, &plan, GROWING_TABLES) {
             observed.push(ObservedScan {
                 sql: normalized.clone(),

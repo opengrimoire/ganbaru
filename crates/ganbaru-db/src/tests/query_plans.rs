@@ -1,4 +1,5 @@
 use super::helpers::{assert_plan_uses, migrated_memory_pool, query_plan};
+use crate::test_support::plan_guard;
 
 #[test]
 fn hot_domain_queries_use_expected_indexes() {
@@ -109,5 +110,68 @@ fn assignment_attention_indexes_serve_the_review_queue_and_successor_probe() {
         )
         .await;
         assert_plan_uses(&successor, "idx_chat_work_assignments_previous");
+    });
+}
+
+#[test]
+fn triggers_delete_search_rows_by_rowid() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        let search_tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_schema
+             WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5%'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let triggers: Vec<(String, String)> =
+            sqlx::query_as("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let mut checked = 0;
+        for (trigger, sql) in &triggers {
+            for table in &search_tables {
+                let start = format!("DELETE FROM {table}");
+                for (position, _) in sql.match_indices(&start) {
+                    let statement = sql[position..].split(';').next().unwrap();
+                    let statement = statement
+                        .split_whitespace()
+                        .map(|word| {
+                            let closing = word.trim_start_matches(|c: char| c != ')').len();
+                            let (value, end) = word.split_at(word.len() - closing);
+                            if value.starts_with("OLD.") || value.starts_with("NEW.") {
+                                format!("?{end}")
+                            } else {
+                                word.to_string()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let plan = plan_guard::explain(&pool, &statement).await.unwrap();
+                    assert_eq!(
+                        plan_guard::unindexed_search_delete(&statement, &plan),
+                        None,
+                        "trigger {trigger} reads the whole search index: {statement}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 7, "only {checked} trigger deletes were checked");
+
+        for table in ["quick_notes", "chat_communication", "music"] {
+            let owner = match table {
+                "quick_notes" => "note_id",
+                "music" => "item_id",
+                _ => "message_item_id",
+            };
+            let by_owner = format!("DELETE FROM {table}_search_fts WHERE {owner} = ?");
+            let plan = plan_guard::explain(&pool, &by_owner).await.unwrap();
+            assert!(
+                plan_guard::unindexed_search_delete(&by_owner, &plan).is_some(),
+                "a delete by {owner} must be reported: {plan:?}"
+            );
+        }
     });
 }

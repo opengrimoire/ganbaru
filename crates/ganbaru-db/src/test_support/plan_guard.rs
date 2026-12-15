@@ -85,6 +85,7 @@ pub const GROWING_TABLES: &[&str] = &[
     "chat_communication_attachment_references",
     "chat_communication_message_revisions",
     "chat_communication_messages",
+    "chat_communication_search_rows",
     "chat_conversation_audience_state",
     "chat_conversation_items",
     "chat_conversation_memberships",
@@ -185,6 +186,7 @@ pub const GROWING_TABLES: &[&str] = &[
     "music_refresh_jobs",
     "music_relink_plan_entries",
     "music_relink_plans",
+    "music_search_rows",
     "music_session_checkpoints",
     "music_session_receipts",
     "music_snoozes",
@@ -289,6 +291,7 @@ pub const GROWING_TABLES: &[&str] = &[
     "quick_note_tags",
     "quick_note_text_runs",
     "quick_notes",
+    "quick_notes_search_rows",
     "sync_auth_envelopes",
     "sync_auth_refetch",
     "sync_auth_selected",
@@ -533,6 +536,26 @@ pub fn growing_scans(
         }
     }
     scans
+}
+
+/// Returns the plan step of a `DELETE` that finds its rows in a full-text table by a column the
+/// table does not index, which reads every entry of the search index.
+///
+/// FTS5 names the access path after `VIRTUAL TABLE INDEX 0:`: `=` for one rowid, `M` for a
+/// match, and nothing when it reads the whole table. A `DELETE` without a `WHERE` clause empties
+/// the table and is not reported.
+pub fn unindexed_search_delete(sql: &str, plan: &[PlanRow]) -> Option<String> {
+    let words = tokenize(sql);
+    let is_word = |token: &Token, expected: &str| matches!(token, Token::Word(word) if word.eq_ignore_ascii_case(expected));
+    let filtered_delete = words.first().is_some_and(|token| is_word(token, "delete"))
+        && words.iter().any(|token| is_word(token, "where"));
+    if !filtered_delete {
+        return None;
+    }
+    plan.iter()
+        .map(|row| row.detail.trim())
+        .find(|detail| detail.starts_with("SCAN ") && detail.ends_with(" VIRTUAL TABLE INDEX 0:"))
+        .map(str::to_owned)
 }
 
 /// Returns the table name or alias a scan row reads, or `None` for rows that are not scans.

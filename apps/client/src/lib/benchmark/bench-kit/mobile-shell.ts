@@ -6,11 +6,11 @@
  * A bench file using it starts with `// @vitest-environment jsdom` and sets the Android build platform before any
  * import, in `vi.hoisted`: `globalThis.__GANBARU_BUILD_PLATFORM__ = "android"`.
  */
-import { Temporal } from "@js-temporal/polyfill";
 import { mount, unmount } from "svelte";
 import { vi } from "vitest";
 import { DEFAULT_DISTRACTIONS_CONFIG } from "$lib/distractions/rules";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
+import { androidCommandHandlers } from "./android-commands";
 import { nativeCalendarWindowFixtureFromArgs } from "./fixtures/calendar";
 import { installCountingIpc, settle, type CountingIpc, type IpcHandler } from "./ipc";
 
@@ -24,42 +24,10 @@ export interface MobileShell {
   dispose(): Promise<void>;
 }
 
-/** Native notification queues that keep what the app scheduled, as Android does. */
-interface NativeQueues {
-  calendar: Map<number, unknown>;
-  quickNotes: Map<string, unknown>;
-}
-
-function readRecordArray(args: unknown, key: string): Record<string, unknown>[] {
-  const value = typeof args === "object" && args !== null ? (args as Record<string, unknown>)[key] : undefined;
-  if (!Array.isArray(value)) throw new Error(`bench IPC expected an array in ${key}`);
-  return value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null);
-}
-
-function readIdArray(args: unknown): unknown[] {
-  const value = typeof args === "object" && args !== null ? (args as Record<string, unknown>).ids : undefined;
-  if (!Array.isArray(value)) throw new Error("bench IPC expected ids");
-  return value;
-}
-
-/** The usage projection of a device with no usage limits, for the current UTC day. */
-function emptyUsageProjection(): Record<string, unknown> {
-  const today = Temporal.Now.plainDateISO("UTC");
-  return {
-    vaultId: MOBILE_SHELL_VAULT_ID,
-    localDate: today.toString(),
-    weekStartLocalDate: today.subtract({ days: today.dayOfWeek - 1 }).toString(),
-    updatedAt: `${today.toString()}T00:00:00.000Z`,
-    totals: [],
-    foregroundStatus: {
-      available: false, appName: null, processName: null, processId: null, matchNames: [], reason: null,
-    },
-  };
-}
-
 /** Answers for every command the shell issues at startup. */
-function shellHandlers(queues: NativeQueues): Record<string, IpcHandler> {
+function shellHandlers(): Record<string, IpcHandler> {
   return {
+    ...androidCommandHandlers(MOBILE_SHELL_VAULT_ID),
     vault_read_config: () => JSON.stringify({}),
     vault_patch_config: () => null,
     vault_database_rollbacks: () => ({ restorable: [], unreadable: [] }),
@@ -75,34 +43,7 @@ function shellHandlers(queues: NativeQueues): Record<string, IpcHandler> {
     calendar_load_native_focus_window: (args) => nativeCalendarWindowFixtureFromArgs(args),
     calendar_load_native_notification_window: (args) => nativeCalendarWindowFixtureFromArgs(args),
     "plugin:notification|is_permission_granted": () => true,
-    mobile_notification_ensure_calendar_channel: () => null,
-    "plugin:ganbaru-mobile-notifications|pendingCalendarNotifications": () => [...queues.calendar.values()],
-    "plugin:ganbaru-mobile-notifications|cancelCalendarNotifications": (args) => {
-      for (const id of readIdArray(args)) if (typeof id === "number") queues.calendar.delete(id);
-      return null;
-    },
-    "plugin:ganbaru-mobile-notifications|scheduleCalendarNotifications": (args) => {
-      for (const notification of readRecordArray(args, "notifications")) {
-        if (typeof notification.id === "number") queues.calendar.set(notification.id, notification);
-      }
-      return null;
-    },
-    "plugin:ganbaru-mobile-notifications|takeCalendarNotificationAction": () => null,
-    mobile_notification_ensure_quick_note_channel: () => null,
-    "plugin:ganbaru-mobile-notifications|pendingQuickNoteReminders": () => [...queues.quickNotes.values()],
-    "plugin:ganbaru-mobile-notifications|cancelQuickNoteReminders": (args) => {
-      for (const id of readIdArray(args)) if (typeof id === "string") queues.quickNotes.delete(id);
-      return null;
-    },
-    "plugin:ganbaru-mobile-notifications|scheduleQuickNoteReminders": (args) => {
-      for (const reminder of readRecordArray(args, "reminders")) {
-        if (typeof reminder.id === "string") queues.quickNotes.set(reminder.id, reminder);
-      }
-      return null;
-    },
-    "plugin:ganbaru-mobile-notifications|takeQuickNoteReminderAction": () => null,
     focus_notification_copy: () => null,
-    "plugin:ganbaru-mobile-notifications|reconcilePomodoroSchedule": () => null,
     quick_notes_upcoming_reminders: () => [],
     distractions_rules_load: () => DEFAULT_DISTRACTIONS_CONFIG,
     quick_notes_purge_expired_trash: () => ({ purged: 0, nextPurgeAt: null }),
@@ -122,13 +63,6 @@ function shellHandlers(queues: NativeQueues): Record<string, IpcHandler> {
       versions: { thisDevice: [], olderDevices: [], serverNeedsUpdate: false, relayNeedsUpdate: false },
       builds: { thisDevice: null, devices: [], relay: null },
     }),
-    distractions_mobile_update_copy: () => null,
-    distractions_mobile_load_usage_projection: () => emptyUsageProjection(),
-    "plugin:ganbaru-mobile-distractions|takeNotificationAction": () => ({ target: null }),
-    // Android back handling registers its listener on every layer change once a place is switched.
-    "plugin:app|registerListener": () => null,
-    "plugin:app|register_listener": () => null,
-    "plugin:app|remove_listener": () => null,
     // The Projects section reads contacts, the open project's sharing, and its task agents.
     contacts_list: () => ({ identity: null, contacts: [], requests: [] }),
     collaboration_scope_access: () => ({
@@ -142,8 +76,6 @@ function shellHandlers(queues: NativeQueues): Record<string, IpcHandler> {
     quick_notes_list_tags: () => [],
     music_library_soundscapes: () => [],
     music_library_soundscape_presets: () => [],
-    "plugin:ganbaru-mobile-notifications|calendarChannelStatus": () => ({ exists: true, enabled: true, soundConfigured: true }),
-    mobile_notification_exact_alarm_status: () => ({ apiLevel: 29, required: false, granted: true }),
   };
 }
 
@@ -213,8 +145,7 @@ export async function mountMobileShell(extraHandlers: Record<string, IpcHandler>
     if ((delay ?? 0) < 1_000) return realSetInterval(handler, delay, ...rest);
     return realSetInterval(() => {}, 2_147_483_647);
   });
-  const queues: NativeQueues = { calendar: new Map(), quickNotes: new Map() };
-  const ipc = installCountingIpc({ ...shellHandlers(queues), ...extraHandlers });
+  const ipc = installCountingIpc({ ...shellHandlers(), ...extraHandlers });
   const { mockWindows } = await import("@tauri-apps/api/mocks");
   mockWindows("main");
   document.body.innerHTML = '<div id="app"></div>';

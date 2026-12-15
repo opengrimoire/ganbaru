@@ -203,7 +203,10 @@ fn task_view_list_is_keyset_paginated_and_body_bounded() {
             first.tasks.len(),
             crate::task_views::LIST_RESPONSE_TASK_CAP as usize
         );
-        assert!(serde_json::to_vec(&first).unwrap().len() < 100_000);
+        assert!(
+            serde_json::to_vec(&first).unwrap().len()
+                < 1_000 * crate::task_views::LIST_RESPONSE_TASK_CAP as usize
+        );
         let first_ids: HashSet<_> = first.tasks.iter().map(|task| task.id.as_str()).collect();
 
         let mut next_request = list_task_view_request(100);

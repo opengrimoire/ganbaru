@@ -7,8 +7,24 @@ interface KeptTaskPage {
   readonly page: ProjectTaskViewPage;
 }
 
+/** Most List rows one read returns, which a reload of the loaded range also stays within; the backend applies it too. */
+export const LIST_RANGE_PAGE_SIZE_MAX = 2_000;
+
 function queryOf(request: ProjectTaskViewRequest): string {
-  return JSON.stringify({ ...request, cursor: undefined, columnCursors: {} });
+  return JSON.stringify({ ...request, cursor: undefined, columnCursors: {}, pageSize: undefined });
+}
+
+/**
+ * Page size of a List read that loads again every row already loaded, so a reload keeps the pages the person
+ * scrolled to: the loaded rows rounded up to whole pages, at least one page and at most
+ * {@link LIST_RANGE_PAGE_SIZE_MAX}.
+ *
+ * @param loadedRows - Rows the List shows now.
+ * @param pageSize - Rows of one List page.
+ */
+export function loadedRangePageSize(loadedRows: number, pageSize: number): number {
+  const pages = Math.max(1, Math.ceil(loadedRows / pageSize));
+  return Math.min(pages * pageSize, Math.max(pageSize, LIST_RANGE_PAGE_SIZE_MAX));
 }
 
 /**

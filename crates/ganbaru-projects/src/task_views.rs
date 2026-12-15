@@ -7,7 +7,9 @@ use super::task_completion::task_completed_at_sql;
 use super::validation::{require_non_empty, sql_like_contains_pattern, validate_enum};
 use dashboard::{dashboard_aggregates, dashboard_task_summaries};
 
-const LIST_PAGE_SIZE_MAX: i64 = 100;
+/// Most List rows one read returns. A reload of the loaded range reads up to this many rows at once, so it matches
+/// the frontend range bound.
+const LIST_PAGE_SIZE_MAX: i64 = 2_000;
 const KANBAN_COLUMN_PAGE_SIZE_MAX: i64 = 50;
 /// Largest distance from UTC, in minutes, a local time can have.
 const UTC_OFFSET_MINUTES_MAX: i32 = 18 * 60;

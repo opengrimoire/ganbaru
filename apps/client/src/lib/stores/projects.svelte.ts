@@ -20,7 +20,7 @@ import {
 import { mergeProjectSnapshot } from "$lib/projects/snapshot/queries";
 import { projectOrderRanks } from "$lib/projects/order";
 import { buildProjectLists, type ProjectList } from "$lib/projects/lists";
-import { PROJECTS_SYNC_CHANGE_KEY, PROJECTS_WORKSPACE_CHANGE_KEY, listenForProjectChanges, projectMutationChangeKeys, projectsStillLoaded, publishProjectChanges, publishProjectIdChanges } from "$lib/projects/window-sync";
+import { PROJECTS_SYNC_CHANGE_KEY, changeNamesEveryProject, listenForProjectChanges, projectMutationChangeKeys, projectsStillLoaded, projectsToRefresh, publishProjectChanges, publishProjectIdChanges } from "$lib/projects/window-sync";
 import { onProjectsSyncChanged } from "$lib/projects/sync-events";
 import { projectConflicts } from "./project-conflicts.svelte";
 import { invalidateProjectTaskReminderSchedule } from "$lib/projects/task-reminder-schedule.svelte";
@@ -145,7 +145,8 @@ onCalendarDataChanged(() => keptTaskPages.invalidate());
 const OTHER_WINDOW_REFRESH_ATTEMPTS = 3;
 let listeningForOtherWindows = false;
 let otherWindowRefresh: Promise<void> | null = null;
-let otherWindowRefreshQueued = false;
+/** Keys of other windows' changes the refresh in flight has not read yet. */
+let otherWindowChangedKeys = new Set<string>();
 const selectors = createProjectStoreSelectors(() => snapshot);
 
 /** A task to open in the Projects view, with the project that holds it. */
@@ -833,45 +834,44 @@ function listenForOtherWindows(): void {
 
 /** Makes the projects a change names read their task page again when next shown, or every project when it names none. */
 function forgetChangedPages(changedKeys: readonly string[]): void {
-  const everyProject = changedKeys.includes(PROJECTS_SYNC_CHANGE_KEY)
-    || changedKeys.includes(PROJECTS_WORKSPACE_CHANGE_KEY);
-  keptTaskPages.invalidate(everyProject ? undefined : changedKeys);
+  keptTaskPages.invalidate(changeNamesEveryProject(changedKeys) ? undefined : changedKeys);
 }
 
 /**
  * Show what another window committed or sync applied. Changed projects no pane shows reload when next selected; the
- * shown ones reload quietly once local commands settle, and again if this window commits while they read. Task
- * reminders reschedule from the changed dates.
+ * shown ones the change names reload quietly once local commands settle, keeping their loaded pages, and again if
+ * this window commits while they read. Task reminders reschedule from the changed dates.
  */
-function refreshFromOtherWindow(projectIds: ReadonlySet<string>): Promise<void> {
+function refreshFromOtherWindow(changedKeys: ReadonlySet<string>): Promise<void> {
   const shown = new Set(shownProjectIds().filter((projectId): projectId is string => Boolean(projectId)));
-  loadedProjectIds = projectsStillLoaded(loadedProjectIds, shown, projectIds);
-  forgetChangedPages([...projectIds]);
+  loadedProjectIds = projectsStillLoaded(loadedProjectIds, shown, changedKeys);
+  forgetChangedPages([...changedKeys]);
   projectConflicts.invalidate();
   invalidateProjectTaskReminderSchedule();
-  if (otherWindowRefresh) {
-    otherWindowRefreshQueued = true;
-    return otherWindowRefresh;
-  }
+  for (const key of changedKeys) otherWindowChangedKeys.add(key);
+  if (otherWindowRefresh) return otherWindowRefresh;
   otherWindowRefresh = (async () => {
-    do {
-      otherWindowRefreshQueued = false;
-      await reloadQuietlyBetweenCommands();
-    } while (otherWindowRefreshQueued);
+    while (otherWindowChangedKeys.size > 0) {
+      const keys = otherWindowChangedKeys;
+      otherWindowChangedKeys = new Set();
+      await reloadQuietlyBetweenCommands(keys);
+    }
   })()
     .catch((error: unknown) => console.warn("Refreshing Projects after another window's change failed", error))
     .finally(() => { otherWindowRefresh = null; });
   return otherWindowRefresh;
 }
 
-async function reloadQuietlyBetweenCommands(): Promise<void> {
+async function reloadQuietlyBetweenCommands(changedKeys: ReadonlySet<string>): Promise<void> {
   for (let attempt = 0; attempt < OTHER_WINDOW_REFRESH_ATTEMPTS; attempt += 1) {
     if (!loaded) return;
     await actions.whenMutationsIdle();
     const committed = actions.readMutationActivity().committed;
     const shown = shownProjectIds().filter((projectId): projectId is string => Boolean(projectId));
+    const refresh = projectsToRefresh(changedKeys, shown);
+    const reads = refresh.projectIds.length > 0 ? refresh.projectIds : refresh.workspace ? [shown[0] ?? null] : [];
     // One at a time, since a newer workspace load supersedes the one in flight.
-    for (const projectId of shown.length > 0 ? shown : [null]) await reloadUntilApplied(projectId, true, () => loaded);
+    for (const projectId of reads) await reloadUntilApplied(projectId, true, () => loaded);
     if (actions.readMutationActivity().committed === committed) return;
   }
 }
@@ -915,7 +915,7 @@ const actions = createProjectStoreActions({
       projectConflicts.invalidate();
     }
     const changedKeys = projectMutationChangeKeys(mutation, []);
-    const namesNoProject = changedKeys.includes(PROJECTS_WORKSPACE_CHANGE_KEY);
+    const namesNoProject = changeNamesEveryProject(changedKeys);
     if (!namesNoProject || mutationTouchesTaskRows(mutation)) forgetChangedPages(changedKeys);
     publishProjectChanges(mutation, shownProjectIds());
   },

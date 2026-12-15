@@ -73,6 +73,49 @@ fn read_write_pools_run_the_hook_on_every_connection_and_read_only_pools_never_d
 }
 
 #[test]
+fn the_vault_connection_is_never_recycled_for_its_age() {
+    block_on(async {
+        let directory = registry_test_directory("connection-age");
+        let path = seeded_vault(&directory).await;
+        let registry = DatabasePoolRegistry::default();
+        for access in [DatabaseAccessMode::ReadWrite, DatabaseAccessMode::ReadOnly] {
+            let pool = match access {
+                DatabaseAccessMode::ReadWrite => registry.connect_path(&path).await.unwrap(),
+                DatabaseAccessMode::ReadOnly => {
+                    registry.connect_path_read_only(&path).await.unwrap()
+                }
+            };
+            // sqlx measures ages with the monotonic system clock, which a test cannot advance.
+            // Without either limit it starts no task that closes connections.
+            let options = pool.options();
+            assert_eq!(options.get_max_connections(), 1);
+            assert_eq!(options.get_idle_timeout(), None);
+            assert_eq!(options.get_max_lifetime(), None);
+            assert!(!options.get_test_before_acquire());
+            registry.close_all().await.unwrap();
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    });
+}
+
+#[test]
+fn a_failed_statement_surfaces_and_leaves_the_connection_usable() {
+    block_on(async {
+        let directory = registry_test_directory("connection-error");
+        let path = seeded_vault(&directory).await;
+        let registry = DatabasePoolRegistry::default();
+        let pool = registry.connect_path(&path).await.unwrap();
+
+        assert!(insert(&pool, "missing_table").await.is_err());
+        insert(&pool, "notes_link_facts_state").await.unwrap();
+        registry.close_all().await.unwrap();
+        // A closed pool reports an error instead of running on a dead handle.
+        assert!(insert(&pool, "notes_link_facts_state").await.is_err());
+        std::fs::remove_dir_all(directory).unwrap();
+    });
+}
+
+#[test]
 fn an_open_pool_refuses_a_request_for_different_access() {
     block_on(async {
         let directory = registry_test_directory("access-change");

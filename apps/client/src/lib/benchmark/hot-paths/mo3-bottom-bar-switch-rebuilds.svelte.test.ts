@@ -14,8 +14,9 @@
  * - The IPC calls the new view issues on mount, such as the Calendar window load.
  *
  * At the pin all 3 switches back to Calendar and all 3 to Projects rebuild. A Calendar return issues no window load
- * (the window store outlives the view and keeps its window), so its cost is the remount alone; each Projects return
- * reloads the open project's task page (`projects_load_task_view`, 3 in 3 trips). "Done when" (zero rebuilds on a
+ * (the window store outlives the view and keeps its window), so its cost is the remount alone. A Projects return
+ * restores the open project's task page from the kept rows of shown and recent projects, so it issues no
+ * `projects_load_task_view` either. "Done when" (zero rebuilds on a
  * switch back) expects 0 rebuilds and no `projects_load_task_view` on return. Notes and Chat
  * share the same chain but are reached through a project tab's view switcher, not the bottom bar, so they are left
  * out here. The printed time is the synchronous part of a switch back: the click and the flush that mounts the view.
@@ -121,6 +122,6 @@ describe("MO3 bottom bar switch back", () => {
     expect(calendar.rebuilds).toBe(ROUND_TRIPS);
     expect(projectsWork.rebuilds).toBe(ROUND_TRIPS);
     expect(calendarLoads).toBe(0);
-    expect(projectsWork.commands.filter((command) => command === "projects_load_task_view")).toHaveLength(ROUND_TRIPS);
+    expect(projectsWork.commands.filter((command) => command === "projects_load_task_view")).toHaveLength(0);
   }, 60_000);
 });

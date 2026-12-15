@@ -161,6 +161,18 @@ impl DatabasePoolRegistry {
             .map(|registered| registered.access)
     }
 
+    /// The pool open with write access on a path, without opening one.
+    pub async fn open_pool(&self, path: impl AsRef<Path>) -> Option<SqlitePool> {
+        self.pools
+            .lock()
+            .await
+            .get(path.as_ref())
+            .filter(|registered| {
+                registered.access == DatabaseAccessMode::ReadWrite && !registered.pool.is_closed()
+            })
+            .map(|registered| registered.pool.clone())
+    }
+
     async fn connect_path_with_access(
         &self,
         path: impl AsRef<Path>,
@@ -204,7 +216,14 @@ impl DatabasePoolRegistry {
                 .journal_mode(SqliteJournalMode::Wal)
                 .synchronous(SqliteSynchronous::Full),
         };
-        let mut pool_options = SqlitePoolOptions::new().max_connections(1);
+        // The one connection is a file handle, not a network peer: it does not go stale, and
+        // replacing it drops the page cache and reparses the schema. Releasing it still tests it,
+        // so a connection that broke closes and the next acquire opens another.
+        let mut pool_options = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .test_before_acquire(false);
         if access == DatabaseAccessMode::ReadWrite
             && let Some(hook) = self.connection_hook()
         {
@@ -606,6 +625,7 @@ fn hardened_options(options: SqliteConnectOptions) -> SqliteConnectOptions {
         .pragma("cell_size_check", "ON")
 }
 
+pub mod retention;
 mod schema_snapshot;
 
 #[cfg(any(test, feature = "test-support"))]

@@ -1566,6 +1566,31 @@ impl PeerSim {
             .recovery_entries(&mut replica.conn, &replica.ctx)
             .await
             .unwrap();
+        let mut offers: BTreeMap<&str, usize> = BTreeMap::new();
+        for entry in &recovery {
+            let table = replica.engine.manifest().table(entry.table).unwrap();
+            *offers.entry(table.name).or_default() += 1;
+        }
+        let status = replica
+            .engine
+            .status(&mut replica.conn, &replica.ctx)
+            .await
+            .unwrap();
+        assert_eq!(
+            status.recovery.iter().copied().collect::<BTreeMap<_, _>>(),
+            offers,
+            "node {node} counts other recovery offers than it lists"
+        );
+        let mut open: BTreeMap<&str, usize> = BTreeMap::new();
+        for conflict in &conflicts {
+            let table = replica.engine.manifest().table(conflict.table).unwrap();
+            *open.entry(table.name).or_default() += 1;
+        }
+        assert_eq!(
+            status.conflicts.iter().copied().collect::<BTreeMap<_, _>>(),
+            open,
+            "node {node} counts other conflicts than it lists"
+        );
         let late = replica
             .engine
             .late_changes(&mut replica.conn, &replica.ctx)

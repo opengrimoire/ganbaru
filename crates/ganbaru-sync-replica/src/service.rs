@@ -78,9 +78,12 @@ use crate::writer::{
 use crate::writer::{RestorePhase, SequencedCheck, restore_phase};
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync::{
-    ChangeNotice, DomainChanges, Engine, SealReport, SpaceContext, compaction_limit, hold, local,
+    ChangeMark, ChangeNotice, ClockWarning, DomainChanges, Engine, SealReport, SpaceContext,
+    SyncStatus, compaction_limit, hold, local,
 };
-use ganbaru_sync_contracts::{DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_contracts::{
+    DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId, hlc,
+};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
 use ganbaru_sync_network::pairing::PairingManager;
@@ -1539,6 +1542,8 @@ struct ServiceState {
     hold_expiry: Option<u64>,
     /// When the last apply ran, so the next one waits for something to change.
     applied: ApplyMark,
+    /// The engine counts of the personal space, read again only after the vault changed.
+    counts: Option<Counts>,
     /// Which managed assets the hub holds or lacks, so passes do not ask again.
     assets: AssetMemory,
     /// Which managed assets an anchor server holds or lacks.
@@ -1622,6 +1627,63 @@ impl ApplyMark {
         self.stored.as_ref() != Some(stored)
             || self.records != records
             || self.blocked_at.is_some_and(|blocked| blocked != pending)
+    }
+}
+
+/// The engine counts and clock warnings of a space with the state they were read at.
+struct Counts {
+    mark: ChangeMark,
+    read_at_ms: u64,
+    status: SyncStatus,
+    clocks: Vec<ClockWarning>,
+}
+
+impl Counts {
+    async fn read(session: &Session<'_, impl SyncHost>) -> Result<Self, String> {
+        let read_at_ms = now_ms()?;
+        let mut conn = acquire(&session.pool).await?;
+        // The pool has one connection, so nothing commits between the mark and the counts.
+        let mark = ChangeMark::read(&mut conn)
+            .await
+            .map_err(|error| format!("read the vault change mark: {error}"))?;
+        let status = session
+            .engine
+            .status(&mut conn, &session.ctx)
+            .await
+            .map_err(|error| format!("read sync status: {error}"))?;
+        let clocks = session
+            .engine
+            .far_ahead_writers(&mut conn, &session.ctx, read_at_ms)
+            .await
+            .map_err(|error| format!("read sync clocks: {error}"))?;
+        Ok(Self {
+            mark,
+            read_at_ms,
+            status,
+            clocks,
+        })
+    }
+
+    /// Whether reading again would give the same counts. Time only ends a clock warning, unless
+    /// the local clock was set back, which can make a merged version far ahead.
+    async fn holds(&self, pool: &SqlitePool) -> Result<bool, String> {
+        if now_ms()? < self.read_at_ms {
+            return Ok(false);
+        }
+        let mut conn = acquire(pool).await?;
+        ChangeMark::read(&mut conn)
+            .await
+            .map(|mark| mark == self.mark)
+            .map_err(|error| format!("read the vault change mark: {error}"))
+    }
+
+    /// The clock warnings that still stand at `now_ms`.
+    fn clock_warnings(&self, now_ms: u64) -> Vec<ClockWarning> {
+        self.clocks
+            .iter()
+            .filter(|warning| hlc::is_far_ahead(warning.clock, now_ms))
+            .copied()
+            .collect()
     }
 }
 
@@ -2428,30 +2490,22 @@ impl ServiceState {
             let limit = self.client_compaction_limit(&session).await?;
             next = Self::compact(&session, &limit, next).await?;
         }
-        let (status, clock_warnings) = {
-            let mut conn = acquire(&session.pool).await?;
-            let status = session
-                .engine
-                .status(&mut conn, &session.ctx)
-                .await
-                .map_err(|error| format!("read sync status: {error}"))?;
-            let clock_warnings = session
-                .engine
-                .far_ahead_writers(&mut conn, &session.ctx, now_ms()?)
-                .await
-                .map_err(|error| format!("read sync clocks: {error}"))?;
-            (status, clock_warnings)
+        let counts = match self.counts.take() {
+            Some(counts) if counts.holds(&session.pool).await? => counts,
+            _ => Counts::read(&session).await?,
         };
-        view.set_counts(&status);
+        view.set_counts(&counts.status);
         if let Err(error) = session.note_anchor_awaiting_update(view).await {
             eprintln!("sync: read proposals waiting for the anchor: {error}");
         }
+        let clock_warnings = counts.clock_warnings(now_ms()?);
         if clock_warnings.is_empty() {
             view.clock_ahead_devices.clear();
         } else {
             let names = devices::read_with(host.device_id()?, &manager);
-            view.set_clock_ahead(&status, &clock_warnings, &names);
+            view.set_clock_ahead(&counts.status, &clock_warnings, &names);
         }
+        self.counts = Some(counts);
         let coordinator = manager.coordinator_pin()?.map(|pin| pin.device_id);
         let mut links = Vec::new();
         if let (Some(ids), Some(device_id)) = (enrolled_ids, coordinator)

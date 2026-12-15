@@ -53,6 +53,11 @@ impl LedgerService {
             status_changed: before != after,
         }
     }
+
+    /// Whether a commit after the last pass leaves the service loop waiting.
+    pub(crate) async fn commit_quiet(&self) -> bool {
+        self.passes.commit_quiet(&self.host).await
+    }
 }
 
 /// A phone enrolled with a coordinator that serves it over the loopback listener.

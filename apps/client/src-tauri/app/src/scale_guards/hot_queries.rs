@@ -242,12 +242,11 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "EXISTS (SELECT 1 FROM notes_search_dirty)",
         "An unfiltered EXISTS stops at the first row.",
     ),
-    expected(
-        "NO2",
+    accepted(
         "notes_blocks",
         "WITH RECURSIVE subtree(id, path, depth)",
-        "Every block save loads the whole page subtree before the edit session check; NO2 checks \
-         the session first.",
+        "The first block save of an edit session reads the page subtree for its history \
+         snapshot; later saves in the session skip it.",
     ),
     expected("NO9", "notes_pages", NO9_RELATIONS, NO9_REASON),
     expected(

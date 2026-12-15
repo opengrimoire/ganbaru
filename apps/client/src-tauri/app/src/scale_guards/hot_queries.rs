@@ -211,21 +211,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "The total runs once per launch with the first window and counts through the smallest \
          index; only boot marks and the benchmark runner read it.",
     ),
-    // CA7: adaptive Focus history.
-    expected(
-        "CA7",
-        "pomodoro_segments",
-        "FROM pomodoro_segments WHERE planned_start < ? AND status IN",
-        "No index on planned_start, so the adaptive history sorts all segments inside the write \
-         transaction; CA7 adds a partial index.",
-    ),
-    expected(
-        "CA7",
-        "distractions_block_events",
-        "FROM distractions_block_events WHERE occurred_at < ?",
-        "No index on occurred_at, so the adaptive history sorts all block events; CA7 adds a \
-         partial index.",
-    ),
     accepted(
         "pomodoro_device_activity",
         "FROM pomodoro_device_activity WHERE device_id <> ?1",

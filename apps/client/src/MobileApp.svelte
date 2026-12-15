@@ -271,19 +271,13 @@
     placesBefore = nextMobilePlaces(placesBefore, shownPlace, memoryTrim.released ? 0 : MOBILE_KEPT_PLACE_LIMIT);
     return placesBefore;
   });
-  /** The places mounted when a memory trim let go of the hidden ones, to mount again once the page is idle. */
-  let placesReleased: MobilePlaceEntry[] = [];
-  /** A memory trim from Android lets go of the hidden places and the tab images, built again at idle after resume. */
+  /**
+   * A memory trim from Android lets go of the hidden places and the tab images. The images load back at idle after
+   * resume; each released place mounts again when it is next shown.
+   */
   const memoryTrim = new MemoryTrim({
-    release: () => {
-      placesReleased = placesBefore;
-      tabPreviews.release();
-    },
-    rebuild: () => {
-      placesBefore = [...placesBefore, ...placesReleased];
-      placesReleased = [];
-      void tabPreviews.restore();
-    },
+    release: () => tabPreviews.release(),
+    restore: () => void tabPreviews.restore(),
     atIdle: runAtIdle,
   });
   $effect(() => listenForMemoryTrims(memoryTrim));

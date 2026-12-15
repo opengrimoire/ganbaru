@@ -7,7 +7,7 @@ function trimWithHooks() {
   const idle: (() => void)[] = [];
   const trim = new MemoryTrim({
     release: () => calls.push("release"),
-    rebuild: () => calls.push("rebuild"),
+    restore: () => calls.push("restore"),
     atIdle: (work) => idle.push(work),
   });
   const drainIdle = (): void => {
@@ -34,27 +34,28 @@ describe("MemoryTrim", () => {
     expect(releasesHiddenViews(ANDROID_TRIM_MEMORY_LEVELS.uiHidden)).toBe(true);
   });
 
-  it("releases once for repeated trims and rebuilds at idle after the page shows again", () => {
+  it("releases once for repeated trims and keeps places again as soon as the page shows, restoring at idle", () => {
     const { trim, calls, idle, drainIdle } = trimWithHooks();
     trim.trim(ANDROID_TRIM_MEMORY_LEVELS.uiHidden);
     trim.trim(ANDROID_TRIM_MEMORY_LEVELS.background);
     expect(calls).toEqual(["release"]);
     trim.resume();
-    expect(trim.released).toBe(true);
+    expect(trim.released).toBe(false);
+    expect(calls).toEqual(["release"]);
     expect(idle).toHaveLength(1);
     drainIdle();
     expect(trim.released).toBe(false);
-    expect(calls).toEqual(["release", "rebuild"]);
+    expect(calls).toEqual(["release", "restore"]);
   });
 
-  it("does not rebuild when another trim arrives before idle", () => {
+  it("does not restore when another trim arrives before idle", () => {
     const { trim, calls, drainIdle } = trimWithHooks();
     trim.trim(ANDROID_TRIM_MEMORY_LEVELS.uiHidden);
     trim.resume();
     trim.trim(ANDROID_TRIM_MEMORY_LEVELS.complete);
     drainIdle();
     expect(trim.released).toBe(true);
-    expect(calls).toEqual(["release"]);
+    expect(calls).toEqual(["release", "release"]);
   });
 
   it("does nothing on resume without a trim", () => {

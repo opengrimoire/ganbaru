@@ -94,6 +94,7 @@
   import { CalendarViewDeleteController } from "$lib/components/calendar/view/delete-controller.svelte";
   import { CalendarViewNavigationController } from "$lib/components/calendar/view/navigation-controller";
   import { CalendarViewViewportController } from "$lib/components/calendar/view/viewport-controller.svelte";
+  import { recallCalendarView, rememberCalendarView } from "$lib/components/calendar/view/view-memory";
   import { CalendarViewSaveController } from "$lib/components/calendar/view/save-controller.svelte";
   import {
     buildCalendarSaveFreeze,
@@ -190,16 +191,21 @@
     }
   }
 
-  const initialAnchorDate = new Date();
+  /** A pane's main Calendar comes back where it was; a Calendar inside a project view starts fresh. */
+  const remembersPlace = untrack(() => eventFilter === undefined);
+  const recalledPlace = remembersPlace ? recallCalendarView(paneScope) : null;
 
   function getInitialViewMode(): CalendarViewMode {
     return initialViewMode ?? (mobileLayout ? "day" : preferences.calendarViewMode);
   }
 
-  let viewMode: CalendarViewMode = $state(getInitialViewMode());
-  let dayHeaderReturnMode: DayHeaderReturnMode = $state(DEFAULT_DAY_HEADER_RETURN_MODE);
-  let anchorDate: Date = $state(initialAnchorDate);
+  let viewMode: CalendarViewMode = $state(recalledPlace?.viewMode ?? getInitialViewMode());
+  let dayHeaderReturnMode: DayHeaderReturnMode = $state(
+    recalledPlace?.dayHeaderReturnMode ?? DEFAULT_DAY_HEADER_RETURN_MODE,
+  );
+  let anchorDate: Date = $state(recalledPlace?.anchorDate ?? new Date());
   const viewportController = new CalendarViewViewportController(getLocalTimezone);
+  if (recalledPlace) viewportController.scrollMinute = recalledPlace.scrollMinute;
 
   function getFocusIdleDefaults() {
     return {
@@ -909,6 +915,14 @@
   }
 
   onDestroy(() => {
+    if (remembersPlace) {
+      rememberCalendarView(paneScope, {
+        anchorDate,
+        viewMode,
+        dayHeaderReturnMode,
+        scrollMinute: viewportController.scrollMinute,
+      });
+    }
     viewAlive = false;
     mobileSwipe.reset();
     swipePager.destroy();

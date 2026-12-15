@@ -263,6 +263,9 @@ pub struct RuntimeState {
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,
+    /// Whether the app left the foreground, which parks the service loop until a pass is
+    /// requested. False until the frontend reports the app hidden, so desktop never parks.
+    background: watch::Sender<bool>,
     /// Recovery actions waiting for the next pass.
     recovery: Mutex<Vec<RecoveryRequest>>,
     /// Reset sync state requests waiting for the next pass, with where each answer goes.
@@ -327,6 +330,7 @@ impl Default for RuntimeState {
             #[cfg(desktop)]
             child_requests_served: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
+            background: watch::Sender::new(false),
             recovery: Mutex::default(),
             resets: Mutex::default(),
             status: Mutex::default(),
@@ -380,9 +384,12 @@ impl RuntimeState {
     }
 
     /// Records whether the app is in the foreground. A pass serves the member listener only
-    /// while it is.
+    /// while it is. Leaving the foreground parks the service loop after the pass in flight: it
+    /// then runs a pass only when one is requested, and background sync belongs to the
+    /// platform's scheduled work.
     pub fn set_foreground(&self, visible: bool) {
         self.foreground.store(visible, Ordering::SeqCst);
+        self.background.send_replace(!visible);
     }
 
     /// Whether the app is in the foreground.
@@ -1280,6 +1287,7 @@ fn start<H: SyncHost>(
         stop: stop.clone(),
         commits: start_with.commits.clone(),
         now: runtime.now.clone(),
+        background: runtime.background.subscribe(),
     };
     let handle = start_with
         .spawner
@@ -1369,6 +1377,8 @@ enum Wake {
     Pass,
     /// The long poll failed; the next pass waits for the retry delay.
     WaitFailed,
+    /// The app left the foreground; the loop parks until a pass is requested.
+    Background,
 }
 
 /// What the service waits for after a pass.
@@ -1401,6 +1411,8 @@ struct Signals {
     stop: Arc<Notify>,
     commits: Arc<Notify>,
     now: Arc<Notify>,
+    /// Whether the app left the foreground.
+    background: watch::Receiver<bool>,
 }
 
 /// Answers, after a commit's debounce, whether a pass would find nothing to do. A plain closure
@@ -1456,8 +1468,30 @@ impl CommitWait {
 }
 
 impl Signals {
-    /// Waits for `delay`, a request, or a commit that gives a pass something to do, which
-    /// `quiet` checks after the debounce.
+    /// Whether the app is out of the foreground now.
+    fn in_background(&self) -> bool {
+        *self.background.borrow()
+    }
+
+    /// Resolves once the app leaves the foreground, and never while it stays there.
+    async fn left_foreground(&self) {
+        let mut background = self.background.clone();
+        if background.wait_for(|hidden| *hidden).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Waits in the background for a requested pass or a stop. Commits wait for the next pass,
+    /// which a return to the foreground or the platform's scheduled work requests.
+    async fn parked(&self) -> Wake {
+        tokio::select! {
+            () = self.stop.notified() => Wake::Stop,
+            () = self.now.notified() => Wake::Pass,
+        }
+    }
+
+    /// Waits for `delay`, a request, leaving the foreground, or a commit that gives a pass
+    /// something to do, which `quiet` checks after the debounce.
     async fn idle(&self, delay: Duration, quiet: &impl QuietCheck) -> Wake {
         let deadline = Some(tokio::time::Instant::now() + delay);
         let mut commit = CommitWait::default();
@@ -1465,6 +1499,7 @@ impl Signals {
             tokio::select! {
                 () = self.stop.notified() => return Wake::Stop,
                 () = self.now.notified() => return Wake::Pass,
+                () = self.left_foreground() => return Wake::Background,
                 () = sleep_until(commit.bound(deadline)) => return Wake::Pass,
                 () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
                 () = sleep_until(commit.debounce) => {
@@ -1504,6 +1539,7 @@ impl Signals {
                 tokio::select! {
                     () = self.stop.notified() => return Wake::Stop,
                     () = self.now.notified() => return Wake::Pass,
+                    () = self.left_foreground() => return Wake::Background,
                     () = sleep_until(commit.bound(hold_expiry)) => return Wake::Pass,
                     () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
                     () = sleep_until(commit.debounce) => {
@@ -1542,39 +1578,54 @@ async fn run<H: SyncHost>(host: H, runtime: SyncRuntime, signals: Signals) {
         let hold = state.until_hold_expiry();
         let (state_ref, host_ref) = (&state, &host);
         let quiet = move || state_ref.commit_quiet(host_ref);
-        let wake = match next {
-            Next::Idle => {
-                failures = 0;
-                signals.idle(capped(FALLBACK_INTERVAL, hold), &quiet).await
-            }
-            Next::Retry => {
-                failures += 1;
-                signals
-                    .idle(capped(retry_delay(failures), hold), &quiet)
-                    .await
-            }
-            Next::Online(wait) => {
-                failures = 0;
-                // The long poll watches the personal space alone, so shared spaces bound it.
-                let hold = if state.spaces.any() {
-                    Some(capped(FALLBACK_INTERVAL, hold))
-                } else {
-                    hold
-                };
-                signals.online(&wait, hold, &quiet).await
-            }
-            Next::Continue => {
-                failures = 0;
-                Wake::Pass
+        let wake = if signals.in_background() {
+            Wake::Background
+        } else {
+            match next {
+                Next::Idle => {
+                    failures = 0;
+                    signals.idle(capped(FALLBACK_INTERVAL, hold), &quiet).await
+                }
+                Next::Retry => {
+                    failures += 1;
+                    signals
+                        .idle(capped(retry_delay(failures), hold), &quiet)
+                        .await
+                }
+                Next::Online(wait) => {
+                    failures = 0;
+                    // The long poll watches the personal space alone, so shared spaces bound it.
+                    let hold = if state.spaces.any() {
+                        Some(capped(FALLBACK_INTERVAL, hold))
+                    } else {
+                        hold
+                    };
+                    signals.online(&wait, hold, &quiet).await
+                }
+                Next::Continue => {
+                    failures = 0;
+                    Wake::Pass
+                }
             }
         };
         match wake {
             Wake::Stop => return,
+            Wake::Background => {
+                if let Wake::Stop = signals.parked().await {
+                    return;
+                }
+            }
             Wake::Pass => {}
             Wake::WaitFailed => {
                 failures += 1;
-                if let Wake::Stop = signals.idle(retry_delay(failures), &quiet).await {
-                    return;
+                match signals.idle(retry_delay(failures), &quiet).await {
+                    Wake::Stop => return,
+                    Wake::Background => {
+                        if let Wake::Stop = signals.parked().await {
+                            return;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -3516,6 +3567,7 @@ mod tests {
             stop: Arc::new(Notify::new()),
             commits: Arc::new(Notify::new()),
             now: Arc::new(Notify::new()),
+            background: watch::channel(false).1,
         }
     }
 
@@ -3539,7 +3591,7 @@ mod tests {
             {
                 Wake::Pass if tokio::time::Instant::now() <= end => passes += 1,
                 Wake::Pass => {}
-                Wake::Stop | Wake::WaitFailed => break,
+                Wake::Stop | Wake::WaitFailed | Wake::Background => break,
             }
         }
         heartbeat.abort();

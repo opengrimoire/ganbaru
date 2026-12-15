@@ -1,4 +1,10 @@
-import { SHORTCUT_MODIFIER_TOKEN, hasOnlyShortcutModifier, type KeyboardModifierState } from "$lib/keyboard-shortcuts";
+import {
+  TITLE_BAR_SHORTCUTS,
+  hasOnlyShortcutModifier,
+  type KeyboardModifierState,
+} from "$lib/keyboard-shortcuts";
+
+export { TITLE_BAR_SHORTCUTS, isCloseWindowShortcut, type CloseWindowShortcutEvent } from "$lib/keyboard-shortcuts";
 
 export interface ResetShortcutSequenceState {
   pressCount: number;
@@ -15,8 +21,6 @@ export interface ResetShortcutSequenceResult {
   resetTriggered: boolean;
 }
 
-export type CloseWindowShortcutEvent = Pick<KeyboardEvent, "key"> & KeyboardModifierState;
-
 export type TitleBarShortcutAction =
   | "close"
   | "theme-toggle"
@@ -31,17 +35,6 @@ export type TitleBarShortcutAction =
   | "shortcut-help";
 
 export type TitleBarShortcutEvent = Pick<KeyboardEvent, "key"> & KeyboardModifierState;
-
-/** Shortcuts of the title bar's panels and actions, as tooltips, menus, and Settings show them. */
-export const TITLE_BAR_SHORTCUTS = {
-  diagnostics: `${SHORTCUT_MODIFIER_TOKEN} + Shift + D`,
-  music: `${SHORTCUT_MODIFIER_TOKEN} + Shift + M`,
-  notifications: `${SHORTCUT_MODIFIER_TOKEN} + Shift + N`,
-  quickNotes: `${SHORTCUT_MODIFIER_TOKEN} + Shift + Q`,
-  settings: `${SHORTCUT_MODIFIER_TOKEN} + ,`,
-  themePicker: `${SHORTCUT_MODIFIER_TOKEN} + Shift + O`,
-  themeToggle: `${SHORTCUT_MODIFIER_TOKEN} + Shift + L`,
-} as const;
 
 /** The key each shifted shortcut ends with, and what it does. */
 const SHIFTED_ACTIONS: ReadonlyMap<string, TitleBarShortcutAction> = new Map<string, TitleBarShortcutAction>([
@@ -86,12 +79,6 @@ export function recordResetShortcutPress(
     state: { pressCount, lastPressAtMs: nowMs },
     resetTriggered: false,
   };
-}
-
-export function isCloseWindowShortcut(event: CloseWindowShortcutEvent): boolean {
-  const key = event.key.toLowerCase();
-  if (key !== "w") return false;
-  return hasOnlyShortcutModifier(event) || hasOnlyShortcutModifier(event, { shift: true });
 }
 
 /**

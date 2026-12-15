@@ -8,7 +8,7 @@
   import WindowResizeHandles from "$lib/components/WindowResizeHandles.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
-  import { isCloseWindowShortcut } from "$lib/windows/title-bar-shortcuts";
+  import { isCloseWindowShortcut } from "$lib/keyboard-shortcuts";
 
   /**
    * The desktop window around every onboarding screen: a draggable title bar with the window buttons, resize handles

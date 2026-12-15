@@ -1,6 +1,5 @@
-import { shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
+import { TITLE_BAR_SHORTCUTS, shortcutParts as platformShortcutParts } from "$lib/keyboard-shortcuts";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
 
 export interface ShortcutItem {
   keys: string[];

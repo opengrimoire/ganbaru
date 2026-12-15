@@ -138,3 +138,26 @@ export function isSidebarToggleShortcut(
 ): boolean {
   return !event.isComposing && event.key.toLowerCase() === "b" && hasOnlyShortcutModifier(event, { shift: true }, platform);
 }
+
+/**
+ * Shortcuts of the desktop title bar's panels and actions, as tooltips, menus, and Settings show them. They live here
+ * rather than with the title bar's key handling so views shared with Android can show them.
+ */
+export const TITLE_BAR_SHORTCUTS = {
+  diagnostics: `${SHORTCUT_MODIFIER_TOKEN} + Shift + D`,
+  music: `${SHORTCUT_MODIFIER_TOKEN} + Shift + M`,
+  notifications: `${SHORTCUT_MODIFIER_TOKEN} + Shift + N`,
+  quickNotes: `${SHORTCUT_MODIFIER_TOKEN} + Shift + Q`,
+  settings: `${SHORTCUT_MODIFIER_TOKEN} + ,`,
+  themePicker: `${SHORTCUT_MODIFIER_TOKEN} + Shift + O`,
+  themeToggle: `${SHORTCUT_MODIFIER_TOKEN} + Shift + L`,
+} as const;
+
+export type CloseWindowShortcutEvent = Pick<KeyboardEvent, "key"> & KeyboardModifierState;
+
+/** Whether a key closes the window: the platform modifier and W, with or without Shift. */
+export function isCloseWindowShortcut(event: CloseWindowShortcutEvent): boolean {
+  const key = event.key.toLowerCase();
+  if (key !== "w") return false;
+  return hasOnlyShortcutModifier(event) || hasOnlyShortcutModifier(event, { shift: true });
+}

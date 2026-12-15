@@ -1,5 +1,6 @@
 import { listQuickNotes, listQuickNoteTags } from "$lib/api/quick-notes";
 import type {
+  QuickNote,
   QuickNotesCollection,
   QuickNotesWindow,
   QuickNoteTag,
@@ -80,6 +81,36 @@ export function cacheQuickNoteTags(tags: readonly QuickNoteTag[]): void {
 /** Refreshes the cached All-view window after a canonical collection read. */
 export function cacheQuickNotesAllWindow(window: QuickNotesWindow): void {
   cacheQuickNotesViewWindow("active", null, window);
+}
+
+/**
+ * A saved change that keeps every note in its collection and its place there, such as a color or reminder change.
+ * `movesBetweenTags` marks a tag change, which can move notes into or out of a tag view, and `reordersArchive` a change
+ * to the last change time, which orders Archive.
+ */
+export interface QuickNotesResidentPatch {
+  apply: (notes: readonly QuickNote[]) => QuickNote[];
+  movesBetweenTags: boolean;
+  reordersArchive: boolean;
+}
+
+/**
+ * Applies a saved change to the resident views instead of dropping them, so the next open neither waits on a read nor
+ * needs a refresh. A view the change can reorder or change the members of is dropped instead.
+ */
+export function patchQuickNotesInitialSnapshot(patch: QuickNotesResidentPatch): void {
+  // A read already in flight started before the change, so its result must not land.
+  cacheEpoch += 1;
+  for (const [key, window] of [...cachedViews]) {
+    const tagView = key.startsWith("active:") && key !== viewKey("active", null);
+    if ((patch.movesBetweenTags && tagView) || (patch.reordersArchive && key === viewKey("archive", null))) {
+      cachedViews.delete(key);
+      continue;
+    }
+    const next = { notes: patch.apply(window.notes), nextCursor: window.nextCursor };
+    cachedViews.set(key, next);
+    if (cachedWindow === window) cachedWindow = next;
+  }
 }
 
 /** Returns a resident non-search collection window when it has been visited. */

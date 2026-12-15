@@ -44,7 +44,8 @@ pub use reminders::{
 pub use tags::{QuickNoteTagError, QuickNoteTagRead, QuickNoteTagReorder, QuickNoteTagWrite};
 
 const DEFAULT_PAGE_SIZE: i64 = 60;
-const MAX_PAGE_SIZE: i64 = 60;
+/// The largest page, which lets a view reload every note it has loaded in one request.
+const MAX_PAGE_SIZE: i64 = 1_000;
 const MAX_TITLE_CHARS: usize = 200;
 const PREVIEW_CHARS: usize = 4_096;
 const TRASH_RETENTION_DAYS: i64 = 7;

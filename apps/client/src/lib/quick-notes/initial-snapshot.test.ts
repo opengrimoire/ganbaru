@@ -22,11 +22,13 @@ const {
   QUICK_NOTES_SNAPSHOT_REFRESH_QUIET_MS,
   cacheQuickNotesViewWindow,
   invalidateQuickNotesInitialSnapshot,
+  patchQuickNotesInitialSnapshot,
   preloadQuickNotesInitialSnapshot,
   readQuickNotesInitialSnapshot,
   readQuickNotesViewWindow,
   resetQuickNotesInitialSnapshot,
 } = await import("./initial-snapshot");
+const { appearancePatch, remindersPatch } = await import("./note-patches");
 
 function shownIds(): string[] | undefined {
   return readQuickNotesInitialSnapshot()?.window.notes.map((note) => note.id);
@@ -114,5 +116,67 @@ describe("Quick notes snapshot refresh after a change", () => {
     await vi.advanceTimersByTimeAsync(QUICK_NOTES_SNAPSHOT_REFRESH_QUIET_MS * 2);
 
     expect(api.listCalls).toBe(0);
+  });
+});
+
+describe("Quick notes resident view patches", () => {
+  const COLORS = { blue: 1, red: 2, green: 3 } as const;
+
+  /** A note with only the fields a view patch reads. */
+  function noteOf(id: string, color: keyof typeof COLORS, tagId: string | null): QuickNote {
+    const fields: Partial<QuickNote> = { id, color: COLORS[color], tagId };
+    return fields as QuickNote;
+  }
+
+  function colorOf(collection: "active" | "archive" | "trash", tagId: string | null = null): (number | undefined)[] | undefined {
+    return readQuickNotesViewWindow(collection, tagId)?.notes.map((note) => note.color);
+  }
+
+  beforeEach(() => {
+    const notes = [noteOf("a", "blue", "tag-a"), noteOf("b", "red", null)];
+    cacheQuickNotesViewWindow("active", null, { notes, nextCursor: "all-cursor" });
+    cacheQuickNotesViewWindow("active", "tag-a", { notes: [notes[0]], nextCursor: null });
+    cacheQuickNotesViewWindow("archive", null, { notes, nextCursor: null });
+  });
+
+  it("applies a change that keeps notes in place to every view without a read", async () => {
+    patchQuickNotesInitialSnapshot(appearancePatch([noteOf("a", "green", "tag-a")], false));
+    await vi.advanceTimersByTimeAsync(QUICK_NOTES_SNAPSHOT_REFRESH_QUIET_MS * 2);
+
+    expect(colorOf("active")).toEqual([COLORS.green, COLORS.red]);
+    expect(readQuickNotesViewWindow("active", null)?.nextCursor).toBe("all-cursor");
+    expect(colorOf("active", "tag-a")).toEqual([COLORS.green]);
+    expect(api.listCalls).toBe(0);
+  });
+
+  it("drops Archive after a change to the last change time, which orders it", () => {
+    patchQuickNotesInitialSnapshot(appearancePatch([noteOf("b", "green", null)], false));
+
+    expect(readQuickNotesViewWindow("archive", null)).toBeNull();
+  });
+
+  it("drops tag views after a tag change but keeps the All view", () => {
+    patchQuickNotesInitialSnapshot(appearancePatch([noteOf("b", "green", "tag-a")], true));
+
+    expect(readQuickNotesViewWindow("active", "tag-a")).toBeNull();
+    expect(colorOf("active")).toEqual([COLORS.blue, COLORS.green]);
+  });
+
+  it("keeps Archive and tag views through a reminder change, which leaves the note unchanged", () => {
+    patchQuickNotesInitialSnapshot(remindersPatch("a", [3, 4]));
+
+    expect(readQuickNotesViewWindow("archive", null)?.notes[0].reminders).toEqual([3, 4]);
+    expect(readQuickNotesViewWindow("active", "tag-a")?.notes[0].reminders).toEqual([3, 4]);
+  });
+
+  it("keeps a read that started before the change from landing", async () => {
+    resetQuickNotesInitialSnapshot();
+    api.notes = ["stale"];
+    const read = preloadQuickNotesInitialSnapshot();
+    patchQuickNotesInitialSnapshot(remindersPatch("a", [1]));
+    api.notes = ["fresh"];
+    await read;
+
+    expect(shownIds()).toEqual(["fresh"]);
   });
 });

@@ -3,13 +3,20 @@ import { stripNotesMentionLabels } from "$lib/notes/rich-text/mention-labels";
 import { publishNotesDatabaseChange } from "$lib/notes/database/window-sync";
 import { applyNotesProjectHistoryMutationDeadline } from "$lib/notes/history/project-history-scheduler";
 
+/** What a Notes mutation can change beyond its own result. */
+export interface NotesMutationEffects {
+  /** Whether database views can show the change; false leaves loaded views and their rows in place. */
+  changesDatabases?: boolean;
+}
+
 /** Invoke a Notes mutation and apply its project-history checkpoint envelope. */
 export async function invokeNotesMutation(
   command: string,
   args: Record<string, unknown>,
+  effects: NotesMutationEffects = {},
 ): Promise<unknown> {
   const result = await invoke<unknown>(command, stripNotesMentionLabels(args));
-  publishNotesDatabaseChange();
+  if (effects.changesDatabases ?? true) publishNotesDatabaseChange();
   if (typeof result !== "object" || result === null || Array.isArray(result)) {
     throw new Error(`${command} returned an invalid Notes mutation envelope`);
   }

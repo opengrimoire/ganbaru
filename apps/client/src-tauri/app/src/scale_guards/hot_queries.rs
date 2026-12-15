@@ -93,7 +93,6 @@ const NO11_REASON: &str = "History retention collects unreferenced bundles acros
                            vault after each snapshot; NO11 scopes it to the page.";
 const PR15_REASON: &str = "Kanban counts and ranks tasks per status with a lookup by status \
                            that no index leads with; PR15 loads one grouped and one ranked read.";
-const MQ3A_PAGE: &str = "FROM quick_notes q WHERE q.archived = 0 AND q.trashed_at IS NULL";
 const SY3A_REASON: &str = "Status counts walk sync bookkeeping on every pass; SY3a counts \
                            through the partial index without building offers.";
 const WORKSPACE_REASON: &str = "The Projects workspace reads every project, group, and view on \
@@ -420,14 +419,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         CH5_REASON,
     ),
     expected("CH5", "chat_reply_threads", CH5_CHANNELS, CH5_REASON),
-    // Quick notes.
-    expected(
-        "MQ3a",
-        "quick_notes",
-        MQ3A_PAGE,
-        "The cursor predicate is a nested OR, so pages walk the active index from the start; \
-         MQ3a uses a row-value seek.",
-    ),
     // Sync bookkeeping.
     expected(
         "SY2",

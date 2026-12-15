@@ -570,4 +570,30 @@ describe("Notes critical page opening", () => {
     await notes.selectPage(null);
   });
 
+  it("holds only the open page after twenty large pages were opened", async () => {
+    const pageCount = 20;
+    const blocksPerPage = 500;
+    const id = (pageIndex: number, blockIndex: number): string => (
+      `20000000-0000-4000-8000-${String(pageIndex).padStart(4, "0")}${String(blockIndex).padStart(8, "0")}`
+    );
+    backend.frontier = async () => ({ blocks: [] });
+    for (let pageIndex = 1; pageIndex <= pageCount; pageIndex += 1) {
+      const pageId = id(pageIndex, 0);
+      const blocks = Array.from({ length: blocksPerPage }, (_, index) => (
+        paragraph(id(pageIndex, index + 1), { type: "page_id", page_id: pageId })
+      ));
+      backend.pages.set(pageId, response(pageId, blocks));
+      await notes.selectPage(pageId);
+
+      expect(notes.loadedPage?.id).toBe(pageId);
+      const held = Object.keys(notes.blocksById);
+      expect(held.length).toBeGreaterThan(0);
+      expect(held.length).toBeLessThanOrEqual(blocksPerPage);
+      expect(held.every((blockId) => blockId.startsWith(pageId.slice(0, -8)))).toBe(true);
+      expect(notes.flatBlockOutlines).toHaveLength(blocksPerPage);
+    }
+    await notes.selectPage(null);
+    expect(Object.keys(notes.blocksById)).toHaveLength(0);
+  });
+
 });

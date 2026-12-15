@@ -6,6 +6,7 @@ mod budgets;
 mod calendar;
 mod capture;
 mod chains;
+mod change_mark;
 mod channel_admins;
 mod chat;
 mod chat_scope_rules;

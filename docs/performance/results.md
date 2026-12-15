@@ -130,6 +130,17 @@ Rows report one 1000-event add or update pass against the practical dense datase
 | 2026-06-02-01 | dense-v1-r1y-s1-d1 | bulk import 1000 add | 848 |
 | 2026-06-02-01 | dense-v1-r1y-s1-d1 | bulk import 1000 update | 902 |
 
+## Memory kept per app run round
+
+Recorded 2026-12-15 at build ref ff66ca216 with `app-run.mjs` on the `y1` seeded vault, five rounds, no Calendar week steps, one repeat each; the headless machine, method, and Pss sampling are those of the [release app runs](harness.md#release-app-runs-on-a-headless-machine). A round is the tour; the content round adds 15 projects, 20 Notes pages, and 15 Chat channels, the same rows every round. Memory is the mean Pss each round added from round 3 on, with the lowest and highest round in parentheses. The JS heap is the web process heap after a full collection, read from `--log-gc`.
+
+| Round | Web MB | Main MB | Network MB | All MB | JS heap MB |
+|---|---:|---:|---:|---:|---:|
+| Tour only | 3.7 (3.0 to 4.3) | 0.0 | 0.0 | 3.7 | 0 |
+| Tour and content | 163.6 (153.6 to 173.6) | 7.1 (0.3 to 13.9) | -0.4 | 170.3 (153.9 to 186.6) | 100 |
+
+The JS heap grows only while Notes pages open, by 4.5 to 5 MB for each page opened, although every round opens the same 20 pages; projects and Chat channels keep nothing after the first round, and the rest of the web process growth follows the JS heap.
+
 ## Sync server
 
 Recorded 2026-10-30 at build ref b4c237a4 with a release build of `ganbaru-sync-relay` as its own process on loopback, on a headless Linux x86_64 mini PC with 8 cores and 7 GB of memory. No other build ran. Client CPU excludes the relay process. The record share is standalone open and seal time over the same records, divided by push and pull CPU. Memory is sampled from `/proc`; 1 MiB is 1,024 KiB.

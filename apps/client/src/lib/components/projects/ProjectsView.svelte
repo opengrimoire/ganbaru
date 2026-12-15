@@ -493,6 +493,12 @@
       data-collection-selection-scope
       class="relative min-h-0 flex-1"
       style="background-color: var(--cal-bg);"
+      use:rememberProjectViewScroll={{
+        key: selectedProject && projects.activeTaskView !== null && taskQuery.queryReady
+          ? `${paneScope}:${projects.activeViewId}`
+          : null,
+        rowsKept: () => projects.taskViewPage?.projectId === selectedProjectId && !projects.taskViewLoading,
+      }}
     >
       {#if selectedProject}
         {#if routeUi.selectedTaskIds.length > 0}
@@ -548,13 +554,6 @@
             {/if}
           {:else}
           {#key projects.activeViewId}
-          <div
-            class="h-full min-h-0"
-            use:rememberProjectViewScroll={{
-              key: `${paneScope}:${projects.activeViewId}`,
-              rowsKept: () => projects.taskViewPage?.projectId === selectedProjectId && !projects.taskViewLoading,
-            }}
-          >
           {#if projects.activeTaskView === "list"}
             {@const ProjectListView = viewComponents?.list ?? null}
             {#if ProjectListView}
@@ -656,7 +655,6 @@
           {:else}
             <Loading layout="fill" />
           {/if}
-          </div>
           {/key}
           {/if}
       {:else}

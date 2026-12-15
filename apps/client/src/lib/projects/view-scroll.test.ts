@@ -29,6 +29,36 @@ describe("project view scroll", () => {
     expect([again.list.scrollTop, again.list.scrollLeft]).toEqual([420, 30]);
   });
 
+  it("returns a view to where it was when it comes back in a container that outlived it", async () => {
+    const node = document.createElement("div");
+    const action = rememberProjectViewScroll(node, { key: "primary:d", rowsKept: () => true });
+    const first = document.createElement("div");
+    first.dataset.viewScroll = "list";
+    node.append(first);
+    first.scrollTop = 300;
+    first.dispatchEvent(new Event("scroll"));
+
+    action.update({ key: null, rowsKept: () => true });
+    first.scrollTop = 0;
+    first.dispatchEvent(new Event("scroll"));
+    first.remove();
+    action.update({ key: "primary:e", rowsKept: () => true });
+    const other = document.createElement("div");
+    other.dataset.viewScroll = "list";
+    node.append(other);
+    await tick();
+    expect(other.scrollTop).toBe(0);
+
+    other.remove();
+    action.update({ key: "primary:d", rowsKept: () => true });
+    const again = document.createElement("div");
+    again.dataset.viewScroll = "list";
+    node.append(again);
+    await tick();
+    expect(again.scrollTop).toBe(300);
+    action.destroy();
+  });
+
   it("starts at the top when the rows were read again, and forgets the old position", async () => {
     const first = await mountView("primary:c", true);
     first.list.scrollTop = 420;

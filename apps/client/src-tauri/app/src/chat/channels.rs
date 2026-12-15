@@ -9,8 +9,9 @@ use ganbaru_chat::local_participant::{local_participant_id, local_participant_sq
 const LOCAL_PARTICIPANT_ID: &str = ganbaru_db::test_support::TEST_LOCAL_PARTICIPANT_ID;
 use ganbaru_chat::project_defaults;
 use ganbaru_chat_contracts::models::{
-    ChatChannelAudience, ChatChannelId, ChatChannelRead, ChatConversationId, ChatError,
-    ChatErrorCode, ChatResult, ChatWorkAssignmentState, UtcTimestamp,
+    ChatChannelAudience, ChatChannelId, ChatChannelRead, ChatConversationId,
+    ChatConversationMembershipRead, ChatError, ChatErrorCode, ChatResult, ChatWorkAssignmentState,
+    UtcTimestamp,
 };
 use ganbaru_sync::manifest::scopes::Capability;
 use icu_normalizer::ComposingNormalizerBorrowed;
@@ -798,9 +799,11 @@ pub(crate) async fn read_channel(
     .bind(channel_id.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(persistence_error)?
-    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Chat channel was not found", true))?;
-    channel_from_row(pool, &row).await
+    .map_err(persistence_error)?;
+    channels_from_rows(pool, row.as_slice())
+        .await?
+        .pop()
+        .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Chat channel was not found", true))
 }
 
 /// Lists channels as `chat_list_channels` and `chat_list_navigation_channels` do, for the query
@@ -847,11 +850,7 @@ async fn read_channels(
         .fetch_all(pool)
         .await
         .map_err(persistence_error)?;
-    let mut channels = Vec::with_capacity(rows.len());
-    for row in rows {
-        channels.push(channel_from_row(pool, &row).await?);
-    }
-    Ok(channels)
+    channels_from_rows(pool, &rows).await
 }
 
 /// Who reads `channel`: held while its root waits on this device for its private space,
@@ -1001,9 +1000,30 @@ fn open_assignment_attention_cte() -> String {
     )
 }
 
-async fn channel_from_row(
+/// Reads the channels of `rows` in their order, with every channel's memberships read at once.
+async fn channels_from_rows(
     pool: &SqlitePool,
+    rows: &[sqlx::sqlite::SqliteRow],
+) -> ChatResult<Vec<ChatChannelRead>> {
+    let conversation_ids = rows
+        .iter()
+        .map(|row| row.try_get::<String, _>("conversation_id"))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(persistence_error)?;
+    let mut memberships =
+        super::organization::read_memberships_by_conversation(pool, &conversation_ids, false)
+            .await?;
+    rows.iter()
+        .zip(&conversation_ids)
+        .map(|(row, conversation_id)| {
+            channel_from_row(row, memberships.remove(conversation_id).unwrap_or_default())
+        })
+        .collect()
+}
+
+fn channel_from_row(
     row: &sqlx::sqlite::SqliteRow,
+    memberships: Vec<ChatConversationMembershipRead>,
 ) -> ChatResult<ChatChannelRead> {
     let conversation_id = ChatConversationId::new(
         row.try_get::<String, _>("conversation_id")
@@ -1018,7 +1038,7 @@ async fn channel_from_row(
     Ok(ChatChannelRead {
         id: ChatChannelId::new(row.try_get::<String, _>("id").map_err(persistence_error)?)
             .map_err(identifier_error)?,
-        conversation_id: conversation_id.clone(),
+        conversation_id,
         project_id: row.try_get("project_id").map_err(persistence_error)?,
         name: row.try_get("name").map_err(persistence_error)?,
         topic: row.try_get("topic").map_err(persistence_error)?,
@@ -1026,12 +1046,7 @@ async fn channel_from_row(
             .try_get::<i64, _>("is_default")
             .map_err(persistence_error)?
             != 0,
-        memberships: super::organization::read_memberships_for_conversation(
-            pool,
-            &conversation_id,
-            false,
-        )
-        .await?,
+        memberships,
         message_count: u64_value(row.try_get("message_count").map_err(persistence_error)?)?,
         unread_count: u64_value(row.try_get("unread_count").map_err(persistence_error)?)?,
         unread_reply_count: u64_value(
@@ -1320,30 +1335,29 @@ fn parse_work_state(value: &str) -> ChatResult<ChatWorkAssignmentState> {
 
 pub(crate) use super::command_support::chat_pool;
 
-/// Projects whose Chat defaults a command creates before it reads. A missing project or working
-/// folder leaves nothing to create.
-pub(crate) enum ChatDefaultsScope<'a> {
-    /// One project.
-    Project(&'a str),
-    /// The project that owns a working folder.
-    #[cfg(desktop)]
-    WorkingFolder(&'a str),
-    /// Every project.
-    AllProjects,
-}
+pub(crate) use ganbaru_chat::project_defaults::ChatDefaultsScope;
 
 /// Creates missing default channels and current-folder execution environments for `scope`.
+///
+/// Nearly every call finds nothing missing, so it reads first and takes the write lock only when
+/// a project of `scope` lacks a default. A missing project or working folder leaves nothing to
+/// create.
 pub(crate) async fn ensure_chat_defaults(
     pool: &SqlitePool,
     scope: ChatDefaultsScope<'_>,
 ) -> ChatResult<()> {
+    let mut connection = pool.acquire().await.map_err(persistence_error)?;
+    let lacking = project_defaults::projects_lacking_chat_defaults(&mut connection, scope).await?;
+    drop(connection);
+    if lacking.is_empty() {
+        return Ok(());
+    }
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     let ensured = match scope {
         ChatDefaultsScope::Project(project_id) => {
             project_defaults::ensure_project_chat_defaults(&mut transaction, project_id, &now).await
         }
-        #[cfg(desktop)]
         ChatDefaultsScope::WorkingFolder(working_folder_id) => {
             project_defaults::ensure_working_folder_chat_defaults(
                 &mut transaction,

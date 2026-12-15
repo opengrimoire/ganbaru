@@ -98,13 +98,13 @@ use dispatch::{deliver_assignment_input, dispatch_assignment_job};
 pub(crate) use provider_agents::DeviceProviders;
 #[cfg(desktop)]
 pub(crate) use push_requests::push_standing_requests_after_turn;
-pub(crate) use reads::read_memberships_for_conversation;
 #[cfg(test)]
 pub(crate) use reads::read_reply_thread_summary;
 use reads::{
     read_active_or_latest_assignment, read_agent, read_assignment, read_message,
     read_reply_thread_page,
 };
+pub(crate) use reads::{read_memberships_by_conversation, read_memberships_for_conversation};
 #[cfg(desktop)]
 pub(crate) use scheduling::validate_proposed_schedule;
 pub(crate) use shared_revocation::revoke_uncovered_shared_work;

@@ -435,13 +435,14 @@ export function isBuiltFrontend({ buildRef }, manifest) {
 
 /**
  * A short name for how many rows every table of a vault holds. Counts taken on another seed are not
- * comparable, and a vault folder does not say which seeder made it.
+ * comparable, and a vault folder does not say which seeder made it. The migration ledger is left out, so a
+ * branch that adds a migration still compares against a reference taken before it.
  * @param {string} databasePath
  */
 export function vaultShape(databasePath) {
   const database = new DatabaseSync(databasePath, { readOnly: true });
   try {
-    const tables = database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all();
+    const tables = database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name <> '_sqlx_migrations' ORDER BY name").all();
     const hash = createHash("sha256");
     for (const { name } of tables) {
       const row = database.prepare(`SELECT count(*) AS rows FROM "${String(name).replaceAll('"', '""')}"`).get();

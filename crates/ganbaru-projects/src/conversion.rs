@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use ganbaru_sync_contracts::PENDING_KEY_PREFIX;
+use ganbaru_sync_contracts::{PENDING_KEY_END, PENDING_KEY_PREFIX};
 use sqlx::{AssertSqlSafe, Row, SqliteConnection, SqlitePool};
 
 use crate::icons::{IconFile, inspect_project_icon, is_project_icon_path};
@@ -135,6 +135,7 @@ pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
             table.table, PENDING_CONDITION
         )))
         .bind(PENDING_KEY_PREFIX)
+        .bind(PENDING_KEY_END)
         .fetch_one(&mut *conn)
         .await
         .map_err(|error| format!("check {} keys: {error}", table.table))?;
@@ -148,9 +149,9 @@ pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
     Ok(())
 }
 
-/// Matches placeholder keys; a dependency `id` cannot differ from its `sync_key`, so checking
+/// Matches placeholder keys through the unique `sync_key` index; a dependency `id` cannot differ from its `sync_key`, so checking
 /// `sync_key` covers both.
-const PENDING_CONDITION: &str = "substr(sync_key, 1, length(?1)) = ?1";
+const PENDING_CONDITION: &str = "sync_key >= ?1 AND sync_key < ?2";
 
 async fn rekey_table(conn: &mut SqliteConnection, table: &KeyedTable) -> Result<u64, String> {
     let rows = sqlx::query(AssertSqlSafe(format!(
@@ -160,6 +161,7 @@ async fn rekey_table(conn: &mut SqliteConnection, table: &KeyedTable) -> Result<
         PENDING_CONDITION
     )))
     .bind(PENDING_KEY_PREFIX)
+    .bind(PENDING_KEY_END)
     .fetch_all(&mut *conn)
     .await
     .map_err(|error| format!("load {} placeholder keys: {error}", table.table))?;

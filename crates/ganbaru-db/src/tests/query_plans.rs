@@ -111,3 +111,47 @@ fn assignment_attention_indexes_serve_the_review_queue_and_successor_probe() {
         assert_plan_uses(&successor, "idx_chat_work_assignments_previous");
     });
 }
+
+#[test]
+fn conversion_passes_read_only_the_rows_that_need_them() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        for table in [
+            "calendar_event_archive_import_objects",
+            "chat_agent_channel_memberships",
+            "chat_conversation_memberships",
+            "chat_conversation_read_cursors",
+            "chat_reply_thread_read_cursors",
+            "notes_comment_reactions",
+            "notes_data_source_properties",
+            "notes_data_source_property_options",
+            "notes_page_property_values",
+            "notes_relation_edges",
+            "project_agents",
+            "project_custom_field_values",
+            "project_priorities",
+            "project_task_dependencies",
+            "project_task_event_links",
+            "project_task_people",
+            "project_task_tag_links",
+            "project_view_preferences",
+        ] {
+            let plan = query_plan(
+                &pool,
+                &format!("SELECT * FROM {table} WHERE sync_key >= ?1 AND sync_key < ?2"),
+            )
+            .await;
+            assert!(
+                plan.contains(&format!("SEARCH {table} USING")) && plan.contains("sync_key>?"),
+                "{table} reads more than its placeholder keys:\n{plan}"
+            );
+        }
+        let emojis = query_plan(
+            &pool,
+            "SELECT id, asset_path FROM project_custom_emojis WHERE asset_byte_size IS NULL
+             ORDER BY id",
+        )
+        .await;
+        assert_plan_uses(&emojis, "idx_project_custom_emojis_unsized");
+    });
+}

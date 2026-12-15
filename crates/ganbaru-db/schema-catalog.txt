@@ -99,6 +99,7 @@ migration	20261212230600	4820b7aa4651184cb449c216ff568e9abf7666b711c954c280dcb94
 migration	20261213090000	9d5b4872d0929b37e192d1ef1aa384335cd404435e411dfb3693366932b82154b4f7c99664360b6dbd509077eb58668b
 migration	20261213100000	f0787b851796d0bad3badec58b69b89c53193f123fe5b63782f1a408668186319cca81cfaf44677a5f4f49a3ac82efe1
 migration	20261213110000	c0c955104651cc6119bedc31c9a812826e36f670962b9977a2926f254a9cb76c44f8e77c3f59ca695e76b132a080cd8b
+migration	20261214110000	36b77740a456a14ea84d7abcf417825cffdd05605f845eac3cefa8f4e691751c945e15074866167098c7e71480cd4c15
 object	index	collaboration_mailbox_deferred_by_expiry	collaboration_mailbox_deferred	CREATE INDEX collaboration_mailbox_deferred_by_expiry\n  ON collaboration_mailbox_deferred (expires_at_ms)
 object	index	collaboration_transfer_offers_space	collaboration_transfer_offers	CREATE INDEX collaboration_transfer_offers_space ON collaboration_transfer_offers (space_id)
 object	index	idx_calendar_event_alarms_icalendar_component	calendar_event_alarms	CREATE INDEX idx_calendar_event_alarms_icalendar_component ON calendar_event_alarms(icalendar_component_id)
@@ -142,6 +143,7 @@ object	index	idx_chat_attachment_references_unique_message	chat_attachment_refer
 object	index	idx_chat_attachments_cleanup	chat_attachments	CREATE INDEX idx_chat_attachments_cleanup\nON chat_attachments(deletion_state, unreferenced_at, id)
 object	index	idx_chat_attachments_hash	chat_attachments	CREATE INDEX idx_chat_attachments_hash\nON chat_attachments(sha256, byte_size, id)
 object	index	idx_chat_attachments_path	chat_attachments	CREATE INDEX idx_chat_attachments_path\nON chat_attachments(managed_relative_path)
+object	index	idx_chat_attachments_unconverted	chat_attachments	CREATE INDEX idx_chat_attachments_unconverted ON chat_attachments(id)\nWHERE managed_relative_path <> 'assets/chat/attachments/' || sha256 || '.' || CASE mime_type\n    WHEN 'image/png' THEN 'png'\n    WHEN 'image/jpeg' THEN 'jpg'\n    WHEN 'image/webp' THEN 'webp'\n    WHEN 'image/gif' THEN 'gif'\n    WHEN 'text/plain' THEN 'txt'\n    ELSE 'bin'\nEND
 object	index	idx_chat_browser_artifacts_thread	chat_browser_artifacts	CREATE INDEX idx_chat_browser_artifacts_thread\nON chat_browser_artifacts(thread_id, created_at DESC, resource_id)
 object	index	idx_chat_channel_notes_channel	chat_channel_notes	CREATE INDEX idx_chat_channel_notes_channel\nON chat_channel_notes(channel_id, deleted_at, updated_at)
 object	index	idx_chat_channel_notes_edited_by	chat_channel_notes	CREATE INDEX idx_chat_channel_notes_edited_by\nON chat_channel_notes(edited_by_participant_id)
@@ -415,6 +417,7 @@ object	index	idx_project_agents_agent	project_agents	CREATE INDEX idx_project_ag
 object	index	idx_project_agents_sync_key	project_agents	CREATE UNIQUE INDEX idx_project_agents_sync_key ON project_agents(sync_key)
 object	index	idx_project_checklist_items_task	project_checklist_items	CREATE INDEX idx_project_checklist_items_task ON project_checklist_items(task_id, order_key, id)
 object	index	idx_project_custom_emojis_order	project_custom_emojis	CREATE INDEX idx_project_custom_emojis_order ON project_custom_emojis(order_key, id)
+object	index	idx_project_custom_emojis_unsized	project_custom_emojis	CREATE INDEX idx_project_custom_emojis_unsized ON project_custom_emojis(id) WHERE asset_byte_size IS NULL
 object	index	idx_project_custom_field_option_values_option	project_custom_field_option_values	CREATE INDEX idx_project_custom_field_option_values_option ON project_custom_field_option_values(option_id)
 object	index	idx_project_custom_field_options_field_order	project_custom_field_options	CREATE INDEX idx_project_custom_field_options_field_order\n    ON project_custom_field_options(field_id, order_key, id)
 object	index	idx_project_custom_field_values_date	project_custom_field_values	CREATE INDEX idx_project_custom_field_values_date ON project_custom_field_values(field_id, date_value)

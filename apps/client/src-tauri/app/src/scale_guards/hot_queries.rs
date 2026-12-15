@@ -64,10 +64,6 @@ const fn accepted(
 /// Step label of an expected failure that no step of the scale plan owns yet.
 const UNOWNED: &str = "unowned";
 
-const RT2_CONVERSION: &str = "substr(sync_key, 1, length(?1)) = ?1";
-const RT2_REASON: &str = "Sync key conversion runs at every vault open and filters with a \
-                          substr prefix that no index answers; RT2 uses the range form or \
-                          records completion.";
 const CA1_WINDOW: &str = "WITH selected AS MATERIALIZED";
 const CA1_REASON: &str = "The window filter wraps columns in functions inside an OR with three \
                           EXISTS, so every window read walks all events and their children; \
@@ -101,104 +97,16 @@ const WORKSPACE_REASON: &str = "The Projects workspace reads every project, grou
 
 /// Every full scan of a growing table that the hot actions run today.
 const HOT_QUERY_SCANS: &[RegisteredScan] = &[
-    // RT2: sync key conversion at vault open.
-    expected(
-        "RT2",
-        "calendar_event_archive_import_objects",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_agent_channel_memberships",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_conversation_memberships",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_conversation_read_cursors",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "chat_reply_thread_read_cursors",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "notes_comment_reactions", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "notes_data_source_properties",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "notes_data_source_property_options",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "notes_page_property_values",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "notes_relation_edges", RT2_CONVERSION, RT2_REASON),
-    expected("RT2", "project_agents", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "project_custom_field_values",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "project_priorities", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "project_task_dependencies",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
-        "project_task_event_links",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected("RT2", "project_task_people", RT2_CONVERSION, RT2_REASON),
-    expected("RT2", "project_task_tag_links", RT2_CONVERSION, RT2_REASON),
-    expected(
-        "RT2",
-        "project_view_preferences",
-        RT2_CONVERSION,
-        RT2_REASON,
-    ),
-    expected(
-        "RT2",
+    // Vault open.
+    accepted(
         "chat_attachments",
-        "managed_relative_path FROM chat_attachments ORDER BY id",
-        "Conversion reads every Chat attachment at each vault open; RT2 records completion.",
+        "FROM chat_attachments WHERE managed_relative_path <>",
+        "The partial index holds only attachments that still need conversion.",
     ),
-    expected(
-        "RT2",
-        "chat_attachments",
-        "SELECT sha256, mime_type, managed_relative_path FROM chat_attachments",
-        "Conversion reads every Chat attachment a second time at each vault open; RT2 records \
-         completion.",
-    ),
-    expected(
-        "RT2",
+    accepted(
         "project_custom_emojis",
         "FROM project_custom_emojis WHERE asset_byte_size IS NULL",
-        "The Projects conversion looks for emojis without a byte size at each vault open; RT2 \
-         records completion.",
+        "The partial index holds only emojis that still need a size.",
     ),
     // CA1: Calendar window reads.
     expected("CA1", "calendar_events", CA1_WINDOW, CA1_REASON),

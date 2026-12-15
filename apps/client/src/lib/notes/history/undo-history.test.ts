@@ -15,6 +15,7 @@ import {
   type NotesUndoSnapshot,
   type NotesUndoState,
 } from "./undo-history";
+import { notesUndoSnapshotOperations } from "./undo-operations";
 import type { NotesBlock, NotesBlockWrite, NotesParent } from "$lib/notes/types";
 
 const now = "2026-07-01T01:00:00.000Z";
@@ -145,6 +146,33 @@ describe("notes undo history", () => {
 
     expect(snapshot?.blocks.map((block) => block.id)).toEqual([blockA]);
     expect(snapshot?.childIdsByParentId).toEqual({ [pageId]: [blockA, blockB] });
+  });
+
+  it("leaves sibling lists out of content snapshots and still plans only the content change", () => {
+    const parent = { type: "page_id", page_id: pageId } as const;
+    const before = createNotesUndoSnapshotForBlocks(
+      pageId,
+      state([paragraph(blockA, parent, "First"), paragraph(blockB, parent, "Second")]),
+      blockA,
+      [blockA],
+      [],
+      null,
+      false,
+    );
+    const after = createNotesUndoSnapshotForBlocks(
+      pageId,
+      state([paragraph(blockA, parent, "First edit"), paragraph(blockB, parent, "Second")]),
+      blockA,
+      [blockA],
+      [],
+      null,
+      false,
+    );
+    if (!before || !after) throw new Error("expected both snapshots");
+
+    expect(before.childIdsByParentId).toEqual({});
+    expect(notesUndoSnapshotOperations(before, after).map((operation) => operation.type)).toEqual(["update"]);
+    expect(notesUndoSnapshotOperations(after, before).map((operation) => operation.type)).toEqual(["update"]);
   });
 
   it("groups typing by block within the typing window", () => {

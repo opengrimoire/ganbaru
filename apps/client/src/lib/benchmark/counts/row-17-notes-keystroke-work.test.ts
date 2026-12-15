@@ -16,8 +16,8 @@
  * - `snapshotChildIdsCopied`: child IDs the two undo snapshots copy.
  *
  * Before NO4, a keystroke on the 5,000-block outline copied 4,999 block entries and read 2,002 parent lists and 10,002
- * child IDs (49, 22, and 102 on the 50-block outline). Now it copies none and reads 2 lists and 10 IDs on both. A
- * page without nesting still reads and copies its whole sibling list.
+ * child IDs (49, 22, and 102 on the 50-block outline), and one on a 5,000-block page without nesting read 15,002 child
+ * IDs and copied 10,000 into its undo snapshots. Now a keystroke copies and reads none of them on either shape.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { installCountingIpc, settle, type CountingIpc } from "$lib/benchmark/bench-kit/ipc";
@@ -35,6 +35,14 @@ import { createNotesUndoController } from "$lib/stores/notes/undo";
 
 const LARGE_PAGE = 5_000;
 const SMALL_PAGE = 50;
+/** Work one keystroke does on any page: no block entry, list, or child ID is copied or scanned. */
+const KEYSTROKE_WORK = {
+  blocksByIdEntriesCopied: 0,
+  parentListsRead: 0,
+  childIdsRead: 0,
+  snapshotChildIdsCopied: 0,
+  undoSnapshots: 2,
+};
 /** Long enough that no debounced block save fires during a bench; a bench types for well under the undo idle delay. */
 const SAVE_DEBOUNCE_MS = 600_000;
 /** Closing a page writes its undo history; nothing else may reach the native side. */
@@ -123,8 +131,8 @@ function openPage(fixture: NotesPageFixture): NotesEditorHarness {
     refreshOpenLinks: async () => undefined,
     hasPendingOptimisticWrite: () => false,
     createUndoSnapshot: undo.snapshot,
-    createUndoSnapshotForBlocks: (focusBlockId, blockIds, extraBlocks, focusSelection) => {
-      const snapshot = undo.snapshotBlocks(focusBlockId, blockIds, extraBlocks, focusSelection);
+    createUndoSnapshotForBlocks: (focusBlockId, blockIds, extraBlocks, focusSelection, includeChildLists) => {
+      const snapshot = undo.snapshotBlocks(focusBlockId, blockIds, extraBlocks, focusSelection, includeChildLists);
       if (counting) snapshots.push(snapshot);
       return snapshot;
     },
@@ -226,19 +234,12 @@ describe("row 17: Notes keystroke work", () => {
       middleChildId,
     );
 
-    // The projection updates the edited block in place, and each snapshot reads only the edited block's section.
-    const constant = {
-      blocksByIdEntriesCopied: 0,
-      parentListsRead: 2,
-      childIdsRead: 10,
-      snapshotChildIdsCopied: 8,
-      undoSnapshots: 2,
-    };
-    expect(large).toEqual(constant);
-    expect(small).toEqual(constant);
+    // The projection updates the edited block in place, and a text edit's snapshots hold the block without its list.
+    expect(large).toEqual(KEYSTROKE_WORK);
+    expect(small).toEqual(KEYSTROKE_WORK);
   });
 
-  it("copies the whole sibling list into both undo snapshots on a page without nesting", async () => {
+  it("copies and scans the same work on a page without nesting at any page size", async () => {
     ipc = installCountingIpc(closeHandlers);
     const large = await measurePage(
       "row 17 keystroke, 5000-block flat page",
@@ -251,25 +252,7 @@ describe("row 17: Notes keystroke work", () => {
       middleRootId,
     );
 
-    reportCount("row 17 flat ratio 5000/50", {
-      childIdsRead: (large.childIdsRead / small.childIdsRead).toFixed(2),
-      snapshotChildIdsCopied: (large.snapshotChildIdsCopied / small.snapshotChildIdsCopied).toFixed(2),
-    });
-    // Each snapshot reads the page list up to the edited block, then copies all of it.
-    expect(large).toEqual({
-      blocksByIdEntriesCopied: 0,
-      parentListsRead: 2,
-      childIdsRead: 15_002,
-      snapshotChildIdsCopied: 10_000,
-      undoSnapshots: 2,
-    });
-    expect(small).toEqual({
-      blocksByIdEntriesCopied: 0,
-      parentListsRead: 2,
-      childIdsRead: 152,
-      snapshotChildIdsCopied: 100,
-      undoSnapshots: 2,
-    });
-    expect(large.snapshotChildIdsCopied / small.snapshotChildIdsCopied).toBe(100);
+    expect(large).toEqual(KEYSTROKE_WORK);
+    expect(small).toEqual(KEYSTROKE_WORK);
   });
 });

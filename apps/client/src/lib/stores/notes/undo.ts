@@ -68,6 +68,7 @@ export interface NotesUndoController {
     blockIds: readonly string[],
     extraBlocks?: readonly NotesBlock[],
     focusSelection?: NotesTextSelection | null,
+    includeChildLists?: boolean,
   ) => NotesUndoSnapshot | null;
   record: (options: Omit<NotesUndoRecordOptions, "id">) => void;
   reconcileDatabaseIdentity: (block: NotesChildDatabaseBlock) => void;
@@ -260,6 +261,7 @@ export function createNotesUndoController(
     blockIds: readonly string[],
     extraBlocks: readonly NotesBlock[] = [],
     focusSelection: NotesTextSelection | null = null,
+    includeChildLists = true,
   ): NotesUndoSnapshot | null {
     return withToken(createNotesUndoSnapshotForBlocks(
       context.readSelectedPageId(),
@@ -268,6 +270,7 @@ export function createNotesUndoController(
       blockIds,
       extraBlocks,
       focusSelection,
+      includeChildLists,
     ));
   }
 

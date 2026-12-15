@@ -309,6 +309,10 @@ export function createNotesUndoSnapshot(
 
 /**
  * Capture only blocks affected by a local editor operation.
+ *
+ * @param includeChildLists Whether to copy the sibling lists that hold the blocks. An edit of block content leaves
+ *   every list as it was, so its before and after snapshots both leave them out; a keystroke then costs the same on
+ *   a page of any width, and undoing it plans no moves either way.
  */
 export function createNotesUndoSnapshotForBlocks(
   pageId: string | null,
@@ -317,14 +321,15 @@ export function createNotesUndoSnapshotForBlocks(
   blockIds: readonly string[],
   extraBlocks: readonly NotesBlock[] = [],
   focusSelection: NotesTextSelection | null = null,
+  includeChildLists = true,
 ): NotesUndoSnapshot | null {
   if (!pageId) return null;
   const extraBlocksById = new Map(extraBlocks.map((block) => [block.id, block]));
   const uniqueBlockIds = [...new Set(blockIds)];
   // A block's list is the one its parent names, so only those lists are read, not every parent's.
-  const parentIds = new Set(uniqueBlockIds.flatMap((blockId) => [state.blocksById[blockId], extraBlocksById.get(blockId)]
+  const parentIds = includeChildLists ? new Set(uniqueBlockIds.flatMap((blockId) => [state.blocksById[blockId], extraBlocksById.get(blockId)]
     .filter((block): block is NotesBlock => block !== undefined)
-    .map(parentIdForBlock)));
+    .map(parentIdForBlock))) : new Set<string>();
   const childIdsByParentId: Record<string, string[]> = {};
   for (const parentId of parentIds) {
     const ids = state.childIdsByParentId[parentId];

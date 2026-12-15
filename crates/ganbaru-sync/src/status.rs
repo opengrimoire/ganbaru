@@ -1,7 +1,5 @@
 //! Engine state for status reporting, and re-evaluation of held operations after an update.
 
-use std::collections::BTreeMap;
-
 use ganbaru_sync_contracts::hlc::{self, CLOCK_WARNING_AHEAD_MS, Hlc};
 use ganbaru_sync_contracts::{Envelope, OperationKind, Seq, TableId, WriterId};
 use sqlx::{Connection, Row, SqliteConnection};
@@ -50,6 +48,36 @@ impl HeldCounts {
             HoldReason::NewerManifest => self.newer_manifest += count,
             HoldReason::Invalid => self.invalid += count,
         }
+    }
+}
+
+/// What a connection changed so far. Two equal marks of the one writable connection of a vault
+/// mean no row changed between them, so anything read from the database at the first still holds
+/// at the second. A changed mark says nothing about what changed: it also moves for rolled back
+/// and unrelated writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeMark {
+    /// The address of the SQLite handle, so a connection that was replaced never matches.
+    connection: usize,
+    /// Rows this connection wrote, including those its triggers and foreign keys wrote.
+    changes: i64,
+    /// Moves when another connection commits.
+    foreign: i64,
+}
+
+impl ChangeMark {
+    /// Reads the mark of `conn` from the connection itself, without reading a table.
+    pub async fn read(conn: &mut SqliteConnection) -> SyncResult<Self> {
+        let connection = conn.lock_handle().await?.as_raw_handle().as_ptr() as usize;
+        let (changes, foreign) =
+            sqlx::query_as("SELECT total_changes(), data_version FROM pragma_data_version")
+                .fetch_one(conn)
+                .await?;
+        Ok(Self {
+            connection,
+            changes,
+            foreign,
+        })
     }
 }
 
@@ -168,7 +196,8 @@ impl Engine {
                 .await?,
         )?;
         let sql = format!(
-            "SELECT r.table_id, count(*) FROM sync_rows r WHERE {OPEN_CONFLICT_MASK_SQL} <> 0
+            "SELECT r.table_id, count(*) FROM sync_rows r
+             WHERE r.conflict_mask <> 0 AND {OPEN_CONFLICT_MASK_SQL} <> 0
              GROUP BY r.table_id ORDER BY r.table_id"
         );
         let conflicts: Vec<(i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
@@ -181,11 +210,7 @@ impl Engine {
                 .ok_or_else(|| corrupt("conflict on a row of an unknown table"))?;
             status.conflicts.push((table.name, count(rows)?));
         }
-        let mut offers: BTreeMap<TableId, usize> = BTreeMap::new();
-        for entry in self.recovery_entries(conn, ctx).await? {
-            *offers.entry(entry.table).or_default() += 1;
-        }
-        for (table, offers) in offers {
+        for (table, offers) in self.recovery_counts(conn, ctx).await? {
             let table = self
                 .manifest()
                 .table(table)

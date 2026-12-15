@@ -119,7 +119,7 @@ pub use seal::{
     MAX_SCOPE_CONTENTS_WALK, ScopeContents, SealReport, UnrestatableRow,
 };
 pub use space_recovery::SpaceRecovery;
-pub use status::{HeldCounts, HeldOp, SyncStatus, WriterSummary};
+pub use status::{ChangeMark, HeldCounts, HeldOp, SyncStatus, WriterSummary};
 pub use store::{HoldReason, StoreOutcome, StoreRefusal};
 
 use domains::{vault_adapters, vault_hooks};

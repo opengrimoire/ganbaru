@@ -155,3 +155,33 @@ fn conversion_passes_read_only_the_rows_that_need_them() {
         assert_plan_uses(&emojis, "idx_project_custom_emojis_unsized");
     });
 }
+
+#[test]
+fn the_sync_status_and_seal_reads_seek_their_rows() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+
+        let clocks = query_plan(
+            &pool,
+            "SELECT writer_id, max(clock) FROM sync_register_versions WHERE clock >= ?
+             GROUP BY writer_id ORDER BY writer_id",
+        )
+        .await;
+        assert_plan_uses(&clocks, "idx_sync_register_versions_clock (clock>?)");
+
+        let conflicts = query_plan(
+            &pool,
+            "SELECT r.table_id, count(*) FROM sync_rows r
+             WHERE r.conflict_mask <> 0 GROUP BY r.table_id ORDER BY r.table_id",
+        )
+        .await;
+        assert_plan_uses(&conflicts, "idx_sync_rows_conflicts");
+
+        let flagged = query_plan(
+            &pool,
+            "SELECT EXISTS (SELECT 1 FROM sync_rows WHERE recovery = 1)",
+        )
+        .await;
+        assert_plan_uses(&flagged, "idx_sync_rows_recovery");
+    });
+}

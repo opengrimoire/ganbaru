@@ -46,3 +46,34 @@ fn an_idle_member_pass_commits_nothing() {
         }
     });
 }
+
+#[test]
+fn an_idle_pass_reuses_the_status_counts_and_a_local_edit_reads_them_again() {
+    block_on(|| async {
+        // A count no read of this vault returns, so showing it proves the pass read nothing.
+        const MARKED: usize = 777;
+        let pair = Pair::enrolled().await;
+        let device = &pair.coordinator;
+        device.pass().await;
+        device.pass().await;
+        device
+            .state
+            .lock()
+            .await
+            .counts
+            .as_mut()
+            .expect("a pass keeps its counts")
+            .status
+            .pending_captures = MARKED;
+        device.pass().await;
+        assert_eq!(device.status().pending_local_changes, MARKED);
+
+        device.add_project("edited", 0).await;
+        device.pass().await;
+        assert_ne!(
+            device.status().pending_local_changes,
+            MARKED,
+            "a local edit reads the counts again"
+        );
+    });
+}

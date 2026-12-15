@@ -90,8 +90,6 @@ const NO11_REASON: &str = "History retention collects unreferenced bundles acros
 const PR15_REASON: &str = "Kanban counts and ranks tasks per status with a lookup by status \
                            that no index leads with; PR15 loads one grouped and one ranked read.";
 const MQ3A_PAGE: &str = "FROM quick_notes q WHERE q.archived = 0 AND q.trashed_at IS NULL";
-const SY3A_REASON: &str = "Status counts walk sync bookkeeping on every pass; SY3a counts \
-                           through the partial index without building offers.";
 const WORKSPACE_REASON: &str = "The Projects workspace reads every project, group, and view on \
                                 open; no scale step bounds it yet.";
 
@@ -344,36 +342,26 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          MQ3a uses a row-value seek.",
     ),
     // Sync bookkeeping.
-    expected(
-        "SY2",
-        "sync_register_versions",
-        "SELECT writer_id, max(clock) FROM sync_register_versions",
-        "The clock check walks every register version on each pass; SY2 indexes (clock, \
-         writer_id).",
-    ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_capture",
         "SELECT count(*) FROM sync_capture",
-        SY3A_REASON,
+        "Captures wait only until they seal, and the count runs only after the vault changed.",
     ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_displaced_versions",
         "SELECT count(*) FROM sync_displaced_versions",
-        SY3A_REASON,
+        "Displaced versions wait only until the anchor confirms the operation that displaced \
+         them, and the count runs only after the vault changed.",
     ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_rows",
-        "SELECT count(*) FROM sync_rows WHERE recovery",
-        SY3A_REASON,
+        "SELECT EXISTS (SELECT 1 FROM sync_rows WHERE recovery",
+        "The partial index holds only rows with a recovery offer.",
     ),
-    expected(
-        "SY3a",
+    accepted(
         "sync_rows",
         "SELECT r.table_id, count(*) FROM sync_rows r",
-        SY3A_REASON,
+        "The partial index holds only rows with a conflict.",
     ),
     accepted(
         "sync_scopes",

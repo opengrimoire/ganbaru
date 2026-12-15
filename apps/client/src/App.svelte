@@ -76,6 +76,7 @@
   import { ensureDbUrl } from "$lib/api/db";
   import { appRunRequested } from "$lib/benchmark/app-run/marker";
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
+  import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
   import "$lib/stores/app-session";
   import { Temporal } from "@js-temporal/polyfill";
   import { invoke } from "@tauri-apps/api/core";
@@ -295,7 +296,7 @@
   async function startBenchmarkOrNormalCalendarBoot(): Promise<void> {
     let benchmarkClaimedBoot = false;
     try {
-      const stateJson = await invoke<string | null>("read_benchmark_state");
+      const stateJson = await readBootBenchmarkState();
       if (stateJson) {
         // Resolve the DB URL while the benchmark state is still pending.
         // The runner flips the state to running before scenario setup, and

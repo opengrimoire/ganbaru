@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareDesktopWorkspace } from "./desktop-workspace-readiness";
+import { setActiveVaultIdentity } from "$lib/vault/active-vault";
 
 const dependencies = vi.hoisted(() => ({
   database: vi.fn<() => Promise<string>>(),
@@ -48,5 +49,21 @@ describe("desktop workspace readiness", () => {
     await expect(prepareDesktopWorkspace()).rejects.toThrow("workspace unavailable");
     await prepareDesktopWorkspace();
     expect(dependencies.notes).toHaveBeenCalledTimes(2);
+  });
+
+  it("prepares a vault's workspace once for the bootstrap and the shell, and again for another vault", async () => {
+    setActiveVaultIdentity("vault-a");
+    try {
+      await prepareDesktopWorkspace();
+      await prepareDesktopWorkspace();
+      expect(dependencies.database).toHaveBeenCalledOnce();
+      expect(dependencies.chat).toHaveBeenCalledOnce();
+
+      setActiveVaultIdentity("vault-b");
+      await prepareDesktopWorkspace();
+      expect(dependencies.database).toHaveBeenCalledTimes(2);
+    } finally {
+      setActiveVaultIdentity(null);
+    }
   });
 });

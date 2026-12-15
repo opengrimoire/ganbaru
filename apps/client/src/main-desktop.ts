@@ -33,6 +33,7 @@ import {
 } from "./lib/themes/native-background";
 import { mark as perfMark } from "$lib/stores/perf-log.svelte";
 import { appRunRequested } from "$lib/benchmark/app-run/marker";
+import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 
 applyPlatformProfileToDocument();
 installModalKeyboardRouter();
@@ -74,7 +75,7 @@ async function hasFreshBenchmarkResumeState(): Promise<boolean> {
       isFreshBenchmarkPendingAge,
       isFreshBenchmarkTotalAge,
     } = await import("./lib/benchmark/types");
-    const json = await invoke<string | null>("read_benchmark_state");
+    const json = await readBootBenchmarkState();
     if (!json) return false;
     const parsed = JSON.parse(json) as BenchmarkBootProbe;
     return parsed.vaultMode === "benchmark"

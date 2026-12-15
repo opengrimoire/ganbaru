@@ -8,11 +8,10 @@ use sqlx::SqlitePool;
 pub(crate) type PortableRow = (String, String);
 
 /// Reads every portable row.
-pub(crate) async fn load_portable_rows(pool: &SqlitePool) -> Result<Vec<PortableRow>, String> {
+pub(crate) async fn load_portable_rows(pool: &SqlitePool) -> Result<Vec<PortableRow>, sqlx::Error> {
     sqlx::query_as::<_, PortableRow>("SELECT key, value FROM vault_preferences ORDER BY key")
         .fetch_all(pool)
         .await
-        .map_err(|error| format!("read portable preferences: {error}"))
 }
 
 /// Builds the nested preference object from the valid portable rows and device entries.

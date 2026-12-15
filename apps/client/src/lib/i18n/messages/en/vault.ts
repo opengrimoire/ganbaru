@@ -184,6 +184,7 @@ export const vaultSetup = {
   sourceOpenError: "Could not open the source code. Visit github.com/opengrimoire/ganbaru in your browser.",
   continue: "Continue",
   openFailed: "Ganbaru could not open your vault; retry, or restart the app if this persists.",
+  busy: "Your vault is busy finishing other work, so retry in a moment.",
   openFailedPairing:
     "Ganbaru could not open your vault because this computer's saved sync device data is damaged or comes from another version.",
   title: "Choose where to store your data",

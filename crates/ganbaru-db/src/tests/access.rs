@@ -338,3 +338,57 @@ fn a_database_from_a_newer_build_is_refused_as_newer() {
         std::fs::remove_dir_all(directory).unwrap();
     });
 }
+
+#[test]
+fn a_taken_connection_and_a_held_lock_read_as_busy_and_a_missing_table_does_not() {
+    block_on(async {
+        let directory = registry_test_directory("busy");
+        let path = directory.join("busy.sqlite");
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .busy_timeout(std::time::Duration::ZERO);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_millis(20))
+            .connect_with(options.clone())
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE t (x INTEGER)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let taken = pool.acquire().await.unwrap();
+        let timed_out = sqlx::query("SELECT 1").execute(&pool).await.unwrap_err();
+        assert!(crate::is_busy(&timed_out), "{timed_out}");
+        drop(taken);
+
+        let other = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        let mut writer = other.acquire().await.unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        let locked = sqlx::query("INSERT INTO t VALUES (1)")
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert!(crate::is_busy(&locked), "{locked}");
+        sqlx::query("ROLLBACK").execute(&mut *writer).await.unwrap();
+        drop(writer);
+
+        let missing = sqlx::query("SELECT * FROM absent")
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert!(!crate::is_busy(&missing), "{missing}");
+        pool.close().await;
+        other.close().await;
+        std::fs::remove_dir_all(directory).unwrap();
+    });
+}

@@ -16,6 +16,21 @@ use tokio::sync::Mutex;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 const WRITE_CONTENTION_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Whether `error` means the database was busy for the whole wait: the pool's only connection
+/// stayed taken past its acquire timeout, or another connection held a lock past the busy
+/// timeout. The vault itself is fine, so the same read can succeed later.
+pub fn is_busy(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Database(database) => database
+            .code()
+            .and_then(|code| code.parse::<i32>().ok())
+            // The low byte is the primary result code: SQLITE_BUSY or SQLITE_LOCKED.
+            .is_some_and(|code| matches!(code & 0xff, 5 | 6)),
+        _ => false,
+    }
+}
+
 /// Native access mode applied when opening a vault database pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabaseAccessMode {

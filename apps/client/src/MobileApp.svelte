@@ -291,14 +291,19 @@
     return tabPagePresented && document.visibilityState === "visible" && sectionElement !== null && showsUncovered(sectionElement);
   }
 
-  /** Keeps an image of the active tab's page for the tab switcher while the page is on screen. */
-  async function captureTabPreview(): Promise<void> {
+  /**
+   * Keeps an image of the active tab's page for the tab switcher while the page is on screen. With `unlessFresh` a
+   * page copied moments ago, as opening the switcher does, is not copied again.
+   */
+  async function captureTabPreview({ unlessFresh = false } = {}): Promise<void> {
     const { activeTab } = workspaceTabs;
     if (BUILD_PLATFORM !== "android" || !activeTab?.location || !sectionElement || !shellElement || !tabPageShown()) return;
     const { id: tabId, location } = activeTab;
+    const subject = { tabId, location, themeId: theme.id };
+    if (unlessFresh && tabPreviews.hasFreshCopy(subject)) return;
     const region = viewSnapshotRegion(sectionElement, shellElement);
     await tabPreviews.capture(
-      { tabId, location, themeId: theme.id },
+      subject,
       () => takeViewSnapshot(region),
       () => workspaceTabs.activeTabId === tabId && sameTabLocation(workspaceTabs.activeTab.location, location) && tabPageShown(),
       TAB_PREVIEW_TIMEOUT_MS,
@@ -333,7 +338,7 @@
     if (!tabPagePresented || tabSwitcher !== "closed") return;
     void workspaceTabs.activeTab.location;
     void theme.id;
-    const timer = window.setTimeout(() => void captureTabPreview(), TAB_PREVIEW_SETTLE_MS);
+    const timer = window.setTimeout(() => void captureTabPreview({ unlessFresh: true }), TAB_PREVIEW_SETTLE_MS);
     return () => window.clearTimeout(timer);
   });
 

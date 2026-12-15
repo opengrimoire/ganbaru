@@ -1,4 +1,5 @@
 use super::*;
+use crate::task_views::RELATED_TASKS_FILTER;
 use std::collections::{HashMap, HashSet};
 
 #[test]
@@ -287,6 +288,61 @@ fn task_view_filters_bodies_without_returning_them_and_detail_hydrates_one_task(
         assert_eq!(detail.task.description, "private needle");
         assert_eq!(detail.task.blocker_reason.as_deref(), Some("secret"));
         assert!(detail.related_tasks.len() <= 200);
+    });
+}
+
+#[test]
+fn task_detail_related_tasks_read_seeks_indexes_without_a_project_scan() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        let sql = format!("SELECT t.id FROM project_tasks t WHERE {RELATED_TASKS_FILTER}");
+        let plan = ganbaru_db::test_support::plan_guard::explain(&pool, &sql)
+            .await
+            .unwrap();
+        let details: Vec<&str> = plan.iter().map(|row| row.detail.as_str()).collect();
+        assert!(
+            details.iter().all(|detail| (*detail == "SCAN CONSTANT ROW"
+                || !detail.starts_with("SCAN"))
+                && !detail.contains("AUTOMATIC")
+                && !detail.contains("(project_id=?)")),
+            "{details:?}"
+        );
+    });
+}
+
+#[test]
+fn task_detail_related_tasks_hold_the_task_parent_subtasks_and_dependencies() {
+    block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_graph_fixture(&pool).await;
+        sqlx::query("UPDATE project_tasks SET parent_task_id = 'task-a' WHERE id = 'task-b'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO project_task_dependencies (id, blocking_task_id, blocked_task_id, sync_key)
+             VALUES ('dep-1', 'task-c', 'task-a', 'dep-1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let related = |detail: &ProjectTaskDetailData| -> HashSet<String> {
+            detail
+                .related_tasks
+                .iter()
+                .map(|task| task.id.clone())
+                .collect()
+        };
+        let parent = load_task_detail(&pool, "task-a").await.unwrap();
+        assert_eq!(
+            related(&parent),
+            HashSet::from(["task-a", "task-b", "task-c"].map(String::from))
+        );
+        let child = load_task_detail(&pool, "task-b").await.unwrap();
+        assert_eq!(
+            related(&child),
+            HashSet::from(["task-a", "task-b"].map(String::from))
+        );
     });
 }
 

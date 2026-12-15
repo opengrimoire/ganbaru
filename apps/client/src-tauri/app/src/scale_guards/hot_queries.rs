@@ -83,7 +83,8 @@ const CH5_REASON: &str = "The channel summary read counts messages and threads p
                           through correlated reads; CH5 groups the counts in one read.";
 const NO9_RELATIONS: &str = "relation_property.data_source_id GROUP BY link.target_page_id";
 const NO9_REASON: &str = "Page open resolves relation links through a view without a usable \
-                          index; NO9 bounds the outline and its predicates.";
+                          index. NO9 reads the breadcrumb in one statement and leaves the page row's \
+                          relation links to a later step.";
 const NO11_CHUNKS: &str = "DELETE FROM notes_history_bundle_chunks WHERE parent_hash NOT IN";
 const NO11_BUNDLES: &str = "DELETE FROM notes_history_bundles WHERE NOT EXISTS";
 const NO11_REASON: &str = "History retention collects unreferenced bundles across the whole \

@@ -172,19 +172,19 @@ pub struct NotePageBreadcrumbItemDto {
 }
 
 impl NotePageBreadcrumbItemDto {
-    pub fn active(row: NotePageRow, current: bool) -> Self {
+    pub fn active(id: String, title: String, current: bool) -> Self {
         Self {
-            id: Some(row.id),
-            title: row.title,
+            id: Some(id),
+            title,
             current,
             status: "active",
         }
     }
 
-    pub fn unavailable(row: NotePageRow, status: &'static str) -> Self {
+    pub fn unavailable(id: String, title: String, status: &'static str) -> Self {
         Self {
-            id: Some(row.id),
-            title: row.title,
+            id: Some(id),
+            title,
             current: false,
             status,
         }

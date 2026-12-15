@@ -9,7 +9,11 @@ import {
 } from "$lib/windows/sync-transport";
 import { listenSyncApplied } from "$lib/api/sync";
 import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
-import { invalidateQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
+import {
+  invalidateQuickNotesInitialSnapshot,
+  patchQuickNotesInitialSnapshot,
+  type QuickNotesResidentPatch,
+} from "$lib/quick-notes/initial-snapshot";
 
 const QUICK_NOTES_SYNC_EVENT = "quick-notes-window-sync";
 /** Replicated table of the notes themselves. */
@@ -42,8 +46,15 @@ export function onLocalQuickNotesChange(onChange: () => void): () => void {
   };
 }
 
-export function publishQuickNotesChanged(): void {
-  invalidateQuickNotesInitialSnapshot();
+/**
+ * Tells this window's listeners and the other windows that Quick notes changed.
+ *
+ * @param patch - The saved change, when it keeps every note in its place, so resident views take it without a read;
+ *   without one they are dropped and read again.
+ */
+export function publishQuickNotesChanged(patch?: QuickNotesResidentPatch): void {
+  if (patch) patchQuickNotesInitialSnapshot(patch);
+  else invalidateQuickNotesInitialSnapshot();
   for (const listener of localChangeListeners) listener();
   void emitWindowSync(
     QUICK_NOTES_SYNC_EVENT,

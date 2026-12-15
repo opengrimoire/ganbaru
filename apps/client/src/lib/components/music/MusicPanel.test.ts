@@ -92,7 +92,7 @@ describe("MusicPanel", () => {
     player.currentSource = null;
     player.queue = [];
     player.activeQueueItemIds = [];
-    player.sourceQueueSnoozedItemIds = [];
+    player.sourceQueueSnoozedItemIds = new Set();
     player.savedQueueEntries = [];
     player.activePlaylistId = null;
     player.activePlaylistName = null;
@@ -277,7 +277,7 @@ describe("MusicPanel", () => {
     player.queue = [localFileSourceFromPath("/music/snoozed.flac", "Snoozed")];
     player.activeQueueItemIds = ["snoozed"];
     player.activeSourceQueueId = "source:music";
-    player.sourceQueueSnoozedItemIds = ["snoozed"];
+    player.sourceQueueSnoozedItemIds = new Set(["snoozed"]);
     sessionApi.command.mockResolvedValueOnce(nativeSnapshot({ queue: [{
       itemId: "snoozed", membershipId: null, source: player.queue[0]!, backend: "native-audio",
       availability: "available", enabled: true, weight: "normal", snoozedUntil: null,
@@ -300,7 +300,7 @@ describe("MusicPanel", () => {
     expect(button).not.toBeNull();
     button?.click();
     await vi.waitFor(() => expect(snoozeApi.removeMusicSnooze).toHaveBeenCalledWith("active-snooze"));
-    await vi.waitFor(() => expect(player.sourceQueueSnoozedItemIds).toEqual([]));
+    await vi.waitFor(() => expect(player.sourceQueueSnoozedItemIds).toEqual(new Set()));
     expect(sessionApi.command).toHaveBeenLastCalledWith(expect.objectContaining({ intent: { kind: "refresh" } }));
     expect(player.queue.map((source) => source.title)).toEqual(["Snoozed"]);
     expect(play).not.toHaveBeenCalled();
@@ -314,7 +314,7 @@ describe("MusicPanel", () => {
     player.queue = ids.map((id) => localFileSourceFromPath(`/music/${id}.flac`, id));
     player.activeQueueItemIds = ids;
     player.activeSourceQueueId = "source:music";
-    player.sourceQueueSnoozedItemIds = ids;
+    player.sourceQueueSnoozedItemIds = new Set(ids);
     const now = Date.now();
     snoozeApi.getMusicInspectorDetail.mockImplementation(async (itemId: string) => ({ snoozes: [{
       id: `snooze-${itemId}`, itemId, scope: "all-playlists", playlistId: null,

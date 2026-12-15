@@ -1,20 +1,19 @@
 // @vitest-environment jsdom
 
 /**
- * PR7a (`interaction.md`): each List row's scheduled label scans the Calendar events.
+ * PR7a (`interaction.md`): each List row's scheduled label is a keyed lookup, not a scan of the Calendar events.
  *
  * Mounts the real `ProjectListView` with 50 tasks, the scheduled column shown, and one scheduled Calendar link per
  * task. `scheduledLabel` lives inline in the component, so the bench mounts it; the Projects and Calendar stores are
  * replaced by small mocks in the style of `ProjectListView.test.ts`. The Calendar mock's `sourceEvents` count the
- * events read from them. Task `i` links to the event at position `i * events / tasks`, so the scans reach every part
- * of the list.
+ * events read from them. Task `i` links to the event at position `i * events / tasks`, so the lookups reach every
+ * part of the list.
  *
- * Counted unit: Calendar events read per loaded task while the list mounts. At the pin each mounted row runs
- * `scheduledLabel` once, whose `sourceEvents.find` reads events up to the linked one: task `i` reads
- * `floor(i * events / tasks) + 1`, so reads per task grow with the events, `READS_PER_TASK_SMALL` (99) with 200 events
- * and `READS_PER_TASK_LARGE` (981) with 2,000. "Done when" (label cost per row is constant in the number of Calendar
- * events) expects both values to be equal, a small constant per task such as one keyed lookup. The median mount time
- * is printed, not asserted.
+ * Counted unit: Calendar events read per loaded task while the list mounts, beyond the one pass that indexes the
+ * events by id. Before PR7a each row ran `sourceEvents.find` up to its linked event, 99 reads per task with 200 events
+ * and 981 with 2,000. The list now reads every event once per Calendar change and each row looks its events up, so
+ * the per-row reads are `ROW_READS_PER_TASK` (0) at both sizes, which is "Done when" (label cost per row is constant
+ * in the number of Calendar events). The median mount time is printed, not asserted.
  */
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,10 +26,8 @@ import ProjectListView from "$lib/components/projects/list/ProjectListView.svelt
 const TASK_COUNT = 50;
 const SMALL_EVENTS = 200;
 const LARGE_EVENTS = 2_000;
-/** Task `i` scans `floor(4 * i) + 1` events: 4,950 reads over 50 tasks. */
-const READS_PER_TASK_SMALL = 99;
-/** Task `i` scans `floor(40 * i) + 1` events: 49,050 reads over 50 tasks. */
-const READS_PER_TASK_LARGE = 981;
+/** Event reads per row beyond the one indexing pass: each label is a map lookup. */
+const ROW_READS_PER_TASK = 0;
 /** The title input, the one primary cell every task row has. */
 const TITLE_INPUT = "input[data-collection-cell-primary]";
 const PROJECT_ID = "project";
@@ -136,7 +133,7 @@ function mountWithEvents(eventCount: number) {
   const mountedRows = target.querySelectorAll(TITLE_INPUT).length;
   void unmount(component);
   target.remove();
-  return { readsPerTask: counter.get("events") / TASK_COUNT, mountedRows };
+  return { readsPerTask: (counter.get("events") - eventCount) / TASK_COUNT, mountedRows };
 }
 
 /** Time two mounts over `eventCount` events and return the counts of the last one. */
@@ -162,19 +159,18 @@ describe("PR7a: scheduled label reads per List row", () => {
     vi.unstubAllGlobals();
   });
 
-  it("reads more Calendar events per row as the Calendar grows", async () => {
+  it("reads no Calendar events per row beyond one indexing pass", async () => {
     const small = await measure(SMALL_EVENTS);
     const large = await measure(LARGE_EVENTS);
 
-    reportCount("pr7a events read per task", {
+    reportCount("pr7a events read per task beyond indexing", {
       [`at${SMALL_EVENTS}`]: small.readsPerTask,
       [`at${LARGE_EVENTS}`]: large.readsPerTask,
-      ratio: (large.readsPerTask / small.readsPerTask).toFixed(2),
     });
 
     expect(small.mountedRows).toBe(TASK_COUNT);
     expect(large.mountedRows).toBe(TASK_COUNT);
-    expect(small.readsPerTask).toBe(READS_PER_TASK_SMALL);
-    expect(large.readsPerTask).toBe(READS_PER_TASK_LARGE);
+    expect(small.readsPerTask).toBe(ROW_READS_PER_TASK);
+    expect(large.readsPerTask).toBe(ROW_READS_PER_TASK);
   });
 });

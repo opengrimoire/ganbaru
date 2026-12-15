@@ -22,6 +22,8 @@
     emptyQuickNotesTrash,
     getQuickNote,
     listQuickNotes,
+    QUICK_NOTES_PAGE_SIZE,
+    QUICK_NOTES_PAGE_SIZE_MAX,
     listQuickNoteTags,
     QuickNoteTagError,
     restoreQuickNote,
@@ -51,6 +53,8 @@
   import { normalizeQuickNoteReminders } from "$lib/quick-notes/reminders";
   import type { QuickNote, QuickNoteBackground, QuickNotesCollection, QuickNoteTag, QuickNoteUpdate } from "$lib/quick-notes/types";
   import { listenForQuickNotesChanges, publishQuickNotesChanged } from "$lib/quick-notes/window-sync";
+  import { appearancePatch, remindersPatch, savedChangeKeepsPlace } from "$lib/quick-notes/note-patches";
+  import type { QuickNotesResidentPatch } from "$lib/quick-notes/initial-snapshot";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -216,16 +220,24 @@
         requestedCursor,
       );
       const read = [...noteWindow.notes];
+      const readIds = new Set(read.map((note) => note.id));
       let readCursor = noteWindow.nextCursor;
+      // The first page stays its own read, since it is the window cached for the next open.
       while (reset && readCursor !== null && read.length < minimum && generation === loadGeneration) {
-        const page = await listQuickNotes(requestedCollection, requestedSearchText, requestedTagId, readCursor);
-        read.push(...page.notes.filter((note) => !read.some((current) => current.id === note.id)));
+        const pageSize = Math.min(QUICK_NOTES_PAGE_SIZE_MAX, Math.max(QUICK_NOTES_PAGE_SIZE, minimum - read.length));
+        const page = await listQuickNotes(requestedCollection, requestedSearchText, requestedTagId, readCursor, pageSize);
+        for (const note of page.notes) {
+          if (readIds.has(note.id)) continue;
+          readIds.add(note.id);
+          read.push(note);
+        }
         readCursor = page.nextCursor;
       }
       if (generation !== loadGeneration) return;
+      const loadedIds = new Set(notes.map((note) => note.id));
       notes = reset
         ? read
-        : [...notes, ...read.filter((note) => !notes.some((current) => current.id === note.id))];
+        : [...notes, ...read.filter((note) => !loadedIds.has(note.id))];
       if (reset) renderedCollection = requestedCollection;
       nextCursor = readCursor;
       if (reset && requestedCollection === "active" && requestedTagId === null && requestedSearchText === "") {
@@ -443,26 +455,43 @@
    * Queues a change behind the earlier ones, since pickers stay open and a later change must read the revisions an
    * earlier one saved.
    */
-  function runMutation(action: () => Promise<unknown>): Promise<void> {
-    const run = mutationQueue.then(() => applyMutation(action));
+  function runMutation<T>(
+    action: () => Promise<T>,
+    patchFor?: (result: T) => QuickNotesResidentPatch | null,
+  ): Promise<void> {
+    const run = mutationQueue.then(() => applyMutation(action, patchFor));
     mutationQueue = run;
     return run;
   }
 
   /**
-   * Runs a change, then reloads the view. A change over several notes can fail partway, so a failure also reloads,
+   * Runs a change, then shows it. A change that keeps every note in its place is applied to the loaded notes as
+   * saved; any other change reloads the view. A change over several notes can fail partway, so a failure also reloads,
    * which shows what was saved, before it is reported.
+   *
+   * @param patchFor - Gives the saved change as a patch when it keeps the view's notes in place, or null to reload.
    */
-  async function applyMutation(action: () => Promise<unknown>): Promise<void> {
+  async function applyMutation<T>(
+    action: () => Promise<T>,
+    patchFor?: (result: T) => QuickNotesResidentPatch | null,
+  ): Promise<void> {
     animateLayout = true;
     loadError = "";
     let failure: { error: unknown } | null = null;
+    let patch: QuickNotesResidentPatch | null = null;
     try {
-      await action();
+      const result = await action();
+      patch = patchFor?.(result) ?? null;
     } catch (error: unknown) {
       failure = { error };
     }
-    publishQuickNotesChanged();
+    publishQuickNotesChanged(patch ?? undefined);
+    // A read in flight may have started before the change, so it is read again instead.
+    if (patch && notesLoad.phase !== "loading") {
+      const patched = patch.apply(notes);
+      notes = selectedTagId ? patched.filter((note) => note.tagId === selectedTagId) : patched;
+      return;
+    }
     // The reload reads as far as the view was loaded, so the notes past the first page, and their selection, stay.
     await load(true, notes.length);
     if (failure) {
@@ -490,12 +519,12 @@
 
   function addNoteReminder(target: QuickNote, time: number): void {
     showNoteReminders(target.id, (times) => normalizeQuickNoteReminders([...times, time]));
-    void runMutation(() => addQuickNoteReminder(target.id, time));
+    void runMutation(() => addQuickNoteReminder(target.id, time), (times) => remindersPatch(target.id, times));
   }
 
   function removeNoteReminder(target: QuickNote, time: number): void {
     showNoteReminders(target.id, (times) => times.filter((current) => current !== time));
-    void runMutation(() => removeQuickNoteReminder(target.id, time));
+    void runMutation(() => removeQuickNoteReminder(target.id, time), (times) => remindersPatch(target.id, times));
   }
 
   function pinNotes(targets: readonly QuickNote[], pinned: boolean): void {
@@ -548,14 +577,17 @@
 
   /**
    * Rewrites the color, background, or tag of notes from their latest saved state, keeping every other field.
+   *
+   * @param setsTag - Whether the change sets a tag, which can move notes between tag views.
    */
   function rewriteNotes(
     targets: readonly QuickNote[],
     change: (full: QuickNote) => Pick<QuickNoteUpdate, "color" | "background" | "tagId">,
+    setsTag = false,
   ): void {
     void runMutation(() => eachNote(targets, async (note) => {
       const full = await getQuickNote(note.id);
-      await updateQuickNote({
+      return updateQuickNote({
         id: full.id,
         expectedRevision: full.revision,
         title: full.title,
@@ -565,7 +597,7 @@
         pinned: full.pinned,
         ...change(full),
       });
-    }));
+    }), (saved) => savedChangeKeepsPlace(collection, searchText) ? appearancePatch(saved, setsTag) : null);
   }
 
   function colorNotes(targets: readonly QuickNote[], color: QuickNote["color"]): void {
@@ -579,7 +611,7 @@
   /** Tags notes, which also take the tag's color; clearing the tag keeps each note's color. */
   function tagNotes(targets: readonly QuickNote[], tagId: string | null): void {
     const tag = tags.find((current) => current.id === tagId);
-    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: tag?.background ?? full.background, tagId }));
+    rewriteNotes(targets, (full) => ({ color: tag?.color ?? full.color, background: tag?.background ?? full.background, tagId }), true);
   }
 
   /**
@@ -734,19 +766,34 @@
     }
   }
 
+  /** Whether the open editor saved a change that can move a note, so closing it reads the view again. */
+  let editorMovedNotes = false;
+
   function noteSaved(saved: QuickNote): void {
     animateLayout = true;
+    const index = notes.findIndex((note) => note.id === saved.id);
+    if (index === -1 || notes[index].pinned !== saved.pinned || !savedChangeKeepsPlace(collection, searchText)) {
+      editorMovedNotes = true;
+    }
     if (selectedTagId && saved.tagId !== selectedTagId) {
       notes = notes.filter((note) => note.id !== saved.id);
       return;
     }
-    const index = notes.findIndex((note) => note.id === saved.id);
     if (index === -1) notes = [saved, ...notes];
     else notes = notes.map((note) => note.id === saved.id ? saved : note);
   }
 
+  /** Closes the editor, reading the view again only when a saved change can have moved a note. */
+  function editorClosed(): void {
+    editorNote = undefined;
+    if (!editorMovedNotes) return;
+    editorMovedNotes = false;
+    void load(true, notes.length);
+  }
+
   function closeEditorAnd(action: (targets: QuickNote[]) => void, note: QuickNote): void {
     editorNote = undefined;
+    editorMovedNotes = false;
     action([note]);
   }
 
@@ -1139,7 +1186,7 @@
     theme={theme.current}
     {mobileLayout}
     obscured={deleteTargets.length > 0}
-    onClose={() => { editorNote = undefined; void load(true, notes.length); }}
+    onClose={editorClosed}
     onSaved={noteSaved}
     onArchive={(note) => closeEditorAnd(archiveNotes, note)}
     onUnarchive={(note) => closeEditorAnd(unarchiveNotes, note)}

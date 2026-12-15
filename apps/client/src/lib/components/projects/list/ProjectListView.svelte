@@ -131,6 +131,8 @@
 
   const projects = useProjects();
   const calendar = getCalendar();
+  /** Start of each loaded Calendar event by id, rebuilt once per Calendar change so each row label is a lookup. */
+  const eventStartById = $derived(new Map(calendar.sourceEvents.map((event) => [event.id, event.start])));
   const theme = getTheme();
   const localization = getLocalization();
   const { t } = localization;
@@ -591,10 +593,10 @@
   }
 
   function scheduledLabel(taskId: string): string | null {
-    const count = scheduledLinksForTask(taskId).length;
-    const starts = projects.eventLinksForTask(taskId)
-      .filter((link) => link.linkKind === "scheduled")
-      .map((link) => calendar.sourceEvents.find((event) => event.id === link.eventId)?.start)
+    const links = scheduledLinksForTask(taskId);
+    const count = links.length;
+    const starts = links
+      .map((link) => eventStartById.get(link.eventId))
       .filter((start): start is string => Boolean(start))
       .sort((a, b) => a.localeCompare(b));
     const now = new Date();

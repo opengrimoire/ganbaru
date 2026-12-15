@@ -81,7 +81,6 @@ const NO11_REASON: &str = "History retention collects unreferenced bundles acros
                            vault after each snapshot; NO11 scopes it to the page.";
 const PR15_REASON: &str = "Kanban counts and ranks tasks per status with a lookup by status \
                            that no index leads with; PR15 loads one grouped and one ranked read.";
-const MQ3A_PAGE: &str = "FROM quick_notes q WHERE q.archived = 0 AND q.trashed_at IS NULL";
 const WORKSPACE_REASON: &str = "The Projects workspace reads every project, group, and view on \
                                 open; no scale step bounds it yet.";
 
@@ -202,13 +201,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
          the sort key.",
     ),
     expected(
-        "PR10",
-        "project_tasks",
-        "t.start_reminder_minutes AS minutes_before",
-        "The reminders read is unbounded and unindexed; PR10 adds a partial index on pending \
-         reminders.",
-    ),
-    expected(
         "PR15",
         "project_tasks",
         "EXISTS(SELECT 1 FROM project_tasks t WHERE t.status_id",
@@ -244,14 +236,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "project_views",
         "SELECT * FROM project_views",
         WORKSPACE_REASON,
-    ),
-    // Quick notes.
-    expected(
-        "MQ3a",
-        "quick_notes",
-        MQ3A_PAGE,
-        "The cursor predicate is a nested OR, so pages walk the active index from the start; \
-         MQ3a uses a row-value seek.",
     ),
     // Sync bookkeeping.
     accepted(

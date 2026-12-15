@@ -7,7 +7,9 @@ use super::task_completion::task_completed_at_sql;
 use super::validation::{require_non_empty, sql_like_contains_pattern, validate_enum};
 use dashboard::{dashboard_aggregates, dashboard_task_summaries};
 
-const LIST_PAGE_SIZE_MAX: i64 = 100;
+/// Most List rows one read returns. A reload of the loaded range reads up to this many rows at once, so it matches
+/// the frontend range bound.
+const LIST_PAGE_SIZE_MAX: i64 = 2_000;
 const KANBAN_COLUMN_PAGE_SIZE_MAX: i64 = 50;
 /// Largest distance from UTC, in minutes, a local time can have.
 const UTC_OFFSET_MINUTES_MAX: i32 = 18 * 60;
@@ -886,6 +888,17 @@ pub async fn load_task_view(
     Ok(page)
 }
 
+/// The tasks a task detail shows beside the task: itself, its parent, its subtasks, and both ends of its
+/// dependencies. Each id set is an indexed lookup, so the read does not grow with the project. It binds the project,
+/// the task, its parent, and the task three more times. The unary plus keeps the planner on the id lookups rather
+/// than a project index.
+pub(crate) const RELATED_TASKS_FILTER: &str = "+t.project_id = ? AND t.id IN (
+       SELECT ? UNION SELECT ?
+       UNION SELECT child.id FROM project_tasks child WHERE child.parent_task_id = ?
+       UNION SELECT d.blocked_task_id FROM project_task_dependencies d WHERE d.blocking_task_id = ?
+       UNION SELECT d.blocking_task_id FROM project_task_dependencies d WHERE d.blocked_task_id = ?
+     ) ORDER BY t.section_order_key, t.created_at LIMIT 200";
+
 pub async fn load_task_detail(
     pool: &sqlx::SqlitePool,
     task_id: &str,
@@ -899,18 +912,12 @@ pub async fn load_task_detail(
         .ok_or_else(|| "project task not found".to_string())?;
     let project_id = task.project_id.clone();
     let related_tasks = sqlx::query_as::<_, ProjectTaskSummaryRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {SUMMARY_SELECT} FROM project_tasks t
-         WHERE t.project_id = ? AND (
-           t.id = ? OR t.parent_task_id = ? OR t.id = ?
-           OR EXISTS(SELECT 1 FROM project_task_dependencies d
-                     WHERE (d.blocking_task_id = ? AND d.blocked_task_id = t.id)
-                        OR (d.blocked_task_id = ? AND d.blocking_task_id = t.id))
-         ) ORDER BY t.section_order_key, t.created_at LIMIT 200"
+        "SELECT {SUMMARY_SELECT} FROM project_tasks t WHERE {RELATED_TASKS_FILTER}"
     )))
     .bind(&project_id)
     .bind(task_id.trim())
-    .bind(task_id.trim())
     .bind(task.parent_task_id.as_deref().unwrap_or("\0"))
+    .bind(task_id.trim())
     .bind(task_id.trim())
     .bind(task_id.trim())
     .fetch_all(pool)

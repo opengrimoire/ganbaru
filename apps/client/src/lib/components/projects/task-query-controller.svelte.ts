@@ -46,6 +46,7 @@ import { projectCalendarEventRootId } from "$lib/projects/scheduling/schedule";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
 import type { ProjectCustomFieldValue, ProjectDashboardSlices } from "$lib/projects/types";
+import { loadedRangePageSize } from "$lib/projects/tasks/kept-pages";
 import { defaultProjectListPresentation, parseProjectListPresentation, projectListPresentationForView, type ProjectListPresentation } from "$lib/projects/list/presentation";
 import type { ProjectCustomField, ProjectCustomFieldType } from "$lib/projects/types";
 import {
@@ -87,6 +88,8 @@ export class ProjectTaskQueryController {
   #lastTaskViewLoadKey: string | null = null;
   /** The project whose task page was last asked for, so coming back to another one can show its kept page. */
   #lastTaskViewProjectId: string | null = null;
+  /** The query last asked for, so a reload of the same query after a change can read every loaded row at once. */
+  #lastTaskViewQuery: string | null = null;
   #presentationWriteGeneration = 0;
   #presentationWriteViewId = $state<string | null>(null);
   #presentationWriteError = $state<{ viewId: string; message: string } | null>(null);
@@ -510,11 +513,19 @@ export class ProjectTaskQueryController {
     const generation = ++this.#calculationRequestGeneration;
     const projectChanged = this.#lastTaskViewProjectId !== request.projectId;
     this.#lastTaskViewProjectId = request.projectId;
+    const query = JSON.stringify(request);
+    const sameQuery = this.#lastTaskViewQuery === query;
+    this.#lastTaskViewQuery = query;
     if (projectChanged && this.#projects.restoreTaskView(request)) {
       this.#calculationRequestKey = queryKey;
       return;
     }
-    void this.#projects.loadTaskView(request, false, retained).then(() => {
+    // A change reloads the same List query with every row already loaded, so the pages scrolled to stay.
+    const page = untrack(() => this.#projects.taskViewPage);
+    const loadRequest = request.view === "list" && sameQuery && page?.projectId === request.projectId
+      ? { ...request, pageSize: loadedRangePageSize(page.tasks.length, request.pageSize) }
+      : request;
+    void this.#projects.loadTaskView(loadRequest, false, retained).then(() => {
       if (generation === this.#calculationRequestGeneration) this.#calculationRequestKey = queryKey;
     }).catch((error) => {
       if (generation === this.#calculationRequestGeneration) this.#lastTaskViewLoadKey = null;

@@ -9,14 +9,11 @@
  * `music_session_read_frame` read, the frame parser, the session client, and the store's snapshot apply.
  *
  * Counted units, per position frame:
- * - `snoozeClockReads`: clock reads by the store's two snooze checks, the snoozed ID list and the skip breakdown. Each
- *   reads the clock once per queue entry it reaches, and every fixture entry is enabled, allowed in the phase, and not
- *   snoozed, so both reach every entry: two visits per queue entry for one frame. The session client reads the clock only for frames with effects, and these
- *   frames have none.
+ * - `queueVisits`: queue entries the store's snooze and skip presentation visits. It runs over the whole queue, so a
+ *   frame that runs it visits every entry.
+ * - `snoozeClockReads`: clock reads on the frame's path. The session client reads the clock only for frames with
+ *   effects, and these frames have none.
  * - Reruns of store reads a Music surface tracks, counted with `countReruns` over a run of frames.
- *
- * The clock reads stand in for queue visits. A change that drops the per-entry clock read but keeps the queue loop
- * would lower this count without lowering the work, so a fix must be checked against the loops themselves.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installCountingIpc, settle, type CountingIpc, type IpcArgs } from "$lib/benchmark/bench-kit/ipc";
@@ -25,10 +22,25 @@ import { medianTime, reportCount, reportTiming } from "$lib/benchmark/bench-kit/
 import { createMusicSessionFixture, type MusicSessionFixture } from "$lib/benchmark/bench-kit/fixtures/music";
 import type { NativeMusicSnapshot } from "$lib/music/session/native-session";
 
+const presentation = vi.hoisted(() => ({ visits: 0 }));
+
+vi.mock("$lib/stores/music-player/queue-presentation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("$lib/stores/music-player/queue-presentation")>();
+  return {
+    ...actual,
+    presentMusicQueue: (...args: Parameters<typeof actual.presentMusicQueue>) => {
+      presentation.visits += args[0].length;
+      return actual.presentMusicQueue(...args);
+    },
+  };
+});
+
 const LARGE_QUEUE = 5_000;
 const SMALL_QUEUE = 50;
 /** Position frames counted for reruns. */
 const RERUN_FRAMES = 10;
+/** Position frames counted for queue visits. */
+const POSITION_FRAMES = 100;
 /** Position step between frames, as a playing track reports it. */
 const FRAME_STEP_MS = 250;
 /** Microtask turns allowed for one frame to reach the store; the whole path runs on promise callbacks. */
@@ -125,6 +137,8 @@ async function untilPosition(player: MusicPlayer, positionMs: number): Promise<v
 }
 
 interface FrameWork {
+  /** Queue entries visited over {@link POSITION_FRAMES} frames. */
+  queueVisits: number;
   snoozeClockReads: number;
   /** Reruns per tracked read over {@link RERUN_FRAMES} frames. */
   reruns: Record<string, number>;
@@ -170,13 +184,19 @@ async function measureQueue(label: string, entryCount: number, ipcOut: (ipc: Cou
     const reruns = Object.fromEntries(Object.entries(counters).map(([name, counter]) => [name, counter.reruns]));
     for (const counter of Object.values(counters)) counter.dispose();
 
+    presentation.visits = 0;
+    for (let frame = 0; frame < POSITION_FRAMES; frame += 1) {
+      await untilPosition(player, stream.tick());
+    }
+    const queueVisits = presentation.visits;
+
     const timing = await medianTime(label, async () => {
       await untilPosition(player, stream.tick());
     }, { runs: 25, warmup: 5 });
     await settle();
     reportTiming(timing, { queueEntries: entryCount });
-    reportCount(label, { queueEntries: entryCount, snoozeClockReads, ...reruns });
-    return { snoozeClockReads, reruns };
+    reportCount(label, { queueEntries: entryCount, queueVisits, snoozeClockReads, ...reruns });
+    return { queueVisits, snoozeClockReads, reruns };
   } finally {
     for (const counter of Object.values(counters)) counter.dispose();
     player.destroy();
@@ -196,7 +216,7 @@ describe("row 20: Music position frame work", () => {
     ipc = null;
   });
 
-  it("visits every queue entry and reruns queue-wide reads on each position frame", async () => {
+  it("leaves the queue and queue-wide reads alone on position frames, at any queue size", async () => {
     const large = await measureQueue("row 20 position frame, 5000-entry queue", LARGE_QUEUE, (installed) => { ipc = installed; });
     expect(ipc?.unhandled()).toEqual([]);
     ipc?.dispose();
@@ -204,20 +224,18 @@ describe("row 20: Music position frame work", () => {
     const small = await measureQueue("row 20 position frame, 50-entry queue", SMALL_QUEUE, (installed) => { ipc = installed; });
     expect(ipc?.unhandled()).toEqual([]);
 
-    reportCount("row 20 ratio 5000/50", { snoozeClockReads: (large.snoozeClockReads / small.snoozeClockReads).toFixed(2) });
-    // Queue rows stay put, while the values derived from them are rebuilt and rerun on every position frame.
+    // Only the progress follows the position; the queue and what is derived from it stay put.
     const reruns = {
       queue: 0,
       savedQueueEntries: 0,
       activeQueueItemIds: 0,
-      currentSource: RERUN_FRAMES,
-      loadedTitle: RERUN_FRAMES,
+      currentSource: 0,
+      loadedTitle: 0,
       progressValue: RERUN_FRAMES,
-      sourceQueueSnoozedItemIds: RERUN_FRAMES,
-      savedQueueSkippedCount: RERUN_FRAMES,
+      sourceQueueSnoozedItemIds: 0,
+      savedQueueSkippedCount: 0,
     };
-    expect(large).toEqual({ snoozeClockReads: 2 * LARGE_QUEUE, reruns });
-    expect(small).toEqual({ snoozeClockReads: 2 * SMALL_QUEUE, reruns });
-    expect(large.snoozeClockReads / small.snoozeClockReads).toBe(LARGE_QUEUE / SMALL_QUEUE);
+    expect(large).toEqual({ queueVisits: 0, snoozeClockReads: 0, reruns });
+    expect(small).toEqual(large);
   });
 });

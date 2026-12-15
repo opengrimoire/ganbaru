@@ -283,14 +283,16 @@
 
   async function startNormalCalendarBoot(): Promise<void> {
     calendars.load().catch((e) => console.error("Failed to load calendars:", e));
-    if (isMainWindow) {
-      await pomodoro.cleanupOrphans().catch((e) => console.warn("Failed to clean up orphans:", e));
-    }
+    // The Calendar read and the Focus startup read are independent native reads, so neither waits.
+    const focusStartup = isMainWindow
+      ? pomodoro.cleanupOrphans().catch((e) => console.warn("Failed to start Focus presentation:", e))
+      : Promise.resolve();
     try {
       await calendar.load();
     } catch (e) {
       console.error("Failed to load calendar:", e);
     }
+    await focusStartup;
   }
 
   async function startBenchmarkOrNormalCalendarBoot(): Promise<void> {

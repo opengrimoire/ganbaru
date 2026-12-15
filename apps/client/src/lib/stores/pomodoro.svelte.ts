@@ -161,7 +161,8 @@ export function getPomodoro() {
     start() { dispatch({ kind: projection?.snapshot?.mode === "manual_pause" ? "resume" : "advance" }); },
     skip() { dispatch({ kind: "advance" }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
-    async cleanupOrphans() { await client.initialize(); await client.refresh(); },
+    /** Subscribe and read the startup projection once; native execution reconciles orphans on its own tick. */
+    async cleanupOrphans() { await client.initialize(); },
     /** Start the presentation, or check its stream and read the projection once when the app returns. */
     async recoverMobileRun() { beginPresentation(); await client.initialize(); await client.resume(); },
     prepareForMobileBackground() { presentationActive = false; syncVisualClock(); },

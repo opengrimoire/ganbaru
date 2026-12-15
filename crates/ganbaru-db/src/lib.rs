@@ -613,6 +613,7 @@ fn hardened_options(options: SqliteConnectOptions) -> SqliteConnectOptions {
         .pragma("cell_size_check", "ON")
 }
 
+pub mod retention;
 mod schema_snapshot;
 
 #[cfg(any(test, feature = "test-support"))]

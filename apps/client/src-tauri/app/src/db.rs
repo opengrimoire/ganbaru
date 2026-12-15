@@ -277,8 +277,23 @@ async fn open_vault_read_write(
                 Err(close) => format!("{error}; close the vault database: {close}"),
             });
         }
+        #[cfg(mobile)]
+        prune_receipts_in_background(&pool);
     }
     Ok(pool)
+}
+
+/// Prunes old command receipts once per vault open. Mobile has no hourly cleanup, and its process
+/// rarely lives long enough to need one.
+#[cfg(mobile)]
+fn prune_receipts_in_background(pool: &sqlx::SqlitePool) {
+    let pool = pool.clone();
+    tauri::async_runtime::spawn(async move {
+        let now = std::time::SystemTime::now();
+        if let Err(error) = ganbaru_db::retention::prune_receipts(&pool, now).await {
+            eprintln!("Receipt cleanup failed: {error}");
+        }
+    });
 }
 
 /// Opens `path` read-write in `registry`, converting placeholder keys on the first open.

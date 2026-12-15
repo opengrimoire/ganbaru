@@ -1019,7 +1019,8 @@ mod tests {
     #[test]
     fn music_tray_state_is_replaced_only_when_it_changes() {
         let mut music = tray_state_with_activity(TrayFocusActivity::Inactive).music;
-        assert!(!replace_if_changed(&mut music, music.clone()));
+        let same = music.clone();
+        assert!(!replace_if_changed(&mut music, same));
         let mut playing = music.clone();
         playing.status = "playing".to_string();
         assert!(replace_if_changed(&mut music, playing.clone()));

@@ -266,7 +266,7 @@ fn a_queued_reply_waits_out_of_the_thread_and_enters_it_after_the_turn_output() 
         .fetch_one(&pool)
         .await
         .unwrap();
-        let waiting = super::super::reads::read_message(&pool, &posted.item_id)
+        let waiting = super::super::message_reads::read_message(&pool, &posted.item_id)
             .await
             .unwrap();
         assert!(
@@ -308,7 +308,7 @@ fn a_queued_reply_waits_out_of_the_thread_and_enters_it_after_the_turn_output() 
             "the thread shows when it continued the work"
         );
         assert_ne!(created_at, posted_at);
-        let continued = super::super::reads::read_message(&pool, &posted.item_id)
+        let continued = super::super::message_reads::read_message(&pool, &posted.item_id)
             .await
             .unwrap();
         assert!(

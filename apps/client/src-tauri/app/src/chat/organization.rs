@@ -52,6 +52,7 @@ mod inputs;
 #[cfg(desktop)]
 mod instruction_files;
 pub mod message_edits;
+mod message_reads;
 mod model_choice;
 pub mod notices;
 pub mod people;
@@ -94,15 +95,15 @@ pub(crate) use delegation::{
 };
 #[cfg(desktop)]
 use dispatch::{deliver_assignment_input, dispatch_assignment_job};
+#[cfg(test)]
+pub(crate) use message_reads::read_reply_thread_summary;
+use message_reads::{read_message, read_messages};
 #[cfg(desktop)]
 pub(crate) use provider_agents::DeviceProviders;
 #[cfg(desktop)]
 pub(crate) use push_requests::push_standing_requests_after_turn;
-#[cfg(test)]
-pub(crate) use reads::read_reply_thread_summary;
 use reads::{
-    read_active_or_latest_assignment, read_agent, read_assignment, read_message,
-    read_reply_thread_page,
+    read_active_or_latest_assignment, read_agent, read_assignment, read_reply_thread_page,
 };
 pub(crate) use reads::{read_memberships_by_conversation, read_memberships_for_conversation};
 #[cfg(desktop)]
@@ -1346,14 +1347,16 @@ async fn read_root_message_page(
         })
         .transpose()
         .map_err(persistence_error)?;
-    let mut messages = Vec::with_capacity(rows.len());
-    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
-    for row in rows.into_iter().rev() {
-        let item_id =
+    let item_ids = rows
+        .iter()
+        .rev()
+        .map(|row| {
             ChatConversationItemId::new(row.try_get::<String, _>("id").map_err(persistence_error)?)
-                .map_err(identifier_error)?;
-        messages.push(reads::read_message_with(pool, &item_id, &mut authors).await?);
-    }
+                .map_err(identifier_error)
+        })
+        .collect::<ChatResult<Vec<_>>>()?;
+    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
+    let messages = read_messages(pool, &item_ids, &mut authors).await?;
     Ok(RootMessagePage {
         messages,
         previous_cursor,

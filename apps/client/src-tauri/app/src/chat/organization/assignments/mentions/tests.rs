@@ -505,3 +505,21 @@ async fn a_granted_mention_starts_nothing_on_a_device_that_does_not_execute_it()
     assert_eq!(start_on_this_device(&pool).await, None);
     assert!(assignments(&pool).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_page_of_a_shared_conversation_names_the_verified_author() {
+    let pool = migrated_pool().await;
+    granted_mention(&pool).await;
+
+    let page = crate::chat::organization::message_reads::tests::assert_page_matches_reference(
+        &pool,
+        &[ChatConversationItemId::new(MESSAGE).unwrap()],
+    )
+    .await;
+
+    let author = page[0].shared_author.as_ref().unwrap();
+    assert_eq!(
+        author.participant_id,
+        Some(person(REQUESTER).public_key().contact_id())
+    );
+}

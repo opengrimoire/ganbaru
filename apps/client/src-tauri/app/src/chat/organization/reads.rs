@@ -4,16 +4,16 @@ use super::common::{
     PageCursor, parse_json, parse_participant_kind, parse_review_outcome, parse_work_state,
     stored_value_error, u32_value,
 };
-use super::inputs::AWAITING_DELIVERY_SQL;
-use super::workflow::{parse_model_selection, read_message_references, read_reference_targets};
+use super::message_reads::{message_not_found, read_messages, read_reply_thread_summary};
+use super::workflow::parse_model_selection;
 use super::{
     identifier_error, local_participant_id, now_timestamp, optional_timestamp, persistence_error,
     timestamp, u64_value,
 };
-use crate::chat::channels::{sync_key, unseen_thread_failure_sql};
+use crate::chat::channels::sync_key;
 use ganbaru_chat::conversion::reply_cursor_key;
 use ganbaru_chat_contracts::models::*;
-use sqlx::{AssertSqlSafe, Row, SqlitePool};
+use sqlx::{Row, SqlitePool};
 use std::collections::{BTreeSet, HashMap};
 
 /// The provider instance that runs each provider family's agent on this device, by family id.
@@ -367,327 +367,6 @@ pub(super) async fn read_policy(
     })
 }
 
-pub(super) async fn read_message(
-    pool: &SqlitePool,
-    item_id: &ChatConversationItemId,
-) -> ChatResult<ChatMessageRead> {
-    read_message_with(
-        pool,
-        item_id,
-        &mut crate::chat::shared_authors::SharedAuthors::default(),
-    )
-    .await
-}
-
-/// Reads message `item_id`, naming a shared author from what `authors` already learned, so a page
-/// of messages reads each space's people once.
-pub(super) async fn read_message_with(
-    pool: &SqlitePool,
-    item_id: &ChatConversationItemId,
-    authors: &mut crate::chat::shared_authors::SharedAuthors,
-) -> ChatResult<ChatMessageRead> {
-    let not_found = || ChatError::new(ChatErrorCode::NotFound, "Chat message was not found", true);
-    let row = sqlx::query(AssertSqlSafe(format!(
-        "SELECT item.conversation_id, item.reply_thread_id, item.order_key, item.created_at,
-                {AWAITING_DELIVERY_SQL} AS awaiting_delivery,
-                message.author_participant_id, message.author_label_snapshot,
-                message.current_revision_id, message.edited_at, message.deleted_at,
-                revision.revision, revision.normalized_markdown,
-                revision.rich_content_schema_version, revision.rich_content_data
-         FROM chat_conversation_items item
-         JOIN chat_communication_messages message ON message.item_id = item.id
-         LEFT JOIN chat_communication_message_revisions_numbered revision
-           ON revision.id = message.current_revision_id
-         WHERE item.id = ?"
-    )))
-    .bind(item_id.as_str())
-    .fetch_optional(pool)
-    .await
-    .map_err(persistence_error)?
-    .ok_or_else(not_found)?;
-    let revision_id = ChatMessageRevisionId::new(
-        row.try_get::<Option<String>, _>("current_revision_id")
-            .map_err(persistence_error)?
-            .ok_or_else(not_found)?,
-    )
-    .map_err(identifier_error)?;
-    let deleted_at = optional_timestamp(row.try_get("deleted_at").map_err(persistence_error)?)?;
-    // A deleted message shows none of what it said, even a revision a concurrent edit left.
-    let content = match deleted_at {
-        Some(_) => None,
-        None => Some(revision_content(&row)?.ok_or_else(not_found)?),
-    };
-    let author_id = row
-        .try_get::<Option<String>, _>("author_participant_id")
-        .map_err(persistence_error)?
-        .map(ChatParticipantId::new)
-        .transpose()
-        .map_err(identifier_error)?;
-    let author = match author_id {
-        Some(participant_id) => Some(read_participant(pool, &participant_id).await?),
-        None => None,
-    };
-    let (references, reference_targets, attachment_ids) = if content.is_some() {
-        let references = read_message_references(pool, &revision_id).await?;
-        let reference_targets = read_reference_targets(pool, &references).await?;
-        let attachment_ids = sqlx::query_scalar::<_, String>(
-            "SELECT attachment_id FROM chat_communication_attachment_references
-             WHERE message_revision_id = ? ORDER BY ordinal",
-        )
-        .bind(revision_id.as_str())
-        .fetch_all(pool)
-        .await
-        .map_err(persistence_error)?
-        .into_iter()
-        .map(ChatAttachmentId::new)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(identifier_error)?;
-        (references, reference_targets, attachment_ids)
-    } else {
-        (Vec::new(), Vec::new(), Vec::new())
-    };
-    let reply_thread_id = row
-        .try_get::<Option<String>, _>("reply_thread_id")
-        .map_err(persistence_error)?
-        .map(ChatReplyThreadId::new)
-        .transpose()
-        .map_err(identifier_error)?;
-    let root_thread_id = if reply_thread_id.is_none() {
-        sqlx::query_scalar::<_, String>("SELECT id FROM chat_reply_threads WHERE root_item_id = ?")
-            .bind(item_id.as_str())
-            .fetch_optional(pool)
-            .await
-            .map_err(persistence_error)?
-            .map(ChatReplyThreadId::new)
-            .transpose()
-            .map_err(identifier_error)?
-    } else {
-        None
-    };
-    let reactions = if deleted_at.is_none() {
-        read_message_reactions(pool, item_id.as_str(), authors).await?
-    } else {
-        Vec::new()
-    };
-    let content = content.unwrap_or_else(RevisionContent::deleted);
-    Ok(ChatMessageRead {
-        item_id: item_id.clone(),
-        conversation_id: ChatConversationId::new(
-            row.try_get::<String, _>("conversation_id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?,
-        reply_thread_id,
-        revision_id,
-        revision: content.revision,
-        author,
-        author_label_snapshot: row
-            .try_get("author_label_snapshot")
-            .map_err(persistence_error)?,
-        shared_author: crate::chat::shared_authors::shared_message_author(
-            pool,
-            item_id.as_str(),
-            authors,
-        )
-        .await?,
-        normalized_markdown: content.normalized_markdown,
-        rich_content: content.rich_content,
-        attachment_ids,
-        references,
-        reference_targets,
-        reply_thread: match root_thread_id {
-            Some(thread_id) => Some(read_reply_thread_summary(pool, &thread_id).await?),
-            None => None,
-        },
-        order_key: row.try_get("order_key").map_err(persistence_error)?,
-        edited_at: optional_timestamp(row.try_get("edited_at").map_err(persistence_error)?)?,
-        deleted_at,
-        created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
-        awaiting_delivery: row
-            .try_get("awaiting_delivery")
-            .map_err(persistence_error)?,
-        reactions,
-    })
-}
-
-/// The reactions on message `item_id`, grouped by value in the order each value was first left,
-/// with the people who left each one.
-async fn read_message_reactions(
-    pool: &SqlitePool,
-    item_id: &str,
-    authors: &mut crate::chat::shared_authors::SharedAuthors,
-) -> ChatResult<Vec<ChatMessageReactionRead>> {
-    let rows = sqlx::query(
-        "SELECT emoji, person_id FROM chat_message_reactions
-         WHERE message_item_id = ? ORDER BY created_at, person_id, emoji",
-    )
-    .bind(item_id)
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?;
-    let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
-    for row in rows {
-        let value: String = row.try_get("emoji").map_err(persistence_error)?;
-        let person_id: String = row.try_get("person_id").map_err(persistence_error)?;
-        match grouped.iter_mut().find(|(known, _)| *known == value) {
-            Some((_, people)) => people.push(person_id),
-            None => grouped.push((value, vec![person_id])),
-        }
-    }
-    let mut reactions = Vec::with_capacity(grouped.len());
-    for (value, person_ids) in grouped {
-        let people =
-            crate::chat::shared_authors::reaction_people(pool, item_id, person_ids, authors)
-                .await?;
-        reactions.push(ChatMessageReactionRead { value, people });
-    }
-    Ok(reactions)
-}
-
-/// What the current revision of a message says, with its display number.
-struct RevisionContent {
-    revision: u64,
-    normalized_markdown: String,
-    rich_content: VersionedJson,
-}
-
-impl RevisionContent {
-    /// The empty content a deleted message reads with, numbered 0 as no revision is shown.
-    fn deleted() -> Self {
-        Self {
-            revision: 0,
-            normalized_markdown: String::new(),
-            rich_content: VersionedJson {
-                schema_version: 1,
-                value: serde_json::json!({ "type": "doc", "content": [] }),
-            },
-        }
-    }
-}
-
-/// The current revision `row` joined, or `None` when the row names a revision this device does
-/// not hold.
-fn revision_content(row: &sqlx::sqlite::SqliteRow) -> ChatResult<Option<RevisionContent>> {
-    let Some(revision) = row
-        .try_get::<Option<i64>, _>("revision")
-        .map_err(persistence_error)?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(RevisionContent {
-        revision: u64_value(revision)?,
-        normalized_markdown: row
-            .try_get("normalized_markdown")
-            .map_err(persistence_error)?,
-        rich_content: VersionedJson {
-            schema_version: u32_value(
-                row.try_get("rich_content_schema_version")
-                    .map_err(persistence_error)?,
-            )?,
-            value: parse_json(
-                row.try_get("rich_content_data")
-                    .map_err(persistence_error)?,
-            )?,
-        },
-    }))
-}
-
-pub(crate) async fn read_reply_thread_summary(
-    pool: &SqlitePool,
-    reply_thread_id: &ChatReplyThreadId,
-) -> ChatResult<ChatReplyThreadSummaryRead> {
-    let row = sqlx::query(AssertSqlSafe(format!(
-        "SELECT thread.last_activity_at,
-            (SELECT count(*)
-             FROM chat_conversation_items item
-             JOIN chat_communication_messages message ON message.item_id = item.id
-             WHERE item.reply_thread_id = thread.id
-               AND item.item_kind = 'message'
-               AND message.deleted_at IS NULL
-               AND NOT {AWAITING_DELIVERY_SQL}) AS reply_count
-         FROM chat_reply_threads thread WHERE thread.id = ?"
-    )))
-    .bind(reply_thread_id.as_str())
-    .fetch_optional(pool)
-    .await
-    .map_err(persistence_error)?
-    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Reply thread was not found", true))?;
-    // Each author stands at their first reply, so the three shown are the latest to join.
-    let participants = sqlx::query_scalar::<_, String>(
-        "SELECT author_id FROM (
-             SELECT message.author_participant_id AS author_id, item.order_key, item.id,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY message.author_participant_id
-                        ORDER BY item.order_key, item.id
-                    ) AS occurrence
-             FROM chat_conversation_items item
-             JOIN chat_communication_messages message ON message.item_id = item.id
-             WHERE item.reply_thread_id = ? AND message.author_participant_id IS NOT NULL
-         )
-         WHERE occurrence = 1
-         ORDER BY order_key DESC, id DESC LIMIT 3",
-    )
-    .bind(reply_thread_id.as_str())
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?;
-    let mut participant_reads = Vec::with_capacity(participants.len());
-    for participant_id in participants {
-        participant_reads.push(
-            read_participant(
-                pool,
-                &ChatParticipantId::new(participant_id).map_err(identifier_error)?,
-            )
-            .await?,
-        );
-    }
-    let reply_count = u64_value(row.try_get("reply_count").map_err(persistence_error)?)?;
-    let local_id = local_participant_id(pool).await?;
-    let local_sql = ganbaru_chat::local_participant::local_participant_sql(&local_id)?;
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1
-            FROM chat_conversation_items item
-            JOIN chat_communication_messages message ON message.item_id = item.id
-            WHERE item.reply_thread_id = ?
-              AND item.item_kind = 'message'
-              AND message.author_participant_id IS NOT ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM chat_reply_thread_read_cursors cursor
-                  WHERE cursor.reply_thread_id = ? AND cursor.participant_id = ?
-                    AND (cursor.last_read_order_key, cursor.last_read_item_id)
-                        >= (item.order_key, item.id)
-              )
-         )",
-    )
-    .bind(reply_thread_id.as_str())
-    .bind(&local_id)
-    .bind(reply_thread_id.as_str())
-    .bind(&local_id)
-    .fetch_one(pool)
-    .await
-    .map_err(persistence_error)?;
-    let unseen_failure: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {} FROM chat_reply_threads thread WHERE thread.id = ?",
-        unseen_thread_failure_sql(&local_sql, "")
-    )))
-    .bind(reply_thread_id.as_str())
-    .fetch_one(pool)
-    .await
-    .map_err(persistence_error)?;
-    Ok(ChatReplyThreadSummaryRead {
-        id: reply_thread_id.clone(),
-        reply_count,
-        last_activity_at: timestamp(row.try_get("last_activity_at").map_err(persistence_error)?)?,
-        participants: participant_reads,
-        unread: unread != 0,
-        unseen_failure: unseen_failure != 0,
-        work_state: read_active_or_latest_assignment(pool, reply_thread_id)
-            .await?
-            .map(|assignment| assignment.state),
-    })
-}
-
 pub(super) async fn read_reply_thread_page(
     pool: &SqlitePool,
     reply_thread_id: &ChatReplyThreadId,
@@ -735,17 +414,20 @@ pub(super) async fn read_reply_thread_page(
         })
         .transpose()
         .map_err(persistence_error)?;
-    let mut replies = Vec::with_capacity(reply_rows.len());
+    let reply_ids = reply_rows
+        .iter()
+        .rev()
+        .map(|reply| {
+            ChatConversationItemId::new(
+                reply
+                    .try_get::<String, _>("id")
+                    .map_err(persistence_error)?,
+            )
+            .map_err(identifier_error)
+        })
+        .collect::<ChatResult<Vec<_>>>()?;
     let mut authors = crate::chat::shared_authors::SharedAuthors::default();
-    for reply in reply_rows.into_iter().rev() {
-        let item_id = ChatConversationItemId::new(
-            reply
-                .try_get::<String, _>("id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?;
-        replies.push(read_message_with(pool, &item_id, &mut authors).await?);
-    }
+    let replies = read_messages(pool, &reply_ids, &mut authors).await?;
     let runs = read_agent_runs(pool, reply_thread_id).await?;
     let summary = read_reply_thread_summary(pool, reply_thread_id).await?;
     mark_reply_thread_read(
@@ -755,13 +437,18 @@ pub(super) async fn read_reply_thread_page(
         &now_timestamp()?,
     )
     .await?;
+    // The root carries the summary of its own thread, so it is read after the mark.
+    let root_message = read_messages(pool, std::slice::from_ref(&root_id), &mut authors)
+        .await?
+        .pop()
+        .ok_or_else(message_not_found)?;
     Ok(ChatReplyThreadPageRead {
         thread: ChatReplyThreadSummaryRead {
             unread: false,
             unseen_failure: false,
             ..summary
         },
-        root_message: read_message_with(pool, &root_id, &mut authors).await?,
+        root_message,
         replies,
         assignment: read_active_or_latest_assignment(pool, reply_thread_id).await?,
         agent_runs: runs,
@@ -999,13 +686,15 @@ pub(super) async fn read_delegated_children(
     .fetch_all(pool)
     .await
     .map_err(persistence_error)?;
+    let agent_ids = rows
+        .iter()
+        .map(|row| row.try_get::<String, _>("agent_id"))
+        .collect::<Result<BTreeSet<_>, _>>()
+        .map_err(persistence_error)?;
+    let agents = read_participants(pool, &agent_ids).await?;
     let mut children = Vec::with_capacity(rows.len());
     for row in rows {
-        let agent_id = ChatParticipantId::new(
-            row.try_get::<String, _>("agent_id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?;
+        let agent_id: String = row.try_get("agent_id").map_err(persistence_error)?;
         children.push(ChatDelegatedChildRead {
             assignment_id: ChatWorkAssignmentId::new(
                 row.try_get::<String, _>("id").map_err(persistence_error)?,
@@ -1021,7 +710,7 @@ pub(super) async fn read_delegated_children(
                     .map_err(persistence_error)?,
             )
             .map_err(identifier_error)?,
-            agent: read_participant(pool, &agent_id).await?,
+            agent: known_participant(&agents, &agent_id)?,
             objective: row
                 .try_get::<Option<String>, _>("delegation_objective")
                 .map_err(persistence_error)?

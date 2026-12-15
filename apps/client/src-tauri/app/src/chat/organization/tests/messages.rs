@@ -270,9 +270,8 @@ const LOCAL_PERSON: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
 
 #[test]
 fn a_person_mention_starts_no_work_and_names_only_someone_who_reads_the_conversation() {
-    use crate::chat::organization::workflow::{
-        ReferenceDestination, insert_message_reference, read_message_references,
-    };
+    use crate::chat::organization::message_reads::read_revision_references;
+    use crate::chat::organization::workflow::{ReferenceDestination, insert_message_reference};
     tauri::async_runtime::block_on(async {
         let pool = migrated_pool().await;
         let now = now_timestamp().unwrap();
@@ -363,7 +362,12 @@ fn a_person_mention_starts_no_work_and_names_only_someone_who_reads_the_conversa
             );
         }
 
-        let references = read_message_references(&pool, &revision_id).await.unwrap();
+        let references = read_revision_references(&pool, &[revision_id.as_str()])
+            .await
+            .unwrap()
+            .remove(revision_id.as_str())
+            .unwrap()
+            .references;
         assert_eq!(references.len(), 1);
         let ChatMessageReference::Participant {
             participant_id,

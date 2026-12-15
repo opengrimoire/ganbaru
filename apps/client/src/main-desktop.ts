@@ -318,11 +318,16 @@ const appPromise = (async () => {
   }
 
   let benchmarkResumePending = false;
+  let appModule: Promise<typeof import("./App.svelte")>;
   try {
     const activeVault = await getActiveVaultInfo();
     if (!activeVault) {
       return await mountVaultSetupView(null);
     }
+    // The shell's chunk loads while the vault's config, language, and themes are read; it is evaluated only once the
+    // active vault identity is set and mounts only after those are applied.
+    appModule = import("./App.svelte");
+    void appModule.catch(() => undefined);
     await ensureConfigLoaded();
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
@@ -354,7 +359,7 @@ const appPromise = (async () => {
     return await mountVaultSetupView(vaultError);
   }
 
-  const { default: App } = await import("./App.svelte");
+  const { default: App } = await appModule;
   if (!benchmarkResumePending && isMainWindow) {
     const { prepareDesktopWorkspace } = await import("./lib/windows/desktop-workspace-readiness");
     await prepareDesktopWorkspace().catch((error: unknown) => {

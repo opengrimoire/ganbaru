@@ -241,8 +241,17 @@ struct FocusOwner {
     next_boundary_ms: Option<i64>,
     calendar_commitment: bool,
     next_heartbeat_ms: i64,
+    /// The device-local date of the last heartbeat, which the attach observes.
+    heartbeat_date: chrono::NaiveDate,
     next_activity_ms: i64,
     ticked_ms: i64,
+}
+
+fn local_date(now: i64) -> chrono::NaiveDate {
+    let zone = ganbaru_civil_time::system_zone().expect("device zone");
+    ganbaru_civil_time::instant_to_local(now, &zone)
+        .expect("local day")
+        .date()
 }
 
 impl FocusOwner {
@@ -264,6 +273,7 @@ impl FocusOwner {
             next_boundary_ms: boundary,
             calendar_commitment: commitment,
             next_heartbeat_ms: now + focus_runtime::HEARTBEAT_INTERVAL_MS,
+            heartbeat_date: local_date(now),
             next_activity_ms: now + focus_runtime::ACTIVITY_RETRY_INTERVAL_MS,
             ticked_ms: now,
         }
@@ -311,7 +321,21 @@ impl FocusOwner {
         self.ticked_ms = now;
         meter.cost(Owner::Focus).wakes += 1;
         let mut writes = 0;
+        let today = local_date(now);
         let mut heartbeat_due = now >= self.next_heartbeat_ms;
+        if heartbeat_due
+            && !focus_runtime::heartbeat_needs_write(
+                Some(&self.snapshot),
+                Some(self.heartbeat_date),
+                today,
+            )
+        {
+            heartbeat_due = false;
+            self.next_heartbeat_ms = now + focus_runtime::HEARTBEAT_INTERVAL_MS;
+        }
+        if heartbeat_due {
+            self.heartbeat_date = today;
+        }
         if self
             .next_boundary_ms
             .is_some_and(|boundary| now >= boundary)
@@ -612,6 +636,7 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
     let spool = vault.device_dir.join("distraction-spool.sqlite");
     let zone = ganbaru_civil_time::system_zone().expect("device zone");
     let mut next_distraction = start + millis(distraction_runtime::OBSERVATION_INTERVAL);
+    let mut distraction_rules_read = false;
     let mut next_music = start + millis(music_runtime::CALENDAR_REFRESH_INTERVAL);
     let mut next_contacts = start + millis(requests::INITIAL_POLL_DELAY);
     let mut next_collaboration = start + millis(collaboration::RESTING_INTERVAL);
@@ -640,10 +665,13 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
                 next_distraction = now + millis(distraction_runtime::OBSERVATION_INTERVAL);
                 meter.cost(owner).wakes += 1;
                 let device_id = &vault.device_id;
+                let read_rules = !distraction_rules_read;
+                distraction_rules_read = true;
                 let (pending, writes) = meter
                     .run(owner, async {
-                        // One read decides what blocks, the second publishes the limit state.
-                        for _ in 0..2 {
+                        // Rules are read once and reused until a rule change, which an idle hour
+                        // does not have.
+                        if read_rules {
                             ganbaru_distractions::config::store::read(&pool)
                                 .await
                                 .expect("read distraction rules");
@@ -800,11 +828,11 @@ fn paired_span(focus_run: bool, foreground: bool, span_ms: i64) -> Ledger {
 
 /// Target: no SQL, no write, and no process in the whole hour.
 const STANDALONE_IDLE: Ledger = [
-    cost(240, 1_200, 240, 0, 0, 0),
+    cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
+    cost(720, 7, 0, 0, 0, 0),
     cost(720, 6_480, 0, 0, 0, 0),
-    cost(358, 358, 0, 0, 0, 0),
+    cost(119, 119, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
     cost(60, 660, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -819,7 +847,7 @@ const Y1_IDLE_FOCUS: Cost = cost(240, 2_640, 240, 0, 0, 0);
 const STANDALONE_FOCUS: Ledger = [
     cost(240, 9_906, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
+    cost(720, 7, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(538, 538, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
@@ -854,11 +882,11 @@ const PAIRED_FOCUS: Ledger = [
 
 /// The start of [`PAIRED_IDLE`], with its targets.
 const PAIRED_IDLE_GATE: Ledger = [
-    cost(20, 100, 20, 0, 0, 0),
+    cost(20, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(60, 840, 0, 0, 0, 0),
+    cost(60, 7, 0, 0, 0, 0),
     cost(60, 180, 0, 0, 0, 0),
-    cost(23, 6_463, 0, 0, 132, 23),
+    cost(4, 1_160, 0, 0, 41, 4),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 5, 0, 0, 0),
     cost(1, 0, 0, 0, 0, 0),
@@ -868,7 +896,7 @@ const PAIRED_IDLE_GATE: Ledger = [
 const PAIRED_FOCUS_GATE: Ledger = [
     cost(20, 820, 40, 0, 0, 0),
     cost(20, 0, 0, 20, 0, 0),
-    cost(60, 840, 0, 0, 0, 0),
+    cost(60, 7, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
     cost(38, 10_887, 0, 0, 192, 38),
     cost(5, 10, 0, 0, 0, 0),

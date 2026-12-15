@@ -5,6 +5,8 @@ mod calendar;
 pub(crate) mod calendar_edit;
 pub(crate) use calendar_edit::{calendar_review_context, commit_calendar_edit};
 mod clock;
+#[cfg(test)]
+pub(crate) use clock::heartbeat_needs_write;
 mod delivery;
 mod effects;
 mod execution;
@@ -219,6 +221,10 @@ enum Request {
         id: String,
         window_label: String,
     },
+    /// A native window closed, so its presentation streams end.
+    ReleaseWindow {
+        window_label: String,
+    },
 }
 impl Request {
     fn is_presentation(&self) -> bool {
@@ -227,7 +233,8 @@ impl Request {
             | Self::CalendarDismissUndo { .. }
             | Self::Subscribe { .. }
             | Self::Renew { .. }
-            | Self::Unsubscribe { .. } => true,
+            | Self::Unsubscribe { .. }
+            | Self::ReleaseWindow { .. } => true,
             #[cfg(not(target_os = "ios"))]
             Self::NotificationCopy(_) => true,
             _ => false,
@@ -252,10 +259,13 @@ struct Owner {
     device_id: Option<String>,
     access: VaultAccess,
     next_heartbeat_ms: i64,
+    /// The device-local date a heartbeat without an open run last reconciled Calendar on.
+    heartbeat_date: Option<chrono::NaiveDate>,
     next_activity_ms: i64,
     next_boundary_ms: Option<i64>,
-    /// Whether the last canonical Calendar resolution held a current commitment.
-    /// Unknown starts as true so the first tick still probes activity.
+    /// Whether the last canonical Calendar resolution left automatic admission open: a current
+    /// commitment that is neither suppressed nor dismissed. Unknown starts as true so the first
+    /// tick still probes activity.
     calendar_commitment: bool,
     next_retry_ms: Option<i64>,
     last_clock: Option<clock::ClockObservation>,
@@ -384,6 +394,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             device_id: None,
             access: VaultAccess::Attached,
             next_heartbeat_ms: 0,
+            heartbeat_date: None,
             next_activity_ms: 0,
             next_boundary_ms: None,
             calendar_commitment: true,
@@ -403,7 +414,6 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
         let mut delivery_feedback_open = true;
         loop {
             owner.prune_calendar_undo();
-            owner.subscriptions.prune(Instant::now());
             // Presentation traffic can introduce an earlier wake, but cannot
             // repeatedly reset a pending execution tick into the future.
             next_wake =
@@ -676,6 +686,26 @@ pub(crate) async fn focus_renew_subscription(
     .map(|reply| reply.projection)
 }
 
+/// End the presentation streams of a native window that closed.
+#[cfg(desktop)]
+pub(crate) fn release_window_subscriptions<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    window_label: &str,
+) {
+    let Some(state) = app.try_state::<FocusRuntimeState>() else {
+        return;
+    };
+    let message = Message {
+        request: Request::ReleaseWindow {
+            window_label: window_label.into(),
+        },
+        response: None,
+    };
+    if state.sender.try_send(message).is_err() {
+        eprintln!("Release native Focus streams of a closed window: the owner queue is full");
+    }
+}
+
 /// A window can release only its own presentation stream.
 #[tauri::command]
 pub(crate) async fn focus_unsubscribe(
@@ -831,18 +861,20 @@ impl Owner {
                 window_label,
                 channel,
             } => {
-                self.subscriptions
-                    .subscribe(id, window_label, channel, Instant::now())?;
-                self.subscriptions.publish(&self.projection, Instant::now());
+                self.subscriptions.subscribe(id, window_label, channel)?;
+                self.subscriptions.publish(&self.projection);
                 return Ok(self.projection.clone().into());
             }
             Request::Renew { id, window_label } => {
-                self.subscriptions
-                    .renew(&id, &window_label, Instant::now())?;
+                self.subscriptions.renew(&id, &window_label)?;
                 return Ok(self.projection.clone().into());
             }
             Request::Unsubscribe { id, window_label } => {
                 self.subscriptions.unsubscribe(&id, &window_label);
+                return Ok(self.projection.clone().into());
+            }
+            Request::ReleaseWindow { window_label } => {
+                self.subscriptions.release_window(&window_label);
                 return Ok(self.projection.clone().into());
             }
             Request::Freeze { revision } => {
@@ -869,7 +901,7 @@ impl Owner {
                     .state::<FocusRuntimeState>()
                     .controls
                     .send_replace(None);
-                self.subscriptions.publish(&self.projection, Instant::now());
+                self.subscriptions.publish(&self.projection);
                 self.effects.freeze().await?;
                 if !self
                     .app
@@ -905,7 +937,7 @@ impl Owner {
                         .state::<FocusRuntimeState>()
                         .controls
                         .send_replace(None);
-                    self.subscriptions.publish(&self.projection, Instant::now());
+                    self.subscriptions.publish(&self.projection);
                 }
                 self.effects.begin_freeze()?;
                 self.access = VaultAccess::Resuming { revision };
@@ -1061,9 +1093,13 @@ impl Owner {
                 self.execute(&command, observed_now, Some(generation))
                     .await?;
             }
-            Request::Snapshot | Request::Resume { .. } => {
+            read @ (Request::Snapshot | Request::Resume { .. }) => {
                 let now = observed_now?;
-                self.observe(FocusObservation::CalendarChanged, now).await?;
+                // Calendar edits reconcile through the invalidation wake, so a presentation
+                // read only reads; a resume reconciles because the vault may have changed.
+                if matches!(read, Request::Resume { .. }) {
+                    self.observe(FocusObservation::CalendarChanged, now).await?;
+                }
                 let pool = self.pool.as_ref().ok_or_else(|| {
                     error(FocusErrorCode::Unavailable, "Focus vault is unavailable")
                 })?;
@@ -1076,7 +1112,10 @@ impl Owner {
             | Request::CalendarDismissUndo { .. } => {
                 unreachable!("Calendar requests are dispatched before Focus execution")
             }
-            Request::Subscribe { .. } | Request::Renew { .. } | Request::Unsubscribe { .. } => {
+            Request::Subscribe { .. }
+            | Request::Renew { .. }
+            | Request::Unsubscribe { .. }
+            | Request::ReleaseWindow { .. } => {
                 unreachable!("presentation request handled before execution")
             }
             #[cfg(not(target_os = "ios"))]
@@ -1113,7 +1152,7 @@ impl Owner {
                 .controls
                 .send_replace(None);
             self.projection.error = None;
-            self.subscriptions.publish(&self.projection, Instant::now());
+            self.subscriptions.publish(&self.projection);
             self.pool = Some(crate::db::connect_vault(&self.app).await?);
             self.verify_authority()?;
         }
@@ -1131,6 +1170,7 @@ impl Owner {
         if !attached {
             self.next_activity_ms = 0;
             self.next_heartbeat_ms = 0;
+            self.heartbeat_date = None;
         }
         Ok(())
     }
@@ -1190,12 +1230,7 @@ impl Owner {
     }
 
     fn next_delay(&self) -> Duration {
-        let expiry = self
-            .subscriptions
-            .next_expiry()
-            .map(|expiry| expiry.saturating_duration_since(Instant::now()));
-        let delay = self.execution_delay();
-        expiry.map_or(delay, |expiry| delay.min(expiry))
+        self.execution_delay()
     }
 
     fn execution_delay(&self) -> Duration {
@@ -1298,7 +1333,19 @@ impl Owner {
             )
             .await?;
         }
+        let today =
+            ganbaru_civil_time::instant_to_local(now, &ganbaru_civil_time::system_zone()?)?.date();
         let mut heartbeat_due = now >= self.next_heartbeat_ms;
+        if heartbeat_due
+            && !clock::heartbeat_needs_write(
+                self.projection.snapshot.as_ref(),
+                self.heartbeat_date,
+                today,
+            )
+        {
+            heartbeat_due = false;
+            self.next_heartbeat_ms = now + HEARTBEAT_INTERVAL_MS;
+        }
         if calendar_dirty
             || self
                 .next_boundary_ms
@@ -1309,6 +1356,7 @@ impl Owner {
             if heartbeat_due {
                 self.observe(FocusObservation::Heartbeat, now).await?;
                 self.next_heartbeat_ms = now + HEARTBEAT_INTERVAL_MS;
+                self.heartbeat_date = Some(today);
                 heartbeat_due = false;
             } else {
                 self.observe(FocusObservation::CalendarChanged, now).await?;
@@ -1338,6 +1386,7 @@ impl Owner {
         if heartbeat_due {
             self.observe(FocusObservation::Heartbeat, now).await?;
             self.next_heartbeat_ms = now + HEARTBEAT_INTERVAL_MS;
+            self.heartbeat_date = Some(today);
         }
         if now >= self.next_activity_ms {
             let active = self.projection.snapshot.as_ref().is_some_and(|snapshot| {
@@ -1347,7 +1396,7 @@ impl Owner {
                     .is_some_and(|run| run.ended_at_ms.is_none())
             });
             // Automatic admission ignores activity without a current commitment, and
-            // the heartbeat already reconciled expiry and Calendar state this tick.
+            // Calendar state reconciles through its own wakes and the date heartbeat.
             if !active && !self.calendar_commitment {
                 self.next_activity_ms = now + ACTIVITY_RETRY_INTERVAL_MS;
                 self.deliver_effects(now);

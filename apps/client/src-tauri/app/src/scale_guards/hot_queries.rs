@@ -65,9 +65,10 @@ const fn accepted(
 const UNOWNED: &str = "unowned";
 
 const CA1_WINDOW: &str = "WITH selected AS MATERIALIZED";
-const CA1_REASON: &str = "The window filter wraps columns in functions inside an OR with three \
-                          EXISTS, so every window read walks all events and their children; \
-                          CA1 makes the bounds indexable.";
+const CA1_RECURRING_REASON: &str = "A window always selects recurring templates and templates \
+                                    with recurrence dates or overrides; it reads the partial index \
+                                    of templates with a rule and the keys of those two tables, \
+                                    which grow with recurrence, not with single events.";
 const NO1_FINGERPRINT: &str = "SELECT 'pages' AS source, COUNT(*) AS source_count";
 const NO1_REASON: &str = "Search fingerprints every Notes table before each query; NO1 \
                           fingerprints by a maintained revision.";
@@ -98,37 +99,14 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "The partial index holds only emojis that still need a size.",
     ),
     // CA1: Calendar window reads.
-    expected("CA1", "calendar_events", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_attendees", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_exdates", CA1_WINDOW, CA1_REASON),
-    expected(
-        "CA1",
-        "calendar_event_notifications",
-        CA1_WINDOW,
-        CA1_REASON,
-    ),
-    expected("CA1", "calendar_event_overrides", CA1_WINDOW, CA1_REASON),
-    expected("CA1", "calendar_event_rdates", CA1_WINDOW, CA1_REASON),
-    expected(
-        "CA1",
+    accepted("calendar_events", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted("calendar_event_overrides", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted("calendar_event_rdates", CA1_WINDOW, CA1_RECURRING_REASON),
+    accepted(
         "calendar_events",
         "SELECT COUNT(*) FROM calendar_events",
-        "The boot count walks every event; CA1 replaces it with a maintained or cheaper read.",
-    ),
-    // CA7: adaptive Focus history.
-    expected(
-        "CA7",
-        "pomodoro_segments",
-        "FROM pomodoro_segments WHERE planned_start < ? AND status IN",
-        "No index on planned_start, so the adaptive history sorts all segments inside the write \
-         transaction; CA7 adds a partial index.",
-    ),
-    expected(
-        "CA7",
-        "distractions_block_events",
-        "FROM distractions_block_events WHERE occurred_at < ?",
-        "No index on occurred_at, so the adaptive history sorts all block events; CA7 adds a \
-         partial index.",
+        "The total runs once per launch with the first window and counts through the smallest \
+         index; only boot marks and the benchmark runner read it.",
     ),
     accepted(
         "pomodoro_device_activity",

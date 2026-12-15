@@ -44,6 +44,11 @@ export class PolledSource<T extends NonNullable<unknown>> {
     if (settling.phase === "loading" && settling.again) await this.refresh();
   }
 
+  /** Shows a list another reader of the same command read, without reading again. */
+  observe(value: T): void {
+    this.apply({ type: "observed", value });
+  }
+
   /** Forgets the list, so a read still running never lands. */
   reset(): void {
     this.apply({ type: "reset" });

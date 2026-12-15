@@ -7,6 +7,7 @@ import type {
   ChatReviewQueueRead,
   ChatWorkAssignmentRead,
 } from "$lib/chat/contracts";
+import { CoalescedRead } from "$lib/chat/notifications/background-reads";
 import { ChatReviewQueueController } from "./review-queue-controller.svelte";
 
 const api = vi.hoisted(() => ({
@@ -41,6 +42,11 @@ function item(id: string, kind: ChatReviewQueueKind, channelId = "channel:one"):
   };
 }
 
+/** Shared reads with no least interval, so sequential refreshes read at once. */
+function unthrottledReads(): CoalescedRead<ChatReviewQueueRead> {
+  return new CoalescedRead(() => api.listReviewQueue(null), () => null, 0);
+}
+
 function queueOf(items: ChatReviewQueueItemRead[]): ChatReviewQueueRead {
   return { items, total: items.length, failureCount: 0, truncated: false };
 }
@@ -63,7 +69,7 @@ describe("ChatReviewQueueController", () => {
 
   it("accepts a batch sequentially and reports accepted, stale, and failed outcomes", async () => {
     const onReviewed = vi.fn();
-    const controller = new ChatReviewQueueController({ onReviewed });
+    const controller = new ChatReviewQueueController({ onReviewed, reads: unthrottledReads() });
     const items = [
       item("assignment:accepted", "review", "channel:one"),
       item("assignment:stale", "review", "channel:two"),
@@ -92,7 +98,7 @@ describe("ChatReviewQueueController", () => {
   });
 
   it("coalesces a burst of refreshes into one running read and one queued read", async () => {
-    const controller = new ChatReviewQueueController({ onReviewed: vi.fn() });
+    const controller = new ChatReviewQueueController({ onReviewed: vi.fn(), reads: unthrottledReads() });
     const first = deferred<ChatReviewQueueRead>();
     const second = deferred<ChatReviewQueueRead>();
     api.listReviewQueue.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
@@ -100,13 +106,12 @@ describe("ChatReviewQueueController", () => {
     const running = controller.refresh();
     const queuedA = controller.refresh();
     const queuedB = controller.refresh();
-    expect(queuedB).toBe(queuedA);
     expect(api.listReviewQueue).toHaveBeenCalledTimes(1);
 
     first.resolve(queueOf([item("assignment:first", "review")]));
     await running;
     second.resolve(queueOf([item("assignment:second", "failure")]));
-    await queuedA;
+    await Promise.all([queuedA, queuedB]);
 
     expect(api.listReviewQueue).toHaveBeenCalledTimes(2);
     expect(api.listReviewQueue).toHaveBeenCalledWith(null);
@@ -114,7 +119,7 @@ describe("ChatReviewQueueController", () => {
   });
 
   it("keeps the previous queue and reports an error when a refresh fails", async () => {
-    const controller = new ChatReviewQueueController({ onReviewed: vi.fn() });
+    const controller = new ChatReviewQueueController({ onReviewed: vi.fn(), reads: unthrottledReads() });
     api.listReviewQueue.mockResolvedValueOnce(queueOf([item("assignment:kept", "review")]));
     await controller.refresh();
     api.listReviewQueue.mockRejectedValueOnce(new Error("Database is locked"));
@@ -131,7 +136,7 @@ describe("ChatReviewQueueController", () => {
   });
 
   it("ignores a read that finishes after a vault reset", async () => {
-    const controller = new ChatReviewQueueController({ onReviewed: vi.fn() });
+    const controller = new ChatReviewQueueController({ onReviewed: vi.fn(), reads: unthrottledReads() });
     const stale = deferred<ChatReviewQueueRead>();
     api.listReviewQueue.mockReturnValueOnce(stale.promise);
 

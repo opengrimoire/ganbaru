@@ -532,7 +532,9 @@ pub async fn music_library_commit_transfer(
     let pool = connect_sqlite(app.clone(), db_url)
         .await
         .map_err(connection_error)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    #[cfg(desktop)]
+    let session_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         ensure_active_vault(&app, &vault_id)?;
         let bindings = transfer_bindings(&app)?;
@@ -541,7 +543,14 @@ pub async fn music_library_commit_transfer(
         ))
     })
     .await
-    .map_err(|error| MusicLibraryError::runtime("commit Music transfer", error))?
+    .map_err(|error| MusicLibraryError::runtime("commit Music transfer", error))??;
+    // A transfer may bring Calendar soundtrack assignments, which the sleeping Calendar check
+    // only notices when woken.
+    #[cfg(desktop)]
+    if let Err(error) = crate::music::session::calendar_changed(&session_app) {
+        eprintln!("wake the Calendar soundtrack check after a Music transfer: {error}");
+    }
+    Ok(result)
 }
 
 #[tauri::command]

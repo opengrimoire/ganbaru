@@ -401,9 +401,10 @@ pub(crate) fn reconcile_committed_focus(
         .map_err(|error| format!("enqueue committed Focus music: {error}"))
 }
 
-/// Reads Calendar context on the next observation tick instead of waiting for the poll interval.
+/// Wakes the Calendar soundtrack check on the next observation tick after a Calendar or soundtrack
+/// assignment change, and makes it read again whether any assignment exists.
 #[cfg(desktop)]
-pub(crate) fn calendar_changed(app: &tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn calendar_changed<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     let runtime = app
         .try_state::<MusicSessionState>()
         .ok_or_else(|| "Music owner is not initialized".to_string())?;

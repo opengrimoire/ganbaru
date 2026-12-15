@@ -9,7 +9,7 @@ use crate::conversion::membership_key;
 use crate::local_participant::ensure_local_participant;
 use crate::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
 use ganbaru_sync_contracts::derived_key;
-use sqlx::SqliteConnection;
+use sqlx::{AssertSqlSafe, SqliteConnection};
 
 /// Derived key prefix of a project's default channel conversation id.
 pub const DEFAULT_CONVERSATION_KEY_PREFIX: &str = "conversation-default";
@@ -83,19 +83,43 @@ pub async fn ensure_working_folder_chat_defaults(
     }
 }
 
-/// Runs [`ensure_project_chat_defaults`] for every project that lacks a default channel or a
-/// current-folder execution environment for one of its working folders that is not archived.
-pub async fn ensure_all_project_chat_defaults(
+/// Projects whose Chat defaults a caller needs.
+#[derive(Clone, Copy, Debug)]
+pub enum ChatDefaultsScope<'a> {
+    /// One project.
+    Project(&'a str),
+    /// The project that owns a working folder.
+    WorkingFolder(&'a str),
+    /// Every project.
+    AllProjects,
+}
+
+/// Lists the projects of `scope` that lack a default channel or a current-folder execution
+/// environment for one of their working folders that is not archived. A project or working
+/// folder that does not exist lacks nothing.
+///
+/// It only reads, so a caller can skip the write transaction of the functions that create the
+/// defaults while this is empty, which is nearly always.
+pub async fn projects_lacking_chat_defaults(
     connection: &mut SqliteConnection,
-    now: &UtcTimestamp,
-) -> ChatResult<()> {
-    let project_ids: Vec<String> = sqlx::query_scalar(
+    scope: ChatDefaultsScope<'_>,
+) -> ChatResult<Vec<String>> {
+    let (project_filter, scope_id) = match scope {
+        ChatDefaultsScope::Project(project_id) => ("project.id = ? AND", Some(project_id)),
+        ChatDefaultsScope::WorkingFolder(working_folder_id) => (
+            "project.id = (SELECT project_id FROM project_working_folders WHERE id = ?) AND",
+            Some(working_folder_id),
+        ),
+        ChatDefaultsScope::AllProjects => ("", None),
+    };
+    let query = format!(
         "SELECT project.id FROM projects project
-         WHERE NOT EXISTS (
+         WHERE {project_filter} (
+             NOT EXISTS (
                  SELECT 1 FROM chat_channels channel
                  WHERE channel.project_id = project.id AND channel.is_default = 1
-               )
-            OR EXISTS (
+             )
+             OR EXISTS (
                  SELECT 1 FROM project_working_folders folder
                  WHERE folder.project_id = project.id AND folder.archived_at IS NULL
                    AND NOT EXISTS (
@@ -105,13 +129,28 @@ pub async fn ensure_all_project_chat_defaults(
                               AND environment.kind = 'current_folder'
                               AND environment.archived_at IS NULL)
                    )
-               )
-         ORDER BY project.id",
-    )
-    .bind(CURRENT_FOLDER_ENVIRONMENT_PREFIX)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(persistence_error)?;
+             )
+         )
+         ORDER BY project.id"
+    );
+    let mut prepared = sqlx::query_scalar(AssertSqlSafe(query));
+    if let Some(scope_id) = scope_id {
+        prepared = prepared.bind(scope_id);
+    }
+    prepared
+        .bind(CURRENT_FOLDER_ENVIRONMENT_PREFIX)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(persistence_error)
+}
+
+/// Runs [`ensure_project_chat_defaults`] for every project that lacks one of its defaults.
+pub async fn ensure_all_project_chat_defaults(
+    connection: &mut SqliteConnection,
+    now: &UtcTimestamp,
+) -> ChatResult<()> {
+    let project_ids =
+        projects_lacking_chat_defaults(connection, ChatDefaultsScope::AllProjects).await?;
     for project_id in project_ids {
         ensure_project_chat_defaults(connection, &project_id, now).await?;
     }

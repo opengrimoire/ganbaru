@@ -728,18 +728,28 @@ fn a_direct_post_links_a_project_channel_and_reads_the_link_back() {
         );
 
         // A link whose channel is not on this device reads with no title, so it shows as unavailable.
-        let ChatMessageReference::Channel { metadata, .. } = channel_link() else {
-            unreachable!()
-        };
-        let missing = ChatMessageReference::Channel {
-            metadata,
-            channel_id: ChatChannelId::new("channel:elsewhere").unwrap(),
-        };
-        let targets = super::super::workflow::read_reference_targets(&pool, &[missing])
+        sqlx::query(
+            "INSERT INTO chat_message_references
+                (id, message_revision_id, reference_kind, label_snapshot, plain_text_projection,
+                 start_offset, end_offset, ordinal, created_at)
+             SELECT 'reference:elsewhere', message_revision_id, reference_kind, label_snapshot,
+                    plain_text_projection, start_offset, end_offset, 1, created_at
+             FROM chat_message_references;
+             INSERT INTO chat_channel_reference_targets
+                (reference_id, channel_id, source_conversation_id, destination_conversation_id)
+             SELECT 'reference:elsewhere', 'channel:elsewhere', source_conversation_id,
+                    destination_conversation_id
+             FROM chat_channel_reference_targets;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let targets = super::super::read_message(&pool, &posted.item_id)
             .await
-            .unwrap();
-        assert_eq!(targets.len(), 1);
-        assert_eq!(targets[0].title, None);
+            .unwrap()
+            .reference_targets;
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[1].title, None);
     });
 }
 
@@ -909,9 +919,10 @@ fn a_direct_post_links_a_task_and_a_page_and_reads_their_current_titles() {
         .execute(&pool)
         .await
         .unwrap();
-        let targets = super::super::workflow::read_reference_targets(&pool, &posted.references)
+        let targets = super::super::read_message(&pool, &posted.item_id)
             .await
-            .unwrap();
+            .unwrap()
+            .reference_targets;
         let titles = targets
             .iter()
             .map(|target| target.title.as_deref())

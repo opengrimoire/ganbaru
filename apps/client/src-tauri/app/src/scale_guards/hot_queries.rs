@@ -68,15 +68,6 @@ const CA1_WINDOW: &str = "WITH selected AS MATERIALIZED";
 const CA1_REASON: &str = "The window filter wraps columns in functions inside an OR with three \
                           EXISTS, so every window read walks all events and their children; \
                           CA1 makes the bounds indexable.";
-const CH1_CHILDREN: &str = "SELECT item.conversation_id, item.reply_thread_id, item.order_key, \
-                            item.created_at, EXISTS";
-const CH1_REASON: &str = "The channel page reads children per message through correlated \
-                          subqueries; CH1 reads each child kind once per page.";
-const CH3_REASON: &str = "No index leads with reply_thread_id on chat_conversation_items; CH3 \
-                          adds (reply_thread_id, order_key, id) and splits the OR.";
-const CH5_CHANNELS: &str = "WITH open_assignment_attention AS";
-const CH5_REASON: &str = "The channel summary read counts messages and threads per channel \
-                          through correlated reads; CH5 groups the counts in one read.";
 const NO1_FINGERPRINT: &str = "SELECT 'pages' AS source, COUNT(*) AS source_count";
 const NO1_REASON: &str = "Search fingerprints every Notes table before each query; NO1 \
                           fingerprints by a maintained revision.";
@@ -276,63 +267,6 @@ const HOT_QUERY_SCANS: &[RegisteredScan] = &[
         "SELECT * FROM project_views",
         WORKSPACE_REASON,
     ),
-    // Chat.
-    expected(
-        "CH1",
-        "chat_agent_policy_revisions",
-        CH1_CHILDREN,
-        CH1_REASON,
-    ),
-    expected(
-        "CH1",
-        "chat_communication_message_revisions",
-        CH1_CHILDREN,
-        CH1_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT DISTINCT message.author_participant_id FROM chat_conversation_items",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT EXISTS( SELECT 1 FROM chat_conversation_items item",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT id, order_key FROM chat_conversation_items WHERE reply_thread_id = ?",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT order_key, id FROM chat_conversation_items WHERE reply_thread_id = ?",
-        CH3_REASON,
-    ),
-    expected(
-        "CH3",
-        "chat_conversation_items",
-        "SELECT thread.last_activity_at, (SELECT count(*) FROM chat_conversation_items",
-        CH3_REASON,
-    ),
-    expected(
-        "CH4",
-        "chat_conversation_items",
-        "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at",
-        "Personal notices filter by an unindexed created_at; CH4 adds the index for the 7-day \
-         bound.",
-    ),
-    expected(
-        "CH5",
-        "chat_communication_messages",
-        CH5_CHANNELS,
-        CH5_REASON,
-    ),
-    expected("CH5", "chat_reply_threads", CH5_CHANNELS, CH5_REASON),
     // Quick notes.
     expected(
         "MQ3a",

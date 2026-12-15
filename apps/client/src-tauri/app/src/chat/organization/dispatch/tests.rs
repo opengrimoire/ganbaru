@@ -1180,14 +1180,14 @@ mod launch {
 
     async fn shown(pool: &SqlitePool, item_id: &str) -> ChatMessageRead {
         let item_id = ChatConversationItemId::new(item_id).unwrap();
-        crate::chat::organization::reads::read_message(pool, &item_id)
+        crate::chat::organization::message_reads::read_message(pool, &item_id)
             .await
             .unwrap()
     }
 
     async fn reply_count(pool: &SqlitePool) -> u64 {
         let thread = ChatReplyThreadId::new("reply:folders").unwrap();
-        crate::chat::organization::reads::read_reply_thread_summary(pool, &thread)
+        crate::chat::organization::message_reads::read_reply_thread_summary(pool, &thread)
             .await
             .unwrap()
             .reply_count

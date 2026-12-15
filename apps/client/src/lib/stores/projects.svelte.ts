@@ -84,7 +84,8 @@ import type {
   ProjectView,
 } from "$lib/projects/types";
 
-let snapshot = $state<ProjectsSnapshot>({
+// Raw: rows are replaced, never written in place, so the index can reuse what did not change.
+let snapshot = $state.raw<ProjectsSnapshot>({
   groups: [],
   projects: [],
   sections: [],
@@ -595,10 +596,11 @@ function mergeTaskViewPage(
     snapshot.tasks.filter((task) => task.projectId === page.projectId).map((task) => task.id),
   );
   const retainedIdSet = new Set(retainedTaskIds);
+  const pageTaskIds = new Set(page.tasks.map((row) => row.id));
   const retainedDetails = snapshot.tasks.filter((task) =>
     task.projectId === page.projectId
     && (task.detailLoaded || retainedIdSet.has(task.id))
-    && !page.tasks.some((row) => row.id === task.id)
+    && !pageTaskIds.has(task.id)
   );
   const existingById = new Map(snapshot.tasks.map((task) => [task.id, task]));
   const incomingTasks = page.tasks.map((task) => {

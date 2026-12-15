@@ -6,19 +6,25 @@
  * Wires the real Notes editor modules the way the editor session does: the tree projection holds the loaded page,
  * block persistence applies and debounces the edit, the undo controller captures the before and after snapshots, and
  * the rich-text block actions run `updateBlockText`, the call the editor makes for each typed character. The counting
- * IPC mock has no handlers, so any native call during a keystroke would show up as unhandled.
+ * IPC mock answers only the database URL and the undo history write a closed page makes, so any other native call
+ * shows up as unhandled.
  *
  * Counted units, per keystroke:
  * - `blocksByIdEntriesCopied`: block entries the tree projection copies by reference into its new `blocksById`.
  * - `parentListsRead` and `childIdsRead`: entries the undo snapshots read from the tree's child lists to find the
  *   lists that hold the edited block.
  * - `snapshotChildIdsCopied`: child IDs the two undo snapshots copy.
+ *
+ * Before NO4, a keystroke on the 5,000-block outline copied 4,999 block entries and read 2,002 parent lists and 10,002
+ * child IDs (49, 22, and 102 on the 50-block outline). Now it copies none and reads 2 lists and 10 IDs on both. A
+ * page without nesting still reads and copies its whole sibling list.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { installCountingIpc, settle, type CountingIpc } from "$lib/benchmark/bench-kit/ipc";
 import { medianTime, reportCount, reportTiming } from "$lib/benchmark/bench-kit/timer";
 import { countReads, createWorkCounter, sharedEntries, type WorkCounter } from "$lib/benchmark/bench-kit/work";
 import { createNotesPageFixture, type NotesPageFixture } from "$lib/benchmark/bench-kit/fixtures/notes";
+import { dbUrlHandlers } from "$lib/benchmark/bench-kit/fixtures/quick-notes";
 import { blockPlainText } from "$lib/notes/blocks/factory";
 import type { NotesTreeState } from "$lib/notes/blocks/tree";
 import type { NotesUndoSnapshot } from "$lib/notes/history/undo-history";
@@ -29,8 +35,12 @@ import { createNotesUndoController } from "$lib/stores/notes/undo";
 
 const LARGE_PAGE = 5_000;
 const SMALL_PAGE = 50;
-/** Long enough that no debounced save or undo persistence fires during a bench. */
+/** Long enough that no debounced block save fires during a bench; a bench types for well under the undo idle delay. */
 const SAVE_DEBOUNCE_MS = 600_000;
+/** Closing a page writes its undo history; nothing else may reach the native side. */
+const closeHandlers = { ...dbUrlHandlers, notes_save_undo_state: () => null };
+/** Pages each test opens and closes. */
+const PAGES_PER_TEST = 2;
 
 interface KeystrokeWork {
   blocksByIdEntriesCopied: number;
@@ -194,13 +204,17 @@ describe("row 17: Notes keystroke work", () => {
 
   afterEach(async () => {
     await settle();
-    expect(ipc.calls()).toBe(0);
+    // Keystrokes reach no native command; each closed page writes its undo history once.
+    expect(ipc.calls("notes_save_undo_state")).toBe(PAGES_PER_TEST);
+    expect(ipc.calls()).toBe(
+      ipc.calls("notes_save_undo_state") + ipc.calls("read_benchmark_state") + ipc.calls("select_database_target"),
+    );
     expect(ipc.unhandled()).toEqual([]);
     ipc.dispose();
   });
 
-  it("copies and scans work in proportion to the page on an outline of sections", async () => {
-    ipc = installCountingIpc();
+  it("copies and scans the same work on an outline of sections at any page size", async () => {
+    ipc = installCountingIpc(closeHandlers);
     const large = await measurePage(
       "row 17 keystroke, 5000-block outline",
       createNotesPageFixture({ blockCount: LARGE_PAGE }),
@@ -212,31 +226,20 @@ describe("row 17: Notes keystroke work", () => {
       middleChildId,
     );
 
-    reportCount("row 17 outline ratio 5000/50", {
-      blocksByIdEntriesCopied: (large.blocksByIdEntriesCopied / small.blocksByIdEntriesCopied).toFixed(2),
-      childIdsRead: (large.childIdsRead / small.childIdsRead).toFixed(2),
-    });
-    // Each snapshot reads every parent key, every ID of the page list and of other sections, and the edited section.
-    expect(large).toEqual({
-      blocksByIdEntriesCopied: 4_999,
-      parentListsRead: 2_002,
-      childIdsRead: 10_002,
+    // The projection updates the edited block in place, and each snapshot reads only the edited block's section.
+    const constant = {
+      blocksByIdEntriesCopied: 0,
+      parentListsRead: 2,
+      childIdsRead: 10,
       snapshotChildIdsCopied: 8,
       undoSnapshots: 2,
-    });
-    expect(small).toEqual({
-      blocksByIdEntriesCopied: 49,
-      parentListsRead: 22,
-      childIdsRead: 102,
-      snapshotChildIdsCopied: 8,
-      undoSnapshots: 2,
-    });
-    expect(large.blocksByIdEntriesCopied / small.blocksByIdEntriesCopied).toBeCloseTo(4_999 / 49, 10);
-    expect(large.childIdsRead / small.childIdsRead).toBeCloseTo(10_002 / 102, 10);
+    };
+    expect(large).toEqual(constant);
+    expect(small).toEqual(constant);
   });
 
   it("copies the whole sibling list into both undo snapshots on a page without nesting", async () => {
-    ipc = installCountingIpc();
+    ipc = installCountingIpc(closeHandlers);
     const large = await measurePage(
       "row 17 keystroke, 5000-block flat page",
       createNotesPageFixture({ blockCount: LARGE_PAGE, childrenPerRoot: 0 }),
@@ -249,26 +252,24 @@ describe("row 17: Notes keystroke work", () => {
     );
 
     reportCount("row 17 flat ratio 5000/50", {
-      blocksByIdEntriesCopied: (large.blocksByIdEntriesCopied / small.blocksByIdEntriesCopied).toFixed(2),
       childIdsRead: (large.childIdsRead / small.childIdsRead).toFixed(2),
       snapshotChildIdsCopied: (large.snapshotChildIdsCopied / small.snapshotChildIdsCopied).toFixed(2),
     });
     // Each snapshot reads the page list up to the edited block, then copies all of it.
     expect(large).toEqual({
-      blocksByIdEntriesCopied: 4_999,
+      blocksByIdEntriesCopied: 0,
       parentListsRead: 2,
       childIdsRead: 15_002,
       snapshotChildIdsCopied: 10_000,
       undoSnapshots: 2,
     });
     expect(small).toEqual({
-      blocksByIdEntriesCopied: 49,
+      blocksByIdEntriesCopied: 0,
       parentListsRead: 2,
       childIdsRead: 152,
       snapshotChildIdsCopied: 100,
       undoSnapshots: 2,
     });
     expect(large.snapshotChildIdsCopied / small.snapshotChildIdsCopied).toBe(100);
-    expect(large.childIdsRead / small.childIdsRead).toBeCloseTo(15_002 / 152, 10);
   });
 });

@@ -321,17 +321,22 @@ export function createNotesUndoSnapshotForBlocks(
   if (!pageId) return null;
   const extraBlocksById = new Map(extraBlocks.map((block) => [block.id, block]));
   const uniqueBlockIds = [...new Set(blockIds)];
+  // A block's list is the one its parent names, so only those lists are read, not every parent's.
+  const parentIds = new Set(uniqueBlockIds.flatMap((blockId) => [state.blocksById[blockId], extraBlocksById.get(blockId)]
+    .filter((block): block is NotesBlock => block !== undefined)
+    .map(parentIdForBlock)));
+  const childIdsByParentId: Record<string, string[]> = {};
+  for (const parentId of parentIds) {
+    const ids = state.childIdsByParentId[parentId];
+    if (ids?.some((id) => uniqueBlockIds.includes(id))) childIdsByParentId[parentId] = [...ids];
+  }
   return {
     pageId,
     blocks: uniqueBlockIds
       .map((blockId) => extraBlocksById.get(blockId) ?? state.blocksById[blockId])
       .filter((block): block is NotesBlock => block !== undefined)
       .map(cloneBlock),
-    childIdsByParentId: Object.fromEntries(
-      Object.entries(state.childIdsByParentId)
-        .filter(([, ids]) => ids.some((id) => uniqueBlockIds.includes(id)))
-        .map(([parentId, ids]) => [parentId, [...ids]]),
-    ),
+    childIdsByParentId,
     focusBlockId,
     focusSelection: focusSelection ? { ...focusSelection } : null,
   };

@@ -10,6 +10,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
   import { ensureDbUrl } from "$lib/api/db";
   import { setSyncForeground } from "$lib/api/sync";
   import { takeViewSnapshot } from "$lib/api/view-snapshot";
@@ -26,11 +27,13 @@
   } from "$lib/module-load-recovery";
   import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
+  import { listenForMemoryTrims, MemoryTrim, runAtIdle } from "$lib/mobile/memory-trim.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
   import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
   import { fingerprintOf, localDayFingerprint, ResumeReconcileGate } from "$lib/mobile/resume-gate";
   import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
+  import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
@@ -248,6 +251,36 @@
       : workspaceSurface === "notes" ? NotesSurface
       : workspaceSurface === "chat" && ChatSurface,
   ));
+  /** Whether a place's view component is loaded, so the place can mount. */
+  function placeReady(place: MobileKeptPlaceName): boolean {
+    if (place === "calendar") return CalendarSurface !== null;
+    if (place === "projects") return ProjectsSurface !== null && projectViewComponents !== null;
+    if (place === "notes") return NotesSurface !== null;
+    return ChatSurface !== null;
+  }
+  /** The bottom bar place on screen, with the props it shows with, or null when none is, as while project setup shows. */
+  const shownPlace = $derived.by((): MobilePlaceEntry | null => {
+    if (loadError || projectSetupShown) return null;
+    const place = showsCalendar ? "calendar" : workspaceSurface;
+    if (!isMobileKeptPlace(place) || !placeReady(place)) return null;
+    return { place, inProject: place !== "calendar" && projectContentOpen };
+  });
+  let placesBefore: MobilePlaceEntry[] = [];
+  /** The mounted places, the shown one first: a place left stays mounted and hidden, so coming back rebuilds nothing. */
+  const mountedPlaces = $derived.by(() => {
+    placesBefore = nextMobilePlaces(placesBefore, shownPlace, memoryTrim.released ? 0 : MOBILE_KEPT_PLACE_LIMIT);
+    return placesBefore;
+  });
+  /**
+   * A memory trim from Android lets go of the hidden places and the tab images. The images load back at idle after
+   * resume; each released place mounts again when it is next shown.
+   */
+  const memoryTrim = new MemoryTrim({
+    release: () => tabPreviews.release(),
+    restore: () => void tabPreviews.restore(),
+    atIdle: runAtIdle,
+  });
+  $effect(() => listenForMemoryTrims(memoryTrim));
   /** Whether a tab's page is what the phone shows, as far as the shell knows. */
   const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !projectSetupShown && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
@@ -1167,41 +1200,53 @@
 
     <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
       <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
-           is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page. -->
-      {#if !projectSetupShown}
-        <div class="h-full" class:isolate={blankTab} inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
-          {#if loadError}
-            <div class="flex h-full p-6">
-              <Notice
-                layout="fill"
-                class="text-sm"
-                message={t("common.viewLoadFailed", currentTitle)}
-                copy={loadError.message}
-                onRetry={retryWorkspaceLoad}
-              />
-            </div>
-          {:else if showsCalendar && CalendarSurface}
-            <CalendarSurface initialViewMode="day" mobileLayout />
-          {:else if workspaceSurface === "projects" && ProjectsSurface && projectViewComponents}
-            <ProjectsSurface
-              mobileLayout
-              viewComponents={projectViewComponents}
+           is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page.
+           Project setup hides the places instead, so the ones left stay mounted for when setup ends. -->
+      <div
+        class="h-full"
+        class:hidden={projectSetupShown}
+        class:isolate={blankTab}
+        inert={blankTab || projectSetupShown}
+        aria-hidden={blankTab ? "true" : undefined}
+      >
+        {#if loadError}
+          <div class="flex h-full p-6">
+            <Notice
+              layout="fill"
+              class="text-sm"
+              message={t("common.viewLoadFailed", currentTitle)}
+              copy={loadError.message}
+              onRetry={retryWorkspaceLoad}
             />
-          {:else if workspaceSurface === "notes" && NotesSurface}
-            <NotesSurface mobileLayout inProject={projectContentOpen} projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
-          {:else if workspaceSurface === "chat" && ChatSurface}
-            <ChatSurface projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
-          {:else if currentDeferredSurface}
+          </div>
+        {:else if !shownPlace && !projectSetupShown}
+          {#if currentDeferredSurface}
             {@render deferredSurfacePlaceholder(currentDeferredSurface, t(`titleBar.tab.${workspaceSurface}`))}
           {:else}
             <div class="flex h-full items-center justify-center">
               {@render loadingRing()}
             </div>
           {/if}
-        </div>
-        {#if blankTab}
-          <div class="absolute inset-0 z-1" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
         {/if}
+        {#each mountedPlaces as entry (entry.place)}
+          <MobileKeptPlace place={entry.place} hidden={entry.place !== shownPlace?.place}>
+            {#if entry.place === "calendar" && CalendarSurface}
+              <CalendarSurface initialViewMode="day" mobileLayout />
+            {:else if entry.place === "projects" && ProjectsSurface && projectViewComponents}
+              <ProjectsSurface
+                mobileLayout
+                viewComponents={projectViewComponents}
+              />
+            {:else if entry.place === "notes" && NotesSurface}
+              <NotesSurface mobileLayout inProject={entry.inProject} projectViewSwitcher={entry.inProject ? projectContentViews : undefined} />
+            {:else if entry.place === "chat" && ChatSurface}
+              <ChatSurface projectViewSwitcher={entry.inProject ? projectContentViews : undefined} />
+            {/if}
+          </MobileKeptPlace>
+        {/each}
+      </div>
+      {#if blankTab && !projectSetupShown}
+        <div class="absolute inset-0 z-1" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
       {/if}
       {#if ProjectSetupSurface && (projectSetupShown || projectSetupStarted)}
         <!-- It stays mounted behind another section or tab, so nothing typed is lost. The shell already ends above the

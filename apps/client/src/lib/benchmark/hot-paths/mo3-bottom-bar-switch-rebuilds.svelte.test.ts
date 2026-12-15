@@ -9,17 +9,15 @@
  * Counted units, per switch back:
  *
  * - `rebuilds`: the switches back after which the place's root element is no longer the one shown before it left.
- *   `MobileApp.svelte` shows Calendar, Projects, Notes, and Chat through one `{#if}` chain on the section and the
- *   workspace surface, so leaving a place destroys its view and coming back mounts a new one.
+ *   `MobileApp.svelte` keeps each place it left mounted and hidden, one instance per place, so coming back shows the
+ *   same view.
  * - The IPC calls the new view issues on mount, such as the Calendar window load.
  *
- * At the pin all 3 switches back to Calendar and all 3 to Projects rebuild. A Calendar return issues no window load
- * (the window store outlives the view and keeps its window), so its cost is the remount alone. A Projects return
- * restores the open project's task page from the kept rows of shown and recent projects, so it issues no
- * `projects_load_task_view` either. "Done when" (zero rebuilds on a
- * switch back) expects 0 rebuilds and no `projects_load_task_view` on return. Notes and Chat
- * share the same chain but are reached through a project tab's view switcher, not the bottom bar, so they are left
- * out here. The printed time is the synchronous part of a switch back: the click and the flush that mounts the view.
+ * Before kept places, all 3 switches back to Calendar and all 3 to Projects rebuilt, and "Done when" expects 0. A
+ * Calendar return issues no window load (the window store outlives the view), and a Projects return issues no
+ * `projects_load_task_view` (the open project's task page comes from kept rows). Notes and Chat are kept the same way
+ * but are reached through a project tab's view switcher, not the bottom bar, so they are left out here. The printed
+ * time is the synchronous part of a switch back: the click and the flush that shows the view.
  */
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +36,7 @@ type BarPlace = "calendar" | "projects";
 
 /** The root element of the place the shell shows now. */
 function shownPlaceRoot(): Element {
-  const root = document.querySelector("main > div > *");
+  const root = document.querySelector("main [data-mobile-place]:not(.hidden) > *");
   if (!root) throw new Error("the shell shows no place");
   return root;
 }
@@ -100,7 +98,7 @@ describe("MO3 bottom bar switch back", () => {
     shell = null;
   });
 
-  it("rebuilds Calendar and Projects on every switch back", async () => {
+  it("keeps Calendar and Projects mounted across switches back", async () => {
     const projects = createProjectsFixture({ projectCount: 3, tasksPerProject: 20, dense: false });
     shell = await mountMobileShell(projects.handlers());
     expect(shell.ipc.unhandled()).toEqual([]);
@@ -119,8 +117,8 @@ describe("MO3 bottom bar switch back", () => {
     reportTiming({ label: "MO3 Calendar switch back", medianMs: median(calendar.samplesMs), samplesMs: calendar.samplesMs });
     reportTiming({ label: "MO3 Projects switch back", medianMs: median(projectsWork.samplesMs), samplesMs: projectsWork.samplesMs });
 
-    expect(calendar.rebuilds).toBe(ROUND_TRIPS);
-    expect(projectsWork.rebuilds).toBe(ROUND_TRIPS);
+    expect(calendar.rebuilds).toBe(0);
+    expect(projectsWork.rebuilds).toBe(0);
     expect(calendarLoads).toBe(0);
     expect(projectsWork.commands.filter((command) => command === "projects_load_task_view")).toHaveLength(0);
   }, 60_000);

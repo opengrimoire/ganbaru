@@ -18,6 +18,7 @@
 </script>
 
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { Temporal } from "@js-temporal/polyfill";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -607,7 +608,10 @@
     onOpenTask(task.id);
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleTaskDetailKeydown(event: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (event.key !== "Escape" || event.defaultPrevented || discardCloseConfirmOpen) return;
     if (detailDialog?.querySelector("[data-app-floating-surface]")) return;
     event.preventDefault();

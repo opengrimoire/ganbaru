@@ -7,6 +7,7 @@
   import { computeTimelineVirtualWindow, scrollTopForPreservedAnchor, virtualRowTop } from "$lib/chat/timeline/virtualization";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChat } from "$lib/stores/chat.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import ChatMessageComposer from "$lib/components/chat/composer/ChatMessageComposer.svelte";
   import { chatComposerDock, type ChatComposerDockMetrics } from "$lib/components/chat/composer/composer-dock";
   import ChatOrganizationalMessage from "$lib/components/chat/timeline/ChatOrganizationalMessage.svelte";
@@ -20,6 +21,8 @@
 
   let { onThreadOpened = () => undefined }: { onThreadOpened?: (trigger: HTMLElement) => void } = $props();
   const chat = useChat();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it neither measures nor scrolls. */
+  const paneShown = getWorkspacePaneShown();
   const localization = getLocalization();
   const { t } = localization;
   let feed = $state<HTMLDivElement | null>(null);
@@ -80,14 +83,24 @@
   }
 
   function setFeedScrollTop(element: HTMLDivElement, key: string, value: number): void {
+    if (!paneShown()) return;
     element.scrollTop = value;
     syncViewport(element);
     chat.setOrganizationalScrollPosition(key, element.scrollTop);
   }
 
+  /** Puts the feed at the position remembered for the destination, or at its end, once its rows are on screen. */
+  function restorePosition(element: HTMLDivElement, key: string): void {
+    if (!paneShown()) return;
+    element.scrollTop = chat.organizationalScrollPositions[key] ?? element.scrollHeight;
+    syncViewport(element);
+    followingEnd = organizationalScrollFollowsEnd(element);
+    restoredDestination = key;
+  }
+
   function rememberScrollPosition(): void {
     // A feed waiting for its history scrolls as rows clear, which is not a position the reader chose.
-    if (!feed || restoredDestination !== destination) return;
+    if (!feed || restoredDestination !== destination || !paneShown()) return;
     followingEnd = organizationalScrollFollowsEnd(feed);
     syncViewport(feed);
     chat.setOrganizationalScrollPosition(destination, feed.scrollTop);
@@ -131,7 +144,7 @@
    */
   function recordRowHeights(entries: readonly ResizeObserverEntry[]): void {
     const element = feed;
-    if (!element) return;
+    if (!element || !paneShown()) return;
     const viewportTop = element.getBoundingClientRect().top;
     const next = new Map(measuredHeights);
     let shiftAbove = 0;
@@ -223,10 +236,24 @@
     if (!ready) return;
     void tick().then(() => {
       if (element !== feed || key !== destination) return;
-      element.scrollTop = chat.organizationalScrollPositions[key] ?? element.scrollHeight;
+      restorePosition(element, key);
+    });
+  });
+
+  // A kept pane coming back on screen measures again, restores a destination it switched to while hidden, and follows
+  // the end through what arrived meanwhile.
+  $effect(() => {
+    if (!paneShown()) return;
+    untrack(() => {
+      const element = feed;
+      const key = destination;
+      if (!element || !messagesReady) return;
+      if (restoredDestination !== key) {
+        restorePosition(element, key);
+        return;
+      }
       syncViewport(element);
-      followingEnd = organizationalScrollFollowsEnd(element);
-      restoredDestination = key;
+      if (followingEnd) setFeedScrollTop(element, key, element.scrollHeight);
     });
   });
 
@@ -235,6 +262,7 @@
     const key = destination;
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      if (!paneShown()) return;
       syncViewport(element);
       if (restoredDestination !== key || !followingEnd) return;
       setFeedScrollTop(element, key, element.scrollHeight);

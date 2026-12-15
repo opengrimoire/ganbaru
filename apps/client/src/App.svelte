@@ -15,6 +15,7 @@
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
   import { tabProjectIds, type WorkspacePaneScope, type WorkspaceTabLocation } from "$lib/workspace-tabs/model";
   import { projectViewLocation } from "$lib/workspace-tabs/place-open";
+  import { DESKTOP_KEPT_VIEW_LIMIT } from "$lib/workspace-tabs/kept-panes";
   import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
   import { openChatNotification, showProjectChat } from "$lib/stores/chat-opener";
@@ -1349,6 +1350,7 @@
         onFocusPane={workspaceTabs.focusPane}
         onResize={(ratio) => workspaceTabs.resizeSplit(workspaceTabs.activeTabId, ratio)}
         reloads={workspaceTabs.paneReloads}
+        keptViewLimit={DESKTOP_KEPT_VIEW_LIMIT}
         bind:area={splitArea}
       >
         {#snippet content(pane)}

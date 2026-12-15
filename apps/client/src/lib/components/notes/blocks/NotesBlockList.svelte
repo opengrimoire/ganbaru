@@ -70,6 +70,7 @@
   import { notesMentionScope } from "./mention-scope-controller.svelte";
   import { notesCalendarEventPreviewWhen, notesMentionScopeEventTimes } from "$lib/notes/rich-text/mention-preview";
   import { notesMentionData, type NotesMentionCatalog } from "./mention-data-controller.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   let {
     items,
@@ -241,7 +242,9 @@
       notes.dropBlockOnBlock(sourceBlockId, targetBlockId, intent)
     ),
   });
+  const paneShown = getWorkspacePaneShown();
   const virtualizer = createNotesBlockVirtualizer({
+    readShown: paneShown,
     readScrollViewport: () => scrollViewport,
     readListElement: () => blockListElement,
     readOutlines: () => notes.flatBlockOutlines,

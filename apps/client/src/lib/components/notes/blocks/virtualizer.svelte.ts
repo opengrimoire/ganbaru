@@ -4,6 +4,8 @@ import type { NotesBlockTreeItem } from "$lib/notes/types";
 import { NotesHeightIndex } from "$lib/notes/editor/height-index";
 
 export interface NotesBlockVirtualizerOptions {
+  /** Whether the editor is on screen; a kept hidden pane reads a zero viewport, which would shrink the rendered range. */
+  readShown?: () => boolean;
   readScrollViewport: () => HTMLDivElement | null;
   readListElement: () => HTMLDivElement | null;
   readOutlines: () => readonly NotesBlockOutlineItem[];
@@ -55,6 +57,7 @@ export function createNotesBlockVirtualizer(options: NotesBlockVirtualizerOption
   const hydratedItemsById = $derived(notesHydratedItemsByOutline(options.readOutlines(), options.readItems()));
 
   function updateViewportRange(): void {
+    if (!isShown()) return;
     const scrollViewport = options.readScrollViewport();
     const listElement = options.readListElement();
     if (!scrollViewport || !listElement) return;
@@ -64,6 +67,15 @@ export function createNotesBlockVirtualizer(options: NotesBlockVirtualizerOption
     viewportStart = Math.max(0, scrollViewport.scrollTop - listStart);
     viewportHeight = scrollViewport.clientHeight;
   }
+
+  function isShown(): boolean {
+    return options.readShown?.() ?? true;
+  }
+
+  // A kept pane coming back on screen reads its scroll again, which the browser restored without a scroll event.
+  $effect(() => {
+    if (isShown()) untrack(updateViewportRange);
+  });
 
   $effect(() => {
     const viewport = options.readScrollViewport();

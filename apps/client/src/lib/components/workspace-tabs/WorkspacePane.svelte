@@ -2,7 +2,9 @@
   import type { Snippet } from "svelte";
   import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
   import { provideWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { trackPaneHiding } from "$lib/workspace-tabs/pane-hiding.svelte";
   import { provideWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
+  import { provideWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   let {
     focused,
@@ -18,6 +20,7 @@
     focused: boolean;
     /** The set of view stores the view shows through. */
     scope: WorkspacePaneScope;
+    /** Whether the pane is off screen: the other pane of a split too narrow for both, or a view kept mounted. */
     hidden: boolean;
     /** Whether the view paints no content surface of its own, so the pane paints it. */
     painted: boolean;
@@ -28,8 +31,13 @@
     children: Snippet;
   } = $props();
 
-  provideWorkspacePaneFocus(() => focused);
+  let root: HTMLDivElement | undefined = $state();
+
+  provideWorkspacePaneFocus(() => focused && !hidden);
   provideWorkspacePaneScope(() => scope);
+  provideWorkspacePaneShown(() => !hidden);
+
+  trackPaneHiding(() => root, () => hidden);
 
   /** Focus the pane when keyboard navigation moves into it, but not when a view focuses itself after a click. */
   function handleFocusIn(event: FocusEvent): void {
@@ -38,9 +46,12 @@
 </script>
 
 <div
+  bind:this={root}
   class="workspace-pane relative min-h-0 min-w-0 overflow-hidden rounded-(--content-radius)"
   class:hidden
   class:surface-content={painted}
+  inert={hidden}
+  data-workspace-pane
   style:order
   style:flex={basis === null ? "1 1 0" : `0 0 ${basis}`}
   onpointerdowncapture={onFocus}

@@ -101,6 +101,7 @@
   import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
   import { buildChannelFeedRows } from "$lib/chat/timeline/channel-feed-rows";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -310,7 +311,30 @@
     return scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send");
   });
 
+  const paneShown = getWorkspacePaneShown();
+  /** Whether the feed was at its newest message when its pane was hidden, which it keeps meaning until it shows. */
+  let hiddenAtEnd: boolean | null = null;
+
+  $effect.pre(() => {
+    if (paneShown()) return;
+    untrack(() => {
+      if (hiddenAtEnd === null) hiddenAtEnd = atEnd();
+    });
+  });
+
+  // A feed that was at its newest message follows what arrived while hidden, and marks it read once seen.
+  $effect(() => {
+    if (!paneShown()) return;
+    untrack(() => {
+      const followEnd = hiddenAtEnd;
+      hiddenAtEnd = null;
+      if (followEnd) void scrollToEnd();
+      markReadIfSeen();
+    });
+  });
+
   function atEnd(): boolean {
+    if (hiddenAtEnd !== null) return hiddenAtEnd;
     if (!feed) return true;
     return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 48;
   }
@@ -330,7 +354,7 @@
    * logged rather than shown.
    */
   function markRead(conversationId: string, latestInView: boolean): void {
-    if (directReadWait({ focused: document.hasFocus(), latestInView }) !== "none") {
+    if (directReadWait({ focused: document.hasFocus() && paneShown(), latestInView }) !== "none") {
       unseen = conversationId;
       return;
     }

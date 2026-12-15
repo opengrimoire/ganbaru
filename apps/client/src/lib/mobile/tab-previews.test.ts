@@ -139,6 +139,23 @@ describe("MobileTabPreviews", () => {
     expect([...storage.previews.keys()]).toEqual(["b"]);
   });
 
+  it("releases the images in memory on a memory trim and restores them from storage", async () => {
+    const storage = new MemoryStorage();
+    const previews = new MobileTabPreviews(storage);
+    await previews.follow(["a", "b"]);
+    await previews.capture(SUBJECT, copy("a"), shown, 100);
+
+    previews.release();
+    expect(liveImages.size).toBe(0);
+    expect(previews.imageOf({ id: "a", location: NOTES }, "dark")).toBeNull();
+    expect(previews.hasFreshCopy(SUBJECT)).toBe(false);
+    expect([...storage.previews.keys()]).toEqual(["a"]);
+
+    await previews.restore();
+    expect(await shownImage(previews, { id: "a", location: NOTES })).toBe("a");
+    expect(liveImages.size).toBe(1);
+  });
+
   it("shows the images again after the app restarts, also for tabs restored after a starting tab", async () => {
     const storage = new MemoryStorage();
     await new MobileTabPreviews(storage).capture(SUBJECT, copy("image"), shown, 100);

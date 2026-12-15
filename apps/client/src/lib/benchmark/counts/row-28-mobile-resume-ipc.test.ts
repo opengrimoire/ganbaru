@@ -191,7 +191,7 @@ describe("row 28: Android return to the foreground", () => {
     vi.unstubAllGlobals();
   });
 
-  it("issues seventeen IPC calls on a return with nothing changed", async () => {
+  it("issues five IPC calls on a second return with nothing changed", async () => {
     // The shell installs scroll fades, frame waits, and resize observers, which jsdom does not provide.
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
     vi.stubGlobal("cancelAnimationFrame", (handle: number) => clearTimeout(handle));
@@ -256,27 +256,16 @@ describe("row 28: Android return to the foreground", () => {
     expect(unhandled).toEqual([]);
     // Nothing changed, so the return schedules and cancels nothing and the queue keeps what startup scheduled.
     expect(queues.calendar.size).toBe(scheduledAtStartup);
-    // Both events fire. The in-flight guard folds them into one notification, distractions, and trash purge sequence.
+    // Both events fire and fold into one sequence. With the same inputs and the same day, no reconcile repeats: only
+    // sync, Focus recovery, and the three reads of a notification the person may have tapped while away remain.
     expect([...calls].sort()).toEqual([
-      "calendar_load_native_notification_window",
-      "calendar_load_native_notification_window",
-      "distractions_mobile_load_usage_projection",
-      "distractions_mobile_update_copy",
-      "focus_notification_copy",
       "focus_snapshot",
-      "mobile_notification_ensure_calendar_channel",
-      "mobile_notification_ensure_quick_note_channel",
       "plugin:ganbaru-mobile-distractions|takeNotificationAction",
-      "plugin:ganbaru-mobile-notifications|pendingCalendarNotifications",
-      "plugin:ganbaru-mobile-notifications|pendingQuickNoteReminders",
-      "plugin:ganbaru-mobile-notifications|reconcilePomodoroSchedule",
       "plugin:ganbaru-mobile-notifications|takeCalendarNotificationAction",
       "plugin:ganbaru-mobile-notifications|takeQuickNoteReminderAction",
-      "quick_notes_purge_expired_trash",
-      "quick_notes_upcoming_reminders",
       "sync_set_foreground",
     ]);
-    expect(calls).toHaveLength(17);
-    expect([...firstReturn].sort()).toEqual([...calls].sort());
+    expect(calls).toHaveLength(5);
+    for (const command of calls) expect(firstReturn).toContain(command);
   }, 30_000);
 });

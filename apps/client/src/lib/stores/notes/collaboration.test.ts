@@ -6,12 +6,14 @@ import type {
   NotesCommentThreadReadUpdate,
   NotesCommentUpdate,
   NotesBlock,
+  NotesLocalUser,
   NotesPageNotificationLevel,
   NotesSuggestion,
   NotesSuggestionCreate,
 } from "$lib/notes/types";
 import { createBlockWrite } from "$lib/notes/blocks/factory";
 import { createTextRichText } from "$lib/notes/rich-text/core";
+import { notesMentionLabel } from "$lib/notes/rich-text/mention-labels";
 import { createNotesCollaborationController } from "./collaboration.svelte";
 
 const backend = vi.hoisted(() => ({
@@ -134,6 +136,12 @@ vi.mock("$lib/api/notes", async (importOriginal) => {
       if (backend.suggestionGate) await backend.suggestionGate;
       return suggestionFor(request, pageId);
     },
+    getNotesLocalUser: async (): Promise<NotesLocalUser> => ({
+      object: "user",
+      id: "local-person",
+      display_name: "Ana",
+      created_time: "2026-01-01T00:00:00.000Z",
+    }),
     setNotesPageNotificationLevel: async (pageId: string, level: NotesPageNotificationLevel) => {
       if (backend.failNotificationWrite) throw new Error("write refused");
       backend.notificationLevel = level;
@@ -399,6 +407,19 @@ describe("Notes comment authoring", () => {
 
     await controller.setCommentThreadMuted("open-a", true);
     expect(controller.commentThreads[0].muted).toBe(true);
+  });
+});
+
+describe("Notes local user mention labels", () => {
+  it("names the local user in mentions until the controller is disposed", async () => {
+    const controller = controllerForPage(() => "page-a");
+    const target = { kind: "user", labelKind: "user", id: "local-person" } as const;
+
+    await controller.loadLocalUser();
+    expect(notesMentionLabel(target)).toBe("Ana");
+
+    controller.dispose();
+    expect(notesMentionLabel(target)).not.toBe("Ana");
   });
 });
 

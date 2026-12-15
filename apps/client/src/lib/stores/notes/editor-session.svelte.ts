@@ -1856,6 +1856,7 @@ export function createNotesEditorStore(
       hydrationController.invalidate();
       sidebarRefreshCoordinator.cancel();
       undoController.dispose();
+      collaborationController.dispose();
       sessions.delete(facade);
     },
     /** Whether the desktop Notes explorer of this workspace is collapsed for the window session. */

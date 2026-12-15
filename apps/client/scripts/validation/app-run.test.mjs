@@ -76,6 +76,7 @@ describe("parseArgs", () => {
       binaries: "/home/me/.cache/ganbaru-targets/app-run-binaries",
       strace: false,
       keep: false,
+      logGc: false,
     });
   });
 
@@ -86,6 +87,10 @@ describe("parseArgs", () => {
       "/home/me",
     );
     expect(options).toMatchObject({ repeats: 5, allowFailedViews: ["chat"], idleMinutes: 2, cpuMinutes: 1, calendarWeekSteps: 0, baseline: "HEAD~1", strace: true, keep: true });
+  });
+
+  it("keeps the run folder when it logs collections, because the log is the result", () => {
+    expect(parseArgs([...required, "--log-gc"], "/repo", "/home/me")).toMatchObject({ logGc: true, keep: true });
   });
 
   it("refuses missing, unknown, and invalid arguments", () => {
@@ -744,6 +749,8 @@ describe("isolation", () => {
       expect(env[key].startsWith("/w/runs/current-1/")).toBe(true);
     }
     expect(isolatedEnv(folders, 42, null)[APP_RUN_ENV]).toBeUndefined();
+    expect(env.JSC_logGC).toBeUndefined();
+    expect(isolatedEnv(folders, 42, "token", true).JSC_logGC).toBe("1");
   });
 
   it("listens only inside the runtime folder and activates no services", () => {

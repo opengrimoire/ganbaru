@@ -17,6 +17,10 @@ pub(crate) enum SyncNotice {
     Status { status: Box<SyncStatusView> },
     /// Replicated changes rewrote rows of these tables, for frontend invalidation.
     Applied { tables: Vec<String> },
+    /// Collaboration state changed. Android sends it in place of the collaboration event, which
+    /// its bundle cannot hear.
+    #[cfg(mobile)]
+    Collaboration,
 }
 
 struct Subscriber {
@@ -111,4 +115,10 @@ pub(crate) fn emit_applied<R: Runtime>(app: &AppHandle<R>, tables: Vec<String>) 
         return;
     }
     notify(app, &SyncNotice::Applied { tables });
+}
+
+/// Tells subscribed WebViews that collaboration state changed.
+#[cfg(mobile)]
+pub(crate) fn emit_collaboration<R: Runtime>(app: &AppHandle<R>) {
+    notify(app, &SyncNotice::Collaboration);
 }

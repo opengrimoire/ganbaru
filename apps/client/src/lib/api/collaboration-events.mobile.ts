@@ -1,26 +1,33 @@
+import { listenSyncCollaboration } from "$lib/api/sync";
+
 /** Emitted by Rust with no payload whenever collaboration records, received invitations, or contacts change. */
 export const COLLABORATION_CHANGED_EVENT = "collaboration://changed";
 
-/** How often collaboration state is read again while the app is visible. */
-const REFRESH_INTERVAL_MS = 15_000;
-
 const handlers = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | null = null;
+let notices: Promise<(() => void) | null> | null = null;
 
-function notifyIfVisible(): void {
-  if (document.visibilityState !== "visible") return;
+function notifyAll(): void {
   for (const handler of [...handlers]) handler();
 }
 
+function notifyIfVisible(): void {
+  if (document.visibilityState !== "visible") return;
+  notifyAll();
+}
+
 function start(): void {
-  timer = setInterval(notifyIfVisible, REFRESH_INTERVAL_MS);
   document.addEventListener("visibilitychange", notifyIfVisible);
+  notices = listenSyncCollaboration(notifyAll).catch((error: unknown) => {
+    console.warn("collaboration change notices could not be subscribed", error);
+    return null;
+  });
 }
 
 function stop(): void {
-  if (timer !== null) clearInterval(timer);
-  timer = null;
   document.removeEventListener("visibilitychange", notifyIfVisible);
+  const current = notices;
+  notices = null;
+  void current?.then((unlisten) => unlisten?.());
 }
 
 /**
@@ -28,18 +35,17 @@ function stop(): void {
  * microtask, outside the command's call stack.
  */
 export function notifyCollaborationChanged(): void {
-  queueMicrotask(() => {
-    for (const handler of [...handlers]) handler();
-  });
+  queueMicrotask(notifyAll);
 }
 
 /**
  * Calls `handler` whenever collaboration state may have changed. The mobile bundle keeps the Tauri event module out,
- * so every subscriber shares one timer that fires while the app is visible, a call each time it becomes visible, and
- * a call after each local command that changed state.
+ * so every subscriber shares one sync notice subscription, which carries the collaboration notices and replicated
+ * collaboration and contact rows, plus a call each time the app becomes visible and after each local command that
+ * changed state. Nothing runs while nothing changes.
  *
  * @param handler - Called with no arguments when collaboration state should be read again.
- * @returns A promise of the function that stops; the shared timer ends with the last subscriber.
+ * @returns A promise of the function that stops; the shared subscription ends with the last subscriber.
  */
 export function onCollaborationChanged(handler: () => void): Promise<() => void> {
   const subscription = (): void => handler();

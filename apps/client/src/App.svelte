@@ -37,7 +37,8 @@
     personalNoticeText,
     type PersonalNoticeCoordinator,
   } from "$lib/chat/notifications/personal-notices";
-  import { listChatPersonalNotices, type ChatPersonalNotice } from "$lib/api/chat/notices";
+  import type { ChatPersonalNotice } from "$lib/api/chat/notices";
+  import { chatChangeKey, chatPersonalNoticeReads, chatReadClaim } from "$lib/chat/notifications/background-reads";
   import { listenSyncApplied } from "$lib/api/sync";
   import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
   import { formatList } from "$lib/i18n/formatters";
@@ -561,7 +562,7 @@
       chatNotifications = createChatNotificationCoordinator({
         isThreadVisible: chatReplyThreadVisible,
         behavior: chatBehavior,
-        loadReviewQueue: () => chat.reloadReviewQueue(),
+        loadReviewQueue: (changeKey) => chat.reloadReviewQueue(chatReadClaim(changeKey, "desktop-notifications")),
         loadSettings: () => chat.refreshSettings(),
         deliver: (delivery) => {
           void deliverChatNotification(delivery)
@@ -570,7 +571,7 @@
       });
       if (activeVaultIdentity() !== null) chatNotifications.loadInputs();
       chatNotices = createPersonalNoticeCoordinator({
-        list: listChatPersonalNotices,
+        list: (changeKey) => chatPersonalNoticeReads.request(chatReadClaim(changeKey, "notice-notifications")),
         isVisible: chatNoticeVisible,
         enabled: () => chatBehavior()?.notifyWaitingForYou ?? null,
         deliver: (notices) => {
@@ -1157,15 +1158,16 @@
     if (text) await showChatNotification({ ...text, playSound: true });
   }
 
-  /** Rereads the review queue when a native Chat change may have moved work into or out of it. */
+  /**
+   * Rereads the review queue and personal notices when a native Chat change may have moved them. The reads are shared
+   * by key with the Chat store's reread of the same change, and the notifications list shows what they read.
+   */
   function handleChatChangeForNotifications(payload: unknown): void {
     const change = parseChatChangeNotification(payload);
-    chatNotifications?.handleChange(change.changedProjectionKeys);
+    const changeKey = chatChangeKey(change);
+    chatNotifications?.handleChange(change.changedProjectionKeys, changeKey);
     const keys = change.changedProjectionKeys;
-    if (keys.includes("organizational") || keys.includes("unknown")) {
-      chatNotices?.refresh();
-      getNotifications().refreshChat();
-    }
+    if (keys.includes("organizational") || keys.includes("unknown")) chatNotices?.refresh(changeKey);
   }
 
   $effect(() => {

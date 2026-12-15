@@ -13,6 +13,8 @@ export type SourceEvent<T> =
   | { type: "start"; token: number }
   | { type: "loaded"; token: number; value: T }
   | { type: "failed"; token: number }
+  /** A list another reader of the same command read; a read in flight still lands after it. */
+  | { type: "observed"; value: T }
   | { type: "reset" };
 
 /** The list a source shows now, or null before the first one loads. */
@@ -30,6 +32,8 @@ export function transition<T>(state: SourceState<T>, event: SourceEvent<T>): Sou
       return state.phase === "loading" && state.token === event.token ? { phase: "ready", value: event.value } : state;
     case "failed":
       return state.phase === "loading" && state.token === event.token ? { phase: "failed", value: state.value } : state;
+    case "observed":
+      return state.phase === "loading" ? { ...state, value: event.value } : { phase: "ready", value: event.value };
     case "reset":
       return { phase: "idle" };
   }

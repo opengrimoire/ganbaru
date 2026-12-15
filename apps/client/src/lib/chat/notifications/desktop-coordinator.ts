@@ -1,4 +1,5 @@
 import type { ChatBehaviorPreferences, ChatReplyThreadId, ChatReviewQueueRead } from "$lib/chat/contracts";
+import type { ChatChangeKey } from "./background-reads";
 import {
   attentionSignals,
   createChatNotificationGate,
@@ -12,8 +13,11 @@ export interface ChatNotificationCoordinatorOptions {
   isThreadVisible(replyThreadId: ChatReplyThreadId): boolean;
   /** The Chat behavior preferences of the current vault, or `null` while the settings are not read. */
   behavior(): ChatBehaviorPreferences | null;
-  /** Reads the review queue of the current vault; the result arrives through {@link ChatNotificationCoordinator.observe}. */
-  loadReviewQueue(): Promise<void>;
+  /**
+   * Reads the review queue of the current vault; the result arrives through {@link ChatNotificationCoordinator.observe}.
+   * `changeKey` names the native change notice that asked for the read, when one did.
+   */
+  loadReviewQueue(changeKey: ChatChangeKey | null): Promise<void>;
   /** Reads the Chat settings of the current vault, so {@link behavior} becomes known. */
   loadSettings(): Promise<void>;
   deliver(delivery: ChatNotificationDelivery): void;
@@ -30,8 +34,13 @@ export interface ChatNotificationCoordinator {
   loadInputs(): void;
   /** Takes the latest review queue read of the current vault. */
   observe(queue: ChatReviewQueueRead): void;
-  /** Rereads the review queue after a native change that may have moved work into or out of it. */
-  handleChange(changedProjectionKeys: readonly string[]): void;
+  /**
+   * Rereads the review queue after a native change that may have moved work into or out of it.
+   *
+   * @param changedProjectionKeys What the change touched.
+   * @param changeKey The change notice, so the window's other readers of the queue share the read.
+   */
+  handleChange(changedProjectionKeys: readonly string[], changeKey?: ChatChangeKey | null): void;
   /** Delivers what waited for the settings or quiet state, for example after the settings load elsewhere. */
   reevaluate(): void;
   /** Reads the quiet state again, for example after a Focus phase change. */
@@ -97,7 +106,7 @@ export function createChatNotificationCoordinator(
   return {
     loadInputs() {
       if (disposed) return;
-      void options.loadReviewQueue().catch((error: unknown) => {
+      void options.loadReviewQueue(null).catch((error: unknown) => {
         console.error("[chat notifications] review queue read failed:", error);
       });
       loadSettingsWhenUnknown();
@@ -108,10 +117,10 @@ export function createChatNotificationCoordinator(
       quietStatus.refresh();
       loadSettingsWhenUnknown();
     },
-    handleChange(changedProjectionKeys) {
+    handleChange(changedProjectionKeys, changeKey = null) {
       if (disposed) return;
       if (!changedProjectionKeys.includes("organizational") && !changedProjectionKeys.includes("unknown")) return;
-      void options.loadReviewQueue().catch((error: unknown) => {
+      void options.loadReviewQueue(changeKey).catch((error: unknown) => {
         console.error("[chat notifications] review queue read failed:", error);
       });
     },

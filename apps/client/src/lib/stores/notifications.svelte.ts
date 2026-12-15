@@ -1,6 +1,5 @@
 import { onCollaborationChanged } from "$lib/api/collaboration";
-import { listChatReviewQueue } from "$lib/api/chat/coordination";
-import { listChatPersonalNotices } from "$lib/api/chat/notices";
+import { chatPersonalNoticeReads, chatReviewQueueReads } from "$lib/chat/notifications/background-reads";
 import { listRecentNotesMentions } from "$lib/api/notes/collaboration";
 import { listenSyncApplied } from "$lib/api/sync";
 import { attentionSignals } from "$lib/chat/notifications/gate";
@@ -48,8 +47,12 @@ const contacts = getContacts();
 const sync = getSync();
 const authority = getSyncAuthorityState();
 
-const notices = new PolledSource("Chat messages", listChatPersonalNotices);
-const reviewQueue = new PolledSource("agent work", async () => attentionSignals(await listChatReviewQueue(null)).signals);
+// The Chat lists read through the window's shared reads and also show what the Chat readers of a change read.
+const notices = new PolledSource("Chat messages", () => chatPersonalNoticeReads.request());
+const reviewQueue = new PolledSource(
+  "agent work",
+  async () => attentionSignals(await chatReviewQueueReads.request()).signals,
+);
 const mentions = new PolledSource("Notes mentions", listRecentNotesMentions);
 const backup = new PolledSource("backup status", getAutomaticBackupStatus);
 const polled = [notices, reviewQueue, mentions, backup] as const;
@@ -181,7 +184,12 @@ function keepListener(stops: (() => void)[], label: string, listener: Promise<()
 function start(): () => void {
   if (stopRunning !== null) return stopRunning;
   let stopped = false;
-  const stops: (() => void)[] = [sync.subscribe(), startAppUpdateChecks()];
+  const stops: (() => void)[] = [
+    sync.subscribe(),
+    startAppUpdateChecks(),
+    chatPersonalNoticeReads.subscribe((value) => notices.observe(value)),
+    chatReviewQueueReads.subscribe((value) => reviewQueue.observe(attentionSignals(value).signals)),
+  ];
   const isStopped = () => stopped;
 
   invitations.start();

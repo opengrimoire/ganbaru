@@ -26,6 +26,15 @@ describe("notification source state", () => {
     expect(transition(current, { type: "failed", token: 1 })).toBe(current);
   });
 
+  it("shows a list another reader read, and lets a read in flight still land after it", () => {
+    expect(transition(idle, { type: "observed", value: "shared" })).toEqual({ phase: "ready", value: "shared" });
+    expect(transition<string>({ phase: "failed", value: "old" }, { type: "observed", value: "shared" }))
+      .toEqual({ phase: "ready", value: "shared" });
+    const reading = transition(loading(4, "old"), { type: "observed", value: "shared" });
+    expect(reading).toEqual({ phase: "loading", token: 4, value: "shared", again: false });
+    expect(transition(reading, { type: "loaded", token: 4, value: "newer" })).toEqual({ phase: "ready", value: "newer" });
+  });
+
   it("drops the result of a read that a vault change left behind", () => {
     const reset = transition(loading(1, "old vault"), { type: "reset" });
     expect(reset).toEqual(idle);

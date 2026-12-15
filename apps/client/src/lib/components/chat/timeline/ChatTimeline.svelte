@@ -44,6 +44,7 @@
   import ChatMessageActionToolbar from "./ChatMessageActionToolbar.svelte";
   import { heldMessageActionsKey, messageTouchActions } from "./message-touch-actions.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   interface TimelineModelIdentity {
     model: ChatModelParticipant;
@@ -84,6 +85,8 @@
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
   const settings = getSettingsLauncher();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it neither measures nor scrolls. */
+  const paneShown = getWorkspacePaneShown();
   let scroller: HTMLDivElement | undefined = $state();
   let timelineContent: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
@@ -209,7 +212,7 @@
 
   onMount(() => {
     const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
+      if (!entry || !paneShown()) return;
       viewportHeight = entry.contentRect.height;
       viewportWidth = entry.contentRect.width;
       updateTimelineScrollbar();
@@ -233,6 +236,15 @@
       scroller?.removeEventListener("click", handleTimelineClick);
       scroller?.removeEventListener("transitionend", handleTimelineTransitionEnd);
     };
+  });
+
+  // A kept pane coming back on screen measures the rows that changed while hidden and follows the newest event.
+  $effect(() => {
+    if (embedded || !paneShown()) return;
+    void tick().then(() => {
+      measureRows();
+      pinToLatest();
+    });
   });
 
   onDestroy(() => {
@@ -448,7 +460,7 @@
   }
 
   function pinToLatest(): void {
-    if (destroyed || !scroller || intent !== "following") return;
+    if (destroyed || !scroller || intent !== "following" || !paneShown()) return;
     scroller.scrollTop = scroller.scrollHeight;
     scrollTop = scroller.scrollTop;
   }

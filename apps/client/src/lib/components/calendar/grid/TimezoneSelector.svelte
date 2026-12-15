@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import {
     getLocalTimezone,
     getTimezoneInfo,
@@ -272,10 +273,13 @@
     }
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   // Escape closes the whole portaled popover from any control within it.
   $effect(() => {
     if (!open) return;
     function onKeydown(e: KeyboardEvent) {
+      if (!paneShown()) return;
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import Check from "@lucide/svelte/icons/check";
   import Columns3 from "@lucide/svelte/icons/columns-3";
@@ -305,8 +306,11 @@
    * leave as soon as the row or the view names overflow, and return once the free space can hold their last measured
    * width.
    */
+  /** Whether the pane is on screen; a kept hidden pane reads zero widths, so it keeps the fit it last measured. */
+  const paneShown = getWorkspacePaneShown();
+
   function refreshViewControlsFit(): void {
-    if (!projectHeaderElement || !viewControlsSlot || !headerSpacerElement) return;
+    if (!projectHeaderElement || !paneShown() || !viewControlsSlot || !headerSpacerElement) return;
     const slotWidth = viewControlsSlot.getBoundingClientRect().width;
     viewControlsShown = slotWidth > 0;
     if (slotWidth > 0) {

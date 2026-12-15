@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import Check from "@lucide/svelte/icons/check";
   import Copy from "@lucide/svelte/icons/copy";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
@@ -138,7 +139,10 @@
     action();
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleWindowKeydown(event: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (event.key !== "Escape") return;
     if (menuOpen) closeMenu();
     else if (provenance) closeSentFrom();

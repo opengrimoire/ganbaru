@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { onDestroy, untrack } from "svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
@@ -143,6 +144,8 @@
 
   let sectionNameDrafts = $state<Record<string, string>>({});
   let listViewportWidth = $state(0);
+  /** Whether the pane is on screen; a kept hidden pane reads a zero width, so it keeps the width it last measured. */
+  const paneShown = getWorkspacePaneShown();
   let listViewportWidthRem = $state<number | undefined>(undefined);
   const interaction = new ProjectListInteractionController({
     getSelectedTaskIds: () => selectedTaskIds,
@@ -622,7 +625,7 @@
 
 <div
   bind:this={viewport.container}
-  bind:clientWidth={listViewportWidth}
+  bind:clientWidth={() => listViewportWidth, (width) => { if (paneShown()) listViewportWidth = width; }}
   class="project-list-scroll h-full min-h-0 overflow-auto overscroll-contain"
   style={`--project-list-divider-left: ${taskListContentStart};`}
   data-mobile-layout={mobileLayout}

@@ -26,6 +26,7 @@
   import { formatNumber } from "$lib/i18n/formatters";
   import { onMount, tick, untrack } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import type { Theme } from "$lib/themes";
   import type { Attachment } from "svelte/attachments";
 
@@ -117,7 +118,7 @@
   }
 
   function updateVisibleMinuteRange() {
-    if (!scrollContainer) return;
+    if (!scrollContainer || !paneShown()) return;
     const range = visibleMinuteRangeForScroll({
       scrollTop: scrollContainer.scrollTop,
       viewportHeight: scrollContainer.clientHeight,
@@ -220,6 +221,7 @@
     const el = headerCell;
     if (!el) return;
     const observer = new ResizeObserver((entries) => {
+      if (!paneShown()) return;
       const w = entries[0].contentBoxSize[0].inlineSize;
       if (w >= 200) dayFormat = "long";
       else if (w >= 100) dayFormat = "short";
@@ -250,12 +252,23 @@
   }
 
   const paneFocused = getWorkspacePaneFocus();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it keeps the sizes it last measured. */
+  const paneShown = getWorkspacePaneShown();
+
+  // A kept pane coming back on screen reads its scroll again, which the browser restored without a scroll event.
+  $effect(() => {
+    if (paneShown()) untrack(updateVisibleMinuteRange);
+  });
+
+  // The now-line ticks only while the timeline is on screen, its pane included, and samples once more when it returns.
+  $effect(() => {
+    const element = scrollContainer;
+    if (!element || !paneShown()) return;
+    return startNowLineClock({ element, sample: updateCurrentTime });
+  });
 
   onMount(() => {
-    // The now-line ticks only while the timeline is on screen and samples once more when it returns.
-    let stopNowLineClock = (): void => {};
-    if (scrollContainer) stopNowLineClock = startNowLineClock({ element: scrollContainer, sample: updateCurrentTime });
-    else updateCurrentTime();
+    if (!scrollContainer) updateCurrentTime();
 
     if (scrollContainer) {
       // Set --hour-h before any scroll/layout so the initial paint is correct
@@ -290,7 +303,6 @@
     if (!peek) window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      stopNowLineClock();
       window.removeEventListener("keydown", handleKeyDown);
       scrollContainer?.removeEventListener("scroll", handleScroll);
       scrollContainer?.removeEventListener("zoomcommit", handleScroll);
@@ -403,7 +415,7 @@
     <!-- Header row -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      bind:offsetHeight={stickyHeaderHeight}
+      bind:offsetHeight={() => stickyHeaderHeight, (height) => { if (paneShown()) stickyHeaderHeight = height; }}
       class="grid {allDayEvents.length === 0 ? 'border-b border-sidebar' : ''}"
       onwheel={handleHeaderWheel}
       style="
@@ -463,7 +475,7 @@
     {#if allDayEvents.length > 0}
     <!-- All-day banner -->
     <div
-      bind:offsetHeight={allDayOverlayHeight}
+      bind:offsetHeight={() => allDayOverlayHeight, (height) => { if (paneShown()) allDayOverlayHeight = height; }}
       class="grid border-b border-sidebar"
       onwheel={scrollTimelineByWheel}
       style="

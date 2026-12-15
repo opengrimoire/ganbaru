@@ -83,6 +83,8 @@ impl Drop for Fixture {
 async fn a_resolved_vault_answers_without_the_filesystem() {
     let fixture = Fixture::new("hit");
     assert_eq!(fixture.open().await.unwrap(), "vault-one");
+    // The first open migrates, which can outlast the recheck bound on a loaded machine.
+    fixture.check().unwrap();
     fixture.hide();
     for _ in 0..3 {
         assert_eq!(fixture.open().await.unwrap(), "vault-one");
@@ -108,6 +110,7 @@ async fn every_invalidation_point_runs_the_checks_again() {
     for (name, change) in changes {
         let fixture = Fixture::new("invalidated");
         fixture.open().await.unwrap();
+        fixture.check().unwrap();
         fixture.hide();
         change(&fixture);
         assert!(fixture.open().await.is_err(), "{name}");

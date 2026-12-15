@@ -137,8 +137,11 @@ fn a_first_seal_seals_the_same_operations_at_every_window() {
             .filter(|(sent, received)| sent != received)
             .map(|(sent, _)| sent.0)
             .collect();
-        // The held calendar and its event never left the sender.
-        assert_eq!(changed, ["calendars", "calendar_events"]);
+        // The held calendar, its event, and the event's alarm never left the sender.
+        assert_eq!(
+            changed,
+            ["calendars", "calendar_events", "calendar_event_alarms"]
+        );
     });
 }
 
@@ -149,7 +152,8 @@ fn an_interrupted_first_seal_continues_the_same_at_every_window() {
         source.exec(&backlog_sql()).await;
         source.engine = test_engine().with_seal_window(64);
         assert!(source.seal().await.unwrap().more);
-        // Edits of sealed and unsealed rows, deletions, and an Undo hold arrive in between.
+        // Edits of sealed and unsealed rows, deletions that free the held calendar, and an Undo hold
+        // arrive in between.
         source
             .exec(&format!(
                 "UPDATE project_tasks SET title = 'Edited' WHERE id < 'task-0040';
@@ -158,7 +162,8 @@ fn an_interrupted_first_seal_continues_the_same_at_every_window() {
                      AND 'large-00002';
                  DELETE FROM calendar_events WHERE id = 'large-00004';
                  INSERT INTO fixture_memos (id, label) VALUES ('memo-1', 'One');
-                 UPDATE calendars SET id = 'calendar-freed' WHERE id = 'pending:held';
+                 DELETE FROM calendar_events WHERE id = 'event-0';
+                 DELETE FROM calendars WHERE id = 'pending:held';
                  {}",
                 TASKS - 1,
                 events_sql("another", EVENTS / 2),

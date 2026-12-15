@@ -99,6 +99,7 @@ migration	20261212230600	4820b7aa4651184cb449c216ff568e9abf7666b711c954c280dcb94
 migration	20261213090000	9d5b4872d0929b37e192d1ef1aa384335cd404435e411dfb3693366932b82154b4f7c99664360b6dbd509077eb58668b
 migration	20261213100000	f0787b851796d0bad3badec58b69b89c53193f123fe5b63782f1a408668186319cca81cfaf44677a5f4f49a3ac82efe1
 migration	20261213110000	c0c955104651cc6119bedc31c9a812826e36f670962b9977a2926f254a9cb76c44f8e77c3f59ca695e76b132a080cd8b
+migration	20261213230000	bc6fc4b24a00ef429fb6f3e67fd15295355d558c9c795634be97a7092581f190cc20a4b8a6d8e958039041298b5c4da1
 object	index	collaboration_mailbox_deferred_by_expiry	collaboration_mailbox_deferred	CREATE INDEX collaboration_mailbox_deferred_by_expiry\n  ON collaboration_mailbox_deferred (expires_at_ms)
 object	index	collaboration_transfer_offers_space	collaboration_transfer_offers	CREATE INDEX collaboration_transfer_offers_space ON collaboration_transfer_offers (space_id)
 object	index	idx_calendar_event_alarms_icalendar_component	calendar_event_alarms	CREATE INDEX idx_calendar_event_alarms_icalendar_component ON calendar_event_alarms(icalendar_component_id)
@@ -330,6 +331,7 @@ object	index	idx_notes_database_views_data_source	notes_database_views	CREATE IN
 object	index	idx_notes_database_views_database	notes_database_views	CREATE INDEX idx_notes_database_views_database ON notes_database_views(database_id, order_key, id)
 object	index	idx_notes_database_views_source	notes_database_views	CREATE INDEX idx_notes_database_views_source ON notes_database_views(source_provider, source_workspace_id, source_object_id)
 object	index	idx_notes_databases_parent	notes_databases	CREATE INDEX idx_notes_databases_parent ON notes_databases(parent_type, parent_page_id, parent_block_id)
+object	index	idx_notes_databases_parent_block	notes_databases	CREATE INDEX idx_notes_databases_parent_block\n    ON notes_databases(parent_block_id) WHERE parent_block_id IS NOT NULL
 object	index	idx_notes_databases_source	notes_databases	CREATE INDEX idx_notes_databases_source ON notes_databases(source_provider, source_workspace_id, source_object_id)
 object	index	idx_notes_edit_receipts_page	notes_edit_receipts	CREATE INDEX idx_notes_edit_receipts_page ON notes_edit_receipts(page_id, created_at)
 object	index	idx_notes_folders_project_parent	notes_folders	CREATE INDEX idx_notes_folders_project_parent\n    ON notes_folders(project_id, parent_folder_id, name COLLATE NOCASE, id)
@@ -364,6 +366,7 @@ object	index	idx_notes_pages_child_block	notes_pages	CREATE INDEX idx_notes_page
 object	index	idx_notes_pages_data_source	notes_pages	CREATE INDEX idx_notes_pages_data_source\n    ON notes_pages(parent_data_source_id, in_trash, archived, last_edited_time DESC, title)
 object	index	idx_notes_pages_folder	notes_pages	CREATE INDEX idx_notes_pages_folder\n    ON notes_pages(folder_id, in_trash, archived, last_edited_time DESC, title)
 object	index	idx_notes_pages_parent	notes_pages	CREATE INDEX idx_notes_pages_parent\n    ON notes_pages(parent_type, parent_page_id, parent_block_id, parent_data_source_id)
+object	index	idx_notes_pages_parent_block	notes_pages	CREATE INDEX idx_notes_pages_parent_block\n    ON notes_pages(parent_block_id) WHERE parent_block_id IS NOT NULL
 object	index	idx_notes_pages_parent_row	notes_pages	CREATE INDEX idx_notes_pages_parent_row\n    ON notes_pages(parent_row_page_id)\n    WHERE parent_row_page_id IS NOT NULL
 object	index	idx_notes_pages_project	notes_pages	CREATE INDEX idx_notes_pages_project\n    ON notes_pages(project_id, in_trash, archived)
 object	index	idx_notes_pages_source	notes_pages	CREATE INDEX idx_notes_pages_source\n    ON notes_pages(source_provider, source_workspace_id, source_object_id)

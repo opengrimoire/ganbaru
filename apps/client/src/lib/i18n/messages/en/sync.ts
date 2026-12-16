@@ -15,6 +15,8 @@ export const sync = {
   healthToast: {
     paused: "Sync is paused",
     unreachable: "Can't reach your devices",
+    deviceUnreachable: (name: string) => `Can't reach ${name}`,
+    devicesUnreachable: (count: number) => `Can't reach ${count} devices`,
     updateThisDevice: "Update to keep syncing",
     updateOtherDevice: "A device needs an update",
     recovered: "Back in sync",

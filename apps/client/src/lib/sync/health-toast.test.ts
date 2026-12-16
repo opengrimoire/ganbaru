@@ -5,6 +5,7 @@ import {
   SYNC_HEALTH_QUIET_MS,
   SYNC_HEALTH_SETTLE_MS,
   syncHealth,
+  syncUnreachableDevices,
   type SyncHealth,
   type SyncHealthToast,
 } from "./health-toast";
@@ -36,6 +37,22 @@ describe("syncHealth", () => {
     expect(syncHealth(status({ state: "offline" }), true)).toEqual(UNREACHABLE);
     expect(syncHealth(status({ state: "error" }), true)).toEqual(UNREACHABLE);
     expect(syncHealth(status({ anchorUnreachableSinceMs: 500 }), true)).toEqual(UNREACHABLE);
+  });
+
+  it("reports one device that stopped answering while another still syncs, but not one unheard since start", () => {
+    const build = (deviceId: string, reachable: boolean | null) => ({
+      device: { deviceId, deviceLabel: deviceId, ownDevice: false },
+      appVersion: "1.0.0",
+      platform: "desktop" as const,
+      observedAtMs: 500,
+      reachable,
+    });
+    const builds = (...devices: ReturnType<typeof build>[]) => ({ ...OFF_SYNC_STATUS.builds, devices });
+    const oneDown = status({ builds: builds(build("laptop", false), build("server", true)) });
+    expect(syncHealth(oneDown, true)).toEqual({ kind: "problem", problem: "deviceUnreachable" });
+    expect(syncUnreachableDevices(oneDown).map((device) => device.deviceId)).toEqual(["laptop"]);
+    expect(syncHealth(status({ builds: builds(build("laptop", null), build("server", true)) }), true)).toEqual(IN_SYNC);
+    expect(syncHealth(status({ builds: builds(build("laptop", false)) }), true)).toEqual(UNREACHABLE);
   });
 
   it("puts a pause and a version gap before reachability, even during a pass", () => {

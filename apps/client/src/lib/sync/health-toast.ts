@@ -1,8 +1,11 @@
-import type { SyncStatusView } from "$lib/api/sync";
+import type { SyncDeviceRef, SyncStatusView } from "$lib/api/sync";
 import { syncCannotReachDevices, syncHasVersionProblem } from "./status";
 
-/** What keeps this device out of sync with the others: a pause, no way to reach them, or a version gap. */
-export type SyncProblem = "paused" | "unreachable" | "updateNeeded";
+/**
+ * What keeps this device or another out of sync: a pause, no way to reach any other device, one device that stopped
+ * answering, or a version gap.
+ */
+export type SyncProblem = "paused" | "unreachable" | "deviceUnreachable" | "updateNeeded";
 
 /**
  * How sync stands for the toast. `pending` means the status cannot be judged yet, such as during a pass; `inSync`
@@ -28,6 +31,7 @@ export function syncHealth(status: SyncStatusView, loaded: boolean): SyncHealth 
   if (syncCannotReachDevices(status) || status.state === "error" || status.anchorUnreachableSinceMs !== null) {
     return { kind: "problem", problem: "unreachable" };
   }
+  if (syncUnreachableDevices(status).length > 0) return { kind: "problem", problem: "deviceUnreachable" };
   return status.lastExchangeAtMs === null ? { kind: "pending" } : { kind: "inSync" };
 }
 
@@ -40,7 +44,7 @@ export type SyncHealthToast =
  * How long a foreground episode runs before its first judgment. Resuming starts a pass, so the status shown at the
  * moment of resuming is often stale; most passes end well within this, and a longer one shows as syncing, which waits.
  */
-export const SYNC_HEALTH_SETTLE_MS = 10_000;
+export const SYNC_HEALTH_SETTLE_MS = 5_000;
 
 /** How long the same warning stays quiet after it showed, so reopening the app again and again does not repeat it. */
 export const SYNC_HEALTH_QUIET_MS = 10 * 60_000;
@@ -158,4 +162,15 @@ export function createSyncHealthToastController(
       endEpisode();
     },
   };
+}
+
+/**
+ * The other devices that stopped answering this one since the app started.
+ *
+ * @param status The shown sync status.
+ */
+export function syncUnreachableDevices(status: SyncStatusView): SyncDeviceRef[] {
+  return status.builds.devices
+    .filter((build) => !build.device.ownDevice && build.reachable === false)
+    .map((build) => build.device);
 }

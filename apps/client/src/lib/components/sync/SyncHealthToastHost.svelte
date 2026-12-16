@@ -11,8 +11,10 @@
     SYNC_RECOVERED_TOAST_MS,
     SYNC_WARNING_TOAST_MS,
     syncHealth,
+    syncUnreachableDevices,
     type SyncHealthToast,
   } from "$lib/sync/health-toast";
+  import { syncDeviceGivenName } from "$lib/sync/status";
 
   /*
    * Tells the person, once each time the app opens or comes back, that this device or another one is out of sync,
@@ -35,6 +37,11 @@
         return t("sync.healthToast.paused");
       case "unreachable":
         return t("sync.healthToast.unreachable");
+      case "deviceUnreachable": {
+        const devices = syncUnreachableDevices(sync.status);
+        if (devices.length !== 1) return t("sync.healthToast.devicesUnreachable", devices.length);
+        return t("sync.healthToast.deviceUnreachable", syncDeviceGivenName(devices[0]) ?? t("sync.authority.unnamedDevice"));
+      }
       case "updateNeeded":
         return sync.status.versions.thisDevice.length > 0
           ? t("sync.healthToast.updateThisDevice")

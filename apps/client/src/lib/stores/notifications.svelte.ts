@@ -23,6 +23,7 @@ import {
   type NotificationSource,
 } from "$lib/notifications/model";
 import { PolledSource } from "$lib/notifications/polled-source.svelte";
+import { NOTIFICATIONS_PREVIEW, previewNotificationItems } from "$lib/notifications/preview";
 import { markRead, parseRead, pruneRead, readStorageKey, serializeRead } from "$lib/notifications/read-state";
 import { getContacts } from "$lib/stores/contacts.svelte";
 import { getInvitations } from "$lib/stores/invitations.svelte";
@@ -68,6 +69,9 @@ function readStored(): ReadonlySet<string> {
   }
 }
 
+/** Fixes the preview rows' times so their order does not shift while the panel is open. */
+const previewStartedAtMs = Date.now();
+
 let read = $state.raw<ReadonlySet<string>>(readStored());
 let stopRunning: (() => void) | null = null;
 
@@ -105,6 +109,7 @@ const listed = $derived.by((): NotificationItem[] => {
     }),
     ...backupItems(t, backup.value?.failure ?? null),
     ...appUpdateItems(t, availableAppUpdate()),
+    ...(NOTIFICATIONS_PREVIEW ? previewNotificationItems(t, previewStartedAtMs) : []),
   ];
 });
 

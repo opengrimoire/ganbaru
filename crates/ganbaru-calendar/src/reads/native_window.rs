@@ -674,10 +674,14 @@ pub(crate) fn utc(epoch_ms: i64) -> Result<String, String> {
 }
 
 /// Authorize first, capture a read snapshot, and release SQLite before CPU expansion.
+///
+/// A notification window keeps the occurrences of the earliest reminder deliveries after
+/// `notifications_now_ms`, or after the wall clock at expansion when it is `None`.
 pub(super) async fn load(
     pool: &SqlitePool,
     request: NativeWindowRequest,
     purpose: WindowPurpose,
+    notifications_now_ms: Option<i64>,
 ) -> Result<NativeCalendarWindow, String> {
     let permit = WINDOW_GATE
         .acquire()
@@ -701,7 +705,7 @@ pub(super) async fn load(
         let _permit = permit;
         let mut expanded = source.expand(&window)?;
         if notifications {
-            expanded.keep_earliest_deliveries(epoch_now_ms());
+            expanded.keep_earliest_deliveries(notifications_now_ms.unwrap_or_else(epoch_now_ms));
         }
         Ok(expanded)
     })

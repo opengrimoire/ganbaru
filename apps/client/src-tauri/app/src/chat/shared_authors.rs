@@ -47,6 +47,9 @@ pub(crate) struct SharedAuthors {
     homes: Resolver,
     /// The local participant id, once read.
     own_participant_id: Option<String>,
+    /// The sync engine the reads resolve homes and authors with, built once per page because
+    /// building it checks the whole vault manifest.
+    engine: Option<Engine>,
 }
 
 /// The verified author of message `item_id`, or `None` when the message lives in the personal
@@ -58,11 +61,11 @@ pub(crate) async fn shared_message_author(
     item_id: &str,
     authors: &mut SharedAuthors,
 ) -> ChatResult<Option<ChatSharedAuthorRead>> {
-    let engine = Engine::vault();
+    let engine = authors.engine.get_or_insert_with(Engine::vault);
     let mut conn = pool.acquire().await.map_err(read_error)?;
     let home = authors
         .homes
-        .resolve(&engine, &mut conn, MESSAGES_TABLE, item_id)
+        .resolve(engine, &mut conn, MESSAGES_TABLE, item_id)
         .await
         .map_err(read_error)?;
     let space = match home {
@@ -98,12 +101,12 @@ pub(crate) async fn reaction_people(
     if person_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let engine = Engine::vault();
+    let engine = authors.engine.get_or_insert_with(Engine::vault);
     let home = {
         let mut conn = pool.acquire().await.map_err(read_error)?;
         authors
             .homes
-            .resolve(&engine, &mut conn, MESSAGES_TABLE, item_id)
+            .resolve(engine, &mut conn, MESSAGES_TABLE, item_id)
             .await
             .map_err(read_error)?
     };
@@ -512,5 +515,22 @@ mod tests {
             ChatSharedAuthorStanding::Left
         );
         assert_eq!(standing_of(None), ChatSharedAuthorStanding::Left);
+    }
+
+    #[tokio::test]
+    async fn a_page_builds_its_sync_engine_once() {
+        let pool = crate::chat::tests::repository::pool_with_thread().await;
+        let mut authors = SharedAuthors::default();
+        let mut engines = Vec::new();
+        for item_id in ["item:first", "item:second"] {
+            shared_message_author(&pool, item_id, &mut authors)
+                .await
+                .unwrap();
+            reaction_people(&pool, item_id, vec!["participant:a".into()], &mut authors)
+                .await
+                .unwrap();
+            engines.push(std::ptr::from_ref(authors.engine.as_ref().unwrap()));
+        }
+        assert_eq!(engines[0], engines[1]);
     }
 }

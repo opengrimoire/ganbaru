@@ -12,20 +12,20 @@
   "surfaces": {
     "chat-channel:first": {
       "elementsInFirstFrame": 123,
-      "elementsInLastFrame": 129,
-      "appeared": 6,
-      "movedOrResized": 21,
-      "disappeared": 0,
-      "settledFrame": 14,
+      "elementsInLastFrame": 385,
+      "appeared": 272,
+      "movedOrResized": 276,
+      "disappeared": 2,
+      "settledFrame": 34,
       "framesToShow": 0
     },
     "chat-channel:return": {
-      "elementsInFirstFrame": 119,
-      "elementsInLastFrame": 121,
+      "elementsInFirstFrame": 117,
+      "elementsInLastFrame": 119,
       "appeared": 2,
       "movedOrResized": 17,
       "disappeared": 0,
-      "settledFrame": 6,
+      "settledFrame": 1,
       "framesToShow": 0
     },
     "launch": {
@@ -191,17 +191,17 @@
       "framesToShow": 0
     },
     "panel:diagnostics": {
-      "elementsInFirstFrame": 178,
-      "elementsInLastFrame": 290,
+      "elementsInFirstFrame": 176,
+      "elementsInLastFrame": 288,
       "appeared": 121,
       "movedOrResized": 0,
       "disappeared": 1,
-      "settledFrame": 2,
+      "settledFrame": 3,
       "framesToShow": 0
     },
     "panel:focus": {
-      "elementsInFirstFrame": 217,
-      "elementsInLastFrame": 217,
+      "elementsInFirstFrame": 215,
+      "elementsInLastFrame": 215,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -209,8 +209,8 @@
       "framesToShow": 0
     },
     "panel:music": {
-      "elementsInFirstFrame": 227,
-      "elementsInLastFrame": 227,
+      "elementsInFirstFrame": 225,
+      "elementsInLastFrame": 225,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -218,8 +218,8 @@
       "framesToShow": 0
     },
     "panel:notifications": {
-      "elementsInFirstFrame": 184,
-      "elementsInLastFrame": 184,
+      "elementsInFirstFrame": 182,
+      "elementsInLastFrame": 182,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -227,8 +227,8 @@
       "framesToShow": 0
     },
     "panel:quick-notes": {
-      "elementsInFirstFrame": 440,
-      "elementsInLastFrame": 446,
+      "elementsInFirstFrame": 438,
+      "elementsInLastFrame": 444,
       "appeared": 6,
       "movedOrResized": 188,
       "disappeared": 0,
@@ -245,8 +245,8 @@
       "framesToShow": 1
     },
     "settings:about": {
-      "elementsInFirstFrame": 373,
-      "elementsInLastFrame": 373,
+      "elementsInFirstFrame": 371,
+      "elementsInLastFrame": 371,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -254,8 +254,8 @@
       "framesToShow": 0
     },
     "settings:agents": {
-      "elementsInFirstFrame": 404,
-      "elementsInLastFrame": 404,
+      "elementsInFirstFrame": 402,
+      "elementsInLastFrame": 402,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -263,8 +263,8 @@
       "framesToShow": 0
     },
     "settings:appearance": {
-      "elementsInFirstFrame": 463,
-      "elementsInLastFrame": 463,
+      "elementsInFirstFrame": 461,
+      "elementsInLastFrame": 461,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -272,8 +272,8 @@
       "framesToShow": 0
     },
     "settings:calendars": {
-      "elementsInFirstFrame": 336,
-      "elementsInLastFrame": 336,
+      "elementsInFirstFrame": 334,
+      "elementsInLastFrame": 334,
       "appeared": 0,
       "movedOrResized": 2,
       "disappeared": 0,
@@ -281,17 +281,17 @@
       "framesToShow": 0
     },
     "settings:chat": {
-      "elementsInFirstFrame": 373,
-      "elementsInLastFrame": 378,
+      "elementsInFirstFrame": 371,
+      "elementsInLastFrame": 376,
       "appeared": 20,
       "movedOrResized": 30,
       "disappeared": 15,
-      "settledFrame": 4,
+      "settledFrame": 6,
       "framesToShow": 0
     },
     "settings:contacts": {
-      "elementsInFirstFrame": 278,
-      "elementsInLastFrame": 278,
+      "elementsInFirstFrame": 276,
+      "elementsInLastFrame": 276,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -299,8 +299,8 @@
       "framesToShow": 0
     },
     "settings:data": {
-      "elementsInFirstFrame": 338,
-      "elementsInLastFrame": 351,
+      "elementsInFirstFrame": 336,
+      "elementsInLastFrame": 349,
       "appeared": 13,
       "movedOrResized": 69,
       "disappeared": 0,
@@ -308,8 +308,8 @@
       "framesToShow": 0
     },
     "settings:distractions": {
-      "elementsInFirstFrame": 285,
-      "elementsInLastFrame": 292,
+      "elementsInFirstFrame": 283,
+      "elementsInLastFrame": 290,
       "appeared": 8,
       "movedOrResized": 28,
       "disappeared": 1,
@@ -317,8 +317,8 @@
       "framesToShow": 0
     },
     "settings:focus": {
-      "elementsInFirstFrame": 373,
-      "elementsInLastFrame": 373,
+      "elementsInFirstFrame": 371,
+      "elementsInLastFrame": 371,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -326,8 +326,8 @@
       "framesToShow": 0
     },
     "settings:music": {
-      "elementsInFirstFrame": 273,
-      "elementsInLastFrame": 273,
+      "elementsInFirstFrame": 271,
+      "elementsInLastFrame": 271,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -335,8 +335,8 @@
       "framesToShow": 0
     },
     "settings:notes": {
-      "elementsInFirstFrame": 377,
-      "elementsInLastFrame": 381,
+      "elementsInFirstFrame": 375,
+      "elementsInLastFrame": 379,
       "appeared": 4,
       "movedOrResized": 84,
       "disappeared": 0,
@@ -344,8 +344,8 @@
       "framesToShow": 0
     },
     "settings:projects": {
-      "elementsInFirstFrame": 303,
-      "elementsInLastFrame": 303,
+      "elementsInFirstFrame": 301,
+      "elementsInLastFrame": 301,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,
@@ -353,8 +353,8 @@
       "framesToShow": 0
     },
     "settings:shortcuts": {
-      "elementsInFirstFrame": 473,
-      "elementsInLastFrame": 473,
+      "elementsInFirstFrame": 471,
+      "elementsInLastFrame": 471,
       "appeared": 0,
       "movedOrResized": 0,
       "disappeared": 0,

@@ -637,21 +637,20 @@ async fn commit_edit(
 }
 
 /// One snapshot request of the Focus owner (`src-tauri/app/src/pomodoro/native_runtime.rs`),
-/// which observes the Calendar in its own write transaction and then reads the snapshot. The
-/// response here is the snapshot, without the small in-memory fields the owner adds to it.
+/// which only reads: Calendar edits reconcile through the owner's invalidation wake. The response
+/// here is the snapshot, without the small in-memory fields the owner adds to it.
 pub(super) async fn focus_snapshot(run: &mut Run) -> u64 {
     let snapshot = focus_snapshot_request(run).await;
     assert!(snapshot.run.is_none(), "no Focus run is open");
     1
 }
 
-/// The observe and read pair behind every Focus snapshot request.
+/// The read behind every Focus snapshot request.
 pub(super) async fn focus_snapshot_request(run: &mut Run) -> FocusExecutionSnapshot {
     let pool = run.pool.clone();
     let now = run.clock.now_ms;
     run.calls
         .call(&pool, "focus snapshot request", async {
-            observe_focus(&pool, FocusObservation::CalendarChanged, now).await?;
             focus_read_execution_snapshot(&pool, now)
                 .await
                 .map_err(|error| format!("{error:?}"))
@@ -669,6 +668,18 @@ pub(super) async fn focus_recovery(run: &mut Run) {
                 .await
                 .map_err(|error| format!("{error:?}"))?;
             observe_focus(&pool, FocusObservation::Recover, now).await
+        })
+        .await;
+}
+
+/// The heartbeat of the Focus owner's first tick, which follows the recovery in the same tick
+/// because attaching leaves no reconciled day.
+pub(super) async fn focus_first_heartbeat(run: &mut Run) {
+    let pool = run.pool.clone();
+    let now = run.clock.now_ms;
+    run.calls
+        .native(&pool, "focus first heartbeat", async {
+            observe_focus(&pool, FocusObservation::Heartbeat, now).await
         })
         .await;
 }

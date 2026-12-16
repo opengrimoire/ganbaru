@@ -46,8 +46,8 @@ export type SyncHealthToast =
  */
 export const SYNC_HEALTH_SETTLE_MS = 5_000;
 
-/** How long the same warning stays quiet after it showed, so reopening the app again and again does not repeat it. */
-export const SYNC_HEALTH_QUIET_MS = 10 * 60_000;
+/** How long the same unrecovered warning stays quiet after it showed, so a quick switch to another app and back does not repeat it. */
+export const SYNC_HEALTH_QUIET_MS = 2 * 60_000;
 
 /** How long a warning toast shows before it hides itself. */
 export const SYNC_WARNING_TOAST_MS = 5_000;
@@ -91,9 +91,9 @@ export interface SyncHealthToastController {
 }
 
 /**
- * Creates the controller behind the sync toast. In each foreground episode it warns at most once, after the episode
- * settled, and not when the same problem warned within the quiet period. Once a warned problem gives way to proof of
- * sync, in that episode or a later one, it shows the recovery once.
+ * Creates the controller behind the sync toast. In each foreground episode it warns once per problem, after the
+ * episode settled, and not when the same problem warned within the quiet period. Once a warned problem gives way to
+ * proof of sync, in that episode or a later one, it shows the recovery once, and a later problem warns again.
  *
  * @param show Called with each toast to show.
  * @param clock Clock and timer functions.
@@ -133,6 +133,8 @@ export function createSyncHealthToastController(
       const recovered = outstanding;
       outstanding = null;
       lastWarning = null;
+      // A problem after a confirmed recovery is news, so the episode may warn again.
+      if (episode.phase === "warned") episode = { phase: "watching" };
       show({ id: nextId++, kind: "recovered", problem: recovered });
       return;
     }

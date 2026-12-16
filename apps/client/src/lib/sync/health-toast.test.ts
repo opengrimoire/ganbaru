@@ -158,6 +158,16 @@ describe("createSyncHealthToastController", () => {
     expect(shown.map((toast) => toast.kind)).toEqual(["warning", "warning", "recovered"]);
   });
 
+  it("warns again in the same episode when a problem returns after a confirmed recovery", () => {
+    const toasts = controller();
+    toasts.foreground();
+    toasts.observe(UNREACHABLE);
+    advance(SYNC_HEALTH_SETTLE_MS);
+    toasts.observe(IN_SYNC);
+    toasts.observe(UNREACHABLE);
+    expect(shown.map((toast) => toast.kind)).toEqual(["warning", "recovered", "warning"]);
+  });
+
   it("forgets a warned problem once the vault stops syncing", () => {
     const toasts = controller();
     toasts.foreground();

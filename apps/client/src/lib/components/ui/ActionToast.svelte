@@ -19,7 +19,6 @@
     reserveActionLabel,
     onAction,
     onDismiss,
-    durationMs,
     class: className = "",
   }: {
     message: string;
@@ -39,8 +38,6 @@
     reserveActionLabel?: string;
     onAction?: () => void | Promise<void>;
     onDismiss: () => void;
-    /** Hides the toast through `onDismiss` after this long, with a bar along its bottom edge that shrinks meanwhile. */
-    durationMs?: number;
     /** Extra classes for the toast surface, such as a width cap inside an anchored container. */
     class?: string;
   } = $props();
@@ -75,13 +72,6 @@
       ? "calc(var(--keyboard-inset) + var(--safe-area-bottom) + var(--mobile-bottom-chrome-h) + 4rem)"
       : "calc(var(--keyboard-inset) + var(--safe-area-bottom) + var(--mobile-bottom-chrome-h) + 1rem)",
   );
-
-  $effect(() => {
-    if (durationMs === undefined) return;
-    const dismiss = onDismiss;
-    const timer = setTimeout(dismiss, durationMs);
-    return () => clearTimeout(timer);
-  });
 </script>
 
 <div
@@ -91,8 +81,6 @@
   class={cn(
     "z-70 flex w-[min(22rem,calc(100vw-2rem))] items-center gap-3 rounded-floating border px-3 py-2 text-[0.866667rem] shadow-floating",
     !anchored && "fixed left-1/2 -translate-x-1/2",
-    durationMs !== undefined && "overflow-hidden",
-    durationMs !== undefined && anchored && "relative",
     toastVariantClass,
     className,
   )}
@@ -127,29 +115,4 @@
       <X size={14} strokeWidth={2} aria-hidden="true" />
     </span>
   {/if}
-  {#if durationMs !== undefined}
-    <span
-      class="toast-countdown pointer-events-none absolute inset-x-0 bottom-0 h-0.5 origin-left bg-current opacity-35"
-      style:animation-duration={`${durationMs}ms`}
-      aria-hidden="true"
-    ></span>
-  {/if}
 </div>
-
-<style>
-  .toast-countdown {
-    animation-name: toast-countdown;
-    animation-timing-function: linear;
-    animation-fill-mode: forwards;
-  }
-
-  @keyframes toast-countdown {
-    from { transform: scaleX(1); }
-    to { transform: scaleX(0); }
-  }
-
-  /* Without motion a still bar would read as time that never runs out, so it hides. */
-  @media (prefers-reduced-motion: reduce) {
-    .toast-countdown { display: none; }
-  }
-</style>

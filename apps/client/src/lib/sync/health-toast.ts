@@ -46,10 +46,10 @@ export const SYNC_HEALTH_SETTLE_MS = 10_000;
 export const SYNC_HEALTH_QUIET_MS = 10 * 60_000;
 
 /** How long a warning toast shows before it hides itself. */
-export const SYNC_WARNING_TOAST_MS = 6_000;
+export const SYNC_WARNING_TOAST_MS = 5_000;
 
 /** How long a recovery toast shows before it hides itself. */
-export const SYNC_RECOVERED_TOAST_MS = 4_000;
+export const SYNC_RECOVERED_TOAST_MS = 3_000;
 
 /** Timer and clock functions, injectable so tests control time. */
 export interface SyncHealthToastClock {

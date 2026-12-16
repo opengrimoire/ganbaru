@@ -41,7 +41,8 @@
   } = $props();
 
   const { t } = getLocalization();
-  const itemClass = "group flex h-full min-w-0 flex-1 items-center justify-center transition-colors disabled:opacity-40";
+  /** Each item is as wide as a touch target, and the bar spreads them evenly, so the edges get the same space as the gaps. */
+  const itemClass = "group flex h-full w-12 min-w-0 items-center justify-center transition-colors disabled:opacity-40";
   /** A round mark behind each icon, filled while its destination shows. */
   const indicatorClass = "relative grid size-10 place-items-center rounded-full transition-colors";
   /** Matches the top bar's icons, so both bars read at one size. */
@@ -83,7 +84,7 @@
 
 <nav
   aria-label={t("mobile.primaryNavigation")}
-  class={cn("mobile-primary-navigation h-(--mobile-bottom-nav-h) shrink-0 items-center border-t border-sidebar-border px-1 text-foreground", visible ? "flex" : "hidden")}
+  class={cn("mobile-primary-navigation h-(--mobile-bottom-nav-h) shrink-0 items-center justify-evenly border-t border-sidebar-border text-foreground", visible ? "flex" : "hidden")}
   style="background-color: var(--cal-bg);"
 >
   {@render destination("calendar", t("titleBar.tab.calendar"), CalendarIcon)}

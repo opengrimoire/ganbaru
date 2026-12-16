@@ -1,6 +1,9 @@
 <script lang="ts">
+  import Check from "@lucide/svelte/icons/check";
+  import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
+  import X from "@lucide/svelte/icons/x";
   import { onMount } from "svelte";
-  import ActionToast from "$lib/components/ui/ActionToast.svelte";
+  import { fly } from "svelte/transition";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getSync } from "$lib/stores/sync.svelte";
   import {
@@ -10,13 +13,12 @@
     syncHealth,
     type SyncHealthToast,
   } from "$lib/sync/health-toast";
-  import { syncVersionHeadline } from "$lib/sync/status";
 
-  /**
+  /*
    * Tells the person, once each time the app opens or comes back, that this device or another one is out of sync,
-   * and confirms when sync recovers. Each toast hides itself after a few seconds.
+   * and confirms when sync recovers. The toast is one short line above the bottom bar that hides itself after a few
+   * seconds, and a tap anywhere on it closes it sooner. It paints above every page, Settings included.
    */
-  let { onOpenDetails }: { onOpenDetails: () => void } = $props();
 
   const { t } = getLocalization();
   const sync = getSync();
@@ -30,11 +32,13 @@
     }
     switch (toast.problem) {
       case "paused":
-        return t("sync.halted.paused");
+        return t("sync.healthToast.paused");
       case "unreachable":
-        return t("sync.halted.unreachable");
+        return t("sync.healthToast.unreachable");
       case "updateNeeded":
-        return syncVersionHeadline(t, sync.status) ?? t("sync.halted.unreachable");
+        return sync.status.versions.thisDevice.length > 0
+          ? t("sync.healthToast.updateThisDevice")
+          : t("sync.healthToast.updateOtherDevice");
     }
   }
 
@@ -45,6 +49,16 @@
   $effect(() => sync.subscribe());
   $effect(() => {
     controller.observe(syncHealth(sync.status, sync.loaded));
+  });
+
+  $effect(() => {
+    if (shown === null) return;
+    const id = shown.toast.id;
+    const timer = setTimeout(
+      () => dismiss(id),
+      shown.toast.kind === "warning" ? SYNC_WARNING_TOAST_MS : SYNC_RECOVERED_TOAST_MS,
+    );
+    return () => clearTimeout(timer);
   });
 
   onMount(() => {
@@ -63,23 +77,33 @@
   function dismiss(id: number): void {
     if (shown?.toast.id === id) shown = null;
   }
-
-  function openDetails(): void {
-    shown = null;
-    onOpenDetails();
-  }
 </script>
 
 {#if shown !== null}
   {@const { toast } = shown}
   {#key toast.id}
-    <ActionToast
-      message={shown.message}
-      class="py-1"
-      actionLabel={toast.kind === "warning" ? t("sync.healthToast.details") : undefined}
-      onAction={toast.kind === "warning" ? openDetails : undefined}
-      durationMs={toast.kind === "warning" ? SYNC_WARNING_TOAST_MS : SYNC_RECOVERED_TOAST_MS}
-      onDismiss={() => dismiss(toast.id)}
-    />
+    <div
+      role="status"
+      aria-live="polite"
+      class="fixed left-1/2 z-85 max-w-[calc(100vw-2rem)] -translate-x-1/2"
+      style="bottom: calc(var(--keyboard-inset) + var(--safe-area-bottom) + var(--mobile-bottom-chrome-h) + 0.5rem);"
+      transition:fly={{ y: 8, duration: 160 }}
+      data-sync-health-toast={toast.kind}
+    >
+      <button
+        type="button"
+        class="flex max-w-full items-center gap-2 rounded-full border border-border bg-popover py-1.5 pr-2 pl-3 text-[0.8rem] text-popover-foreground shadow-floating"
+        aria-label={`${shown.message}, ${t("common.dismissNotification")}`}
+        onclick={() => dismiss(toast.id)}
+      >
+        {#if toast.kind === "warning"}
+          <RefreshCwOff size={14} strokeWidth={2} class="shrink-0 text-muted-foreground" aria-hidden="true" />
+        {:else}
+          <Check size={14} strokeWidth={2.2} class="shrink-0 text-action-confirm-signal" aria-hidden="true" />
+        {/if}
+        <span class="min-w-0 truncate">{shown.message}</span>
+        <X size={13} strokeWidth={2} class="shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
+    </div>
   {/key}
 {/if}

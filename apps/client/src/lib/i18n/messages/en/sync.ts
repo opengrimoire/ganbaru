@@ -13,8 +13,11 @@ export const sync = {
     client: "This device syncs through your main device",
   },
   healthToast: {
-    details: "Details",
-    recovered: "Back in sync with your other devices",
+    paused: "Sync is paused",
+    unreachable: "Can't reach your devices",
+    updateThisDevice: "Update to keep syncing",
+    updateOtherDevice: "A device needs an update",
+    recovered: "Back in sync",
     resumed: "Sync is on again",
   },
   halted: {

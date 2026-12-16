@@ -1,12 +1,14 @@
 <script lang="ts">
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
+  import Check from "@lucide/svelte/icons/check";
   import CircleMinus from "@lucide/svelte/icons/circle-minus";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Network from "@lucide/svelte/icons/network";
   import Plus from "@lucide/svelte/icons/plus";
-import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Settings from "@lucide/svelte/icons/settings";
   import { onMount, untrack } from "svelte";
@@ -52,7 +54,7 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { type SyncAuthorityContext, syncAuthorityDeviceName, syncSortedDevices } from "$lib/sync/authority";
-  import { syncDeviceGivenName, syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp, syncWarnings } from "$lib/sync/status";
+  import { canRequestSync, syncDeviceGivenName, syncDeviceUnreachableSince, syncDeviceVersion, syncShortTimestamp, syncWarnings } from "$lib/sync/status";
   import SyncWarningAvatar from "$lib/components/sync/SyncWarningAvatar.svelte";
   import SyncServer from "$lib/components/sync/SyncServer.svelte";
   import SyncSection from "$lib/components/sync/SyncSection.svelte";
@@ -235,6 +237,26 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
   ]);
   const sync = getSync();
   const authorityState = getSyncAuthorityState();
+  /** How long a finished Sync now shows its check before the row reads Sync now again. */
+  const SYNC_NOW_DONE_MS = 2_000;
+  /** The Sync now row's request: one in flight, just finished, or failed to start. */
+  let syncNowRequest = $state<"idle" | "requesting" | "done" | "failed">("idle");
+  $effect(() => {
+    if (syncNowRequest !== "done") return;
+    const timer = setTimeout(() => { syncNowRequest = "idle"; }, SYNC_NOW_DONE_MS);
+    return () => clearTimeout(timer);
+  });
+
+  async function requestSyncNow(): Promise<void> {
+    syncNowRequest = "requesting";
+    try {
+      const ended = await sync.requestSync();
+      syncNowRequest = ended === "idle" ? "done" : "idle";
+    } catch (cause: unknown) {
+      console.warn("sync request failed", cause);
+      syncNowRequest = "failed";
+    }
+  }
   let pauseBusy = $state(false);
   let pauseError = $state<string | null>(null);
   $effect(() => {
@@ -1386,6 +1408,26 @@ import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
     </fieldset>
     {#if presentation === "control" && onOpenDataSettings}
       <div role="separator" class="menu-separator"></div>
+      <button
+        type="button"
+        class={controlButtonClass}
+        disabled={syncNowRequest === "requesting" || !canRequestSync(sync.status)}
+        onclick={() => void requestSyncNow()}
+      >
+        <span class={cn("min-w-0 truncate", syncNowRequest === "failed" && "text-destructive")}>
+          {syncNowRequest === "failed" ? t("sync.syncNowFailed") : t("sync.syncNow")}
+        </span>
+        {#if syncNowRequest === "done"}
+          <Check size={14} strokeWidth={1.9} class="shrink-0 opacity-70" aria-hidden="true" />
+        {:else}
+          <RefreshCw
+            size={14}
+            strokeWidth={1.8}
+            class={cn("shrink-0 opacity-70", (syncNowRequest === "requesting" || sync.status.state === "syncing") && "animate-spin")}
+            aria-hidden="true"
+          />
+        {/if}
+      </button>
       <button type="button" class={controlButtonClass} onclick={onOpenDataSettings}>
         <span class="min-w-0 truncate">{t("syncDevices.syncSettings")}</span>
         <Settings size={14} strokeWidth={1.8} class="shrink-0 opacity-70" aria-hidden="true" />

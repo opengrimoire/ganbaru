@@ -16,9 +16,12 @@ export const sync = {
     client: "Este dispositivo se sincroniza a través de tu dispositivo principal",
   },
   healthToast: {
-    details: "Detalles",
-    recovered: "De nuevo sincronizado con tus otros dispositivos",
-    resumed: "La sincronización está activa de nuevo",
+    paused: "Sincronización en pausa",
+    unreachable: "Sin conexión con tus dispositivos",
+    updateThisDevice: "Actualiza para seguir sincronizando",
+    updateOtherDevice: "Un dispositivo necesita actualizarse",
+    recovered: "De nuevo sincronizado",
+    resumed: "Sincronización activa de nuevo",
   },
   halted: {
     paused: "La sincronización está en pausa",

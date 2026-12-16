@@ -845,11 +845,6 @@
     syncControl?.openFrom(anchor);
   }
 
-  /** Shows the notifications page, where the sync button is, from the sync toast. */
-  function openSyncDetails(): void {
-    openPage("notifications");
-  }
-
   /** Closes the open page, and the Settings request with it, so the section behind shows again. */
   function closePage(): void {
     removePageBackLayer();
@@ -1371,7 +1366,7 @@
   {#if backendReady}
     {#await import("$lib/components/sync/SyncHealthToastHost.svelte") then module}
       {@const SyncHealthToastHost = module.default}
-      <SyncHealthToastHost onOpenDetails={openSyncDetails} />
+      <SyncHealthToastHost />
     {/await}
   {/if}
   {#if notesHeldEditNotice.current}

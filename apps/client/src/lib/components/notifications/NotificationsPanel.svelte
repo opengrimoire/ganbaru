@@ -126,7 +126,7 @@
   {/each}
   {#if notifications.failed}
     <Notice
-      class="px-2 py-1.5 text-panel-detail"
+      class={cn("py-1.5 text-panel-detail", mobileLayout ? "px-3" : "px-2")}
       message={t("notifications.loadFailed")}
       onRetry={notifications.retry}
       copy={false}
@@ -136,7 +136,7 @@
       <!-- As tall as the line or row that replaces it, so the panel keeps its height. -->
       <Loading layout="rows" rows={1} />
     {:else}
-      <p class="flex min-h-(--panel-row-height) items-center px-2 text-muted-foreground">{t("notifications.empty")}</p>
+      <p class={cn("flex min-h-(--panel-row-height) items-center text-muted-foreground", mobileLayout ? "px-3" : "px-2")}>{t("notifications.empty")}</p>
     {/if}
   {/if}
 </div>

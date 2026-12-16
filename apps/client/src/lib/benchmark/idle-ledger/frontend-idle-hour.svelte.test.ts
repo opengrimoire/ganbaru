@@ -475,13 +475,12 @@ describe("ME5 frontend idle ledger", () => {
       visibleWrites: visible.writes.get(owner) ?? 0,
       hiddenWrites: hidden.writes.get(owner) ?? 0,
     }));
-    ledger.push(...rows);
-    // Every 15 s while visible: one contacts read plus the three invitation lists, and one backup status read. MQ5 is
-    // done when the collaboration row shows 0 IPC; the backup timer has no step yet.
+    // The collaboration refresh runs on sync notices and returns to visibility, so an idle visible hour makes no IPC;
+    // the backup status timer still reads every 15 s while visible.
     expect(rows).toEqual([
-      { owner: MOBILE_COLLABORATION, visibleIpc: 960, hiddenIpc: 0, visibleWrites: 720, hiddenWrites: 0 },
+      { owner: MOBILE_COLLABORATION, visibleIpc: 0, hiddenIpc: 0, visibleWrites: 0, hiddenWrites: 0 },
       { owner: MOBILE_BACKUP, visibleIpc: 240, hiddenIpc: 0, visibleWrites: 480, hiddenWrites: 0 },
-      { owner: MOBILE_LIST, visibleIpc: 0, hiddenIpc: 0, visibleWrites: 960, hiddenWrites: 0 },
+      { owner: MOBILE_LIST, visibleIpc: 0, hiddenIpc: 0, visibleWrites: 480, hiddenWrites: 0 },
     ]);
   }, 30_000);
 });

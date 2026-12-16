@@ -173,15 +173,30 @@ export interface ProbeMeasurement extends StabilityResult {
   probedMs: number;
 }
 
+/** How a probe tells what was there before the trigger. */
+export interface ProbeOptions {
+  /**
+   * Reads the boxes before the trigger at once instead of in the next frame. The launch needs it:
+   * the main window is hidden until the shell is mounted, so its first frame already shows the shell.
+   */
+  readBeforeNow?: boolean;
+}
+
 /**
  * Opens a surface and compares the frames after the first one that shows something new in `scope`.
  *
  * @param scope Selector of the element the surface draws in.
  * @param open Opens the surface the way an input does.
+ * @param options How what was there before the trigger is read.
  * @throws Error when nothing new was drawn.
  */
-export async function probeSurface(scope: string, open: () => void): Promise<ProbeMeasurement> {
-  const before = await inNextFrame(() => new Set(readBoxes(scope).keys()));
+export async function probeSurface(
+  scope: string,
+  open: () => void,
+  { readBeforeNow = false }: ProbeOptions = {},
+): Promise<ProbeMeasurement> {
+  const readIds = () => new Set(readBoxes(scope).keys());
+  const before = readBeforeNow ? readIds() : await inNextFrame(readIds);
   await new Promise((resolve) => setTimeout(resolve, 0));
   open();
   for (let frame = 0; frame < MAX_FRAMES_TO_SHOW; frame++) {

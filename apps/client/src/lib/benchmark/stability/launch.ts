@@ -9,7 +9,7 @@ let measurement: Promise<ProbeMeasurement> | null = null;
  * @param scope Selector of the shell's root.
  */
 export function startLaunchProbe(scope: string): void {
-  measurement = probeSurface(scope, () => {});
+  measurement = probeSurface(scope, () => {}, { readBeforeNow: true });
   measurement.catch(() => undefined);
 }
 

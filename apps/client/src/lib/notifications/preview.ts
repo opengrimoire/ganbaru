@@ -23,7 +23,7 @@ const DAY_MS = 24 * HOUR_MS;
 const DATA: NotificationTarget = { kind: "settings", section: "data" };
 const ABOUT: NotificationTarget = { kind: "settings", section: "about" };
 const INBOX: NotificationTarget = { kind: "invitations", invitationId: null };
-const CHAT: NotificationTarget = { kind: "chat", target: { kind: "reviewQueue" } };
+const CHAT: NotificationTarget = { kind: "settings", section: "data" };
 
 const ALICE: NotificationPerson = { key: "preview-key-alice", name: "Alice", color: null };
 const BOB: NotificationPerson = { key: "preview-key-bob", name: "Bob", color: null };

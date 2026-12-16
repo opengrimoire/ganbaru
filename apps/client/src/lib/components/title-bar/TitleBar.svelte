@@ -42,6 +42,7 @@
   import { MUSIC_HOST_OPEN_EVENT } from "$lib/music/host-window";
   import { preloadQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
   import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
+  import { getNotificationsLauncher } from "$lib/stores/notifications-launcher.svelte";
   import { quickNotesOpenApplies, startQuickNotesOpen, type QuickNotesOpenRequest, type TitleBarSurfaces } from "./quick-notes-open";
 
   let {
@@ -91,6 +92,7 @@
   const settingsLauncher = getSettingsLauncher();
   const onboardingReplay = getOnboardingReplay();
   const quickNotesLauncher = getQuickNotesLauncher();
+  const notificationsLauncher = getNotificationsLauncher();
   const themeEditor = getThemeEditor();
   let perfPinned = $state(false);
   /** The Quick notes open waiting for its first snapshot. */
@@ -172,6 +174,16 @@
     showThemeQuickSwitcher = false;
     settingsLauncher.close();
   }
+
+  // A summary system notification asks for the notifications list; the list opens like its button would.
+  $effect(() => {
+    const request = notificationsLauncher.request;
+    if (!request) return;
+    untrack(() => {
+      notificationsLauncher.consume(request);
+      if (isHostWindow && !lockedByThemeEditor) openNotifications();
+    });
+  });
 
   // A note opened from outside the title bar, such as by a reminder notification, needs the panel showing first. An
   // open that another surface cancels drops the request, so a later manual open does not jump to that note.

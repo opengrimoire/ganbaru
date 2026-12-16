@@ -21,7 +21,7 @@ The notifications button gathers what waits for the person in one place, so an i
 | People waiting for approval to join, and offers to take over a shared space (desktop) | Settings > Contacts > Invitations |
 | Contact requests received | Settings > Contacts |
 | Chat mentions and direct messages from other people | The message |
-| Agent work that needs an answer or a review | The reply thread, or the review queue |
+| Agent work that needs an answer or a review | The reply thread; a summary of several opens this list |
 | Mentions of the person in Notes | The block |
 | Sync conflicts, late changes, contested authority, and a recovery kit not saved yet | Settings > Data |
 | A failed automatic backup | Settings > Data |

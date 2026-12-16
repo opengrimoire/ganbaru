@@ -358,7 +358,8 @@ pub enum ChatNotificationTarget {
         reply_thread_id: String,
         assignment_id: String,
     },
-    ReviewQueue,
+    /// The notifications list, for a summary of several agent events.
+    Notifications,
     /// A message in a channel or its reply thread, or in a direct conversation when
     /// `channel_id` is `None`. `title` names a direct conversation until its pane reads it.
     #[serde(rename_all = "camelCase")]
@@ -385,7 +386,7 @@ impl ChatNotificationTarget {
             } => [project_id, channel_id, reply_thread_id, assignment_id]
                 .iter()
                 .all(|id| !id.is_empty() && id.len() <= MAX_CHAT_NOTIFICATION_ID_BYTES),
-            Self::ReviewQueue => true,
+            Self::Notifications => true,
             Self::Message {
                 project_id,
                 conversation_id,
@@ -982,9 +983,9 @@ mod notification_bounds_tests {
             serde_json::to_value(&assignment).unwrap()["replyThreadId"],
             "thread-1"
         );
-        let queue: ChatNotificationTarget =
-            serde_json::from_value(serde_json::json!({ "kind": "reviewQueue" })).unwrap();
-        assert_eq!(queue, ChatNotificationTarget::ReviewQueue);
+        let list: ChatNotificationTarget =
+            serde_json::from_value(serde_json::json!({ "kind": "notifications" })).unwrap();
+        assert_eq!(list, ChatNotificationTarget::Notifications);
         assert!(
             serde_json::from_value::<ChatNotificationTarget>(
                 serde_json::json!({ "kind": "thread" })
@@ -1004,7 +1005,7 @@ mod notification_bounds_tests {
         assert!(target("a".repeat(MAX_CHAT_NOTIFICATION_ID_BYTES)).is_valid());
         assert!(!target("a".repeat(MAX_CHAT_NOTIFICATION_ID_BYTES + 1)).is_valid());
         assert!(!target(String::new()).is_valid());
-        assert!(ChatNotificationTarget::ReviewQueue.is_valid());
+        assert!(ChatNotificationTarget::Notifications.is_valid());
     }
 
     #[test]

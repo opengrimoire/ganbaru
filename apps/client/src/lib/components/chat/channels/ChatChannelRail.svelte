@@ -29,7 +29,7 @@
   import X from "@lucide/svelte/icons/x";
   import type { ChatChannelRead, ChatMessageSearchResultRead } from "$lib/chat/contracts";
   import { canStartPrivateConversation, listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
-  import { channelAttentionMarker, channelUnreadBadge, reviewQueueCount } from "$lib/chat/review-queue/model";
+  import { channelAttentionMarker, channelUnreadBadge } from "$lib/chat/review-queue/model";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import {
     moveChatChannelToSection,
@@ -64,7 +64,6 @@
   import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
   import type { PrivateChannelRowArgs, PrivateRowAction, PrivateRowArgs } from "./ChatPrivateConversationsSection.svelte";
   import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
-  import ChatReviewQueueSection from "./ChatReviewQueueSection.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import { placedNextTo, starredSiblingGroups, steppedBy, type SidebarDropPlacement } from "$lib/utils/sidebar-order";
   import { createSidebarOrderDrag } from "$lib/utils/sidebar-order-drag.svelte";
@@ -166,9 +165,6 @@
   let newSectionName = $state("");
   let creatingSection = $state(false);
   let channelsCollapsed = $state(false);
-  let reviewQueueCollapsed = $state(false);
-  /** Answers, approvals, and reviews waiting across every project; failures are marked on channels instead. */
-  const reviewQueueTotal = $derived(reviewQueueCount(chat.reviewQueue));
   let archiveCandidate = $state<ChatChannelRead | null>(null);
   let deleteSectionCandidate = $state<ChatSidebarSection | null>(null);
   let railError = $state<string | null>(null);
@@ -1000,20 +996,6 @@
             {#if messageSearch.status === "failed"}<Notice class="mx-2 mb-1 px-2 py-1 text-xs" message={messageSearch.error} />
             {:else if messageSearch.status === "ready" && messageSearchResults.length === 0}<p class="px-2 py-1 text-xs text-muted-foreground">{t("chat.organization.noMessageSearchResults")}</p>{/if}
           </section>
-        {:else}
-          {#if reviewQueueTotal > 0}
-            <section class="channel-section" aria-label={t("chat.reviewQueue.label", reviewQueueTotal)} data-chat-review-queue>
-              <div class="section-heading">
-                <button type="button" class="section-toggle" class:collapsed={reviewQueueCollapsed} aria-label={sectionToggleLabel(t("chat.reviewQueue.heading"), reviewQueueCollapsed)} aria-expanded={!reviewQueueCollapsed} onclick={() => { reviewQueueCollapsed = !reviewQueueCollapsed; }}>
-                  <span use:overflowTooltip={t("chat.reviewQueue.heading")}>{t("chat.reviewQueue.heading")}</span>
-                  {#if reviewQueueCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
-                </button>
-              </div>
-              {#if !reviewQueueCollapsed}
-                <ChatReviewQueueSection {panel} onOpened={() => { if (panel) onCollapse(); }} />
-              {/if}
-            </section>
-          {/if}
         {/if}
         <section class="channel-section" role="group" data-chat-section-drop="" class:rail-drop-section={touchDropSectionId === null} ondragover={handleSectionDragOver} ondrop={(event) => handleDrop(event, null)}>
           <div class="section-heading">

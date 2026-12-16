@@ -70,14 +70,14 @@ describe("chat notification text", () => {
       title: "3 waiting",
       body: "1 answer + 2 review",
       openLabel: "Open list",
-      target: { kind: "reviewQueue" },
+      target: { kind: "notifications" },
     });
   });
 });
 
 describe("chat notification target parsing", () => {
   it("accepts both target shapes and drops unknown fields", () => {
-    expect(parseChatNotificationTarget({ kind: "reviewQueue", extra: 1 })).toEqual({ kind: "reviewQueue" });
+    expect(parseChatNotificationTarget({ kind: "notifications", extra: 1 })).toEqual({ kind: "notifications" });
     expect(parseChatNotificationTarget({
       kind: "assignment",
       projectId: "p",

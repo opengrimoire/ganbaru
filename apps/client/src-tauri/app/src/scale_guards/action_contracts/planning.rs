@@ -16,7 +16,7 @@ use ganbaru_calendar::events::preview::{
     PreviewHost, PreviewRequest, PreviewResponse, ReviewContext, preview_edit,
 };
 use ganbaru_calendar::events::scope::DeviceDate;
-use ganbaru_calendar::reads::native_window::NativeCalendarWindow;
+use ganbaru_calendar::reads::native_window::{self, NativeCalendarWindow, WindowPurpose};
 use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_projects::ProjectOptionalDataKind;
 use ganbaru_projects::reorder::{ProjectReorderRequest, ReorderItem, TaskOrderAxis, reorder_item};
@@ -131,13 +131,29 @@ pub(super) async fn android_reconcile(run: &mut Run) -> u64 {
     let end = run.clock.date_in_months(RECONCILE_MONTHS);
     let window = notification_window(run, &start, &end).await;
     let deliveries = native_deliveries(&window, run.clock.now_ms);
+    let full = untrimmed_notification_window(run, &start, &end).await;
+    let all_deliveries = native_deliveries(&full, run.clock.now_ms);
     let planned = planned_events(run);
     assert!(
-        deliveries.len() >= planned as usize,
-        "every planned event is in the window with its reminder"
+        all_deliveries.len() >= planned as usize,
+        "every planned event is in the whole window with its reminder"
     );
     let kept = deliveries.len().min(MAX_NATIVE_DELIVERIES);
+    let expected_kept = all_deliveries.len().min(MAX_NATIVE_DELIVERIES);
+    assert_eq!(
+        deliveries[..kept],
+        all_deliveries[..expected_kept],
+        "the window holds every delivery among the earliest the scheduler keeps"
+    );
+    if all_deliveries.len() > MAX_NATIVE_DELIVERIES {
+        assert!(
+            window.occurrences.len() < full.occurrences.len(),
+            "the window leaves out occurrences whose deliveries the scheduler drops"
+        );
+    }
     run.fact("plannedEvents", u64::from(planned));
+    run.fact("deliveriesInWholeWindow", all_deliveries.len() as u64);
+    run.fact("occurrencesInWholeWindow", full.occurrences.len() as u64);
     run.fact("deliveriesBeforeCap", deliveries.len() as u64);
     run.fact("deliveriesKept", kept as u64);
     if let Some(last) = deliveries[..kept].last() {
@@ -245,19 +261,44 @@ async fn plan_events_ahead(run: &mut Run) {
     }
 }
 
+/// The notification read, with its deliveries counted from the seeded clock instead of the wall
+/// clock, so a run on another day keeps the same occurrences.
 async fn notification_window(run: &mut Run, start: &str, end: &str) -> NativeCalendarWindow {
     let request = calendar_window_request(start, end, &run.zone, false);
     let pool = run.pool.clone();
+    let now_ms = run.clock.now_ms;
     let window = run
         .calls
         .call(
             &pool,
             "calendar notification window",
-            ganbaru_calendar::reads::load_native_notification_window(&pool, request),
+            ganbaru_calendar::reads::load_native_notification_window_at(&pool, request, now_ms),
         )
         .await;
     record_window_rows(run, &window);
     window
+}
+
+/// The same notification window with every occurrence, outside the measured calls: the reference
+/// the kept deliveries are checked against.
+async fn untrimmed_notification_window(run: &Run, start: &str, end: &str) -> NativeCalendarWindow {
+    let zone = done("seeded zone", ganbaru_civil_time::zone(&run.zone));
+    let window = done("notification window", Window::new(start, end, &zone));
+    let mut connection = done("acquire", run.pool.acquire().await);
+    let source = done(
+        "read the whole notification window",
+        native_window::read(
+            &mut connection,
+            &window,
+            WindowPurpose::Notifications,
+            false,
+        )
+        .await,
+    );
+    done(
+        "expand the whole notification window",
+        source.expand(&window),
+    )
 }
 
 /// Records the rows that cross to the frontend beside the occurrences of a window: the events
@@ -596,21 +637,20 @@ async fn commit_edit(
 }
 
 /// One snapshot request of the Focus owner (`src-tauri/app/src/pomodoro/native_runtime.rs`),
-/// which observes the Calendar in its own write transaction and then reads the snapshot. The
-/// response here is the snapshot, without the small in-memory fields the owner adds to it.
+/// which only reads: Calendar edits reconcile through the owner's invalidation wake. The response
+/// here is the snapshot, without the small in-memory fields the owner adds to it.
 pub(super) async fn focus_snapshot(run: &mut Run) -> u64 {
     let snapshot = focus_snapshot_request(run).await;
     assert!(snapshot.run.is_none(), "no Focus run is open");
     1
 }
 
-/// The observe and read pair behind every Focus snapshot request.
+/// The read behind every Focus snapshot request.
 pub(super) async fn focus_snapshot_request(run: &mut Run) -> FocusExecutionSnapshot {
     let pool = run.pool.clone();
     let now = run.clock.now_ms;
     run.calls
         .call(&pool, "focus snapshot request", async {
-            observe_focus(&pool, FocusObservation::CalendarChanged, now).await?;
             focus_read_execution_snapshot(&pool, now)
                 .await
                 .map_err(|error| format!("{error:?}"))
@@ -628,6 +668,18 @@ pub(super) async fn focus_recovery(run: &mut Run) {
                 .await
                 .map_err(|error| format!("{error:?}"))?;
             observe_focus(&pool, FocusObservation::Recover, now).await
+        })
+        .await;
+}
+
+/// The heartbeat of the Focus owner's first tick, which follows the recovery in the same tick
+/// because attaching leaves no reconciled day.
+pub(super) async fn focus_first_heartbeat(run: &mut Run) {
+    let pool = run.pool.clone();
+    let now = run.clock.now_ms;
+    run.calls
+        .native(&pool, "focus first heartbeat", async {
+            observe_focus(&pool, FocusObservation::Heartbeat, now).await
         })
         .await;
 }

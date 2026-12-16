@@ -11,7 +11,7 @@ use ganbaru_calendar::recurrence::canonical::Window;
 use ganbaru_civil_time as civil_time;
 use std::time::Instant;
 
-pub(crate) const CALENDAR_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+const CALENDAR_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const CALENDAR_EXPANSION_TIMEOUT: Duration = Duration::from_secs(10);
 static CALENDAR_WORKER_GATE: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)));
@@ -303,15 +303,74 @@ fn settled_wake(
     midnight_ms: i64,
     now: i64,
 ) -> CalendarWake {
-    if presence == AssignmentPresence::Absent {
+    let Some(wall_ms) = settled_wall_wake(presence, boundary, midnight_ms) else {
         return CalendarWake::Settled;
-    }
-    let wall_ms = boundary.map_or(midnight_ms, |boundary| boundary.min(midnight_ms));
+    };
     let remaining = u64::try_from(wall_ms.saturating_sub(now).max(1)).unwrap_or(1);
     CalendarWake::At {
         instant: Instant::now() + Duration::from_millis(remaining),
         wall_ms,
     }
+}
+
+/// The wall-clock instant of the check after one that found nothing to change, or `None` when only
+/// an explicit wake runs it again.
+fn settled_wall_wake(
+    presence: AssignmentPresence,
+    boundary: Option<i64>,
+    midnight_ms: i64,
+) -> Option<i64> {
+    (presence != AssignmentPresence::Absent)
+        .then(|| boundary.map_or(midnight_ms, |boundary| boundary.min(midnight_ms)))
+}
+
+/// What one periodic Calendar soundtrack check that changes nothing did and when the next runs.
+#[cfg(all(test, desktop))]
+pub(crate) struct QuietCheck {
+    /// Whether the vault holds a Calendar soundtrack assignment.
+    pub(crate) assignments: bool,
+    /// The wall-clock instant of the next check, or `None` when it waits for an explicit wake.
+    pub(crate) next_wall_ms: Option<i64>,
+}
+
+/// The vault reads of one periodic check of [`Owner::reconcile_calendar_assignment`] at `now`, in
+/// the order it makes them, for a check that finds nothing to change. `assignments` is the
+/// presence an earlier check read, which the check reads again when it is `None`. Fails when the
+/// check would change the session, which takes the owner's write path instead.
+#[cfg(all(test, desktop))]
+pub(crate) async fn quiet_check_vault_work(
+    pool: &SqlitePool,
+    window: &Window,
+    assignments: Option<bool>,
+    now: i64,
+) -> MusicLibraryResult<QuietCheck> {
+    let assignments = match assignments {
+        Some(known) => known,
+        None => assignment_exists(pool).await?,
+    };
+    let presence = if assignments {
+        AssignmentPresence::Present
+    } else {
+        AssignmentPresence::Absent
+    };
+    let refresh_ms = i64::try_from(CALENDAR_REFRESH_INTERVAL.as_millis()).unwrap_or(i64::MAX);
+    let Some((source, automatic_soundscape)) = read_snapshot(pool, window).await? else {
+        return Ok(QuietCheck {
+            assignments,
+            next_wall_ms: Some(now.saturating_add(refresh_ms)),
+        });
+    };
+    let projected = expand(source, window.clone()).await?;
+    let (activation, boundary) = select(&projected, now)?;
+    if activation.is_some() || automatic_soundscape {
+        return Err(MusicLibraryError::conflict(
+            "the Calendar soundtrack check has a change to make",
+        ));
+    }
+    Ok(QuietCheck {
+        assignments,
+        next_wall_ms: settled_wall_wake(presence, boundary, window.end_exclusive_ms),
+    })
 }
 
 /// Whether any Calendar event or work environment carries a soundtrack that chooses something,

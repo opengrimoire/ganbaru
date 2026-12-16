@@ -521,7 +521,7 @@ mod calendar;
 #[cfg(desktop)]
 pub(super) use calendar::CalendarActivationState;
 #[cfg(all(test, desktop))]
-pub(crate) use calendar::{CALENDAR_REFRESH_INTERVAL, read_snapshot};
+pub(crate) use calendar::{quiet_check_vault_work, read_snapshot};
 
 #[cfg(test)]
 mod tests;

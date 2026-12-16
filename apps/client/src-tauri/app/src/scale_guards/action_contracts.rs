@@ -102,7 +102,11 @@ const ACTIONS: &[ActionSpec] = &[
         "occurrences",
         "calendar_events",
     ),
-    bounded("focus-snapshot-no-run", "snapshots", "pomodoro_runs"),
+    bounded(
+        "focus-snapshot-no-run",
+        "snapshots",
+        "pomodoro_execution_state",
+    ),
     whole("projects-workspace-load", "workspace rows", "projects"),
     bounded("project-list-page-1", "tasks", "project_tasks"),
     bounded("project-list-page-5", "tasks", "project_tasks"),

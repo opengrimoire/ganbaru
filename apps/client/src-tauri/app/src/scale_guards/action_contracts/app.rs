@@ -12,8 +12,10 @@ use std::path::Path;
 
 /// The backend calls of a desktop start that read the vault, in their order (`App.svelte` and
 /// `lib/windows/desktop-workspace-readiness.ts`): the project workspace, the Notes shell and
-/// the Chat prewarm (`stores/chat.svelte.ts`), the personal notices, the Focus attachment
-/// (`stores/pomodoro.svelte.ts`, whose orphan cleanup asks for two snapshots), and the week.
+/// the Chat prewarm (`stores/chat.svelte.ts`), the personal notices, the Focus owner's first tick
+/// (`src-tauri/app/src/pomodoro/native_runtime.rs`, which recovers and then writes a heartbeat),
+/// the one read-only snapshot of the Focus attachment (`lib/api/focus.ts`), and the week, which
+/// loads alongside the Focus attachment.
 ///
 /// The frontend sends some of them at once; one connection runs them in turn, so their costs
 /// add up either way. Left out are the reads this contract set does not compose: the calendar
@@ -35,7 +37,7 @@ pub(super) async fn desktop_boot(run: &mut Run) -> u64 {
     content::read_channel(run, channel).await;
     content::personal_notices(run).await;
     planning::focus_recovery(run).await;
-    planning::focus_snapshot_request(run).await;
+    planning::focus_first_heartbeat(run).await;
     planning::focus_snapshot_request(run).await;
     let (start, end) = week_view(run.clock.anchor);
     planning::render_window(run, &start, &end, true).await

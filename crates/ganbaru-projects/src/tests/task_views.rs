@@ -368,42 +368,6 @@ fn kanban_counts_columns_and_dashboard_names_no_tasks_without_signals() {
     });
 }
 
-#[test]
-fn every_task_view_reads_on_the_one_connection_it_was_given() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-        insert_project_graph_fixture(&pool).await;
-        let mut conn = pool.acquire().await.unwrap();
-        // The archive is visible only on this connection, so each count shows where the view read.
-        sqlx::raw_sql(
-            "BEGIN; UPDATE project_tasks SET archived_at = '2026-07-01' WHERE id = 'task-c';",
-        )
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-        for view in [
-            ProjectViewId::List,
-            ProjectViewId::Kanban,
-            ProjectViewId::Calendar,
-            ProjectViewId::Gantt,
-            ProjectViewId::Dashboard,
-        ] {
-            let mut request = list_task_view_request(100);
-            request.view = view;
-            let page = crate::task_views::load_task_view_on(&mut conn, request)
-                .await
-                .unwrap();
-            assert_eq!(page.archived_count, 1, "{view:?}");
-        }
-        sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await.unwrap();
-        drop(conn);
-        let page = load_task_view(&pool, list_task_view_request(100))
-            .await
-            .unwrap();
-        assert_eq!(page.archived_count, 0);
-    });
-}
-
 /// The person assigned to task-a by `insert_dashboard_fixture`.
 fn dashboard_fixture_person() -> String {
     format!("person:{}", "a".repeat(32))

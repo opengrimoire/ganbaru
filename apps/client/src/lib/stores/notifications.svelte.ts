@@ -24,6 +24,14 @@ import {
 } from "$lib/notifications/model";
 import { PolledSource } from "$lib/notifications/polled-source.svelte";
 import { NOTIFICATIONS_PREVIEW, previewNotificationItems } from "$lib/notifications/preview";
+import {
+  firstSeenStorageKey,
+  parseFirstSeen,
+  recordFirstSeen,
+  serializeFirstSeen,
+  withFirstSeen,
+  type FirstSeen,
+} from "$lib/notifications/first-seen";
 import { markRead, parseRead, pruneRead, readStorageKey, serializeRead } from "$lib/notifications/read-state";
 import { getContacts } from "$lib/stores/contacts.svelte";
 import { getInvitations } from "$lib/stores/invitations.svelte";
@@ -37,8 +45,8 @@ import { listenForAutomaticBackupChanges } from "$lib/vault/automatic-backup-eve
 
 /**
  * The notifications panel of the main window: what waits for this person or happened to them, gathered from the
- * features that own it. Nothing is stored except which rows were read on this device, so a row leaves the panel when
- * its feature resolves it. Reminders, Focus changes, and other repeated announcements stay out on purpose; see
+ * features that own it. Nothing is stored except which rows were read on this device and when it first listed a row
+ * without a time of its own, so a row leaves the panel when its feature resolves it. Reminders, Focus changes, and other repeated announcements stay out on purpose; see
  * `docs/features/notifications.md`.
  */
 
@@ -69,10 +77,36 @@ function readStored(): ReadonlySet<string> {
   }
 }
 
+/** When this device first listed each row without a time of its own, for the active vault. */
+function firstSeenStored(): FirstSeen {
+  const vaultId = activeVaultIdentity();
+  if (vaultId === null) return parseFirstSeen(null);
+  try {
+    return parseFirstSeen(localStorage.getItem(firstSeenStorageKey(vaultId)));
+  } catch (cause: unknown) {
+    console.warn("[notifications] first-seen times could not be loaded", cause);
+    return parseFirstSeen(null);
+  }
+}
+
+/** Replaces the first-seen times and stores them for the active vault. */
+function updateFirstSeen(next: FirstSeen): void {
+  if (next === firstSeen) return;
+  firstSeen = next;
+  const vaultId = activeVaultIdentity();
+  if (vaultId === null) return;
+  try {
+    localStorage.setItem(firstSeenStorageKey(vaultId), serializeFirstSeen(next));
+  } catch (cause: unknown) {
+    console.warn("[notifications] first-seen times could not be saved", cause);
+  }
+}
+
 /** Fixes the preview rows' times so their order does not shift while the panel is open. */
 const previewStartedAtMs = Date.now();
 
 let read = $state.raw<ReadonlySet<string>>(readStored());
+let firstSeen = $state.raw<FirstSeen>(firstSeenStored());
 let stopRunning: (() => void) | null = null;
 
 /** Replaces the read marks and stores them for the active vault. */
@@ -88,7 +122,8 @@ function updateRead(next: ReadonlySet<string>): void {
   }
 }
 
-const listed = $derived.by((): NotificationItem[] => {
+/** Every notification as its feature reports it, before rows without a time get the time they were first seen. */
+const gathered = $derived.by((): NotificationItem[] => {
   const inbox = invitations.data;
   return [
     ...(inbox === null ? [] : invitationItems(t, inbox, invitations.now)),
@@ -115,6 +150,7 @@ const listed = $derived.by((): NotificationItem[] => {
     ...(NOTIFICATIONS_PREVIEW ? previewNotificationItems(t, previewStartedAtMs) : []),
   ];
 });
+const listed = $derived(withFirstSeen(gathered, firstSeen));
 
 /** What was read here, plus what was seen in the invitations inbox, which reads the same items. */
 const effectiveRead = $derived.by((): ReadonlySet<string> => {
@@ -220,6 +256,7 @@ function start(): () => void {
   stops.push(onActiveVaultIdentityChange(() => {
     for (const source of polled) source.reset();
     read = readStored();
+    firstSeen = firstSeenStored();
     refresh();
   }));
 
@@ -230,6 +267,9 @@ function start(): () => void {
     $effect(() => {
       updateRead(pruneRead(read, new Set(listed.flatMap((item) => item.keys)), readySources));
     });
+    $effect(() => {
+      updateFirstSeen(recordFirstSeen(firstSeen, gathered, readySources, Date.now()));
+    });
   }));
 
   stopRunning = () => {
@@ -238,6 +278,7 @@ function start(): () => void {
     for (const stop of stops) stop();
   };
   read = readStored();
+  firstSeen = firstSeenStored();
   refresh();
   return stopRunning;
 }

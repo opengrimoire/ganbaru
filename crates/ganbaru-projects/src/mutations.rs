@@ -559,13 +559,13 @@ pub(super) async fn ensure_task_has_no_children(
     Ok(())
 }
 
-pub(super) async fn ensure_project_exists_in_pool(
-    pool: &sqlx::SqlitePool,
+pub(super) async fn ensure_project_exists_in_pool<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
     project_id: &str,
 ) -> Result<(), String> {
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE id = ?")
         .bind(project_id)
-        .fetch_one(pool)
+        .fetch_one(executor)
         .await
         .map_err(|e| format!("check project: {e}"))?;
     if count == 0 {

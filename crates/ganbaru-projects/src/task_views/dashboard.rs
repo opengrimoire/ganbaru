@@ -186,13 +186,13 @@ fn push_stalled(query: &mut sqlx::QueryBuilder<sqlx::Sqlite>, request: &ProjectT
 }
 
 pub(super) async fn dashboard_aggregates(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
 ) -> Result<ProjectDashboardTaskAggregates, String> {
-    let counts = dashboard_counts(pool, request).await?;
+    let counts = dashboard_counts(&mut *conn, request).await?;
     let mut breakdowns = Vec::new();
     for dimension in DIMENSIONS {
-        breakdowns.extend(dashboard_breakdown(pool, request, dimension).await?);
+        breakdowns.extend(dashboard_breakdown(&mut *conn, request, dimension).await?);
     }
     Ok(ProjectDashboardTaskAggregates {
         total: counts.total,
@@ -206,19 +206,20 @@ pub(super) async fn dashboard_aggregates(
         unassigned: counts.unassigned,
         stalled: counts.stalled,
         breakdowns,
-        overdue_task_ids: dashboard_task_ids(pool, request, TaskList::Overdue).await?,
-        blocked_task_ids: dashboard_task_ids(pool, request, TaskList::Blocked).await?,
-        stalled_task_ids: dashboard_task_ids(pool, request, TaskList::Stalled).await?,
-        unscheduled_task_ids: dashboard_task_ids(pool, request, TaskList::Unscheduled).await?,
-        due_days: dashboard_due_days(pool, request).await?,
-        due_task_ids: dashboard_task_ids(pool, request, TaskList::Due).await?,
-        daily_flow: dashboard_daily_flow(pool, request).await?,
-        lead_times: dashboard_lead_times(pool, request).await?,
+        overdue_task_ids: dashboard_task_ids(&mut *conn, request, TaskList::Overdue).await?,
+        blocked_task_ids: dashboard_task_ids(&mut *conn, request, TaskList::Blocked).await?,
+        stalled_task_ids: dashboard_task_ids(&mut *conn, request, TaskList::Stalled).await?,
+        unscheduled_task_ids: dashboard_task_ids(&mut *conn, request, TaskList::Unscheduled)
+            .await?,
+        due_days: dashboard_due_days(&mut *conn, request).await?,
+        due_task_ids: dashboard_task_ids(&mut *conn, request, TaskList::Due).await?,
+        daily_flow: dashboard_daily_flow(&mut *conn, request).await?,
+        lead_times: dashboard_lead_times(&mut *conn, request).await?,
     })
 }
 
 async fn dashboard_counts(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
 ) -> Result<CountRow, String> {
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
@@ -249,7 +250,7 @@ async fn dashboard_counts(
     query.push("), 0) AS stalled FROM matched m JOIN project_statuses s ON s.id = m.status_id");
     query
         .build_query_as::<CountRow>()
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|e| format!("load project dashboard counts: {e}"))
 }
@@ -257,7 +258,7 @@ async fn dashboard_counts(
 /// Counts per value of one dimension over the tasks every other slice matches; a task with several assignees or tags
 /// counts once under each.
 async fn dashboard_breakdown(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
     dimension: ProjectDashboardDimension,
 ) -> Result<Vec<ProjectDashboardBreakdownRow>, String> {
@@ -295,7 +296,7 @@ async fn dashboard_breakdown(
         .push(" GROUP BY 1 ORDER BY 1");
     let rows = query
         .build_query_as::<BreakdownCounts>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project dashboard breakdown: {e}"))?;
     Ok(rows
@@ -325,7 +326,7 @@ fn push_due_window(query: &mut sqlx::QueryBuilder<sqlx::Sqlite>, request: &Proje
 }
 
 async fn dashboard_task_ids(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
     list: TaskList,
 ) -> Result<Vec<String>, String> {
@@ -376,13 +377,13 @@ async fn dashboard_task_ids(
     query.push(" LIMIT ").push_bind(limit);
     query
         .build_query_scalar::<String>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project dashboard task list: {e}"))
 }
 
 async fn dashboard_due_days(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
 ) -> Result<Vec<ProjectDashboardDueDay>, String> {
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
@@ -397,13 +398,13 @@ async fn dashboard_due_days(
     query.push(" GROUP BY m.due_date ORDER BY m.due_date");
     query
         .build_query_as::<ProjectDashboardDueDay>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project dashboard due days: {e}"))
 }
 
 async fn dashboard_daily_flow(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
 ) -> Result<Vec<ProjectDashboardDailyFlow>, String> {
     let local = local_time_modifier(request);
@@ -423,13 +424,13 @@ async fn dashboard_daily_flow(
         .push(" GROUP BY day ORDER BY day");
     query
         .build_query_as::<ProjectDashboardDailyFlow>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project dashboard flow: {e}"))
 }
 
 async fn dashboard_lead_times(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
 ) -> Result<Vec<ProjectDashboardLeadTime>, String> {
     let local = local_time_modifier(request);
@@ -453,14 +454,14 @@ async fn dashboard_lead_times(
         .push_bind(LEAD_TIME_LIMIT);
     query
         .build_query_as::<ProjectDashboardLeadTime>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project dashboard completion times: {e}"))
 }
 
 /// The summaries of the tasks the dashboard names, in no particular order.
 pub(super) async fn dashboard_task_summaries(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     project_id: &str,
     aggregates: &ProjectDashboardTaskAggregates,
 ) -> Result<Vec<ProjectTaskSummaryRow>, String> {
@@ -496,7 +497,7 @@ pub(super) async fn dashboard_task_summaries(
     separated.push_unseparated(")");
     query
         .build_query_as::<ProjectTaskSummaryRow>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project dashboard tasks: {e}"))
 }

@@ -449,7 +449,7 @@ fn push_custom_column_sort(query: &mut sqlx::QueryBuilder<sqlx::Sqlite>, field_i
 }
 
 async fn count_tasks(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
     include_user_filters: bool,
     exact_status_id: Option<&str>,
@@ -461,13 +461,13 @@ async fn count_tasks(
     push_base_filters(&mut query, request, include_user_filters, exact_status_id);
     query
         .build_query_scalar::<i64>()
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|e| format!("count project task view: {e}"))
 }
 
 async fn load_summary_page(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
     exact_status_id: Option<&str>,
     cursor: Option<&str>,
@@ -491,7 +491,7 @@ async fn load_summary_page(
             .push_bind(cursor_id);
         let found = cursor_query
             .build_query_scalar::<i64>()
-            .fetch_one(pool)
+            .fetch_one(&mut *conn)
             .await
             .map_err(|e| format!("validate project task cursor: {e}"))?;
         if found == 0 {
@@ -517,7 +517,7 @@ async fn load_summary_page(
         .push_bind(page_size + 1);
     query
         .build_query_as::<ProjectTaskSummaryRow>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project task view page: {e}"))
 }
@@ -525,7 +525,7 @@ async fn load_summary_page(
 /// The people of every role on tasks `task_ids`, grouped by task and oldest first within each, so
 /// every read lists a task's people in the same order.
 async fn load_people_for_task_ids(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     task_ids: &[String],
 ) -> Result<Vec<ProjectTaskPersonRow>, String> {
     if task_ids.is_empty() {
@@ -541,13 +541,13 @@ async fn load_people_for_task_ids(
     separated.push_unseparated(") ORDER BY task_id, created_at, role, participant_id");
     query
         .build_query_as::<ProjectTaskPersonRow>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project task people: {e}"))
 }
 
 async fn load_rows_for_task_ids<T>(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     select_prefix: &str,
     task_column: &str,
     task_ids: &[String],
@@ -567,28 +567,34 @@ where
     separated.push_unseparated(")");
     query
         .build_query_as::<T>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project task window relationships: {e}"))
 }
 
 async fn attach_window_relationships(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     page: &mut ProjectTaskViewPage,
 ) -> Result<(), String> {
     let task_ids: Vec<String> = page.tasks.iter().map(|task| task.id.clone()).collect();
     page.task_tag_links = load_rows_for_task_ids(
-        pool,
+        &mut *conn,
         "SELECT * FROM project_task_tag_links",
         "task_id",
         &task_ids,
     )
     .await?;
-    page.task_people = load_people_for_task_ids(pool, &task_ids).await?;
-    page.custom_field_values =
-        load_rows_for_task_ids(pool, CUSTOM_FIELD_VALUES_SQL, "value.task_id", &task_ids).await?;
+    page.task_people = load_people_for_task_ids(&mut *conn, &task_ids).await?;
+    page.custom_field_values = load_rows_for_task_ids(
+        &mut *conn,
+        CUSTOM_FIELD_VALUES_SQL,
+        "value.task_id",
+        &task_ids,
+    )
+    .await?;
     page.custom_field_option_values =
-        load_rows_for_task_ids(pool, SELECTED_OPTIONS_SQL, "value.task_id", &task_ids).await?;
+        load_rows_for_task_ids(&mut *conn, SELECTED_OPTIONS_SQL, "value.task_id", &task_ids)
+            .await?;
     if !task_ids.is_empty() {
         let mut dependency_query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
             "SELECT * FROM project_task_dependencies WHERE blocking_task_id IN (",
@@ -609,12 +615,12 @@ async fn attach_window_relationships(
         }
         page.dependencies = dependency_query
             .build_query_as::<ProjectTaskDependencyRow>()
-            .fetch_all(pool)
+            .fetch_all(&mut *conn)
             .await
             .map_err(|e| format!("load project task window dependencies: {e}"))?;
     }
     page.event_links = load_rows_for_task_ids(
-        pool,
+        &mut *conn,
         "SELECT * FROM project_task_event_links",
         "task_id",
         &task_ids,
@@ -654,7 +660,7 @@ struct CustomColumnAggregateRow {
 
 /// Compute footer reductions with the same filters as the query, before any cursor or task cap.
 async fn list_column_calculations(
-    pool: &sqlx::SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     request: &ProjectTaskViewRequest,
 ) -> Result<Vec<ProjectTaskColumnCalculations>, String> {
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
@@ -668,7 +674,7 @@ async fn list_column_calculations(
         FROM matched");
     let row = query
         .build_query_as::<ListColumnAggregateRow>()
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|e| format!("calculate project columns: {e}"))?;
     let mut result = Vec::new();
@@ -714,7 +720,7 @@ async fn list_column_calculations(
         WHERE f.project_id = ").push_bind(&request.project_id).push(" GROUP BY f.id ORDER BY f.order_key, f.id");
     let custom = fields
         .build_query_as::<CustomColumnAggregateRow>()
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("calculate project custom columns: {e}"))?;
     result.extend(
@@ -733,20 +739,34 @@ async fn list_column_calculations(
     Ok(result)
 }
 
+/// One page of a project's task view. The whole read runs on one connection, so it waits for the
+/// vault's only connection once instead of once per statement while background reads take turns.
 pub async fn load_task_view(
     pool: &sqlx::SqlitePool,
     request: ProjectTaskViewRequest,
 ) -> Result<ProjectTaskViewPage, String> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| format!("load project task view: {e}"))?;
+    load_task_view_on(&mut conn, request).await
+}
+
+/// [`load_task_view`] on the connection `conn`.
+pub(crate) async fn load_task_view_on(
+    conn: &mut sqlx::SqliteConnection,
+    request: ProjectTaskViewRequest,
+) -> Result<ProjectTaskViewPage, String> {
     validate_task_view_request(&request)?;
-    ensure_project_exists_in_pool(pool, request.project_id.trim()).await?;
-    let total_count = count_tasks(pool, &request, false, None).await?;
-    let matched_count = count_tasks(pool, &request, true, None).await?;
+    ensure_project_exists_in_pool(&mut *conn, request.project_id.trim()).await?;
+    let total_count = count_tasks(&mut *conn, &request, false, None).await?;
+    let matched_count = count_tasks(&mut *conn, &request, true, None).await?;
     let mut archived_request = request.clone();
     archived_request.view = ProjectViewId::List;
     archived_request.show_archived = true;
-    let all_count = count_tasks(pool, &archived_request, false, None).await?;
+    let all_count = count_tasks(&mut *conn, &archived_request, false, None).await?;
     archived_request.show_archived = false;
-    let active_count = count_tasks(pool, &archived_request, false, None).await?;
+    let active_count = count_tasks(&mut *conn, &archived_request, false, None).await?;
     let mut page = ProjectTaskViewPage {
         project_id: request.project_id.clone(),
         view: request.view,
@@ -769,14 +789,14 @@ pub async fn load_task_view(
             "SELECT * FROM project_tags WHERE project_id = ? ORDER BY order_key, id",
         )
         .bind(&request.project_id)
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project task view tags: {e}"))?,
         custom_fields: sqlx::query_as::<_, ProjectCustomFieldRow>(
             "SELECT * FROM project_custom_fields WHERE project_id = ? ORDER BY order_key, id",
         )
         .bind(&request.project_id)
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project task view custom fields: {e}"))?,
         custom_field_options: sqlx::query_as::<_, ProjectCustomFieldOptionRow>(
@@ -785,7 +805,7 @@ pub async fn load_task_view(
              WHERE f.project_id = ? ORDER BY o.field_id, o.order_key, o.id",
         )
         .bind(&request.project_id)
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("load project task view custom field options: {e}"))?,
     };
@@ -807,7 +827,7 @@ pub async fn load_task_view(
             separated.push_unseparated(")");
             page.matched_event_ids = query
                 .build_query_scalar::<String>()
-                .fetch_all(pool)
+                .fetch_all(&mut *conn)
                 .await
                 .map_err(|e| format!("load project calendar task matches: {e}"))?;
             return Ok(page);
@@ -821,16 +841,22 @@ pub async fn load_task_view(
                  ORDER BY order_key, id",
             )
             .bind(&request.project_id)
-            .fetch_all(pool)
+            .fetch_all(&mut *conn)
             .await
             .map_err(|e| format!("load project Kanban statuses: {e}"))?;
             let page_size = request.page_size.min(KANBAN_COLUMN_PAGE_SIZE_MAX);
             for status_id in status_ids {
-                let count = count_tasks(pool, &request, true, Some(&status_id)).await?;
+                let count = count_tasks(&mut *conn, &request, true, Some(&status_id)).await?;
                 let cursor = request.column_cursors.get(&status_id).map(String::as_str);
-                let mut rows =
-                    load_summary_page(pool, &request, Some(&status_id), cursor, page_size, false)
-                        .await?;
+                let mut rows = load_summary_page(
+                    &mut *conn,
+                    &request,
+                    Some(&status_id),
+                    cursor,
+                    page_size,
+                    false,
+                )
+                .await?;
                 let next_cursor = if rows.len() as i64 > page_size {
                     rows.truncate(page_size as usize);
                     rows.last().map(|task| task.id.clone())
@@ -846,15 +872,16 @@ pub async fn load_task_view(
             }
         }
         ProjectViewId::Dashboard => {
-            let aggregates = dashboard_aggregates(pool, &request).await?;
-            page.tasks = dashboard_task_summaries(pool, &request.project_id, &aggregates).await?;
+            let aggregates = dashboard_aggregates(&mut *conn, &request).await?;
+            page.tasks =
+                dashboard_task_summaries(&mut *conn, &request.project_id, &aggregates).await?;
             page.aggregates = Some(aggregates);
         }
         ProjectViewId::Gantt => {
             let mut gantt_request = request.clone();
             gantt_request.page_size = GANTT_LAYOUT_TASK_LIMIT;
             let mut rows = load_summary_page(
-                pool,
+                &mut *conn,
                 &gantt_request,
                 None,
                 None,
@@ -866,10 +893,10 @@ pub async fn load_task_view(
             page.tasks = rows;
         }
         ProjectViewId::List => {
-            page.column_calculations = list_column_calculations(pool, &request).await?;
+            page.column_calculations = list_column_calculations(&mut *conn, &request).await?;
             let page_size = request.page_size.min(LIST_PAGE_SIZE_MAX);
             let mut rows = load_summary_page(
-                pool,
+                &mut *conn,
                 &request,
                 None,
                 request.cursor.as_deref(),
@@ -884,7 +911,7 @@ pub async fn load_task_view(
             page.tasks = rows;
         }
     }
-    attach_window_relationships(pool, &mut page).await?;
+    attach_window_relationships(&mut *conn, &mut page).await?;
     Ok(page)
 }
 
@@ -899,14 +926,26 @@ pub(crate) const RELATED_TASKS_FILTER: &str = "+t.project_id = ? AND t.id IN (
        UNION SELECT d.blocking_task_id FROM project_task_dependencies d WHERE d.blocked_task_id = ?
      ) ORDER BY t.section_order_key, t.created_at LIMIT 200";
 
+/// A task with what its detail shows beside it, read on one connection like [`load_task_view`].
 pub async fn load_task_detail(
     pool: &sqlx::SqlitePool,
+    task_id: &str,
+) -> Result<ProjectTaskDetailData, String> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| format!("load project task detail: {e}"))?;
+    load_task_detail_on(&mut conn, task_id).await
+}
+
+async fn load_task_detail_on(
+    conn: &mut sqlx::SqliteConnection,
     task_id: &str,
 ) -> Result<ProjectTaskDetailData, String> {
     require_non_empty(task_id.trim(), "task_id")?;
     let task = sqlx::query_as::<_, ProjectTaskRow>("SELECT * FROM project_tasks WHERE id = ?")
         .bind(task_id.trim())
-        .fetch_optional(pool)
+        .fetch_optional(&mut *conn)
         .await
         .map_err(|e| format!("load project task detail: {e}"))?
         .ok_or_else(|| "project task not found".to_string())?;
@@ -920,37 +959,37 @@ pub async fn load_task_detail(
     .bind(task_id.trim())
     .bind(task_id.trim())
     .bind(task_id.trim())
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("load related project task summaries: {e}"))?;
     let checklist_items = sqlx::query_as::<_, ProjectChecklistItemRow>(
         "SELECT * FROM project_checklist_items WHERE task_id = ? ORDER BY order_key, id",
     )
     .bind(task_id.trim())
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("load project task checklist detail: {e}"))?;
     let tags = sqlx::query_as::<_, ProjectTagRow>(
         "SELECT * FROM project_tags WHERE project_id = ? ORDER BY order_key, id",
     )
     .bind(&project_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("load project task detail tags: {e}"))?;
     let task_ids = vec![task_id.trim().to_string()];
     let task_tag_links = load_rows_for_task_ids(
-        pool,
+        &mut *conn,
         "SELECT * FROM project_task_tag_links",
         "task_id",
         &task_ids,
     )
     .await?;
-    let task_people = load_people_for_task_ids(pool, &task_ids).await?;
+    let task_people = load_people_for_task_ids(&mut *conn, &task_ids).await?;
     let custom_fields = sqlx::query_as::<_, ProjectCustomFieldRow>(
         "SELECT * FROM project_custom_fields WHERE project_id = ? ORDER BY order_key, id",
     )
     .bind(&project_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("load project task detail custom fields: {e}"))?;
     let custom_field_options = sqlx::query_as::<_, ProjectCustomFieldOptionRow>(
@@ -959,24 +998,30 @@ pub async fn load_task_detail(
          WHERE f.project_id = ? ORDER BY o.field_id, o.order_key, o.id",
     )
     .bind(&project_id)
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("load project task detail custom field options: {e}"))?;
-    let custom_field_values =
-        load_rows_for_task_ids(pool, CUSTOM_FIELD_VALUES_SQL, "value.task_id", &task_ids).await?;
+    let custom_field_values = load_rows_for_task_ids(
+        &mut *conn,
+        CUSTOM_FIELD_VALUES_SQL,
+        "value.task_id",
+        &task_ids,
+    )
+    .await?;
     let custom_field_option_values =
-        load_rows_for_task_ids(pool, SELECTED_OPTIONS_SQL, "value.task_id", &task_ids).await?;
+        load_rows_for_task_ids(&mut *conn, SELECTED_OPTIONS_SQL, "value.task_id", &task_ids)
+            .await?;
     let dependencies = sqlx::query_as::<_, ProjectTaskDependencyRow>(
         "SELECT * FROM project_task_dependencies
          WHERE blocking_task_id = ? OR blocked_task_id = ? ORDER BY created_at",
     )
     .bind(task_id.trim())
     .bind(task_id.trim())
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("load project task detail dependencies: {e}"))?;
     let event_links = load_rows_for_task_ids(
-        pool,
+        &mut *conn,
         "SELECT * FROM project_task_event_links",
         "task_id",
         &task_ids,
@@ -987,7 +1032,7 @@ pub async fn load_task_detail(
          ORDER BY occurred_at DESC, id DESC LIMIT 100",
     )
     .bind(task_id.trim())
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .map_err(|e| format!("load project task detail history: {e}"))?;
     Ok(ProjectTaskDetailData {

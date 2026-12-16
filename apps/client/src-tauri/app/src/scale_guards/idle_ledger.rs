@@ -10,6 +10,10 @@
 //!
 //! - Wakes: how often the owner ran. The Focus owner also wakes every second of a running run to
 //!   refresh its presentation, which touches neither the vault nor a process and is left out.
+//!   The Music owner ticks every 250 ms without touching the vault, which is left out too; its
+//!   wakes are its Calendar soundtrack checks. Seeded vaults have no Calendar soundtrack, so the
+//!   check it runs as it starts settles it, and only an open Focus run keeps it on its short
+//!   interval.
 //!   The sync service's wakes are its passes: the check that ends a commit's debounce counts its
 //!   statements but no wake.
 //! - SQL: statements SQLite ran, without the `BEGIN` and `COMMIT` around them.
@@ -23,8 +27,7 @@
 //! # Vaults
 //!
 //! The standalone vault is the seeded one, on `tiny` in the normal gate and on `y1` in an ignored
-//! test. Both give the same counts except for the Focus owner, whose day has no Focus event on
-//! `tiny` and therefore no event details to read. None of this work may grow with the vault. The
+//! test. Both give the same counts, and none of this work may grow with the vault. The
 //! paired vault is a small phone vault enrolled with a served coordinator, because its passes
 //! need the device keys of a real pairing. It follows the coordinator, has no shared space, and
 //! has nothing to send. The normal gate runs its first minutes, and ignored tests the whole hours.
@@ -666,6 +669,15 @@ struct HourVault<'a> {
     paired: Option<&'a PairedVault>,
 }
 
+/// The local day the Music owner's Calendar soundtrack check reads at `now`.
+fn music_window(now: i64, zone: &jiff::tz::TimeZone) -> Window {
+    let date = ganbaru_civil_time::instant_to_local(now, zone)
+        .expect("local day")
+        .date()
+        .to_string();
+    Window::new(&date, &date, zone).expect("soundtrack window")
+}
+
 /// The first moment of the hour: noon of the last seeded day, when no seeded Focus block runs.
 fn hour_start() -> i64 {
     SeedOptions::standalone(SeedProfile::Tiny)
@@ -710,7 +722,17 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
     let zone = ganbaru_civil_time::system_zone().expect("device zone");
     let mut next_distraction = start + millis(distraction_runtime::OBSERVATION_INTERVAL);
     let mut distraction_rules_read = false;
-    let mut next_music = start + millis(music_runtime::CALENDAR_REFRESH_INTERVAL);
+    // The Music owner checks the Calendar soundtrack as it starts, which reads whether the vault
+    // has an assignment, and then sleeps until the wake that check scheduled.
+    let boot_check =
+        music_runtime::quiet_check_vault_work(&pool, &music_window(start, &zone), None, start)
+            .await
+            .expect("first soundtrack check");
+    assert!(
+        !boot_check.assignments,
+        "seeded vaults have no Calendar soundtrack"
+    );
+    let mut next_music = boot_check.next_wall_ms;
     let mut next_contacts = start + millis(requests::INITIAL_POLL_DELAY);
     let mut next_collaboration = start + millis(collaboration::RESTING_INTERVAL);
     let mut next_backup = start + millis(automatic_backup::STARTUP_DELAY);
@@ -719,7 +741,7 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
         let wakes = [
             (focus.next_wake(), Owner::Focus),
             (next_distraction, Owner::Distraction),
-            (next_music, Owner::Music),
+            (next_music.unwrap_or(i64::MAX), Owner::Music),
             (next_contacts, Owner::Contacts),
             (next_collaboration, Owner::Collaboration),
             (next_backup, Owner::Backup),
@@ -758,17 +780,20 @@ async fn idle_span(vault: HourVault<'_>, focus_run: bool, span_ms: i64) -> Ledge
                 writes
             }
             Owner::Music => {
-                next_music = now + millis(music_runtime::CALENDAR_REFRESH_INTERVAL);
+                // Only an open Focus run keeps the check on its short interval.
+                assert!(
+                    focus_run,
+                    "a settled soundtrack check waits for an explicit wake"
+                );
                 meter.cost(owner).wakes += 1;
-                let date = ganbaru_civil_time::instant_to_local(now, &zone)
-                    .expect("local day")
-                    .date()
-                    .to_string();
-                let window = Window::new(&date, &date, &zone).expect("soundtrack window");
-                let (source, writes) = meter
-                    .run(owner, music_runtime::read_calendar_snapshot(&pool, &window))
+                let window = music_window(now, &zone);
+                let (check, writes) = meter
+                    .run(
+                        owner,
+                        music_runtime::quiet_check_vault_work(&pool, &window, Some(false), now),
+                    )
                     .await;
-                assert_eq!(source.expect("read soundtrack window").is_none(), focus_run);
+                next_music = check.expect("soundtrack check").next_wall_ms;
                 writes
             }
             Owner::Contacts => {
@@ -904,16 +929,12 @@ const STANDALONE_IDLE: Ledger = [
     cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(720, 7, 0, 0, 0, 0),
-    cost(720, 6_480, 0, 0, 0, 0),
+    cost(0, 0, 0, 0, 0, 0),
     cost(119, 119, 0, 0, 0, 0),
     cost(60, 300, 60, 0, 0, 0),
     cost(60, 660, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
 ];
-
-/// The Focus row of [`STANDALONE_IDLE`] on `y1`, where each heartbeat also reads the details of the
-/// Focus events of the day in six statements. Target: none.
-const Y1_IDLE_FOCUS: Cost = cost(240, 2_640, 240, 0, 0, 0);
 
 /// The heartbeats of an open run stay. The sync passes they wake have no device to reach, and the
 /// other owners have the targets of [`STANDALONE_IDLE`].
@@ -931,11 +952,11 @@ const STANDALONE_FOCUS: Ledger = [
 /// Target: the long poll and a fallback pass each minute are the only sync work, and in the
 /// background there is none.
 const PAIRED_IDLE: Ledger = [
-    cost(240, 1_200, 240, 0, 0, 0),
+    cost(240, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
-    cost(720, 2_160, 0, 0, 0, 0),
-    cost(47, 13_541, 0, 0, 524, 47),
+    cost(720, 7, 0, 0, 0, 0),
+    cost(0, 0, 0, 0, 0, 0),
+    cost(29, 8_237, 0, 0, 417, 29),
     cost(60, 120, 0, 0, 0, 0),
     cost(60, 540, 60, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -945,7 +966,7 @@ const PAIRED_IDLE: Ledger = [
 const PAIRED_FOCUS: Ledger = [
     cost(240, 9_906, 482, 0, 0, 2),
     cost(240, 0, 0, 240, 0, 0),
-    cost(720, 10_080, 0, 0, 0, 0),
+    cost(720, 7, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
     cost(49, 15_002, 6, 0, 536, 49),
     cost(60, 120, 0, 0, 0, 0),
@@ -958,7 +979,7 @@ const PAIRED_IDLE_GATE: Ledger = [
     cost(20, 0, 0, 0, 0, 0),
     cost(0, 0, 0, 0, 0, 0),
     cost(60, 7, 0, 0, 0, 0),
-    cost(60, 180, 0, 0, 0, 0),
+    cost(0, 0, 0, 0, 0, 0),
     cost(2, 568, 0, 0, 34, 2),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 5, 0, 0, 0),
@@ -977,7 +998,7 @@ const PAIRED_FOCUS_GATE: Ledger = [
     cost(1, 0, 0, 0, 0, 0),
 ];
 
-fn check_standalone(profile: SeedProfile, expected_idle: Ledger) {
+fn check_standalone(profile: SeedProfile) {
     let idle = standalone_hour(profile, false);
     print_ledger(&format!("standalone {profile:?}, idle hour"), &idle);
     let focus = standalone_hour(profile, true);
@@ -985,21 +1006,19 @@ fn check_standalone(profile: SeedProfile, expected_idle: Ledger) {
         &format!("standalone {profile:?}, hour of an open Focus run"),
         &focus,
     );
-    assert_eq!(idle, expected_idle);
+    assert_eq!(idle, STANDALONE_IDLE);
     assert_eq!(focus, STANDALONE_FOCUS);
 }
 
 #[test]
 fn an_idle_hour_costs_what_the_ledger_lists() {
-    check_standalone(SeedProfile::Tiny, STANDALONE_IDLE);
+    check_standalone(SeedProfile::Tiny);
 }
 
 #[test]
 #[ignore = "reads the y1 vault thousands of times; run it to fill the performance scoreboard"]
 fn an_idle_hour_of_a_year_old_vault_costs_what_the_ledger_lists() {
-    let mut expected_idle = STANDALONE_IDLE;
-    expected_idle[0] = Y1_IDLE_FOCUS;
-    check_standalone(SeedProfile::Y1, expected_idle);
+    check_standalone(SeedProfile::Y1);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 Performance documentation separates repeatable methodology from historical evidence.
 
-- [Benchmark harness](harness.md): dataset versions, scenarios, state machine, and copied output contract.
+- [Benchmark harness](harness.md): dataset versions, scenarios, state machine, and copied output contract, plus the seeded vaults, headless release app runs, stability probe, action contracts, and scale guards (plan guard, hot query registry, growth registry, and idle ledger) that measure cost against vault age.
 - [Performance records](results.md): immutable benchmark rows and package-size history.
 - [Calendar migration CPU measurements](calendar-migration.md): dated before and after engine CPU records from moving recurrence expansion and edit preview to Rust, separate from release interaction benchmarks.
 
@@ -39,9 +39,10 @@ The budgets live in code, not in this document:
 
 - `apps/client/scripts/bundle-contracts/baselines/first-use.json` owns route module ceilings and the no-vault startup boundary.
 - `apps/client/src-tauri/app/src/first_use_contracts.rs` owns backend call, statement, and payload limits.
+- `apps/client/scripts/bundle-contracts/baselines/android.json` owns the Android destination module ceilings, and both baselines own raw and gzip byte budgets for the desktop and Android startup closures, which only move down; see [validation infrastructure](../testing/validation-infrastructure.md).
 - Bundle contract scripts own route closures, required resident modules, and forbidden platform imports.
 
-A ceiling is not a target to fill. A change that raises one must explain the user-visible benefit and preserve intentional lazy boundaries.
+A ceiling is not a target to fill. A change that raises one must explain the user-visible benefit and preserve intentional lazy boundaries. The scale guards hold vault age to the same rule: a hot read, background owner, or device-local table whose cost grows with the vault fails the gate unless an entry accepts it with a reason.
 
 ## Memory metrics
 

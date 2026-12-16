@@ -54,6 +54,8 @@ Canonical tables contain user-authored state or durable execution evidence. Sear
 
 External absolute paths, provider homes, executable paths, process state, and native credential material are device-local and do not belong in the vault database. Portable rows refer to logical identities whose current device binding is revalidated before use.
 
+Command receipts, which make a retried command return its first result, are device-local and never replicate. Calendar, Notes, Music session and transfer, Focus execution, and Projects bulk, reorder, and dependency cascade receipts are pruned once they are seven days old, at vault open and hourly in small batches, because a client retries within seconds; Chat command receipts follow the same week from when they settle, as described in [Chat](chat.md#coordination-and-command-receipts).
+
 See [Data architecture](../architecture.md) for the complete source-of-truth model and [Data invariants](../invariants.md) for cross-domain rules.
 
 ## Documentation rule

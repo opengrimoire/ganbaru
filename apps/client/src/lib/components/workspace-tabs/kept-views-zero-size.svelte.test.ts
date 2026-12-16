@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * A kept pane reads zero sizes while hidden, as a `display: none` box does, and the browser restores its scroll
- * position when it shows again. The real Calendar week view must come back at the same scroll position and with the
- * same column labels, so switching back shows no jump and no flash.
+ * A kept pane reads zero sizes while hidden, as a `display: none` box does, and loses its scroll positions, as WebKitGTK
+ * drops them. The real Calendar week view must come back at the same scroll position and with the same column labels,
+ * so switching back shows no jump and no flash.
  */
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,8 +49,9 @@ class StubResizeObserver {
   }
 }
 
-/** Delivers one resize to every observed element with the size its box has now. */
+/** Delivers one resize to every observed element with the size its box has now; a box that went away loses its scroll. */
 function fireResize(): void {
+  for (const element of document.querySelectorAll(".hidden *")) scrollTops.delete(element);
   for (const observer of [...observers]) {
     const entries = [...observer.targets].map((target) => {
       const height = hasNoBox(target) ? 0 : SHOWN_HEIGHT;
@@ -87,7 +88,7 @@ function installBoxes(): void {
       return hasNoBox(this) ? 0 : (scrollTops.get(this) ?? 0);
     },
     set(this: HTMLElement, value: number) {
-      // A box that is not rendered ignores scroll writes and keeps its saved position for when it shows again.
+      // A box that is not rendered ignores scroll writes.
       if (hasNoBox(this)) return;
       scrollTops.set(this, Math.max(0, Math.min(value, CONTENT_HEIGHT - VIEWPORT_HEIGHT)));
     },

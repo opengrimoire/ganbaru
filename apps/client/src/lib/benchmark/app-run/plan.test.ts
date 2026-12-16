@@ -62,9 +62,9 @@ describe("chatViewLoad", () => {
   });
 
   it("waits for the store and the channel and fails on an error of either", () => {
-    expect(chatViewLoad({ ...loaded, loaded: false })).toEqual({ phase: "loading" });
-    expect(chatViewLoad({ ...loaded, loading: true })).toEqual({ phase: "loading" });
-    expect(chatViewLoad({ ...loaded, channelMessagesLoading: true })).toEqual({ phase: "loading" });
+    expect(chatViewLoad({ ...loaded, loaded: false })).toEqual({ phase: "loading", waiting: "not loaded" });
+    expect(chatViewLoad({ ...loaded, loading: true })).toEqual({ phase: "loading", waiting: "Chat loading" });
+    expect(chatViewLoad({ ...loaded, channelMessagesLoading: true })).toEqual({ phase: "loading", waiting: "channel messages loading" });
     expect(chatViewLoad({ ...loaded, loaded: false, error: "open Chat database" })).toEqual({ phase: "failed", error: "open Chat database" });
     expect(chatViewLoad({ ...loaded, channelMessagesError: "read failed" })).toEqual({ phase: "failed", error: "read failed" });
   });

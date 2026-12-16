@@ -210,13 +210,20 @@ function dispatchShortcut(shortcut: string): void {
  *
  * @returns Rows its store holds, or null after an error.
  */
-async function waitForView(view: View, readLoad: () => ViewLoad, reporter: AppRunReporter): Promise<number | null> {
+async function waitForView(
+  view: View,
+  readLoad: () => ViewLoad,
+  reporter: AppRunReporter,
+  context?: string,
+): Promise<number | null> {
   const deadline = performance.now() + VIEW_LOAD_TIMEOUT_MS;
   for (;;) {
     const load = readLoad();
     if (load.phase === "loaded") return load.items;
     if (load.phase === "failed" || performance.now() > deadline) {
-      reporter.recordViewError(view, load.phase === "failed" ? load.error : "kept loading");
+      const stuck = load.phase === "loading" && load.waiting !== undefined ? `kept loading (${load.waiting})` : "kept loading";
+      const error = load.phase === "failed" ? load.error : stuck;
+      reporter.recordViewError(view, context === undefined ? error : `${error} ${context}`);
       return null;
     }
     await wait(VIEW_LOAD_POLL_MS);
@@ -329,9 +336,9 @@ async function visitContent(
   if (!getNavigation().navigate(view)) throw new Error(`view ${view} did not open`);
   await wait(plan.tourStepMs);
   const readLoad = VIEW_LOADS[view];
-  if (readLoad && await waitForView(view, readLoad, reporter) === null) return 0;
+  if (readLoad && await waitForView(view, readLoad, reporter, `before opening ${kind}`) === null) return 0;
   let opened = 0;
-  for (const { open } of visitedRows(rows(), plan.visitedItems)) {
+  for (const [index, { open }] of visitedRows(rows(), plan.visitedItems).entries()) {
     let id: string | null;
     try {
       id = await open();
@@ -340,7 +347,7 @@ async function visitContent(
       return opened;
     }
     await wait(plan.tourStepMs);
-    if (readLoad && await waitForView(view, readLoad, reporter) === null) return opened;
+    if (readLoad && await waitForView(view, readLoad, reporter, `after opening ${kind} ${index + 1}`) === null) return opened;
     if (id === null) continue;
     if (shownId() !== id) {
       reporter.recordViewError(view, `opening one of the ${kind} did not show it`);

@@ -44,7 +44,7 @@ export type AppRunTourStep =
 
 /** Where a view stands between opening and showing its data. */
 export type ViewLoad =
-  | { phase: "loading" }
+  | { phase: "loading"; waiting?: string }
   | { phase: "failed"; error: string }
   | { phase: "loaded"; items: number };
 
@@ -77,7 +77,12 @@ export function notesViewLoad(notes: NotesLoadFields): ViewLoad {
 export function chatViewLoad(chat: ChatLoadFields): ViewLoad {
   const error = chat.error ?? chat.channelMessagesError;
   if (error !== null) return { phase: "failed", error };
-  if (!chat.loaded || chat.loading || chat.channelMessagesLoading) return { phase: "loading" };
+  const waiting = [
+    !chat.loaded && "not loaded",
+    chat.loading && "Chat loading",
+    chat.channelMessagesLoading && "channel messages loading",
+  ].filter((reason) => reason !== false);
+  if (waiting.length > 0) return { phase: "loading", waiting: waiting.join(", ") };
   return { phase: "loaded", items: chat.channelMessages.length };
 }
 

@@ -165,7 +165,9 @@ fn item_from_row(
 }
 
 /// What the item's project draws as its avatar, from the `project_*` picture columns of `row`.
-fn project_picture_from_row(row: &sqlx::sqlite::SqliteRow) -> ChatResult<ChatProjectPictureRead> {
+pub(crate) fn project_picture_from_row(
+    row: &sqlx::sqlite::SqliteRow,
+) -> ChatResult<ChatProjectPictureRead> {
     let color: Option<i64> = row.try_get("project_color").map_err(persistence_error)?;
     let image_path: Option<String> = row
         .try_get("project_image_path")

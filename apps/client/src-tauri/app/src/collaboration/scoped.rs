@@ -15,9 +15,11 @@
 use super::commands::{capability_names, invitation_id_text, parse_invitation_id, time_text};
 use super::member_cards::published_card_text;
 use super::{CollaborationError, emit_changed};
+use crate::chat::organization::review_queue::project_picture_from_row;
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
 use delivery::{ScopeDeliveryView, with_delivery};
+use ganbaru_chat_contracts::models::ChatProjectPictureRead;
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
     Adoption, AnchorAddress, ChildSpaces, CollaborationRecords, EarlierShare, GrantSource,
@@ -685,6 +687,82 @@ pub(crate) async fn space_title(
         .await
         .map_err(|error| format!("read the parent scope's title: {error}"))?;
     Ok(title.filter(|title| !title.trim().is_empty()))
+}
+
+/// The project an item belongs to, as notification rows name it and draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScopeProjectView {
+    name: String,
+    picture: ChatProjectPictureRead,
+}
+
+/// The project the scope of `kind` rooted at `root_key` belongs to as this vault holds it: the
+/// project itself, or the project of the channel, conversation, folder, or page. `None` when this
+/// vault holds no such root or a page lies outside every project.
+pub(crate) async fn scope_project(
+    pool: &SqlitePool,
+    kind: ScopeKind,
+    root_key: &str,
+) -> Result<Option<ScopeProjectView>, String> {
+    let lookup = match kind {
+        ScopeKind::Project => return project_view(pool, root_key).await,
+        ScopeKind::NotesPage => {
+            let held: Option<i64> = sqlx::query_scalar("SELECT 1 FROM notes_pages WHERE id = ?")
+                .bind(root_key)
+                .fetch_optional(pool)
+                .await
+                .map_err(|error| format!("read the shared page: {error}"))?;
+            if held.is_none() {
+                return Ok(None);
+            }
+            let project = ganbaru_notes::reads::page_project_id(pool, root_key).await?;
+            return match project {
+                Some(project) => project_view(pool, &project).await,
+                None => Ok(None),
+            };
+        }
+        ScopeKind::NotesFolder => "SELECT project_id FROM notes_folders WHERE id = ?",
+        ScopeKind::ChatChannel => "SELECT project_id FROM chat_channels WHERE id = ?",
+        ScopeKind::ChatConversation => "SELECT project_id FROM chat_conversations WHERE id = ?",
+    };
+    let project: Option<String> = sqlx::query_scalar(lookup)
+        .bind(root_key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("read the shared item's project: {error}"))?;
+    match project {
+        Some(project) => project_view(pool, &project).await,
+        None => Ok(None),
+    }
+}
+
+/// The name and picture of project `project_id`, `None` when this vault does not hold it.
+async fn project_view(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<Option<ScopeProjectView>, String> {
+    let row = sqlx::query(
+        "SELECT name, color AS project_color, icon_name AS project_icon_name,
+                icon_enabled AS project_icon_enabled, image_path AS project_image_path,
+                image_center_x AS project_image_center_x,
+                image_center_y AS project_image_center_y, image_zoom AS project_image_zoom,
+                image_enabled AS project_image_enabled
+         FROM projects WHERE id = ?",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("read the shared item's project: {error}"))?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let picture = project_picture_from_row(&row)
+        .map_err(|error| format!("read the shared item's project picture: {error}"))?;
+    Ok(Some(ScopeProjectView {
+        name: row.get("name"),
+        picture,
+    }))
 }
 
 /// The published member rows of `space`, keyed by person id.

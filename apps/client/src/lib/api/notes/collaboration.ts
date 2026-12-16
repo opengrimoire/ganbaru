@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
+import type { ChatProjectPictureRead } from "$lib/chat/contracts";
+import { readBoolean, readNonNegativeSafeInteger, readNullable, readRecord, readString } from "$lib/utils/readers";
 import { invalidateNotesNotificationSchedule } from "$lib/notes/collaboration/notification-schedule.svelte";
 import {
   mapNotesCommentThreadDto,
@@ -45,10 +47,34 @@ export interface RecentNotesMention {
   pageTitle: string;
   /** The name of the page's project, null for a page outside every project. */
   projectName: string | null;
+  /** What the page's project draws as its avatar, null for a page outside every project or from a build that sends none. */
+  projectPicture: ChatProjectPictureRead | null;
   blockId: string | null;
   /** The person who wrote it, null when unknown. */
   authorPersonId: string | null;
   createdTime: string;
+}
+
+/** Reads the picture a Notes read sends in snake case into the shape Chat reads use. */
+function readNotesProjectPicture(value: unknown): ChatProjectPictureRead | null {
+  if (value === undefined || value === null) return null;
+  const label = "recent mention.project_picture";
+  const record = readRecord(value, label);
+  return {
+    color: readNullable(record.color, `${label}.color`, readNonNegativeSafeInteger),
+    iconName: readNullable(record.icon_name, `${label}.icon_name`, readString),
+    iconShown: readBoolean(record.icon_shown, `${label}.icon_shown`),
+    image: readNullable(record.image, `${label}.image`, (image, imageLabel) => {
+      const fields = readRecord(image, imageLabel);
+      return {
+        path: readString(fields.path, `${imageLabel}.path`),
+        centerX: readNonNegativeSafeInteger(fields.center_x, `${imageLabel}.center_x`),
+        centerY: readNonNegativeSafeInteger(fields.center_y, `${imageLabel}.center_y`),
+        zoom: readNonNegativeSafeInteger(fields.zoom, `${imageLabel}.zoom`),
+        shown: readBoolean(fields.shown, `${imageLabel}.shown`),
+      };
+    }),
+  };
 }
 
 function parseRecentNotesMention(value: unknown): RecentNotesMention {
@@ -62,6 +88,7 @@ function parseRecentNotesMention(value: unknown): RecentNotesMention {
     pageId: mention.page_id,
     pageTitle: mention.page_title,
     projectName,
+    projectPicture: readNotesProjectPicture((value as { project_picture?: unknown }).project_picture),
     blockId: mention.block_id,
     authorPersonId: author,
     createdTime: mention.created_time,

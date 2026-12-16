@@ -41,10 +41,11 @@ function row(
   person: NotificationPerson | null,
   atMs: number | null,
   target: NotificationTarget,
-  agent: NotificationAgent | null = null,
+  about: { agent?: NotificationAgent; project?: NotificationProject } = {},
 ): NotificationItem {
   const key = `${source}:preview-${id}`;
-  return { key, source, title, detail, person, agent, atMs, target, keys: [key] };
+  const { agent = null, project = null } = about;
+  return { key, source, title, detail, person, agent, project, atMs, target, keys: [key] };
 }
 
 /**
@@ -60,22 +61,18 @@ export function previewNotificationItems(t: Translate, nowMs: number): Notificat
     t("notifications.inProject", place, name(project.name));
   return [
     row("invitation", "invitation", t("notifications.invitation", name("Alice")), "Thesis planning", ALICE, nowMs - 20_000, INBOX),
-    row("invitation", "invitation-unknown", t("notifications.invitationUnknown"), t("collaboration.inbox.scopeKind.notes_page"), null, nowMs - 5 * DAY_MS, INBOX),
-    row("approval", "approval", t("notifications.approval", name("Bob")), "Weekend trip", BOB, nowMs - 8 * MINUTE_MS, INBOX),
-    row("approval", "approval-unknown", t("notifications.approvalUnknown"), "Reading club", null, nowMs - 2 * DAY_MS, INBOX),
-    row("transfer", "transfer", t("notifications.transfer", name("Alice")), "Garden project", ALICE, nowMs - 2 * HOUR_MS, INBOX),
-    row("transfer", "transfer-unknown", t("notifications.transferUnknown"), t("notifications.sharedItem"), null, nowMs - 4 * DAY_MS, INBOX),
+    row("approval", "approval", t("notifications.approval", name("Bob")), inProject("Weekend trip", GARDEN), BOB, nowMs - 8 * MINUTE_MS, INBOX, { project: GARDEN }),
+    row("transfer", "transfer", t("notifications.transfer", name("Alice")), "Garden", ALICE, nowMs - 2 * HOUR_MS, INBOX, { project: GARDEN }),
     row("contactRequest", "contact", t("notifications.contactRequest", name("Carmen")), "Carmen López", CARMEN, nowMs - 30_000, { kind: "contacts" }),
     row("contactRequest", "contact-no-name", t("notifications.contactRequest", name("Dana")), t("notifications.contactRequestDetail"), { key: "preview-key-dana", name: "Dana", color: null }, nowMs - 3 * HOUR_MS, { kind: "contacts" }),
-    row("assignment", "answer", t("chat.notifications.titles.answer", name("Opus")), inProject(t("chat.notifications.body", name("general")), GANBARU), null, nowMs - 4 * MINUTE_MS, CHAT, { name: "Opus", iconFamilyId: "claude", project: GANBARU }),
-    row("assignment", "approval", t("chat.notifications.titles.approval", name("Sol")), t("notifications.withReason", inProject(t("chat.notifications.body", name("backend")), GANBARU), "Wants to run the migrations"), null, nowMs - 12 * MINUTE_MS, CHAT, { name: "Sol", iconFamilyId: "codex", project: GANBARU }),
-    row("assignment", "review", t("chat.notifications.titles.review", name("Atlas")), inProject(t("chat.notifications.body", name("design-system-and-a-rather-long-channel-name")), THESIS), null, nowMs - 3 * HOUR_MS, CHAT, { name: "Atlas", iconFamilyId: "cursor", project: THESIS }),
-    row("assignment", "failure", t("chat.notifications.titles.failure", name("Sonnet")), inProject(t("chat.notifications.body", name("releases")), GARDEN), null, nowMs - DAY_MS, CHAT, { name: "Sonnet", iconFamilyId: "claude", project: GARDEN }),
-    row("message", "mention", inProject(t("chat.notifications.mentionTitle", name("Alice"), name("general")), GANBARU), "Can you take a look at the calendar import before Friday?", ALICE, nowMs - 45 * MINUTE_MS, CHAT),
-    row("message", "direct", t("chat.notifications.directTitle", name("Bob")), "This is a longer direct message preview to check how the row handles text that does not fit on one line at all, even on a wide laptop window", BOB, nowMs - 26 * HOUR_MS, CHAT),
-    row("message", "direct-empty", t("chat.notifications.directTitle", name("Bob")), t("chat.notifications.messageBody"), BOB, nowMs - 30 * HOUR_MS, CHAT),
-    row("note", "mention", t("notifications.noteMention", name("Alice")), inProject("Meeting notes, December", THESIS), ALICE, nowMs - 3 * DAY_MS, DATA),
-    row("note", "mention-unknown", t("notifications.noteMentionUnknown"), t("notes.untitled"), null, nowMs - 9 * DAY_MS, DATA),
+    row("assignment", "answer", t("chat.notifications.titles.answer", name("Opus")), inProject(t("chat.notifications.body", name("general")), GANBARU), null, nowMs - 4 * MINUTE_MS, CHAT, { agent: { name: "Opus", iconFamilyId: "claude" }, project: GANBARU }),
+    row("assignment", "approval", t("chat.notifications.titles.approval", name("Sol")), t("notifications.withReason", inProject(t("chat.notifications.body", name("backend")), GANBARU), "Wants to run the migrations"), null, nowMs - 12 * MINUTE_MS, CHAT, { agent: { name: "Sol", iconFamilyId: "codex" }, project: GANBARU }),
+    row("assignment", "review", t("chat.notifications.titles.review", name("Atlas")), inProject(t("chat.notifications.body", name("design-system-and-a-rather-long-channel-name")), THESIS), null, nowMs - 3 * HOUR_MS, CHAT, { agent: { name: "Atlas", iconFamilyId: "cursor" }, project: THESIS }),
+    row("assignment", "failure", t("chat.notifications.titles.failure", name("Sonnet")), inProject(t("chat.notifications.body", name("releases")), GARDEN), null, nowMs - DAY_MS, CHAT, { agent: { name: "Sonnet", iconFamilyId: "claude" }, project: GARDEN }),
+    row("message", "mention", inProject(t("chat.notifications.mentionTitle", name("Alice"), name("general")), GANBARU), "Can you take a look at the calendar import before Friday?", ALICE, nowMs - 45 * MINUTE_MS, CHAT, { project: GANBARU }),
+    row("message", "direct", t("chat.notifications.directTitle", name("Bob")), "This is a longer direct message preview to check how the row handles text that does not fit on one line at all, even on a wide laptop window", BOB, nowMs - 26 * HOUR_MS, CHAT, { project: THESIS }),
+    row("message", "direct-empty", t("chat.notifications.directTitle", name("Bob")), t("chat.notifications.messageBody"), BOB, nowMs - 30 * HOUR_MS, CHAT, { project: GANBARU }),
+    row("note", "mention", t("notifications.noteMention", name("Alice")), inProject("Meeting notes, December", THESIS), ALICE, nowMs - 3 * DAY_MS, DATA, { project: THESIS }),
     row("conflict", "conflict", t("notifications.syncConflicts"), "2 Calendar events changed on two devices", null, null, DATA),
     row("authority", "kit", t("notifications.recoveryKit"), t("notifications.recoveryKitDetail"), null, null, DATA),
     row("authority", "contest", t("notifications.contest"), t("notifications.contestDetail"), null, null, DATA),

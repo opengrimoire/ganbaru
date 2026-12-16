@@ -1597,7 +1597,7 @@ impl ChatReviewQueueKind {
 }
 
 /// What a project draws as its avatar: its color with an image or an icon over it, or its initials.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProjectPictureRead {
     /// The project's event palette slot, `None` for the default color.
@@ -1611,7 +1611,7 @@ pub struct ChatProjectPictureRead {
 }
 
 /// A project image with its square crop, in ten thousandths of the image.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatProjectImageRead {
     /// Managed path, `project-icons/{file}`.

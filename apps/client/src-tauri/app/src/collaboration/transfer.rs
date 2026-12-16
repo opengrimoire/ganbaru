@@ -71,6 +71,8 @@ pub struct TransferOfferView {
     /// The item's title as this vault holds it, cut to the invitation title bound; absent for
     /// a conversation or an item this vault does not hold.
     title: Option<String>,
+    /// The project the item belongs to on this device, when it is held here.
+    project: Option<super::scoped::ScopeProjectView>,
     /// The other person's contact name, when one is stored.
     other_name: Option<String>,
     offered_at: Option<String>,
@@ -630,6 +632,12 @@ pub(super) async fn list_offers(
             .await
             .map_err(CollaborationError::Failed)?
             .map(|title| bounded_title(&title));
+        let project = match &scope {
+            Some((kind, root_key)) => super::scoped::scope_project(pool, *kind, root_key)
+                .await
+                .map_err(CollaborationError::Failed)?,
+            None => None,
+        };
         let other_name = contact_store::contact_by_key(pool, &other.to_text())
             .await?
             .map(|contact| contact.display_name)
@@ -648,6 +656,7 @@ pub(super) async fn list_offers(
             owner_key: stored.owner.to_text(),
             candidate_key: stored.offer.candidate.to_text(),
             title,
+            project,
             other_name,
             offered_at: time_text(stored.offer.offered_at_ms),
             expires_at: time_text(stored.offer.expires_at_ms),

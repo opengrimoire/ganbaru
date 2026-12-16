@@ -10,7 +10,8 @@ import {
   readString,
   readUtcTimestamp,
 } from "$lib/utils/readers";
-import type { UtcTimestamp } from "$lib/chat/contracts";
+import type { ChatProjectPictureRead, UtcTimestamp } from "$lib/chat/contracts";
+import { parseProjectPicture } from "$lib/chat/validation/organizational";
 import { notifyCollaborationChanged } from "$lib/api/collaboration-events";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 import { SYNC_RELAY_PROBLEMS, type SyncRelayProblem } from "./sync";
@@ -1022,6 +1023,22 @@ export interface RedeemedCode {
   verificationCode: string;
 }
 
+/** The project a shared item belongs to on this device, with what its avatar draws. */
+export interface SharedItemProject {
+  name: string;
+  picture: ChatProjectPictureRead;
+}
+
+/** Reads the project of a shared item; a build that does not send it reads as none. */
+function readSharedItemProject(value: unknown, label: string): SharedItemProject | null {
+  if (value === undefined || value === null) return null;
+  const record = readRecord(value, label);
+  return {
+    name: readString(record.name, `${label}.name`),
+    picture: parseProjectPicture(record.picture, `${label}.picture`),
+  };
+}
+
 export const PENDING_APPROVAL_STATES = ["redeemed", "approved"] as const;
 export type PendingApprovalState = (typeof PENDING_APPROVAL_STATES)[number];
 
@@ -1036,6 +1053,8 @@ export interface PendingApproval {
   scopeKind: SharedScopeKind;
   rootKey: string;
   title: string;
+  /** The project the item belongs to on this device; null or absent when it is not held here. */
+  project?: SharedItemProject | null;
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
   /** When the redemption arrived; null once approved or when unknown. */
@@ -1089,6 +1108,7 @@ function readPendingApproval(value: unknown, label: string): PendingApproval {
     scopeKind: readEnum(record.scopeKind, SHARED_SCOPE_KINDS, `${label}.scopeKind`),
     rootKey: readString(record.rootKey, `${label}.rootKey`),
     title: readString(record.title, `${label}.title`),
+    project: readSharedItemProject(record.project, `${label}.project`),
     capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
     redeemedAt: record.redeemedAt === undefined ? null : readNullable(record.redeemedAt, `${label}.redeemedAt`, readUtcTimestamp),
@@ -1277,6 +1297,8 @@ export interface TransferOffer {
   candidateKey: string;
   /** The item's title as this vault holds it, null for a conversation or an item not held here. */
   title: string | null;
+  /** The project the item belongs to on this device; null or absent when it is not held here. */
+  project?: SharedItemProject | null;
   /** The other person's contact name, when one is stored. */
   otherName: string | null;
   offeredAt: UtcTimestamp | null;
@@ -1306,6 +1328,7 @@ function readTransferOffer(value: unknown, label: string): TransferOffer {
     ownerKey: readString(record.ownerKey, `${label}.ownerKey`),
     candidateKey: readString(record.candidateKey, `${label}.candidateKey`),
     title: readNullable(record.title, `${label}.title`, readTransferTitle),
+    project: readSharedItemProject(record.project, `${label}.project`),
     otherName: readNullable(record.otherName, `${label}.otherName`, readString),
     offeredAt: readNullable(record.offeredAt, `${label}.offeredAt`, readUtcTimestamp),
     expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),

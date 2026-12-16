@@ -1099,7 +1099,14 @@ function parseProjectImage(value: unknown, label: string): ChatProjectImageRead 
   };
 }
 
-function parseProjectPicture(value: unknown, label: string): ChatProjectPictureRead {
+/**
+ * Reads what a project draws as its avatar. A read from a build without pictures sends none, which draws the
+ * project's initials.
+ *
+ * @param value The untrusted picture.
+ * @param label Names the value in errors.
+ */
+export function parseProjectPicture(value: unknown, label: string): ChatProjectPictureRead {
   if (value === undefined) return NO_PROJECT_PICTURE;
   const record = readRecord(value, label);
   return {

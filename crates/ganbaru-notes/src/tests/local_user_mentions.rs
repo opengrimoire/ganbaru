@@ -47,8 +47,12 @@ fn mention_notifications_sync_blocks_comments_and_delivery_state() {
         let pending = mention_notifications::list_pending(&pool).await.unwrap();
         let pending_json = serde_json::to_value(&pending).unwrap();
         assert!(pending_json[0]["project_name"].is_null());
+        assert!(pending_json[0]["project_picture"].is_null());
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-a', 'Project A');
+            "INSERT INTO projects (id, name, color, icon_name, icon_enabled, image_path,
+                 image_byte_size, image_center_x, image_center_y, image_zoom, image_enabled)
+             VALUES ('project-a', 'Project A', 7, 'sprout', 1, 'project-icons/a.png',
+                 1024, 2500, 7500, 12000, 0);
              UPDATE notes_pages SET project_id = 'project-a' WHERE id = ?1",
         )
         .bind(PAGE_A)
@@ -59,6 +63,21 @@ fn mention_notifications_sync_blocks_comments_and_delivery_state() {
             serde_json::to_value(mention_notifications::list_pending(&pool).await.unwrap())
                 .unwrap();
         assert_eq!(in_project[0]["project_name"], "Project A");
+        assert_eq!(
+            in_project[0]["project_picture"],
+            json!({
+                "color": 7,
+                "icon_name": "sprout",
+                "icon_shown": true,
+                "image": {
+                    "path": "project-icons/a.png",
+                    "center_x": 2500,
+                    "center_y": 7500,
+                    "zoom": 12000,
+                    "shown": false
+                }
+            })
+        );
         let mut kinds = pending_json
             .as_array()
             .unwrap()

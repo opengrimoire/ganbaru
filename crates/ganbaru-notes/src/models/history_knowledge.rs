@@ -65,6 +65,56 @@ impl NotePageHistorySettingsDto {
     }
 }
 
+/// The picture of the project a mentioned page belongs to.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct NoteMentionProjectPictureDto {
+    /// The project's palette slot, `None` when none is stored or it is out of range.
+    color: Option<u8>,
+    icon_name: Option<String>,
+    icon_shown: bool,
+    image: Option<NoteMentionProjectImageDto>,
+}
+
+/// A project image with its crop in ten thousandths.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct NoteMentionProjectImageDto {
+    path: String,
+    center_x: i64,
+    center_y: i64,
+    zoom: i64,
+    shown: bool,
+}
+
+impl NoteMentionProjectPictureDto {
+    /// The picture the row holds, `None` for a page outside every project.
+    fn from_row(name: Option<&str>, row: NoteMentionProjectPictureRow) -> Option<Self> {
+        name?;
+        let image = match (
+            row.project_image_path,
+            row.project_image_center_x,
+            row.project_image_center_y,
+            row.project_image_zoom,
+        ) {
+            (Some(path), Some(center_x), Some(center_y), Some(zoom)) => {
+                Some(NoteMentionProjectImageDto {
+                    path,
+                    center_x,
+                    center_y,
+                    zoom,
+                    shown: row.project_image_enabled.unwrap_or(true),
+                })
+            }
+            _ => None,
+        };
+        Some(Self {
+            color: row.project_color.and_then(|slot| u8::try_from(slot).ok()),
+            icon_name: row.project_icon_name,
+            icon_shown: row.project_icon_enabled.unwrap_or(false),
+            image,
+        })
+    }
+}
+
 #[derive(Serialize)]
 pub struct NoteMentionNotificationDto {
     object: &'static str,
@@ -74,6 +124,8 @@ pub struct NoteMentionNotificationDto {
     page_id: String,
     page_title: String,
     project_name: Option<String>,
+    /// The picture of the page's project, `None` for a page outside every project.
+    project_picture: Option<NoteMentionProjectPictureDto>,
     block_id: Option<String>,
     comment_id: Option<String>,
     kind: String,
@@ -99,6 +151,10 @@ impl NoteMentionNotificationDto {
             source_id: row.source_id,
             page_id: row.page_id,
             page_title: row.page_title,
+            project_picture: NoteMentionProjectPictureDto::from_row(
+                row.project_name.as_deref(),
+                row.project_picture,
+            ),
             project_name: row.project_name,
             block_id: row.block_id,
             comment_id: row.comment_id,

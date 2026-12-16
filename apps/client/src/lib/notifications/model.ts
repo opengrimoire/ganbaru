@@ -1,6 +1,12 @@
 import type { AutomaticBackupFailureKind } from "$lib/vault/automatic-backup";
 import type { ChatPersonalNotice } from "$lib/api/chat/notices";
-import type { PendingApproval, ReceivedInvitation, SharedScopeKind, TransferOffer } from "$lib/api/collaboration";
+import type {
+  PendingApproval,
+  ReceivedInvitation,
+  SharedItemProject,
+  SharedScopeKind,
+  TransferOffer,
+} from "$lib/api/collaboration";
 import type { ContactRequest } from "$lib/api/contacts";
 import type { RecentNotesMention } from "$lib/api/notes/collaboration";
 import type { SyncContest, SyncLateChange } from "$lib/api/sync";
@@ -63,8 +69,6 @@ export interface NotificationAgent {
   name: string;
   /** The provider icon family of its model's company, null while this device does not know the agent. */
   iconFamilyId: string | null;
-  /** The project the agent works in, drawn as the badge on its avatar. */
-  project: NotificationProject | null;
 }
 
 /** One line of the notifications panel. */
@@ -79,6 +83,8 @@ export interface NotificationItem {
   person: NotificationPerson | null;
   /** The Chat agent it is about, or null when it is about no agent. */
   agent: NotificationAgent | null;
+  /** The project it happens in, drawn as the badge on the avatar of its person or agent; null when unknown here. */
+  project: NotificationProject | null;
   /** When it happened, or null for a standing condition that has no moment. */
   atMs: number | null;
   target: NotificationTarget;
@@ -131,10 +137,24 @@ function person(key: string | null, name: string | null, color: EventColor | nul
   return name === null ? null : { key, name, color };
 }
 
-/** What a shared item is called: its title, else the kind of thing it is. */
-function sharedItemDetail(t: Translate, title: string | null, scopeKind: SharedScopeKind | null): string {
-  return trimmedOrNull(title)
+/**
+ * What a shared item is called: its title, else the kind of thing it is, followed by its project when the item is
+ * inside one. A shared project is named once.
+ */
+function sharedItemDetail(
+  t: Translate,
+  title: string | null,
+  scopeKind: SharedScopeKind | null,
+  project: SharedItemProject | null = null,
+): string {
+  const item = trimmedOrNull(title)
     ?? (scopeKind === null ? t("notifications.sharedItem") : t(`collaboration.inbox.scopeKind.${scopeKind}`));
+  return scopeKind === "project" ? item : inProject(t, item, project?.name);
+}
+
+/** The project a shared item belongs to on this device, as its row draws it. */
+function sharedItemProject(project: SharedItemProject | null): NotificationProject | null {
+  return project === null ? null : notificationProject(project.name, project.picture);
 }
 
 /**
@@ -168,6 +188,7 @@ export function invitationItems(
           detail: sharedItemDetail(t, invitation.title, invitation.scopeKind),
           person: person(invitation.inviterKey, invitation.inviterName),
           agent: null,
+          project: null,
           atMs: timeOrNull(invitation.createdAt),
           target: { kind: "invitations", invitationId: invitation.id },
           keys: [key],
@@ -183,9 +204,10 @@ export function invitationItems(
           title: approval.redeemerName === null
             ? t("notifications.approvalUnknown")
             : t("notifications.approval", isolateText(approval.redeemerName)),
-          detail: sharedItemDetail(t, approval.title, approval.scopeKind),
+          detail: sharedItemDetail(t, approval.title, approval.scopeKind, approval.project ?? null),
           person: person(approval.redeemerKey, approval.redeemerName),
           agent: null,
+          project: sharedItemProject(approval.project ?? null),
           atMs: timeOrNull(approval.redeemedAt),
           target: { kind: "invitations", invitationId: null },
           keys: [key],
@@ -199,9 +221,10 @@ export function invitationItems(
         title: offer.otherName === null
           ? t("notifications.transferUnknown")
           : t("notifications.transfer", isolateText(offer.otherName)),
-        detail: sharedItemDetail(t, offer.title, offer.scopeKind),
+        detail: sharedItemDetail(t, offer.title, offer.scopeKind, offer.project ?? null),
         person: person(offer.direction === "received" ? offer.ownerKey : offer.candidateKey, offer.otherName),
         agent: null,
+        project: sharedItemProject(offer.project ?? null),
         atMs: timeOrNull(offer.offeredAt),
         target: { kind: "invitations", invitationId: null },
         keys: [key],
@@ -221,6 +244,7 @@ export function contactRequestItems(t: Translate, requests: readonly ContactRequ
       detail: trimmedOrNull(request.fullName) ?? t("notifications.contactRequestDetail"),
       person: { key: request.publicKey, name: request.displayName, color: request.color },
       agent: null,
+      project: null,
       atMs: timeOf(request.createdAt),
       target: { kind: "contacts" },
       keys: [key],
@@ -251,8 +275,8 @@ export function assignmentItems(
       agent: {
         name: signal.agentName,
         iconFamilyId: agentIconOf(signal.agentParticipantId),
-        project: notificationProject(signal.projectName, signal.projectPicture),
       },
+      project: notificationProject(signal.projectName, signal.projectPicture),
       atMs: timeOf(signal.updatedAt),
       target: {
         kind: "chat",
@@ -303,6 +327,9 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
       detail: trimmedOrNull(newest.preview) ?? t("chat.notifications.messageBody"),
       person: person(newest.authorKey ?? null, newest.authorName),
       agent: null,
+      project: !newest.projectName || !newest.projectPicture
+        ? null
+        : notificationProject(newest.projectName, newest.projectPicture),
       atMs: timeOf(newest.createdAt),
       target: {
         kind: "chat",
@@ -345,6 +372,9 @@ export function noteMentionItems(
       detail: inProject(t, trimmedOrNull(mention.pageTitle) ?? t("notes.untitled"), mention.projectName),
       person: author === null ? null : { key: author.key, name: author.name, color: null },
       agent: null,
+      project: mention.projectName === null || mention.projectPicture === null
+        ? null
+        : notificationProject(mention.projectName, mention.projectPicture),
       atMs: timeOf(mention.createdTime),
       target: { kind: "notes", pageId: mention.pageId, blockId: mention.blockId },
       keys: [key],
@@ -363,6 +393,7 @@ export function conflictItems(t: Translate, lines: readonly SyncConflictLine[]):
       detail: line,
       person: null,
       agent: null,
+      project: null,
       atMs: null,
       target: { kind: "settings", section: "data" },
       keys: [key],
@@ -391,6 +422,7 @@ export function authorityItems(
       detail: t("notifications.recoveryKitDetail"),
       person: null,
       agent: null,
+      project: null,
       atMs: null,
       target,
       keys: [key],
@@ -405,6 +437,7 @@ export function authorityItems(
       detail: t("notifications.contestDetail"),
       person: null,
       agent: null,
+      project: null,
       atMs: null,
       target,
       keys: [key],
@@ -419,6 +452,7 @@ export function authorityItems(
       detail: lateChangesDetail(t, state.lateChanges, state.lateTotal),
       person: null,
       agent: null,
+      project: null,
       atMs: times.length === 0 ? null : Math.max(...times),
       target,
       // One more change is worth another look; deciding one is not.
@@ -456,6 +490,7 @@ export function backupItems(
     detail: t(`notifications.backupReason.${failure.kind}`),
     person: null,
     agent: null,
+    project: null,
     atMs: timeOf(failure.at),
     target: { kind: "settings", section: "data" },
     keys: [key],
@@ -473,6 +508,7 @@ export function appUpdateItems(t: Translate, version: string | null): Notificati
     detail: t("notifications.appUpdateDetail", version),
     person: null,
     agent: null,
+    project: null,
     atMs: null,
     target: { kind: "settings", section: "about" },
     keys: [key],

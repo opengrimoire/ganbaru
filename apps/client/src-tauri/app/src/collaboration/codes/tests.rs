@@ -875,6 +875,7 @@ fn an_undelivered_invitation_is_left_out_of_the_wire_until_one_exists() {
         scope_kind: "project",
         root_key: "p1".to_string(),
         title: "Plans".to_string(),
+        project: None,
         capabilities: Vec::new(),
         access_ends_at: None,
         redeemed_at: None,

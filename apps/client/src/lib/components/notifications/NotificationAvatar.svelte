@@ -18,23 +18,31 @@
   import PersonAvatar from "$lib/components/contacts/PersonAvatar.svelte";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import { keyHue, personColor } from "$lib/components/sharing/person-color";
-  import type { NotificationAgent, NotificationPerson, NotificationSource } from "$lib/notifications/model";
+  import type {
+    NotificationAgent,
+    NotificationPerson,
+    NotificationProject,
+    NotificationSource,
+  } from "$lib/notifications/model";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
 
   /**
-   * The picture at the start of a notification row: the person or Chat agent it is about with a small badge for its
-   * kind, or for the project an agent works in, or a tile in the kind's own color when it is about no one in particular.
+   * The picture at the start of a notification row: the person or Chat agent it is about with a small badge for the
+   * project it happens in, or for its kind when no project is known, or a tile in the kind's own color when it is about
+   * no one in particular.
    */
   let {
     source,
     person,
     agent = null,
+    project = null,
     size,
   }: {
     source: NotificationSource;
     person: NotificationPerson | null;
     agent?: NotificationAgent | null;
+    project?: NotificationProject | null;
     size: number;
   } = $props();
 
@@ -74,13 +82,13 @@
 </script>
 
 {#snippet badge()}
-  {#if agent?.project}
+  {#if project !== null}
     <span
       class="notification-badge project-badge"
       style:width={`${badgeSize}px`}
       style:height={`${badgeSize}px`}
     >
-      <ProjectAvatar place={agent.project} size={badgeSize} />
+      <ProjectAvatar place={project} size={badgeSize} />
     </span>
   {:else}
     <span

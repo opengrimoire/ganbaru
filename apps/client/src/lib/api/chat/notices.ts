@@ -8,6 +8,8 @@ import {
   readString,
   readUtcTimestamp,
 } from "$lib/chat/validation/readers";
+import type { ChatProjectPictureRead } from "$lib/chat/contracts";
+import { parseProjectPicture } from "$lib/chat/validation/organizational";
 
 const NOTICE_KINDS = ["mention", "direct"] as const;
 /** Longest name or preview a notice may carry, in characters, so a hostile row cannot flood a notification. */
@@ -24,6 +26,8 @@ export interface ChatPersonalNotice {
   projectId: string | null;
   /** The name of the conversation's project, null without one or from a native build that sends none. */
   projectName?: string | null;
+  /** What the conversation's project draws as its avatar, null without one or from a native build that sends none. */
+  projectPicture?: ChatProjectPictureRead | null;
   /** The verified author's person key, null when the author has none. */
   authorKey?: string | null;
   /** The channel, null in a direct conversation. */
@@ -56,6 +60,9 @@ function readNotice(value: unknown, label: string): ChatPersonalNotice {
     kind,
     projectId: readNullable(record.projectId, `${label}.projectId`, readIdentifier),
     projectName: record.projectName === undefined ? null : readNullable(record.projectName, `${label}.projectName`, readBoundedText),
+    projectPicture: record.projectPicture === undefined || record.projectPicture === null
+      ? null
+      : parseProjectPicture(record.projectPicture, `${label}.projectPicture`),
     channelId,
     channelName: readNullable(record.channelName, `${label}.channelName`, readBoundedText),
     replyThreadId,

@@ -116,6 +116,8 @@ pub struct PendingApprovalView {
     scope_kind: &'static str,
     root_key: String,
     title: String,
+    /// The project the item belongs to on this device, when it is held here.
+    project: Option<super::scoped::ScopeProjectView>,
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
     /// When the redemption arrived, `None` once it was approved.
@@ -1110,6 +1112,9 @@ pub(super) async fn pending_approvals(
                 .await?
                 .map(|contact| contact.display_name),
         };
+        let project = super::scoped::scope_project(pool, offer.target.kind, &offer.target.root_key)
+            .await
+            .map_err(CollaborationError::Failed)?;
         views.push(PendingApprovalView {
             code_id: code_id_text(&id),
             state,
@@ -1119,6 +1124,7 @@ pub(super) async fn pending_approvals(
             scope_kind: offer.target.kind.as_str(),
             root_key: offer.target.root_key,
             title: offer.title,
+            project,
             capabilities: capability_names(offer.capabilities),
             access_ends_at,
             redeemed_at: redeemed_at_ms.and_then(time_text),

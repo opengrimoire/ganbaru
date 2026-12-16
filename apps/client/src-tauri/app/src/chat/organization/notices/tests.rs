@@ -3,7 +3,8 @@
 use super::super::tests::{migrated_pool, seed_test_channel};
 use super::*;
 use ganbaru_chat_contracts::models::{
-    ChatConversationId, ChatSharedAuthorKind, ChatSharedAuthorStanding, UtcTimestamp,
+    ChatConversationId, ChatProjectImageRead, ChatSharedAuthorKind, ChatSharedAuthorStanding,
+    UtcTimestamp,
 };
 
 const LOCAL: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
@@ -390,6 +391,7 @@ fn candidate() -> NoticeCandidate {
         kind: ChatPersonalNoticeKind::Direct,
         project_id: Some("project:test".to_owned()),
         project_name: Some("Test".to_owned()),
+        project_picture: None,
         channel_id: None,
         channel_name: None,
         reply_thread_id: None,
@@ -666,5 +668,52 @@ fn candidates_of_the_seeded_vault_equal_a_read_of_every_message() {
 
         assert!(count > 0);
         pool.close().await;
+    });
+}
+
+#[test]
+fn a_candidate_carries_its_projects_name_and_picture() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        sqlx::query(
+            "UPDATE projects SET color = 4, icon_name = 'sprout', icon_enabled = 1,
+                 image_path = 'project-icons/test.png', image_byte_size = 1024,
+                 image_center_x = 2500, image_center_y = 7500, image_zoom = 12000,
+                 image_enabled = 0
+             WHERE id = 'project:test'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert(
+            &pool,
+            Message {
+                item: "item:direct",
+                conversation: DIRECT,
+                ..Message::default()
+            },
+        )
+        .await;
+
+        let candidates = notice_candidates(&pool, LOCAL, SINCE).await.unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("expected one candidate, got {candidates:?}");
+        };
+        assert!(candidate.project_name.is_some());
+        assert_eq!(
+            candidate.project_picture,
+            Some(ChatProjectPictureRead {
+                color: Some(4),
+                icon_name: Some("sprout".to_owned()),
+                icon_shown: true,
+                image: Some(ChatProjectImageRead {
+                    path: "project-icons/test.png".to_owned(),
+                    center_x: 2500,
+                    center_y: 7500,
+                    zoom: 12000,
+                    shown: false,
+                }),
+            })
+        );
     });
 }

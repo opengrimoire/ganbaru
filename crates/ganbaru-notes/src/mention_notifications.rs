@@ -604,8 +604,15 @@ async fn active_notification_rows(
     let mut query = sqlx::query_as::<_, NoteMentionNotificationRow>(sqlx::AssertSqlSafe(format!(
         "SELECT notification.*,
                 page.title AS page_title,
-                (SELECT project.name FROM projects AS project
-                 WHERE project.id = {page_project}) AS project_name,
+                project.name AS project_name,
+                project.color AS project_color,
+                project.icon_name AS project_icon_name,
+                project.icon_enabled AS project_icon_enabled,
+                project.image_path AS project_image_path,
+                project.image_center_x AS project_image_center_x,
+                project.image_center_y AS project_image_center_y,
+                project.image_zoom AS project_image_zoom,
+                project.image_enabled AS project_image_enabled,
                 CASE
                     WHEN COALESCE(settings.level, 'all') = 'none' THEN 1
                     WHEN COALESCE(settings.level, 'all') = 'mentions'
@@ -622,6 +629,7 @@ async fn active_notification_rows(
                 END AS suppressed
          FROM notes_mention_notifications AS notification
          JOIN notes_pages AS page ON page.id = notification.page_id
+         LEFT JOIN projects AS project ON project.id = {page_project}
          LEFT JOIN notes_page_notification_settings AS settings
            ON settings.page_id = notification.page_id
           AND settings.person_id = ?1

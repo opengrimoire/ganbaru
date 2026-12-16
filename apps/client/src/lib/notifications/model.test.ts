@@ -79,7 +79,7 @@ function notice(overrides: Partial<ChatPersonalNotice> = {}): ChatPersonalNotice
 }
 
 function item(key: string, atMs: number | null): NotificationItem {
-  return { key, source: "note", title: key, detail: key, person: null, agent: null, atMs, target: { kind: "contacts" }, keys: [key] };
+  return { key, source: "note", title: key, detail: key, person: null, agent: null, project: null, atMs, target: { kind: "contacts" }, keys: [key] };
 }
 
 describe("invitation notifications", () => {
@@ -158,6 +158,28 @@ describe("Chat notifications", () => {
     expect(messageItems(t, [notice({ projectId: null })])).toEqual([]);
   });
 
+  it("badges a message with its conversation's project", () => {
+    const picture = { color: 5, iconName: "sprout", iconShown: true, image: null };
+    const [row] = messageItems(t, [notice({ projectName: "Garden", projectPicture: picture })]);
+    expect(row!.project).toEqual({ name: "Garden", color: 5, image: undefined, icon: { name: "sprout", shown: true } });
+    expect(messageItems(t, [notice()])[0]!.project).toBeNull();
+  });
+
+  it("badges join approvals and ownership offers with the project the item belongs to", () => {
+    const garden = { name: "Garden", picture: { color: 4, iconName: null, iconShown: false, image: null } };
+    const items = invitationItems(t, {
+      invitations: [invitation()],
+      approvals: [approval({ title: "Plans", scopeKind: "notes_folder", project: garden })],
+      transfers: [transfer({ title: "Garden", scopeKind: "project", project: garden })],
+    }, NOW);
+    const [received, joining, offered] = items;
+    expect(received!.project).toBeNull();
+    expect(plain(joining!.detail)).toBe("Plans (Garden)");
+    expect(joining!.project).toEqual({ name: "Garden", color: 4, image: undefined, icon: undefined });
+    expect(offered!.detail).toBe("Garden");
+    expect(offered!.project).toEqual(joining!.project);
+  });
+
   it("titles a direct message by its author and keeps no reply thread", () => {
     const [row] = messageItems(t, [notice({ kind: "direct", channelId: null, channelName: null, replyThreadId: "thread", preview: "" })]);
     expect(plain(row!.title)).toContain("Alice");
@@ -193,8 +215,9 @@ describe("Chat notifications", () => {
     const [known] = assignmentItems(t, [signal], (agentId) => (agentId === "agent-sol" ? "codex" : null));
     const [unknown] = assignmentItems(t, [signal]);
     const project = { name: "Garden", color: 4, image: undefined, icon: { name: "sprout", shown: true } };
-    expect(known!.agent).toEqual({ name: "Sol", iconFamilyId: "codex", project });
-    expect(unknown!.agent).toEqual({ name: "Sol", iconFamilyId: null, project });
+    expect(known!.agent).toEqual({ name: "Sol", iconFamilyId: "codex" });
+    expect(unknown!.agent).toEqual({ name: "Sol", iconFamilyId: null });
+    expect(known!.project).toEqual(project);
     expect(known!.person).toBeNull();
   });
 });
@@ -205,6 +228,7 @@ describe("Notes mentions", () => {
     pageId: "page",
     pageTitle: "Plan",
     projectName: null,
+    projectPicture: null,
     blockId: "block",
     authorPersonId: "alice",
     createdTime: "2026-06-15T10:00:00Z",
@@ -227,6 +251,13 @@ describe("Notes mentions", () => {
 
   it("names the page's project after the page", () => {
     expect(plain(noteMentionItems(t, [{ ...mention, projectName: "Thesis" }], () => null)[0]!.detail)).toBe("Plan (Thesis)");
+  });
+
+  it("badges a mention with the page's project", () => {
+    const picture = { color: 2, iconName: null, iconShown: false, image: null };
+    const [row] = noteMentionItems(t, [{ ...mention, projectName: "Thesis", projectPicture: picture }], () => null);
+    expect(row!.project).toEqual({ name: "Thesis", color: 2, image: undefined, icon: undefined });
+    expect(noteMentionItems(t, [mention], () => null)[0]!.project).toBeNull();
   });
 });
 

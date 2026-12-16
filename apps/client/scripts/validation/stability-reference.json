@@ -47,12 +47,12 @@
       "framesToShow": 0
     },
     "mobile:chat:first": {
-      "elementsInFirstFrame": 13,
-      "elementsInLastFrame": 17,
-      "appeared": 4,
-      "movedOrResized": 0,
+      "elementsInFirstFrame": 47,
+      "elementsInLastFrame": 190,
+      "appeared": 143,
+      "movedOrResized": 16,
       "disappeared": 0,
-      "settledFrame": 19,
+      "settledFrame": 8,
       "framesToShow": 0
     },
     "mobile:chat:return": {
@@ -74,12 +74,12 @@
       "framesToShow": 0
     },
     "mobile:launch": {
-      "elementsInFirstFrame": 414,
-      "elementsInLastFrame": 414,
-      "appeared": 0,
-      "movedOrResized": 2,
+      "elementsInFirstFrame": 353,
+      "elementsInLastFrame": 415,
+      "appeared": 62,
+      "movedOrResized": 12,
       "disappeared": 0,
-      "settledFrame": 7,
+      "settledFrame": 11,
       "framesToShow": 0
     },
     "mobile:notes:first": {
@@ -137,12 +137,12 @@
       "framesToShow": 0
     },
     "mobile:projects:first": {
-      "elementsInFirstFrame": 20,
-      "elementsInLastFrame": 24,
-      "appeared": 4,
-      "movedOrResized": 0,
+      "elementsInFirstFrame": 21,
+      "elementsInLastFrame": 174,
+      "appeared": 153,
+      "movedOrResized": 6,
       "disappeared": 0,
-      "settledFrame": 17,
+      "settledFrame": 10,
       "framesToShow": 0
     },
     "mobile:projects:return": {

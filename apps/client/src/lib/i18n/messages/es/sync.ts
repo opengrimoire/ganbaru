@@ -15,6 +15,11 @@ export const sync = {
     hub: "Tus otros dispositivos se sincronizan a través de este",
     client: "Este dispositivo se sincroniza a través de tu dispositivo principal",
   },
+  healthToast: {
+    details: "Detalles",
+    recovered: "De nuevo sincronizado con tus otros dispositivos",
+    resumed: "La sincronización está activa de nuevo",
+  },
   halted: {
     paused: "La sincronización está en pausa",
     networkClosed: "Tus dispositivos no pueden llegar a esta computadora",

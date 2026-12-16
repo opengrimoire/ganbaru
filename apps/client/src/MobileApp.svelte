@@ -69,6 +69,7 @@
   type MusicSoundscapeCoordinatorComponent = typeof import("$lib/components/music/soundscape/MusicSoundscapeCoordinator.svelte").default;
   type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
   type SyncDevicesControlComponent = typeof import("$lib/components/sync/devices/SyncDevicesControl.svelte").default;
+  type SyncTriggerSummary = import("$lib/components/sync/devices/SyncDevicesControl.svelte").SyncTriggerSummary;
   type TabSwitcherComponent = typeof import("$lib/components/mobile/MobileTabSwitcher.svelte").default;
   type ProjectViewComponents = import("$lib/components/projects/view-components").ProjectViewComponents;
   type ProjectSetupComponent = typeof import("$lib/components/projects/ProjectSetup.svelte").default;
@@ -79,7 +80,7 @@
   type QuickNotesTrashPurgeRuntime = import("$lib/quick-notes/trash-purge-runtime").QuickNotesTrashPurgeRuntime;
   type DeferredSurface = Exclude<View, "calendar"> | "settings" | "quickNotes" | "music" | "notifications";
   /** A page the bar opens above itself, over the section, which stays mounted behind it. */
-  type MobilePage = "quickNotes" | "music" | "settings";
+  type MobilePage = "quickNotes" | "music" | "notifications" | "settings";
   interface CalendarNotificationScheduler {
     reconcile(): Promise<void>;
     takeAction(): Promise<string | null>;
@@ -124,8 +125,6 @@
 
   /** The Calendar Pomodoro square the open Pomodoro menu sits beside, or null while the menu is closed. */
   let pomodoroAnchor = $state<HTMLElement | null>(null);
-  /** The bar button the open notifications list rests on, or null while the list is closed. */
-  let notificationsAnchor = $state<HTMLElement | null>(null);
   /** The bar's section: the Calendar on its own, or Projects with the tab workspace. */
   let section = $state<MobileSection>("calendar");
   let page = $state<MobilePage | null>(null);
@@ -148,6 +147,9 @@
   let NotificationsPanelSurface = $state<NotificationsPanelComponent | null>(null);
   let notificationsStore = $state.raw<NotificationsStore | null>(null);
   let SyncDevicesControlSurface = $state<SyncDevicesControlComponent | null>(null);
+  let syncControl = $state<{ openFrom(anchor: HTMLElement): void } | null>(null);
+  let syncSummary = $state<SyncTriggerSummary | undefined>();
+  let syncOpen = $state(false);
   let notesStore = $state.raw<NotesStore | null>(null);
   let notesSurfaceMounted = $state(false);
   let projectViewComponents = $state.raw<ProjectViewComponents | null>(null);
@@ -180,7 +182,7 @@
   let stopMusicPreload = (): void => undefined;
   let stopNotifications = (): void => undefined;
   let removePomodoroBackLayer = (): void => undefined;
-  let removeNotificationsBackLayer = (): void => undefined;
+
   let removePageBackLayer = (): void => undefined;
   let calendarNotificationScheduler = $state.raw<CalendarNotificationScheduler | null>(null);
   let calendarNotificationSchedulerLoad: Promise<void> | null = null;
@@ -721,7 +723,7 @@
   }
 
   /** Starts loading what a bottom bar item opens as soon as a finger lands on it. */
-  function prepareBarDestination(destination: MobileBarDestination | "notifications"): void {
+  function prepareBarDestination(destination: MobileBarDestination): void {
     if (!backendReady || destination === "calendar") return;
     const surface = destination === "projects" ? currentDeferredSurface ?? "projects" : destination;
     void prepareDeferredSurface(surface);
@@ -828,34 +830,24 @@
       closePomodoro();
       return;
     }
-    closeNotifications();
     pomodoroAnchor = anchor;
     removePomodoroBackLayer();
     removePomodoroBackLayer = mobileBackStack.activate({ handle: closePomodoro });
   }
 
-  function closeNotifications(): void {
-    removeNotificationsBackLayer();
-    removeNotificationsBackLayer = () => undefined;
-    notificationsAnchor = null;
-  }
-
-  /** Opens the notifications list above `anchor`, or closes it when it already shows. */
-  function toggleNotifications(anchor: HTMLElement): void {
-    if (notificationsAnchor) {
-      closeNotifications();
-      return;
-    }
-    closePomodoro();
-    notificationsAnchor = anchor;
-    void prepareDeferredSurface("notifications");
-    removeNotificationsBackLayer = mobileBackStack.activate({ handle: closeNotifications });
-  }
-
   /** Closes the panels that float over the shell, before something else takes the screen. */
   function closeFloatingPanels(): void {
     closePomodoro();
-    closeNotifications();
+  }
+
+  /** Opens the sync panel below `anchor`, the sync button at the end of the notifications header. */
+  function openSync(anchor: HTMLElement): void {
+    syncControl?.openFrom(anchor);
+  }
+
+  /** Shows the notifications page, where the sync button is, from the sync toast. */
+  function openSyncDetails(): void {
+    openPage("notifications");
   }
 
   /** Closes the open page, and the Settings request with it, so the section behind shows again. */
@@ -867,7 +859,7 @@
     if (closing === "settings" && settingsLauncher.isOpen) settingsLauncher.close();
   }
 
-  /** Opens a page above the bar in place of any other page or the tab switcher; Quick notes and Music wait for the database. */
+  /** Opens a page above the bar in place of any other page or the tab switcher; all but Settings wait for the database. */
   function openPage(target: MobilePage): void {
     if (page === target) return;
     if (target !== "settings" && !backendReady) return;
@@ -1033,7 +1025,6 @@
       window.removeEventListener("focus", resumeLifecycleSchedulers);
       stopNotifications();
       removePomodoroBackLayer();
-      removeNotificationsBackLayer();
       removePageBackLayer();
       detachPersistenceLifecycle();
       stopMusicPreload();
@@ -1268,28 +1259,28 @@
       <MobileBottomBar
         current={barDestination}
         visible={bottomNavigationVisible}
-        {SyncDevicesControlSurface}
         pagesDisabled={!backendReady}
         musicVisible={musicAvailable}
         onSelect={selectBarDestination}
         onPrepare={prepareBarDestination}
         unreadNotifications={notificationsStore?.unread ?? 0}
-        notificationsOpen={notificationsAnchor !== null}
-        onToggleNotifications={toggleNotifications}
-        onSyncOpened={closeFloatingPanels}
       />
       {#if pomodoroAnchor}
         <MobilePomodoroMenu anchor={pomodoroAnchor} {PomodoroMenuSurface} onClose={closePomodoro} />
       {/if}
-      {#if notificationsAnchor}
-        <MobileNotifications
-          anchor={notificationsAnchor}
-          {NotificationsPanelSurface}
-          failure={deferredLoadErrors.notifications?.message ?? null}
-          onRetry={() => retryDeferredSurface("notifications")}
-          onClose={closeNotifications}
+      <!-- One Sync panel for the whole shell, opened from the notifications header, so its status stays current
+           while the page is closed. Its layer paints above the pages. -->
+      <div class="relative z-75">
+        <SyncDevicesControlSurface
+          bind:this={syncControl}
+          bind:summary={syncSummary}
+          bind:open={syncOpen}
+          platform="android"
+          presentation="mobile"
+          showTrigger={false}
+          onOpened={closeFloatingPanels}
         />
-      {/if}
+      </div>
     </div>
   {/if}
 
@@ -1345,6 +1336,14 @@
         {@render deferredSurfacePlaceholder("quickNotes", t("quickNotes.title"), closePage)}
       {/if}
     </div>
+  {:else if page === "notifications"}
+    <div class="fixed z-50" inert={suspendDecisionOpen} aria-hidden={suspendDecisionOpen ? "true" : undefined} style={PAGE_FRAME_STYLE}>
+      {#if NotificationsPanelSurface}
+        <MobileNotifications {NotificationsPanelSurface} {syncSummary} {syncOpen} onOpenSync={openSync} onClose={closePage} />
+      {:else}
+        {@render deferredSurfacePlaceholder("notifications", t("notifications.title"), closePage)}
+      {/if}
+    </div>
   {/if}
 
   {#if suspendInfo}
@@ -1369,6 +1368,12 @@
     {@const ShareToastHost = module.default}
     <ShareToastHost />
   {/await}
+  {#if backendReady}
+    {#await import("$lib/components/sync/SyncHealthToastHost.svelte") then module}
+      {@const SyncHealthToastHost = module.default}
+      <SyncHealthToastHost onOpenDetails={openSyncDetails} />
+    {/await}
+  {/if}
   {#if notesHeldEditNotice.current}
     {#await import("$lib/components/notes/conflicts/NotesHeldEditToast.svelte") then module}
       {@const NotesHeldEditToast = module.default}

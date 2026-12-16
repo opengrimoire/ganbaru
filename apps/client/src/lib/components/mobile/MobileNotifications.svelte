@@ -1,85 +1,64 @@
 <script lang="ts">
-  import Loading from "$lib/components/ui/Loading.svelte";
-  import Notice from "$lib/components/ui/Notice.svelte";
-  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import RefreshCwOff from "@lucide/svelte/icons/refresh-cw-off";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import type { SyncTriggerSummary } from "$lib/components/sync/devices/SyncDevicesControl.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { mobileBottomBarPanelGeometry } from "$lib/mobile/layout";
-  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
+  import { cn } from "$lib/utils";
 
   type NotificationsPanelComponent = typeof import("$lib/components/notifications/NotificationsPanel.svelte").default;
 
-  /** The phone's notifications list, which opens above its button in the bottom bar. */
+  /**
+   * The phone's notifications page, with the sync button at the end of its header, so the page that lists what
+   * waits for the person also shows at a glance whether this device syncs.
+   */
   let {
-    anchor,
     NotificationsPanelSurface,
-    failure,
-    onRetry,
+    syncSummary,
+    syncOpen,
+    onOpenSync,
     onClose,
   }: {
-    /** The button that opened the list. */
-    anchor: HTMLElement;
-    /** The list, or null until its code loads. */
-    NotificationsPanelSurface: NotificationsPanelComponent | null;
-    /** Why the list could not load, or null. */
-    failure: string | null;
-    onRetry: () => Promise<void> | undefined;
+    NotificationsPanelSurface: NotificationsPanelComponent;
+    /** What the sync button shows, or undefined until the sync control reports it. */
+    syncSummary: SyncTriggerSummary | undefined;
+    /** Whether the sync panel is open, which the button marks. */
+    syncOpen: boolean;
+    /** Opens the sync panel below `anchor`. */
+    onOpenSync: (anchor: HTMLElement) => void;
     onClose: () => void;
   } = $props();
 
   const { t } = getLocalization();
-  const panelStyle = $derived.by(() => {
-    const viewport = safeViewportRect();
-    const trigger = anchor.getBoundingClientRect();
-    const geometry = mobileBottomBarPanelGeometry({
-      anchorLeft: trigger.left,
-      anchorWidth: trigger.width,
-      anchorTop: trigger.top,
-      desiredWidth: FLOATING_WIDTH.lg,
-      desiredHeight: viewport.height,
-      viewportLeft: viewport.left,
-      viewportWidth: viewport.width,
-      viewportTop: viewport.top,
-      viewportHeight: viewport.height,
-    });
-    // The panel grows upward from its bottom edge, so a short list still rests on its button.
-    return [
-      `left:${Math.round(geometry.left)}px`,
-      `top:${Math.round(geometry.bottom)}px`,
-      "transform:translateY(-100%)",
-      `width:${Math.round(geometry.width)}px`,
-      `max-height:${Math.round(geometry.height)}px`,
-    ].join(";");
-  });
+  const SyncIcon = $derived(syncSummary?.offline ? RefreshCwOff : RefreshCw);
 </script>
 
-<button
-  type="button"
-  class="fixed inset-0 z-75 h-full w-full bg-transparent"
-  aria-label={t("common.close")}
-  onclick={onClose}
-></button>
-<div
-  role="dialog"
-  aria-label={t("notifications.title")}
-  class="surface-floating fixed z-75 flex flex-col overflow-hidden"
-  style={panelStyle}
-  data-mobile-notifications
->
-  {#if NotificationsPanelSurface}
-    <NotificationsPanelSurface {onClose} />
-  {:else}
-    <div class="surface-floating-body text-panel">
-      {#if failure !== null}
-        <Notice
-          class="px-2 py-1.5 text-panel-detail"
-          message={t("common.viewLoadFailed", t("notifications.title"))}
-          copy={failure}
-          {onRetry}
-        />
-      {:else}
-        <!-- As tall as the heading and one row, so the panel keeps its height. -->
-        <Loading layout="rows" rows={2} />
-      {/if}
-    </div>
-  {/if}
-</div>
+{#snippet syncButton()}
+  <button
+    type="button"
+    class={cn(
+      "relative flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl transition-colors active:bg-accent",
+      syncOpen ? "bg-accent text-foreground" : syncSummary?.offline ? "text-muted-foreground" : "text-foreground",
+    )}
+    aria-label={syncSummary?.label ?? t("syncDevices.heading")}
+    aria-haspopup="dialog"
+    aria-expanded={syncOpen}
+    onclick={(event) => onOpenSync(event.currentTarget)}
+    data-mobile-sync-trigger
+  >
+    <SyncIcon size={20} strokeWidth={syncOpen ? 2 : 1.7} aria-hidden="true" />
+    {#if syncSummary?.warning}
+      <TriangleAlert
+        size={11}
+        strokeWidth={2.4}
+        class="pointer-events-none absolute right-2.5 bottom-2.5 rounded-full text-muted-foreground"
+        style="background-color: var(--cal-bg);"
+        aria-hidden="true"
+      />
+    {/if}
+  </button>
+{/snippet}
+
+<section class="flex h-full w-full flex-col overflow-hidden text-foreground" aria-label={t("notifications.title")} data-mobile-notifications>
+  <NotificationsPanelSurface mobileLayout headerEnd={syncButton} {onClose} />
+</section>

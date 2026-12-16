@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, type Component } from "svelte";
+  import { onMount, type Component, type Snippet } from "svelte";
   import AtSign from "@lucide/svelte/icons/at-sign";
   import Bot from "@lucide/svelte/icons/bot";
   import ContactRound from "@lucide/svelte/icons/contact-round";
@@ -21,8 +21,20 @@
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
-  /** The list of what waits for the person. The shell that opens it supplies the floating surface around it. */
-  let { onClose }: { onClose: () => void } = $props();
+  /**
+   * The list of what waits for the person. On desktop the shell that opens it supplies the floating surface around
+   * it; on phones it is a page with a larger header and touch-sized rows.
+   */
+  let {
+    onClose,
+    mobileLayout = false,
+    headerEnd,
+  }: {
+    onClose: () => void;
+    mobileLayout?: boolean;
+    /** Controls at the end of the phone header, after Read all. */
+    headerEnd?: Snippet;
+  } = $props();
 
   const CLOCK_INTERVAL_MS = 60_000;
   const SOURCE_ICONS: Record<NotificationSource, Component<{ class?: string; "aria-hidden"?: "true" }>> = {
@@ -58,20 +70,37 @@
   }
 </script>
 
-<div class="flex min-h-9 shrink-0 items-center justify-between gap-2 pt-1 pr-1 pl-3.5 text-panel">
-  <h2 class="min-w-0 truncate font-medium">{t("notifications.title")}</h2>
-  {#if notifications.unread > 0}
-    <button type="button" class="row-text-action" onclick={notifications.readAll}>{t("notifications.readAll")}</button>
-  {/if}
-</div>
+{#if mobileLayout}
+  <!-- Phones name the page at the start of the row, like Quick notes, with its buttons at the end, reaching past the
+       header padding so their icons sit at the same inset as the title. -->
+  <header class="shrink-0 px-3 pt-2 pb-2">
+    <div class="-mr-2 flex min-h-12 min-w-0 items-center gap-1">
+      <h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("notifications.title")}</h2>
+      {#if notifications.unread > 0}
+        <button type="button" class="row-text-action" onclick={notifications.readAll}>{t("notifications.readAll")}</button>
+      {/if}
+      {@render headerEnd?.()}
+    </div>
+  </header>
+{:else}
+  <div class="flex min-h-9 shrink-0 items-center justify-between gap-2 pt-1 pr-1 pl-3.5 text-panel">
+    <h2 class="min-w-0 truncate font-medium">{t("notifications.title")}</h2>
+    {#if notifications.unread > 0}
+      <button type="button" class="row-text-action" onclick={notifications.readAll}>{t("notifications.readAll")}</button>
+    {/if}
+  </div>
+{/if}
 <div
   use:scrollEdgeFadeAction
-  class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain surface-floating-body pt-0 text-panel"
+  class={cn(
+    "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain",
+    mobileLayout ? "px-1 pb-2" : "surface-floating-body pt-0 text-panel",
+  )}
 >
   {#each notifications.items as item (item.key)}
     {@const unread = notifications.isUnread(item)}
     {@const Icon = SOURCE_ICONS[item.source]}
-    <button type="button" class="menu-item items-start gap-2 py-1.5" onclick={() => open(item)}>
+    <button type="button" class={cn("menu-item items-start", mobileLayout ? "gap-3 px-3 py-2.5" : "gap-2 py-1.5")} onclick={() => open(item)}>
       <span class="flex h-lh shrink-0 items-center text-muted-foreground"><Icon class="size-4" aria-hidden="true" /></span>
       <span class="min-w-0 flex-1">
         <span class="flex items-baseline gap-2">

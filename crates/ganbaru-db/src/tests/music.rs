@@ -53,6 +53,7 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             "music_recent_selections",
             "music_search_index_state",
             "music_search_fts",
+            "music_search_rows",
             "idx_music_library_items_review",
             "idx_music_local_locations_root_availability",
             "idx_music_source_collection_items_order",

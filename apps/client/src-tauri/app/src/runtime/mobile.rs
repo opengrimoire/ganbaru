@@ -725,6 +725,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             #[cfg(target_os = "android")]
             crate::sync::headless::configure_background_at_start(app.handle());
             crate::sync::setup(app.handle());
+            crate::collaboration::forward_sync_changes(app.handle());
             vault::automatic_backup::start(app.handle());
             music::setup_youtube_host(app.handle())?;
             #[cfg(target_os = "android")]

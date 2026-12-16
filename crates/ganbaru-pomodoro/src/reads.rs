@@ -211,8 +211,14 @@ pub async fn pomodoro_load_segments_for_events(
         .collect())
 }
 
-#[cfg(test)]
-pub(super) async fn load_adaptive_replay_dataset_from_pool(
+/// Reads adaptive replay evidence in its own transaction, as an adaptive run start does inside
+/// its transition.
+///
+/// # Errors
+///
+/// Returns the storage or bound error of the read.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn load_adaptive_replay_dataset_from_pool(
     pool: &sqlx::SqlitePool,
     before: &str,
     policy_id: &str,
@@ -233,8 +239,14 @@ pub(super) async fn load_adaptive_replay_dataset_from_pool(
     Ok(result)
 }
 
-#[cfg(test)]
-pub(super) async fn load_adaptive_history_from_pool(
+/// Reads adaptive decision history in its own transaction, as an adaptive transition does inside
+/// its transaction.
+///
+/// # Errors
+///
+/// Returns the storage or bound error of the read.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn load_adaptive_history_from_pool(
     pool: &sqlx::SqlitePool,
     before: &str,
     policy_id: &str,

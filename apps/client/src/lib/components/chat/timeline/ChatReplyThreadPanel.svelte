@@ -36,6 +36,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { useChat } from "$lib/stores/chat.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import ChatAgentRunStatus from "./ChatAgentRunStatus.svelte";
   import ChatRemoteWorkRow from "./ChatRemoteWorkRow.svelte";
   import ChatLiveExecution from "./ChatLiveExecution.svelte";
@@ -66,6 +67,8 @@
   } = $props();
 
   const chat = useChat();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it neither measures nor scrolls. */
+  const paneShown = getWorkspacePaneShown();
   const localization = getLocalization();
   const { t } = localization;
   /** A phone shows the thread in a sheet that a swipe down closes, so it leaves out the header row and its tab. */
@@ -260,6 +263,13 @@
     chat.setOrganizationalScrollPosition(destination, scroller.scrollTop);
   }
 
+  /** Scrolls the thread to its end and remembers that place, while its pane is on screen. */
+  function pinToEnd(element: HTMLDivElement, key: string): void {
+    if (!paneShown()) return;
+    element.scrollTop = element.scrollHeight;
+    chat.setOrganizationalScrollPosition(key, element.scrollTop);
+  }
+
   function scrollToBottomForUserAction(): void {
     const element = scroller;
     const key = destination;
@@ -267,8 +277,7 @@
     followingEnd = true;
     void tick().then(() => {
       if (element !== scroller || key !== destination) return;
-      element.scrollTop = element.scrollHeight;
-      chat.setOrganizationalScrollPosition(key, element.scrollTop);
+      pinToEnd(element, key);
     });
   }
 
@@ -323,8 +332,7 @@
     if (!element || restoredDestination !== key || !followingEnd) return;
     void tick().then(() => {
       if (element !== scroller || key !== destination || !followingEnd) return;
-      element.scrollTop = element.scrollHeight;
-      chat.setOrganizationalScrollPosition(key, element.scrollTop);
+      pinToEnd(element, key);
     });
   }
 
@@ -463,12 +471,20 @@
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (restoredDestination !== key || !followingEnd) return;
-      element.scrollTop = element.scrollHeight;
-      chat.setOrganizationalScrollPosition(key, element.scrollTop);
+      pinToEnd(element, key);
     });
     observer.observe(element);
     if (content) observer.observe(content);
     return () => observer.disconnect();
+  });
+
+  // A kept pane coming back on screen follows the end through what arrived while it was hidden.
+  $effect(() => {
+    if (!paneShown()) return;
+    untrack(() => {
+      const element = scroller;
+      if (element && restoredDestination === destination && followingEnd) pinToEnd(element, destination);
+    });
   });
 
   $effect(() => {
@@ -476,6 +492,7 @@
     renderEntries;
     chat.timelineItems;
     chat.timelinePages;
+    chat.timelineRowChanges;
     followNewContentIfAtBottom();
   });
 

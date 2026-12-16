@@ -107,6 +107,7 @@ import { NotesPageSessionController } from "./page-session.svelte";
 import { NotesTreeProjectionController } from "./tree-projection.svelte";
 import { createNotesPageCreationController } from "./page-creation.svelte";
 import { invalidateNotesNotificationSchedule } from "$lib/notes/collaboration/notification-schedule.svelte";
+import { notesBlockSaveChangesDatabases } from "$lib/notes/database/change-scope";
 import type {
   NotesBlock,
   NotesBlockOutline,
@@ -1085,6 +1086,7 @@ export function createNotesEditorStore(
   } = createNotesBlockPersistence({
     reconcileCanonicalBlocks: (blocks) => undoController.reconcileCanonicalBlocks(blocks),
     readBlock: (blockId) => treeProjection.blocksById[blockId],
+    blockSaveChangesDatabases: (blockId) => notesBlockSaveChangesDatabases(treeProjection.blocksById[blockId], treeProjection.loadedPage),
     beforeSave: () => pageCreationController.awaitReady(pageSession.selectedPageId),
     replaceBlock,
     setLoadError: (message) => {
@@ -1854,6 +1856,7 @@ export function createNotesEditorStore(
       hydrationController.invalidate();
       sidebarRefreshCoordinator.cancel();
       undoController.dispose();
+      collaborationController.dispose();
       sessions.delete(facade);
     },
     /** Whether the desktop Notes explorer of this workspace is collapsed for the window session. */

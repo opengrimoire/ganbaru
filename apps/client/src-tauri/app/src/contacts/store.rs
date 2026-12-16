@@ -1029,15 +1029,20 @@ where
 }
 
 /// Deletes the owed answers that will never be sent: their request is gone, expired, or past
-/// its deadline, or its requester is blocked.
+/// its deadline, or its requester is blocked. With no owed answer it writes nothing, so the
+/// mailbox pass of a vault without contacts stays read-only.
 #[cfg(any(desktop, test))]
-pub(crate) async fn prune_mailbox_answers<'e, E>(
-    executor: E,
+pub(crate) async fn prune_mailbox_answers(
+    pool: &SqlitePool,
     now: DateTime<Utc>,
-) -> Result<(), String>
-where
-    E: Executor<'e, Database = Sqlite>,
-{
+) -> Result<(), String> {
+    let any_owed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM contact_mailbox_answers)")
+        .fetch_one(pool)
+        .await
+        .map_err(|error| db_error("check owed contact answers", error))?;
+    if !any_owed {
+        return Ok(());
+    }
     sqlx::query(
         "DELETE FROM contact_mailbox_answers
          WHERE NOT EXISTS (
@@ -1051,7 +1056,7 @@ where
          )",
     )
     .bind(format_time(now))
-    .execute(executor)
+    .execute(pool)
     .await
     .map_err(|error| db_error("prune owed contact answers", error))?;
     Ok(())
@@ -1234,6 +1239,16 @@ pub(crate) async fn expire_stale_requests(
     pool: &SqlitePool,
     now: DateTime<Utc>,
 ) -> Result<(), String> {
+    // A write with nothing to change still takes the write lock and signals a commit, so a vault
+    // with no pending request stays read-only on every poll.
+    let any_pending: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM contact_requests WHERE state = 'pending')")
+            .fetch_one(pool)
+            .await
+            .map_err(|error| db_error("check pending contact requests", error))?;
+    if !any_pending {
+        return Ok(());
+    }
     let time = format_time(now);
     sqlx::query(
         "UPDATE contact_requests

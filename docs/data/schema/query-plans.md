@@ -30,7 +30,9 @@ Some hot reads are best asserted beside their domain query because their SQL sha
 - Ordered music playlist membership uses idx_music_playlist_memberships_order.
 - Native Music checkpoint reads use the primary-key autoindex on music_session_checkpoints.device_id.
 
-The absence of a query from this page does not mean it may scan without review. It may have a domain-local assertion or may not yet have demonstrated enough scale to justify another index.
+The hot query registry of the [scale guards](../../performance/harness.md#scale-guards) runs the statements of hot Calendar, Focus, Notes, Projects, Chat, Quick notes, and sync actions and fails on any full scan of a table that grows with the vault unless an entry accepts it with a reason. Its indexes are owned by their migrations rather than listed here.
+
+The absence of a query from this page does not mean it may scan without review. It may have a domain-local assertion, a registry entry, or may not yet have demonstrated enough scale to justify another index.
 
 ## Adding or changing an index
 

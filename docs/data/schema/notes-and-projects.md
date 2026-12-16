@@ -16,7 +16,7 @@ Trash is recoverable. Restore validates the current graph and chooses a valid de
 
 Compound editor actions are one bounded native command over typed block, layout, and database operations on one page. Rust claims the SQLite writer before checking block preconditions, so the graph change, mention and asset-reference maintenance, one page-history snapshot, and the `notes_edit_receipts` entry commit or roll back together. Operations stay confined to the requested page, except copy sources and an explicit move between named source and destination pages.
 
-Each receipt binds the operation identity to a digest of the complete request. A retry after an uncertain response or restart returns the original result; reusing an identity with different intent fails. Receipts live as long as their page. Block fingerprints are opaque equality tokens over payload, placement, lifecycle, and metadata, not clocks.
+Each receipt binds the operation identity to a digest of the complete request. A retry after an uncertain response or restart returns the original result; reusing an identity with different intent fails. Receipts are removed with their page or after the command receipt retention in [Canonical, derived, and device-local state](README.md#canonical-derived-and-device-local-state), whichever comes first. Block fingerprints are opaque equality tokens over payload, placement, lifecycle, and metadata, not clocks.
 
 Undo is selective: it restores only changed payloads and placements from bounded preimages and never rewrites a whole page, so unrelated later edits and unloaded content survive. Limits bound operation counts, references, traversal, request and result bytes, and one copy budget across every copied source. Exceeding a limit rejects the whole action. In-memory drafts and pending editor requests never become a second canonical store.
 
@@ -82,7 +82,7 @@ Block nesting is not an engine tree, so each device that applies Notes operation
 
 ## Search and derived indexes
 
-Full-text search, backlinks, unresolved links, sidebar summaries, computed database values, and previews are rebuildable, each with an explicit source revision and invalidation rule. Authorization and project scope are applied before results leave Rust. A rebuild never changes canonical identities.
+Full-text search, backlinks, unresolved links, sidebar summaries, computed database values, and previews are rebuildable, each with an explicit source revision and invalidation rule. Authorization and project scope are applied before results leave Rust. A rebuild never changes canonical identities. Triggers queue every changed Notes source in `notes_search_dirty` inside the transaction that changes it, sync apply included, and the next search derives only the queued entries; the full build runs only for a new index or a new entry format.
 
 ## Project planning
 
@@ -110,7 +110,7 @@ Dependency date cascades, bulk status, priority, archive, and restore, and reord
 
 - Rust claims the SQLite writer, then reads the canonical state it needs, including unloaded tasks (archive and restore compute the full descendant closure).
 - Only the intended field comes from the client, and its displayed value is checked against storage; unrelated newer fields are preserved.
-- Rows, per-field history, and an immutable receipt commit together. Retrying the same request returns the committed result after restart; reusing an operation ID with different intent is rejected. Receipts are deleted with their project.
+- Rows, per-field history, and an immutable receipt commit together. Retrying the same request returns the committed result after restart; reusing an operation ID with different intent is rejected. Receipts are deleted with their project or after the command receipt retention in [Canonical, derived, and device-local state](README.md#canonical-derived-and-device-local-state).
 - Limits on tasks, edges, siblings, and receipt bytes reject oversized work without truncating its meaning.
 
 A dependency cascade previews deterministic finish-to-start shifts over one consistent project graph and reports cycles explicitly. Apply recomputes the reviewed digest and rejects a stale preview. Restoring a child below an archived parent is rejected unless the parent is restored in the same operation. Reordering separates section order from status order.

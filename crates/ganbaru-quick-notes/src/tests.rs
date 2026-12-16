@@ -285,6 +285,135 @@ fn list_cursor_preserves_pinned_then_manual_order() {
     });
 }
 
+/// Walks a collection two notes at a time and returns the ids in page order.
+async fn paged(pool: &SqlitePool, collection: QuickNotesCollection) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    loop {
+        let mut request = list_request(collection, None);
+        request.page_size = Some(2);
+        request.cursor = cursor;
+        let page = list_window_from_pool(pool, request).await.unwrap();
+        ids.extend(page.notes.into_iter().map(|note| note.id));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return ids;
+        }
+    }
+}
+
+#[test]
+fn list_pages_cover_every_collection_once_in_display_order() {
+    block_on(async {
+        let pool = pool().await;
+        for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] {
+            create(&pool, id, id).await;
+        }
+        sqlx::query("UPDATE quick_notes SET pinned = 1 WHERE id IN ('b', 'd', 'f')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE quick_notes SET archived = 1, updated_at = '2026-01-01T00:00:00.000Z'
+             WHERE id IN ('g', 'h', 'i')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE quick_notes SET trashed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id IN ('j', 'k')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for collection in [
+            QuickNotesCollection::Active,
+            QuickNotesCollection::Archive,
+            QuickNotesCollection::Trash,
+        ] {
+            let whole = listed(&pool, collection, None).await;
+            assert!(!whole.is_empty());
+            assert_eq!(paged(&pool, collection).await, whole, "{collection:?}");
+        }
+        let active = listed(&pool, QuickNotesCollection::Active, None).await;
+        assert_eq!(&active[..3], ["f", "d", "b"].map(String::from));
+    });
+}
+
+#[test]
+fn list_page_reads_seek_their_collection_index() {
+    block_on(async {
+        let pool = pool().await;
+        let cursor = |pinned| QuickNotesCursor {
+            pinned,
+            order_key: "a1".into(),
+            sort_time: "2026-01-01T00:00:00.000Z".into(),
+            id: "note".into(),
+        };
+        let mut checked = 0;
+        for collection in [
+            QuickNotesCollection::Active,
+            QuickNotesCollection::Archive,
+            QuickNotesCollection::Trash,
+        ] {
+            let tags: &[Option<String>] = if collection == QuickNotesCollection::Active {
+                &[None, Some("tag".to_string())]
+            } else {
+                &[None]
+            };
+            for tag_id in tags {
+                let filter = WindowFilter {
+                    collection,
+                    tag_id: tag_id.clone(),
+                    search: String::new(),
+                };
+                for page_cursor in [None, Some(cursor(1)), Some(cursor(0))] {
+                    for query in window_queries(&filter, page_cursor.as_ref()).unwrap() {
+                        let sql = format!("{} LIMIT 61", query.sql().as_str());
+                        let plan = ganbaru_db::test_support::plan_guard::explain(&pool, &sql)
+                            .await
+                            .unwrap();
+                        let details: Vec<&str> =
+                            plan.iter().map(|row| row.detail.as_str()).collect();
+                        // A first page may walk its index in order, since the limit stops it;
+                        // a later page must seek past the cursor instead of walking to it.
+                        let walks = |detail: &&str| {
+                            detail.starts_with("SCAN q")
+                                && (page_cursor.is_some() || !detail.contains("INDEX"))
+                        };
+                        assert!(
+                            !details.iter().any(walks)
+                                && details.iter().all(|detail| !detail.contains("TEMP B-TREE")),
+                            "{collection:?} {sql}: {details:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 16);
+    });
+}
+
+#[test]
+fn list_refuses_a_cursor_with_an_unknown_pinned_value() {
+    block_on(async {
+        let pool = pool().await;
+        let mut request = list_request(QuickNotesCollection::Active, None);
+        request.cursor = Some(
+            serde_json::to_string(&QuickNotesCursor {
+                pinned: 2,
+                order_key: "a1".into(),
+                sort_time: String::new(),
+                id: "note".into(),
+            })
+            .unwrap(),
+        );
+        assert!(list_window_from_pool(&pool, request).await.is_err());
+    });
+}
+
 #[test]
 fn new_and_returning_notes_go_first_in_their_group() {
     block_on(async {

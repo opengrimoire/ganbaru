@@ -78,7 +78,7 @@ export function createNotesCollaborationController(
   let suggestionsError = $state<string | null>(null);
   let suggestionsIncludeDecided = $state(false);
   let localUser = $state<NotesLocalUser | null>(null);
-  registerNotesMentionLabelSource("user", (personId) =>
+  const stopLocalUserLabels = registerNotesMentionLabelSource("user", (personId) =>
     localUser?.id === personId ? notesLocalUserDisplayName(localUser.display_name) : null);
   let localUserLoading = $state(false);
   let localUserError = $state<string | null>(null);
@@ -488,5 +488,9 @@ export function createNotesCollaborationController(
     },
     resetPageState,
     notesCommentParentKey,
+    /** Remove the local user's mention label source, which otherwise keeps this controller and its editor alive. */
+    dispose(): void {
+      stopLocalUserLabels();
+    },
   };
 }

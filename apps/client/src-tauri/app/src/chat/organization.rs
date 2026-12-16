@@ -52,6 +52,7 @@ mod inputs;
 #[cfg(desktop)]
 mod instruction_files;
 pub mod message_edits;
+mod message_reads;
 mod model_choice;
 pub mod notices;
 pub mod people;
@@ -94,17 +95,17 @@ pub(crate) use delegation::{
 };
 #[cfg(desktop)]
 use dispatch::{deliver_assignment_input, dispatch_assignment_job};
+#[cfg(test)]
+pub(crate) use message_reads::read_reply_thread_summary;
+use message_reads::{read_message, read_messages};
 #[cfg(desktop)]
 pub(crate) use provider_agents::DeviceProviders;
 #[cfg(desktop)]
 pub(crate) use push_requests::push_standing_requests_after_turn;
-pub(crate) use reads::read_memberships_for_conversation;
-#[cfg(test)]
-pub(crate) use reads::read_reply_thread_summary;
 use reads::{
-    read_active_or_latest_assignment, read_agent, read_assignment, read_message,
-    read_reply_thread_page,
+    read_active_or_latest_assignment, read_agent, read_assignment, read_reply_thread_page,
 };
+pub(crate) use reads::{read_memberships_by_conversation, read_memberships_for_conversation};
 #[cfg(desktop)]
 pub(crate) use scheduling::validate_proposed_schedule;
 pub(crate) use shared_revocation::revoke_uncovered_shared_work;
@@ -1236,6 +1237,51 @@ pub async fn chat_read_channel_page(
     read_channel_page(&pool, channel_id, cursor.as_deref(), limit).await
 }
 
+/// Posts `request` from device `device_id` as `chat_post_message` does for a device with no
+/// provider configured, for the action contracts. It starts no work.
+#[cfg(test)]
+pub(crate) async fn post_message_for_scale_guards(
+    pool: &SqlitePool,
+    device_id: &str,
+    request: &PostChatMessageCommand,
+) -> ChatResult<PostChatMessageResult> {
+    let home = space_guard::require_channel_capability(
+        pool,
+        device_id,
+        request.channel_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    space_guard::require_shareable_references(pool, home, &request.references).await?;
+    let enrolled = common::active_writer_devices(pool).await?;
+    let writers =
+        workflow::ChatWriters::new(std::iter::once(device_id.to_string()).chain(enrolled));
+    let device = PostingDevice::this_device(device_id, &writers);
+    match write_post(pool, request, None, None, device).await? {
+        PostOutcome::Posted(posted) => Ok(posted.result),
+        PostOutcome::Refused(refusal) => Err(refusal),
+    }
+}
+
+/// Reads the newest channel page as `chat_read_channel_page` does, for the query plan guard.
+#[cfg(test)]
+pub(crate) async fn read_channel_page_for_plan_guard(
+    pool: &sqlx::SqlitePool,
+    channel_id: ChatChannelId,
+) -> ChatResult<ChatChannelPageRead> {
+    read_channel_page(pool, channel_id, None, None).await
+}
+
+/// Reads the newest reply thread page as `chat_read_reply_thread_page` does, for the query plan
+/// guard.
+#[cfg(test)]
+pub(crate) async fn read_reply_thread_page_for_plan_guard(
+    pool: &sqlx::SqlitePool,
+    reply_thread_id: &ChatReplyThreadId,
+) -> ChatResult<ChatReplyThreadPageRead> {
+    read_reply_thread_page(pool, reply_thread_id, None, DEFAULT_PAGE_SIZE).await
+}
+
 /// Reads one page of a channel's root messages ending at `cursor`, oldest first.
 async fn read_channel_page(
     pool: &sqlx::SqlitePool,
@@ -1301,14 +1347,16 @@ async fn read_root_message_page(
         })
         .transpose()
         .map_err(persistence_error)?;
-    let mut messages = Vec::with_capacity(rows.len());
-    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
-    for row in rows.into_iter().rev() {
-        let item_id =
+    let item_ids = rows
+        .iter()
+        .rev()
+        .map(|row| {
             ChatConversationItemId::new(row.try_get::<String, _>("id").map_err(persistence_error)?)
-                .map_err(identifier_error)?;
-        messages.push(reads::read_message_with(pool, &item_id, &mut authors).await?);
-    }
+                .map_err(identifier_error)
+        })
+        .collect::<ChatResult<Vec<_>>>()?;
+    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
+    let messages = read_messages(pool, &item_ids, &mut authors).await?;
     Ok(RootMessagePage {
         messages,
         previous_cursor,

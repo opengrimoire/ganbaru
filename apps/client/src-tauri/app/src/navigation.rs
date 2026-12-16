@@ -75,7 +75,7 @@ async fn run_blocking<R: Runtime, T: Send + 'static>(
 
 /// Keeps the pages the Notes sidebar places in its hierarchy: subpages under their page and workspace pages in their
 /// folder or at the project root, with the databases on them. Pages inside blocks are reached through their page.
-fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
+pub(crate) fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
     let folders = rows
         .folders
         .into_iter()

@@ -18,7 +18,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ActionToast from "$lib/components/ui/ActionToast.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-  import { TITLE_BAR_SHORTCUTS } from "$lib/windows/title-bar-shortcuts";
+  import { TITLE_BAR_SHORTCUTS } from "$lib/keyboard-shortcuts";
   import {
     pickThemeJsonFile,
     saveThemeJsonFile,

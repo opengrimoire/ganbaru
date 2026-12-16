@@ -8,6 +8,7 @@ import type { RestoreChatCheckpointOptions } from "$lib/chat/review/checkpoint-r
 import { getChat } from "$lib/stores/chat.svelte";
 import { getProjects } from "$lib/stores/projects.svelte";
 import ChatWorkspace from "./ChatWorkspace.svelte";
+import ChatWorkspacePaneHarness from "./ChatWorkspacePaneHarness.test.svelte";
 
 const restoreCalls = vi.hoisted(() => [] as RestoreChatCheckpointOptions[]);
 
@@ -185,5 +186,22 @@ describe("ChatWorkspace", () => {
     await settle();
 
     expect(root.querySelector("main [role='alert']")).toBeNull();
+  });
+
+  it("follows the selected project only while its pane is on screen", async () => {
+    projects.selectedProjectId = "project:first";
+    target = document.createElement("div");
+    document.body.append(target);
+    const harness = mount(ChatWorkspacePaneHarness, { target }) as { show: () => void };
+    component = harness;
+    await settle();
+    projects.selectedProjectId = "project:second";
+    await settle();
+    expect(chat.syncProjectSelection).not.toHaveBeenCalled();
+
+    harness.show();
+    await settle();
+
+    expect(vi.mocked(chat.syncProjectSelection).mock.calls).toEqual([["project:second"]]);
   });
 });

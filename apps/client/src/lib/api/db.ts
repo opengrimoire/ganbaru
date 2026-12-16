@@ -7,6 +7,7 @@ import {
   isFreshBenchmarkTotalAge,
 } from "$lib/benchmark/types";
 import { parseBenchmarkState } from "$lib/benchmark/state";
+import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
 
 /**
  * Connection string for the active database. Resolved exactly once on the
@@ -24,7 +25,7 @@ const BENCHMARK_DB_URL = "sqlite:benchmark.sqlite";
 
 async function wantsBenchmarkDatabase(): Promise<boolean> {
   try {
-    const json = await invoke<string | null>("read_benchmark_state");
+    const json = await readBootBenchmarkState();
     if (json) {
       const parsed = parseBenchmarkState(json);
       if (!parsed) return false;

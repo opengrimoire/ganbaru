@@ -54,6 +54,7 @@ import { listenForChatChanges, publishChatChanges, type ChatWindowChanges } from
 import { listenForChatSyncChanges, onChatSyncChanged } from "$lib/chat/sync-events";
 import { CHAT_PROVIDER_STATUS_SYNC_TABLE, CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
 import { listenSyncApplied } from "$lib/api/sync";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 import { ChatPaneStores, chatWindowChanges, type ChatChangeIds } from "$lib/stores/chat/pane-stores";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
@@ -85,6 +86,12 @@ import {
   planNativeRefresh,
   type ChatNativeChange,
 } from "$lib/stores/chat/native-change-routing";
+import {
+  chatChangeKey,
+  chatReadClaim,
+  type ChatChangeKey,
+  type ChatReadClaim,
+} from "$lib/chat/notifications/background-reads";
 import { ChatConfigurationController } from "$lib/stores/chat/configuration-controller.svelte";
 import { ChatChannelNavigationController } from "$lib/stores/chat/channel-navigation-controller.svelte";
 import { ChatThreadCollectionController } from "$lib/stores/chat/thread-collection-controller.svelte";
@@ -368,6 +375,7 @@ export class ChatStore {
         this.publishChanges({ channelIds: [channel.id] });
       },
       loadChannelMessages: (channelId, force) => this.loadChannelMessages(channelId, force),
+      applyChannelMessage: (message) => this.communicationController.applyChannelMessage(message),
       loadReplyThread: (replyThreadId, force) => this.loadReplyThread(replyThreadId, force),
       openReplyThread: (replyThreadId) => this.openReplyThread(replyThreadId),
     });
@@ -542,6 +550,8 @@ export class ChatStore {
   set timelinePages(pages: ChatTimelinePageRead[]) { this.timelineController.pages = pages; }
   get timelineItems(): ChatTimelineItemRead[] { return this.timelineController.items; }
   set timelineItems(items: ChatTimelineItemRead[]) { this.timelineController.items = items; }
+  /** Changes with every change to the loaded timeline rows, including a streamed row replaced in place. */
+  get timelineRowChanges(): number { return this.timelineController.rowChanges; }
   get timelineLoading(): boolean { return this.timelineController.loading; }
   set timelineLoading(loading: boolean) { this.timelineController.loading = loading; }
   get timelineError(): string | null { return this.timelineController.error; }
@@ -1539,14 +1549,18 @@ export class ChatStore {
     return shared.reviewQueue.acceptReviewItems(assignmentIds);
   }
 
-  /** Rereads the vault-wide review queue and resolves once the read settled; a failure sets `reviewQueueError`. */
-  reloadReviewQueue(): Promise<void> {
-    return shared.reviewQueue.refresh();
+  /**
+   * Rereads the vault-wide review queue and resolves once the read settled; a failure sets `reviewQueueError`.
+   *
+   * @param claim The reader and native change notice that asked for the read, so the notice's other readers share it.
+   */
+  reloadReviewQueue(claim: ChatReadClaim | null = null): Promise<void> {
+    return shared.reviewQueue.refresh(claim);
   }
 
-  /** Rereads the vault-wide review queue; overlapping requests from every pane coalesce. */
-  private refreshReviewQueue(): void {
-    void shared.reviewQueue.refresh();
+  /** Rereads the vault-wide review queue; overlapping requests from every pane and window reader coalesce. */
+  private refreshReviewQueue(claim: ChatReadClaim | null = null): void {
+    void shared.reviewQueue.refresh(claim);
   }
 
   async archiveChannel(channel: ChatChannelRead): Promise<void> {
@@ -1827,17 +1841,25 @@ export class ChatStore {
         this.threadCollectionController.upsert(thread);
       }
     }
-    if (plan.organizational) await this.handleOrganizationChange();
+    if (plan.organizational) {
+      await this.handleOrganizationChange(
+        change.sequence === null ? null : chatChangeKey({ threadId, sequence: change.sequence }),
+      );
+    }
     if (threadId !== this.selectedThreadId) return;
     if (plan.timeline) await this.timelineController.refreshLatest(threadId);
     if (plan.interaction) await this.refreshInteraction(threadId);
   }
 
-  /** Rereads the review queue, push request states, the open channel, and the open reply thread after organizational rows changed natively. */
-  async handleOrganizationChange(): Promise<void> {
+  /**
+   * Rereads the review queue, push request states, the open channel, and the open reply thread after organizational rows changed natively.
+   *
+   * @param changeKey The native change notice that reported the change, so the window's other readers of the review queue share one read.
+   */
+  async handleOrganizationChange(changeKey: ChatChangeKey | null = null): Promise<void> {
     this.organizationalController.pushRequestsVersion += 1;
     this.organizationalController.agentSettingsVersion += 1;
-    this.refreshReviewQueue();
+    this.refreshReviewQueue(chatReadClaim(changeKey, "chat-store"));
     const channelId = this.selectedChannelId;
     if (channelId) await this.loadChannelMessages(channelId, true);
     if (this.openReplyThreadId) await this.loadReplyThread(this.openReplyThreadId, true);
@@ -1896,8 +1918,12 @@ export class ChatStore {
     void listenForChatSyncChanges(refresh).catch((error: unknown) => {
       console.error("Chat could not listen for changes other windows made outside Chat", error);
     });
+    // A catch-up applies a burst of notices; the first rereads at once and the rest fold into one more reread.
+    const refreshReplicated = coalesceRefresh(() => this.refreshFromSync(), (error: unknown) => {
+      console.error("Chat refresh after sync failed", error);
+    });
     void listenSyncApplied((tables) => {
-      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refresh();
+      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refreshReplicated();
       else if (this.owner && this.loaded && tables.includes(CHAT_PROVIDER_STATUS_SYNC_TABLE)) {
         void this.refreshAgents().catch((error: unknown) => {
           console.error("Chat could not reread agents after an enrolled desktop shared its providers", error);

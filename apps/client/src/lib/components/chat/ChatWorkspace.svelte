@@ -75,6 +75,7 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { attentionSignals, type ChatAttentionSignal } from "$lib/chat/notifications/gate";
   import { getChatQuietStatus } from "$lib/chat/notifications/quiet-status.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   let {
     projectViews = undefined,
@@ -95,6 +96,8 @@
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
   const projects = useProjects();
+  /** Whether the pane is on screen; a kept hidden Chat follows the selected project only once it shows again. */
+  const paneShown = getWorkspacePaneShown();
   const settings = getSettingsLauncher();
   const localExecutionAvailable = platformHasCapability(
     BUILD_PLATFORM_PROFILE,
@@ -324,7 +327,7 @@
 
   $effect(() => {
     const projectId = projects.selectedProjectId;
-    if (chat.loading) return;
+    if (chat.loading || !paneShown()) return;
     untrack(() => {
       const request = ++projectSyncRequest;
       projectSyncError = null;

@@ -13,8 +13,9 @@
   import { buildDesktopFocusNotificationCopy, type DesktopFocusNotificationCopy } from "$lib/api/focus";
   import { getNotes, getNotesWorkspace } from "$lib/stores/notes.svelte";
   import { getProjects, getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
-  import type { WorkspacePaneScope, WorkspaceTabLocation } from "$lib/workspace-tabs/model";
+  import { tabProjectIds, type WorkspacePaneScope, type WorkspaceTabLocation } from "$lib/workspace-tabs/model";
   import { projectViewLocation } from "$lib/workspace-tabs/place-open";
+  import { DESKTOP_KEPT_VIEW_LIMIT } from "$lib/workspace-tabs/kept-panes";
   import { followNotesLinkHash, followNotesTarget } from "$lib/stores/notes-opener";
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
   import { openChatNotification, showProjectChat } from "$lib/stores/chat-opener";
@@ -37,7 +38,8 @@
     personalNoticeText,
     type PersonalNoticeCoordinator,
   } from "$lib/chat/notifications/personal-notices";
-  import { listChatPersonalNotices, type ChatPersonalNotice } from "$lib/api/chat/notices";
+  import type { ChatPersonalNotice } from "$lib/api/chat/notices";
+  import { chatChangeKey, chatPersonalNoticeReads, chatReadClaim } from "$lib/chat/notifications/background-reads";
   import { listenSyncApplied } from "$lib/api/sync";
   import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
   import { formatList } from "$lib/i18n/formatters";
@@ -74,9 +76,10 @@
     showCollaborationNotification,
   } from "$lib/api/collaboration";
   import { ensureDbUrl } from "$lib/api/db";
+  import { appRunRequested } from "$lib/benchmark/app-run/marker";
   import { prepareDesktopWorkspace } from "$lib/windows/desktop-workspace-readiness";
+  import { readBootBenchmarkState } from "$lib/benchmark/boot-state";
   import "$lib/stores/app-session";
-  import { Temporal } from "@js-temporal/polyfill";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -122,6 +125,8 @@
     createProjectTaskReminderScheduler,
     createQuickNoteReminderScheduler,
   } from "$lib/scheduling/notification-schedulers";
+  import { createEventNotificationWindow } from "$lib/scheduling/event-notification-window";
+  import { onCalendarDataChanged } from "$lib/calendar/changes";
   import { onMount, untrack } from "svelte";
   import { getNotesProjectHistoryScheduler } from "$lib/notes/history/project-history-scheduler";
   import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/active-vault";
@@ -184,6 +189,7 @@
       return true;
     },
   });
+  projects.keepProjectsOpenInTabs(() => tabProjectIds(workspaceTabs.tabs));
 
   /** Whether a new tab would have nothing to show: the vault holds no projects and nobody shares anything with it. */
   function needsFirstProject(): boolean {
@@ -280,20 +286,22 @@
 
   async function startNormalCalendarBoot(): Promise<void> {
     calendars.load().catch((e) => console.error("Failed to load calendars:", e));
-    if (isMainWindow) {
-      await pomodoro.cleanupOrphans().catch((e) => console.warn("Failed to clean up orphans:", e));
-    }
+    // The Calendar read and the Focus startup read are independent native reads, so neither waits.
+    const focusStartup = isMainWindow
+      ? pomodoro.cleanupOrphans().catch((e) => console.warn("Failed to start Focus presentation:", e))
+      : Promise.resolve();
     try {
       await calendar.load();
     } catch (e) {
       console.error("Failed to load calendar:", e);
     }
+    await focusStartup;
   }
 
   async function startBenchmarkOrNormalCalendarBoot(): Promise<void> {
     let benchmarkClaimedBoot = false;
     try {
-      const stateJson = await invoke<string | null>("read_benchmark_state");
+      const stateJson = await readBootBenchmarkState();
       if (stateJson) {
         // Resolve the DB URL while the benchmark state is still pending.
         // The runner flips the state to running before scenario setup, and
@@ -560,7 +568,7 @@
       chatNotifications = createChatNotificationCoordinator({
         isThreadVisible: chatReplyThreadVisible,
         behavior: chatBehavior,
-        loadReviewQueue: () => chat.reloadReviewQueue(),
+        loadReviewQueue: (changeKey) => chat.reloadReviewQueue(chatReadClaim(changeKey, "desktop-notifications")),
         loadSettings: () => chat.refreshSettings(),
         deliver: (delivery) => {
           void deliverChatNotification(delivery)
@@ -569,7 +577,7 @@
       });
       if (activeVaultIdentity() !== null) chatNotifications.loadInputs();
       chatNotices = createPersonalNoticeCoordinator({
-        list: listChatPersonalNotices,
+        list: (changeKey) => chatPersonalNoticeReads.request(chatReadClaim(changeKey, "notice-notifications")),
         isVisible: chatNoticeVisible,
         enabled: () => chatBehavior()?.notifyWaitingForYou ?? null,
         deliver: (notices) => {
@@ -664,6 +672,11 @@
     startBenchmarkOrNormalCalendarBoot().catch((e) =>
       console.error("calendar boot failed:", e),
     );
+    if (isMainWindow && appRunRequested()) {
+      import("$lib/benchmark/app-run/driver")
+        .then(({ runAppRun }) => runAppRun())
+        .catch((e) => console.error("app run driver failed to load:", e));
+    }
     appWindow.isMaximized().then((v) => (isMaximized = v));
     invoke<number>("startup_elapsed_ms").then((ms) => {
       const scriptStartMs = firstMarkTime("boot.script-start") ?? 0;
@@ -1151,15 +1164,16 @@
     if (text) await showChatNotification({ ...text, playSound: true });
   }
 
-  /** Rereads the review queue when a native Chat change may have moved work into or out of it. */
+  /**
+   * Rereads the review queue and personal notices when a native Chat change may have moved them. The reads are shared
+   * by key with the Chat store's reread of the same change, and the notifications list shows what they read.
+   */
   function handleChatChangeForNotifications(payload: unknown): void {
     const change = parseChatChangeNotification(payload);
-    chatNotifications?.handleChange(change.changedProjectionKeys);
+    const changeKey = chatChangeKey(change);
+    chatNotifications?.handleChange(change.changedProjectionKeys, changeKey);
     const keys = change.changedProjectionKeys;
-    if (keys.includes("organizational") || keys.includes("unknown")) {
-      chatNotices?.refresh();
-      getNotifications().refreshChat();
-    }
+    if (keys.includes("organizational") || keys.includes("unknown")) chatNotices?.refresh(changeKey);
   }
 
   $effect(() => {
@@ -1184,14 +1198,10 @@
   });
 
   // Event notifications
+  const eventNotificationWindow = createEventNotificationWindow();
   const eventNotificationScheduler = createEventNotificationScheduler({
-    getEvents: () => {
-      const today = Temporal.Now.plainDateISO();
-      return calendar.eventsInWindow(
-        today.subtract({ days: 1 }),
-        today.add({ days: 7 }),
-      );
-    },
+    getEvents: () => eventNotificationWindow.events(),
+    nextRefreshMs: (nowMs) => eventNotificationWindow.nextRolloverMs(nowMs),
     deliver: async ({ event }) => {
       const now = new Date();
       const title = event.title.trim() || t("calendar.notification.titleFallback");
@@ -1207,14 +1217,15 @@
     },
   });
 
-  // Recompute the exact next deadline whenever the calendar window changes.
   $effect(() => {
-    const _v = calendar.indexVersion;
-    const enabled = isMainWindow && calendar.loaded;
-    const wasEnabled = eventNotificationScheduler.isEnabled();
-    eventNotificationScheduler.setEnabled(enabled);
-    if (enabled && wasEnabled) eventNotificationScheduler.invalidate();
+    eventNotificationScheduler.setEnabled(isMainWindow && calendar.loaded);
   });
+
+  // Recompute the exact next deadline after Calendar data changes, not when the grid moves.
+  $effect(() => onCalendarDataChanged(() => {
+    eventNotificationWindow.invalidate();
+    eventNotificationScheduler.invalidate();
+  }));
 
   // Projects task date reminders
   const projectTaskReminderScheduler = createProjectTaskReminderScheduler({
@@ -1339,6 +1350,7 @@
         onFocusPane={workspaceTabs.focusPane}
         onResize={(ratio) => workspaceTabs.resizeSplit(workspaceTabs.activeTabId, ratio)}
         reloads={workspaceTabs.paneReloads}
+        keptViewLimit={DESKTOP_KEPT_VIEW_LIMIT}
         bind:area={splitArea}
       >
         {#snippet content(pane)}

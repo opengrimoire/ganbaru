@@ -45,7 +45,7 @@ apps/
       lib/: shared frontend code
         api/: typed wrappers around Tauri commands, split by domain (Chat and Notes have several clients)
         components/: Svelte components grouped by feature (calendar, chat, collections, contacts, diagnostics, icon-picker, invitations, mobile, music, notes, notifications, pomodoro, projects, quick-notes, settings, sharing, sync, themes, title-bar, vault, and others), with subfolders that mirror lib/ domains (for example calendar/grid/, chat/timeline/, notes/blocks/, projects/list/); ui/ holds handwritten shared primitives
-        benchmark/: benchmark runner, samplers, output, and scenarios
+        benchmark/: benchmark runner, samplers, output, and scenarios, plus the app run driver, stability probe, frontend idle hour, and the count and hot path tests with their bench kit
         build/: build-time CSS transforms used by the Vite config
         calendar/: shared Calendar logic, types, recurrence rules, navigation helpers, and iCalendar parser/serializer
         chat/: Chat contracts, runtime validation of untrusted responses, and interaction models and controllers
@@ -76,7 +76,7 @@ apps/
       app/: ganbaru-tauri-app library with Tauri commands, managed state, and platform integrations
         build.rs: emits the `desktop` and `mobile` cfg aliases used for platform gating
         src/runtime.rs, runtime/: desktop and mobile composition roots and handler registration tests
-        src/db.rs, vault.rs, vault/: active-folder authorization, SQLite adapter boundary, vault config, portable and device preferences, document transfer, encrypted backup and restore
+        src/db.rs, db/, vault.rs, vault/: active-folder authorization with the resolved vault cache, SQLite adapter boundary, command receipt retention scheduling, vault config, portable and device preferences, document transfer, encrypted backup and restore
         src/calendar.rs, calendar/: Calendar command adapters and the platform device-date source
         src/chat.rs, chat/: Chat command adapters, coordination, channel access, internal MCP tools, checkpoints, previews, and provider settings
         src/notes.rs, notes/: Notes command adapters, working-Markdown composition, and asset authorization
@@ -93,7 +93,7 @@ apps/
         src/navigation.rs: search tab session commands over the place index
         src/view_snapshot.rs: Android window copies that preview tabs in the tab switcher
         src/tray.rs, app_windows.rs, themes.rs, updates.rs, profile_images.rs: tray, window raising, theme command adapters, updates, and profile images
-        src/benchmark.rs, benchmark/, first_use_contracts.rs: benchmark state, seed data, memory reports, and first-use query contracts
+        src/benchmark.rs, benchmark/, first_use_contracts.rs, scale_guards/: benchmark state, seed data, seeded measurement vaults, app run claims, memory reports, first-use query contracts, and the scale guards (hot query registry, growth registry, idle ledger, and action contracts)
       capabilities/: permission declarations (desktop and mobile)
       permissions/: app command permission sets granted by capabilities
       gen/android/: generated Android project and native platform integration
@@ -102,7 +102,7 @@ apps/
       packaging/: Linux package lifecycle scripts (deb/, rpm/), desktop entry template, and polkit policy (linux/)
       icons/, build.rs, tauri.conf.json, tauri.dev.conf.json, tauri.android.conf.json, Cargo.toml
 crates/
-  ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, and schema tests
+  ganbaru-db/: Tauri-free SQLite pool registry, connection configuration, migrations, command receipt retention, schema tests, and the query plan guard
     migrations/: embedded SQLx SQLite migrations
   ganbaru-civil-time/: Tauri-free conversion between instants and zoned wall times, with explicit gap and fold rules
   ganbaru-atomic-files/: Tauri-free atomic file replacement through exclusive random temporary files and symlink-refusing managed folder creation, and bounded regular-file reads

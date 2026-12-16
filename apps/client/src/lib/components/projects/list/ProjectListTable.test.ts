@@ -39,7 +39,7 @@ async function renderTable() {
     selectedProject: {id: "project"}, activeView: "list", activeTaskView: "list", isProjectOptionalDataLoaded: () => true, viewPreferences: [], activeProjectView: {id: "view-list", projectId: "project", viewType: "list"}, customFieldsForProject: () => [field], prioritiesForProject: () => [],
     saveTaskListPresentation: savePresentation, addCustomField: addField, saveTaskListColumns: saveColumns,
     isProjectDataLoaded: () => true, sectionsForProject: () => [],
-    loadTaskView: async () => undefined, taskViewLoading: false, taskViewError: null,
+    loadTaskView: async () => undefined, restoreTaskView: () => false, taskViewLoading: false, taskViewError: null,
     taskViewPage: { projectId: "project", view: "list", tasks: [], columnCalculations: [{column: "custom:points", total: 2500, filled: 1200, sum: 9000}] },
   } as unknown as Input["projects"], calendar: {sourceEvents: []} as unknown as Input["calendar"], translate: getLocalization().t});
   query.syncViewQuery();

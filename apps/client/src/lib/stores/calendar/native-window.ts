@@ -6,15 +6,19 @@ import { mapWindowRows, type CalendarWindowRows } from "./event-hydration";
 import { normalizeEventColor } from "$lib/calendar/utils";
 import { toCalendarDate, type DbCalendarEvent, type DbOverride, type DbWindowAttendee } from "$lib/calendar/db-rows";
 
-interface NativeOccurrence {
-  template_id: string;
-  id: string;
-  recurring_parent_id: string | null;
-  recurrence_date: string;
-  start_time: string;
-  end_time: string;
-  override_id: string | null;
-}
+/**
+ * One occurrence as native reads send it. The template and the override are positions in the window's `events` and
+ * `overrides`, so a series is sent once however often it occurs. `original` is 1 when the occurrence keeps its
+ * template's own identity instead of one derived from the recurrence date.
+ */
+export type NativeOccurrenceRow = [
+  event: number,
+  original: number,
+  recurrenceDate: string,
+  start: string,
+  end: string,
+  override: number | null,
+];
 
 export interface CalendarExpansionDiagnostic {
   event_id: string;
@@ -29,7 +33,7 @@ interface ShortenedWindowText {
 }
 
 interface NativeCalendarWindow extends CalendarWindowRows {
-  occurrences: NativeOccurrence[];
+  occurrences: NativeOccurrenceRow[];
   diagnostics: CalendarExpansionDiagnostic[];
   omitted_template_count: number;
   shortened_text: ShortenedWindowText[];
@@ -68,6 +72,11 @@ export function nativeCalendarEventsInWindow(
     && event.end.slice(0, 10) >= start);
 }
 
+/** The identity native expansion gives an occurrence of a template. */
+function occurrenceId(templateId: string, [, original, recurrenceDate]: NativeOccurrenceRow): string {
+  return original === 1 ? templateId : `${templateId}::${recurrenceDate}`;
+}
+
 /** Validate every consumed field and all native occurrence/child ownership references. */
 export function parseNativeCalendarWindow(value: unknown): NativeCalendarWindow {
   let textBytes = 0;
@@ -101,6 +110,13 @@ export function parseNativeCalendarWindow(value: unknown): NativeCalendarWindow 
   }
   const array = <T>(check: Validator<T>): Validator<T[]> => (value): value is T[] => Array.isArray(value)
     && value.length <= MAX_RECORDS && value.every(check);
+  const index: Validator<number> = (value): value is number => number(value) && value >= 0;
+  const occurrenceChecks = [index, flag, date, instant, instant, nullable(index)];
+  const occurrence: Validator<NativeOccurrenceRow> = (value): value is NativeOccurrenceRow => {
+    records += 1;
+    return records <= MAX_RECORDS && Array.isArray(value) && value.length === occurrenceChecks.length
+      && occurrenceChecks.every((check, position) => check(value[position]));
+  };
   const event = record<DbCalendarEvent>({
     id: text, title: text, start_time: text, end_time: text, timezone: text, calendar_id: text,
     project_id: nullableText, environment_id: nullableText, playlist_id: nullableText, color: nullableNumber,
@@ -121,17 +137,14 @@ export function parseNativeCalendarWindow(value: unknown): NativeCalendarWindow 
     events: array(event), overrides: array(override),
     attendees: array(record<DbWindowAttendee>({ event_id: text, email: text, status: text })),
     total_event_count: nullable(number),
-    occurrences: array(record<NativeOccurrence>({
-      template_id: text, id: text, recurring_parent_id: nullableText, recurrence_date: date,
-      start_time: instant, end_time: instant, override_id: nullableText,
-    })),
+    occurrences: array(occurrence),
     diagnostics: array(record<CalendarExpansionDiagnostic>({ event_id: text, message: text })),
     omitted_template_count: (value): value is number => number(value) && value >= 0,
     shortened_text: array(record<ShortenedWindowText>({ event_id: text, title: boolean, location: boolean })),
   });
   if (!payload(value)) throw new Error("Invalid native Calendar window");
-  const events = new Map(value.events.map((event) => [event.id, event]));
-  const overrides = new Map(value.overrides.map((override) => [override.id, override]));
+  const events = new Set(value.events.map((event) => event.id));
+  const overrides = new Set(value.overrides.map((override) => override.id));
   const ids = new Set<string>();
   if (events.size !== value.events.length || overrides.size !== value.overrides.length
     || value.events.length > 10_000 || value.occurrences.length > 10_000
@@ -142,18 +155,17 @@ export function parseNativeCalendarWindow(value: unknown): NativeCalendarWindow 
     || value.shortened_text.some((row) => !events.has(row.event_id))) {
     throw new Error("Invalid native Calendar row ownership or bounds");
   }
-  for (const occurrence of value.occurrences) {
-    const event = events.get(occurrence.template_id);
-    const override = occurrence.override_id === null ? undefined : overrides.get(occurrence.override_id);
-    if (!event || ids.has(occurrence.id)
-      || (occurrence.recurring_parent_id !== null && occurrence.recurring_parent_id !== occurrence.template_id)
-      || (occurrence.recurring_parent_id === null && occurrence.id !== occurrence.template_id)
-      || (occurrence.override_id !== null && override?.parent_event_id !== occurrence.template_id)
-      || Date.parse(occurrence.end_time) < Date.parse(occurrence.start_time)
-      || (event.all_day === 0 && occurrence.end_time === occurrence.start_time)) {
+  for (const row of value.occurrences) {
+    const [eventIndex, , , start, end, overrideIndex] = row;
+    const event = value.events.at(eventIndex);
+    const id = event && occurrenceId(event.id, row);
+    if (!event || id === undefined || ids.has(id)
+      || (overrideIndex !== null && value.overrides.at(overrideIndex)?.parent_event_id !== event.id)
+      || Date.parse(end) < Date.parse(start)
+      || (event.all_day === 0 && end === start)) {
       throw new Error("Invalid native Calendar occurrence provenance or range");
     }
-    ids.add(occurrence.id);
+    ids.add(id);
   }
   return value;
 }
@@ -168,30 +180,44 @@ function markShortenedText(events: readonly CalendarEvent[], rows: readonly Shor
   }
 }
 
-/** Map canonical instants to render labels, applying only the override selected by native expansion. */
+/** Freeze a value and everything it holds. */
+function deepFreeze(value: unknown): void {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const nested of Object.values(value)) deepFreeze(nested);
+}
+
+/**
+ * Map canonical instants to render labels, applying only the override selected by native expansion.
+ *
+ * Every occurrence shares its template's nested values (recurrence, reminders, Focus rhythm, overrides, attendees)
+ * instead of holding a copy, so those are frozen.
+ */
 export function mapNativeCalendarWindow(value: unknown, renderZone: string): MappedNativeCalendarWindow {
   const rows = parseNativeCalendarWindow(value);
   const sourceEvents = mapWindowRows(rows, renderZone);
   markShortenedText(sourceEvents, rows.shortened_text);
-  const templates = new Map(sourceEvents.map((event) => [event.id, event]));
-  const overrides = new Map(rows.overrides.map((override) => [override.id, override]));
-  const windowEvents = rows.occurrences.map((occurrence): CalendarEvent => {
-    const template = templates.get(occurrence.template_id);
+  for (const template of sourceEvents) {
+    for (const shared of Object.values(template)) deepFreeze(shared);
+  }
+  const windowEvents = rows.occurrences.map((row): CalendarEvent => {
+    const [templateIndex, original, recurrenceDate, start, end, overrideIndex] = row;
+    const template = sourceEvents.at(templateIndex);
     if (!template) throw new Error("Native Calendar occurrence template is missing");
     const event: CalendarEvent = {
       ...template,
-      id: occurrence.id,
-      start: toCalendarDate(occurrence.start_time, renderZone, template.allDay),
-      end: toCalendarDate(occurrence.end_time, renderZone, template.allDay),
-      recurrenceDate: occurrence.recurrence_date,
+      id: occurrenceId(template.id, row),
+      start: toCalendarDate(start, renderZone, template.allDay),
+      end: toCalendarDate(end, renderZone, template.allDay),
+      recurrenceDate,
     };
     if (!template.allDay) {
-      event.startInstant = occurrence.start_time;
-      event.endInstant = occurrence.end_time;
+      event.startInstant = start;
+      event.endInstant = end;
     }
-    if (occurrence.recurring_parent_id) event.recurringParentId = occurrence.recurring_parent_id;
-    if (occurrence.override_id) {
-      const override = overrides.get(occurrence.override_id);
+    if (original === 0) event.recurringParentId = template.id;
+    if (overrideIndex !== null) {
+      const override = rows.overrides.at(overrideIndex);
       if (!override) throw new Error("Native Calendar selected override is missing");
       if (override.title !== null) {
         event.title = override.title;

@@ -232,8 +232,8 @@ pub async fn search_thread_titles(
 }
 
 /// The visible timeline rows of one thread as `(row_id, turn_id, sequence_anchor, change_sequence,
-/// item_kind, schema_version, item_data)`. Rows of an invalidated turn are hidden. `$filter` adds
-/// a condition to every branch, binding one value per branch.
+/// item_kind, schema_version, item_data)`. Rows of an invalidated turn are hidden. `?1` is
+/// the thread, and `$filter` adds a condition to every branch.
 macro_rules! visible_timeline_rows {
     ($filter:literal) => {
         concat!(
@@ -244,7 +244,7 @@ macro_rules! visible_timeline_rows {
                                 'providerItemId', provider_item_id,
                                 'metadata', json(content_metadata_data),
                                 'createdAt', created_at, 'updatedAt', updated_at) AS item_data
-             FROM chat_messages m WHERE thread_id = ? ",
+             FROM chat_messages m WHERE thread_id = ?1 ",
             $filter,
             "
                AND (turn_id IS NULL OR EXISTS (
@@ -256,7 +256,7 @@ macro_rules! visible_timeline_rows {
                                 'detail', detail, 'providerItemId', provider_item_id,
                                 'metadata', json(safe_metadata_data),
                                 'createdAt', created_at, 'updatedAt', updated_at)
-             FROM chat_activities a WHERE thread_id = ? ",
+             FROM chat_activities a WHERE thread_id = ?1 ",
             $filter,
             "
                AND (turn_id IS NULL OR EXISTS (
@@ -266,7 +266,7 @@ macro_rules! visible_timeline_rows {
              SELECT id, origin_turn_id, sequence_anchor, change_sequence, 'plan', steps_schema_version,
                     json_object('markdown', markdown, 'steps', json(steps_data), 'state', state,
                                 'createdAt', created_at, 'updatedAt', updated_at)
-             FROM chat_plans p WHERE thread_id = ? ",
+             FROM chat_plans p WHERE thread_id = ?1 ",
             $filter,
             "
                AND (origin_turn_id IS NULL OR EXISTS (
@@ -293,6 +293,41 @@ pub(crate) async fn read_timeline_clock(
     .unwrap_or((0, 0));
     Ok((unsigned(clock.0)?, unsigned(clock.1)?))
 }
+
+/// The newest page of a thread's visible timeline from the anchor `?2` and, inside that anchor,
+/// before the row `?3`. The bound inside every branch is what lets each one start its index at
+/// the anchor; without it an older page walks every newer row of the thread first.
+const TIMELINE_PAGE_SQL: &str = concat!(
+    "SELECT row_id, turn_id, sequence_anchor, change_sequence, item_kind, schema_version, item_data
+     FROM (",
+    visible_timeline_rows!("AND sequence_anchor <= ?2"),
+    ")
+     WHERE sequence_anchor < ?2
+        OR (sequence_anchor = ?2 AND (?3 IS NULL OR row_id < ?3))
+     ORDER BY sequence_anchor DESC, row_id DESC
+     LIMIT ?4"
+);
+
+/// The rows of thread `?1` that left its timeline between the changes `?2` and `?3`: deleted ones
+/// and those of turns invalidated since. The joins start from the invalidated turns, so nothing
+/// but the two change ranges is read while nothing left.
+const TIMELINE_REMOVED_SQL: &str = "SELECT item_id FROM chat_timeline_removals
+     WHERE thread_id = ?1 AND change_sequence > ?2 AND change_sequence <= ?3
+     UNION
+     SELECT item.id FROM chat_turns t
+     CROSS JOIN chat_messages item ON item.turn_id = t.id AND +item.thread_id = t.thread_id
+     WHERE t.thread_id = ?1 AND t.invalidated_at IS NOT NULL
+       AND t.change_sequence > ?2 AND t.change_sequence <= ?3
+     UNION
+     SELECT item.id FROM chat_turns t
+     CROSS JOIN chat_activities item ON item.turn_id = t.id AND +item.thread_id = t.thread_id
+     WHERE t.thread_id = ?1 AND t.invalidated_at IS NOT NULL
+       AND t.change_sequence > ?2 AND t.change_sequence <= ?3
+     UNION
+     SELECT item.id FROM chat_turns t
+     CROSS JOIN chat_plans item ON item.origin_turn_id = t.id AND item.thread_id = t.thread_id
+     WHERE t.thread_id = ?1 AND t.invalidated_at IS NOT NULL
+       AND t.change_sequence > ?2 AND t.change_sequence <= ?3";
 
 /// Reads one page of a thread's visible timeline, newest first from `cursor`, together with the
 /// change clock it was read at, in one read transaction.
@@ -321,27 +356,14 @@ pub async fn read_timeline_page(
         .min(last_sequence);
     let anchor_row_id = cursor.and_then(|value| value.row_id.as_deref());
     let page_limit = limit.clamp(1, MAX_PAGE_SIZE);
-    let mut rows = sqlx::query(concat!(
-        "SELECT row_id, turn_id, sequence_anchor, change_sequence, item_kind, schema_version, item_data
-         FROM (",
-        visible_timeline_rows!(""),
-        ")
-         WHERE sequence_anchor < ?
-            OR (sequence_anchor = ? AND (? IS NULL OR row_id < ?))
-         ORDER BY sequence_anchor DESC, row_id DESC
-         LIMIT ?"
-    ))
-    .bind(thread_id.as_str())
-    .bind(thread_id.as_str())
-    .bind(thread_id.as_str())
-    .bind(i64_value(anchor)?)
-    .bind(i64_value(anchor)?)
-    .bind(anchor_row_id)
-    .bind(anchor_row_id)
-    .bind(i64::from(page_limit) + 1)
-    .fetch_all(&mut *transaction)
-    .await
-    .map_err(persistence_error)?;
+    let mut rows = sqlx::query(TIMELINE_PAGE_SQL)
+        .bind(thread_id.as_str())
+        .bind(i64_value(anchor)?)
+        .bind(anchor_row_id)
+        .bind(i64::from(page_limit) + 1)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
     let has_older = rows.len() > page_limit as usize;
     rows.truncate(page_limit as usize);
     let mut items = rows
@@ -452,16 +474,10 @@ pub async fn read_timeline_since(
     let rows = sqlx::query(concat!(
         "SELECT row_id, turn_id, sequence_anchor, change_sequence, item_kind, schema_version, item_data
          FROM (",
-        visible_timeline_rows!("AND change_sequence > ? AND change_sequence <= ?"),
+        visible_timeline_rows!("AND change_sequence > ?2 AND change_sequence <= ?3"),
         ")
          ORDER BY change_sequence"
     ))
-    .bind(thread_id.as_str())
-    .bind(after)
-    .bind(through)
-    .bind(thread_id.as_str())
-    .bind(after)
-    .bind(through)
     .bind(thread_id.as_str())
     .bind(after)
     .bind(through)
@@ -486,31 +502,13 @@ pub async fn read_timeline_since(
     let mut turn_ids = item_turn_ids(&delta.items);
     turn_ids.extend(changed_turns);
     delta.turns = read_timeline_turns_in(&mut transaction, &turn_ids).await?;
-    let removed = sqlx::query_scalar::<_, String>(
-        "SELECT item_id FROM chat_timeline_removals
-         WHERE thread_id = ? AND change_sequence > ? AND change_sequence <= ?
-         UNION
-         SELECT item.id FROM chat_turns t
-         JOIN (
-           SELECT id, turn_id FROM chat_messages WHERE thread_id = ?
-           UNION ALL SELECT id, turn_id FROM chat_activities WHERE thread_id = ?
-           UNION ALL SELECT id, origin_turn_id FROM chat_plans WHERE thread_id = ?
-         ) item ON item.turn_id = t.id
-         WHERE t.thread_id = ? AND t.invalidated_at IS NOT NULL
-           AND t.change_sequence > ? AND t.change_sequence <= ?",
-    )
-    .bind(thread_id.as_str())
-    .bind(after)
-    .bind(through)
-    .bind(thread_id.as_str())
-    .bind(thread_id.as_str())
-    .bind(thread_id.as_str())
-    .bind(thread_id.as_str())
-    .bind(after)
-    .bind(through)
-    .fetch_all(&mut *transaction)
-    .await
-    .map_err(persistence_error)?;
+    let removed = sqlx::query_scalar::<_, String>(TIMELINE_REMOVED_SQL)
+        .bind(thread_id.as_str())
+        .bind(after)
+        .bind(through)
+        .fetch_all(&mut *transaction)
+        .await
+        .map_err(persistence_error)?;
     transaction.commit().await.map_err(persistence_error)?;
     let returned = delta
         .items
@@ -1162,3 +1160,6 @@ mod tests {
         assert_eq!(empty["detailBytes"], 0);
     }
 }
+
+#[cfg(test)]
+mod timeline_tests;

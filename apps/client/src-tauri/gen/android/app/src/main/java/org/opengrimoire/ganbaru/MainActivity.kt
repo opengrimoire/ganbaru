@@ -33,6 +33,7 @@ private const val ANDROID_APPEARANCE_BRIDGE_NAME = "GanbaruAndroidAppearance"
 private const val ANDROID_MEDIA_VOLUME_BRIDGE_NAME = "GanbaruAndroidMediaVolume"
 private const val ANDROID_INSETS_EVENT_NAME = "ganbaru:android-insets"
 private const val ANDROID_MEDIA_VOLUME_EVENT_NAME = "ganbaru:android-media-volume"
+private const val ANDROID_TRIM_MEMORY_EVENT_NAME = "ganbaru:android-trim-memory"
 private const val APPEARANCE_PREFERENCES_NAME = "ganbaru_appearance"
 private const val WINDOW_BACKGROUND_KEY = "window_background"
 private const val NIGHT_MODE_KEY = "night_mode"
@@ -278,6 +279,15 @@ class MainActivity : TauriActivity() {
   override fun onPause() {
     contentResolver.unregisterContentObserver(mediaVolumeObserver)
     super.onPause()
+  }
+
+  /** The page lets go of what it can build again, such as hidden views, at the levels that ask for it. */
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    appWebView?.evaluateJavascript(
+      "window.dispatchEvent(new CustomEvent('$ANDROID_TRIM_MEMORY_EVENT_NAME', { detail: $level }))",
+      null,
+    )
   }
 
   /** The system stores stream volumes as settings, so a settings change may be a media volume change. */

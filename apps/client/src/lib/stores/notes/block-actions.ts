@@ -146,6 +146,7 @@ export interface NotesBlockUndoCapabilities {
     blockIds: readonly string[],
     extraBlocks?: readonly NotesBlock[],
     focusSelection?: NotesTextSelection | null,
+    includeChildLists?: boolean,
   ) => NotesUndoSnapshot | null;
   recordUndo: (options: Omit<NotesUndoRecordOptions, "id">) => void;
 }

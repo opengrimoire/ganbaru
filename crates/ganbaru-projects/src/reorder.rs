@@ -309,36 +309,52 @@ async fn move_task(
     if current_key != expected_order_key {
         return Err("item order changed since selection".to_string());
     }
-    let (records, maximum_id_bytes): (i64, i64) = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT count(*), coalesce(max(length(CAST(id AS BLOB))), 0) FROM (
-            SELECT id FROM project_tasks WHERE project_id = ? AND (? OR {group_column} = ?)
-            AND parent_task_id IS ? AND archived_at IS NULL LIMIT ?)",
+    let neighbour: Option<String> = sqlx::query_scalar(AssertSqlSafe(neighbour_sql(
+        axis,
+        parent_task_id.is_some(),
+        request.direction,
     )))
     .bind(&request.project_id)
-    .bind(parent_task_id.is_some())
-    .bind(group_id)
-    .bind(parent_task_id)
-    .bind(MAX_SIBLINGS + 1)
-    .fetch_one(&mut **tx)
+    .bind(parent_task_id.unwrap_or(group_id))
+    .bind(&current_key)
+    .bind(id)
+    .fetch_optional(&mut **tx)
     .await
-    .map_err(|error| format!("measure canonical task siblings: {error}"))?;
-    if records > MAX_SIBLINGS || maximum_id_bytes > MAX_ID_BYTES {
-        return Err("project reorder exceeds the sibling identity limit".to_string());
-    }
-    let rows: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT id, {order_column} FROM project_tasks WHERE project_id = ? AND (? OR {group_column} = ?)
-         AND parent_task_id IS ? AND archived_at IS NULL ORDER BY {order_column}, id LIMIT ?",
-    ))).bind(&request.project_id).bind(parent_task_id.is_some()).bind(group_id).bind(parent_task_id).bind(MAX_SIBLINGS + 1)
-        .fetch_all(&mut **tx).await.map_err(|error| format!("read canonical task siblings: {error}"))?;
-    let Some(placement) = adjacent_placement(&rows, id, expected_order_key, request.direction)?
-    else {
+    .map_err(|error| format!("read the neighbouring task: {error}"))?;
+    let Some(neighbour) = neighbour else {
         return Ok(Vec::new());
+    };
+    let placement = if request.direction < 0 {
+        OrderPlacement::Before { id: neighbour }
+    } else {
+        OrderPlacement::After { id: neighbour }
     };
     let order = match axis {
         TaskOrderAxis::Section => task_section_order(&request.project_id, group_id, parent_task_id),
         TaskOrderAxis::Status => task_status_order(&request.project_id, group_id, None),
     };
     order.move_row_reporting(tx, id, &placement).await
+}
+
+/// The read of the nearest unarchived sibling past a task's `(order_key, id)` in `direction`. It binds the project,
+/// the parent task or group id, the task's order key, and its id. Subtasks share one lane across sections, and
+/// top-level tasks are ordered within their group; the unary plus keeps the planner on the lane's order index.
+pub(crate) fn neighbour_sql(axis: TaskOrderAxis, has_parent: bool, direction: i8) -> String {
+    let (group_column, order_column) = axis.columns();
+    let (operator, order) = if direction < 0 {
+        ("<", "DESC")
+    } else {
+        (">", "ASC")
+    };
+    let lane = if has_parent {
+        "+project_id = ? AND parent_task_id = ?".to_string()
+    } else {
+        format!("project_id = ? AND {group_column} = ? AND parent_task_id IS NULL")
+    };
+    format!(
+        "SELECT id FROM project_tasks WHERE {lane} AND +archived_at IS NULL
+         AND ({order_column}, id) {operator} (?, ?) ORDER BY {order_column} {order}, id {order} LIMIT 1"
+    )
 }
 
 /// Reads the moved tasks after bounding the size of their variable-length columns.

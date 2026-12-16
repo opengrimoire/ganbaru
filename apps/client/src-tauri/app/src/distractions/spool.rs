@@ -468,14 +468,22 @@ pub(crate) async fn has_pending_block_events<R: Runtime>(
     vault_id: &str,
     device_id: &str,
 ) -> Result<bool, String> {
-    let path = spool_path(app)?;
-    if !tokio::fs::try_exists(&path)
+    has_pending_block_events_at(&spool_path(app)?, vault_id, device_id).await
+}
+
+/// [`has_pending_block_events`] against the spool at `path`.
+pub(crate) async fn has_pending_block_events_at(
+    path: &Path,
+    vault_id: &str,
+    device_id: &str,
+) -> Result<bool, String> {
+    if !tokio::fs::try_exists(path)
         .await
         .map_err(|error| format!("inspect Distractions spool: {error}"))?
     {
         return Ok(false);
     }
-    let spool = open_spool(&path).await?;
+    let spool = open_spool(path).await?;
     let pending = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM pending_block_events WHERE vault_id = ? AND device_id = ?)",
     )

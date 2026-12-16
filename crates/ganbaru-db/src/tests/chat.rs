@@ -222,6 +222,7 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
             "chat_scheduled_message_references",
             "project_primary_working_folders",
             "chat_communication_search_fts",
+            "chat_communication_search_rows",
             "idx_chat_threads_active_project",
             "idx_chat_threads_active_working_folder",
             "idx_chat_threads_archived",

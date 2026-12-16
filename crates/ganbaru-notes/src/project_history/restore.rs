@@ -171,7 +171,7 @@ pub(super) async fn restore_version(
         .await
         .map_err(|e| format!("commit Notes project history restore: {e}"))?;
 
-    search::rebuild_index(pool).await?;
+    search::ensure_current(pool).await?;
     links::backlinks::rebuild_index(pool).await?;
     links::facts::rebuild_index(pool).await?;
     if let Some(version) = create_checkpoint(

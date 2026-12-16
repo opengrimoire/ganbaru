@@ -854,6 +854,11 @@ html[data-hover-suppressed] .content-panel * {
   user-select: none;
 }
 
+/* A menu or dialog a kept view portaled out of its pane hides with the pane, over any display its own classes set. */
+.kept-pane-portal-hidden {
+  display: none !important;
+}
+
 /* Cover geometry follows the page container, including narrow page previews. */
 .notes-page-banner {
   height: min(clamp(8rem, 20cqw, 15rem), 25svh);

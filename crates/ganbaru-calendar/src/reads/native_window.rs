@@ -1,10 +1,11 @@
 //! One consistent native Calendar read and home-zone recurrence projection.
 
 use ganbaru_db::impl_sqlite_from_row;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Serialize};
+use serde::ser::{Error as _, SerializeStruct};
+use serde::{Deserialize, Serialize, Serializer};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool};
 
@@ -51,7 +52,7 @@ pub struct NativeWindowRequest {
     pub include_total_event_count: bool,
 }
 
-#[derive(Serialize)]
+/// One expanded occurrence for native readers. The window sends it as an [`OccurrenceRow`].
 pub struct NativeOccurrence {
     pub template_id: String,
     pub id: String,
@@ -62,13 +63,20 @@ pub struct NativeOccurrence {
     pub override_id: Option<String>,
 }
 
+/// One occurrence as the window sends it: its template's index in `events`, 1 when it keeps the
+/// template's own identity, its recurrence date, start, end, and its override's index in
+/// `overrides`.
+///
+/// A recurring template repeats in every occurrence of a window, so the row names it by position
+/// and the frontend derives the occurrence and parent ids from the template and recurrence date.
+type OccurrenceRow<'a> = (usize, u8, &'a str, &'a str, &'a str, Option<usize>);
+
 #[derive(Serialize)]
 pub struct ExpansionDiagnostic {
     pub event_id: String,
     pub message: String,
 }
 
-#[derive(Serialize)]
 pub struct NativeCalendarWindow {
     pub events: Vec<DbCalendarEventRow>,
     pub overrides: Vec<DbOverrideRow>,
@@ -95,7 +103,80 @@ impl_sqlite_from_row!(ShortenedWindowText {
     location
 });
 
+impl Serialize for NativeCalendarWindow {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut window = serializer.serialize_struct("NativeCalendarWindow", 8)?;
+        window.serialize_field("events", &self.events)?;
+        window.serialize_field("overrides", &self.overrides)?;
+        window.serialize_field("attendees", &self.attendees)?;
+        window.serialize_field("total_event_count", &self.total_event_count)?;
+        let occurrences = self.occurrence_rows().map_err(S::Error::custom)?;
+        window.serialize_field("occurrences", &occurrences)?;
+        window.serialize_field("diagnostics", &self.diagnostics)?;
+        window.serialize_field("omitted_template_count", &self.omitted_template_count)?;
+        window.serialize_field("shortened_text", &self.shortened_text)?;
+        window.end()
+    }
+}
+
 impl NativeCalendarWindow {
+    /// Refers each occurrence to its template and override by position.
+    ///
+    /// Fails when an occurrence names a row the window does not hold or carries an identity other
+    /// than the one its template and recurrence date give, since the frontend would then edit
+    /// another occurrence.
+    fn occurrence_rows(&self) -> Result<Vec<OccurrenceRow<'_>>, String> {
+        let events: HashMap<&str, usize> = self
+            .events
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id.as_str(), index))
+            .collect();
+        let overrides: HashMap<&str, usize> = self
+            .overrides
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id.as_str(), index))
+            .collect();
+        self.occurrences
+            .iter()
+            .map(|row| {
+                let template = row.template_id.as_str();
+                let event = *events
+                    .get(template)
+                    .ok_or("Calendar occurrence has no template in its window")?;
+                let original = row.recurring_parent_id.is_none();
+                let canonical = if original {
+                    row.id == template
+                } else {
+                    row.recurring_parent_id.as_deref() == Some(template)
+                        && row.id == format!("{template}::{}", row.recurrence_date)
+                };
+                if !canonical {
+                    return Err("Calendar occurrence identity is not canonical".to_owned());
+                }
+                let override_index = row
+                    .override_id
+                    .as_deref()
+                    .map(|id| {
+                        overrides
+                            .get(id)
+                            .copied()
+                            .ok_or("Calendar occurrence has no override in its window")
+                    })
+                    .transpose()?;
+                Ok((
+                    event,
+                    u8::from(original),
+                    row.recurrence_date.as_str(),
+                    row.start_time.as_str(),
+                    row.end_time.as_str(),
+                    override_index,
+                ))
+            })
+            .collect()
+    }
+
     /// Removes templates with their children, occurrences, and diagnostics, so that every
     /// remaining row keeps a selected owner.
     fn remove_templates(&mut self, removed: &BTreeSet<String>) {
@@ -144,6 +225,152 @@ impl NativeCalendarWindow {
             text_units(&value).saturating_mul(FRONTEND_BYTES_PER_TEXT_UNIT) <= MAX_EXPORT_BYTES
         })
     }
+
+    /// Keeps only the occurrences that can hold one of the earliest
+    /// [`NOTIFICATION_DELIVERY_CAP`] reminder deliveries after `now_ms`, with the templates and
+    /// children they use.
+    ///
+    /// The Android scheduler keeps the earliest deliveries by fire time, so a delivery can be
+    /// among them only when it fires no later than the cap-th delivery that certainly fires. The
+    /// bounds are conservative: an all-day start is known only to within
+    /// [`ALL_DAY_START_SLACK_MS`], and the scheduler reads its clock up to
+    /// [`NOTIFICATION_READ_LAG_MS`] later. Whatever this keeps is a superset of what the scheduler
+    /// keeps, so its scheduled set is the one the whole window gives.
+    pub fn keep_earliest_deliveries(&mut self, now_ms: i64) {
+        let events: HashMap<&str, &DbCalendarEventRow> = self
+            .events
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect();
+        let overrides: HashMap<&str, &DbOverrideRow> = self
+            .overrides
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect();
+        let bounds: Vec<DeliveryBounds> = self
+            .occurrences
+            .iter()
+            .map(|occurrence| delivery_bounds(occurrence, &events, &overrides))
+            .collect();
+        let earliest_certain = now_ms.saturating_add(NOTIFICATION_READ_LAG_MS);
+        let mut certain: Vec<i64> = bounds
+            .iter()
+            .filter_map(|bounds| match bounds {
+                DeliveryBounds::Known(deadlines) => Some(deadlines),
+                DeliveryBounds::Unknown => None,
+            })
+            .flatten()
+            .filter(|(earliest, _)| *earliest >= earliest_certain)
+            .map(|(_, latest)| *latest)
+            .collect();
+        if certain.len() < NOTIFICATION_DELIVERY_CAP {
+            return;
+        }
+        let (_, cap_latest, _) = certain.select_nth_unstable(NOTIFICATION_DELIVERY_CAP - 1);
+        let cutoff = (*cap_latest).max(earliest_certain.saturating_add(NOTIFICATION_MIN_FUTURE_MS));
+        let oldest_kept = now_ms.saturating_sub(NOTIFICATION_CATCH_UP_MS);
+        let mut keep = bounds.iter().map(|bounds| match bounds {
+            DeliveryBounds::Unknown => true,
+            DeliveryBounds::Known(deadlines) => deadlines
+                .iter()
+                .any(|(earliest, latest)| *earliest <= cutoff && *latest >= oldest_kept),
+        });
+        self.occurrences.retain(|_| keep.next().unwrap_or(true));
+        let used: HashSet<String> = self
+            .occurrences
+            .iter()
+            .map(|row| row.template_id.clone())
+            .collect();
+        self.events.retain(|row| used.contains(&row.id));
+        self.overrides
+            .retain(|row| used.contains(&row.parent_event_id));
+        self.attendees.retain(|row| used.contains(&row.event_id));
+        self.shortened_text
+            .retain(|row| used.contains(&row.event_id));
+    }
+}
+
+/// Most reminder deliveries the Android scheduler keeps: `MAX_NATIVE_DELIVERIES` in
+/// `mobile-calendar-notifications.ts`.
+pub const NOTIFICATION_DELIVERY_CAP: usize = 256;
+/// How long past its time the scheduler still delivers a reminder: `STARTUP_CATCH_UP_MS`.
+const NOTIFICATION_CATCH_UP_MS: i64 = 2_500;
+/// The earliest the scheduler sets a delivery after its clock: `MIN_FUTURE_SCHEDULE_MS`.
+const NOTIFICATION_MIN_FUTURE_MS: i64 = 750;
+/// How much later than this read the scheduler may read its own clock.
+const NOTIFICATION_READ_LAG_MS: i64 = 5 * 60_000;
+/// How far an all-day start the scheduler reads as local midnight can be from the window's UTC
+/// start of that day.
+const ALL_DAY_START_SLACK_MS: i64 = 2 * 86_400_000;
+/// Largest reminder offset the scheduler accepts: `Number.MAX_SAFE_INTEGER` minutes.
+const MAX_NOTIFICATION_OFFSET_MINUTES: i64 = WINDOW_MAX_SAFE_INTEGER;
+
+/// The earliest and latest time each reminder of an occurrence can fire.
+enum DeliveryBounds {
+    /// One pair per distinct reminder offset; empty when the scheduler delivers nothing.
+    Known(Vec<(i64, i64)>),
+    /// The occurrence cannot be bounded, so it is always kept.
+    Unknown,
+}
+
+/// The reminder bounds of one occurrence as the scheduler reads it: nothing for a cancelled
+/// occurrence, and one delivery per distinct offset that is a whole number of minutes at or
+/// after zero.
+fn delivery_bounds(
+    occurrence: &NativeOccurrence,
+    events: &HashMap<&str, &DbCalendarEventRow>,
+    overrides: &HashMap<&str, &DbOverrideRow>,
+) -> DeliveryBounds {
+    let Some(event) = events.get(occurrence.template_id.as_str()) else {
+        return DeliveryBounds::Unknown;
+    };
+    let override_status = occurrence
+        .override_id
+        .as_deref()
+        .and_then(|id| overrides.get(id))
+        .and_then(|row| row.status.as_deref())
+        .filter(|status| matches!(*status, "confirmed" | "tentative" | "cancelled"));
+    if override_status.unwrap_or(&event.status) == "cancelled" {
+        return DeliveryBounds::Known(Vec::new());
+    }
+    let Some(text) = event.notifications.as_deref() else {
+        return DeliveryBounds::Known(Vec::new());
+    };
+    let Ok(offsets) = serde_json::from_str::<Vec<i64>>(text) else {
+        return DeliveryBounds::Unknown;
+    };
+    // The scheduler drops the whole list when one value is not a safe integer.
+    if offsets
+        .iter()
+        .any(|minutes| minutes.unsigned_abs() > MAX_NOTIFICATION_OFFSET_MINUTES.unsigned_abs())
+    {
+        return DeliveryBounds::Known(Vec::new());
+    }
+    let Ok(start) = DateTime::parse_from_rfc3339(&occurrence.start_time) else {
+        return DeliveryBounds::Unknown;
+    };
+    let start_ms = start.timestamp_millis();
+    let slack = if event.all_day == 1 {
+        ALL_DAY_START_SLACK_MS
+    } else {
+        0
+    };
+    let offsets: BTreeSet<i64> = offsets
+        .into_iter()
+        .filter(|minutes| (0..=MAX_NOTIFICATION_OFFSET_MINUTES).contains(minutes))
+        .collect();
+    DeliveryBounds::Known(
+        offsets
+            .into_iter()
+            .map(|minutes| {
+                let deadline = start_ms.saturating_sub(minutes.saturating_mul(60_000));
+                (
+                    deadline.saturating_sub(slack),
+                    deadline.saturating_add(slack),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// UTF-16 units across every string value of a serialized window.
@@ -200,27 +427,34 @@ const EVENT_COLUMNS_SQL: &str = r#"
 "#;
 
 /// Every template a window selects. `?1` is the serialized selection.
+///
+/// Each branch of the candidate union reads through an index: recurring templates through the
+/// partial index of templates with a rule, templates with recurrence dates or overrides through
+/// the keys of those tables, single all-day events by the date of their end, and single timed
+/// events by the julian day of their end. `all_day` only holds 0 or 1.
 const SELECTED_SOURCE_SQL: &str = r#"
     FROM calendar_events ce
     LEFT JOIN calendar_event_pomodoro_configs pc ON pc.event_id = ce.id
     LEFT JOIN calendar_event_pomodoro_config_count_rhythms pcc ON pcc.event_id = ce.id
-    WHERE (json_extract(?1, '$.purpose') <> 'focus' OR pc.event_id IS NOT NULL)
+    WHERE ce.id IN (
+      SELECT id FROM calendar_events WHERE rrule IS NOT NULL AND rrule <> ''
+      UNION SELECT event_id FROM calendar_event_rdates
+      UNION SELECT parent_event_id FROM calendar_event_overrides
+      UNION SELECT id FROM calendar_events WHERE all_day = 1
+        AND substr(end_time, 1, 10) >= json_extract(?1, '$.start_date')
+        AND substr(start_time, 1, 10) <= json_extract(?1, '$.end_date')
+      UNION SELECT id FROM calendar_events WHERE all_day = 0
+        AND julianday(end_time) >= julianday(json_extract(?1, '$.start_utc'))
+            + json_extract(?1, '$.minimum_home_offset_days')
+        AND julianday(start_time) < julianday(json_extract(?1, '$.end_exclusive_utc'))
+            + json_extract(?1, '$.maximum_home_offset_days')
+    )
+    AND (json_extract(?1, '$.purpose') <> 'focus' OR pc.event_id IS NOT NULL)
     AND (json_extract(?1, '$.purpose') <> 'music' OR
          (pc.event_id IS NULL AND ce.all_day = 0 AND ce.status <> 'cancelled'))
     AND (json_extract(?1, '$.purpose') <> 'notifications' OR EXISTS (
       SELECT 1 FROM calendar_event_notifications n WHERE n.event_id = ce.id
-    )) AND (
-      (ce.rrule IS NOT NULL AND ce.rrule <> '')
-      OR EXISTS (SELECT 1 FROM calendar_event_rdates r WHERE r.event_id = ce.id)
-      OR EXISTS (SELECT 1 FROM calendar_event_overrides o WHERE o.parent_event_id = ce.id)
-      OR (ce.all_day = 1 AND substr(ce.end_time, 1, 10) >= json_extract(?1, '$.start_date')
-          AND substr(ce.start_time, 1, 10) <= json_extract(?1, '$.end_date'))
-      OR (ce.all_day <> 1
-          AND julianday(ce.end_time) >= julianday(json_extract(?1, '$.start_utc'))
-              + json_extract(?1, '$.minimum_home_offset_days')
-          AND julianday(ce.start_time) < julianday(json_extract(?1, '$.end_exclusive_utc'))
-              + json_extract(?1, '$.maximum_home_offset_days'))
-    )
+    ))
 "#;
 
 /// The SQL sum of the stored bytes of each column.
@@ -240,6 +474,8 @@ fn window_text_sql(column: &str) -> String {
 /// Price every selected template with what it owns, then admit a prefix of them, lightest tier
 /// first, so that a flood of templates cannot displace honest ones or fail the read. A template
 /// the frontend cannot represent is never admitted, and neither are the ones past a budget.
+/// Children are priced with the selection as the outer loop (`CROSS JOIN` fixes the order), so
+/// each child table is searched by its key per selected template rather than walked whole.
 fn admission_sql() -> String {
     let id_bytes = stored_bytes_sql(&["ce.id"]);
     let rule_bytes = stored_bytes_sql(&["ce.rrule"]);
@@ -311,20 +547,20 @@ fn admission_sql() -> String {
     ),
     owned(event_id, records, bytes) AS (
       SELECT o.parent_event_id, 1, {ROW_OVERHEAD_BYTES} + {override_bytes}
-        FROM calendar_event_overrides o JOIN selected s ON s.id = o.parent_event_id
+        FROM selected s CROSS JOIN calendar_event_overrides o ON o.parent_event_id = s.id
       UNION ALL
       SELECT a.event_id, 1, {ROW_OVERHEAD_BYTES} + {attendee_bytes}
-        FROM calendar_event_attendees a JOIN selected s ON s.id = a.event_id
+        FROM selected s CROSS JOIN calendar_event_attendees a ON a.event_id = s.id
         WHERE json_extract(?1, '$.purpose') = 'render'
       UNION ALL
       SELECT n.event_id, 1, {NOTIFICATION_ROW_BYTES}
-        FROM calendar_event_notifications n JOIN selected s ON s.id = n.event_id
+        FROM selected s CROSS JOIN calendar_event_notifications n ON n.event_id = s.id
       UNION ALL
       SELECT x.event_id, 1, {LIST_VALUE_OVERHEAD_BYTES} + {exdate_bytes}
-        FROM calendar_event_exdates x JOIN selected s ON s.id = x.event_id
+        FROM selected s CROSS JOIN calendar_event_exdates x ON x.event_id = s.id
       UNION ALL
       SELECT r.event_id, 1, {LIST_VALUE_OVERHEAD_BYTES} + {rdate_bytes}
-        FROM calendar_event_rdates r JOIN selected s ON s.id = r.event_id
+        FROM selected s CROSS JOIN calendar_event_rdates r ON r.event_id = s.id
     ),
     totals AS (
       SELECT event_id, SUM(records) AS records, SUM(bytes) AS bytes FROM owned GROUP BY event_id
@@ -438,15 +674,20 @@ pub(crate) fn utc(epoch_ms: i64) -> Result<String, String> {
 }
 
 /// Authorize first, capture a read snapshot, and release SQLite before CPU expansion.
+///
+/// A notification window keeps the occurrences of the earliest reminder deliveries after
+/// `notifications_now_ms`, or after the wall clock at expansion when it is `None`.
 pub(super) async fn load(
     pool: &SqlitePool,
     request: NativeWindowRequest,
     purpose: WindowPurpose,
+    notifications_now_ms: Option<i64>,
 ) -> Result<NativeCalendarWindow, String> {
     let permit = WINDOW_GATE
         .acquire()
         .await
         .map_err(|_| "The Calendar window gate is closed")?;
+    let notifications = matches!(purpose, WindowPurpose::Notifications);
     let window = Window::new(
         &request.window_start_date,
         &request.window_end_date,
@@ -462,10 +703,40 @@ pub(super) async fn load(
         .map_err(|error| format!("finish native Calendar window snapshot: {error}"))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        source.expand(&window)
+        let mut expanded = source.expand(&window)?;
+        if notifications {
+            expanded.keep_earliest_deliveries(notifications_now_ms.unwrap_or_else(epoch_now_ms));
+        }
+        Ok(expanded)
     })
     .await
     .map_err(|error| format!("native Calendar expansion worker: {error}"))?
+}
+
+/// The wall clock in Unix milliseconds, or zero when it reads before the epoch.
+fn epoch_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+/// The serialized selection `SELECTED_SOURCE_SQL` reads as `?1`.
+///
+/// SQLite treats offset-free labels as UTC, whereas canonical expansion resolves them in their
+/// home zone. This prefilter must admit every possible supported offset; native expansion then
+/// applies the exact viewport.
+fn selection(window: &Window, purpose: WindowPurpose) -> Result<String, String> {
+    serde_json::to_string(&Selection {
+        start_date: window.start_date.to_string(),
+        end_date: window.end_date.to_string(),
+        start_utc: utc(window.start_ms)?,
+        end_exclusive_utc: utc(window.end_exclusive_ms)?,
+        minimum_home_offset_days: f64::from(jiff::tz::Offset::MIN.seconds()) / SECONDS_PER_DAY,
+        maximum_home_offset_days: f64::from(jiff::tz::Offset::MAX.seconds()) / SECONDS_PER_DAY,
+        purpose,
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// Reuse the accepted transaction for Focus admission, with no pool re-entry.
@@ -476,19 +747,7 @@ pub async fn read(
     include_total: bool,
 ) -> Result<WindowSource, String> {
     let render = matches!(purpose, WindowPurpose::Render);
-    // SQLite treats offset-free labels as UTC, whereas canonical expansion
-    // resolves them in their home zone. This prefilter must admit every possible
-    // supported offset; native expansion then applies the exact viewport.
-    let selection = serde_json::to_string(&Selection {
-        start_date: window.start_date.to_string(),
-        end_date: window.end_date.to_string(),
-        start_utc: utc(window.start_ms)?,
-        end_exclusive_utc: utc(window.end_exclusive_ms)?,
-        minimum_home_offset_days: f64::from(jiff::tz::Offset::MIN.seconds()) / SECONDS_PER_DAY,
-        maximum_home_offset_days: f64::from(jiff::tz::Offset::MAX.seconds()) / SECONDS_PER_DAY,
-        purpose,
-    })
-    .map_err(|error| error.to_string())?;
+    let selection = selection(window, purpose)?;
     let admission: WindowAdmission = sqlx::query_as(AssertSqlSafe(admission_sql()))
         .bind(&selection)
         .fetch_one(&mut *connection)

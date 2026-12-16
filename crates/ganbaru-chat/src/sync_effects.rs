@@ -916,22 +916,28 @@ async fn rebuild_message_search(
     message_item_id: &str,
     effects: &mut ChatSyncEffects,
 ) -> ChatResult<()> {
-    let removed =
-        sqlx::query("DELETE FROM chat_communication_search_fts WHERE message_item_id = ?")
-            .bind(message_item_id)
-            .execute(&mut *connection)
-            .await
-            .map_err(persistence_error)?
-            .rows_affected();
+    let removed = remove_message_search_row(connection, message_item_id)
+        .await
+        .map_err(persistence_error)?;
+    sqlx::query(
+        "INSERT INTO chat_communication_search_rows (message_item_id)
+         SELECT item_id FROM chat_communication_messages
+         WHERE item_id = ? AND deleted_at IS NULL AND current_revision_id IS NOT NULL",
+    )
+    .bind(message_item_id)
+    .execute(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
     let inserted = sqlx::query(
         "INSERT INTO chat_communication_search_fts (
-             message_item_id, conversation_id, reply_thread_id,
+             rowid, message_item_id, conversation_id, reply_thread_id,
              author_display_name, normalized_markdown
          )
-         SELECT message.item_id, item.conversation_id, item.reply_thread_id,
+         SELECT entry.search_rowid, message.item_id, item.conversation_id, item.reply_thread_id,
                 coalesce(participant.display_name, ''),
                 revision.normalized_markdown
          FROM chat_communication_messages message
+         JOIN chat_communication_search_rows entry ON entry.message_item_id = message.item_id
          JOIN chat_conversation_items item ON item.id = message.item_id
          LEFT JOIN chat_participants participant
            ON participant.id = message.author_participant_id
@@ -944,10 +950,33 @@ async fn rebuild_message_search(
     .await
     .map_err(persistence_error)?
     .rows_affected();
-    if removed > 0 || inserted > 0 {
+    if removed || inserted > 0 {
         effects.search_rebuilt.insert(message_item_id.to_string());
     }
     Ok(())
+}
+
+/// Removes the search row of a message and returns whether it had one. The row is found through
+/// `chat_communication_search_rows`, as the full-text table does not index its message column.
+pub async fn remove_message_search_row(
+    connection: &mut SqliteConnection,
+    message_item_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let removed = sqlx::query(
+        "DELETE FROM chat_communication_search_fts
+         WHERE rowid = (
+             SELECT search_rowid FROM chat_communication_search_rows WHERE message_item_id = ?
+         )",
+    )
+    .bind(message_item_id)
+    .execute(&mut *connection)
+    .await?
+    .rows_affected();
+    sqlx::query("DELETE FROM chat_communication_search_rows WHERE message_item_id = ?")
+        .bind(message_item_id)
+        .execute(&mut *connection)
+        .await?;
+    Ok(removed > 0)
 }
 
 fn persistence_error(_error: sqlx::Error) -> ChatError {

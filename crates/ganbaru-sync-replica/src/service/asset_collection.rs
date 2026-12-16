@@ -15,15 +15,15 @@ use std::time::{Duration, Instant, SystemTime};
 const COLLECTION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The vault and time of a last collection attempt.
-type LastCollection = Mutex<Option<(String, Instant)>>;
+pub(super) type LastCollection = Mutex<Option<(String, Instant)>>;
 
 /// This process's last collection attempt. A process starts with none, so the first pass after
 /// launch collects.
-static LAST_COLLECTION: LastCollection = Mutex::new(None);
+pub(super) static LAST_COLLECTION: LastCollection = Mutex::new(None);
 
-/// Collects the unreferenced asset files of the active vault when its last collection in this
-/// process is a day old. A failure is logged and waits for the next interval.
-pub async fn collect_if_due<H: SyncHost>(host: &H) {
+/// Collects the unreferenced asset files of the active vault when `last` holds no collection of it
+/// in the past day. A failure is logged and waits for the next interval.
+pub(super) async fn collect_if_due<H: SyncHost>(host: &H, last: &LastCollection) {
     let Ok(vault_id) = host.active_vault_id() else {
         return;
     };
@@ -34,7 +34,7 @@ pub async fn collect_if_due<H: SyncHost>(host: &H) {
             return;
         }
     };
-    if !claim_due(&LAST_COLLECTION, &vault_id, Instant::now()) {
+    if !claim_due(last, &vault_id, Instant::now()) {
         return;
     }
     match collect(host, &pool, &vault_id).await {

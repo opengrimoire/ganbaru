@@ -8,7 +8,7 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 193
+      "maxSourceModules": 203
     },
     {
       "name": "calendar",
@@ -23,14 +23,14 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 392
+      "maxSourceModules": 406
     },
     {
       "name": "notes",
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 542
+      "maxSourceModules": 564
     },
     {
       "name": "quick-notes",
@@ -52,10 +52,11 @@
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 513
+      "maxSourceModules": 533
     }
   ],
-  "maxTotalSourceModules": 1875,
+  "maxTotalSourceModules": 1897,
+  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged.",
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",
@@ -209,5 +210,23 @@
     "/node_modules/shiki/",
     "/node_modules/react/",
     "/node_modules/react-dom/"
+  ],
+  "byteBudgets": [
+    {
+      "name": "entry",
+      "roots": ["src/main.ts"],
+      "maxRawBytes": 752556,
+      "maxGzipBytes": 232163
+    },
+    {
+      "name": "startup",
+      "roots": [
+        "src/main.ts",
+        "src/MobileApp.svelte",
+        "src/lib/components/calendar/CalendarView.svelte"
+      ],
+      "maxRawBytes": 1597000,
+      "maxGzipBytes": 493000
+    }
   ]
 }

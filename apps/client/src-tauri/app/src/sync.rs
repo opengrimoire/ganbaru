@@ -49,6 +49,8 @@ pub(crate) use host::{CharterTrust, pinned_trust, prepare_staged_copy, rebuild_s
 pub(crate) use peers::reported_members;
 #[cfg(desktop)]
 pub(crate) use server::{SyncServerError, VaultRelay, ensure_syncing, vault_relay};
+#[cfg(all(test, desktop))]
+pub(crate) use service::headless_tests::idle as idle_ledger;
 pub(crate) use service::{
     SyncRuntime, bootstrap_coordinator_allowed, bootstrap_members, ensure_device_key,
     member_admission_source, member_hub, peer_hints, quiesced_sync, read_peer_book,
@@ -63,3 +65,5 @@ pub(crate) use service::{
 pub(crate) use status::SyncSubscribers;
 #[cfg(desktop)]
 pub(crate) use status::emit_applied;
+#[cfg(mobile)]
+pub(crate) use status::emit_collaboration;

@@ -2,7 +2,7 @@
   import NotesLoadingSkeleton from "./NotesLoadingSkeleton.svelte";
   import NotesBlockEditConflicts from "./conflicts/NotesBlockEditConflicts.svelte";
   import NotesPageFieldConflicts from "./conflicts/NotesPageFieldConflicts.svelte";
-  import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import {
     beginLazyComponentLoad,
     rejectLazyComponentLoad,
@@ -114,6 +114,7 @@
   import { LocalizedError } from "$lib/i18n/user-errors";
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import {
     loadNotesEditorPanel,
     readNotesEditorPanel,
@@ -211,6 +212,8 @@
   >>>({});
   let blockScrollViewport: HTMLDivElement | null = $state(null);
   let activityNowMs = $state(Date.now());
+  /** Whether the pane is on screen; a kept hidden pane runs no timers and takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   let activityPanelHideTimer: number | null = null;
   let lastTitlePageId = "";
   let lastPanelPresencePageId = "";
@@ -663,7 +666,9 @@
     });
   });
 
-  onMount(() => {
+  // Relative activity times refresh only while the pane is on screen, and once more when it comes back.
+  $effect(() => {
+    if (!paneShown()) return;
     activityNowMs = Date.now();
     const intervalId = window.setInterval(() => {
       activityNowMs = Date.now();
@@ -953,7 +958,7 @@
   });
 
   $effect(() => {
-    if (!coverPosition) return;
+    if (!coverPosition || !paneShown()) return;
     const handleEscape = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
       event.preventDefault();

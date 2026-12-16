@@ -1,29 +1,69 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const sync = vi.hoisted(() => ({
+  listeners: new Set<() => void>(),
+  unlisten: vi.fn(),
+}));
+
+vi.mock("$lib/api/sync", () => ({
+  listenSyncCollaboration: vi.fn((onChange: () => void) => {
+    sync.listeners.add(onChange);
+    return Promise.resolve(() => {
+      sync.listeners.delete(onChange);
+      sync.unlisten();
+    });
+  }),
+}));
+
+import { listenSyncCollaboration } from "$lib/api/sync";
 import { notifyCollaborationChanged, onCollaborationChanged } from "./collaboration-events.mobile";
 
 function setVisibility(state: DocumentVisibilityState): void {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
 
+function sendNotice(): void {
+  for (const listener of [...sync.listeners]) listener();
+}
+
+async function settle(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 describe("mobile collaboration change listener", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     setVisibility("visible");
+    sync.listeners.clear();
+    sync.unlisten.mockClear();
+    vi.mocked(listenSyncCollaboration).mockClear();
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("shares one timer among subscribers and calls each while the app is visible", async () => {
+  it("keeps no timer and calls nobody while nothing changes", async () => {
+    const handler = vi.fn();
+    const stop = await onCollaborationChanged(handler);
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    expect(handler).not.toHaveBeenCalled();
+
+    stop();
+  });
+
+  it("shares one sync notice subscription and calls each subscriber on a notice", async () => {
     const first = vi.fn();
     const second = vi.fn();
     const stopFirst = await onCollaborationChanged(first);
     const stopSecond = await onCollaborationChanged(second);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(listenSyncCollaboration).toHaveBeenCalledTimes(1);
 
-    vi.advanceTimersByTime(15_000);
+    sendNotice();
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);
 
@@ -31,12 +71,11 @@ describe("mobile collaboration change listener", () => {
     stopSecond();
   });
 
-  it("skips hidden ticks and calls subscribers again when the app becomes visible", async () => {
+  it("calls subscribers when the app becomes visible but not when it hides", async () => {
     const handler = vi.fn();
     const stop = await onCollaborationChanged(handler);
 
     setVisibility("hidden");
-    vi.advanceTimersByTime(15_000);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(handler).not.toHaveBeenCalled();
 
@@ -47,7 +86,7 @@ describe("mobile collaboration change listener", () => {
     stop();
   });
 
-  it("ends the timer with the last subscriber and ignores a repeated stop", async () => {
+  it("ends the subscription with the last subscriber and ignores a repeated stop", async () => {
     const kept = vi.fn();
     const dropped = vi.fn();
     const stopKept = await onCollaborationChanged(kept);
@@ -55,18 +94,20 @@ describe("mobile collaboration change listener", () => {
 
     stopDropped();
     stopDropped();
-    vi.advanceTimersByTime(15_000);
+    sendNotice();
     expect(dropped).not.toHaveBeenCalled();
     expect(kept).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(1);
+    await settle();
+    expect(sync.unlisten).not.toHaveBeenCalled();
 
     stopKept();
-    expect(vi.getTimerCount()).toBe(0);
+    await settle();
+    expect(sync.unlisten).toHaveBeenCalledTimes(1);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(kept).toHaveBeenCalledTimes(1);
   });
 
-  it("calls every subscriber after a local change without waiting for the timer", async () => {
+  it("calls every subscriber after a local change", async () => {
     const handler = vi.fn();
     const stop = await onCollaborationChanged(handler);
 
@@ -87,7 +128,7 @@ describe("mobile collaboration change listener", () => {
     const stopTwo = await onCollaborationChanged(handler);
 
     stopOne();
-    vi.advanceTimersByTime(15_000);
+    sendNotice();
     expect(handler).toHaveBeenCalledTimes(1);
 
     stopTwo();

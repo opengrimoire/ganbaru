@@ -17,6 +17,7 @@
     type WorkspaceSplitArea,
     type WorkspaceSplitLayout,
   } from "$lib/workspace-tabs/split-layout";
+  import { EMPTY_KEPT_PANES, nextKeptPanes, type KeptPanesState } from "$lib/workspace-tabs/kept-panes";
   import WorkspacePane from "./WorkspacePane.svelte";
 
   let {
@@ -26,6 +27,7 @@
     onFocusPane,
     onResize,
     reloads = { primary: 0, secondary: 0 },
+    keptViewLimit = 0,
     content,
     area = $bindable({ width: 0, height: 0 }),
   }: {
@@ -37,6 +39,8 @@
     onResize: (ratio: number) => void;
     /** How many times each pane scope's view was reloaded; a reload mounts the view anew. */
     reloads?: Readonly<Record<WorkspacePaneScope, number>>;
+    /** The most views that stay mounted and hidden after leaving the screen, so switching back to one rebuilds nothing. */
+    keptViewLimit?: number;
     content: Snippet<[WorkspaceShownPane]>;
     /** The size of the area the panes share, which decides how a split can show. */
     area?: WorkspaceSplitArea;
@@ -70,8 +74,25 @@
    */
   const paneKey = (pane: WorkspaceShownPane): string =>
     pane.view === null ? `new:${pane.tabId}` : `${pane.scope}:${pane.view}:${reloads[pane.scope]}`;
-  /** Panes in a fixed DOM order, so swapping sides or changing the split never moves or remounts a view. */
-  const stablePanes = $derived([...panes].sort((a, b) => paneKey(a).localeCompare(paneKey(b))));
+  /**
+   * What was shown and kept after the last change of the shown panes. It advances in the same derivation that renders
+   * the panes, so a view leaving the screen is kept in the same update instead of being destroyed first.
+   */
+  let keptState: KeptPanesState = EMPTY_KEPT_PANES;
+  const keptPanes = $derived.by(() => {
+    keptState = nextKeptPanes(keptState, panes, keptViewLimit, paneKey);
+    return keptState.kept;
+  });
+  /**
+   * Shown and kept panes in a fixed DOM order, so swapping sides, changing the split, or hiding a view never moves or
+   * remounts one.
+   */
+  const stablePanes = $derived(
+    [
+      ...panes.map((pane) => ({ key: paneKey(pane), pane, kept: false })),
+      ...keptPanes.map(({ key, pane }) => ({ key, pane, kept: true })),
+    ].sort((a, b) => a.key.localeCompare(b.key)),
+  );
 
   function paneIndex(pane: WorkspaceShownPane): number {
     return panes.findIndex((candidate) => candidate.tabId === pane.tabId);
@@ -138,13 +159,13 @@
   class:workspace-split-resizing={dragRatio !== null}
   data-split-layout={layout}
 >
-  {#each stablePanes as pane (paneKey(pane))}
-    {@const index = paneIndex(pane)}
-    {@const focused = pane.tabId === focusedTabId}
+  {#each stablePanes as { key, pane, kept } (key)}
+    {@const index = kept ? panes.length : paneIndex(pane)}
+    {@const focused = !kept && pane.tabId === focusedTabId}
     <WorkspacePane
       {focused}
       scope={pane.scope}
-      hidden={layout === "single" && panes.length > 1 && !focused}
+      hidden={kept || (layout === "single" && panes.length > 1 && !focused)}
       painted={pane.view === null || pane.view === "calendar" || pane.view === "projects"}
       order={index * 2}
       basis={paneBasis(pane)}

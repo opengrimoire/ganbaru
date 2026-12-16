@@ -10,6 +10,7 @@ fn schema_creates_normalized_quick_notes_storage() {
             "quick_note_text_runs",
             "quick_note_images",
             "quick_notes_search_fts",
+            "quick_notes_search_rows",
         ] {
             let exists: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name = ?")

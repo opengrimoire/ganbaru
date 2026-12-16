@@ -31,6 +31,8 @@ mod pomodoro;
 mod profile_images;
 mod projects;
 mod quick_notes;
+#[cfg(all(test, desktop))]
+mod scale_guards;
 #[cfg(desktop)]
 mod sound_effects;
 mod sync;

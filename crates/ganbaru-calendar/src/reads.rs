@@ -21,7 +21,7 @@ pub async fn load_native_window(
     pool: &SqlitePool,
     request: native_window::NativeWindowRequest,
 ) -> Result<native_window::NativeCalendarWindow, String> {
-    native_window::load(pool, request, native_window::WindowPurpose::Render).await
+    native_window::load(pool, request, native_window::WindowPurpose::Render, None).await
 }
 
 /// Return native occurrences only for commitments with a persisted Focus configuration.
@@ -29,7 +29,7 @@ pub async fn load_native_focus_window(
     pool: &SqlitePool,
     request: native_window::NativeWindowRequest,
 ) -> Result<native_window::NativeCalendarWindow, String> {
-    native_window::load(pool, request, native_window::WindowPurpose::Focus).await
+    native_window::load(pool, request, native_window::WindowPurpose::Focus, None).await
 }
 
 /// Read only reminder-bearing canonical events and expand their home-zone occurrences.
@@ -37,7 +37,29 @@ pub async fn load_native_notification_window(
     pool: &SqlitePool,
     request: native_window::NativeWindowRequest,
 ) -> Result<native_window::NativeCalendarWindow, String> {
-    native_window::load(pool, request, native_window::WindowPurpose::Notifications).await
+    native_window::load(
+        pool,
+        request,
+        native_window::WindowPurpose::Notifications,
+        None,
+    )
+    .await
+}
+
+/// [`load_native_notification_window`] with the deliveries counted from `now_ms` instead of the
+/// wall clock, for a caller that owns its clock.
+pub async fn load_native_notification_window_at(
+    pool: &SqlitePool,
+    request: native_window::NativeWindowRequest,
+    now_ms: i64,
+) -> Result<native_window::NativeCalendarWindow, String> {
+    native_window::load(
+        pool,
+        request,
+        native_window::WindowPurpose::Notifications,
+        Some(now_ms),
+    )
+    .await
 }
 
 /// Return one bounded, consistent Calendar export snapshot from the active vault.

@@ -32,6 +32,7 @@ describe("ChatOrganizationalController posting", () => {
       openReplyThreadId: () => null,
       upsertChannel: () => undefined,
       loadChannelMessages: async () => undefined,
+      applyChannelMessage: () => undefined,
       loadReplyThread: async () => undefined,
       openReplyThread,
     });
@@ -57,6 +58,7 @@ describe("ChatOrganizationalController posting", () => {
       openReplyThreadId: () => null,
       upsertChannel: () => undefined,
       loadChannelMessages: async () => undefined,
+      applyChannelMessage: () => undefined,
       loadReplyThread: async () => undefined,
       openReplyThread,
     });
@@ -87,13 +89,15 @@ describe("ChatOrganizationalController posted message edits", () => {
     expect(controller.postedEditRequest).toBeNull();
   });
 
-  it("rereads the selected channel and the open reply thread after a delete", async () => {
+  it("shows the deleted message in place, then rereads the selected channel and the open reply thread", async () => {
     const loadChannelMessages = vi.fn(async () => undefined);
     const loadReplyThread = vi.fn(async () => undefined);
+    const applyChannelMessage = vi.fn<(message: ChatMessageRead) => void>();
     const controller = new ChatOrganizationalController({
       ...controllerOptions(),
       openReplyThreadId: () => REPLY_THREAD_ID,
       loadChannelMessages,
+      applyChannelMessage,
       loadReplyThread,
     });
     const deleted = { ...postResult().message, normalizedMarkdown: "", deletedAt: "2026-08-12T21:00:00.000Z" };
@@ -102,6 +106,7 @@ describe("ChatOrganizationalController posted message edits", () => {
     await expect(controller.deletePosted(deleted.itemId)).resolves.toBe(deleted);
 
     expect(api.deleteMessage).toHaveBeenCalledWith(deleted.itemId);
+    expect(applyChannelMessage).toHaveBeenCalledWith(deleted);
     expect(loadChannelMessages).toHaveBeenCalledWith("channel:a", true);
     expect(loadReplyThread).toHaveBeenCalledWith(REPLY_THREAD_ID, true);
   });
@@ -114,6 +119,7 @@ function controllerOptions(): ConstructorParameters<typeof ChatOrganizationalCon
     openReplyThreadId: () => null,
     upsertChannel: () => undefined,
     loadChannelMessages: async () => undefined,
+    applyChannelMessage: () => undefined,
     loadReplyThread: async () => undefined,
     openReplyThread: async () => undefined,
   };

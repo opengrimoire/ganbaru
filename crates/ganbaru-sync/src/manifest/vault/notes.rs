@@ -27,7 +27,8 @@
 //! comment, and template JSON name the files they reference. Project history asset pins are a
 //! device table whose asset ids keep pinned files from the sweep.
 //!
-//! Search, link, backlink, asset reference, and rollup indexes and their state rows are derived.
+//! Search, link, backlink, asset reference, and rollup indexes, their state rows, and the search
+//! queue are derived.
 //! Undo state, edit receipts, read and mute state, notification settings and notifications, view
 //! state, and every history table stay on the device. Ids 310 to 351 are reserved.
 
@@ -81,6 +82,14 @@ pub const ASSET_CLASS_NAMES: &[&str] = &[
 pub const FOLDERS_TABLE: TableId = TableId(289);
 /// `notes_pages`.
 pub const PAGES_TABLE: TableId = TableId(290);
+/// A trigger that queues the changed row for the Notes search index, engine writes included.
+const fn search_queue(name: &'static str) -> DomainTrigger {
+    DomainTrigger {
+        name,
+        policy: TriggerPolicy::DerivedIndex,
+    }
+}
+
 /// `notes_page_aliases`.
 pub const ALIASES_TABLE: TableId = TableId(291);
 /// `notes_blocks`.
@@ -761,6 +770,10 @@ pub const PAGES: TableSpec = TableSpec {
         gated("notes_pages_local_nesting_insert"),
         gated("notes_pages_local_nesting_update"),
         gated("notes_pages_park_child_page_blocks"),
+        search_queue("notes_search_dirty_page_insert"),
+        search_queue("notes_search_dirty_page_update"),
+        search_queue("notes_search_dirty_page_links_update"),
+        search_queue("notes_search_dirty_page_delete"),
     ],
     ..BASE
 };
@@ -800,6 +813,11 @@ pub const ALIASES: TableSpec = TableSpec {
         collation: Collation::Binary,
     }],
     redirects: true,
+    triggers: &[
+        search_queue("notes_search_dirty_alias_insert"),
+        search_queue("notes_search_dirty_alias_update"),
+        search_queue("notes_search_dirty_alias_delete"),
+    ],
     ..BASE
 };
 
@@ -872,6 +890,12 @@ pub const BLOCKS: TableSpec = TableSpec {
         &["parent_page_id", "parent_block_id"],
         block_group::PLACEMENT,
     )],
+    triggers: &[
+        search_queue("notes_search_dirty_block_insert"),
+        search_queue("notes_search_dirty_block_update"),
+        search_queue("notes_search_dirty_block_type_update"),
+        search_queue("notes_search_dirty_block_delete"),
+    ],
     ..BASE
 };
 
@@ -982,6 +1006,10 @@ pub const DATABASES: TableSpec = TableSpec {
         updated(database_group::UPDATED),
     ],
     hook_columns: &["parent_type", "parent_page_id", "parent_block_id"],
+    triggers: &[
+        search_queue("notes_search_dirty_database_insert"),
+        search_queue("notes_search_dirty_database_update"),
+    ],
     ..BASE
 };
 
@@ -1028,6 +1056,10 @@ pub const DATA_SOURCES: TableSpec = TableSpec {
             OnDelete::SetNull,
         ),
         updated(data_source_group::UPDATED),
+    ],
+    triggers: &[
+        search_queue("notes_search_dirty_data_source_insert"),
+        search_queue("notes_search_dirty_data_source_update"),
     ],
     ..BASE
 };
@@ -1196,6 +1228,11 @@ pub const PROPERTIES: TableSpec = TableSpec {
         prefix: Some(PROPERTY_KEY_PREFIX),
         key_inputs: &["data_source_id", "property_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_property_insert"),
+        search_queue("notes_search_dirty_property_update"),
+        search_queue("notes_search_dirty_property_delete"),
+    ],
     ..KEYED
 };
 
@@ -1242,6 +1279,11 @@ pub const OPTIONS: TableSpec = TableSpec {
         prefix: Some(OPTION_KEY_PREFIX),
         key_inputs: &["data_source_id", "property_id", "option_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_option_insert"),
+        search_queue("notes_search_dirty_option_update"),
+        search_queue("notes_search_dirty_option_delete"),
+    ],
     ..KEYED
 };
 
@@ -1272,6 +1314,11 @@ pub const VALUES: TableSpec = TableSpec {
         prefix: Some(VALUE_KEY_PREFIX),
         key_inputs: &["page_id", "property_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_value_insert"),
+        search_queue("notes_search_dirty_value_update"),
+        search_queue("notes_search_dirty_value_delete"),
+    ],
     ..KEYED
 };
 
@@ -1301,6 +1348,11 @@ pub const RELATION_EDGES: TableSpec = TableSpec {
         prefix: Some(RELATION_EDGE_KEY_PREFIX),
         key_inputs: &["source_page_id", "source_property_id", "target_page_id"],
     }),
+    triggers: &[
+        search_queue("notes_search_dirty_edge_insert"),
+        search_queue("notes_search_dirty_edge_update"),
+        search_queue("notes_search_dirty_edge_delete"),
+    ],
     ..KEYED
 };
 
@@ -1406,6 +1458,7 @@ pub const THREADS: TableSpec = TableSpec {
         ),
     ],
     creator_bound: true,
+    triggers: &[search_queue("notes_search_dirty_thread_update")],
     ..BASE
 };
 
@@ -1483,6 +1536,11 @@ pub const COMMENTS: TableSpec = TableSpec {
         updated(comment_group::UPDATED),
     ],
     creator_bound: true,
+    triggers: &[
+        search_queue("notes_search_dirty_comment_insert"),
+        search_queue("notes_search_dirty_comment_update"),
+        search_queue("notes_search_dirty_comment_delete"),
+    ],
     ..BASE
 };
 
@@ -1635,6 +1693,7 @@ pub const ASSETS: TableSpec = TableSpec {
         },
     ],
     resolutions: &[within(&["kind", "content_type"], asset_group::CONTENT)],
+    triggers: &[search_queue("notes_search_dirty_asset_update")],
     ..BASE
 };
 
@@ -1709,6 +1768,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         "notes_data_source_rollup_cache",
         "notes_link_facts",
         "notes_link_facts_state",
+        "notes_search_dirty",
         "notes_search_fts",
         "notes_search_index",
         "notes_search_index_state",
@@ -1716,7 +1776,14 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         "notes_unresolved_link_index_state",
     ],
     local: &[
-        device("notes_block_view_state"),
+        DeviceTable {
+            triggers: &[
+                search_queue("notes_search_dirty_view_state_insert"),
+                search_queue("notes_search_dirty_view_state_update"),
+                search_queue("notes_search_dirty_view_state_delete"),
+            ],
+            ..device("notes_block_view_state")
+        },
         device("notes_comment_thread_mutes"),
         device("notes_comment_thread_reads"),
         device("notes_edit_receipts"),

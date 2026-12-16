@@ -236,15 +236,26 @@ export function mapQuickNote(value: unknown): QuickNote {
   };
 }
 
+/** Notes in one page as the view scrolls. */
+export const QUICK_NOTES_PAGE_SIZE = 60;
+/** The most notes one read returns, so a reload of the loaded notes is one request; Rust holds the same bound. */
+export const QUICK_NOTES_PAGE_SIZE_MAX = 1_000;
+
+/**
+ * Reads one page of a collection in display order.
+ *
+ * @param pageSize - Notes to read, from 1 to {@link QUICK_NOTES_PAGE_SIZE_MAX}.
+ */
 export async function listQuickNotes(
   collection: QuickNotesCollection,
   query: string,
   tagId: string | null = null,
   cursor: string | null = null,
+  pageSize = QUICK_NOTES_PAGE_SIZE,
 ): Promise<QuickNotesWindow> {
   const value = await invoke<unknown>("quick_notes_list", {
     dbUrl: await ensureDbUrl(),
-    request: { collection, query: query || null, tagId, cursor, pageSize: 60 },
+    request: { collection, query: query || null, tagId, cursor, pageSize },
   });
   const result = record(value, "quick notes window");
   if (!Array.isArray(result.notes)) throw new Error("quick notes window.notes must be an array");

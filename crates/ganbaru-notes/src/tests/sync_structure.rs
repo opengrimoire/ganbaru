@@ -544,7 +544,7 @@ fn a_page_moved_out_of_its_parent_is_not_nested_again() {
 }
 
 #[test]
-fn sync_hook_recomputes_derived_columns_queues_history_and_drops_index_fingerprints() {
+fn sync_hook_recomputes_derived_columns_and_queues_history_and_search() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
         create_page(&pool, PAGE_A, BLOCK_A).await;
@@ -627,11 +627,21 @@ fn sync_hook_recomputes_derived_columns_queues_history_and_drops_index_fingerpri
                 .await
                 .unwrap();
         assert_eq!(queued, vec![PAGE_A.to_string(), PAGE_B.to_string()]);
-        let fingerprints: i64 = sqlx::query_scalar("SELECT count(*) FROM notes_search_index_state")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(fingerprints, 0);
+        let searchable: Vec<(String, String)> = sqlx::query_as(
+            "SELECT kind, id FROM notes_search_dirty WHERE (kind, id) IN (('block', ?), ('page', ?))",
+        )
+        .bind(BLOCK_C)
+        .bind(PAGE_B)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            searchable,
+            [
+                ("block".to_string(), BLOCK_C.to_string()),
+                ("page".to_string(), PAGE_B.to_string()),
+            ]
+        );
 
         let flushed = page_history::flush_pending_remote_snapshots(&pool)
             .await

@@ -17,6 +17,8 @@ interface NativeMusicClientContext {
   effect(value: NativeMusicEffect): Promise<void>;
   error(error: unknown): void;
   resetProjection?(): void;
+  /** Called when a lost connection, frame read, or acknowledgement waits for a `host` retry. */
+  unsettled?(): void;
 }
 
 /** Connects presentation to native state and preserves action identity across uncertain replies. */
@@ -37,8 +39,20 @@ export class NativeMusicSessionClient {
   private pending: NativeMusicCommand | NativeMusicStart | null = null;
   private actions: Promise<unknown> = Promise.resolve();
   private epoch = 0;
+  /** A frame read or acknowledgement failed and waits for the next `host`. */
+  private retryPending = false;
 
   constructor(private readonly context: NativeMusicClientContext) {}
+
+  /** Whether a lost connection, frame read, or acknowledgement waits for a `host` retry. */
+  get needsRetry(): boolean {
+    return this.connection.phase === "idle" || this.retryPending;
+  }
+
+  private markUnsettled(): void {
+    this.retryPending = true;
+    this.context.unsettled?.();
+  }
 
   /** The native subscription includes an initial canonical snapshot before later transitions. */
   connect(available = true): Promise<void> {
@@ -105,6 +119,7 @@ export class NativeMusicSessionClient {
     this.acknowledging = null;
     this.stream = Promise.resolve();
     if (id) void musicSessionUnsubscribe(id).catch((error: unknown) => this.context.error(error));
+    this.context.unsettled?.();
   }
 
   /** Drops old-vault presentation and pending requests without replaying them into another vault. */
@@ -130,7 +145,7 @@ export class NativeMusicSessionClient {
     let valueFromNative: unknown;
     try { valueFromNative = await musicSessionReadFrame(id, notice.sequence); }
     catch (error) {
-      if (epoch === this.epoch) this.context.error(error);
+      if (epoch === this.epoch) { this.context.error(error); this.markUnsettled(); }
       return;
     }
     if (epoch !== this.epoch || !this.isOpen(id)) return;
@@ -169,15 +184,19 @@ export class NativeMusicSessionClient {
     const task = musicSessionAcknowledge(id, sequence).then(() => {
       if (epoch === this.epoch && this.pendingAcknowledgement === sequence) this.pendingAcknowledgement = null;
     }).catch((error: unknown) => {
-      if (epoch === this.epoch) this.context.error(error);
+      if (epoch === this.epoch) { this.context.error(error); this.markUnsettled(); }
     });
     this.acknowledging = task;
     void task.finally(() => { if (this.acknowledging === task) this.acknowledging = null; });
     return task;
   }
 
-  /** Renew presentation availability and retry lost acknowledgements without replaying effects. */
+  /**
+   * Reports whether the window is shown and can run browser decoders, reconnects a lost subscription, and retries
+   * lost frame reads and acknowledgements without replaying effects.
+   */
   async host(available: boolean): Promise<void> {
+    this.retryPending = false;
     await this.connect(available);
     const pendingNotice = this.pendingNotice;
     const expectedEpoch = this.epoch;

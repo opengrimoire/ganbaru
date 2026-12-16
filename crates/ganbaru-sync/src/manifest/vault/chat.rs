@@ -2331,7 +2331,10 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         AGENT_USAGE_DAILY,
         PROVIDER_STATUS,
     ],
-    derived: &["chat_communication_search_fts"],
+    derived: &[
+        "chat_communication_search_fts",
+        "chat_communication_search_rows",
+    ],
     local: &[
         device("chat_access_revocation_jobs", &[]),
         device(

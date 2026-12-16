@@ -335,7 +335,7 @@ pub async fn rebuild_unresolved_index(pool: &SqlitePool) -> Result<i64, String> 
             updated_at = excluded.updated_at",
     )
     .bind(FINGERPRINT_KEY)
-    .bind(&fingerprint.value)
+    .bind(&fingerprint)
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("record notes unresolved link fingerprint: {e}"))?;
@@ -345,6 +345,9 @@ pub async fn rebuild_unresolved_index(pool: &SqlitePool) -> Result<i64, String> 
     Ok(entry_count)
 }
 
+/// Rebuilds the unresolved link index when its sources changed since the last rebuild. An index
+/// with no rows is current when its sources hold no unresolved links; whatever invalidates the index
+/// deletes its state row.
 async fn ensure_unresolved_index_current(pool: &SqlitePool) -> Result<(), String> {
     let fingerprint = unresolved_source_fingerprint(pool).await?;
     let stored: Option<String> =
@@ -353,13 +356,7 @@ async fn ensure_unresolved_index_current(pool: &SqlitePool) -> Result<(), String
             .fetch_optional(pool)
             .await
             .map_err(|e| format!("load notes unresolved link fingerprint: {e}"))?;
-    let index_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_unresolved_link_index")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("count notes unresolved link rows: {e}"))?;
-    if stored.as_deref() != Some(fingerprint.value.as_str())
-        || (fingerprint.source_rows > 0 && index_rows == 0)
-    {
+    if stored.as_deref() != Some(fingerprint.as_str()) {
         rebuild_unresolved_index(pool).await?;
     }
     Ok(())
@@ -632,9 +629,7 @@ fn replace_url_value(value: &mut Value, raw_url: &str, target_url: &str) -> bool
     }
 }
 
-async fn unresolved_source_fingerprint(
-    pool: &SqlitePool,
-) -> Result<UnresolvedSourceFingerprint, String> {
+async fn unresolved_source_fingerprint(pool: &SqlitePool) -> Result<String, String> {
     let rows = sqlx::query(
         "SELECT 'pages' AS source, COUNT(*) AS source_count,
             COALESCE(MAX(last_edited_time), '') AS source_marker
@@ -672,13 +667,11 @@ async fn unresolved_source_fingerprint(
     .fetch_all(pool)
     .await
     .map_err(|e| format!("compute notes unresolved link source fingerprint: {e}"))?;
-    let mut source_rows = 0;
     let mut value = String::new();
     for row in rows {
         let source: String = row.get("source");
         let source_count: i64 = row.get("source_count");
         let source_marker: String = row.get("source_marker");
-        source_rows += source_count;
         value.push_str(&source);
         value.push(':');
         value.push_str(&source_count.to_string());
@@ -686,7 +679,7 @@ async fn unresolved_source_fingerprint(
         value.push_str(&source_marker);
         value.push(';');
     }
-    Ok(UnresolvedSourceFingerprint { value, source_rows })
+    Ok(value)
 }
 
 fn normalize_alias_display(alias: &str) -> Result<String, String> {
@@ -829,11 +822,6 @@ struct UnresolvedLinkEntry {
     snippet: String,
     created_time: String,
     last_edited_time: String,
-}
-
-struct UnresolvedSourceFingerprint {
-    value: String,
-    source_rows: i64,
 }
 
 #[derive(FromRow)]

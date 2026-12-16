@@ -10,6 +10,7 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
   import { ensureDbUrl } from "$lib/api/db";
   import { setSyncForeground } from "$lib/api/sync";
   import { takeViewSnapshot } from "$lib/api/view-snapshot";
@@ -26,9 +27,13 @@
   } from "$lib/module-load-recovery";
   import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
+  import { listenForMemoryTrims, MemoryTrim, runAtIdle } from "$lib/mobile/memory-trim.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
+  import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
+  import { fingerprintOf, localDayFingerprint, ResumeReconcileGate } from "$lib/mobile/resume-gate";
   import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
+  import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
@@ -49,7 +54,7 @@
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
   import { flushConfig } from "$lib/vault/config";
-  import { sameTabLocation } from "$lib/workspace-tabs/model";
+  import { sameTabLocation, tabProjectIds } from "$lib/workspace-tabs/model";
 
   type CalendarComponent = typeof import("$lib/components/calendar/CalendarView.svelte").default;
   type ProjectsComponent = typeof import("$lib/components/projects/ProjectsView.svelte").default;
@@ -150,8 +155,27 @@
   /** The projects screen opened and has not finished, so a save that stops halfway keeps what the person typed. */
   let projectSetupStarted = $state(false);
   let deferredLoadErrors = $state<Partial<Record<DeferredSurface, LoadFailure>>>({});
-  const deferredSurfaceLoads = new Map<DeferredSurface, Promise<void>>();
+  const deferredSurfaces = new DeferredSurfaceQueue<DeferredSurface>({
+    load: prepareDeferredSurfaceNow,
+    isReady: deferredSurfaceReady,
+    idle: browserIdleScheduler(),
+    onPrepared: (surface) => {
+      if (!mobileAppDisposed) perfMark(`boot.mobile-${surface}-ready`);
+    },
+    onFailed: (surface, error) => {
+      if (mobileAppDisposed) return;
+      deferredLoadErrors[surface] = classifyLoadFailure(error);
+      console.error(`Failed to prepare the mobile ${surface} surface`, error);
+    },
+    onDrained: () => {
+      if (!mobileAppDisposed) perfMark("boot.mobile-standard-surfaces-ready");
+    },
+  });
   let deferredPreparationStarted = false;
+  /** Reconcile work a return to the foreground repeats only when its inputs changed or a while has passed. */
+  const resumeGate = new ResumeReconcileGate<
+    "calendarNotifications" | "quickNoteReminders" | "focusSchedule" | "distractionsCopy" | "distractionsUsage" | "trashPurge"
+  >();
   let mobileAppDisposed = false;
   let stopMusicPreload = (): void => undefined;
   let stopNotifications = (): void => undefined;
@@ -227,6 +251,36 @@
       : workspaceSurface === "notes" ? NotesSurface
       : workspaceSurface === "chat" && ChatSurface,
   ));
+  /** Whether a place's view component is loaded, so the place can mount. */
+  function placeReady(place: MobileKeptPlaceName): boolean {
+    if (place === "calendar") return CalendarSurface !== null;
+    if (place === "projects") return ProjectsSurface !== null && projectViewComponents !== null;
+    if (place === "notes") return NotesSurface !== null;
+    return ChatSurface !== null;
+  }
+  /** The bottom bar place on screen, with the props it shows with, or null when none is, as while project setup shows. */
+  const shownPlace = $derived.by((): MobilePlaceEntry | null => {
+    if (loadError || projectSetupShown) return null;
+    const place = showsCalendar ? "calendar" : workspaceSurface;
+    if (!isMobileKeptPlace(place) || !placeReady(place)) return null;
+    return { place, inProject: place !== "calendar" && projectContentOpen };
+  });
+  let placesBefore: MobilePlaceEntry[] = [];
+  /** The mounted places, the shown one first: a place left stays mounted and hidden, so coming back rebuilds nothing. */
+  const mountedPlaces = $derived.by(() => {
+    placesBefore = nextMobilePlaces(placesBefore, shownPlace, memoryTrim.released ? 0 : MOBILE_KEPT_PLACE_LIMIT);
+    return placesBefore;
+  });
+  /**
+   * A memory trim from Android lets go of the hidden places and the tab images. The images load back at idle after
+   * resume; each released place mounts again when it is next shown.
+   */
+  const memoryTrim = new MemoryTrim({
+    release: () => tabPreviews.release(),
+    restore: () => void tabPreviews.restore(),
+    atIdle: runAtIdle,
+  });
+  $effect(() => listenForMemoryTrims(memoryTrim));
   /** Whether a tab's page is what the phone shows, as far as the shell knows. */
   const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !projectSetupShown && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
@@ -274,6 +328,7 @@
     await prepareDeferredSurface("projects");
     const projects = projectsStore;
     if (!projects) throw new Error("The Projects store did not load, so tab locations cannot be restored");
+    projects.keepProjectsOpenInTabs(() => tabProjectIds(workspaceTabs.tabs));
     const [adapterModule, notesModule, chatModule] = await Promise.all([
       import("$lib/workspace-tabs/app-location-adapter"),
       import("$lib/stores/notes.svelte"),
@@ -290,14 +345,19 @@
     return tabPagePresented && document.visibilityState === "visible" && sectionElement !== null && showsUncovered(sectionElement);
   }
 
-  /** Keeps an image of the active tab's page for the tab switcher while the page is on screen. */
-  async function captureTabPreview(): Promise<void> {
+  /**
+   * Keeps an image of the active tab's page for the tab switcher while the page is on screen. With `unlessFresh` a
+   * page copied moments ago, as opening the switcher does, is not copied again.
+   */
+  async function captureTabPreview({ unlessFresh = false } = {}): Promise<void> {
     const { activeTab } = workspaceTabs;
     if (BUILD_PLATFORM !== "android" || !activeTab?.location || !sectionElement || !shellElement || !tabPageShown()) return;
     const { id: tabId, location } = activeTab;
+    const subject = { tabId, location, themeId: theme.id };
+    if (unlessFresh && tabPreviews.hasFreshCopy(subject)) return;
     const region = viewSnapshotRegion(sectionElement, shellElement);
     await tabPreviews.capture(
-      { tabId, location, themeId: theme.id },
+      subject,
       () => takeViewSnapshot(region),
       () => workspaceTabs.activeTabId === tabId && sameTabLocation(workspaceTabs.activeTab.location, location) && tabPageShown(),
       TAB_PREVIEW_TIMEOUT_MS,
@@ -332,7 +392,7 @@
     if (!tabPagePresented || tabSwitcher !== "closed") return;
     void workspaceTabs.activeTab.location;
     void theme.id;
-    const timer = window.setTimeout(() => void captureTabPreview(), TAB_PREVIEW_SETTLE_MS);
+    const timer = window.setTimeout(() => void captureTabPreview({ unlessFresh: true }), TAB_PREVIEW_SETTLE_MS);
     return () => window.clearTimeout(timer);
   });
 
@@ -374,6 +434,38 @@
     }
   }
 
+  /** What the Calendar notifications and the Focus schedule are built from. */
+  function calendarScheduleFingerprint(): string {
+    return fingerprintOf(calendar.indexVersion, localization.locale, preferences.calendarTimeFormat, localDayFingerprint());
+  }
+
+  /** What schedules and copy built from the language and the local day depend on. */
+  function localizedFingerprint(): string {
+    return fingerprintOf(localization.locale, localDayFingerprint());
+  }
+
+  /**
+   * Brings Android's Calendar notifications, Quick note reminders, and Focus schedule in line with the vault, skipping
+   * each one whose inputs have not changed since it last succeeded.
+   */
+  async function reconcileNotificationSchedules(): Promise<void> {
+    const calendarScheduler = calendarNotificationScheduler;
+    const focusScheduler = pomodoroScheduleScheduler;
+    const reminderScheduler = quickNoteReminderScheduler;
+    await Promise.all([
+      calendarScheduler
+        ? resumeGate.run("calendarNotifications", calendarScheduleFingerprint(), () => calendarScheduler.reconcile())
+        : undefined,
+      reminderScheduler
+        ? resumeGate.run("quickNoteReminders", localizedFingerprint(), () => reminderScheduler.reconcile())
+          .catch((error: unknown) => console.error("Failed to schedule Android Quick note reminders", error))
+        : undefined,
+      focusScheduler
+        ? resumeGate.run("focusSchedule", calendarScheduleFingerprint(), () => focusScheduler.reconcile())
+        : undefined,
+    ]);
+  }
+
   /** Opens the note of a reminder notification the user tapped, showing Quick notes first. */
   async function openTappedQuickNoteReminder(): Promise<void> {
     const noteId = await quickNoteReminderScheduler?.takeAction();
@@ -405,11 +497,7 @@
           else stopQuickNoteReminderWatch = stop;
         })
         .catch((error: unknown) => console.error("Failed to watch Quick notes changes for reminders", error));
-      await Promise.all([
-        calendarNotificationScheduler.reconcile(),
-        reconcileQuickNoteReminders(),
-        pomodoroScheduleScheduler.reconcile(),
-      ]);
+      await reconcileNotificationSchedules();
       const eventId = await calendarNotificationScheduler.takeAction();
       if (eventId) showSection("calendar");
       await openTappedQuickNoteReminder();
@@ -604,27 +692,13 @@
     stopMusicPreload = preloadModule.startMusicFirstUsePreload();
   }
 
+  /** Prepares a surface the person asked for at once; a request while it loads waits for the same load. */
   function prepareDeferredSurface(surface: DeferredSurface): Promise<void> {
-    if (deferredSurfaceReady(surface)) return Promise.resolve();
-    const existing = deferredSurfaceLoads.get(surface);
-    if (existing) return existing;
-    delete deferredLoadErrors[surface];
-    const request = prepareDeferredSurfaceNow(surface)
-      .then(() => {
-        if (!mobileAppDisposed) perfMark(`boot.mobile-${surface}-ready`);
-      })
-      .catch((error: unknown) => {
-        if (mobileAppDisposed) return;
-        deferredLoadErrors[surface] = classifyLoadFailure(error);
-        console.error(`Failed to prepare the mobile ${surface} surface`, error);
-      })
-      .finally(() => {
-        deferredSurfaceLoads.delete(surface);
-      });
-    deferredSurfaceLoads.set(surface, request);
-    return request;
+    if (!deferredSurfaceReady(surface)) delete deferredLoadErrors[surface];
+    return deferredSurfaces.prepare(surface);
   }
 
+  /** Warms the other surfaces up in idle periods, the one the restored tab shows first. */
   async function prepareDeferredSurfacesAfterPaint(): Promise<void> {
     if (deferredPreparationStarted) return;
     deferredPreparationStarted = true;
@@ -633,21 +707,24 @@
     perfMark("boot.mobile-calendar-presented");
     void synchronizeMobileDistractions();
     void ensureCalendarNotificationScheduler();
-    const batches: readonly (readonly DeferredSurface[])[] = [
-      ["projects"],
-      ["settings"],
-      ["notifications"],
-      ["quickNotes"],
-      ["notes"],
-      ["chat"],
-      ["music"],
-    ];
-    for (const batch of batches) {
-      await Promise.all(batch.map((surface) => prepareDeferredSurface(surface)));
-      await afterAnimationFrames(1);
-      if (mobileAppDisposed) return;
-    }
-    perfMark("boot.mobile-standard-surfaces-ready");
+    const restored = untrack(() => currentDeferredSurface);
+    deferredSurfaces.start([
+      ...(restored ? [restored] : []),
+      "projects",
+      "settings",
+      "notifications",
+      "quickNotes",
+      "notes",
+      "chat",
+      "music",
+    ]);
+  }
+
+  /** Starts loading what a bottom bar item opens as soon as a finger lands on it. */
+  function prepareBarDestination(destination: MobileBarDestination | "notifications"): void {
+    if (!backendReady || destination === "calendar") return;
+    const surface = destination === "projects" ? currentDeferredSurface ?? "projects" : destination;
+    void prepareDeferredSurface(surface);
   }
 
   /** A failed window stays on the Calendar view with a retry; the rest of the shell still opens. */
@@ -695,8 +772,8 @@
         import("$lib/stores/distractions-usage.svelte"),
         import("$lib/scheduling/mobile-distractions"),
       ]);
-      await storeModule.getDistractions().publishMobileRules();
-      await usageModule.getDistractionsUsage().refresh();
+      await resumeGate.run("distractionsCopy", localizedFingerprint(), () => storeModule.getDistractions().publishMobileRules());
+      await resumeGate.run("distractionsUsage", null, () => usageModule.getDistractionsUsage().refresh());
       const target = await mobileModule.takeMobileDistractionsNotificationAction();
       if (target) settingsLauncher.open("distractions", { distractionsTab: target });
     } catch (error) {
@@ -883,6 +960,7 @@
     mobileAppDisposed = false;
     loadSearchField();
     const detachPersistenceLifecycle = persistenceLifecycle.attach();
+    const stopInteractionHolds = watchInteractionHolds(document, deferredSurfaces);
     let schedulerResume: Promise<void> | null = null;
     const handleMusicAssignmentInspection = (event: Event): void => {
       if (!(event instanceof CustomEvent) || event.detail?.ready === true || (section === "calendar" && page === null)) return;
@@ -897,16 +975,14 @@
     };
     const resumeLifecycleSchedulers = (): void => {
       if (document.visibilityState !== "visible" || !backendReady) return;
-      quickNotesTrashPurge?.scheduler.resume();
       if (schedulerResume) return;
+      if (quickNotesTrashPurge && resumeGate.due("trashPurge", null)) {
+        quickNotesTrashPurge.scheduler.resume();
+        resumeGate.record("trashPurge", null);
+      }
       schedulerResume = (async () => {
         await recoverFocusRun();
-        await Promise.all([
-          calendarNotificationScheduler?.reconcile(),
-          reconcileQuickNoteReminders(),
-          pomodoroScheduleScheduler?.reconcile(),
-          synchronizeMobileDistractions(),
-        ]);
+        await Promise.all([reconcileNotificationSchedules(), synchronizeMobileDistractions()]);
         const eventId = await calendarNotificationScheduler?.takeAction();
         if (eventId) showSection("calendar");
         await openTappedQuickNoteReminder();
@@ -947,6 +1023,8 @@
 
     return () => {
       mobileAppDisposed = true;
+      stopInteractionHolds();
+      deferredSurfaces.dispose();
       stopQuickNoteReminderWatch?.();
       stopQuickNoteReminderWatch = null;
       window.removeEventListener("hashchange", openLinkedNote);
@@ -1122,41 +1200,53 @@
 
     <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
       <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
-           is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page. -->
-      {#if !projectSetupShown}
-        <div class="h-full" class:isolate={blankTab} inert={blankTab} aria-hidden={blankTab ? "true" : undefined}>
-          {#if loadError}
-            <div class="flex h-full p-6">
-              <Notice
-                layout="fill"
-                class="text-sm"
-                message={t("common.viewLoadFailed", currentTitle)}
-                copy={loadError.message}
-                onRetry={retryWorkspaceLoad}
-              />
-            </div>
-          {:else if showsCalendar && CalendarSurface}
-            <CalendarSurface initialViewMode="day" mobileLayout />
-          {:else if workspaceSurface === "projects" && ProjectsSurface && projectViewComponents}
-            <ProjectsSurface
-              mobileLayout
-              viewComponents={projectViewComponents}
+           is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page.
+           Project setup hides the places instead, so the ones left stay mounted for when setup ends. -->
+      <div
+        class="h-full"
+        class:hidden={projectSetupShown}
+        class:isolate={blankTab}
+        inert={blankTab || projectSetupShown}
+        aria-hidden={blankTab ? "true" : undefined}
+      >
+        {#if loadError}
+          <div class="flex h-full p-6">
+            <Notice
+              layout="fill"
+              class="text-sm"
+              message={t("common.viewLoadFailed", currentTitle)}
+              copy={loadError.message}
+              onRetry={retryWorkspaceLoad}
             />
-          {:else if workspaceSurface === "notes" && NotesSurface}
-            <NotesSurface mobileLayout inProject={projectContentOpen} projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
-          {:else if workspaceSurface === "chat" && ChatSurface}
-            <ChatSurface projectViewSwitcher={projectContentOpen ? projectContentViews : undefined} />
-          {:else if currentDeferredSurface}
+          </div>
+        {:else if !shownPlace && !projectSetupShown}
+          {#if currentDeferredSurface}
             {@render deferredSurfacePlaceholder(currentDeferredSurface, t(`titleBar.tab.${workspaceSurface}`))}
           {:else}
             <div class="flex h-full items-center justify-center">
               {@render loadingRing()}
             </div>
           {/if}
-        </div>
-        {#if blankTab}
-          <div class="absolute inset-0 z-1" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
         {/if}
+        {#each mountedPlaces as entry (entry.place)}
+          <MobileKeptPlace place={entry.place} hidden={entry.place !== shownPlace?.place}>
+            {#if entry.place === "calendar" && CalendarSurface}
+              <CalendarSurface initialViewMode="day" mobileLayout />
+            {:else if entry.place === "projects" && ProjectsSurface && projectViewComponents}
+              <ProjectsSurface
+                mobileLayout
+                viewComponents={projectViewComponents}
+              />
+            {:else if entry.place === "notes" && NotesSurface}
+              <NotesSurface mobileLayout inProject={entry.inProject} projectViewSwitcher={entry.inProject ? projectContentViews : undefined} />
+            {:else if entry.place === "chat" && ChatSurface}
+              <ChatSurface projectViewSwitcher={entry.inProject ? projectContentViews : undefined} />
+            {/if}
+          </MobileKeptPlace>
+        {/each}
+      </div>
+      {#if blankTab && !projectSetupShown}
+        <div class="absolute inset-0 z-1" style="background-color: var(--cal-bg);" data-mobile-new-tab-page></div>
       {/if}
       {#if ProjectSetupSurface && (projectSetupShown || projectSetupStarted)}
         <!-- It stays mounted behind another section or tab, so nothing typed is lost. The shell already ends above the
@@ -1182,6 +1272,7 @@
         pagesDisabled={!backendReady}
         musicVisible={musicAvailable}
         onSelect={selectBarDestination}
+        onPrepare={prepareBarDestination}
         unreadNotifications={notificationsStore?.unread ?? 0}
         notificationsOpen={notificationsAnchor !== null}
         onToggleNotifications={toggleNotifications}

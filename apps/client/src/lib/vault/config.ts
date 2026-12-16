@@ -173,10 +173,15 @@ function scheduleFlush(): void {
  */
 export function ensureConfigLoaded(): Promise<void> {
   if (loadPromise) return loadPromise;
-  loadPromise = (async () => {
+  const load = (async () => {
     cache = await fetchFromDisk();
   })();
-  return loadPromise;
+  loadPromise = load;
+  // A failed load is forgotten so a retry reads the vault again.
+  load.catch(() => {
+    if (loadPromise === load) loadPromise = null;
+  });
+  return load;
 }
 
 /**

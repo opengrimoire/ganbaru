@@ -19,8 +19,6 @@ pub use writes::requests::*;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
-use reads::{load_adaptive_history_from_pool, load_adaptive_replay_dataset_from_pool};
-#[cfg(test)]
 use validation::{
     canonical_event_id, validate_adaptive_decision_envelope_for_segment, validate_event_type,
     validate_pause_reason, validate_phase, validate_run_rhythm,

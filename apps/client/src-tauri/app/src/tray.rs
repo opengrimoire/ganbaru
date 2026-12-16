@@ -142,7 +142,7 @@ impl TrayFocusActivity {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct MusicTrayState {
     status: String,
     title: Option<String>,
@@ -220,6 +220,51 @@ static LAST_MENU_SHAPE: LazyLock<Mutex<Option<MenuShape>>> = LazyLock::new(|| Mu
 static POMODORO_STATUS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static MUSIC_STATUS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static MUSIC_TRAY_REFRESH_QUEUED: AtomicBool = AtomicBool::new(false);
+/// The texts the tray last showed, so an unchanged text is not written again.
+static LAST_TRAY_TEXT: Mutex<Option<TrayText>> = Mutex::new(None);
+
+/// The tray texts one state shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TrayText {
+    tooltip: String,
+    pomodoro_status: String,
+    music_status: String,
+}
+
+impl TrayText {
+    fn of(state: &TrayState) -> Self {
+        Self {
+            tooltip: tray_tooltip(state),
+            pomodoro_status: pomodoro_status_text(&state.pomodoro),
+            music_status: music_menu_status_text(&state.music),
+        }
+    }
+}
+
+/// Which tray texts differ from the last shown ones; every text before the first write.
+#[derive(Debug, PartialEq, Eq)]
+struct TrayTextChanges {
+    tooltip: bool,
+    pomodoro_status: bool,
+    music_status: bool,
+}
+
+fn tray_text_changes(last: Option<&TrayText>, next: &TrayText) -> TrayTextChanges {
+    TrayTextChanges {
+        tooltip: last.is_none_or(|last| last.tooltip != next.tooltip),
+        pomodoro_status: last.is_none_or(|last| last.pomodoro_status != next.pomodoro_status),
+        music_status: last.is_none_or(|last| last.music_status != next.music_status),
+    }
+}
+
+/// Stores `next` in `slot` and returns whether it differed from what the slot held.
+fn replace_if_changed<T: PartialEq>(slot: &mut T, next: T) -> bool {
+    if *slot == next {
+        return false;
+    }
+    *slot = next;
+    true
+}
 
 fn ring_progress_color(paused_pulse_frame: Option<u8>) -> (u8, u8, u8) {
     let Some(frame) = paused_pulse_frame else {
@@ -546,22 +591,25 @@ fn apply_tray_state(app: &AppHandle, state: &TrayState) -> Result<(), String> {
         }
     }
 
-    tray.set_tooltip(Some(&tray_tooltip(state)))
-        .map_err(|e| e.to_string())?;
-
-    {
+    let text = TrayText::of(state);
+    let changes = tray_text_changes(lock_tray(&LAST_TRAY_TEXT).as_ref(), &text);
+    if changes.tooltip {
+        tray.set_tooltip(Some(&text.tooltip))
+            .map_err(|e| e.to_string())?;
+    }
+    if changes.pomodoro_status {
         let item = lock_tray(&POMODORO_STATUS_ITEM);
         if let Some(ref status_item) = *item {
             status_item
-                .set_text(pomodoro_status_text(&state.pomodoro))
+                .set_text(&text.pomodoro_status)
                 .map_err(|error| error.to_string())?;
         }
     }
-    {
+    if changes.music_status {
         let item = lock_tray(&MUSIC_STATUS_ITEM);
         if let Some(ref status_item) = *item {
             status_item
-                .set_text(music_menu_status_text(&state.music))
+                .set_text(&text.music_status)
                 .map_err(|error| error.to_string())?;
         }
     }
@@ -573,6 +621,7 @@ fn apply_tray_state(app: &AppHandle, state: &TrayState) -> Result<(), String> {
         tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
         *lock_tray(&LAST_MENU_SHAPE) = Some(shape);
     }
+    *lock_tray(&LAST_TRAY_TEXT) = Some(text);
 
     Ok(())
 }
@@ -587,6 +636,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         let mut last = lock_tray(&LAST_ICON_KEY);
         *last = TrayIconKey::Empty;
     }
+    *lock_tray(&LAST_TRAY_TEXT) = None;
 
     let _tray = TrayIconBuilder::with_id("main")
         .icon(icon)
@@ -761,7 +811,10 @@ pub(crate) async fn reconcile_committed_focus(
 /// it, through [`publish_music_session`].
 fn update_music_tray(app: &AppHandle, update: MusicTrayUpdate) -> Result<(), String> {
     let music = music_tray_state(update);
-    lock_tray(&TRAY_STATE).music = music;
+    if !replace_if_changed(&mut lock_tray(&TRAY_STATE).music, music) {
+        // The tray already shows this state, or a queued refresh will.
+        return Ok(());
+    }
     // Retain one queued refresh and read the displayed Focus context on the main
     // thread. A delayed Music update cannot redraw an earlier Focus phase while
     // retaining a newer run's controls, or accumulate refreshes behind a stalled UI.
@@ -928,6 +981,51 @@ mod tests {
         let pixels = render_progress_icon_with_pause(0.0, true, Some(12));
 
         assert!(has_ring_pixel_with_color(&pixels, RING_EMPTY_COLOR));
+    }
+
+    #[test]
+    fn tray_text_changes_name_only_the_texts_that_differ() {
+        let state = tray_state_with_activity(TrayFocusActivity::RunningBreak);
+        let shown = TrayText::of(&state);
+        let all = TrayTextChanges {
+            tooltip: true,
+            pomodoro_status: true,
+            music_status: true,
+        };
+        assert_eq!(tray_text_changes(None, &shown), all);
+        assert_eq!(
+            tray_text_changes(Some(&shown), &shown),
+            TrayTextChanges {
+                tooltip: false,
+                pomodoro_status: false,
+                music_status: false,
+            }
+        );
+
+        let mut playing = state.clone();
+        playing.music.status = "playing".to_string();
+        playing.music.title = Some("Song".to_string());
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&playing));
+        assert!(changes.music_status);
+        assert!(!changes.pomodoro_status);
+
+        let mut later = state;
+        later.pomodoro.remaining_seconds -= 60;
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&later));
+        assert!(changes.pomodoro_status);
+        assert!(!changes.music_status);
+    }
+
+    #[test]
+    fn music_tray_state_is_replaced_only_when_it_changes() {
+        let mut music = tray_state_with_activity(TrayFocusActivity::Inactive).music;
+        let same = music.clone();
+        assert!(!replace_if_changed(&mut music, same));
+        let mut playing = music.clone();
+        playing.status = "playing".to_string();
+        assert!(replace_if_changed(&mut music, playing.clone()));
+        assert_eq!(music, playing);
+        assert!(!replace_if_changed(&mut music, playing));
     }
 
     #[test]

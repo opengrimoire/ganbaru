@@ -132,3 +132,29 @@ fn vault_access_is_frozen_until_attached_and_only_resuming_carries_a_revision() 
         Some(7)
     );
 }
+
+#[test]
+fn activity_probes_run_only_while_automatic_admission_is_open() {
+    let mut stopped = snapshot();
+    stopped.mode = FocusModeState::Stopped;
+    let run = stopped.run.take().unwrap();
+    let commitment = ganbaru_pomodoro::FocusCommitment {
+        event_id: "event".into(),
+        occurrence_id: run.occurrence_id.clone(),
+        event_date: run.event_date.clone(),
+        title: None,
+        start_ms: 1000,
+        end_ms: 100_000,
+        configuration: run.configuration.clone(),
+        calendar_revision: "revision".into(),
+    };
+    assert!(!execution::admission_open(None, &stopped));
+    assert!(execution::admission_open(Some(&commitment), &stopped));
+    stopped.automatic_admission_suppressed = true;
+    assert!(!execution::admission_open(Some(&commitment), &stopped));
+    stopped.automatic_admission_suppressed = false;
+    stopped.dismissed_occurrence_id = Some(run.occurrence_id.clone());
+    assert!(!execution::admission_open(Some(&commitment), &stopped));
+    stopped.dismissed_occurrence_id = Some("event::2026-10-02".into());
+    assert!(execution::admission_open(Some(&commitment), &stopped));
+}

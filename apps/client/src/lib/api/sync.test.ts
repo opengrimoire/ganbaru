@@ -11,6 +11,7 @@ import {
   getSyncRecoveryKitState,
   getSyncServerStatus,
   listenSyncApplied,
+  listenSyncCollaboration,
   listenSyncStatus,
   listSyncLateChanges,
   listSyncOutbox,
@@ -323,6 +324,7 @@ describe("sync API boundary", () => {
     expect(mapSyncNotice({ kind: "status", status: validStatus() })).toEqual({ kind: "status", status: mapSyncStatus(validStatus()) });
     expect(() => mapSyncNotice({ kind: "applied", tables: [1] })).toThrow();
     expect(() => mapSyncNotice({ kind: "status", status: { ...validStatus(), state: "enrolled" } })).toThrow();
+    expect(mapSyncNotice({ kind: "collaboration" })).toEqual({ kind: "collaboration" });
     expect(() => mapSyncNotice({ kind: "moved", tables: [] })).toThrow();
     expect(() => mapSyncNotice(["quick_notes"])).toThrow();
   });
@@ -356,6 +358,24 @@ describe("sync API boundary", () => {
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "sync_unsubscribe")).toEqual([
       ["sync_unsubscribe", { subscriptionId }],
     ]);
+  });
+
+  it("hears collaboration notices and replicated collaboration or contact tables only", async () => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    channels.length = 0;
+    const onChange = vi.fn();
+    const stop = await listenSyncCollaboration(onChange);
+
+    channels[0]?.onmessage({ kind: "applied", tables: ["quick_notes", "chat_channels"] });
+    channels[0]?.onmessage({ kind: "status", status: validStatus() });
+    expect(onChange).not.toHaveBeenCalled();
+    channels[0]?.onmessage({ kind: "collaboration" });
+    channels[0]?.onmessage({ kind: "applied", tables: ["notes", "collaboration_records"] });
+    channels[0]?.onmessage({ kind: "applied", tables: ["contacts"] });
+    expect(onChange).toHaveBeenCalledTimes(3);
+
+    stop();
   });
 
   it("drops a listener whose subscription fails so the next one retries", async () => {

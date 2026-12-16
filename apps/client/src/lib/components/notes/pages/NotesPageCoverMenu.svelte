@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { onMount, onDestroy, tick, untrack } from "svelte";
   import Search from "@lucide/svelte/icons/search";
   import Shuffle from "@lucide/svelte/icons/shuffle";
@@ -135,6 +136,9 @@
     }
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
+
   onMount(() => {
     placePanel();
     const frame = requestAnimationFrame(() => panelElement?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true }));
@@ -152,6 +156,7 @@
     }
     /** Match the icon picker's Escape dismissal and keyboard focus restoration. */
     function keydown(event: KeyboardEvent): void {
+  if (!paneShown()) return;
       isKeyboardInteraction = true;
       if (event.key === "Escape") { event.preventDefault(); close(); }
     }

@@ -131,10 +131,31 @@
   let previousCursor = "";
   const touchHold = new TouchHoldArbiter();
   const heights = new Map<string, number>();
-  const observers = new Map<string, ResizeObserver>();
-  const orderedNotes = $derived(visualOrder
-    .map((id) => notes.find((note) => note.id === id))
-    .filter((note): note is QuickNote => note !== undefined));
+  /** The note each measured card wrapper shows, for the shared observer's entries. */
+  const measuredIds = new Map<Element, string>();
+  /**
+   * One observer for every card. It reports sizes after layout and before paint, so a card's first frame already
+   * has its measured position, and one batch of entries costs one layout.
+   */
+  const cardObserver = new ResizeObserver((entries) => {
+    let changed = false;
+    for (const entry of entries) {
+      const id = measuredIds.get(entry.target);
+      if (id === undefined) continue;
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      if (heights.get(id) === height) continue;
+      heights.set(id, height);
+      changed = true;
+    }
+    if (changed) applyLayout();
+  });
+  let layoutScheduled = false;
+  const orderedNotes = $derived.by(() => {
+    const byId = new Map(notes.map((note) => [note.id, note]));
+    return visualOrder
+      .map((id) => byId.get(id))
+      .filter((note): note is QuickNote => note !== undefined);
+  });
 
   function layoutWidth(): number {
     return width || container?.clientWidth || QUICK_NOTE_MASONRY_MIN_CARD_WIDTH;
@@ -157,28 +178,32 @@
     layoutHeight = layout.height;
   }
 
-  function measure(node: HTMLElement, noteId: string): { update: (id: string) => void; destroy: () => void } {
-    let id = noteId;
-    const observer = new ResizeObserver(() => {
-      heights.set(id, node.getBoundingClientRect().height);
+  /** Lays out once after the current batch of changes, before the browser paints. */
+  function scheduleLayout(): void {
+    if (layoutScheduled) return;
+    layoutScheduled = true;
+    queueMicrotask(() => {
+      layoutScheduled = false;
       applyLayout();
     });
-    observer.observe(node);
-    observers.set(id, observer);
-    heights.set(id, node.getBoundingClientRect().height);
-    applyLayout();
+  }
+
+  function measure(node: HTMLElement, noteId: string): { update: (id: string) => void; destroy: () => void } {
+    let id = noteId;
+    measuredIds.set(node, id);
+    cardObserver.observe(node);
     return {
       update(nextId: string) {
-        observers.delete(id);
+        const height = heights.get(id);
         heights.delete(id);
         id = nextId;
-        observers.set(id, observer);
-        heights.set(id, node.getBoundingClientRect().height);
-        applyLayout();
+        measuredIds.set(node, id);
+        if (height !== undefined) heights.set(id, height);
+        scheduleLayout();
       },
       destroy() {
-        observer.disconnect();
-        observers.delete(id);
+        cardObserver.unobserve(node);
+        measuredIds.delete(node);
         heights.delete(id);
       },
     };
@@ -504,13 +529,13 @@
     window.addEventListener("keydown", cancelDragFromKeyboard, true);
     list.addEventListener("touchmove", blockDraggedTouchScroll, { passive: false });
     width = list.clientWidth;
-    applyLayout();
+    scheduleLayout();
     return () => {
       observer.disconnect();
       window.removeEventListener("keydown", cancelDragFromKeyboard, true);
       list.removeEventListener("touchmove", blockDraggedTouchScroll);
       touchHold.finish();
-      for (const cardObserver of observers.values()) cardObserver.disconnect();
+      cardObserver.disconnect();
       if (dragFrame !== null) cancelAnimationFrame(dragFrame);
       if (settleTimer) clearTimeout(settleTimer);
       if (drag) {
@@ -526,7 +551,7 @@
 
   $effect(() => {
     void orderedNotes.map((note) => note.id).join("|");
-    applyLayout();
+    scheduleLayout();
   });
 </script>
 

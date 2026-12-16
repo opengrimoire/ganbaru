@@ -154,44 +154,40 @@ async fn prune_orphaned_items(
     transaction: &mut Transaction<'_, sqlx::Sqlite>,
     collection_id: &str,
 ) -> MusicLibraryResult<()> {
-    sqlx::query(
-        "DELETE FROM music_search_fts WHERE item_id IN (
-            SELECT source_item.item_id FROM music_source_collection_items AS source_item
-            WHERE source_item.collection_id = ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM music_source_collection_items AS other
-                  WHERE other.item_id = source_item.item_id AND other.collection_id <> ?
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM music_playlist_memberships AS membership
-                  WHERE membership.item_id = source_item.item_id
-              )
-         )",
-    )
-    .bind(collection_id)
-    .bind(collection_id)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("remove orphaned music search rows", error))?;
-    sqlx::query(
-        "DELETE FROM music_library_items WHERE id IN (
-            SELECT source_item.item_id FROM music_source_collection_items AS source_item
-            WHERE source_item.collection_id = ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM music_source_collection_items AS other
-                  WHERE other.item_id = source_item.item_id AND other.collection_id <> ?
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM music_playlist_memberships AS membership
-                  WHERE membership.item_id = source_item.item_id
-              )
-         )",
-    )
-    .bind(collection_id)
-    .bind(collection_id)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("remove orphaned catalog items", error))?;
+    const ORPHANS: &str = "
+        SELECT source_item.item_id FROM music_source_collection_items AS source_item
+        WHERE source_item.collection_id = ?1
+          AND NOT EXISTS (
+              SELECT 1 FROM music_source_collection_items AS other
+              WHERE other.item_id = source_item.item_id AND other.collection_id <> ?1
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM music_playlist_memberships AS membership
+              WHERE membership.item_id = source_item.item_id
+          )";
+    for (action, sql) in [
+        (
+            "remove orphaned music search rows",
+            format!(
+                "DELETE FROM music_search_fts WHERE rowid IN (
+                     SELECT search_rowid FROM music_search_rows WHERE item_id IN ({ORPHANS}))"
+            ),
+        ),
+        (
+            "remove orphaned music search entries",
+            format!("DELETE FROM music_search_rows WHERE item_id IN ({ORPHANS})"),
+        ),
+        (
+            "remove orphaned catalog items",
+            format!("DELETE FROM music_library_items WHERE id IN ({ORPHANS})"),
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(collection_id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(|error| MusicLibraryError::database(action, error))?;
+    }
     Ok(())
 }
 

@@ -393,9 +393,7 @@ pub(super) async fn delete_own_message(
         .execute(&mut *transaction)
         .await
         .map_err(persistence_error)?;
-    sqlx::query("DELETE FROM chat_communication_search_fts WHERE message_item_id = ?")
-        .bind(item_id.as_str())
-        .execute(&mut *transaction)
+    ganbaru_chat::sync_effects::remove_message_search_row(&mut transaction, item_id.as_str())
         .await
         .map_err(persistence_error)?;
     // Each person removes only their own reactions, so the author drops theirs here and a

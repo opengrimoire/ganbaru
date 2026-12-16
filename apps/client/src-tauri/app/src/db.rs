@@ -4,6 +4,10 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::Notify;
 
+use resolved_vault::ActiveVault;
+
+pub(crate) mod resolved_vault;
+
 pub use ganbaru_db::DatabasePoolRegistry as DatabaseState;
 
 /// File name of the isolated benchmark database in the app config directory.
@@ -83,20 +87,12 @@ pub(crate) fn vault_commits() -> &'static Arc<Notify> {
 
 pub(crate) type VaultExclusiveGuard = tokio::sync::OwnedRwLockWriteGuard<()>;
 
-/// Prevent new SQLite connections while an active vault is being replaced.
+/// Prevent new SQLite connections while an active vault is being replaced, and forget how the
+/// active vault resolved, so the first connection afterwards runs every check.
 pub(crate) async fn begin_vault_exclusive() -> VaultExclusiveGuard {
-    VAULT_CONNECTION_GATE.clone().write_owned().await
-}
-
-/// Holds the process vault lock of the vault whose database is `database_path` before a pool
-/// opens on it, so another Ganbaru process never shares the vault. Closing pools keeps the lock,
-/// which only a vault switch, a replacement, or app exit releases.
-fn hold_vault_lock(database_path: &Path) -> Result<(), String> {
-    let root = database_path
-        .parent()
-        .ok_or_else(|| "Ganbaru database has no vault folder".to_string())?;
-    vault::vault_lock::process_vault_lock().acquire(root)?;
-    Ok(())
+    let guard = VAULT_CONNECTION_GATE.clone().write_owned().await;
+    resolved_vault::resolved_vault().invalidate();
+    guard
 }
 
 fn resolve_sqlite_path<R: Runtime>(app: &AppHandle<R>, db_url: &str) -> Result<PathBuf, String> {
@@ -233,27 +229,42 @@ pub(crate) async fn connect_benchmark_database<R: Runtime>(
 pub(crate) async fn connect_vault<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<sqlx::SqlitePool, String> {
-    connect_database(app.clone(), DatabaseTarget::Vault.url()).await
+    connect_active_vault(app).await.map(|active| active.pool)
+}
+
+/// Opens the active vault and names the vault its pool belongs to. The process vault lock is held
+/// before a pool opens, so another Ganbaru process never shares the vault. Closing pools keeps the
+/// lock, which only a vault switch, a replacement, or app exit releases.
+pub(crate) async fn connect_active_vault<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<ActiveVault, String> {
+    let config_dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| error.to_string())?;
+    let registry = app.state::<DatabaseState>().inner().clone();
+    let _connection_guard = VAULT_CONNECTION_GATE.read().await;
+    resolved_vault::resolved_vault()
+        .open(
+            vault::vault_lock::process_vault_lock(),
+            &registry,
+            &config_dir,
+        )
+        .await
 }
 
 async fn connect_database<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<sqlx::SqlitePool, String> {
+    if DatabaseTarget::from_url(&db_url)? == DatabaseTarget::Vault {
+        return connect_vault(&app).await;
+    }
     let _connection_guard = VAULT_CONNECTION_GATE.read().await;
-    let is_vault_database = db_url == format!("sqlite:{}", vault::APP_SQLITE_FILE);
     let path = resolve_sqlite_path(&app, &db_url)?;
     let registry = app.state::<DatabaseState>().inner().clone();
-    if is_vault_database {
-        hold_vault_lock(&path)?;
-    }
     drop(app);
-    drop(db_url);
-    if is_vault_database {
-        open_vault_read_write(&registry, path).await
-    } else {
-        connect_read_write(&registry, path).await
-    }
+    connect_read_write(&registry, path).await
 }
 
 /// Opens the vault database at `path` read-write. Before the first pool opens, an interrupted
@@ -277,8 +288,23 @@ async fn open_vault_read_write(
                 Err(close) => format!("{error}; close the vault database: {close}"),
             });
         }
+        #[cfg(mobile)]
+        prune_receipts_in_background(&pool);
     }
     Ok(pool)
+}
+
+/// Prunes old command receipts once per vault open. Mobile has no hourly cleanup, and its process
+/// rarely lives long enough to need one.
+#[cfg(mobile)]
+fn prune_receipts_in_background(pool: &sqlx::SqlitePool) {
+    let pool = pool.clone();
+    tauri::async_runtime::spawn(async move {
+        let now = std::time::SystemTime::now();
+        if let Err(error) = ganbaru_db::retention::prune_receipts(&pool, now).await {
+            eprintln!("Receipt cleanup failed: {error}");
+        }
+    });
 }
 
 /// Opens `path` read-write in `registry`, converting placeholder keys on the first open.
@@ -298,7 +324,10 @@ async fn connect_read_write(
 /// keys left by migrations are rewritten and Chat attachment files take their digest names before any command or sync
 /// capture reads them. The passes are idempotent, so
 /// a concurrent first open that runs them twice changes nothing the second time.
-async fn convert_sync_keys(pool: &sqlx::SqlitePool, database_path: &Path) -> Result<(), String> {
+pub(crate) async fn convert_sync_keys(
+    pool: &sqlx::SqlitePool,
+    database_path: &Path,
+) -> Result<(), String> {
     let vault_root = database_path
         .parent()
         .ok_or_else(|| format!("database {} has no folder", database_path.display()))?;
@@ -332,9 +361,14 @@ pub(crate) async fn connect_vault_for_sync_in(
     config_dir: &Path,
 ) -> Result<sqlx::SqlitePool, String> {
     let _connection_guard = VAULT_CONNECTION_GATE.read().await;
-    let path = vault::active_database_path_in(config_dir)?;
-    hold_vault_lock(&path)?;
-    open_vault_read_write(registry, path).await
+    resolved_vault::resolved_vault()
+        .open(
+            vault::vault_lock::process_vault_lock(),
+            registry,
+            config_dir,
+        )
+        .await
+        .map(|active| active.pool)
 }
 
 /// Settles an interrupted reset or rollback restore of the vault of `database_path` before its

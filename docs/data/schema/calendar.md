@@ -28,7 +28,7 @@ Scoped edits are validated as one complete plan before a single transaction appl
 
 ## Edit receipts
 
-Semantic Calendar commands (`calendar_edit_receipts`) store a receipt in the vault in the same transaction as the Calendar and Focus changes. A receipt binds a command identity to its complete intent and accepted result, so a retry returns that result even if the source later changed or was removed. Receipts are kept indefinitely so retry survives restart; cleanup is not implemented.
+Semantic Calendar commands (`calendar_edit_receipts`) store a receipt in the vault in the same transaction as the Calendar and Focus changes. A receipt binds a command identity to its complete intent and accepted result, so a retry returns that result even if the source later changed or was removed. Receipts survive restart and follow the command receipt retention in [Canonical, derived, and device-local state](README.md#canonical-derived-and-device-local-state).
 
 ## Import preservation
 

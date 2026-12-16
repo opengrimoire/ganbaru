@@ -6,6 +6,9 @@ use crate::chat::revocation::tests::RecordingWake;
 use ganbaru_chat_contracts::models::ChatErrorCode;
 use ganbaru_chat_contracts::models::{ChatChannelId, ChatConversationId};
 
+mod listing;
+mod memberships;
+
 const NOW: &str = "2026-10-20T12:00:00.000Z";
 const LATER: &str = "2026-10-20T12:05:00.000Z";
 

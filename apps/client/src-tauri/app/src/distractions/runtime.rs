@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
 
-const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const OBSERVATION_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_ACTION_AGE: Duration = Duration::from_secs(5);
 const FREEZE_TIMEOUT: Duration = Duration::from_secs(5);
 const LIMIT_CLOSE_INTERVAL: Duration = Duration::from_secs(60);
@@ -175,6 +175,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             notifications: Vec::new(),
             last_error: None,
             published_rules: None,
+            rules: None,
             usage_cache: None,
             usage_diagnostics: limits::UsageReadDiagnostics::default(),
             limit_state_diagnostics: limits::UsageReadDiagnostics::default(),
@@ -442,6 +443,19 @@ struct Pending {
     rows: Vec<DistractionsUsageSampleRow>,
 }
 
+/// Whether rules read in frame `read_generation` still hold. A local or synced rule change bumps
+/// the rule revision and advances the frame; a vault replacement advances the frame; a vault
+/// switch changes the vault id.
+fn rules_reusable(
+    read_generation: u64,
+    rules: &rule_store::RulesSnapshot,
+    generation: u64,
+    vault_id: &str,
+    is_current: impl Fn(u64) -> bool,
+) -> bool {
+    read_generation == generation && rules.vault_id == vault_id && is_current(rules.revision)
+}
+
 /// The outcome of retrying the unflushed interval batch before an observation.
 #[derive(Debug)]
 enum SpoolRetry {
@@ -486,6 +500,8 @@ struct Owner {
     notifications: Vec<Instant>,
     last_error: Option<String>,
     published_rules: Option<(PathBuf, Value)>,
+    /// The rules the last observation read, with the frame generation it read them in.
+    rules: Option<(u64, rule_store::RulesSnapshot)>,
     usage_cache: Option<UsageProjectionCache>,
     usage_diagnostics: limits::UsageReadDiagnostics,
     limit_state_diagnostics: limits::UsageReadDiagnostics,
@@ -543,7 +559,8 @@ impl Owner {
             self.binding = None;
             return Ok(());
         }
-        let rules = rule_store::snapshot(&self.app).await?;
+        let rules = self.rules(generation).await?;
+        let usage_rules = rules.clone();
         let app = self.app.clone();
         let control = self.control.clone();
         let context = tauri::async_runtime::spawn_blocking(move || {
@@ -664,7 +681,7 @@ impl Owner {
         if let Ok(mut foreground) = self.foreground.lock() {
             *foreground = (context.observation.monotonic, context.foreground.clone());
         }
-        let read = limits_read::derive_usage_projection(self.app.clone()).await;
+        let read = limits_read::derive_usage_projection(self.app.clone(), usage_rules).await;
         let read_at = Instant::now();
         self.log_usage_read(&read);
         let read_failed = read.is_err();
@@ -704,6 +721,26 @@ impl Owner {
                 .await;
         }
         late.into_result(self.enforce(context, projection.totals).await)
+    }
+
+    /// The rules of the active vault. They are read again only after a published rule change,
+    /// a vault replacement, or a vault switch; every rule writer publishes through one of them.
+    async fn rules(&mut self, generation: u64) -> Result<rule_store::RulesSnapshot, String> {
+        let vault_id = vault::active_vault_id(&self.app)?;
+        if let Some((read_generation, rules)) = &self.rules
+            && rules_reusable(
+                *read_generation,
+                rules,
+                generation,
+                &vault_id,
+                rule_store::is_current,
+            )
+        {
+            return Ok(rules.clone());
+        }
+        let rules = rule_store::snapshot(&self.app).await?;
+        self.rules = Some((generation, rules.clone()));
+        Ok(rules)
     }
 
     /// Keeps closes authorized on the last good totals after a failed read. A failed write is
@@ -965,6 +1002,23 @@ impl Owner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observations_reread_rules_after_each_kind_of_rule_writer() {
+        let rules = rule_store::RulesSnapshot {
+            revision: 7,
+            vault_id: "vault".into(),
+            root: serde_json::json!({}),
+        };
+        let current = |revision| revision == 7;
+        assert!(rules_reusable(3, &rules, 3, "vault", current));
+        // A local edit or a synced rule change publishes a new revision.
+        assert!(!rules_reusable(3, &rules, 3, "vault", |revision| revision == 8));
+        // Publishing a rule change and replacing the vault both advance the frame.
+        assert!(!rules_reusable(3, &rules, 4, "vault", current));
+        // Switching vaults changes the vault the rules belong to.
+        assert!(!rules_reusable(3, &rules, 3, "other", current));
+    }
 
     fn budget_total(limit_id: &str) -> limits::BudgetTotal {
         limits::BudgetTotal {

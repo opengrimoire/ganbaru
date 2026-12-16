@@ -10,6 +10,7 @@
     visibleMinuteRangeForScroll,
   } from "$lib/calendar/utils";
   import { createTimelineWheelScroll } from "$lib/calendar/timeline-scroll";
+  import { drawnNowMinute, startNowLineClock } from "$lib/calendar/now-line-clock";
   import TimeGutter from "./TimeGutter.svelte";
   import { calendarZoomKeyAction } from "./zoom-keys";
   import DayColumn from "./DayColumn.svelte";
@@ -29,6 +30,7 @@
   import { formatNumber } from "$lib/i18n/formatters";
   import { onMount, tick, untrack } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Repeat from "@lucide/svelte/icons/repeat";
   import Video from "@lucide/svelte/icons/video";
@@ -166,6 +168,7 @@
     const el = headerCells[0];
     if (!el) return;
     const observer = new ResizeObserver((entries) => {
+      if (!paneShown()) return;
       dayFormat = dayNameFormatForWidth(entries[0].contentBoxSize[0].inlineSize);
     });
     observer.observe(el);
@@ -193,7 +196,7 @@
   }
 
   function updateVisibleMinuteRange() {
-    if (!scrollContainer) return;
+    if (!scrollContainer || !paneShown()) return;
     const range = visibleMinuteRangeForScroll({
       scrollTop: scrollContainer.scrollTop,
       viewportHeight: scrollContainer.clientHeight,
@@ -241,22 +244,29 @@
     if (calendarZoom.isAnimating) return;
     if (performance.now() - lastScrollAt < SCROLL_SETTLE_MS) return;
     const now = new Date();
-    currentTimeMinute = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    currentTimeMinute = drawnNowMinute(now, calendarZoom.hourHeight);
     const nowStr = formatDatePart(now);
     if (nowStr !== todayStr) todayStr = nowStr;
   }
 
   const paneFocused = getWorkspacePaneFocus();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it keeps the sizes it last measured. */
+  const paneShown = getWorkspacePaneShown();
+
+  // A kept pane coming back on screen reads its scroll again, which the browser restored without a scroll event.
+  $effect(() => {
+    if (paneShown()) untrack(updateVisibleMinuteRange);
+  });
+
+  // The now-line ticks only while the timeline is on screen, its pane included, and samples once more when it returns.
+  $effect(() => {
+    const element = scrollContainer;
+    if (!element || !paneShown()) return;
+    return startNowLineClock({ element, sample: updateCurrentTime });
+  });
 
   onMount(() => {
-    updateCurrentTime();
-    const interval = setInterval(updateCurrentTime, 1000);
-
-    // Immediately refresh time on wake from sleep / tab re-focus
-    function onVisibilityChange() {
-      if (!document.hidden) updateCurrentTime();
-    }
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!scrollContainer) updateCurrentTime();
 
     if (scrollContainer) {
       // Set --hour-h before any scroll/layout so the initial paint is correct
@@ -291,8 +301,6 @@
     if (!peek) window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("keydown", handleKeyDown);
       scrollContainer?.removeEventListener("scroll", handleScroll);
       scrollContainer?.removeEventListener("zoomcommit", handleScroll);
@@ -476,7 +484,7 @@
     <!-- Header row -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      bind:offsetHeight={stickyHeaderHeight}
+      bind:offsetHeight={() => stickyHeaderHeight, (height) => { if (paneShown()) stickyHeaderHeight = height; }}
       class="grid {allDayMaxRow === 0 ? 'border-b border-sidebar' : ''}"
       onwheel={handleHeaderWheel}
       style="
@@ -544,7 +552,7 @@
     {#if allDayMaxRow > 0}
     <!-- All-day banner -->
     <div
-      bind:offsetHeight={allDayOverlayHeight}
+      bind:offsetHeight={() => allDayOverlayHeight, (height) => { if (paneShown()) allDayOverlayHeight = height; }}
       class="grid border-b border-sidebar"
       onwheel={scrollTimelineByWheel}
       style="
@@ -742,9 +750,9 @@
               date={day}
               positionedEvents={positionedTimedEventsByDay.get(dateStr) ?? EMPTY_POSITIONED}
               {theme}
-              isToday={formatDatePart(day) === todayStr}
-              isPast={formatDatePart(day) < todayStr}
-              {currentTimeMinute}
+              isToday={dateStr === todayStr}
+              isPast={dateStr < todayStr}
+              currentTimeMinute={dateStr === todayStr ? currentTimeMinute : -1}
               {editingId}
               {gridMovesEdit}
               {previewedIds}

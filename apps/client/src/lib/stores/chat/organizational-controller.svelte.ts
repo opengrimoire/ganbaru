@@ -58,6 +58,8 @@ export interface ChatOrganizationalControllerOptions {
   openReplyThreadId: () => ChatReplyThreadId | null;
   upsertChannel: (channel: ChatChannelRead) => void;
   loadChannelMessages: (channelId: ChatChannelId, force?: boolean) => Promise<void>;
+  /** Shows a message this window just changed wherever the open channel holds it, older loaded pages included. */
+  applyChannelMessage: (message: ChatMessageRead) => void;
   loadReplyThread: (replyThreadId: ChatReplyThreadId, force?: boolean) => Promise<void>;
   openReplyThread: (replyThreadId: ChatReplyThreadId) => Promise<void>;
 }
@@ -236,25 +238,27 @@ export class ChatOrganizationalController {
   /** Saves new content for a posted message, then rereads the selected channel and open reply thread. */
   async editPosted(request: EditChatMessageRequest): Promise<ChatMessageRead> {
     const message = await chatApi.editChatMessage(request);
-    await this.reloadOpenMessages();
+    await this.reloadOpenMessages(message);
     return message;
   }
 
   /** Deletes a posted message, then rereads the selected channel and open reply thread. */
   async deletePosted(itemId: ChatConversationItemId): Promise<ChatMessageRead> {
     const message = await chatApi.deleteChatMessage(itemId);
-    await this.reloadOpenMessages();
+    await this.reloadOpenMessages(message);
     return message;
   }
 
   /** Adds or removes the local person's reaction on a posted message, then rereads the selected channel and open reply thread. */
   async togglePostedReaction(itemId: ChatConversationItemId, reaction: string): Promise<ChatMessageRead> {
     const message = await chatApi.toggleChatMessageReaction(itemId, reaction);
-    await this.reloadOpenMessages();
+    await this.reloadOpenMessages(message);
     return message;
   }
 
-  private async reloadOpenMessages(): Promise<void> {
+  /** Shows `changed` in place, since a channel reread covers only its newest page, then rereads the open messages. */
+  private async reloadOpenMessages(changed: ChatMessageRead): Promise<void> {
+    this.options.applyChannelMessage(changed);
     const channelId = this.options.selectedChannelId();
     if (channelId) await this.options.loadChannelMessages(channelId, true);
     const replyThreadId = this.options.openReplyThreadId();

@@ -35,8 +35,7 @@ function response() {
       previewedIds: ["edited"], editingId: "edited",
       window: {
         events: [event], overrides: [], attendees: [], diagnostics: [], total_event_count: null, omitted_template_count: 0, shortened_text: [],
-        occurrences: [{ template_id: "edited", id: "edited", recurring_parent_id: null, recurrence_date: "2024-03-11",
-          start_time: "2024-03-11T13:00:00.000Z", end_time: "2024-03-11T14:00:00.000Z", override_id: null }],
+        occurrences: [[0, 1, "2024-03-11", "2024-03-11T13:00:00.000Z", "2024-03-11T14:00:00.000Z", null]],
       },
     },
   };
@@ -53,8 +52,7 @@ describe("native Calendar edit boundary", () => {
     expect(parseCalendarEditPreview(removed, deleting)).toMatchObject({ sourceId: "source", editingId: undefined,
       deletion: { outcome: "mixed", requiresActiveStop: true, historyOnly: false } });
     const retained = { ...removed, preview: { ...removed.preview, window: { ...base.preview.window,
-      events: [{ ...base.preview.window.events[0], id: "source" }],
-      occurrences: [{ ...base.preview.window.occurrences[0], template_id: "source", id: "source" }] } } };
+      events: [{ ...base.preview.window.events[0], id: "source" }] } } };
     expect(parseCalendarEditPreview(retained, deleting).window.windowEvents).toHaveLength(1);
     for (const patch of [{ editedId: "other" }, { outcome: "unknown" }, { requiresActiveStop: "true" },
       { historyOnly: null }, { editingId: "source" }, { previewedIds: ["source"] }, { changed: false },
@@ -82,7 +80,6 @@ describe("native Calendar edit boundary", () => {
     const value = response();
     value.preview.sourceId = value.preview.editedId = id;
     value.preview.window.events[0].id = id;
-    value.preview.window.occurrences[0].id = value.preview.window.occurrences[0].template_id = id;
     value.preview.previewedIds = [id];
     value.preview.editingId = id;
     const envelope = { ...value, preview: { ...value.preview, scheduledTasks: [{ taskId: "task", eventId: id }] } };
@@ -105,7 +102,6 @@ describe("native Calendar edit boundary", () => {
     const id = `calendar-create-${"a".repeat(64)}`;
     value.preview.sourceId = value.preview.editedId = id;
     value.preview.window.events[0].id = id;
-    value.preview.window.occurrences[0].id = value.preview.window.occurrences[0].template_id = id;
     value.preview.previewedIds = [id];
     value.preview.editingId = id;
     expect(parseCalendarEditPreview(value, createRequest)).toMatchObject({ sourceId: id, editedId: id });

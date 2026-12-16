@@ -1,8 +1,8 @@
 //! Fork claims of the coordinator about the phone's writer: only signed proof retires it.
 
 use super::{
-    HubSpace, PASS_WAIT, VAULT_ID, count_rows, hub_vault, insert_note, installation_device,
-    phone_vault, serving_hub,
+    HubSpace, PASS_WAIT, VAULT_ID, count_rows, counting_hub, hub_vault, insert_note,
+    installation_device, phone_vault,
 };
 use crate::sync::host::{HeadlessHost, SyncHost};
 use crate::sync::lan::pairing::PinnedCharter;
@@ -22,20 +22,29 @@ use ganbaru_sync_replica::writer::{
 };
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Weak};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex, Weak};
 
 /// A phone enrolled with a coordinator serving `hub_pool`, after the passes that pushed its writer.
-struct EnrolledPhone {
+pub(super) struct EnrolledPhone {
     _hub_directory: TestDirectory,
     hub_registry: DatabasePoolRegistry,
     hub_pool: SqlitePool,
     hub_space: HubSpace,
     _pair: LocalPair,
-    config_dir: PathBuf,
-    phone_database: PathBuf,
+    pub(super) config_dir: PathBuf,
+    pub(super) phone_database: PathBuf,
 }
 
 async fn enrolled_phone(label: &str) -> EnrolledPhone {
+    enrolled_phone_counting(label, Arc::default()).await
+}
+
+/// [`enrolled_phone`] whose coordinator adds each request it answers to `requests`.
+pub(super) async fn enrolled_phone_counting(
+    label: &str,
+    requests: Arc<AtomicUsize>,
+) -> EnrolledPhone {
     let (person_pkcs8, person) = PersonKeyPair::generate().expect("person key");
     let hub_directory = TestDirectory::new(label);
     let hub_registry = DatabasePoolRegistry::default();
@@ -49,10 +58,11 @@ async fn enrolled_phone(label: &str) -> EnrolledPhone {
     .await;
     let pair = LocalPair::start_with_hub_charter(
         desktop_root,
-        Some(serving_hub(
+        Some(counting_hub(
             hub_pool.clone(),
             hub_directory.path().join("assets"),
             &hub_space.coordinator,
+            requests,
         )),
         PinnedCharter {
             charter: ganbaru_sync_network::protocol::encode_sync_charter(&hub_space.charter),
@@ -84,7 +94,7 @@ async fn enrolled_phone(label: &str) -> EnrolledPhone {
     }
 }
 
-fn open_host(config_dir: &Path) -> HeadlessHost {
+pub(super) fn open_host(config_dir: &Path) -> HeadlessHost {
     HeadlessHost::open_with(config_dir, &ProcessManagers::default()).expect("open headless host")
 }
 
@@ -135,7 +145,7 @@ impl EnrolledPhone {
         (registry, pool)
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         drop(self.hub_pool);
         self.hub_registry
             .close_all()

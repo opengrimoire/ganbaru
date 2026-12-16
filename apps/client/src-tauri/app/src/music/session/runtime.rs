@@ -21,6 +21,8 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(desktop)]
 mod completion;
 mod context;
+#[cfg(all(test, desktop))]
+pub(crate) use context::{quiet_check_vault_work, read_snapshot as read_calendar_snapshot};
 #[cfg(not(target_os = "ios"))]
 mod context_soundscape;
 mod delivery;
@@ -67,6 +69,11 @@ enum Request {
     Unsubscribe {
         window: String,
         id: String,
+    },
+    /// A closed window drops its subscription whatever its id.
+    #[cfg(desktop)]
+    ReleaseWindow {
+        window: String,
     },
     Host {
         window: String,
@@ -307,6 +314,27 @@ pub(crate) fn dispatch_control(
         .map_err(|error| format!("enqueue music control: {error}"))
 }
 
+/// Drops the Music subscription of a closed window, which never unsubscribes itself.
+#[cfg(desktop)]
+pub(crate) fn release_window_subscription<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    window_label: &str,
+) {
+    let Some(runtime) = app.try_state::<MusicSessionState>() else {
+        return;
+    };
+    let message = Message {
+        request: Request::ReleaseWindow {
+            window: window_label.into(),
+        },
+        expected_vault: None,
+        reply: None,
+    };
+    if runtime.sender.try_send(message).is_err() {
+        eprintln!("Release the Music subscription of a closed window: the owner queue is full");
+    }
+}
+
 /// Stops the owner before a vault pool can close or another device can become writer.
 pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
@@ -374,9 +402,10 @@ pub(crate) fn reconcile_committed_focus(
         .map_err(|error| format!("enqueue committed Focus music: {error}"))
 }
 
-/// Reads Calendar context on the next observation tick instead of waiting for the poll interval.
+/// Wakes the Calendar soundtrack check on the next observation tick after a Calendar or soundtrack
+/// assignment change, and makes it read again whether any assignment exists.
 #[cfg(desktop)]
-pub(crate) fn calendar_changed(app: &tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn calendar_changed<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     let runtime = app
         .try_state::<MusicSessionState>()
         .ok_or_else(|| "Music owner is not initialized".to_string())?;
@@ -728,6 +757,19 @@ impl Owner {
         Ok(())
     }
 
+    /// Marks the browser host gone once its window left, outside vault quiescence.
+    async fn release_lost_browser_host(&mut self) -> MusicLibraryResult<()> {
+        if self.state.browser_host
+            && !self.subscriptions.browser_available(now_ms())
+            && self.pool.is_some()
+            && !self.frozen
+        {
+            self.intent(SessionIntent::BrowserHost { available: false }, None)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn handle(
         &mut self,
         request: Request,
@@ -740,7 +782,7 @@ impl Owner {
                 sequence,
                 reply,
             } => {
-                let result = self.subscriptions.read(&window, &id, sequence, now_ms());
+                let result = self.subscriptions.read(&window, &id, sequence);
                 let _ = reply.send(result);
                 return Ok(self.state.projection(false, now_ms()));
             }
@@ -749,21 +791,19 @@ impl Owner {
                 id,
                 sequence,
             } => {
-                self.subscriptions
-                    .acknowledge(&window, &id, sequence, now_ms())?;
+                self.subscriptions.acknowledge(&window, &id, sequence)?;
                 self.subscriptions.flush(now_ms());
                 return Ok(self.state.projection(false, now_ms()));
             }
             Request::Unsubscribe { window, id } => {
                 self.subscriptions.unsubscribe(&window, &id);
-                if self.state.browser_host
-                    && !self.subscriptions.browser_available(now_ms())
-                    && self.pool.is_some()
-                    && !self.frozen
-                {
-                    self.intent(SessionIntent::BrowserHost { available: false }, None)
-                        .await?;
-                }
+                self.release_lost_browser_host().await?;
+                return Ok(self.state.projection(false, now_ms()));
+            }
+            #[cfg(desktop)]
+            Request::ReleaseWindow { window } => {
+                self.subscriptions.release_window(&window);
+                self.release_lost_browser_host().await?;
                 return Ok(self.state.projection(false, now_ms()));
             }
             #[cfg(desktop)]
@@ -817,8 +857,8 @@ impl Owner {
                 "Music is suspended while this vault is changing",
             ));
         }
-        // Browser host lease renewals arrive every second. When they already belong to the
-        // established vault context, revalidating device state and bindings adds nothing.
+        // Host renewals arrive every second while a browser source plays. When they already
+        // belong to the established vault context, revalidating device state and bindings adds nothing.
         let renews_established_host = matches!(request, Request::Host { .. })
             && self.pool.is_some()
             && expected_vault.is_some()
@@ -861,6 +901,8 @@ impl Owner {
                     self.intent(SessionIntent::BrowserHost { available }, None)
                         .await?;
                 }
+                // A window shown again gets the position it missed while hidden at once.
+                self.subscriptions.flush(now_ms());
             }
             Request::Start(start) => self.start(start).await?,
             Request::Command(command) => {
@@ -944,6 +986,8 @@ impl Owner {
             | Request::Acknowledge { .. }
             | Request::ReadFrame { .. }
             | Request::Unsubscribe { .. } => (),
+            #[cfg(desktop)]
+            Request::ReleaseWindow { .. } => (),
             #[cfg(desktop)]
             Request::CalendarChanged => (),
         }
@@ -1309,6 +1353,14 @@ impl Owner {
         }
         #[cfg(not(target_os = "ios"))]
         self.push_soundscape_master();
+        self.subscriptions.lease_browser(
+            snapshot.backend == Some(SessionBackend::Browser)
+                && matches!(
+                    snapshot.status,
+                    SessionStatus::Playing | SessionStatus::Loading
+                ),
+            now_ms(),
+        );
         self.subscriptions.publish(snapshot);
         self.subscriptions.flush(now_ms());
         Ok(())

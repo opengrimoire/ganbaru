@@ -11,8 +11,25 @@ export interface MobileTabPreviewSubject {
 
 /** How long an image stands for its tab after the page was last copied. */
 export const TAB_PREVIEW_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long after a copy the same page, shown again, needs no other. */
+export const TAB_PREVIEW_FRESH_MS = 30 * 1000;
 /** How close to the corners of an element a covering layer is looked for, in page units. */
 const CORNER_INSET = 4;
+
+/** A preview as the switcher shows it: its image is an object URL, so the bytes stay out of the script heap. */
+interface ShownPreview extends Omit<MobileTabPreview, "tabId" | "image"> {
+  url: string;
+}
+
+/** Runs `work` once the page has nothing more urgent to do. */
+function atIdle(work: () => void): void {
+  if ("requestIdleCallback" in globalThis) requestIdleCallback(work);
+  else setTimeout(work, 0);
+}
+
+function shownPreview({ location, themeId, capturedAtMs, image }: MobileTabPreview): ShownPreview {
+  return { location, themeId, capturedAtMs, url: URL.createObjectURL(image) };
+}
 
 /**
  * The last image of each tab's page, for the phone's tab switcher. Only the active tab is on screen, so its page is
@@ -21,21 +38,43 @@ const CORNER_INSET = 4;
  * falls back to its icon.
  */
 export class MobileTabPreviews {
-  #previews = $state.raw<ReadonlyMap<string, MobileTabPreview>>(new Map());
+  #previews = $state.raw<ReadonlyMap<string, ShownPreview>>(new Map());
   #open: ReadonlySet<string> = new Set();
   /** The copy whose result may be kept; a newer copy or a timeout moves past it. */
   #request = 0;
+  /** The tab whose page was copied last. */
+  #lastCopiedTabId: string | null = null;
+  #expiryScheduled = false;
   readonly #storage: MobileTabPreviewStorage;
 
   constructor(storage: MobileTabPreviewStorage) {
     this.#storage = storage;
   }
 
-  /** The image of a tab's page, or null when it was never copied, has expired, or shows another place or theme. */
+  /**
+   * The address of the image of a tab's page, or null when it was never copied, has expired, or shows another place or
+   * theme. It stays valid until the tab closes or its page is copied again.
+   */
   imageOf(tab: Pick<WorkspaceTab, "id" | "location">, themeId: string): string | null {
     const preview = this.#previews.get(tab.id);
     if (!preview || preview.themeId !== themeId || !sameTabLocation(preview.location, tab.location)) return null;
-    return preview.capturedAtMs < oldestKept() ? null : preview.image;
+    return preview.capturedAtMs < oldestKept() ? null : preview.url;
+  }
+
+  /** Whether the page of `subject` was copied moments ago and no other page has been copied since. */
+  hasFreshCopy({ tabId, location, themeId }: MobileTabPreviewSubject): boolean {
+    const preview = this.#previews.get(tabId);
+    return this.#lastCopiedTabId === tabId && preview !== undefined && Date.now() - preview.capturedAtMs < TAB_PREVIEW_FRESH_MS
+      && this.imageOf({ id: tabId, location }, themeId) !== null;
+  }
+
+  /** Shows `next` instead of the current previews and releases the images that left. */
+  #show(next: ReadonlyMap<string, ShownPreview>): void {
+    const before = this.#previews;
+    this.#previews = next;
+    for (const [tabId, { url }] of before) {
+      if (next.get(tabId)?.url !== url) URL.revokeObjectURL(url);
+    }
   }
 
   /**
@@ -49,21 +88,44 @@ export class MobileTabPreviews {
     const closed = [...before].filter((id) => !open.has(id));
     const opened = tabIds.filter((id) => !before.has(id));
     if (closed.some((id) => this.#previews.has(id))) {
-      this.#previews = new Map([...this.#previews].filter(([id]) => open.has(id)));
+      this.#show(new Map([...this.#previews].filter(([id]) => open.has(id))));
     }
     await Promise.all([
       closed.length > 0 ? this.#stored("forget", this.#storage.remove(closed)) : undefined,
       opened.length > 0 ? this.#load(opened) : undefined,
     ]);
+    this.#expireOnce();
+  }
+
+  /** Lets go of every image in memory, for a memory trim. The stored copies stay for `restore`. */
+  release(): void {
+    this.#request += 1;
+    this.#lastCopiedTabId = null;
+    this.#show(new Map());
+  }
+
+  /** Loads the stored images of the open tabs back after `release`. Settles once they are there, and never rejects. */
+  async restore(): Promise<void> {
+    if (this.#open.size > 0) await this.#load([...this.#open]);
+  }
+
+  /** Deletes the stored images that expired, whichever tab they belong to, once in the life of the app process. */
+  #expireOnce(): void {
+    if (this.#expiryScheduled) return;
+    this.#expiryScheduled = true;
+    atIdle(() => void this.#stored("expire", this.#storage.removeOlderThan(oldestKept())));
   }
 
   async #load(tabIds: readonly string[]): Promise<void> {
-    await this.#stored("expire", this.#storage.removeOlderThan(oldestKept()));
     const stored = await this.#stored("load", this.#storage.read(tabIds));
     // A copy made while the stored one loaded is newer, and a tab may have closed meanwhile.
-    const missing = stored?.filter(({ tabId }) => this.#open.has(tabId) && !this.#previews.has(tabId)) ?? [];
+    const missing = stored?.filter(({ tabId, capturedAtMs }) =>
+      this.#open.has(tabId) && !this.#previews.has(tabId) && capturedAtMs >= oldestKept()) ?? [];
     if (missing.length === 0) return;
-    this.#previews = new Map([...this.#previews, ...missing.map((preview) => [preview.tabId, preview] as const)]);
+    this.#show(new Map([
+      ...this.#previews,
+      ...missing.map((preview) => [preview.tabId, shownPreview(preview)] as const),
+    ]));
   }
 
   /** The outcome of a storage step, or undefined when it failed; the images in memory keep working without it. */
@@ -83,7 +145,7 @@ export class MobileTabPreviews {
    */
   async capture(
     subject: MobileTabPreviewSubject,
-    take: () => Promise<string | null>,
+    take: () => Promise<Blob | null>,
     stillShown: () => boolean,
     timeoutMs: number,
   ): Promise<void> {
@@ -100,10 +162,10 @@ export class MobileTabPreviews {
     clearTimeout(timer);
     if (image === null || request !== this.#request || !stillShown()) return;
     const preview: MobileTabPreview = { ...subject, image, capturedAtMs: Date.now() };
-    this.#previews = new Map(this.#previews).set(subject.tabId, preview);
+    this.#show(new Map(this.#previews).set(subject.tabId, shownPreview(preview)));
+    this.#lastCopiedTabId = subject.tabId;
     // The caller may be waiting to cover the page, which storing the image must not hold up.
     void this.#stored("save", this.#storage.write(preview));
-    void this.#stored("expire", this.#storage.removeOlderThan(oldestKept()));
   }
 }
 

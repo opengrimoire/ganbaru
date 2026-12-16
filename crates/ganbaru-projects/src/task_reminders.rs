@@ -33,6 +33,27 @@ impl_sqlite_from_row!(ProjectTaskReminder {
     minutes_before,
 });
 
+/// The upcoming reminders read. The partial reminder indexes on `project_tasks` serve both halves, so the read
+/// grows with reminders still to come, not with every task.
+pub(crate) const UPCOMING_REMINDERS_SQL: &str = concat!(
+    "SELECT t.id AS task_id, t.project_id, p.name AS project_name, t.title, 'start' AS anchor,
+            t.start_date AS date, t.start_time AS time, t.start_reminder_minutes AS minutes_before
+     FROM project_tasks t JOIN projects p ON p.id = t.project_id
+     WHERE t.start_reminder_minutes IS NOT NULL AND t.start_date >= ?1
+       AND NOT ",
+    task_completed_sql!(),
+    " AND t.archived_at IS NULL AND p.status <> 'archived'
+     UNION ALL
+     SELECT t.id, t.project_id, p.name, t.title, 'due',
+            t.due_date, t.due_time, t.due_reminder_minutes
+     FROM project_tasks t JOIN projects p ON p.id = t.project_id
+     WHERE t.due_reminder_minutes IS NOT NULL AND t.due_date >= ?1
+       AND NOT ",
+    task_completed_sql!(),
+    " AND t.archived_at IS NULL AND p.status <> 'archived'
+     ORDER BY date, time, task_id, anchor",
+);
+
 /// List the reminders of open, unarchived tasks in unarchived projects whose date is on or after `from_date`
 /// (`YYYY-MM-DD`), earliest date first.
 pub async fn list_upcoming_task_reminders(
@@ -40,26 +61,9 @@ pub async fn list_upcoming_task_reminders(
     from_date: &str,
 ) -> Result<Vec<ProjectTaskReminder>, String> {
     validate_date(from_date, "from_date")?;
-    sqlx::query_as::<_, ProjectTaskReminder>(concat!(
-        "SELECT t.id AS task_id, t.project_id, p.name AS project_name, t.title, 'start' AS anchor,
-                t.start_date AS date, t.start_time AS time, t.start_reminder_minutes AS minutes_before
-         FROM project_tasks t JOIN projects p ON p.id = t.project_id
-         WHERE t.start_reminder_minutes IS NOT NULL AND t.start_date >= ?1
-           AND NOT ",
-        task_completed_sql!(),
-        " AND t.archived_at IS NULL AND p.status <> 'archived'
-         UNION ALL
-         SELECT t.id, t.project_id, p.name, t.title, 'due',
-                t.due_date, t.due_time, t.due_reminder_minutes
-         FROM project_tasks t JOIN projects p ON p.id = t.project_id
-         WHERE t.due_reminder_minutes IS NOT NULL AND t.due_date >= ?1
-           AND NOT ",
-        task_completed_sql!(),
-        " AND t.archived_at IS NULL AND p.status <> 'archived'
-         ORDER BY date, time, task_id, anchor",
-    ))
-    .bind(from_date)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("list upcoming task reminders: {e}"))
+    sqlx::query_as::<_, ProjectTaskReminder>(UPCOMING_REMINDERS_SQL)
+        .bind(from_date)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("list upcoming task reminders: {e}"))
 }

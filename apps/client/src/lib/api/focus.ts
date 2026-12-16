@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import {
-  focusProjectionIsCurrent, parseFocusCommandResult, parseFocusNotice, parseFocusProjection,
+  focusProjectionIsCurrent, focusProjectionsEqual, focusRunIsOpen, parseFocusCommandResult, parseFocusNotice, parseFocusProjection,
   type FocusIntent, type FocusProjection, type FocusRequest,
 } from "$lib/pomodoro/native-focus";
 
@@ -62,8 +62,30 @@ export class NativeFocusClient {
 
   private accept(projection: FocusProjection): void {
     if (!focusProjectionIsCurrent(this.projection, projection)) return;
+    if (focusProjectionsEqual(this.projection, projection)) return;
     this.projection = projection;
     this.publish(projection);
+    this.syncRenewal();
+  }
+
+  /**
+   * Renew on a timer only while a run is open, where the projection is safety relevant. Native code ends streams of
+   * closed windows and failed sends, and `resume` checks the stream when the window returns.
+   */
+  private syncRenewal(): void {
+    const needed = this.subscriptionId !== null && focusRunIsOpen(this.projection?.snapshot);
+    if (needed && this.renewTimer === null) {
+      this.renewTimer = setInterval(() => { void this.renew().catch(this.fail); }, RENEW_INTERVAL_MS);
+    } else if (!needed && this.renewTimer !== null) {
+      clearInterval(this.renewTimer);
+      this.renewTimer = null;
+    }
+  }
+
+  /** Check the stream once after the window becomes visible or the app resumes, so a lost channel is noticed. */
+  resume(): Promise<void> {
+    if (!this.subscriptionId) return Promise.resolve();
+    return this.renew();
   }
 
   /** Start a leased native-window-bound stream and read canonical startup state. */
@@ -87,7 +109,7 @@ export class NativeFocusClient {
       await invoke("focus_subscribe", { subscriptionId: id, channel });
       this.subscriptionId = id;
       this.channel = channel;
-      this.renewTimer = setInterval(() => { void this.renew().catch(this.fail); }, RENEW_INTERVAL_MS);
+      this.syncRenewal();
       await this.refresh();
     })().catch(async (error: unknown) => { await this.dispose().catch(this.fail); throw error; });
     return this.initialization;

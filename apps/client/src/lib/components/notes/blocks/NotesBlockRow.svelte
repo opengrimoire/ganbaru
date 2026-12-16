@@ -407,7 +407,8 @@
     }
     return { target, nestedLayerCount: Math.max(0, count - 1) };
   });
-  const calloutColorTarget = $derived(calloutContext.target);
+  // Child props read `calloutContext.target` directly: a derived that only child props read is evaluated outside any
+  // tracking reaction on Svelte before 5.57.2 and then stays subscribed to the workspace store after the row is destroyed.
   const visualDepth = $derived(Math.max(0, item.depth - calloutContext.nestedLayerCount));
   const directCalloutChild = $derived(
     block.parent.type === "block_id"
@@ -609,7 +610,7 @@
   }
 
   function changeBlockColor(color: NotesColor): void {
-    const targetId = color.endsWith("_background") ? calloutColorTarget?.id : null;
+    const targetId = color.endsWith("_background") ? calloutContext.target?.id : null;
     onColorChange(targetId ?? block.id, color);
   }
 
@@ -687,7 +688,7 @@
       canTurnInto={block.type !== "child_database"}
       canSetColor={blockSupportsColor}
       currentColor={currentColor}
-      currentBackgroundColor={calloutColorTarget?.color ?? currentColor}
+      currentBackgroundColor={calloutContext.target?.color ?? currentColor}
       backgroundOnly={block.type === "callout"}
       onColorSelect={changeBlockColor}
       onCopyLink={() => onCopyLink(block.id)}
@@ -1034,8 +1035,8 @@
       {:else if showTextEditor}
         <NotesTextBlockEditor
           indentationDepth={item.depth}
-          calloutBackgroundTargetId={calloutColorTarget?.id ?? null}
-          calloutBackgroundColor={calloutColorTarget?.color ?? null}
+          calloutBackgroundTargetId={calloutContext.target?.id ?? null}
+          calloutBackgroundColor={calloutContext.target?.color ?? null}
           {block}
           {previousBlockType}
           {isOnlyBlock}

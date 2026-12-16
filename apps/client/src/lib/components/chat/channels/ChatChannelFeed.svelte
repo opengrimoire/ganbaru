@@ -240,20 +240,19 @@
     });
   });
 
-  // A kept pane coming back on screen measures again, restores a destination it switched to while hidden, and follows
-  // the end through what arrived meanwhile.
+  // A kept pane coming back on screen goes back to the remembered position, since a hidden box may come back at its
+  // start, restores a destination it switched to while hidden, and follows the end through what arrived meanwhile.
   $effect(() => {
     if (!paneShown()) return;
     untrack(() => {
       const element = feed;
       const key = destination;
       if (!element || !messagesReady) return;
-      if (restoredDestination !== key) {
+      if (restoredDestination !== key || !followingEnd) {
         restorePosition(element, key);
         return;
       }
-      syncViewport(element);
-      if (followingEnd) setFeedScrollTop(element, key, element.scrollHeight);
+      setFeedScrollTop(element, key, element.scrollHeight);
     });
   });
 

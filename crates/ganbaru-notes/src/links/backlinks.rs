@@ -182,7 +182,7 @@ pub async fn rebuild_index(pool: &SqlitePool) -> Result<i64, String> {
             updated_at = excluded.updated_at",
     )
     .bind(FINGERPRINT_KEY)
-    .bind(&fingerprint.value)
+    .bind(super::indexed_fingerprint(&fingerprint, entry_count))
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("record notes backlink index fingerprint: {e}"))?;
@@ -193,6 +193,7 @@ pub async fn rebuild_index(pool: &SqlitePool) -> Result<i64, String> {
     Ok(entry_count)
 }
 
+/// Rebuilds the backlink index when its sources or its rows changed since the last rebuild.
 pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String> {
     let fingerprint = backlink_source_fingerprint(pool).await?;
     let stored: Option<String> =
@@ -205,10 +206,7 @@ pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String
         .fetch_one(pool)
         .await
         .map_err(|e| format!("count notes backlink index rows: {e}"))?;
-
-    if stored.as_deref() != Some(fingerprint.value.as_str())
-        || (fingerprint.source_rows > 0 && index_rows == 0)
-    {
+    if stored.as_deref() != Some(super::indexed_fingerprint(&fingerprint, index_rows).as_str()) {
         rebuild_index(pool).await?;
     }
     Ok(())
@@ -601,9 +599,7 @@ fn relation_snippet(property_name: &str) -> String {
     }
 }
 
-async fn backlink_source_fingerprint(
-    pool: &SqlitePool,
-) -> Result<BacklinkSourceFingerprint, String> {
+async fn backlink_source_fingerprint(pool: &SqlitePool) -> Result<String, String> {
     let rows = sqlx::query(
         "SELECT 'pages' AS source, COUNT(*) AS source_count,
             COALESCE(MAX(last_edited_time), '') AS source_marker
@@ -634,13 +630,11 @@ async fn backlink_source_fingerprint(
     .await
     .map_err(|e| format!("compute notes backlink source fingerprint: {e}"))?;
 
-    let mut source_rows = 0;
     let mut value = String::new();
     for row in rows {
         let source: String = row.get("source");
         let source_count: i64 = row.get("source_count");
         let source_marker: String = row.get("source_marker");
-        source_rows += source_count;
         value.push_str(&source);
         value.push(':');
         value.push_str(&source_count.to_string());
@@ -648,7 +642,7 @@ async fn backlink_source_fingerprint(
         value.push_str(&source_marker);
         value.push(';');
     }
-    Ok(BacklinkSourceFingerprint { value, source_rows })
+    Ok(value)
 }
 
 #[derive(Clone)]
@@ -742,11 +736,6 @@ impl BacklinkIndexEntry {
             last_edited_time: source.last_edited_time.to_string(),
         }
     }
-}
-
-struct BacklinkSourceFingerprint {
-    value: String,
-    source_rows: i64,
 }
 
 #[derive(FromRow)]

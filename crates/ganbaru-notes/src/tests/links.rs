@@ -309,3 +309,66 @@ fn a_page_name_its_space_holds_is_refused_inside_the_write() {
         );
     });
 }
+
+/// Reads when each link index state was last written, unresolved links first, then backlinks.
+async fn link_indexes_rebuilt_at(pool: &SqlitePool) -> (String, String) {
+    let unresolved = sqlx::query_scalar(
+        "SELECT updated_at FROM notes_unresolved_link_index_state WHERE key = 'source_fingerprint'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let backlinks = sqlx::query_scalar(
+        "SELECT updated_at FROM notes_backlink_index_state WHERE key = 'source_fingerprint'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (unresolved, backlinks)
+}
+
+#[test]
+fn link_indexes_without_links_are_not_rebuilt_on_every_read() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        create_page(&pool, PAGE_B, BLOCK_B).await;
+
+        assert!(
+            links::list_unresolved_links(&pool, PAGE_A)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            links::backlinks::list_backlinks(&pool, PAGE_A)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        sqlx::query(
+            "UPDATE notes_unresolved_link_index_state SET updated_at = 'marked'
+             WHERE key = 'source_fingerprint'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE notes_backlink_index_state SET updated_at = 'marked'
+             WHERE key = 'source_fingerprint'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        links::list_unresolved_links(&pool, PAGE_A).await.unwrap();
+        links::backlinks::list_backlinks(&pool, PAGE_A)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            link_indexes_rebuilt_at(&pool).await,
+            ("marked".to_string(), "marked".to_string())
+        );
+    });
+}

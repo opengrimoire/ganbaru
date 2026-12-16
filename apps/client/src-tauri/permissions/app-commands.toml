@@ -785,6 +785,7 @@ commands.allow = [
   "show_chat_notification",
   "show_collaboration_notification",
   "show_event_notification",
+  "show_list_notification",
   "show_notes_notification",
   "show_project_task_notification",
   "show_quick_note_notification",

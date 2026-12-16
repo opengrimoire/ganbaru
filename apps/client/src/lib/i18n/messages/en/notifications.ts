@@ -36,4 +36,9 @@ export const notifications = {
   },
   appUpdate: "Ganbaru update available",
   appUpdateDetail: (version: string) => `Version ${version}`,
+  system: {
+    summary: (count: number) => `${count} new notifications`,
+    hidden: "New notification",
+    open: "Open",
+  },
 } as const;

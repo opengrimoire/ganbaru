@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { onCollaborationChanged } from "$lib/api/collaboration";
 import { chatPersonalNoticeReads, chatReviewQueueReads } from "$lib/chat/notifications/background-reads";
 import { listRecentNotesMentions } from "$lib/api/notes/collaboration";
@@ -35,6 +36,13 @@ import {
   type FirstSeen,
 } from "$lib/notifications/first-seen";
 import { markRead, parseRead, pruneRead, readStorageKey, serializeRead } from "$lib/notifications/read-state";
+import {
+  announcedStorageKey,
+  announcementPass,
+  parseAnnounced,
+  serializeAnnounced,
+  type Announced,
+} from "$lib/notifications/announced";
 import { getContacts } from "$lib/stores/contacts.svelte";
 import { getInvitations } from "$lib/stores/invitations.svelte";
 import { getSync } from "$lib/stores/sync.svelte";
@@ -104,11 +112,40 @@ function updateFirstSeen(next: FirstSeen): void {
   }
 }
 
+/** Which rows this device already announced with a desktop notification, for the active vault. */
+function announcedStored(): Announced {
+  const vaultId = activeVaultIdentity();
+  if (vaultId === null) return parseAnnounced(null);
+  try {
+    return parseAnnounced(localStorage.getItem(announcedStorageKey(vaultId)));
+  } catch (cause: unknown) {
+    console.warn("[notifications] announced rows could not be loaded", cause);
+    return parseAnnounced(null);
+  }
+}
+
+/** Replaces the announced rows and stores them for the active vault. */
+function updateAnnounced(next: Announced): void {
+  if (next === announced) return;
+  announced = next;
+  const vaultId = activeVaultIdentity();
+  if (vaultId === null) return;
+  try {
+    localStorage.setItem(announcedStorageKey(vaultId), serializeAnnounced(next));
+  } catch (cause: unknown) {
+    console.warn("[notifications] announced rows could not be saved", cause);
+  }
+}
+
 /** Fixes the preview rows' times so their order does not shift while the panel is open. */
 const previewStartedAtMs = Date.now();
 
 let read = $state.raw<ReadonlySet<string>>(readStored());
 let firstSeen = $state.raw<FirstSeen>(firstSeenStored());
+/** Read without tracking, since only the announcement pass writes it. */
+let announced: Announced = announcedStored();
+/** Where new rows to announce go, while the main window announces. */
+let announcer: NotificationsAnnouncer | null = null;
 let stopRunning: (() => void) | null = null;
 
 /** Replaces the read marks and stores them for the active vault. */
@@ -161,8 +198,8 @@ function forgetAgentIcons(): void {
   agentIcons = new Map();
 }
 
-/** Every notification as its feature reports it, before rows without a time get the time they were first seen. */
-const gathered = $derived.by((): NotificationItem[] => {
+/** Every real notification as its feature reports it, before rows without a time get the time they were first seen. */
+const reported = $derived.by((): NotificationItem[] => {
   const inbox = invitations.data;
   return [
     ...(inbox === null ? [] : invitationItems(t, inbox, invitations.now)),
@@ -179,9 +216,12 @@ const gathered = $derived.by((): NotificationItem[] => {
     }),
     ...backupItems(t, backup.value?.failure ?? null),
     ...appUpdateItems(t, availableAppUpdate()),
-    ...(NOTIFICATIONS_PREVIEW ? previewNotificationItems(t, previewStartedAtMs) : []),
   ];
 });
+/** The reported rows, plus the temporary preview rows, which never notify. */
+const gathered = $derived(
+  NOTIFICATIONS_PREVIEW ? [...reported, ...previewNotificationItems(t, previewStartedAtMs)] : reported,
+);
 const listed = $derived(withFirstSeen(gathered, firstSeen));
 
 /** What was read here, plus what was seen in the invitations inbox, which reads the same items. */
@@ -313,6 +353,8 @@ function start(): () => void {
   stops.push(onActiveVaultIdentityChange(() => {
     for (const source of polled) source.reset();
     forgetAgentIcons();
+    announced = announcedStored();
+    announcer?.reset();
     read = readStored();
     firstSeen = firstSeenStored();
     refresh();
@@ -342,6 +384,42 @@ function start(): () => void {
   return stopRunning;
 }
 
+/** Receives the rows a desktop notification should announce, and forgets what waited when the vault changes. */
+export interface NotificationsAnnouncer {
+  announce(items: readonly NotificationItem[]): void;
+  reset(): void;
+}
+
+/**
+ * Hands each new unread row of the sources without a notification of their own to `target`, once per device, while
+ * the store runs. Only the desktop main window calls it.
+ *
+ * @returns A function that stops announcing.
+ */
+function startAnnouncing(target: NotificationsAnnouncer): () => void {
+  announcer = target;
+  announced = announcedStored();
+  const stopEffects = $effect.root(() => {
+    $effect(() => {
+      const pass = announcementPass(
+        announced,
+        reported,
+        readySources,
+        (item) => isUnread(item, effectiveRead),
+      );
+      untrack(() => {
+        updateAnnounced(pass.announced);
+        if (pass.announce.length > 0) announcer?.announce(pass.announce);
+      });
+    });
+  });
+  return () => {
+    stopEffects();
+    if (announcer === target) announcer = null;
+    target.reset();
+  };
+}
+
 /** The notifications of the active vault and what marks them as read. */
 export function getNotifications() {
   return {
@@ -359,6 +437,7 @@ export function getNotifications() {
     markRead(item: NotificationItem): void { updateRead(markRead(read, item.keys)); },
     readAll(): void { updateRead(markRead(read, listed.flatMap((item) => item.keys))); },
     start,
+    startAnnouncing,
     refresh,
     refreshChat,
     retry,

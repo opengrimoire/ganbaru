@@ -1,0 +1,141 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ChatQuietState } from "$lib/chat/notifications/gate";
+import type { Translate } from "$lib/i18n/translator.svelte";
+import {
+  LIST_ANNOUNCE_COALESCE_MS,
+  announcedRows,
+  createListAnnouncer,
+  listNotificationText,
+  parseListNotificationTarget,
+} from "./announcer";
+import type { NotificationItem, NotificationSource, NotificationTarget } from "./model";
+
+function item(source: NotificationSource, id: string, target: NotificationTarget = { kind: "contacts" }): NotificationItem {
+  return {
+    key: `${source}:${id}`,
+    source,
+    title: `Title ${id}`,
+    detail: `Detail ${id}`,
+    person: null,
+    agent: null,
+    project: null,
+    atMs: null,
+    target,
+    keys: [`${source}:${id}`],
+  };
+}
+
+const t = ((key: string, ...args: unknown[]) => (args.length > 0 ? `${key}(${args.join(",")})` : key)) as Translate;
+
+function harness(initialQuiet: ChatQuietState | null) {
+  let quiet = initialQuiet;
+  const timers: (() => void)[] = [];
+  const deliver = vi.fn<(items: readonly NotificationItem[]) => void>();
+  const refreshQuiet = vi.fn();
+  const announcer = createListAnnouncer<number>({
+    quietState: () => quiet,
+    refreshQuiet,
+    setTimer: (callback, timeoutMs) => {
+      expect(timeoutMs).toBe(LIST_ANNOUNCE_COALESCE_MS);
+      return timers.push(callback) - 1;
+    },
+    clearTimer: (timer) => {
+      timers[timer] = () => {};
+    },
+    deliver,
+  });
+  return {
+    announcer,
+    deliver,
+    refreshQuiet,
+    fire: () => timers.splice(0).forEach((callback) => callback()),
+    setQuiet: (next: ChatQuietState | null) => {
+      quiet = next;
+    },
+  };
+}
+
+const AWAKE: ChatQuietState = { quiet: false, endsAtMs: null };
+
+describe("createListAnnouncer", () => {
+  it("delivers a burst together once it ends", () => {
+    const { announcer, deliver, fire, refreshQuiet } = harness(AWAKE);
+    announcer.push([item("conflict", "a")]);
+    announcer.push([item("conflict", "b")]);
+    expect(deliver).not.toHaveBeenCalled();
+    expect(refreshQuiet).toHaveBeenCalled();
+    fire();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver.mock.calls[0]?.[0].map((row) => row.key)).toEqual(["conflict:a", "conflict:b"]);
+  });
+
+  it("holds rows while quiet or unknown and delivers them when that ends", () => {
+    const { announcer, deliver, fire, setQuiet } = harness(null);
+    announcer.push([item("backup", "a")]);
+    fire();
+    expect(deliver).not.toHaveBeenCalled();
+    setQuiet({ quiet: true, endsAtMs: 10 });
+    announcer.reevaluate();
+    expect(deliver).not.toHaveBeenCalled();
+    setQuiet(AWAKE);
+    announcer.reevaluate();
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not deliver before the burst ends, even when quiet ends", () => {
+    const { announcer, deliver } = harness(AWAKE);
+    announcer.push([item("backup", "a")]);
+    announcer.reevaluate();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("forgets what waited on reset", () => {
+    const { announcer, deliver, fire } = harness(AWAKE);
+    announcer.push([item("backup", "a")]);
+    announcer.reset();
+    fire();
+    announcer.reevaluate();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+});
+
+describe("listNotificationText", () => {
+  it("uses one row's own text and target", () => {
+    const text = listNotificationText(t, [item("conflict", "a", { kind: "settings", section: "data" })], false);
+    expect(text).toMatchObject({ title: "Title a", body: "Detail a", target: { kind: "settings", section: "data" } });
+  });
+
+  it("names nobody for a row about another person unless content is allowed", () => {
+    const row = item("contactRequest", "a");
+    expect(listNotificationText(t, [row], false)).toMatchObject({ title: "notifications.system.hidden", body: "" });
+    expect(listNotificationText(t, [row], true)).toMatchObject({ title: "Title a", body: "Detail a" });
+  });
+
+  it("counts several rows and opens the list", () => {
+    const text = listNotificationText(t, [item("conflict", "a"), item("backup", "b")], true);
+    expect(text).toMatchObject({ title: "notifications.system.summary(2)", target: { kind: "list" } });
+  });
+});
+
+describe("announcedRows", () => {
+  it("drops rows about another person while their notifications are off", () => {
+    const rows = [item("approval", "a"), item("transfer", "b"), item("contactRequest", "c"), item("conflict", "d")];
+    expect(announcedRows(rows, { peopleEnabled: false, includeContent: true }).map((row) => row.source)).toEqual(["conflict"]);
+    expect(announcedRows(rows, { peopleEnabled: true, includeContent: false })).toHaveLength(4);
+  });
+});
+
+describe("parseListNotificationTarget", () => {
+  it("reads every target shape", () => {
+    expect(parseListNotificationTarget({ kind: "list" })).toEqual({ kind: "list" });
+    expect(parseListNotificationTarget({ kind: "contacts" })).toEqual({ kind: "contacts" });
+    expect(parseListNotificationTarget({ kind: "invitations", invitationId: null })).toEqual({ kind: "invitations", invitationId: null });
+    expect(parseListNotificationTarget({ kind: "settings", section: "about" })).toEqual({ kind: "settings", section: "about" });
+  });
+
+  it("rejects unknown kinds and sections", () => {
+    expect(() => parseListNotificationTarget({ kind: "chat" })).toThrow();
+    expect(() => parseListNotificationTarget({ kind: "settings", section: "contacts" })).toThrow();
+    expect(() => parseListNotificationTarget("list")).toThrow();
+  });
+});

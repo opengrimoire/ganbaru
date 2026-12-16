@@ -1,4 +1,4 @@
-//! Desktop native notifications for Calendar, Notes, Projects tasks, Chat, benchmarks, Focus, and the distraction blocker.
+//! Desktop native notifications for Calendar, Notes, Projects tasks, Chat, the notifications list, benchmarks, Focus, and the distraction blocker.
 
 #[cfg(target_os = "linux")]
 use notify_rust::Hint;
@@ -506,6 +506,86 @@ pub fn show_collaboration_notification(
     Ok(())
 }
 
+/// Where a notification of the notifications list leads, as `show_list_notification` takes it
+/// and `list-notification-open` returns it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ListNotificationTarget {
+    /// The notifications list, for a summary of several rows.
+    List,
+    /// The invitations inbox, at one invitation when it names one.
+    #[serde(rename_all = "camelCase")]
+    Invitations { invitation_id: Option<String> },
+    /// The contacts list.
+    Contacts,
+    /// A section of Settings.
+    Settings {
+        section: ListNotificationSettingsSection,
+    },
+}
+
+/// The Settings sections a list notification may open.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ListNotificationSettingsSection {
+    Data,
+    About,
+}
+
+impl ListNotificationTarget {
+    /// Whether a named invitation is an invitation id, so the open event carries only ids the
+    /// frontend could have sent.
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Invitations {
+                invitation_id: Some(id),
+            } => is_invitation_id(id),
+            _ => true,
+        }
+    }
+}
+
+/// Shows a notification for rows of the notifications list that have no notification of their
+/// own: contact requests, join requests, ownership offers, sync problems, backup failures, and
+/// updates. Labels come from the frontend catalog; opening it emits `list-notification-open` with
+/// the target and raises the main window.
+#[tauri::command]
+pub fn show_list_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+    open_label: String,
+    target: ListNotificationTarget,
+    play_sound: bool,
+    app_sounds: State<'_, AppSoundState>,
+) -> Result<(), String> {
+    if !target.is_valid() {
+        return Err("List notification names an invalid invitation id".to_owned());
+    }
+    if play_sound {
+        app_sounds.play(AppSound::EventNotification);
+    }
+    let open_label =
+        bounded_notification_text(open_label.trim(), MAX_CHAT_NOTIFICATION_ACTION_CHARS);
+    let mut notification = notification_with_text(&title, "Ganbaru", Some(&body));
+    notification.appname("Ganbaru").timeout(15_000);
+    if !open_label.is_empty() {
+        notification.action("open", &open_label);
+    }
+    apply_linux_notification_hints(&mut notification, None, true, true);
+    spawn_notification(
+        notification,
+        "Failed to show list notification",
+        move |action| {
+            if action == "open" || action == "default" {
+                let _ = app.emit("list-notification-open", target);
+                focus_main_window(app);
+            }
+        },
+    );
+    Ok(())
+}
+
 #[tauri::command]
 pub fn show_project_task_notification(
     app: tauri::AppHandle,
@@ -958,6 +1038,40 @@ mod notification_bounds_tests {
                 "{setter} is called only by set_notification_text"
             );
         }
+    }
+
+    #[test]
+    fn list_notification_targets_use_the_frontend_wire_shape_and_check_invitation_ids() {
+        let parse = |value: serde_json::Value| -> ListNotificationTarget {
+            serde_json::from_value(value).unwrap()
+        };
+        assert_eq!(
+            parse(serde_json::json!({ "kind": "list" })),
+            ListNotificationTarget::List
+        );
+        assert_eq!(
+            parse(serde_json::json!({ "kind": "settings", "section": "about" })),
+            ListNotificationTarget::Settings {
+                section: ListNotificationSettingsSection::About
+            }
+        );
+        let invitation = parse(serde_json::json!({
+            "kind": "invitations",
+            "invitationId": "0123456789abcdef0123456789abcdef",
+        }));
+        assert!(invitation.is_valid());
+        assert!(
+            parse(serde_json::json!({ "kind": "invitations", "invitationId": null })).is_valid()
+        );
+        assert!(
+            !parse(serde_json::json!({ "kind": "invitations", "invitationId": "../x" })).is_valid()
+        );
+        assert!(
+            serde_json::from_value::<ListNotificationTarget>(
+                serde_json::json!({ "kind": "settings", "section": "chat" })
+            )
+            .is_err()
+        );
     }
 
     #[test]

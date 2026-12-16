@@ -39,4 +39,9 @@ export const notifications = {
   },
   appUpdate: "Actualización de Ganbaru disponible",
   appUpdateDetail: (version: string) => `Versión ${version}`,
+  system: {
+    summary: (count: number) => `${count} notificaciones nuevas`,
+    hidden: "Notificación nueva",
+    open: "Abrir",
+  },
 } as const satisfies MessageShape<typeof enNotifications>;

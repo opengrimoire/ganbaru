@@ -20,6 +20,18 @@
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
   import { openChatNotification, showProjectChat } from "$lib/stores/chat-opener";
   import { getNotifications } from "$lib/stores/notifications.svelte";
+  import { getNotificationsLauncher } from "$lib/stores/notifications-launcher.svelte";
+  import { openNotificationTarget } from "$lib/notifications/open";
+  import {
+    LIST_NOTIFICATION_OPEN_EVENT,
+    announcedRows,
+    createListAnnouncer,
+    listNotificationText,
+    parseListNotificationTarget,
+    type ListNotificationTarget,
+  } from "$lib/notifications/announcer";
+  import { showListNotification } from "$lib/api/notifications";
+  import { getChatQuietStatus } from "$lib/chat/notifications/quiet-status.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
   import { parseChatChangeNotification } from "$lib/chat/validation";
   import type { ChatBehaviorPreferences } from "$lib/chat/contracts";
@@ -378,6 +390,62 @@
   let shellStartupMs = $state<number | null>(null);
   let startupMemorySnapshot = $state<StartupMemorySnapshot>({ status: "pending" });
 
+  /**
+   * Shows desktop notifications for new rows of the notifications list that have no notification of their own, and
+   * opens their targets. Only the main window calls it.
+   *
+   * @returns A function that stops announcing and listening.
+   */
+  function startListAnnouncements(): () => void {
+    const quietStatus = getChatQuietStatus();
+    const announcer = createListAnnouncer<ReturnType<typeof setTimeout>>({
+      quietState: () => quietStatus.state,
+      refreshQuiet: () => quietStatus.refresh(),
+      setTimer: (callback, timeoutMs) => setTimeout(callback, timeoutMs),
+      clearTimer: (timer) => clearTimeout(timer),
+      deliver: (items) => {
+        const choices = {
+          peopleEnabled: preferences.collaborationInvitationNotificationsEnabled,
+          includeContent: preferences.collaborationNotificationIncludeContent,
+        };
+        const shown = announcedRows(items, choices);
+        if (shown.length === 0) return;
+        void showListNotification({
+          ...listNotificationText(t, shown, choices.includeContent),
+          playSound: true,
+        }).catch((error: unknown) => {
+          console.error("[notifications] list notification failed:", error);
+        });
+      },
+    });
+    const releaseQuiet = quietStatus.use(() => announcer.reevaluate());
+    const stopAnnouncing = getNotifications().startAnnouncing({
+      announce: (items) => announcer.push(items),
+      reset: () => announcer.reset(),
+    });
+    let disposed = false;
+    const openEvents = listen<unknown>(LIST_NOTIFICATION_OPEN_EVENT, (event) => {
+      if (disposed) return;
+      let target: ListNotificationTarget;
+      try {
+        target = parseListNotificationTarget(event.payload);
+      } catch (error: unknown) {
+        console.error("[notifications] list notification target was malformed:", error);
+        return;
+      }
+      if (target.kind === "list") getNotificationsLauncher().open();
+      else openNotificationTarget(target);
+    });
+    return () => {
+      disposed = true;
+      stopAnnouncing();
+      releaseQuiet();
+      openEvents.then((unlisten) => unlisten()).catch((error: unknown) => {
+        console.error("[notifications] list notification listener failed:", error);
+      });
+    };
+  }
+
   /** Claims received invitations from the native notice ledger; null outside the main window. */
   let invitationNoticeClaims: NoticeClaimRunner | null = null;
 
@@ -388,6 +456,7 @@
     const invitations = getInvitations();
     invitations.start();
     const stopNotifications = getNotifications().start();
+    const stopListAnnouncements = startListAnnouncements();
     const claims = createNoticeClaimRunner({
       claim: claimInvitationNotices,
       show: (notice) => showCollaborationNotification({
@@ -423,6 +492,7 @@
       disposed = true;
       claims.dispose();
       invitationNoticeClaims = null;
+      stopListAnnouncements();
       stopNotifications();
       stopJoined();
       unsubscribeVault();

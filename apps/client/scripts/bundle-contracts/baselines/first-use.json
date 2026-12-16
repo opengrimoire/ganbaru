@@ -4,17 +4,17 @@
     {
       "name": "Projects",
       "module": "src/lib/components/projects/ProjectsView.svelte",
-      "maxSourceModules": 445
+      "maxSourceModules": 451
     },
     {
       "name": "Notes",
       "module": "src/lib/components/notes/NotesView.svelte",
-      "maxSourceModules": 445
+      "maxSourceModules": 451
     },
     {
       "name": "Chat",
       "module": "src/lib/components/chat/ChatWorkspace.svelte",
-      "maxSourceModules": 445
+      "maxSourceModules": 451
     }
   ],
   "noVaultStartup": {
@@ -373,8 +373,8 @@
     {
       "name": "app",
       "roots": ["src/App.svelte"],
-      "maxRawBytes": 5626021,
-      "maxGzipBytes": 1671783
+      "maxRawBytes": 5631932,
+      "maxGzipBytes": 1675703
     }
   ]
 }

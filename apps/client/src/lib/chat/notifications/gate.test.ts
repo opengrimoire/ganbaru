@@ -20,6 +20,7 @@ function signal(assignmentId: string, overrides: Partial<ChatAttentionSignal> = 
     projectId: "project-1",
     channelId: "channel-1",
     replyThreadId: `thread-${assignmentId}`,
+    agentParticipantId: "agent-ada",
     agentName: "Ada",
     channelName: "General",
     executedHere: true,
@@ -344,7 +345,7 @@ describe("attentionSignals", () => {
 
     expect(attentionSignals({ items: [item], total: 2, failureCount: 0, truncated: true })).toEqual({
       truncated: true,
-      signals: [signal("a", { revision: 3, kind: "failure", executedHere: false, stateReason: "Provider exited" })],
+      signals: [signal("a", { revision: 3, kind: "failure", agentParticipantId: "participant-1", executedHere: false, stateReason: "Provider exited" })],
     });
   });
 });

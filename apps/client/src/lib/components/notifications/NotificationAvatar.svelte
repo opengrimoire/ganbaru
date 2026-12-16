@@ -14,23 +14,26 @@
   import { getEventColor } from "$lib/calendar/utils";
   import type { EventColor } from "$lib/calendar/types";
   import ChatIconTile from "$lib/components/chat/identity/ChatIconTile.svelte";
+  import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import PersonAvatar from "$lib/components/contacts/PersonAvatar.svelte";
   import { keyHue, personColor } from "$lib/components/sharing/person-color";
-  import type { NotificationPerson, NotificationSource } from "$lib/notifications/model";
+  import type { NotificationAgent, NotificationPerson, NotificationSource } from "$lib/notifications/model";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
 
   /**
-   * The picture at the start of a notification row: the person it is about with a small badge for its kind, or a tile
-   * in the kind's own color when it is about no one in particular.
+   * The picture at the start of a notification row: the person or Chat agent it is about with a small badge for its
+   * kind, or a tile in the kind's own color when it is about no one in particular.
    */
   let {
     source,
     person,
+    agent = null,
     size,
   }: {
     source: NotificationSource;
     person: NotificationPerson | null;
+    agent?: NotificationAgent | null;
     size: number;
   } = $props();
 
@@ -69,23 +72,32 @@
   });
 </script>
 
-{#if person === null}
+{#snippet badge()}
+  <span
+    class="notification-badge"
+    style:width={`${badgeSize}px`}
+    style:height={`${badgeSize}px`}
+    style:background={tone.bg}
+    style:color={tone.text}
+  >
+    <look.icon size={Math.round(badgeSize * 0.62)} strokeWidth={2.5} aria-hidden="true" />
+  </span>
+{/snippet}
+
+{#if agent !== null && agent.iconFamilyId !== null}
+  <span class="notification-avatar" style:width={`${size}px`} style:height={`${size}px`}>
+    <ChatModelAvatar familyId={agent.iconFamilyId} label={agent.name} {size} />
+    {@render badge()}
+  </span>
+{:else if person !== null}
+  <span class="notification-avatar" style:width={`${size}px`} style:height={`${size}px`}>
+    <PersonAvatar displayName={person.name} color={avatarColor} {size} />
+    {@render badge()}
+  </span>
+{:else}
   <ChatIconTile {size} background={tone.bg} color={tone.text}>
     <look.icon size={Math.round(size * 0.5)} aria-hidden="true" />
   </ChatIconTile>
-{:else}
-  <span class="notification-avatar" style:width={`${size}px`} style:height={`${size}px`}>
-    <PersonAvatar displayName={person.name} color={avatarColor} {size} />
-    <span
-      class="notification-badge"
-      style:width={`${badgeSize}px`}
-      style:height={`${badgeSize}px`}
-      style:background={tone.bg}
-      style:color={tone.text}
-    >
-      <look.icon size={Math.round(badgeSize * 0.62)} strokeWidth={2.5} aria-hidden="true" />
-    </span>
-  </span>
 {/if}
 
 <style>

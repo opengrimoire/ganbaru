@@ -1,5 +1,6 @@
 import type {
   ChatChannelId,
+  ChatParticipantId,
   ChatReplyThreadId,
   ChatReviewQueueKind,
   ChatReviewQueueRead,
@@ -18,6 +19,7 @@ export interface ChatAttentionSignal {
   projectId: string;
   channelId: ChatChannelId;
   replyThreadId: ChatReplyThreadId;
+  agentParticipantId: ChatParticipantId;
   agentName: string;
   channelName: string;
   /** Whether this device executed the assignment, which decides who sends its notification. */
@@ -92,6 +94,7 @@ export function attentionSignals(queue: ChatReviewQueueRead): ChatAttentionSnaps
       projectId: item.projectId,
       channelId: item.channelId,
       replyThreadId: item.replyThreadId,
+      agentParticipantId: item.agentParticipantId,
       agentName: item.agentDisplayName,
       channelName: item.channelName,
       executedHere: item.executedHere,

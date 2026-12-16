@@ -46,6 +46,13 @@ export interface NotificationPerson {
   color: EventColor | null;
 }
 
+/** The Chat agent a notification is about, drawn as the agent's own avatar. */
+export interface NotificationAgent {
+  name: string;
+  /** The provider icon family of its model's company, null while this device does not know the agent. */
+  iconFamilyId: string | null;
+}
+
 /** One line of the notifications panel. */
 export interface NotificationItem {
   /** Identifies the row while the panel updates. */
@@ -56,6 +63,8 @@ export interface NotificationItem {
   detail: string;
   /** Who it is about, or null when no one in particular. */
   person: NotificationPerson | null;
+  /** The Chat agent it is about, or null when it is about no agent. */
+  agent: NotificationAgent | null;
   /** When it happened, or null for a standing condition that has no moment. */
   atMs: number | null;
   target: NotificationTarget;
@@ -117,6 +126,7 @@ export function invitationItems(
             : t("notifications.invitation", isolateText(invitation.inviterName)),
           detail: sharedItemDetail(t, invitation.title, invitation.scopeKind),
           person: person(invitation.inviterKey, invitation.inviterName),
+          agent: null,
           atMs: timeOrNull(invitation.createdAt),
           target: { kind: "invitations", invitationId: invitation.id },
           keys: [key],
@@ -134,6 +144,7 @@ export function invitationItems(
             : t("notifications.approval", isolateText(approval.redeemerName)),
           detail: sharedItemDetail(t, approval.title, approval.scopeKind),
           person: person(approval.redeemerKey, approval.redeemerName),
+          agent: null,
           atMs: timeOrNull(approval.redeemedAt),
           target: { kind: "invitations", invitationId: null },
           keys: [key],
@@ -149,6 +160,7 @@ export function invitationItems(
           : t("notifications.transfer", isolateText(offer.otherName)),
         detail: sharedItemDetail(t, offer.title, offer.scopeKind),
         person: person(offer.direction === "received" ? offer.ownerKey : offer.candidateKey, offer.otherName),
+        agent: null,
         atMs: timeOrNull(offer.offeredAt),
         target: { kind: "invitations", invitationId: null },
         keys: [key],
@@ -167,6 +179,7 @@ export function contactRequestItems(t: Translate, requests: readonly ContactRequ
       title: t("notifications.contactRequest", isolateText(request.displayName)),
       detail: trimmedOrNull(request.fullName) ?? t("notifications.contactRequestDetail"),
       person: { key: request.publicKey, name: request.displayName, color: request.color },
+      agent: null,
       atMs: timeOf(request.createdAt),
       target: { kind: "contacts" },
       keys: [key],
@@ -174,8 +187,18 @@ export function contactRequestItems(t: Translate, requests: readonly ContactRequ
   });
 }
 
-/** Lists the agent work that waits for this person. A new revision of the same work is unread again. */
-export function assignmentItems(t: Translate, signals: readonly ChatAttentionSignal[]): NotificationItem[] {
+/**
+ * Lists the agent work that waits for this person. A new revision of the same work is unread again.
+ *
+ * @param t Translates catalog text.
+ * @param signals The work that waits, in any order.
+ * @param agentIconOf The provider icon family of an agent's avatar, null when this device does not know the agent.
+ */
+export function assignmentItems(
+  t: Translate,
+  signals: readonly ChatAttentionSignal[],
+  agentIconOf: (agentParticipantId: string) => string | null = () => null,
+): NotificationItem[] {
   return signals.map((signal) => {
     const key = `assignment:${attentionKey(signal)}`;
     return {
@@ -186,6 +209,7 @@ export function assignmentItems(t: Translate, signals: readonly ChatAttentionSig
         ? t("chat.notifications.body", isolateText(signal.channelName))
         : t("chat.notifications.bodyWithReason", isolateText(signal.channelName), signal.stateReason.trim()),
       person: null,
+      agent: { name: signal.agentName, iconFamilyId: agentIconOf(signal.agentParticipantId) },
       atMs: timeOf(signal.updatedAt),
       target: {
         kind: "chat",
@@ -228,6 +252,7 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
         : t("chat.notifications.directTitle", isolateText(author)),
       detail: trimmedOrNull(newest.preview) ?? t("chat.notifications.messageBody"),
       person: person(newest.authorKey ?? null, newest.authorName),
+      agent: null,
       atMs: timeOf(newest.createdAt),
       target: {
         kind: "chat",
@@ -269,6 +294,7 @@ export function noteMentionItems(
         : t("notifications.noteMention", isolateText(author.name)),
       detail: trimmedOrNull(mention.pageTitle) ?? t("notes.untitled"),
       person: author === null ? null : { key: author.key, name: author.name, color: null },
+      agent: null,
       atMs: timeOf(mention.createdTime),
       target: { kind: "notes", pageId: mention.pageId, blockId: mention.blockId },
       keys: [key],
@@ -286,6 +312,7 @@ export function conflictItems(t: Translate, lines: readonly SyncConflictLine[]):
       title: t("notifications.syncConflicts"),
       detail: line,
       person: null,
+      agent: null,
       atMs: null,
       target: { kind: "settings", section: "data" },
       keys: [key],
@@ -313,6 +340,7 @@ export function authorityItems(
       title: t("notifications.recoveryKit"),
       detail: t("notifications.recoveryKitDetail"),
       person: null,
+      agent: null,
       atMs: null,
       target,
       keys: [key],
@@ -326,6 +354,7 @@ export function authorityItems(
       title: t("notifications.contest"),
       detail: t("notifications.contestDetail"),
       person: null,
+      agent: null,
       atMs: null,
       target,
       keys: [key],
@@ -339,6 +368,7 @@ export function authorityItems(
       title: t("notifications.lateChanges", state.lateTotal),
       detail: lateChangesDetail(t, state.lateChanges, state.lateTotal),
       person: null,
+      agent: null,
       atMs: times.length === 0 ? null : Math.max(...times),
       target,
       // One more change is worth another look; deciding one is not.
@@ -375,6 +405,7 @@ export function backupItems(
     title: t("notifications.backupFailed"),
     detail: t(`notifications.backupReason.${failure.kind}`),
     person: null,
+    agent: null,
     atMs: timeOf(failure.at),
     target: { kind: "settings", section: "data" },
     keys: [key],
@@ -391,6 +422,7 @@ export function appUpdateItems(t: Translate, version: string | null): Notificati
     title: t("notifications.appUpdate"),
     detail: t("notifications.appUpdateDetail", version),
     person: null,
+    agent: null,
     atMs: null,
     target: { kind: "settings", section: "about" },
     keys: [key],

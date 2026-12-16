@@ -2,7 +2,9 @@ import { onCollaborationChanged } from "$lib/api/collaboration";
 import { chatPersonalNoticeReads, chatReviewQueueReads } from "$lib/chat/notifications/background-reads";
 import { listRecentNotesMentions } from "$lib/api/notes/collaboration";
 import { listenSyncApplied } from "$lib/api/sync";
-import { attentionSignals } from "$lib/chat/notifications/gate";
+import { attentionSignals, type ChatAttentionSignal } from "$lib/chat/notifications/gate";
+import { readChatAgent } from "$lib/api/chat/coordination";
+import { chatAgentCompany } from "$lib/chat/agents/identity";
 import { CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
 import { getLocalization } from "$lib/i18n/translator.svelte";
 import { isNotesSyncTable } from "$lib/notes/sync-presentation";
@@ -122,13 +124,50 @@ function updateRead(next: ReadonlySet<string>): void {
   }
 }
 
+/**
+ * The avatar icon family of each agent the agent work rows name, read once per agent. A failed read keeps the
+ * generic agent tile, which is why it stores null rather than retrying.
+ */
+let agentIcons = $state.raw<ReadonlyMap<string, string | null>>(new Map());
+/** Agents being read, so a list that changes during a read asks for each one once. */
+const agentIconReads = new Set<string>();
+/** Bumped when the vault changes, so a read for the previous vault is dropped. */
+let agentIconGeneration = 0;
+
+/** Reads the avatar of every agent in `signals` that is not known or being read yet. */
+function readAgentIcons(signals: readonly ChatAttentionSignal[]): void {
+  const generation = agentIconGeneration;
+  for (const agentId of new Set(signals.map((signal) => signal.agentParticipantId))) {
+    if (agentIcons.has(agentId) || agentIconReads.has(agentId)) continue;
+    agentIconReads.add(agentId);
+    void readChatAgent(agentId).then(
+      (agent) => chatAgentCompany(agentId, [agent], null)?.iconFamilyId ?? null,
+      (cause: unknown) => {
+        console.warn("[notifications] an agent's avatar could not be read", cause);
+        return null;
+      },
+    ).then((iconFamilyId) => {
+      agentIconReads.delete(agentId);
+      if (generation !== agentIconGeneration) return;
+      agentIcons = new Map([...agentIcons, [agentId, iconFamilyId]]);
+    });
+  }
+}
+
+/** Forgets the agent avatars, for another vault or to see a changed model. */
+function forgetAgentIcons(): void {
+  agentIconGeneration += 1;
+  agentIconReads.clear();
+  agentIcons = new Map();
+}
+
 /** Every notification as its feature reports it, before rows without a time get the time they were first seen. */
 const gathered = $derived.by((): NotificationItem[] => {
   const inbox = invitations.data;
   return [
     ...(inbox === null ? [] : invitationItems(t, inbox, invitations.now)),
     ...contactRequestItems(t, contacts.receivedPending),
-    ...assignmentItems(t, reviewQueue.value ?? []),
+    ...assignmentItems(t, reviewQueue.value ?? [], (agentId) => agentIcons.get(agentId) ?? null),
     ...messageItems(t, notices.value ?? []),
     ...noteMentionItems(
       t,
@@ -280,6 +319,7 @@ function start(): () => void {
 
   stops.push(onActiveVaultIdentityChange(() => {
     for (const source of polled) source.reset();
+    forgetAgentIcons();
     read = readStored();
     firstSeen = firstSeenStored();
     refresh();
@@ -292,6 +332,7 @@ function start(): () => void {
     $effect(() => {
       updateRead(pruneRead(read, new Set(listed.flatMap((item) => item.keys)), readySources));
     });
+    $effect(() => readAgentIcons(reviewQueue.value ?? []));
     $effect(() => {
       updateFirstSeen(recordFirstSeen(firstSeen, gathered, readySources, Date.now()));
     });

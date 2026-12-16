@@ -115,6 +115,7 @@
       <NotificationAvatar
         source={item.source}
         person={item.person}
+        agent={item.agent}
         size={mobileLayout ? AVATAR_SIZE.mobile : AVATAR_SIZE.desktop}
       />
       <span class="min-w-0 flex-1">

@@ -22,6 +22,7 @@ function signal(kind: ChatAttentionKind, overrides: Partial<ChatAttentionSignal>
     projectId: "project-1",
     channelId: "channel-1" as ChatChannelId,
     replyThreadId: `reply-${kind}` as ChatReplyThreadId,
+    agentParticipantId: "agent-ada",
     agentName: "Ada",
     channelName: "release",
     executedHere: true,

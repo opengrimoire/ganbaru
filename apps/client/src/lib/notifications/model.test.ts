@@ -78,7 +78,7 @@ function notice(overrides: Partial<ChatPersonalNotice> = {}): ChatPersonalNotice
 }
 
 function item(key: string, atMs: number | null): NotificationItem {
-  return { key, source: "note", title: key, detail: key, person: null, atMs, target: { kind: "contacts" }, keys: [key] };
+  return { key, source: "note", title: key, detail: key, person: null, agent: null, atMs, target: { kind: "contacts" }, keys: [key] };
 }
 
 describe("invitation notifications", () => {
@@ -159,24 +159,34 @@ describe("Chat notifications", () => {
     expect(row!.target).toMatchObject({ target: { channelId: null, replyThreadId: null, title: "Alice" } });
   });
 
+  const signal = {
+    assignmentId: "work",
+    revision: 1,
+    kind: "approval",
+    projectId: "project",
+    channelId: "channel",
+    replyThreadId: "thread",
+    agentParticipantId: "agent-sol",
+    agentName: "Sol",
+    channelName: "general",
+    stateReason: null,
+    updatedAt: "2026-06-15T10:00:00Z",
+  } as ChatAttentionSignal;
+
   it("makes agent work unread again at its next revision", () => {
-    const signal = {
-      assignmentId: "work",
-      revision: 1,
-      kind: "approval",
-      projectId: "project",
-      channelId: "channel",
-      replyThreadId: "thread",
-      agentName: "Codex",
-      channelName: "general",
-      stateReason: null,
-      updatedAt: "2026-06-15T10:00:00Z",
-    } as ChatAttentionSignal;
     const [first] = assignmentItems(t, [signal]);
     const [second] = assignmentItems(t, [{ ...signal, revision: 2 }]);
     expect(isUnread(second!, new Set(first!.keys))).toBe(true);
     expect(plain(first!.detail)).toBe("In #general");
     expect(plain(assignmentItems(t, [{ ...signal, stateReason: "Needs a review" }])[0]!.detail)).toBe("In #general: Needs a review");
+  });
+
+  it("draws agent work with the agent's own avatar once this device knows the agent", () => {
+    const [known] = assignmentItems(t, [signal], (agentId) => (agentId === "agent-sol" ? "codex" : null));
+    const [unknown] = assignmentItems(t, [signal]);
+    expect(known!.agent).toEqual({ name: "Sol", iconFamilyId: "codex" });
+    expect(unknown!.agent).toEqual({ name: "Sol", iconFamilyId: null });
+    expect(known!.person).toBeNull();
   });
 });
 

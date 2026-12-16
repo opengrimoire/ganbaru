@@ -174,20 +174,20 @@
     },
     "notes-page:return": {
       "elementsInFirstFrame": 316,
-      "elementsInLastFrame": 324,
-      "appeared": 8,
-      "movedOrResized": 0,
-      "disappeared": 0,
-      "settledFrame": 30,
+      "elementsInLastFrame": 523,
+      "appeared": 208,
+      "movedOrResized": 7,
+      "disappeared": 1,
+      "settledFrame": 7,
       "framesToShow": 0
     },
     "notes-page:second": {
       "elementsInFirstFrame": 316,
-      "elementsInLastFrame": 274,
-      "appeared": 8,
-      "movedOrResized": 0,
-      "disappeared": 0,
-      "settledFrame": 31,
+      "elementsInLastFrame": 524,
+      "appeared": 209,
+      "movedOrResized": 7,
+      "disappeared": 1,
+      "settledFrame": 7,
       "framesToShow": 0
     },
     "panel:diagnostics": {

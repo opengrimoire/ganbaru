@@ -1,4 +1,4 @@
-import { formatDateTime, formatRelativeMinutes } from "$lib/i18n/formatters";
+import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
 import type { Translate } from "$lib/i18n/translator.svelte";
 
@@ -6,8 +6,9 @@ const MINUTE_MS = 60_000;
 const RELATIVE_LIMIT_MINUTES = 60;
 
 /**
- * Formats when a notification happened as briefly as it stays clear: minutes within the last hour, the time within
- * the same day, and the date before that.
+ * Formats when a notification happened as briefly as it stays clear: "Now" within the first half minute, compact
+ * minutes such as "5m" within the last hour, the time within the same day, and the date before that. The list is
+ * about the past, so it leaves out "ago" like other notification lists.
  *
  * @param t Translates the relative form.
  * @param locale Locale of the time and date.
@@ -24,7 +25,12 @@ export function formatNotificationTime(
 ): string {
   // Another device's clock may run ahead; the notification still happened by now.
   const minutesAgo = Math.max(0, (nowMs - atMs) / MINUTE_MS);
-  if (minutesAgo < RELATIVE_LIMIT_MINUTES) return formatRelativeMinutes(t, -minutesAgo);
+  if (minutesAgo < RELATIVE_LIMIT_MINUTES) {
+    const rounded = Math.round(minutesAgo);
+    return rounded === 0
+      ? t("format.relativeMinutesNow")
+      : formatNumber(locale, rounded, { style: "unit", unit: "minute", unitDisplay: "narrow" });
+  }
   const at = new Date(atMs);
   const now = new Date(nowMs);
   if (at.toDateString() === now.toDateString()) {

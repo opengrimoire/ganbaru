@@ -8,8 +8,9 @@ const format = (at: Date, clock: "12h" | "24h" = "24h") => formatNotificationTim
 
 describe("formatNotificationTime", () => {
   it("counts minutes within the last hour and never points at the future", () => {
-    expect(format(new Date(2026, 5, 15, 17, 55))).toBe("5 min ago");
+    expect(format(new Date(2026, 5, 15, 17, 55))).toBe("5m");
     expect(format(new Date(2026, 5, 15, 18, 20))).toBe("Now");
+    expect(formatNotificationTime(t, "es", "24h", new Date(2026, 5, 15, 17, 55).getTime(), now)).toBe("5min");
   });
 
   it("shows the time earlier today in the chosen clock", () => {

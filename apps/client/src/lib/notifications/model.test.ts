@@ -231,12 +231,14 @@ describe("Notes mentions", () => {
     projectPicture: null,
     blockId: "block",
     authorPersonId: "alice",
+    authorKey: "alice-key",
+    authorName: "Alice",
     createdTime: "2026-06-15T10:00:00Z",
   };
 
-  it("names the author when this device knows them", () => {
-    const [known] = noteMentionItems(t, [mention], () => ({ key: "alice-key", name: "Alice" }));
-    const [unknown] = noteMentionItems(t, [mention], () => null);
+  it("names the author whenever this device knows them, contact or not", () => {
+    const [known] = noteMentionItems(t, [mention]);
+    const [unknown] = noteMentionItems(t, [{ ...mention, authorName: null }]);
     expect(plain(known!.title)).toBe("Alice mentioned you");
     expect(known!.person).toEqual({ key: "alice-key", name: "Alice", color: null });
     expect(known!.detail).toBe("Plan");
@@ -246,18 +248,18 @@ describe("Notes mentions", () => {
   });
 
   it("names a page without a title", () => {
-    expect(noteMentionItems(t, [{ ...mention, pageTitle: " " }], () => null)[0]!.detail).toBe(t("notes.untitled"));
+    expect(noteMentionItems(t, [{ ...mention, pageTitle: " " }])[0]!.detail).toBe(t("notes.untitled"));
   });
 
   it("names the page's project after the page", () => {
-    expect(plain(noteMentionItems(t, [{ ...mention, projectName: "Thesis" }], () => null)[0]!.detail)).toBe("Plan (Thesis)");
+    expect(plain(noteMentionItems(t, [{ ...mention, projectName: "Thesis" }])[0]!.detail)).toBe("Plan (Thesis)");
   });
 
   it("badges a mention with the page's project", () => {
     const picture = { color: 2, iconName: null, iconShown: false, image: null };
-    const [row] = noteMentionItems(t, [{ ...mention, projectName: "Thesis", projectPicture: picture }], () => null);
+    const [row] = noteMentionItems(t, [{ ...mention, projectName: "Thesis", projectPicture: picture }]);
     expect(row!.project).toEqual({ name: "Thesis", color: 2, image: undefined, icon: undefined });
-    expect(noteMentionItems(t, [mention], () => null)[0]!.project).toBeNull();
+    expect(noteMentionItems(t, [mention])[0]!.project).toBeNull();
   });
 });
 

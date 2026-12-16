@@ -349,20 +349,16 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
 }
 
 /**
- * Lists the Notes pages where another person mentioned this one.
+ * Lists the Notes pages where another person mentioned this one, naming each author as a contact or a member of a
+ * shared space.
  *
  * @param t Translates catalog text.
  * @param mentions Recent mentions.
- * @param authorOf Resolves a person id to the person this device knows.
  */
-export function noteMentionItems(
-  t: Translate,
-  mentions: readonly RecentNotesMention[],
-  authorOf: (personId: string) => { key: string; name: string } | null,
-): NotificationItem[] {
+export function noteMentionItems(t: Translate, mentions: readonly RecentNotesMention[]): NotificationItem[] {
   return mentions.map((mention) => {
     const key = `note:${mention.id}`;
-    const author = mention.authorPersonId === null ? null : authorOf(mention.authorPersonId);
+    const author = person(mention.authorKey, trimmedOrNull(mention.authorName));
     return {
       key,
       source: "note",
@@ -370,7 +366,7 @@ export function noteMentionItems(
         ? t("notifications.noteMentionUnknown")
         : t("notifications.noteMention", isolateText(author.name)),
       detail: inProject(t, trimmedOrNull(mention.pageTitle) ?? t("notes.untitled"), mention.projectName),
-      person: author === null ? null : { key: author.key, name: author.name, color: null },
+      person: author,
       agent: null,
       project: mention.projectName === null || mention.projectPicture === null
         ? null

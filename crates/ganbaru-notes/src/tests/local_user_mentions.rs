@@ -513,6 +513,8 @@ fn recent_person_mentions_list_only_what_another_person_wrote() {
             .iter()
             .map(|mention| {
                 assert_eq!(mention["author_person_id"], other.contact_id());
+                assert_eq!(mention["author_key"], other.to_text());
+                assert!(mention["author_name"].is_null());
                 assert_eq!(mention["page_id"], PAGE_A);
                 mention["source_type"].as_str().unwrap().to_string()
             })

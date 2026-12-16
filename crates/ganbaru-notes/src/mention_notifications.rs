@@ -46,9 +46,20 @@ pub struct RecentPersonMention {
     #[serde(flatten)]
     notification: NoteMentionNotificationDto,
     author_person_id: String,
-    /// The author's key, for callers that leave out people the vault blocked.
-    #[serde(skip)]
+    /// The author's key, for callers that leave out people the vault blocked and show who wrote it.
+    #[serde(rename = "author_key", serialize_with = "serialize_person_key")]
     pub author: PersonPublicKey,
+    /// The name the caller knows the author by: `None` as listed here, and after the caller looks
+    /// the author up when it knows none.
+    pub author_name: Option<String>,
+}
+
+/// Writes a person key as its text form.
+fn serialize_person_key<S: serde::Serializer>(
+    key: &PersonPublicKey,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&key.to_text())
 }
 
 /// Lists the mentions of the local person created at or after `since` that another person wrote,
@@ -101,6 +112,7 @@ pub async fn list_recent_person_mentions(
             notification: NoteMentionNotificationDto::new(row),
             author_person_id,
             author,
+            author_name: None,
         });
     }
     Ok(mentions)

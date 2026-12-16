@@ -1006,7 +1006,8 @@ pub async fn notes_list_pending_mention_notifications<R: Runtime>(
 const RECENT_MENTION_WINDOW_DAYS: i64 = 7;
 
 /// Lists the recent mentions of the local person that other people wrote in Notes, newest first,
-/// leaving out people the vault blocked.
+/// leaving out people the vault blocked and naming each author as a contact or as a member of a
+/// shared space.
 #[tauri::command]
 pub async fn notes_list_recent_mentions<R: Runtime>(
     app: AppHandle<R>,
@@ -1019,6 +1020,10 @@ pub async fn notes_list_recent_mentions<R: Runtime>(
     let blocked = crate::contacts::store::blocked_keys(&pool).await?;
     let mut mentions = mention_notifications::list_recent_person_mentions(&pool, &since).await?;
     mentions.retain(|mention| !blocked.contains(&mention.author.to_text()));
+    for mention in &mut mentions {
+        mention.author_name =
+            crate::contacts::store::known_person_name(&pool, &mention.author).await?;
+    }
     Ok(mentions)
 }
 

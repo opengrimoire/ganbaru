@@ -52,6 +52,10 @@ export interface RecentNotesMention {
   blockId: string | null;
   /** The person who wrote it, null when unknown. */
   authorPersonId: string | null;
+  /** The author's person key, null from a build that sends none. */
+  authorKey: string | null;
+  /** The name this device knows the author by, as a contact or a member of a shared space; null when it knows none. */
+  authorName: string | null;
   createdTime: string;
 }
 
@@ -91,6 +95,8 @@ function parseRecentNotesMention(value: unknown): RecentNotesMention {
     projectPicture: readNotesProjectPicture((value as { project_picture?: unknown }).project_picture),
     blockId: mention.block_id,
     authorPersonId: author,
+    authorKey: readNullable((value as { author_key?: unknown }).author_key ?? null, "recent mention.author_key", readString),
+    authorName: readNullable((value as { author_name?: unknown }).author_name ?? null, "recent mention.author_name", readString),
     createdTime: mention.created_time,
   };
 }

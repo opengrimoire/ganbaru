@@ -169,14 +169,7 @@ const gathered = $derived.by((): NotificationItem[] => {
     ...contactRequestItems(t, contacts.receivedPending),
     ...assignmentItems(t, reviewQueue.value ?? [], (agentId) => agentIcons.get(agentId) ?? null),
     ...messageItems(t, notices.value ?? []),
-    ...noteMentionItems(
-      t,
-      mentions.value ?? [],
-      (personId) => {
-        const contact = contacts.contacts.find((candidate) => candidate.id === personId);
-        return contact === undefined ? null : { key: contact.publicKey, name: contact.displayName };
-      },
-    ),
+    ...noteMentionItems(t, mentions.value ?? []),
     ...conflictItems(t, syncConflictLines(t, syncPresentations, sync.status)),
     ...authorityItems(t, {
       kitPending: authority.pendingKit !== null,

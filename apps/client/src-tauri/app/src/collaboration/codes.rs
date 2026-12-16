@@ -1108,9 +1108,7 @@ pub(super) async fn pending_approvals(
                 let name = &card.card.display_name;
                 shows_name(name).then(|| name.clone())
             }
-            None => contact_store::contact_by_key(pool, &redeemer.to_text())
-                .await?
-                .map(|contact| contact.display_name),
+            None => contact_store::known_person_name(pool, &redeemer).await?,
         };
         let project = super::scoped::scope_project(pool, offer.target.kind, &offer.target.root_key)
             .await

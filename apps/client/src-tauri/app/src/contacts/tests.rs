@@ -2008,3 +2008,47 @@ async fn a_person_known_only_from_a_shared_space_can_be_blocked_and_unblocked() 
     assert!(store::list_contacts(&pool).await.unwrap().is_empty());
     assert!(store::blocked_keys(&pool).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_person_is_named_by_their_contact_name_else_by_a_shared_space() {
+    let pool = migrated_memory_pool().await;
+    let member = Person::new("Member");
+    let person = member.key.public_key();
+    assert_eq!(
+        store::known_person_name(&pool, &person).await.unwrap(),
+        None
+    );
+
+    sqlx::query(
+        "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+         VALUES ('0123456789abcdef0123456789abcdef', ?, 'Mallory', 200, 'test:member')",
+    )
+    .bind(person.contact_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        store::known_person_name(&pool, &person)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("Mallory")
+    );
+
+    requests::block_person(&pool, &person.to_text(), store::now())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE contacts SET display_name = 'Mal' WHERE public_key = ?")
+        .bind(person.to_text())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store::known_person_name(&pool, &person)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("Mal"),
+        "the contact name comes before the published one"
+    );
+}

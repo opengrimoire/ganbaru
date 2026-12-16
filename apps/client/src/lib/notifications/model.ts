@@ -1,15 +1,16 @@
 import type { AutomaticBackupFailureKind } from "$lib/vault/automatic-backup";
 import type { ChatPersonalNotice } from "$lib/api/chat/notices";
-import type { PendingApproval, ReceivedInvitation, TransferOffer } from "$lib/api/collaboration";
+import type { PendingApproval, ReceivedInvitation, SharedScopeKind, TransferOffer } from "$lib/api/collaboration";
 import type { ContactRequest } from "$lib/api/contacts";
 import type { RecentNotesMention } from "$lib/api/notes/collaboration";
 import type { SyncContest, SyncLateChange } from "$lib/api/sync";
+import type { EventColor } from "$lib/calendar/types";
 import { fitTargetTitle, type ChatNotificationTarget } from "$lib/chat/notifications/delivery";
 import { attentionKey, type ChatAttentionSignal } from "$lib/chat/notifications/gate";
 import { invitationProgress, openReceivedTransfers } from "$lib/components/invitations/inbox-model";
 import { isolateText } from "$lib/i18n/formatters";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import type { SyncConflictLine } from "$lib/sync/status";
+import { syncDeviceGivenName, type SyncConflictLine } from "$lib/sync/status";
 
 /** Where a notification comes from. The part of an unread key before its first colon names the same source. */
 export const NOTIFICATION_SOURCES = [
@@ -36,14 +37,26 @@ export type NotificationTarget =
   | { kind: "notes"; pageId: string; blockId: string | null }
   | { kind: "settings"; section: "data" | "about" };
 
+/** The person a notification is about, drawn as their avatar. */
+export interface NotificationPerson {
+  /** Their person key, null when the source does not know it. */
+  key: string | null;
+  name: string;
+  /** The palette slot their own card chose, null to use their contact card or a color from their key. */
+  color: EventColor | null;
+}
+
 /** One line of the notifications panel. */
 export interface NotificationItem {
   /** Identifies the row while the panel updates. */
   key: string;
   source: NotificationSource;
   title: string;
-  detail: string | null;
-  /** When it happened, or null when the source records no time. */
+  /** A short second line that says what or where, shown on every row. */
+  detail: string;
+  /** Who it is about, or null when no one in particular. */
+  person: NotificationPerson | null;
+  /** When it happened, or null for a standing condition that has no moment. */
   atMs: number | null;
   target: NotificationTarget;
   /** What reading the row marks as read. The row is unread while any of them is unread. */
@@ -55,9 +68,23 @@ function timeOf(value: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function trimmedOrNull(value: string): string | null {
-  const trimmed = value.trim();
+function trimmedOrNull(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
   return trimmed === "" ? null : trimmed;
+}
+
+function timeOrNull(value: string | null | undefined): number | null {
+  return value === null || value === undefined ? null : timeOf(value);
+}
+
+function person(key: string | null, name: string | null, color: EventColor | null = null): NotificationPerson | null {
+  return name === null ? null : { key, name, color };
+}
+
+/** What a shared item is called: its title, else the kind of thing it is. */
+function sharedItemDetail(t: Translate, title: string | null, scopeKind: SharedScopeKind | null): string {
+  return trimmedOrNull(title)
+    ?? (scopeKind === null ? t("notifications.sharedItem") : t(`collaboration.inbox.scopeKind.${scopeKind}`));
 }
 
 /**
@@ -88,8 +115,9 @@ export function invitationItems(
           title: invitation.inviterName === null
             ? t("notifications.invitationUnknown")
             : t("notifications.invitation", isolateText(invitation.inviterName)),
-          detail: trimmedOrNull(invitation.title),
-          atMs: null,
+          detail: sharedItemDetail(t, invitation.title, invitation.scopeKind),
+          person: person(invitation.inviterKey, invitation.inviterName),
+          atMs: timeOrNull(invitation.createdAt),
           target: { kind: "invitations", invitationId: invitation.id },
           keys: [key],
         };
@@ -104,8 +132,9 @@ export function invitationItems(
           title: approval.redeemerName === null
             ? t("notifications.approvalUnknown")
             : t("notifications.approval", isolateText(approval.redeemerName)),
-          detail: trimmedOrNull(approval.title),
-          atMs: null,
+          detail: sharedItemDetail(t, approval.title, approval.scopeKind),
+          person: person(approval.redeemerKey, approval.redeemerName),
+          atMs: timeOrNull(approval.redeemedAt),
           target: { kind: "invitations", invitationId: null },
           keys: [key],
         };
@@ -118,8 +147,9 @@ export function invitationItems(
         title: offer.otherName === null
           ? t("notifications.transferUnknown")
           : t("notifications.transfer", isolateText(offer.otherName)),
-        detail: offer.title === null ? null : trimmedOrNull(offer.title),
-        atMs: offer.offeredAt === null ? null : timeOf(offer.offeredAt),
+        detail: sharedItemDetail(t, offer.title, offer.scopeKind),
+        person: person(offer.direction === "received" ? offer.ownerKey : offer.candidateKey, offer.otherName),
+        atMs: timeOrNull(offer.offeredAt),
         target: { kind: "invitations", invitationId: null },
         keys: [key],
       };
@@ -135,7 +165,8 @@ export function contactRequestItems(t: Translate, requests: readonly ContactRequ
       key,
       source: "contactRequest",
       title: t("notifications.contactRequest", isolateText(request.displayName)),
-      detail: null,
+      detail: trimmedOrNull(request.fullName) ?? t("notifications.contactRequestDetail"),
+      person: { key: request.publicKey, name: request.displayName, color: request.color },
       atMs: timeOf(request.createdAt),
       target: { kind: "contacts" },
       keys: [key],
@@ -151,7 +182,10 @@ export function assignmentItems(t: Translate, signals: readonly ChatAttentionSig
       key,
       source: "assignment",
       title: t(`chat.notifications.titles.${signal.kind}`, isolateText(signal.agentName)),
-      detail: t("chat.notifications.body", isolateText(signal.channelName)),
+      detail: signal.stateReason === null || signal.stateReason.trim() === ""
+        ? t("chat.notifications.body", isolateText(signal.channelName))
+        : t("chat.notifications.bodyWithReason", isolateText(signal.channelName), signal.stateReason.trim()),
+      person: null,
       atMs: timeOf(signal.updatedAt),
       target: {
         kind: "chat",
@@ -192,7 +226,8 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
       title: newest.kind === "mention" && newest.channelName !== null
         ? t("chat.notifications.mentionTitle", isolateText(author), isolateText(newest.channelName))
         : t("chat.notifications.directTitle", isolateText(author)),
-      detail: trimmedOrNull(newest.preview),
+      detail: trimmedOrNull(newest.preview) ?? t("chat.notifications.messageBody"),
+      person: person(newest.authorKey ?? null, newest.authorName),
       atMs: timeOf(newest.createdAt),
       target: {
         kind: "chat",
@@ -216,23 +251,24 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
  *
  * @param t Translates catalog text.
  * @param mentions Recent mentions.
- * @param authorName Resolves a person id to a name this device knows.
+ * @param authorOf Resolves a person id to the person this device knows.
  */
 export function noteMentionItems(
   t: Translate,
   mentions: readonly RecentNotesMention[],
-  authorName: (personId: string) => string | null,
+  authorOf: (personId: string) => { key: string; name: string } | null,
 ): NotificationItem[] {
   return mentions.map((mention) => {
     const key = `note:${mention.id}`;
-    const author = mention.authorPersonId === null ? null : authorName(mention.authorPersonId);
+    const author = mention.authorPersonId === null ? null : authorOf(mention.authorPersonId);
     return {
       key,
       source: "note",
       title: author === null
         ? t("notifications.noteMentionUnknown")
-        : t("notifications.noteMention", isolateText(author)),
+        : t("notifications.noteMention", isolateText(author.name)),
       detail: trimmedOrNull(mention.pageTitle) ?? t("notes.untitled"),
+      person: author === null ? null : { key: author.key, name: author.name, color: null },
       atMs: timeOf(mention.createdTime),
       target: { kind: "notes", pageId: mention.pageId, blockId: mention.blockId },
       keys: [key],
@@ -249,6 +285,7 @@ export function conflictItems(t: Translate, lines: readonly SyncConflictLine[]):
       source: "conflict",
       title: t("notifications.syncConflicts"),
       detail: line,
+      person: null,
       atMs: null,
       target: { kind: "settings", section: "data" },
       keys: [key],
@@ -270,11 +307,29 @@ export function authorityItems(
   const items: NotificationItem[] = [];
   if (state.kitPending) {
     const key = "authority:kit";
-    items.push({ key, source: "authority", title: t("notifications.recoveryKit"), detail: null, atMs: null, target, keys: [key] });
+    items.push({
+      key,
+      source: "authority",
+      title: t("notifications.recoveryKit"),
+      detail: t("notifications.recoveryKitDetail"),
+      person: null,
+      atMs: null,
+      target,
+      keys: [key],
+    });
   }
   for (const contest of state.contests) {
     const key = `authority:contest:${contest.rootHash}`;
-    items.push({ key, source: "authority", title: t("notifications.contest"), detail: null, atMs: null, target, keys: [key] });
+    items.push({
+      key,
+      source: "authority",
+      title: t("notifications.contest"),
+      detail: t("notifications.contestDetail"),
+      person: null,
+      atMs: null,
+      target,
+      keys: [key],
+    });
   }
   if (state.lateTotal > 0) {
     const times = state.lateChanges.flatMap((change) => (change.changedAtMs === null ? [] : [change.changedAtMs]));
@@ -282,7 +337,8 @@ export function authorityItems(
       key: "authority:late",
       source: "authority",
       title: t("notifications.lateChanges", state.lateTotal),
-      detail: null,
+      detail: lateChangesDetail(t, state.lateChanges, state.lateTotal),
+      person: null,
       atMs: times.length === 0 ? null : Math.max(...times),
       target,
       // One more change is worth another look; deciding one is not.
@@ -290,6 +346,14 @@ export function authorityItems(
     });
   }
   return items;
+}
+
+/** Names the removed device the late changes came from when there is one, so the row says whose they are. */
+function lateChangesDetail(t: Translate, changes: readonly SyncLateChange[], total: number): string {
+  const devices = new Set(changes.map((change) => change.device.deviceId));
+  const [first] = changes;
+  const name = devices.size === 1 && first !== undefined && changes.length === total ? syncDeviceGivenName(first.device) : null;
+  return name === null ? t("notifications.lateChangesFromRemoved") : t("notifications.lateChangesFrom", isolateText(name));
 }
 
 function lateChangeKeys(changes: readonly SyncLateChange[]): string[] {
@@ -310,6 +374,7 @@ export function backupItems(
     source: "backup",
     title: t("notifications.backupFailed"),
     detail: t(`notifications.backupReason.${failure.kind}`),
+    person: null,
     atMs: timeOf(failure.at),
     target: { kind: "settings", section: "data" },
     keys: [key],
@@ -324,7 +389,8 @@ export function appUpdateItems(t: Translate, version: string | null): Notificati
     key,
     source: "appUpdate",
     title: t("notifications.appUpdate"),
-    detail: version,
+    detail: t("notifications.appUpdateDetail", version),
+    person: null,
     atMs: null,
     target: { kind: "settings", section: "about" },
     keys: [key],

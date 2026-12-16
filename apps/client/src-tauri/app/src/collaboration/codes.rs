@@ -118,6 +118,8 @@ pub struct PendingApprovalView {
     title: String,
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
+    /// When the redemption arrived, `None` once it was approved.
+    redeemed_at: Option<String>,
     /// The invitation an approval issued that has not reached the redeemer's mailbox, with
     /// its pasteable text; absent before the invitation is issued.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1062,13 +1064,17 @@ pub(super) async fn pending_approvals(
         if !records.issued_code_here(&id, device_id) {
             continue;
         }
-        let (state, redeemer, card) = match &record.state {
-            CodeState::Redeemed { redeemer, .. } if record.is_open(now_ms) => (
+        let (state, redeemer, card, redeemed_at_ms) = match &record.state {
+            CodeState::Redeemed {
+                redeemer,
+                redeemed_at_ms,
+            } if record.is_open(now_ms) => (
                 "redeemed",
                 redeemer.card.public_key,
                 Some(redeemer.as_ref()),
+                Some(*redeemed_at_ms),
             ),
-            CodeState::Approved { redeemer } => ("approved", *redeemer, None),
+            CodeState::Approved { redeemer } => ("approved", *redeemer, None, None),
             _ => continue,
         };
         let Some(offer) = load_offer(pool, &id, now_ms).await? else {
@@ -1115,6 +1121,7 @@ pub(super) async fn pending_approvals(
             title: offer.title,
             capabilities: capability_names(offer.capabilities),
             access_ends_at,
+            redeemed_at: redeemed_at_ms.and_then(time_text),
             invitation,
         });
     }

@@ -53,6 +53,7 @@ function transfer(overrides: Partial<TransferOffer> = {}): TransferOffer {
     direction: "received",
     state: "open",
     title: null,
+    scopeKind: null,
     otherName: "Alice",
     offeredAt: "2026-06-14T00:00:00Z",
     expiresAt: null,
@@ -77,7 +78,7 @@ function notice(overrides: Partial<ChatPersonalNotice> = {}): ChatPersonalNotice
 }
 
 function item(key: string, atMs: number | null): NotificationItem {
-  return { key, source: "note", title: key, detail: null, atMs, target: { kind: "contacts" }, keys: [key] };
+  return { key, source: "note", title: key, detail: key, person: null, atMs, target: { kind: "contacts" }, keys: [key] };
 }
 
 describe("invitation notifications", () => {
@@ -101,7 +102,17 @@ describe("invitation notifications", () => {
     const [row] = data({ invitations: [invitation()] });
     expect(plain(row!.title)).toBe("Alice invited you");
     expect(row!.detail).toBe("Trip");
+    expect(row!.person).toEqual({ key: "key", name: "Alice", color: null });
     expect(row!.target).toEqual({ kind: "invitations", invitationId: "one" });
+  });
+
+  it("dates an invitation by when it was signed and a join request by when it arrived", () => {
+    const items = data({
+      invitations: [invitation({ createdAt: "2026-06-15T09:00:00Z" as ReceivedInvitation["createdAt"] })],
+      approvals: [approval({ redeemedAt: "2026-06-15T11:00:00Z" as PendingApproval["redeemedAt"] })],
+    });
+    expect(items.map(({ atMs }) => atMs)).toEqual([Date.parse("2026-06-15T09:00:00Z"), Date.parse("2026-06-15T11:00:00Z")]);
+    expect(data({ invitations: [invitation()] })[0]!.atMs).toBeNull();
   });
 
   it("stays readable when the person is unknown", () => {
@@ -111,7 +122,8 @@ describe("invitation notifications", () => {
       transfers: [transfer({ otherName: null })],
     });
     expect(items.map(({ title }) => title)).toEqual(["New invitation", "Someone wants to join", "Ownership offer"]);
-    expect(items[0]!.detail).toBeNull();
+    expect(items.map(({ detail }) => detail)).toEqual(["Project", "Trip", "Shared item"]);
+    expect(items.map(({ person }) => person)).toEqual([null, null, null]);
   });
 });
 
@@ -123,6 +135,7 @@ describe("Chat notifications", () => {
     ]);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.detail).toBe("Second");
+    expect(rows[0]!.person).toEqual({ key: null, name: "Alice", color: null });
     expect(rows[0]!.target).toMatchObject({ kind: "chat", target: { kind: "message", itemId: "new" } });
     expect([...rows[0]!.keys].sort()).toEqual(["message:new", "message:old"]);
   });
@@ -142,7 +155,7 @@ describe("Chat notifications", () => {
   it("titles a direct message by its author and keeps no reply thread", () => {
     const [row] = messageItems(t, [notice({ kind: "direct", channelId: null, channelName: null, replyThreadId: "thread", preview: "" })]);
     expect(plain(row!.title)).toContain("Alice");
-    expect(row!.detail).toBeNull();
+    expect(row!.detail).toBe("Open Chat to read the message");
     expect(row!.target).toMatchObject({ target: { channelId: null, replyThreadId: null, title: "Alice" } });
   });
 
@@ -156,11 +169,14 @@ describe("Chat notifications", () => {
       replyThreadId: "thread",
       agentName: "Codex",
       channelName: "general",
+      stateReason: null,
       updatedAt: "2026-06-15T10:00:00Z",
     } as ChatAttentionSignal;
     const [first] = assignmentItems(t, [signal]);
     const [second] = assignmentItems(t, [{ ...signal, revision: 2 }]);
     expect(isUnread(second!, new Set(first!.keys))).toBe(true);
+    expect(plain(first!.detail)).toBe("In #general");
+    expect(plain(assignmentItems(t, [{ ...signal, stateReason: "Needs a review" }])[0]!.detail)).toBe("In #general: Needs a review");
   });
 });
 
@@ -175,10 +191,13 @@ describe("Notes mentions", () => {
   };
 
   it("names the author when this device knows them", () => {
-    const [known] = noteMentionItems(t, [mention], () => "Alice");
+    const [known] = noteMentionItems(t, [mention], () => ({ key: "alice-key", name: "Alice" }));
     const [unknown] = noteMentionItems(t, [mention], () => null);
-    expect(plain(known!.title)).toBe("Alice mentioned you in Notes");
-    expect(unknown!.title).toBe("You were mentioned in Notes");
+    expect(plain(known!.title)).toBe("Alice mentioned you");
+    expect(known!.person).toEqual({ key: "alice-key", name: "Alice", color: null });
+    expect(known!.detail).toBe("Plan");
+    expect(unknown!.title).toBe("Someone mentioned you");
+    expect(unknown!.person).toBeNull();
     expect(known!.target).toEqual({ kind: "notes", pageId: "page", blockId: "block" });
   });
 
@@ -189,8 +208,27 @@ describe("Notes mentions", () => {
 
 describe("vault notifications", () => {
   const lateChange = (rowKey: string, changedAtMs: number | null = null) =>
-    ({ removalRevision: 4, table: "notes_pages", rowKey, changedAtMs }) as SyncLateChange;
+    ({
+      removalRevision: 4,
+      device: { deviceId: "old-phone", deviceLabel: "Old phone" },
+      table: "notes_pages",
+      rowKey,
+      changedAtMs,
+    }) as SyncLateChange;
   const quiet = { kitPending: false, contests: [], lateChanges: [], lateTotal: 0 };
+
+  it("gives every standing condition a second line", () => {
+    const rows = [
+      ...authorityItems(t, { ...quiet, kitPending: true, contests: [{ rootHash: "root" }] }),
+      ...appUpdateItems(t, "1.2.0"),
+    ];
+    expect(rows.map(({ detail }) => detail)).toEqual([
+      "You need it to restore this vault",
+      "Device changes wait until it's settled",
+      "Version 1.2.0",
+    ]);
+    expect(rows.every(({ atMs, person }) => atMs === null && person === null)).toBe(true);
+  });
 
   it("has nothing to say about a healthy vault", () => {
     expect(authorityItems(t, quiet)).toEqual([]);
@@ -204,6 +242,8 @@ describe("vault notifications", () => {
     const [row] = authorityItems(t, state);
     expect(row!.title).toBe("2 late changes to review");
     expect(row!.atMs).toBe(20);
+    expect(plain(row!.detail)).toBe("Made by Old phone after it was removed");
+    expect(plain(authorityItems(t, { ...state, lateTotal: 3 })[0]!.detail)).toBe("Made by removed devices");
     const read = new Set(row!.keys);
     const [fewer] = authorityItems(t, { ...quiet, lateChanges: [lateChange("a")], lateTotal: 1 });
     const [more] = authorityItems(t, { ...quiet, lateChanges: [lateChange("a"), lateChange("c")], lateTotal: 2 });

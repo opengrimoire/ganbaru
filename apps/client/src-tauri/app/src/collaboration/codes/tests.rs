@@ -877,6 +877,7 @@ fn an_undelivered_invitation_is_left_out_of_the_wire_until_one_exists() {
         title: "Plans".to_string(),
         capabilities: Vec::new(),
         access_ends_at: None,
+        redeemed_at: None,
         invitation: None,
     };
     let json = serde_json::to_value(&view).unwrap();

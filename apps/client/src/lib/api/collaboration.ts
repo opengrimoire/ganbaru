@@ -120,6 +120,8 @@ export interface ReceivedInvitation {
   scopeKind: SharedScopeKind | null;
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
+  /** When the inviter signed it, by the inviter's clock; null when unknown. */
+  createdAt?: UtcTimestamp | null;
   expiresAt: UtcTimestamp;
   state: ReceivedInvitationState;
   /** Kept for review without a prompt, because the sender was not trusted to invite. */
@@ -247,6 +249,7 @@ function readInvitation(value: unknown, label: string): ReceivedInvitation {
       readEnum(item, COLLABORATION_CAPABILITIES, itemLabel),
     ),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+    createdAt: record.createdAt === undefined ? null : readNullable(record.createdAt, `${label}.createdAt`, readUtcTimestamp),
     expiresAt: readUtcTimestamp(record.expiresAt, `${label}.expiresAt`),
     state: readEnum(record.state, RECEIVED_INVITATION_STATES, `${label}.state`),
     held: readBoolean(record.held, `${label}.held`),
@@ -1035,6 +1038,8 @@ export interface PendingApproval {
   title: string;
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
+  /** When the redemption arrived; null once approved or when unknown. */
+  redeemedAt?: UtcTimestamp | null;
   /** The invitation an approval issued that has not reached the redeemer's mailbox yet, with its pasteable text; absent before it is issued. */
   invitation?: UndeliveredInvitation;
 }
@@ -1086,6 +1091,7 @@ function readPendingApproval(value: unknown, label: string): PendingApproval {
     title: readString(record.title, `${label}.title`),
     capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+    redeemedAt: record.redeemedAt === undefined ? null : readNullable(record.redeemedAt, `${label}.redeemedAt`, readUtcTimestamp),
   };
   if ((approval.state === "redeemed") !== (approval.verificationCode !== null)) {
     throw new Error(`${label}.verificationCode must be set exactly while the redemption waits`);

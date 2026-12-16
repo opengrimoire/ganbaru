@@ -52,6 +52,8 @@ pub struct ChatPersonalNotice {
     pub reply_thread_id: Option<String>,
     /// The verified author's name as this device knows it, `None` when unknown.
     pub author_name: Option<String>,
+    /// The author's person key, `None` for an author without one.
+    pub author_key: Option<String>,
     /// The start of the message text, shown only when the device allows content in notifications.
     pub preview: String,
     pub created_at: String,
@@ -243,6 +245,7 @@ fn admit(
         channel_id: candidate.channel_id,
         channel_name: candidate.channel_name,
         reply_thread_id: candidate.reply_thread_id,
+        author_key: author.person_key,
         author_name: author.display_name.filter(|name| !name.trim().is_empty()),
         created_at: candidate.created_at,
     })

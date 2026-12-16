@@ -94,7 +94,10 @@ const listed = $derived.by((): NotificationItem[] => {
     ...noteMentionItems(
       t,
       mentions.value ?? [],
-      (personId) => contacts.contacts.find((contact) => contact.id === personId)?.displayName ?? null,
+      (personId) => {
+        const contact = contacts.contacts.find((candidate) => candidate.id === personId);
+        return contact === undefined ? null : { key: contact.publicKey, name: contact.displayName };
+      },
     ),
     ...conflictItems(t, syncConflictLines(t, syncPresentations, sync.status)),
     ...authorityItems(t, {

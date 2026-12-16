@@ -157,7 +157,32 @@ const effectiveRead = $derived.by((): ReadonlySet<string> => {
   const seen = listed.flatMap((item) => item.keys.filter((key) => invitations.isSeen(key)));
   return seen.length === 0 ? read : new Set([...read, ...seen]);
 });
+/** The localStorage key of the device choice to list read notifications too. */
+const SHOW_READ_STORAGE_KEY = "ganbaru:notifications-show-read";
+
+function showReadStored(): boolean {
+  try {
+    return localStorage.getItem(SHOW_READ_STORAGE_KEY) !== "false";
+  } catch (cause: unknown) {
+    console.warn("[notifications] the read rows choice could not be loaded", cause);
+    return true;
+  }
+}
+
+let showRead = $state(showReadStored());
+
+/** Lists read notifications too, or only unread ones, and remembers the choice on this device. */
+function setShowRead(next: boolean): void {
+  showRead = next;
+  try {
+    localStorage.setItem(SHOW_READ_STORAGE_KEY, String(next));
+  } catch (cause: unknown) {
+    console.warn("[notifications] the read rows choice could not be saved", cause);
+  }
+}
+
 const items = $derived(orderNotifications(listed, effectiveRead));
+const shown = $derived(showRead ? items : items.filter((item) => isUnread(item, effectiveRead)));
 const unread = $derived(listed.filter((item) => isUnread(item, effectiveRead)).length);
 
 /** The sources whose list is complete, so a read mark they no longer list can be forgotten. */
@@ -286,8 +311,11 @@ function start(): () => void {
 /** The notifications of the active vault and what marks them as read. */
 export function getNotifications() {
   return {
-    /** Every row, unread first and then newest first. */
-    get items(): readonly NotificationItem[] { return items; },
+    /** The rows to show, unread first and then newest first; read rows only while they are shown. */
+    get items(): readonly NotificationItem[] { return shown; },
+    /** Whether read rows are listed too. */
+    get showRead(): boolean { return showRead; },
+    setShowRead,
     get unread(): number { return unread; },
     /** Whether a first list is still loading. */
     get loading(): boolean { return loading; },

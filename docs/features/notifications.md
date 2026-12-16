@@ -8,7 +8,7 @@ The notifications button gathers what waits for the person in one place, so an i
 
 - Each row is one short line that says what happened, with a second line that says what or where, and how long ago. Standing conditions such as an unsaved recovery kit, a conflict, or an available update record no moment of their own, so they show when this device first listed them. A row about a person shows their avatar with a small badge for its kind; any other row shows a tile in its kind's own color.
 - Unread rows come first, then newest first.
-- Selecting a row marks it as read, closes the list, and opens the place where the person acts on it. Read all marks every row as read without opening anything.
+- Selecting a row marks it as read, closes the list, and opens the place where the person acts on it. Mark all as read reads every row without opening anything. Read rows look dimmer than unread ones and can be hidden, a choice each device remembers.
 - Reading never resolves anything. A row leaves the list when what it names is settled: the invitation is answered, the conflict is resolved, the update is installed. Mentions and messages leave after seven days.
 - Read state belongs to each device and vault. It does not sync.
 - A source that cannot be read shows an error with a retry under the rows of the other sources.

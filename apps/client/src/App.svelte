@@ -408,7 +408,7 @@
           peopleEnabled: preferences.collaborationInvitationNotificationsEnabled,
           includeContent: preferences.collaborationNotificationIncludeContent,
         };
-        const shown = announcedRows(items, choices);
+        const shown = announcedRows(getNotifications().stillUnread(items), choices);
         if (shown.length === 0) return;
         void showListNotification({
           ...listNotificationText(t, shown, choices.includeContent),

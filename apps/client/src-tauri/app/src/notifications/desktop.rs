@@ -567,7 +567,11 @@ pub fn show_list_notification(
     }
     let open_label =
         bounded_notification_text(open_label.trim(), MAX_CHAT_NOTIFICATION_ACTION_CHARS);
-    let mut notification = notification_with_text(&title, "Ganbaru", Some(&body));
+    let mut notification = notification_with_text(
+        &title,
+        "Ganbaru",
+        (!body.trim().is_empty()).then_some(body.as_str()),
+    );
     notification.appname("Ganbaru").timeout(15_000);
     if !open_label.is_empty() {
         notification.action("open", &open_label);

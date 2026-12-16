@@ -162,3 +162,23 @@ export function parseListNotificationTarget(value: unknown, label = "List notifi
       return { kind, section: readEnum(record.section, SETTINGS_SECTIONS, `${label}.section`) };
   }
 }
+
+/**
+ * The rows of `held` that are still listed and unread, in their current form, so rows held through a quiet period
+ * are not shown once they were read or resolved.
+ *
+ * @param held The rows that waited.
+ * @param listed Every row listed now.
+ * @param isUnread Whether the person has not read a row yet.
+ */
+export function stillUnreadRows(
+  held: readonly NotificationItem[],
+  listed: readonly NotificationItem[],
+  isUnread: (item: NotificationItem) => boolean,
+): NotificationItem[] {
+  const current = new Map(listed.map((item) => [item.key, item]));
+  return held.flatMap((item) => {
+    const now = current.get(item.key);
+    return now !== undefined && isUnread(now) ? [now] : [];
+  });
+}

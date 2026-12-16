@@ -1,4 +1,5 @@
 import { untrack } from "svelte";
+import { stillUnreadRows } from "$lib/notifications/announcer";
 import { onCollaborationChanged } from "$lib/api/collaboration";
 import { chatPersonalNoticeReads, chatReviewQueueReads } from "$lib/chat/notifications/background-reads";
 import { listRecentNotesMentions } from "$lib/api/notes/collaboration";
@@ -420,6 +421,11 @@ function startAnnouncing(target: NotificationsAnnouncer): () => void {
   };
 }
 
+/** The rows of `items` that are still listed and unread, so rows held through a quiet period are not shown stale. */
+function stillUnread(items: readonly NotificationItem[]): NotificationItem[] {
+  return stillUnreadRows(items, reported, (item) => isUnread(item, effectiveRead));
+}
+
 /** The notifications of the active vault and what marks them as read. */
 export function getNotifications() {
   return {
@@ -438,6 +444,7 @@ export function getNotifications() {
     readAll(): void { updateRead(markRead(read, listed.flatMap((item) => item.keys))); },
     start,
     startAnnouncing,
+    stillUnread,
     refresh,
     refreshChat,
     retry,

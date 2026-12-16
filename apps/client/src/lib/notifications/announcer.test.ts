@@ -7,6 +7,7 @@ import {
   createListAnnouncer,
   listNotificationText,
   parseListNotificationTarget,
+  stillUnreadRows,
 } from "./announcer";
 import type { NotificationItem, NotificationSource, NotificationTarget } from "./model";
 
@@ -137,5 +138,15 @@ describe("parseListNotificationTarget", () => {
     expect(() => parseListNotificationTarget({ kind: "chat" })).toThrow();
     expect(() => parseListNotificationTarget({ kind: "settings", section: "contacts" })).toThrow();
     expect(() => parseListNotificationTarget("list")).toThrow();
+  });
+});
+
+describe("stillUnreadRows", () => {
+  it("keeps only held rows still listed and unread, in their current form", () => {
+    const current = { ...item("conflict", "a"), title: "Now" };
+    const read = item("backup", "b");
+    const held = [item("conflict", "a"), read, item("appUpdate", "gone")];
+    const rows = stillUnreadRows(held, [current, read], (row) => row !== read);
+    expect(rows).toEqual([current]);
   });
 });

@@ -13,10 +13,10 @@
     "chat-channel:first": {
       "elementsInFirstFrame": 123,
       "elementsInLastFrame": 385,
-      "appeared": 272,
+      "appeared": 268,
       "movedOrResized": 276,
       "disappeared": 2,
-      "settledFrame": 34,
+      "settledFrame": 8,
       "framesToShow": 0
     },
     "chat-channel:return": {

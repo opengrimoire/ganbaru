@@ -335,7 +335,7 @@ pub async fn rebuild_unresolved_index(pool: &SqlitePool) -> Result<i64, String> 
             updated_at = excluded.updated_at",
     )
     .bind(FINGERPRINT_KEY)
-    .bind(indexed_fingerprint(&fingerprint, entry_count))
+    .bind(&fingerprint)
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("record notes unresolved link fingerprint: {e}"))?;
@@ -345,7 +345,9 @@ pub async fn rebuild_unresolved_index(pool: &SqlitePool) -> Result<i64, String> 
     Ok(entry_count)
 }
 
-/// Rebuilds the unresolved link index when its sources or its rows changed since the last rebuild.
+/// Rebuilds the unresolved link index when its sources changed since the last rebuild. An index
+/// with no rows is current when its sources hold no unresolved links; whatever invalidates the index
+/// deletes its state row.
 async fn ensure_unresolved_index_current(pool: &SqlitePool) -> Result<(), String> {
     let fingerprint = unresolved_source_fingerprint(pool).await?;
     let stored: Option<String> =
@@ -354,11 +356,7 @@ async fn ensure_unresolved_index_current(pool: &SqlitePool) -> Result<(), String
             .fetch_optional(pool)
             .await
             .map_err(|e| format!("load notes unresolved link fingerprint: {e}"))?;
-    let index_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_unresolved_link_index")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("count notes unresolved link rows: {e}"))?;
-    if stored.as_deref() != Some(indexed_fingerprint(&fingerprint, index_rows).as_str()) {
+    if stored.as_deref() != Some(fingerprint.as_str()) {
         rebuild_unresolved_index(pool).await?;
     }
     Ok(())
@@ -629,13 +627,6 @@ fn replace_url_value(value: &mut Value, raw_url: &str, target_url: &str) -> bool
         }
         _ => false,
     }
-}
-
-/// The state a link index records after a rebuild: its sources' fingerprint and the rows the rebuild
-/// wrote. Recording the rows keeps an index whose sources hold no links current, and still rebuilds an
-/// index that lost rows its sources did not.
-fn indexed_fingerprint(source_fingerprint: &str, index_rows: i64) -> String {
-    format!("{source_fingerprint}rows:{index_rows};")
 }
 
 async fn unresolved_source_fingerprint(pool: &SqlitePool) -> Result<String, String> {

@@ -294,7 +294,12 @@ fn backlinks_index_rebuilds_comments_and_local_object_mentions() {
         .unwrap();
         assert_eq!(local_object_count, 1);
 
+        // Sync invalidates the index by deleting its state row; the rows go too, so the read must rebuild them.
         sqlx::query("DELETE FROM notes_backlink_index")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM notes_backlink_index_state")
             .execute(&pool)
             .await
             .unwrap();

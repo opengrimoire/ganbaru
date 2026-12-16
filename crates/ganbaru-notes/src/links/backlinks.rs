@@ -182,7 +182,7 @@ pub async fn rebuild_index(pool: &SqlitePool) -> Result<i64, String> {
             updated_at = excluded.updated_at",
     )
     .bind(FINGERPRINT_KEY)
-    .bind(super::indexed_fingerprint(&fingerprint, entry_count))
+    .bind(&fingerprint)
     .execute(&mut *tx)
     .await
     .map_err(|e| format!("record notes backlink index fingerprint: {e}"))?;
@@ -193,7 +193,9 @@ pub async fn rebuild_index(pool: &SqlitePool) -> Result<i64, String> {
     Ok(entry_count)
 }
 
-/// Rebuilds the backlink index when its sources or its rows changed since the last rebuild.
+/// Rebuilds the backlink index when its sources changed since the last rebuild. An index with no
+/// rows is current when its sources hold no links; whatever invalidates the index deletes its state
+/// row.
 pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String> {
     let fingerprint = backlink_source_fingerprint(pool).await?;
     let stored: Option<String> =
@@ -202,11 +204,7 @@ pub(crate) async fn ensure_index_current(pool: &SqlitePool) -> Result<(), String
             .fetch_optional(pool)
             .await
             .map_err(|e| format!("load notes backlink index fingerprint: {e}"))?;
-    let index_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes_backlink_index")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("count notes backlink index rows: {e}"))?;
-    if stored.as_deref() != Some(super::indexed_fingerprint(&fingerprint, index_rows).as_str()) {
+    if stored.as_deref() != Some(fingerprint.as_str()) {
         rebuild_index(pool).await?;
     }
     Ok(())

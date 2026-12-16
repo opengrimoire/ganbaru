@@ -180,6 +180,11 @@ describe("Chat notifications", () => {
     expect(offered!.project).toEqual(joining!.project);
   });
 
+  it("names the project after the person who wrote a direct message", () => {
+    const [row] = messageItems(t, [notice({ kind: "direct", channelId: null, channelName: null, projectName: "Garden" })]);
+    expect(plain(row!.title)).toBe("Alice wrote to you (Garden)");
+  });
+
   it("titles a direct message by its author and keeps no reply thread", () => {
     const [row] = messageItems(t, [notice({ kind: "direct", channelId: null, channelName: null, replyThreadId: "thread", preview: "" })]);
     expect(plain(row!.title)).toContain("Alice");

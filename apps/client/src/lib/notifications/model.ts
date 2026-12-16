@@ -321,9 +321,13 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
     return [{
       key: `message:${group}`,
       source: "message",
-      title: newest.kind === "mention" && newest.channelName !== null
-        ? inProject(t, t("chat.notifications.mentionTitle", isolateText(author), isolateText(newest.channelName)), newest.projectName)
-        : t("chat.notifications.directTitle", isolateText(author)),
+      title: inProject(
+        t,
+        newest.kind === "mention" && newest.channelName !== null
+          ? t("chat.notifications.mentionTitle", isolateText(author), isolateText(newest.channelName))
+          : t("chat.notifications.directTitle", isolateText(author)),
+        newest.projectName,
+      ),
       detail: trimmedOrNull(newest.preview) ?? t("chat.notifications.messageBody"),
       person: person(newest.authorKey ?? null, newest.authorName),
       agent: null,

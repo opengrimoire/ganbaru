@@ -79,7 +79,14 @@ pub(crate) async fn read_review_queue(
                 assignment.reply_thread_id, assignment.agent_id,
                 participant.display_name AS agent_display_name,
                 channel.id AS channel_id, channel.name AS channel_name,
-                project.id AS project_id, project.name AS project_name
+                project.id AS project_id, project.name AS project_name,
+                project.color AS project_color, project.icon_name AS project_icon_name,
+                project.icon_enabled AS project_icon_enabled,
+                project.image_path AS project_image_path,
+                project.image_center_x AS project_image_center_x,
+                project.image_center_y AS project_image_center_y,
+                project.image_zoom AS project_image_zoom,
+                project.image_enabled AS project_image_enabled
          {from}
          ORDER BY {ASSIGNMENT_ATTENTION_PRIORITY_SQL}, assignment.updated_at DESC, assignment.id
          LIMIT ?"
@@ -131,6 +138,7 @@ fn item_from_row(
         kind,
         project_id: row.try_get("project_id").map_err(persistence_error)?,
         project_name: row.try_get("project_name").map_err(persistence_error)?,
+        project_picture: project_picture_from_row(row)?,
         channel_id: ChatChannelId::new(
             row.try_get::<String, _>("channel_id")
                 .map_err(persistence_error)?,
@@ -153,6 +161,42 @@ fn item_from_row(
         state_reason: state_reason.map(|reason| clip_reason(&reason)),
         executed_here: executing_device_id.as_deref() == Some(device_id),
         updated_at: timestamp(row.try_get("updated_at").map_err(persistence_error)?)?,
+    })
+}
+
+/// What the item's project draws as its avatar, from the `project_*` picture columns of `row`.
+fn project_picture_from_row(row: &sqlx::sqlite::SqliteRow) -> ChatResult<ChatProjectPictureRead> {
+    let color: Option<i64> = row.try_get("project_color").map_err(persistence_error)?;
+    let image_path: Option<String> = row
+        .try_get("project_image_path")
+        .map_err(persistence_error)?;
+    let image = match image_path {
+        Some(path) => Some(ChatProjectImageRead {
+            path,
+            center_x: row
+                .try_get("project_image_center_x")
+                .map_err(persistence_error)?,
+            center_y: row
+                .try_get("project_image_center_y")
+                .map_err(persistence_error)?,
+            zoom: row
+                .try_get("project_image_zoom")
+                .map_err(persistence_error)?,
+            shown: row
+                .try_get("project_image_enabled")
+                .map_err(persistence_error)?,
+        }),
+        None => None,
+    };
+    Ok(ChatProjectPictureRead {
+        color: color.and_then(|slot| u8::try_from(slot).ok()),
+        icon_name: row
+            .try_get("project_icon_name")
+            .map_err(persistence_error)?,
+        icon_shown: row
+            .try_get("project_icon_enabled")
+            .map_err(persistence_error)?,
+        image,
     })
 }
 

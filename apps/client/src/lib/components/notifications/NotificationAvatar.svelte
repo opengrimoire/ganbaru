@@ -16,6 +16,7 @@
   import ChatIconTile from "$lib/components/chat/identity/ChatIconTile.svelte";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import PersonAvatar from "$lib/components/contacts/PersonAvatar.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import { keyHue, personColor } from "$lib/components/sharing/person-color";
   import type { NotificationAgent, NotificationPerson, NotificationSource } from "$lib/notifications/model";
   import { getContacts } from "$lib/stores/contacts.svelte";
@@ -23,7 +24,7 @@
 
   /**
    * The picture at the start of a notification row: the person or Chat agent it is about with a small badge for its
-   * kind, or a tile in the kind's own color when it is about no one in particular.
+   * kind, or for the project an agent works in, or a tile in the kind's own color when it is about no one in particular.
    */
   let {
     source,
@@ -73,15 +74,25 @@
 </script>
 
 {#snippet badge()}
-  <span
-    class="notification-badge"
-    style:width={`${badgeSize}px`}
-    style:height={`${badgeSize}px`}
-    style:background={tone.bg}
-    style:color={tone.text}
-  >
-    <look.icon size={Math.round(badgeSize * 0.62)} strokeWidth={2.5} aria-hidden="true" />
-  </span>
+  {#if agent?.project}
+    <span
+      class="notification-badge project-badge"
+      style:width={`${badgeSize}px`}
+      style:height={`${badgeSize}px`}
+    >
+      <ProjectAvatar place={agent.project} size={badgeSize} />
+    </span>
+  {:else}
+    <span
+      class="notification-badge"
+      style:width={`${badgeSize}px`}
+      style:height={`${badgeSize}px`}
+      style:background={tone.bg}
+      style:color={tone.text}
+    >
+      <look.icon size={Math.round(badgeSize * 0.62)} strokeWidth={2.5} aria-hidden="true" />
+    </span>
+  {/if}
 {/snippet}
 
 {#if agent !== null && agent.iconFamilyId !== null}
@@ -116,5 +127,11 @@
     place-items: center;
     border-radius: 9999px;
     box-shadow: 0 0 0 2px var(--notification-badge-ring, var(--popover));
+  }
+
+  /* A project keeps the rounded square of its own avatar. */
+  .project-badge {
+    overflow: hidden;
+    border-radius: var(--chat-participant-avatar-radius, 22%);
   }
 </style>

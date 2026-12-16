@@ -20,6 +20,8 @@ function signal(kind: ChatAttentionKind, overrides: Partial<ChatAttentionSignal>
     revision: 1,
     kind,
     projectId: "project-1",
+    projectName: "Project",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId: "channel-1" as ChatChannelId,
     replyThreadId: `reply-${kind}` as ChatReplyThreadId,
     agentParticipantId: "agent-ada",

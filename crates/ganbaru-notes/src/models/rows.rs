@@ -171,6 +171,8 @@ pub struct NoteMentionNotificationRow {
     pub source_id: String,
     pub page_id: String,
     pub page_title: String,
+    /// The name of the project the page belongs to, `None` for a page outside every project.
+    pub project_name: Option<String>,
     pub block_id: Option<String>,
     pub comment_id: Option<String>,
     pub kind: String,

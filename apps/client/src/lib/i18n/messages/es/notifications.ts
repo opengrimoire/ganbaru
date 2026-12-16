@@ -21,6 +21,8 @@ export const notifications = {
   sharedItem: "Elemento compartido",
   noteMention: (name: string) => `${name} te mencionó`,
   noteMentionUnknown: "Alguien te mencionó",
+  inProject: (place: string, project: string) => `${place} (${project})`,
+  withReason: (place: string, reason: string) => `${place}: ${reason}`,
   syncConflicts: "Tus dispositivos hicieron cambios distintos",
   lateChanges: (count: number) => (count === 1 ? "1 cambio tardío por revisar" : `${count} cambios tardíos por revisar`),
   contest: "Dos dispositivos quieren ser el ancla",

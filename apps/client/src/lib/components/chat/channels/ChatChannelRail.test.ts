@@ -884,6 +884,7 @@ function queueItem(assignmentId: string, kind: ChatReviewQueueKind): ChatReviewQ
     kind,
     projectId: "project-1",
     projectName: "Ganbaru",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId: "channel-general",
     channelName: "general",
     replyThreadId: `reply-thread-${assignmentId}`,

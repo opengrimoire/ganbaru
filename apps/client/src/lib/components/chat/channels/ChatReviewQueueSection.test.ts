@@ -14,6 +14,7 @@ function reviewItem(id: string, agentDisplayName: string): ChatReviewQueueItemRe
     kind: "review",
     projectId: "project:alpha",
     projectName: "Alpha",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId: `channel:${id}`,
     channelName: id,
     replyThreadId: `thread:${id}`,

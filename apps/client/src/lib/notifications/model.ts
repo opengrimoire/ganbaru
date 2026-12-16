@@ -11,6 +11,10 @@ import { invitationProgress, openReceivedTransfers } from "$lib/components/invit
 import { isolateText } from "$lib/i18n/formatters";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { syncDeviceGivenName, type SyncConflictLine } from "$lib/sync/status";
+import type { ChatProjectPictureRead } from "$lib/chat/contracts";
+import type { PictureIcon } from "$lib/profile/picture-icon";
+import { projectIconFromRow, projectImageFromRow } from "$lib/projects/image";
+import type { ProjectImage } from "$lib/projects/types";
 
 /** Where a notification comes from. The part of an unread key before its first colon names the same source. */
 export const NOTIFICATION_SOURCES = [
@@ -46,11 +50,21 @@ export interface NotificationPerson {
   color: EventColor | null;
 }
 
+/** The project a notification happens in, drawn as its avatar. */
+export interface NotificationProject {
+  name: string;
+  color: EventColor | null;
+  image: ProjectImage | undefined;
+  icon: PictureIcon | undefined;
+}
+
 /** The Chat agent a notification is about, drawn as the agent's own avatar. */
 export interface NotificationAgent {
   name: string;
   /** The provider icon family of its model's company, null while this device does not know the agent. */
   iconFamilyId: string | null;
+  /** The project the agent works in, drawn as the badge on its avatar. */
+  project: NotificationProject | null;
 }
 
 /** One line of the notifications panel. */
@@ -70,6 +84,33 @@ export interface NotificationItem {
   target: NotificationTarget;
   /** What reading the row marks as read. The row is unread while any of them is unread. */
   keys: readonly string[];
+}
+
+/**
+ * The project `name` as its avatar draws it from the picture a native read sent.
+ *
+ * @param name The project name.
+ * @param picture The project's color, icon, and image columns.
+ */
+export function notificationProject(name: string, picture: ChatProjectPictureRead): NotificationProject {
+  return {
+    name,
+    color: picture.color,
+    image: picture.image === null ? undefined : projectImageFromRow({
+      image_path: picture.image.path,
+      image_center_x: picture.image.centerX,
+      image_center_y: picture.image.centerY,
+      image_zoom: picture.image.zoom,
+      image_enabled: picture.image.shown ? 1 : 0,
+    }),
+    icon: projectIconFromRow({ icon_name: picture.iconName, icon_enabled: picture.iconShown ? 1 : 0 }),
+  };
+}
+
+/** `place` followed by the name of its project in parentheses, or `place` alone without a project. */
+function inProject(t: Translate, place: string, projectName: string | null | undefined): string {
+  const project = trimmedOrNull(projectName ?? null);
+  return project === null ? place : t("notifications.inProject", place, isolateText(project));
 }
 
 function timeOf(value: string): number | null {
@@ -205,11 +246,13 @@ export function assignmentItems(
       key,
       source: "assignment",
       title: t(`chat.notifications.titles.${signal.kind}`, isolateText(signal.agentName)),
-      detail: signal.stateReason === null || signal.stateReason.trim() === ""
-        ? t("chat.notifications.body", isolateText(signal.channelName))
-        : t("chat.notifications.bodyWithReason", isolateText(signal.channelName), signal.stateReason.trim()),
+      detail: assignmentDetail(t, signal),
       person: null,
-      agent: { name: signal.agentName, iconFamilyId: agentIconOf(signal.agentParticipantId) },
+      agent: {
+        name: signal.agentName,
+        iconFamilyId: agentIconOf(signal.agentParticipantId),
+        project: notificationProject(signal.projectName, signal.projectPicture),
+      },
       atMs: timeOf(signal.updatedAt),
       target: {
         kind: "chat",
@@ -224,6 +267,13 @@ export function assignmentItems(
       keys: [key],
     };
   });
+}
+
+/** Where the agent's work is, with the state reason after it when there is one. */
+function assignmentDetail(t: Translate, signal: ChatAttentionSignal): string {
+  const place = inProject(t, t("chat.notifications.body", isolateText(signal.channelName)), signal.projectName);
+  const reason = trimmedOrNull(signal.stateReason);
+  return reason === null ? place : t("notifications.withReason", place, reason);
 }
 
 /**
@@ -248,7 +298,7 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
       key: `message:${group}`,
       source: "message",
       title: newest.kind === "mention" && newest.channelName !== null
-        ? t("chat.notifications.mentionTitle", isolateText(author), isolateText(newest.channelName))
+        ? inProject(t, t("chat.notifications.mentionTitle", isolateText(author), isolateText(newest.channelName)), newest.projectName)
         : t("chat.notifications.directTitle", isolateText(author)),
       detail: trimmedOrNull(newest.preview) ?? t("chat.notifications.messageBody"),
       person: person(newest.authorKey ?? null, newest.authorName),
@@ -292,7 +342,7 @@ export function noteMentionItems(
       title: author === null
         ? t("notifications.noteMentionUnknown")
         : t("notifications.noteMention", isolateText(author.name)),
-      detail: trimmedOrNull(mention.pageTitle) ?? t("notes.untitled"),
+      detail: inProject(t, trimmedOrNull(mention.pageTitle) ?? t("notes.untitled"), mention.projectName),
       person: author === null ? null : { key: author.key, name: author.name, color: null },
       agent: null,
       atMs: timeOf(mention.createdTime),

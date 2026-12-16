@@ -18,6 +18,8 @@ export const notifications = {
   sharedItem: "Shared item",
   noteMention: (name: string) => `${name} mentioned you`,
   noteMentionUnknown: "Someone mentioned you",
+  inProject: (place: string, project: string) => `${place} (${project})`,
+  withReason: (place: string, reason: string) => `${place}: ${reason}`,
   syncConflicts: "Devices made different changes",
   lateChanges: (count: number) => (count === 1 ? "1 late change to review" : `${count} late changes to review`),
   contest: "Two devices want to be the anchor",

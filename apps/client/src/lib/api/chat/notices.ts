@@ -22,6 +22,8 @@ export interface ChatPersonalNotice {
   conversationId: string;
   kind: ChatPersonalNoticeKind;
   projectId: string | null;
+  /** The name of the conversation's project, null without one or from a native build that sends none. */
+  projectName?: string | null;
   /** The verified author's person key, null when the author has none. */
   authorKey?: string | null;
   /** The channel, null in a direct conversation. */
@@ -53,6 +55,7 @@ function readNotice(value: unknown, label: string): ChatPersonalNotice {
     conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
     kind,
     projectId: readNullable(record.projectId, `${label}.projectId`, readIdentifier),
+    projectName: record.projectName === undefined ? null : readNullable(record.projectName, `${label}.projectName`, readBoundedText),
     channelId,
     channelName: readNullable(record.channelName, `${label}.channelName`, readBoundedText),
     replyThreadId,

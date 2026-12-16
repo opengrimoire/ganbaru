@@ -389,6 +389,7 @@ fn candidate() -> NoticeCandidate {
         conversation_id: DIRECT.to_owned(),
         kind: ChatPersonalNoticeKind::Direct,
         project_id: Some("project:test".to_owned()),
+        project_name: Some("Test".to_owned()),
         channel_id: None,
         channel_name: None,
         reply_thread_id: None,

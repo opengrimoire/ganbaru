@@ -46,6 +46,19 @@ fn mention_notifications_sync_blocks_comments_and_delivery_state() {
 
         let pending = mention_notifications::list_pending(&pool).await.unwrap();
         let pending_json = serde_json::to_value(&pending).unwrap();
+        assert!(pending_json[0]["project_name"].is_null());
+        sqlx::query(
+            "INSERT INTO projects (id, name) VALUES ('project-a', 'Project A');
+             UPDATE notes_pages SET project_id = 'project-a' WHERE id = ?1",
+        )
+        .bind(PAGE_A)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let in_project =
+            serde_json::to_value(mention_notifications::list_pending(&pool).await.unwrap())
+                .unwrap();
+        assert_eq!(in_project[0]["project_name"], "Project A");
         let mut kinds = pending_json
             .as_array()
             .unwrap()

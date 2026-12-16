@@ -43,6 +43,8 @@ export interface RecentNotesMention {
   id: string;
   pageId: string;
   pageTitle: string;
+  /** The name of the page's project, null for a page outside every project. */
+  projectName: string | null;
   blockId: string | null;
   /** The person who wrote it, null when unknown. */
   authorPersonId: string | null;
@@ -53,10 +55,13 @@ function parseRecentNotesMention(value: unknown): RecentNotesMention {
   const mention = mapNotesMentionNotificationDto(value);
   const author = (value as { author_person_id?: unknown }).author_person_id ?? null;
   if (author !== null && typeof author !== "string") throw new Error("recent mention.author_person_id must be a string");
+  const projectName = (value as { project_name?: unknown }).project_name ?? null;
+  if (projectName !== null && typeof projectName !== "string") throw new Error("recent mention.project_name must be a string");
   return {
     id: mention.id,
     pageId: mention.page_id,
     pageTitle: mention.page_title,
+    projectName,
     blockId: mention.block_id,
     authorPersonId: author,
     createdTime: mention.created_time,

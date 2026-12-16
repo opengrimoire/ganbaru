@@ -67,6 +67,7 @@ function notice(overrides: Partial<ChatPersonalNotice> = {}): ChatPersonalNotice
     conversationId: "conversation",
     kind: "mention",
     projectId: "project",
+    projectName: "Project",
     channelId: "channel",
     channelName: "general",
     replyThreadId: null,
@@ -148,6 +149,11 @@ describe("Chat notifications", () => {
     expect(isUnread(after!, read)).toBe(true);
   });
 
+  it("names the project after the channel a mention is in", () => {
+    expect(plain(messageItems(t, [notice({ projectName: "Garden" })])[0]!.title)).toBe("Alice mentioned you in #general (Garden)");
+    expect(plain(messageItems(t, [notice({ projectName: null })])[0]!.title)).toBe("Alice mentioned you in #general");
+  });
+
   it("leaves out a message that has no place to open", () => {
     expect(messageItems(t, [notice({ projectId: null })])).toEqual([]);
   });
@@ -164,6 +170,8 @@ describe("Chat notifications", () => {
     revision: 1,
     kind: "approval",
     projectId: "project",
+    projectName: "Garden",
+    projectPicture: { color: 4, iconName: "sprout", iconShown: true, image: null },
     channelId: "channel",
     replyThreadId: "thread",
     agentParticipantId: "agent-sol",
@@ -177,15 +185,16 @@ describe("Chat notifications", () => {
     const [first] = assignmentItems(t, [signal]);
     const [second] = assignmentItems(t, [{ ...signal, revision: 2 }]);
     expect(isUnread(second!, new Set(first!.keys))).toBe(true);
-    expect(plain(first!.detail)).toBe("In #general");
-    expect(plain(assignmentItems(t, [{ ...signal, stateReason: "Needs a review" }])[0]!.detail)).toBe("In #general: Needs a review");
+    expect(plain(first!.detail)).toBe("In #general (Garden)");
+    expect(plain(assignmentItems(t, [{ ...signal, stateReason: "Needs a review" }])[0]!.detail)).toBe("In #general (Garden): Needs a review");
   });
 
-  it("draws agent work with the agent's own avatar once this device knows the agent", () => {
+  it("draws agent work with the agent's own avatar once this device knows the agent, badged with its project", () => {
     const [known] = assignmentItems(t, [signal], (agentId) => (agentId === "agent-sol" ? "codex" : null));
     const [unknown] = assignmentItems(t, [signal]);
-    expect(known!.agent).toEqual({ name: "Sol", iconFamilyId: "codex" });
-    expect(unknown!.agent).toEqual({ name: "Sol", iconFamilyId: null });
+    const project = { name: "Garden", color: 4, image: undefined, icon: { name: "sprout", shown: true } };
+    expect(known!.agent).toEqual({ name: "Sol", iconFamilyId: "codex", project });
+    expect(unknown!.agent).toEqual({ name: "Sol", iconFamilyId: null, project });
     expect(known!.person).toBeNull();
   });
 });
@@ -195,6 +204,7 @@ describe("Notes mentions", () => {
     id: "m",
     pageId: "page",
     pageTitle: "Plan",
+    projectName: null,
     blockId: "block",
     authorPersonId: "alice",
     createdTime: "2026-06-15T10:00:00Z",
@@ -213,6 +223,10 @@ describe("Notes mentions", () => {
 
   it("names a page without a title", () => {
     expect(noteMentionItems(t, [{ ...mention, pageTitle: " " }], () => null)[0]!.detail).toBe(t("notes.untitled"));
+  });
+
+  it("names the page's project after the page", () => {
+    expect(plain(noteMentionItems(t, [{ ...mention, projectName: "Thesis" }], () => null)[0]!.detail)).toBe("Plan (Thesis)");
   });
 });
 

@@ -45,6 +45,8 @@ pub struct ChatPersonalNotice {
     pub conversation_id: String,
     pub kind: ChatPersonalNoticeKind,
     pub project_id: Option<String>,
+    /// The name of the conversation's project, `None` without a project.
+    pub project_name: Option<String>,
     /// The channel the message is in, `None` in a direct conversation.
     pub channel_id: Option<String>,
     pub channel_name: Option<String>,
@@ -66,6 +68,7 @@ struct NoticeCandidate {
     conversation_id: String,
     kind: ChatPersonalNoticeKind,
     project_id: Option<String>,
+    project_name: Option<String>,
     channel_id: Option<String>,
     channel_name: Option<String>,
     reply_thread_id: Option<String>,
@@ -134,7 +137,7 @@ fn window_start(now: DateTime<Utc>) -> String {
 /// start from the few conversations and read every message they hold.
 const NOTICE_CANDIDATES_SQL: &str =
     "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at,
-            conversation.project_id, conversation.conversation_kind,
+            conversation.project_id, project.name AS project_name, conversation.conversation_kind,
             channel.id AS channel_id, channel.name AS channel_name,
             revision.normalized_markdown,
             EXISTS (
@@ -150,6 +153,7 @@ const NOTICE_CANDIDATES_SQL: &str =
        ON revision.id = message.current_revision_id
      CROSS JOIN chat_conversations conversation ON conversation.id = item.conversation_id
      LEFT JOIN chat_channels channel ON channel.conversation_id = conversation.id
+     LEFT JOIN projects project ON project.id = conversation.project_id
      WHERE item.item_kind = 'message'
        AND message.deleted_at IS NULL
        AND message.author_participant_id IS NOT ?1
@@ -205,6 +209,7 @@ async fn notice_candidates(
                     ChatPersonalNoticeKind::Direct
                 },
                 project_id: row.try_get("project_id").map_err(persistence_error)?,
+                project_name: row.try_get("project_name").map_err(persistence_error)?,
                 channel_id: row.try_get("channel_id").map_err(persistence_error)?,
                 channel_name: row.try_get("channel_name").map_err(persistence_error)?,
                 reply_thread_id: row.try_get("reply_thread_id").map_err(persistence_error)?,
@@ -242,6 +247,7 @@ fn admit(
         conversation_id: candidate.conversation_id,
         kind: candidate.kind,
         project_id: candidate.project_id,
+        project_name: candidate.project_name,
         channel_id: candidate.channel_id,
         channel_name: candidate.channel_name,
         reply_thread_id: candidate.reply_thread_id,

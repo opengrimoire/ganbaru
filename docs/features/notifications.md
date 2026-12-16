@@ -6,7 +6,7 @@ The notifications button gathers what waits for the person in one place, so an i
 
 ## The list
 
-- Each row is one short line that says what happened, with a second line that says what or where, and how long ago. Standing conditions such as an unsaved recovery kit, a conflict, or an available update record no moment of their own, so they show when this device first listed them. A row about a person or a Chat agent shows their avatar with a small badge for its kind; any other row shows a tile in its kind's own color.
+- Each row is one short line that says what happened, with a second line that says what or where, naming the project in parentheses after a channel or page that belongs to one, and how long ago. Standing conditions such as an unsaved recovery kit, a conflict, or an available update record no moment of their own, so they show when this device first listed them. A row about a person shows their avatar with a small badge for its kind, and a row about Chat agent work shows the agent's avatar with its project's avatar as the badge; any other row shows a tile in its kind's own color.
 - Unread rows come first, then newest first.
 - Selecting a row marks it as read, closes the list, and opens the place where the person acts on it. Mark all as read reads every row without opening anything. Read rows look dimmer than unread ones and can be hidden, a choice each device remembers.
 - Reading never resolves anything. A row leaves the list when what it names is settled: the invitation is answered, the conflict is resolved, the update is installed. Mentions and messages leave after seven days.

@@ -600,9 +600,12 @@ async fn active_notification_rows(
             Some(since),
         ),
     };
+    let page_project = crate::structure::page_project_sql("page");
     let mut query = sqlx::query_as::<_, NoteMentionNotificationRow>(sqlx::AssertSqlSafe(format!(
         "SELECT notification.*,
                 page.title AS page_title,
+                (SELECT project.name FROM projects AS project
+                 WHERE project.id = {page_project}) AS project_name,
                 CASE
                     WHEN COALESCE(settings.level, 'all') = 'none' THEN 1
                     WHEN COALESCE(settings.level, 'all') = 'mentions'

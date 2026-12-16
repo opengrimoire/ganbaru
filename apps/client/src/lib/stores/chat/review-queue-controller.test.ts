@@ -30,6 +30,7 @@ function item(id: string, kind: ChatReviewQueueKind, channelId = "channel:one"):
     kind,
     projectId: "project:one",
     projectName: "One",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId,
     channelName: "general",
     replyThreadId: `reply-thread:${id}`,

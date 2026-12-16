@@ -8,6 +8,8 @@ function signal(assignmentId: string, overrides: Partial<ChatAttentionSignal> = 
     revision: 1,
     kind: "answer",
     projectId: "project-1",
+    projectName: "Project",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId: "channel-1",
     replyThreadId: `thread-${assignmentId}`,
     agentParticipantId: "agent-ada",

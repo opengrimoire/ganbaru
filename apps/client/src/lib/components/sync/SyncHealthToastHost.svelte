@@ -15,7 +15,6 @@
     type SyncHealthToast,
   } from "$lib/sync/health-toast";
   import { syncDeviceGivenName } from "$lib/sync/status";
-  import { NOTIFICATIONS_PREVIEW } from "$lib/notifications/preview";
 
   /*
    * Tells the person, once each time the app opens or comes back, that this device or another one is out of sync,
@@ -64,7 +63,7 @@
     const id = shown.toast.id;
     const timer = setTimeout(
       () => dismiss(id),
-      NOTIFICATIONS_PREVIEW ? PREVIEW_STEP_MS : shown.toast.kind === "warning" ? SYNC_WARNING_TOAST_MS : SYNC_RECOVERED_TOAST_MS,
+      shown.toast.kind === "warning" ? SYNC_WARNING_TOAST_MS : SYNC_RECOVERED_TOAST_MS,
     );
     return () => clearTimeout(timer);
   });
@@ -82,41 +81,6 @@
     };
   });
 
-
-  /** Temporary design preview: every toast message in turn, each shown long enough to read. */
-  const PREVIEW_STEP_MS = 3_500;
-
-  function previewToasts(): { toast: SyncHealthToast; message: string }[] {
-    let id = 10_000;
-    const warning = (problem: SyncHealthToast["problem"], text: string) => ({
-      toast: { id: id++, kind: "warning" as const, problem },
-      message: text,
-    });
-    const recovered = (problem: SyncHealthToast["problem"], text: string) => ({
-      toast: { id: id++, kind: "recovered" as const, problem },
-      message: text,
-    });
-    return [
-      warning("paused", t("sync.healthToast.paused")),
-      warning("unreachable", t("sync.healthToast.unreachable")),
-      warning("deviceUnreachable", t("sync.healthToast.deviceUnreachable", "Laptop")),
-      warning("deviceUnreachable", t("sync.healthToast.deviceUnreachable", "A device with a rather long given name")),
-      warning("deviceUnreachable", t("sync.healthToast.devicesUnreachable", 3)),
-      warning("updateNeeded", t("sync.healthToast.updateThisDevice")),
-      warning("updateNeeded", t("sync.healthToast.updateOtherDevice")),
-      recovered("unreachable", t("sync.healthToast.recovered")),
-      recovered("paused", t("sync.healthToast.resumed")),
-    ];
-  }
-
-  onMount(() => {
-    if (!NOTIFICATIONS_PREVIEW) return;
-    const steps = previewToasts();
-    const timers = steps.map((step, index) => setTimeout(() => {
-      shown = step;
-    }, 1_500 + index * PREVIEW_STEP_MS));
-    return () => timers.forEach(clearTimeout);
-  });
   function dismiss(id: number): void {
     if (shown?.toast.id === id) shown = null;
   }

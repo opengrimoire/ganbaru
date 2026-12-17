@@ -13,13 +13,14 @@ let commits: [string, number][];
 let cleanups: (() => void)[];
 
 /** Render one evenly spaced item per id along `axis`, each pressed directly, and return the drag. */
-function mountList(ids: string[], axis: SortableAxis) {
+function mountList(ids: string[], axis: SortableAxis, onHoldRelease?: (id: string) => void) {
   const drag = createSortableDrag({
     getIds: () => ids,
     commit: (id, targetIndex) => {
       commits.push([id, targetIndex]);
     },
     touchHold: true,
+    onHoldRelease,
     axis,
   });
   for (const id of ids) {
@@ -126,5 +127,30 @@ describe("sortable drag along a row", () => {
     await settle();
 
     expect(commits).toEqual([["a", 1]]);
+  });
+});
+
+describe("sortable drag touch hold release", () => {
+  it("hands a still hold back as a release instead of a drop, while a moving hold still drags", async () => {
+    const released: string[] = [];
+    mountList(["a", "b", "c"], "y", (id) => released.push(id));
+
+    pointer(item("b"), "pointerdown", 20, 80, "touch");
+    await vi.advanceTimersByTimeAsync(TOUCH_LONG_PRESS_MS);
+    pointer(window, "pointermove", 22, 84, "touch");
+    pointer(window, "pointerup", 22, 84, "touch");
+    await settle();
+
+    expect(released).toEqual(["b"]);
+    expect(commits).toEqual([]);
+
+    pointer(item("b"), "pointerdown", 20, 80, "touch");
+    await vi.advanceTimersByTimeAsync(TOUCH_LONG_PRESS_MS);
+    pointer(window, "pointermove", 20, 20, "touch");
+    pointer(window, "pointerup", 20, 20, "touch");
+    await settle();
+
+    expect(released).toEqual(["b"]);
+    expect(commits).toEqual([["b", 0]]);
   });
 });

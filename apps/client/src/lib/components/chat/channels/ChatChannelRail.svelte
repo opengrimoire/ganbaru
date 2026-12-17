@@ -65,10 +65,12 @@
   import type { PrivateChannelRowArgs, PrivateRowAction, PrivateRowArgs } from "./ChatPrivateConversationsSection.svelte";
   import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
+  import { TOUCH_MENUS } from "$lib/components/ui/picker-presentation";
   import { placedNextTo, starredSiblingGroups, steppedBy, type SidebarDropPlacement } from "$lib/utils/sidebar-order";
   import { createSidebarOrderDrag } from "$lib/utils/sidebar-order-drag.svelte";
   import { suppressClickAfterRelease } from "$lib/utils/click-suppression";
-  import { TouchHoldArbiter } from "$lib/utils/touch-hold";
+  import { TouchHoldArbiter, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
 
   /** Which header opened the section menu: the default Channels group, Direct messages, or a custom section. */
   type SectionMenuTarget =
@@ -83,9 +85,16 @@
     orderedIds: string[];
   }
   /** A touch press on a channel row that lifts the channel once the touch holds still. */
+  /**
+   * One touch on a channel row: `pending` until the hold activates, `held` while the finger rests on the lifted row,
+   * and `dragging` once it moves past the slop. A release while `held` opens the row actions instead of dropping.
+   */
   interface ChannelTouchPress {
     pointerId: number;
     channelId: string;
+    startX: number;
+    startY: number;
+    phase: "pending" | "held" | "dragging";
   }
 
   let {
@@ -148,7 +157,7 @@
   let directSetupReport = $state.raw<PrivateSetupReport | null>(null);
   const directUnavailableId = `direct-unavailable-${crypto.randomUUID()}`;
   /** The actions menu of a direct conversation or pending start row, with the actions it offered when opened. */
-  let privateRowMenu = $state.raw<{ key: string; actions: PrivateRowAction[]; x: number; y: number } | null>(null);
+  let privateRowMenu = $state.raw<{ key: string; title: string; actions: PrivateRowAction[]; x: number; y: number } | null>(null);
   let privateRowMenuElement = $state<HTMLElement | null>(null);
   let privateRowMenuTrigger: HTMLButtonElement | null = null;
   const directView = $derived(projects.selectedProjectId
@@ -206,6 +215,11 @@
     isStarred: (sectionId) => sections.some((section) => section.id === sectionId && section.starred === true),
     save: async (orderedIds) => persist(reorderChatSidebarSections(sections, orderedIds)),
     description: "chat sidebar sections",
+    onHoldRelease: (sectionId) => {
+      const section = sections.find((candidate) => candidate.id === sectionId);
+      const trigger = railElement?.querySelector<HTMLButtonElement>(`[data-chat-section-drop="${CSS.escape(sectionId)}"] > .section-heading .explorer-row-action`);
+      if (section && trigger) void openSectionContextMenu(trigger, { kind: "section", section });
+    },
   });
   $effect(() => sectionDrag.reset);
   $effect(() => endChannelTouchDrag);
@@ -379,6 +393,13 @@
     window.setTimeout(() => { sectionRenameControlPointerActive = false; }, 0);
   }
 
+  /** Title of a section actions sheet: the section name, or the built-in heading it belongs to. */
+  function sectionMenuTitle(target: SectionMenuTarget): string {
+    if (target.kind === "channels") return t("chat.channels.defaultSection");
+    if (target.kind === "direct") return t("collaboration.privateChat.section");
+    return target.section.name;
+  }
+
   function closeSectionContextMenu(): void {
     sectionContextMenu = null;
   }
@@ -390,6 +411,21 @@
       closeSectionContextMenu();
       return;
     }
+    await openSectionContextMenu(trigger, menuTarget);
+  }
+
+  /** Opens a section's actions from a right click or a long press on its heading. */
+  function openSectionMenuFromHeading(event: MouseEvent, section: ChatSidebarSection): void {
+    const trigger = event.currentTarget instanceof HTMLElement
+      ? event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".explorer-row-action")
+      : null;
+    if (!trigger) return;
+    event.preventDefault();
+    void openSectionContextMenu(trigger, { kind: "section", section });
+  }
+
+  /** Opens the actions of a section heading below its actions button. */
+  async function openSectionContextMenu(trigger: HTMLButtonElement, menuTarget: SectionMenuTarget): Promise<void> {
     closeChannelContextMenu();
     closePrivateRowMenu();
     sectionMenuTrigger = trigger;
@@ -512,28 +548,32 @@
   }
 
   /**
-   * A touch on a channel row lifts the channel after a stationary hold, while a swipe keeps scrolling the rail. The
-   * lifted channel then follows the same drops as a mouse drag: a reorder among its siblings, or a move into a section.
+   * A touch on a channel row lifts the channel after a stationary hold, while a swipe keeps scrolling the rail. Moving
+   * the lifted channel follows the same drops as a mouse drag, a reorder among its siblings or a move into a section,
+   * and releasing it without moving opens its actions.
    */
   function handleChannelPointerDown(event: PointerEvent, channelId: string): void {
     if (event.pointerType !== "touch" || event.button !== 0 || !event.isPrimary || channelTouchPress) return;
     if (event.target instanceof Element && event.target.closest(".explorer-row-action")) return;
-    const press: ChannelTouchPress = { pointerId: event.pointerId, channelId };
+    const press: ChannelTouchPress = { pointerId: event.pointerId, channelId, startX: event.clientX, startY: event.clientY, phase: "pending" };
     channelTouchPress = press;
     window.addEventListener("pointermove", handleChannelTouchMove);
     window.addEventListener("pointerup", handleChannelTouchUp);
     window.addEventListener("pointercancel", endChannelTouchDrag);
-    const startX = event.clientX;
-    const startY = event.clientY;
     channelTouchHold.begin(event, () => {
       if (channelTouchPress !== press) return;
+      channelTouchPress = { ...press, phase: "held" };
       draggedChannelId = channelId;
-      updateChannelTouchTarget(startX, startY);
     });
   }
 
   function handleChannelTouchMove(event: PointerEvent): void {
-    if (event.pointerId !== channelTouchPress?.pointerId || !draggedChannelId) return;
+    const press = channelTouchPress;
+    if (event.pointerId !== press?.pointerId || !draggedChannelId || press.phase === "pending") return;
+    if (press.phase === "held") {
+      if (!touchMovedBeyondSlop(event.clientX - press.startX, event.clientY - press.startY)) return;
+      channelTouchPress = { ...press, phase: "dragging" };
+    }
     updateChannelTouchTarget(event.clientX, event.clientY);
   }
 
@@ -560,13 +600,19 @@
   }
 
   function handleChannelTouchUp(event: PointerEvent): void {
-    if (event.pointerId !== channelTouchPress?.pointerId) return;
+    const press = channelTouchPress;
+    if (event.pointerId !== press?.pointerId) return;
     const channelId = draggedChannelId;
     const reorder = railReorder;
     const sectionId = touchDropSectionId;
     endChannelTouchDrag();
     if (!channelId) return;
     suppressClickAfterRelease();
+    if (press.phase === "held") {
+      const channel = chat.activeChannels.find((candidate) => candidate.id === channelId);
+      if (channel) void openChannelContextMenu(event, channel);
+      return;
+    }
     if (reorder && loadedProjectId) {
       chatSidebarOrder.setCustomSiblingOrder(loadedProjectId, reorder.orderedIds);
       return;
@@ -819,7 +865,7 @@
   }
 
   /** Opens or closes the actions menu of a direct conversation or pending start row, next to its trigger or pointer. */
-  async function openPrivateRowMenu(event: MouseEvent, key: string, actions: PrivateRowAction[]): Promise<void> {
+  async function openPrivateRowMenu(event: MouseEvent, key: string, title: string, actions: PrivateRowAction[]): Promise<void> {
     event.preventDefault();
     const trigger = event.currentTarget instanceof HTMLButtonElement && event.currentTarget.classList.contains("explorer-row-action")
       ? event.currentTarget
@@ -835,12 +881,13 @@
     const bounds = trigger?.getBoundingClientRect();
     const initialX = bounds ? bounds.left : event.clientX;
     const initialY = bounds ? bounds.bottom : event.clientY;
-    privateRowMenu = { key, actions, x: initialX, y: initialY };
+    privateRowMenu = { key, title, actions, x: initialX, y: initialY };
     await tick();
     if (privateRowMenu?.key !== key || !privateRowMenuElement) return;
     const menuBounds = privateRowMenuElement.getBoundingClientRect();
     privateRowMenu = {
       key,
+      title,
       actions,
       x: Math.min(Math.max(menuViewportGap, initialX), Math.max(menuViewportGap, window.innerWidth - menuBounds.width - menuViewportGap)),
       y: Math.min(Math.max(menuViewportGap, initialY), Math.max(menuViewportGap, window.innerHeight - menuBounds.height - menuViewportGap)),
@@ -900,6 +947,8 @@
       openSearch();
     };
     const closeOpenMenus = (event: PointerEvent) => {
+      // Sheets portal outside the rail; their backdrop, Back, and Escape own dismissal.
+      if (TOUCH_MENUS) return;
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (sectionContextMenu && !sectionContextMenuElement?.contains(target)
@@ -1057,7 +1106,7 @@
                 <button type="button" class="explorer-icon section-rename-control" aria-label={t("chat.save")} disabled={!sectionNameDraft.trim() || [...sectionNameDraft.trim()].length > 80} data-app-tooltip-disabled="true" onpointerdown={() => { sectionRenameControlPointerActive = true; }} onpointerup={releaseSectionRenameControlPointer} onpointercancel={() => { sectionRenameControlPointerActive = false; }} onkeydown={handleSectionRenameControlKeydown} onclick={(event) => finishSectionRenameAndFocus(event, true)}><Check size={14} /></button>
                 <button type="button" class="explorer-icon section-rename-control" aria-label={t("chat.cancel")} data-app-tooltip-disabled="true" onpointerdown={() => { sectionRenameControlPointerActive = true; }} onpointerup={releaseSectionRenameControlPointer} onpointercancel={() => { sectionRenameControlPointerActive = false; }} onkeydown={handleSectionRenameControlKeydown} onclick={(event) => finishSectionRenameAndFocus(event, false)}><X size={14} /></button>
               {:else}
-                <button type="button" class="section-toggle" class:collapsed={section.collapsed} aria-label={sectionToggleLabel(section.name, section.collapsed)} aria-expanded={!section.collapsed} onpointerdown={(event) => sectionDrag.pointerDown(event, section.id)} onclick={() => toggleSection(section.id)}>
+                <button type="button" class="section-toggle" class:collapsed={section.collapsed} aria-label={sectionToggleLabel(section.name, section.collapsed)} aria-expanded={!section.collapsed} onpointerdown={(event) => sectionDrag.pointerDown(event, section.id)} onclick={() => toggleSection(section.id)} oncontextmenu={(event) => openSectionMenuFromHeading(event, section)}>
                   {#if section.starred}<Star class="section-star size-2.5 shrink-0 translate-y-[-0.05em] fill-current text-primary" aria-hidden="true" />{/if}
                   <span use:overflowTooltip={section.name}>{section.name}</span>
                   {#if section.collapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
@@ -1092,7 +1141,9 @@
 {/snippet}
 
 {#snippet railMenus()}
-{#if sectionContextMenu}
+{#if sectionContextMenu && TOUCH_MENUS}
+  <ActionSheet title={sectionMenuTitle(sectionContextMenu.target)} onClose={closeSectionContextMenu} class="section-context-menu">{@render sectionMenuRows(sectionContextMenu.target)}</ActionSheet>
+{:else if sectionContextMenu}
   <div
     bind:this={sectionContextMenuElement}
     class="section-context-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
@@ -1109,30 +1160,13 @@
       }
     }}
   >
-    {#if sectionContextMenu.target.kind === "channels"}
-      <button type="button" role="menuitem" disabled={!projects.selectedProjectId} class="menu-item" onclick={createSectionFromContextMenu}><FolderPlus class="size-4" /><span>{t("chat.channels.newSection")}</span></button>
-    {:else if sectionContextMenu.target.kind === "direct"}
-      <button type="button" role="menuitem" disabled={!canStartDirect} class="menu-item" onclick={() => openNewDirect(sectionMenuTrigger)}><MessageSquarePlus class="size-4" /><span>{t("collaboration.privateChat.openDirect")}</span></button>
-    {:else}
-      {@const sectionStarred = sectionContextMenu.target.section.starred === true}
-      <button type="button" role="menuitem" class="menu-item" onclick={renameSectionFromContextMenu}><Pencil class="size-4" /><span>{t("chat.rename")}</span></button>
-      <button type="button" role="menuitem" class="menu-item" onclick={toggleSectionStarFromContextMenu}><Star class={sectionStarred ? "size-4 fill-current text-primary" : "size-4"} /><span>{sectionStarred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span></button>
-      {#if customOrderActive}
-        {@const sectionId = sectionContextMenu.target.section.id}
-        <MoveStepMenuItems
-          canMoveUp={sectionDrag.canMove(sectionId, -1)}
-          canMoveDown={sectionDrag.canMove(sectionId, 1)}
-          onMove={(step) => sectionDrag.move(sectionId, step)}
-          onClose={closeSectionContextMenu}
-        />
-      {/if}
-      <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={deleteSectionFromContextMenu}><Trash2 class="size-4" /><span>{t("chat.channels.deleteSectionConfirm")}</span></button>
-    {/if}
+    {@render sectionMenuRows(sectionContextMenu.target)}
   </div>
 {/if}
 
-{#if channelContextMenu}
-  {@const channelStarred = chatSidebarOrder.isChannelStarred(channelContextMenu.channel.id)}
+{#if channelContextMenu && TOUCH_MENUS}
+  <ActionSheet title={channelContextMenu.channel.name} onClose={closeChannelContextMenu} class="channel-context-menu">{@render channelMenuRows(channelContextMenu.channel)}</ActionSheet>
+{:else if channelContextMenu}
   <div
     bind:this={channelContextMenuElement}
     class="channel-context-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
@@ -1150,9 +1184,72 @@
     }}
     onscroll={hideMoveMenu}
   >
+    {@render channelMenuRows(channelContextMenu.channel)}
+  </div>
+{/if}
+
+{#if directPickerAnchor && canStartDirect && projects.selectedProjectId}
+  <ChatNewDirectPicker projectId={projects.selectedProjectId} anchor={directPickerAnchor} onOpened={openPickedDirect} onClose={() => { directPickerAnchor = null; }} />
+{/if}
+
+{#if privateRowMenu && TOUCH_MENUS}
+  <ActionSheet title={privateRowMenu.title} onClose={closePrivateRowMenu} class="private-row-menu">{@render privateRowMenuRows(privateRowMenu.actions)}</ActionSheet>
+{:else if privateRowMenu}
+  <div
+    bind:this={privateRowMenuElement}
+    class="private-row-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
+    class:explorer-touch={panel}
+    role="menu"
+    tabindex="-1"
+    style={`left:${privateRowMenu.x}px;top:${privateRowMenu.y}px`}
+    data-app-floating-surface
+    onkeydown={(event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closePrivateRowMenu();
+        privateRowMenuTrigger?.focus();
+      }
+    }}
+  >
+    {@render privateRowMenuRows(privateRowMenu.actions)}
+  </div>
+{/if}
+{/snippet}
+
+{#snippet sectionMenuRows(target: SectionMenuTarget)}
+    {#if target.kind === "channels"}
+      <button type="button" role="menuitem" disabled={!projects.selectedProjectId} class="menu-item" onclick={createSectionFromContextMenu}><FolderPlus class="size-4" /><span>{t("chat.channels.newSection")}</span></button>
+    {:else if target.kind === "direct"}
+      <button type="button" role="menuitem" disabled={!canStartDirect} class="menu-item" onclick={() => openNewDirect(sectionMenuTrigger)}><MessageSquarePlus class="size-4" /><span>{t("collaboration.privateChat.openDirect")}</span></button>
+    {:else}
+      {@const sectionStarred = target.section.starred === true}
+      <button type="button" role="menuitem" class="menu-item" onclick={renameSectionFromContextMenu}><Pencil class="size-4" /><span>{t("chat.rename")}</span></button>
+      <button type="button" role="menuitem" class="menu-item" onclick={toggleSectionStarFromContextMenu}><Star class={sectionStarred ? "size-4 fill-current text-primary" : "size-4"} /><span>{sectionStarred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span></button>
+      {#if customOrderActive}
+        {@const sectionId = target.section.id}
+        <MoveStepMenuItems
+          canMoveUp={sectionDrag.canMove(sectionId, -1)}
+          canMoveDown={sectionDrag.canMove(sectionId, 1)}
+          onMove={(step) => sectionDrag.move(sectionId, step)}
+          onClose={closeSectionContextMenu}
+        />
+      {/if}
+      <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={deleteSectionFromContextMenu}><Trash2 class="size-4" /><span>{t("chat.channels.deleteSectionConfirm")}</span></button>
+    {/if}
+{/snippet}
+
+{#snippet channelMenuRows(channel: ChatChannelRead)}
+    {@const channelStarred = chatSidebarOrder.isChannelStarred(channel.id)}
     {#if canOpenChannelTabs}<button type="button" role="menuitem" class="menu-item" onclick={openChannelInNewTabFromContextMenu}><AppWindow class="size-4" /><span>{t("titleBar.tab.openInNewTab")}</span></button>{/if}
     <button type="button" role="menuitem" class="menu-item" onclick={editChannelFromContextMenu}><Pencil class="size-4" /><span>{t("chat.channels.edit")}</span></button>
-    {#if listsAmongProjectChannels(channelContextMenu.channel)}
+    {#if listsAmongProjectChannels(channel) && TOUCH_MENUS}
+      <button type="button" role="menuitem" aria-expanded={moveMenuOpen} class="menu-item" onclick={() => { moveMenuOpen = !moveMenuOpen; }}><FolderInput class="size-4" /><span class="min-w-0 flex-1 truncate">{t("chat.channels.moveTo")}</span>{#if moveMenuOpen}<ChevronDown class="size-4" />{:else}<ChevronRight class="size-4" />{/if}</button>
+      {#if moveMenuOpen}
+        <div class="channel-move-menu flex flex-col border-y border-border bg-muted/25 py-1" role="group" aria-label={t("chat.channels.moveTo")}>
+          {@render moveTargetRows()}
+        </div>
+      {/if}
+    {:else if listsAmongProjectChannels(channel)}
     <div
       role="group"
       aria-label={t("chat.channels.moveTo")}
@@ -1173,16 +1270,15 @@
           onkeydown={(event) => { if (event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); hideMoveMenu(); moveMenuTrigger?.focus(); } }}
         >
           <div class="surface-floating-body min-h-0 flex-1 overflow-y-auto" use:scrollEdgeFadeAction>
-            <button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(null)}><Hash class="size-4" /><span class="min-w-0 truncate">{t("chat.channels.defaultSection")}</span></button>
-            {#each orderedSections as section (section.id)}<button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(section.id)}><Folder class="size-4" /><span class="min-w-0 truncate">{section.name}</span></button>{/each}
+            {@render moveTargetRows()}
           </div>
         </div>
       {/if}
     </div>
     {/if}
     <button type="button" role="menuitem" class="menu-item" onclick={toggleChannelStarFromContextMenu}><Star class={channelStarred ? "size-4 fill-current text-primary" : "size-4"} /><span>{channelStarred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span></button>
-    {#if customOrderActive && listsAmongProjectChannels(channelContextMenu.channel)}
-      {@const channelId = channelContextMenu.channel.id}
+    {#if customOrderActive && listsAmongProjectChannels(channel)}
+      {@const channelId = channel.id}
       <MoveStepMenuItems
         canMoveUp={steppedBy(channelSiblings.get(channelId) ?? [], channelId, -1) !== null}
         canMoveDown={steppedBy(channelSiblings.get(channelId) ?? [], channelId, 1) !== null}
@@ -1191,38 +1287,20 @@
       />
     {/if}
     <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={archiveChannelFromContextMenu}><Archive class="size-4" /><span>{t("chat.archive")}</span></button>
-  </div>
-{/if}
+{/snippet}
 
-{#if directPickerAnchor && canStartDirect && projects.selectedProjectId}
-  <ChatNewDirectPicker projectId={projects.selectedProjectId} anchor={directPickerAnchor} onOpened={openPickedDirect} onClose={() => { directPickerAnchor = null; }} />
-{/if}
+{#snippet moveTargetRows()}
+  <button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(null)}><Hash class="size-4" /><span class="min-w-0 truncate">{t("chat.channels.defaultSection")}</span></button>
+  {#each orderedSections as section (section.id)}<button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(section.id)}><Folder class="size-4" /><span class="min-w-0 truncate">{section.name}</span></button>{/each}
+{/snippet}
 
-{#if privateRowMenu}
-  <div
-    bind:this={privateRowMenuElement}
-    class="private-row-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
-    class:explorer-touch={panel}
-    role="menu"
-    tabindex="-1"
-    style={`left:${privateRowMenu.x}px;top:${privateRowMenu.y}px`}
-    data-app-floating-surface
-    onkeydown={(event) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        closePrivateRowMenu();
-        privateRowMenuTrigger?.focus();
-      }
-    }}
-  >
-    {#each privateRowMenu.actions as action (action.kind)}
+{#snippet privateRowMenuRows(actions: PrivateRowAction[])}
+    {#each actions as action (action.kind)}
       <button type="button" role="menuitem" class="menu-item" class:menu-item-destructive={action.kind === "discard"} onclick={() => runPrivateRowAction(action)}>
         {#if action.kind === "block" || action.kind === "unblock"}<Ban class="size-4" />{:else if action.kind === "dismiss"}<X class="size-4" />{:else}<Trash2 class="size-4" />{/if}
         <span>{action.label}</span>
       </button>
     {/each}
-  </div>
-{/if}
 {/snippet}
 
 {#snippet PrivateRow(row: PrivateRowArgs)}
@@ -1243,14 +1321,14 @@
     {/snippet}
     {#if row.onOpen}
       {@const open = row.onOpen}
-      <button type="button" class="channel-row explorer-row-label" aria-current={row.selected ? "page" : undefined} onclick={open} oncontextmenu={(event) => void openPrivateRowMenu(event, menuKey, row.actions)}>{@render rowContent()}</button>
+      <button type="button" class="channel-row explorer-row-label" aria-current={row.selected ? "page" : undefined} onclick={open} oncontextmenu={(event) => void openPrivateRowMenu(event, menuKey, row.title, row.actions)}>{@render rowContent()}</button>
     {:else}
       <span class="channel-row explorer-row-label">{@render rowContent()}</span>
     {/if}
     {#if row.extra}<span class="channel-row-extra">{@render row.extra()}</span>{/if}
     {#if row.actions.length > 0}
       <span class="explorer-row-trailing">
-        <button type="button" class="explorer-icon explorer-row-action" aria-label={`${row.kind === "channel" ? t("chat.channels.actions") : t("collaboration.privateChat.directActions")}: ${row.title}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={privateRowMenu?.key === menuKey} onclick={(event) => void openPrivateRowMenu(event, menuKey, row.actions)}><EllipsisVertical size={14} /></button>
+        <button type="button" class="explorer-icon explorer-row-action" aria-label={`${row.kind === "channel" ? t("chat.channels.actions") : t("collaboration.privateChat.directActions")}: ${row.title}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={privateRowMenu?.key === menuKey} onclick={(event) => void openPrivateRowMenu(event, menuKey, row.title, row.actions)}><EllipsisVertical size={14} /></button>
       </span>
     {/if}
   </div>

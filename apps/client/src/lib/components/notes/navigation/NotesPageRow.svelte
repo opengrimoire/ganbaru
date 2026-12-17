@@ -53,6 +53,8 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
+  import { TOUCH_MENUS } from "$lib/components/ui/picker-presentation";
   import {
     loadNotesOptionalComponent,
     retryNotesOptionalComponent,
@@ -506,7 +508,7 @@
   onanimationend={() => {
     highlightPulseActive = false;
   }}
-  use:dismissOnOutside={{ enabled: menuOpen, onDismiss: closeMenu }}
+  use:dismissOnOutside={{ enabled: menuOpen && !TOUCH_MENUS, onDismiss: closeMenu }}
 >
   {#if editing}
     <div class={`notes-page-row-content explorer-row flex min-w-0 items-center rounded-md bg-accent/50 py-1.5 pr-1 text-foreground ${showDisclosure ? "" : "pl-2"}`}>
@@ -615,21 +617,7 @@
     </div>
   {/if}
 
-  {#if menuOpen}
-    <div
-      class="notes-page-action-menu surface-floating fixed z-50 flex min-w-36 flex-col overflow-hidden"
-      style={menuStyle}
-      role="menu"
-      tabindex="-1"
-      onkeydown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        closeMenu();
-        rowElement?.querySelector<HTMLButtonElement>(".explorer-row-action")?.focus();
-      }}
-      data-app-floating-surface
-    >
-      <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
+  {#snippet menuRows()}
         {#if onOpenInNewTab}
           <button
             class="menu-item"
@@ -807,6 +795,26 @@
           <span>{t("notes.moveToTrash")}</span>
         </button>
         {/if}
+  {/snippet}
+
+  {#if menuOpen && TOUCH_MENUS}
+    <ActionSheet title={title} onClose={closeMenu} class="notes-page-action-menu">{@render menuRows()}</ActionSheet>
+  {:else if menuOpen}
+    <div
+      class="notes-page-action-menu surface-floating fixed z-50 flex min-w-36 flex-col overflow-hidden"
+      style={menuStyle}
+      role="menu"
+      tabindex="-1"
+      onkeydown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        closeMenu();
+        rowElement?.querySelector<HTMLButtonElement>(".explorer-row-action")?.focus();
+      }}
+      data-app-floating-surface
+    >
+      <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
+        {@render menuRows()}
       </div>
     </div>
   {/if}

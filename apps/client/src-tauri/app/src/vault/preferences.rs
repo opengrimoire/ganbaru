@@ -170,6 +170,27 @@ pub(crate) async fn read_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Valu
     load_locked(app, &state, &vault_id).await
 }
 
+/// The effective preference view of vault `vault_id` in `pool`, with the device file of the app
+/// config directory `config_dir`, composed without a Tauri runtime or the view cache, as a
+/// background pass reads it. An unreadable device file reads as defaults.
+#[cfg(any(mobile, test))]
+pub(crate) async fn view_in(
+    pool: &SqlitePool,
+    config_dir: &Path,
+    vault_id: &str,
+) -> Result<Value, String> {
+    let rows = view::load_portable_rows(pool)
+        .await
+        .map_err(|error| format!("read portable preferences: {error}"))?;
+    let device = device::device_file_path(config_dir, vault_id)
+        .and_then(|path| device::read_device_file(&path))
+        .unwrap_or_else(|error| {
+            eprintln!("device preferences read as defaults: {error}");
+            Map::new()
+        });
+    Ok(view::compose(&rows, &device))
+}
+
 fn managed_state<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<tauri::State<'_, PreferencesState>, String> {

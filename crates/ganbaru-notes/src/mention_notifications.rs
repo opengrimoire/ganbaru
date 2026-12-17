@@ -44,7 +44,7 @@ pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<NoteMentionNotificati
 #[derive(Serialize)]
 pub struct RecentPersonMention {
     #[serde(flatten)]
-    notification: NoteMentionNotificationDto,
+    pub notification: NoteMentionNotificationDto,
     author_person_id: String,
     /// The author's key, for callers that leave out people the vault blocked and show who wrote it.
     #[serde(rename = "author_key", serialize_with = "serialize_person_key")]

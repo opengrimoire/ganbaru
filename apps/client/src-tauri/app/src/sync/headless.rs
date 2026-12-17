@@ -66,6 +66,10 @@ pub(crate) struct PassResult {
     /// DNS-SD instance names the coordinator may advertise now, for an unreachable coordinator
     /// whose pin carries a discovery key; empty otherwise.
     pub(crate) discovery_names: Vec<String>,
+    /// System notifications for new rows of the notifications list, after a pass that read
+    /// the vault; absent when they could not be collected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) phone_notices: Option<crate::notifications::phone::PhoneNotices>,
 }
 
 impl PassResult {
@@ -73,6 +77,7 @@ impl PassResult {
         Self {
             outcome: PassOutcome::Failed,
             discovery_names: Vec::new(),
+            phone_notices: None,
         }
     }
 
@@ -339,13 +344,15 @@ fn outcome_of(pass: &Result<HeadlessPass, String>) -> PassOutcome {
 /// Runs a background pass for the worker's arguments and returns its JSON result. While an
 /// exchange stops at its byte bound, up to [`MAX_PASSES`] passes continue it. The arguments are
 /// validated before use, the records or relay network in `input` are visible to the pass only
-/// while it runs, and a panic in `pass` or `names` is reported as `failed`.
+/// while it runs, and a panic in `pass`, `names`, or `notices` is reported as `failed`. After a
+/// pass that read the vault, `notices` collects the phone notifications it carries.
 fn run_pass_with(
     store: &PassInputs,
     config_dir: JavaText,
     input: JavaText,
     mut pass: impl FnMut(&Path) -> Result<HeadlessPass, String>,
     names: impl FnOnce(&Path) -> Result<Vec<String>, String>,
+    notices: impl FnOnce(&Path) -> Option<crate::notifications::phone::PhoneNotices>,
 ) -> String {
     let run = catch_unwind(AssertUnwindSafe(|| {
         let JavaText::Text(config_dir) = config_dir else {
@@ -383,9 +390,16 @@ fn run_pass_with(
         } else {
             Vec::new()
         };
+        let phone_notices = match outcome {
+            PassOutcome::Synced | PassOutcome::Idle | PassOutcome::Delegated => {
+                notices(&config_dir)
+            }
+            PassOutcome::Unreachable | PassOutcome::Failed => None,
+        };
         PassResult {
             outcome,
             discovery_names,
+            phone_notices,
         }
     }));
     match run {
@@ -429,8 +443,21 @@ fn run_pass_json(
     input: JavaText,
     pass: impl FnMut(&Path) -> Result<HeadlessPass, String>,
     names: impl FnOnce(&Path) -> Result<Vec<String>, String>,
+    notices: impl FnOnce(&Path) -> Option<crate::notifications::phone::PhoneNotices>,
 ) -> String {
-    run_pass_with(&PROVIDED, config_dir, input, pass, names)
+    run_pass_with(&PROVIDED, config_dir, input, pass, names, notices)
+}
+
+/// The phone notifications after a pass, collected on a pass thread. A failure is logged and
+/// leaves the result without them.
+#[cfg(target_os = "android")]
+fn collect_phone_notices(config_dir: &Path) -> Option<crate::notifications::phone::PhoneNotices> {
+    let config_dir = config_dir.to_path_buf();
+    on_pass_thread(move || {
+        tauri::async_runtime::block_on(crate::notifications::phone::collect(&config_dir))
+    })
+    .map_err(|error| eprintln!("phone notifications: {error}"))
+    .ok()
 }
 
 /// The discovery names of the coordinator pinned in `config_dir`, read through the pairing
@@ -506,6 +533,7 @@ pub extern "system" fn native_sync_run_pass<'local>(
                 })
             },
             pinned_discovery_names,
+            collect_phone_notices,
         );
         env.new_string(json)
             .map(jni::objects::JString::into_raw)
@@ -734,6 +762,7 @@ mod tests {
             records,
             |_| result.take().expect("one pass"),
             |_| Ok(vec!["name".to_string()]),
+            |_| None,
         );
         serde_json::from_str(&json).expect("result JSON")
     }
@@ -816,8 +845,44 @@ mod tests {
             JavaText::Null,
             |_| Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
             |_| Err("pairing state is unreadable".to_string()),
+            |_| None,
         );
         assert_eq!(unnamed, r#"{"outcome":"unreachable","discoveryNames":[]}"#);
+    }
+
+    #[test]
+    fn phone_notices_ride_only_on_passes_that_read_the_vault() {
+        let with_notices = |result: Result<HeadlessPass, String>| {
+            let mut result = Some(result);
+            let json = run_pass_with(
+                &store(),
+                config_dir(),
+                JavaText::Null,
+                |_| result.take().expect("one pass"),
+                |_| Ok(Vec::new()),
+                |_| {
+                    Some(crate::notifications::phone::PhoneNotices {
+                        channel_name: "Messages".to_string(),
+                        ..Default::default()
+                    })
+                },
+            );
+            serde_json::from_str::<serde_json::Value>(&json).expect("result JSON")
+        };
+        for result in [
+            Ok(pass(SyncState::Idle, Some(SyncRole::Client), false)),
+            Ok(pass(SyncState::Idle, Some(SyncRole::Client), true)),
+        ] {
+            let json = with_notices(result);
+            assert_eq!(json["phoneNotices"]["channelName"], "Messages");
+            assert_eq!(json["phoneNotices"]["items"], serde_json::json!([]));
+        }
+        for result in [
+            Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
+            Err("failed".to_string()),
+        ] {
+            assert!(with_notices(result).get("phoneNotices").is_none());
+        }
     }
 
     #[test]
@@ -836,6 +901,7 @@ mod tests {
                 Ok(continuing(false))
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(calls, MAX_PASSES);
         assert_eq!(json, r#"{"outcome":"synced","discoveryNames":[]}"#);
@@ -854,6 +920,7 @@ mod tests {
                 })
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(calls, 2);
 
@@ -867,6 +934,7 @@ mod tests {
                 Ok(continuing(true))
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(calls, 1);
         assert_eq!(json, r#"{"outcome":"delegated","discoveryNames":[]}"#);
@@ -890,6 +958,7 @@ mod tests {
                 JavaText::Null,
                 |_| panic!("an invalid config directory must not run a pass"),
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -922,6 +991,7 @@ mod tests {
                 records,
                 |_| panic!("invalid records must not run a pass"),
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -980,6 +1050,7 @@ mod tests {
                 Ok(pass(SyncState::Idle, Some(SyncRole::Client), false))
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(seen, vec!["192.168.1.30:43821".parse().expect("endpoint")]);
         assert!(store.records.lock().expect("store").is_empty());
@@ -1004,6 +1075,7 @@ mod tests {
                     Ok(pass(SyncState::Idle, Some(SyncRole::Client), false))
                 },
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"synced","discoveryNames":[]}"#);
             assert_eq!(seen, expected, "{input}");
@@ -1030,6 +1102,7 @@ mod tests {
                 JavaText::Text(input),
                 |_| panic!("an invalid relay input must not run a pass"),
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -1126,6 +1199,7 @@ mod tests {
             JavaText::Text("[]".to_string()),
             |_| panic!("pass failed"),
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(json, failed);
         let json = run_pass_with(
@@ -1134,6 +1208,7 @@ mod tests {
             JavaText::Null,
             |_| std::panic::panic_any(PanicOnDrop),
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(json, failed);
         let json = run_pass_with(
@@ -1142,6 +1217,7 @@ mod tests {
             JavaText::Null,
             |_| Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
             |_| panic!("names failed"),
+            |_| None,
         );
         assert_eq!(json, failed);
         assert!(store.records.lock().expect("store").is_empty());

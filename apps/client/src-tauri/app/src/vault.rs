@@ -330,7 +330,7 @@ pub(crate) fn read_app_state<R: Runtime>(
 }
 
 /// The device state stored in the app config directory `config_dir`.
-fn read_app_state_in(config_dir: &Path) -> Result<Arc<VaultAppState>, String> {
+pub(crate) fn read_app_state_in(config_dir: &Path) -> Result<Arc<VaultAppState>, String> {
     let mut cache = APP_STATE
         .lock()
         .map_err(|_| "app state lock is unavailable".to_string())?;

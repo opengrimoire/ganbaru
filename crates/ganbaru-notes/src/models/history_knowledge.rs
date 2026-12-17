@@ -172,6 +172,30 @@ impl NoteMentionNotificationDto {
             suppressed: row.suppressed,
         }
     }
+
+    /// The notification's id, stable for one mention.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The title of the page the mention is on, empty for an untitled page.
+    pub fn page_title(&self) -> &str {
+        &self.page_title
+    }
+
+    /// The name of the page's project, `None` for a page outside every project.
+    pub fn project_name(&self) -> Option<&str> {
+        self.project_name.as_deref()
+    }
+
+    /// The text around the mention: its block or comment, or the mention alone when that is empty.
+    pub fn source_text(&self) -> &str {
+        if self.source_plain_text.trim().is_empty() {
+            &self.plain_text
+        } else {
+            &self.source_plain_text
+        }
+    }
 }
 
 #[derive(Serialize)]

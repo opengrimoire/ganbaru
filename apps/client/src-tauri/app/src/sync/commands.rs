@@ -21,7 +21,6 @@ use ganbaru_sync_contracts::{Digest32, KitCode, LateResolution};
 use ganbaru_sync_replica::authority::RECOVERY_KIT_LOCK;
 use ganbaru_sync_replica::quarantine::Quarantine;
 use serde::Deserialize;
-#[cfg(desktop)]
 use serde::Serialize;
 use std::time::Duration;
 use tauri::ipc::Channel;
@@ -95,14 +94,19 @@ pub fn sync_now(runtime: State<'_, SyncRuntime>) {
 /// member listener before the command returns, so the phone listens only while it is visible;
 /// coming to the foreground reports what background passes applied, so views left loaded reload,
 /// and runs a pass, which starts the listener when this phone is an enrolled member.
+///
+/// Coming to the foreground also removes the system notifications posted for rows of the
+/// notifications list, and reports whether one of them was tapped. Going to the background marks
+/// the rows unread then as announced, so a later background pass posts only newer ones.
 #[cfg(any(mobile, test))]
 #[tauri::command]
 pub async fn sync_set_foreground<R: Runtime>(
     app: AppHandle<R>,
     runtime: State<'_, SyncRuntime>,
     visible: bool,
-) -> Result<(), String> {
+) -> Result<ForegroundReport, String> {
     runtime.set_foreground(visible);
+    let mut report = ForegroundReport::default();
     if visible {
         let changes = super::background_changes::take();
         if !changes.is_empty() {
@@ -112,10 +116,57 @@ pub async fn sync_set_foreground<R: Runtime>(
                 .await;
         }
         runtime.sync_now();
+        report.open_notifications = take_phone_notices(&app).await;
     } else {
         AppHost::of(&app).stop_serving_members().await;
+        match tauri::Manager::path(&app).app_config_dir() {
+            Ok(config_dir) => {
+                if let Err(error) = crate::notifications::phone::mark_seen(&config_dir).await {
+                    eprintln!("phone notifications: {error}");
+                }
+            }
+            Err(error) => eprintln!("phone notifications: find app config directory: {error}"),
+        }
     }
-    Ok(())
+    Ok(report)
+}
+
+/// What the app learns when it reports coming to the foreground.
+#[cfg(any(mobile, test))]
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForegroundReport {
+    /// A notification for a row of the notifications list opened the app, so it shows the list.
+    pub open_notifications: bool,
+}
+
+/// Removes the posted phone notifications and returns whether one of them opened the app. The
+/// plugin call blocks on the Android main thread, so it runs on the blocking pool.
+#[cfg(any(mobile, test))]
+async fn take_phone_notices<R: Runtime>(app: &AppHandle<R>) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        use ganbaru_mobile_sync::MobileSyncExt;
+        let Some(plugin) = app.mobile_sync() else {
+            return false;
+        };
+        match tauri::async_runtime::spawn_blocking(move || plugin.take_phone_notices()).await {
+            Ok(Ok(opened)) => opened,
+            Ok(Err(error)) => {
+                eprintln!("{error}");
+                false
+            }
+            Err(error) => {
+                eprintln!("take phone notifications: {error}");
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 /// Pauses or resumes exchanges on this device. Local changes keep sealing while paused.

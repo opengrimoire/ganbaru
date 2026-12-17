@@ -333,6 +333,22 @@ pub fn read_active_device_scope<R: Runtime>(
         .unwrap_or_default())
 }
 
+/// The quiet windows of this device for the active vault of the app config directory
+/// `config_dir`, read without a Tauri runtime, as a background pass does.
+#[cfg(any(mobile, test))]
+pub(crate) fn quiet_periods_in(
+    config_dir: &std::path::Path,
+) -> Result<QuietPeriodPreferences, String> {
+    let vault_id = crate::vault::active_vault_id_in(config_dir)?;
+    let device_id = crate::vault::ensure_device_id_in(config_dir)?;
+    let state = crate::vault::read_app_state_in(config_dir)?;
+    Ok(state
+        .chat
+        .scope(&vault_id, &device_id)
+        .map(|scope| scope.quiet_periods.clone())
+        .unwrap_or_default())
+}
+
 pub fn update_active_device_scope<R: Runtime, T>(
     app: &tauri::AppHandle<R>,
     update: impl FnOnce(&mut ChatDeviceScope) -> Result<T, String>,

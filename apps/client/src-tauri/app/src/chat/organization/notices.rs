@@ -88,8 +88,14 @@ pub async fn chat_list_personal_notices(
     db_url: String,
 ) -> ChatResult<Vec<ChatPersonalNotice>> {
     let pool = chat_pool(app, db_url).await?;
+    personal_notices_now(&pool).await
+}
+
+/// The notices of this device's person in the notice window ending now, as
+/// `chat_list_personal_notices` lists them.
+pub(crate) async fn personal_notices_now(pool: &SqlitePool) -> ChatResult<Vec<ChatPersonalNotice>> {
     list_personal_notices(
-        &pool,
+        pool,
         &window_start(DateTime::<Utc>::from(SystemTime::now())),
     )
     .await

@@ -1221,6 +1221,16 @@ pub fn setup<H: SyncHost>(host: &H, runtime: &SyncRuntime, start_with: &ServiceS
     }
 }
 
+/// Whether the app service of this process runs with the app in the foreground. False when no
+/// app service runs, as in a process WorkManager started for a background pass.
+pub fn app_in_foreground() -> bool {
+    LIVE_RUNTIME
+        .lock()
+        .ok()
+        .and_then(|live| live.upgrade())
+        .is_some_and(|runtime| runtime.in_foreground())
+}
+
 /// Forgets the running app service, so a later headless pass in this process runs its own
 /// pass. Runs when the app exits.
 pub fn release_runtime_handle() {

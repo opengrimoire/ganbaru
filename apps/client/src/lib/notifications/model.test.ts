@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChatPersonalNotice } from "$lib/api/chat/notices";
+import { MAX_CHAT_PERSONAL_NOTICES, type ChatPersonalNotice } from "$lib/api/chat/notices";
 import type { PendingApproval, ReceivedInvitation, TransferOffer } from "$lib/api/collaboration";
 import type { RecentNotesMention } from "$lib/api/notes/collaboration";
 import type { SyncLateChange } from "$lib/api/sync";
@@ -139,6 +139,22 @@ describe("Chat notifications", () => {
     expect(rows[0]!.person).toEqual({ key: null, name: "Alice", color: null });
     expect(rows[0]!.target).toMatchObject({ kind: "chat", target: { kind: "message", itemId: "new" } });
     expect([...rows[0]!.keys].sort()).toEqual(["message:new", "message:old"]);
+  });
+
+  it("counts the messages a conversation holds and names their author when there is one", () => {
+    const later = { createdAt: "2026-06-15T11:00:00Z" };
+    const [mentions] = messageItems(t, [notice({ itemId: "a" }), notice({ itemId: "b", ...later })]);
+    expect(plain(mentions!.title)).toBe("Alice mentioned you 2 times in #general (Project)");
+    const [mixed] = messageItems(t, [notice({ itemId: "a" }), notice({ itemId: "b", authorName: "Bob", authorKey: "bob", ...later })]);
+    expect(plain(mixed!.title)).toBe("2 mentions in #general (Project)");
+    const direct = { kind: "direct" as const, channelId: null, channelName: null };
+    const [messages] = messageItems(t, [notice({ itemId: "a", ...direct }), notice({ itemId: "b", ...direct, ...later })]);
+    expect(plain(messages!.title)).toBe("Alice sent you 2 messages (Project)");
+  });
+
+  it("shows a count from a full read as a lower bound", () => {
+    const notices = Array.from({ length: MAX_CHAT_PERSONAL_NOTICES }, (_, index) => notice({ itemId: `m${index}` }));
+    expect(plain(messageItems(t, notices)[0]!.title)).toBe(`Alice mentioned you ${MAX_CHAT_PERSONAL_NOTICES}+ times in #general (Project)`);
   });
 
   it("is unread again when a conversation gets another message", () => {

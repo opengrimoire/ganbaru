@@ -1,5 +1,5 @@
 import type { AutomaticBackupFailureKind } from "$lib/vault/automatic-backup";
-import type { ChatPersonalNotice } from "$lib/api/chat/notices";
+import { MAX_CHAT_PERSONAL_NOTICES, type ChatPersonalNotice } from "$lib/api/chat/notices";
 import type {
   PendingApproval,
   ReceivedInvitation,
@@ -301,6 +301,35 @@ function assignmentDetail(t: Translate, signal: ChatAttentionSignal): string {
 }
 
 /**
+ * The title of a conversation's row: the newest message's author alone, or with how many messages wait when there are
+ * several. Several authors are counted without a name. A count read from a full notices read is a lower bound.
+ */
+function messageRowTitle(
+  t: Translate,
+  newest: ChatPersonalNotice,
+  members: readonly ChatPersonalNotice[],
+  capped: boolean,
+): string {
+  const author = isolateText(newest.authorName ?? t("chat.timeline.unknownAuthor"));
+  const channel = newest.kind === "mention" && newest.channelName !== null ? isolateText(newest.channelName) : null;
+  if (members.length === 1) {
+    return channel === null
+      ? t("chat.notifications.directTitle", author)
+      : t("chat.notifications.mentionTitle", author, channel);
+  }
+  const count = capped ? `${members.length}+` : String(members.length);
+  const oneAuthor = members.every((member) => member.authorKey === newest.authorKey && member.authorName === newest.authorName);
+  if (channel === null) {
+    return oneAuthor
+      ? t("notifications.messages.directFrom", author, count)
+      : t("notifications.messages.direct", count);
+  }
+  return oneAuthor
+    ? t("notifications.messages.mentionFrom", author, count, channel)
+    : t("notifications.messages.mention", count, channel);
+}
+
+/**
  * Lists the Chat messages written to this person, one row per conversation and kind so a talkative conversation
  * stays one line. The row shows and opens the newest message; a message without a project has no place to open.
  *
@@ -308,6 +337,7 @@ function assignmentDetail(t: Translate, signal: ChatAttentionSignal): string {
  * @param notices Unread messages, in any order.
  */
 export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[]): NotificationItem[] {
+  const capped = notices.length >= MAX_CHAT_PERSONAL_NOTICES;
   const groups = new Map<string, ChatPersonalNotice[]>();
   for (const notice of notices) {
     if (notice.projectId === null) continue;
@@ -323,9 +353,7 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
       source: "message",
       title: inProject(
         t,
-        newest.kind === "mention" && newest.channelName !== null
-          ? t("chat.notifications.mentionTitle", isolateText(author), isolateText(newest.channelName))
-          : t("chat.notifications.directTitle", isolateText(author)),
+        messageRowTitle(t, newest, members, capped),
         newest.projectName,
       ),
       detail: trimmedOrNull(newest.preview) ?? t("chat.notifications.messageBody"),

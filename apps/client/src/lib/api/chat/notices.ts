@@ -92,6 +92,9 @@ export function parseChatPersonalNotices(value: unknown): ChatPersonalNotice[] {
   });
 }
 
+/** The most messages one read of personal notices returns, matching the native read. */
+export const MAX_CHAT_PERSONAL_NOTICES = 50;
+
 /**
  * Reads the recent unread messages that mention this device's person or were written to them in a direct
  * conversation, newest first.

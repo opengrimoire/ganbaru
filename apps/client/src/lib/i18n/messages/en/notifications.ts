@@ -36,6 +36,12 @@ export const notifications = {
   },
   appUpdate: "Ganbaru update available",
   appUpdateDetail: (version: string) => `Version ${version}`,
+  messages: {
+    directFrom: (author: string, count: string) => `${author} sent you ${count} messages`,
+    mentionFrom: (author: string, count: string, channel: string) => `${author} mentioned you ${count} times in #${channel}`,
+    direct: (count: string) => `${count} new messages`,
+    mention: (count: string, channel: string) => `${count} mentions in #${channel}`,
+  },
   system: {
     summary: (count: number) => `${count} new notifications`,
     hidden: "New notification",

@@ -57,7 +57,7 @@
   } = $props();
 
   const { t } = getLocalization();
-  const iconStrokeWidth = 1.6;
+  const iconStrokeWidth = 1.5;
   const mobileBackStack = getMobileBackStack();
   setContext(
     "ganbaru-mobile-nested-back",
@@ -369,19 +369,20 @@
       aria-label={title}
       tabindex="-1"
     >
-      <div class="shrink-0 px-2 pt-2">
-        <div class="field flex min-h-12 items-center gap-1.5 rounded-xl px-3">
-          <Search size={18} strokeWidth={iconStrokeWidth} class="shrink-0 text-foreground/60" />
+      <!-- Sized like the top bar address and as tall as the action row beside it, so the search reads as one bar with the view. -->
+      <div class="flex h-12 shrink-0 items-center pr-(--mobile-chrome-inset) pl-2">
+        <div class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-accent/55 pl-3.5">
+          <Search size={18} strokeWidth={iconStrokeWidth} class="shrink-0 opacity-60" aria-hidden="true" />
           <input
             bind:value={query}
             placeholder={searchLabel}
             aria-label={searchLabel}
-            class="field-bare h-12 text-base text-foreground"
+            class="field-bare h-full pr-3.5 font-medium text-foreground"
           />
           {#if query}
             <button
               type="button"
-              class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-foreground/60 active:bg-accent"
+              class="flex h-full w-10 shrink-0 items-center justify-center rounded-full opacity-60 active:bg-accent"
               aria-label={clearSearchLabel}
               onclick={() => { query = ""; }}
             >

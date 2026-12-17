@@ -198,9 +198,9 @@
   data-project-mobile-view-switcher
   onclick={toggleMenu}
 >
-  {#if ActiveIcon}<ActiveIcon class="shrink-0" size={16} strokeWidth={1.75} aria-hidden="true" />{/if}
-  <span class="min-w-0 truncate text-xs font-medium">{activeLabel}</span>
-  <ChevronDown class="shrink-0" size={11} aria-hidden="true" />
+  {#if ActiveIcon}<ActiveIcon class="shrink-0" size={20} strokeWidth={1.5} aria-hidden="true" />{/if}
+  <span class="min-w-0 truncate font-semibold">{activeLabel}</span>
+  <ChevronDown class="shrink-0" size={14} aria-hidden="true" />
 </button>
 
 {#if menu.page === "list"}

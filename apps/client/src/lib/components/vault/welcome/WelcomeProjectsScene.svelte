@@ -291,7 +291,8 @@
   /** The project's header icons, as the view toolbar draws them. */
   const TOOL_ICON_SIZE = 14;
   const TOOL_ICON_STROKE_WIDTH = 1.75;
-  const MOBILE_ICON_SIZE = 16;
+  const MOBILE_ICON_SIZE = 20;
+  const MOBILE_ICON_STROKE_WIDTH = 1.5;
   /** The settings panel's header buttons, as the panel shell draws them. */
   const HEADER_ICON_SIZE = 16;
   const HEADER_ICON_STROKE_WIDTH = 1.75;
@@ -1306,17 +1307,17 @@
       {#if mobileShell}
         <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
           <div class="flex h-12 min-w-0 flex-1 items-center">
-            <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+            <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
             <span class="mobile-chrome-button flex min-w-0 items-center justify-start gap-1.5 px-1.5 text-foreground">
-              <List size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} class="shrink-0" />
-              <span class="min-w-0 truncate text-xs font-medium">{t("projects.tabs.list")}</span>
-              <ChevronDown size={11} class="shrink-0" />
+              <List size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} class="shrink-0" />
+              <span class="min-w-0 truncate font-semibold">{t("projects.tabs.list")}</span>
+              <ChevronDown size={14} class="shrink-0" />
             </span>
             <span data-cursor="projects-header-space" class="h-full min-w-0 flex-1"></span>
           </div>
-          <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+          <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
           <span data-cursor="projects-settings" class={cn("relative", MOBILE_CHROME_BUTTON_CLASS, settingsOpen && "bg-accent")}>
-            <Settings2 size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} />
+            <Settings2 size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
           </span>
         </div>
       {:else}

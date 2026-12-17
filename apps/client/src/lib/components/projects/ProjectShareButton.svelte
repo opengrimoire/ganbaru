@@ -18,6 +18,7 @@
     avatars = true,
     buttonClass,
     iconSize = 14,
+    iconStrokeWidth = 1.75,
     onOpen,
   }: {
     projectId: string;
@@ -28,6 +29,7 @@
     /** The surrounding toolbar's button class, given whether the members are open. */
     buttonClass: (open: boolean) => string;
     iconSize?: number;
+    iconStrokeWidth?: number;
     onOpen: () => void;
   } = $props();
 
@@ -68,6 +70,6 @@
     data-project-toolbar-trigger="members"
     onclick={onOpen}
   >
-    <Share2 size={iconSize} strokeWidth={1.75} />
+    <Share2 size={iconSize} strokeWidth={iconStrokeWidth} />
   </button>
 {/if}

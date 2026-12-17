@@ -15,7 +15,7 @@
 
   /**
    * A phone welcome scene's Calendar toolbar, drawn as the phone Calendar draws it: the date navigation and month, then
-   * the view selector, Today, and the calendar picker.
+   * Today, the view selector, and the calendar picker.
    */
   let {
     date,
@@ -44,7 +44,7 @@
   </span>
   <span class={COLUMN_CLASS}><ChevronRight size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
   <span class="flex-1"></span>
-  <span class={COLUMN_CLASS}><CalendarDaysIcon days={viewDays} strokeWidth={ICON_STROKE} /></span>
   <span class={cn(COLUMN_CLASS, "text-muted-foreground/30")}><RotateCcw size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
+  <span class={COLUMN_CLASS}><CalendarDaysIcon days={viewDays} strokeWidth={ICON_STROKE} /></span>
   <span class={COLUMN_CLASS}><Layers size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
 </div>

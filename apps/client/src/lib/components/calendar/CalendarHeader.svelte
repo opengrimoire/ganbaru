@@ -341,8 +341,22 @@
     <div class="flex-1"></div>
   {/if}
 
-  <!-- View selector -->
+  <!-- Today button: before the view selector on phones, after the views on desktop -->
+  {#snippet todayButton()}
+  <button
+    data-calendar-mobile-fixed={mobileLayout || undefined}
+    onclick={() => onNavigate("today")}
+    disabled={isOnToday}
+    class="flex shrink-0 items-center justify-center transition-colors {mobileLayout ? 'mobile-chrome-button w-(--mobile-chrome-column)' : 'ml-1 h-7 w-7 rounded-md'} {isOnToday
+      ? 'text-muted-foreground/30 cursor-default'
+      : 'text-foreground hover:bg-accent'}"
+    title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
+  >
+    <RotateCcw size={mobileLayout ? MOBILE_ICON_SIZE : 13} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
+  </button>
+  {/snippet}
   {#if mobileLayout}
+  {@render todayButton()}
   <div data-calendar-mobile-fixed class="relative shrink-0">
     <button
       type="button"
@@ -377,7 +391,7 @@
             class="menu-item"
             onclick={() => selectView(option.mode)}
           >
-            <CalendarDaysIcon days={option.days} size={20} class="shrink-0" />
+            <span class="w-7 text-panel-detail font-semibold">{option.label}</span>
             <span class="min-w-0 flex-1 truncate">{option.title}</span>
             {#if viewMode === option.mode}<Check size={14} class="shrink-0" aria-hidden="true" />{/if}
           </button>
@@ -446,18 +460,7 @@
   </div>
   {/if}
 
-  <!-- Today button -->
-  <button
-    data-calendar-mobile-fixed={mobileLayout || undefined}
-    onclick={() => onNavigate("today")}
-    disabled={isOnToday}
-    class="flex shrink-0 items-center justify-center transition-colors {mobileLayout ? 'mobile-chrome-button w-(--mobile-chrome-column)' : 'ml-1 h-7 w-7 rounded-md'} {isOnToday
-      ? 'text-muted-foreground/30 cursor-default'
-      : 'text-foreground hover:bg-accent'}"
-    title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
-  >
-    <RotateCcw size={mobileLayout ? MOBILE_ICON_SIZE : 13} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
-  </button>
+  {#if !mobileLayout}{@render todayButton()}{/if}
 
   <!-- Calendar account picker -->
   <div data-calendar-mobile-fixed={mobileLayout || undefined} class="relative shrink-0 {mobileLayout ? '' : 'ml-1'}">

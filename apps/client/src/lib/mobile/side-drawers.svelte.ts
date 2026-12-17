@@ -1,0 +1,373 @@
+import { getContext, setContext } from "svelte";
+import { isTextEntryElement } from "$lib/mobile/keyboard";
+import {
+  SIDE_DRAWER_PAGE_SHADE,
+  SIDE_DRAWER_SETTLE_EASING,
+  SIDE_DRAWER_SETTLE_MS,
+  SIDE_DRAWER_SIDEBAR_SHADE,
+  settleSideDrawer,
+  sideDrawerClaimsDrag,
+  sideDrawerClosedDragSide,
+  sideDrawerDirection,
+  sideDrawerDragOffset,
+  sideDrawerProgress,
+  sideDrawerReleaseVelocity,
+  type SideDrawerRest,
+  type SideDrawerSample,
+  type SideDrawerSide,
+} from "$lib/mobile/side-drawer";
+import { prefersReducedMotion } from "$lib/utils/smooth-swap";
+import { TOUCH_LONG_PRESS_MS, TOUCH_SLOP_PX, touchHoldActive } from "$lib/utils/touch-hold";
+
+/** The elements of one drawer that move as it opens. */
+export interface SideDrawerElements {
+  /** The layer over the page column that holds the rest, hidden while the drawer rests closed. */
+  layer: HTMLElement;
+  /** The darkening over the pushed page, which also closes the drawer when tapped. */
+  shade: HTMLElement;
+  /** The window the drawer shows through, as wide as the drawer. */
+  clip: HTMLElement;
+  /** The drawer's content, which stays still on screen while the page uncovers it. */
+  panel: HTMLElement;
+  /** The darkening over the drawer while the page still covers most of it. */
+  panelShade: HTMLElement;
+}
+
+/** One drawer the phone shell can reveal, registered by the component that renders it. */
+export interface SideDrawerHandle {
+  readonly side: SideDrawerSide;
+  /** Whether the drawer may open now; a drawer for a view that is hidden or covered says no. */
+  enabled(): boolean;
+  /** Whether the drawer's owner holds it open. */
+  isOpen(): boolean;
+  /** Asks the owner to hold the drawer open, after a swipe opened it. */
+  onOpen(): void;
+  /** Asks the owner to close the drawer. */
+  onClose(): void;
+  /** The drawer's elements, or null until they are on the page. */
+  elements(): SideDrawerElements | null;
+}
+
+/** How the drawers move: all closed, one open, one under a finger, or one easing toward a rest. */
+type DrawerMotion =
+  | { kind: "closed" }
+  | { kind: "open"; handle: SideDrawerHandle }
+  | {
+    kind: "dragging";
+    handle: SideDrawerHandle;
+    originX: number;
+    startReveal: number;
+    reveal: number;
+    samples: SideDrawerSample[];
+  }
+  | { kind: "settling"; handle: SideDrawerHandle; target: SideDrawerRest; timer: ReturnType<typeof setTimeout> | null };
+
+/** A touch that has not yet moved far enough to tell whether it is a drawer drag. */
+interface PendingTouch {
+  startX: number;
+  startY: number;
+  startTime: number;
+  target: Element | null;
+  root: HTMLElement;
+  /** The drawer whose layer took the touch, or null for a touch on the page. */
+  handle: SideDrawerHandle | null;
+}
+
+/** Release samples kept for velocity; older ones fall outside the velocity window anyway. */
+const MAX_SAMPLES = 8;
+/** Elements under a touch that keep horizontal drags: text entry and overlays a view opens over itself. */
+const INNER_CONTROL_SELECTOR =
+  'input, textarea, select, [role="dialog"], [aria-modal="true"], .surface-floating, .surface-dialog';
+const SIDE_DRAWERS_KEY = Symbol("side-drawers");
+
+/** Return whether `element` scrolls on its own in the direction a finger moving `deltaX` would scroll it. */
+function scrollsHorizontallyToward(element: Element, deltaX: number): boolean {
+  if (!(element instanceof HTMLElement)) return false;
+  if (element.scrollWidth <= element.clientWidth + 1) return false;
+  const { overflowX } = getComputedStyle(element);
+  if (overflowX !== "auto" && overflowX !== "scroll") return false;
+  return deltaX > 0 ? element.scrollLeft > 0 : element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+}
+
+/** Return whether `element` handles horizontal touch movement itself instead of letting the page pan. */
+function ownsHorizontalTouch(element: Element): boolean {
+  const { touchAction } = getComputedStyle(element);
+  return touchAction !== "" && touchAction !== "auto" && touchAction !== "manipulation" && !touchAction.includes("pan-x");
+}
+
+/**
+ * The phone shell's side drawers: the destination sidebar at the start edge and the tabs at the end edge. Both share one
+ * page column, which this controller alone pushes aside, so at most one drawer shows at a time and a drag never crosses
+ * from one into the other. Positions are written straight to the elements, so a drag never re-renders the views. At
+ * rest the drawer and a closed page carry no transform, so fixed menus inside them position against the screen.
+ */
+export class SideDrawers {
+  /** The drawer on screen, open or moving, or null while every drawer rests closed. */
+  shown = $state<SideDrawerHandle | null>(null);
+  #motion: DrawerMotion = { kind: "closed" };
+  #pending: PendingTouch | null = null;
+  #page: HTMLElement | null = null;
+  readonly #handles = new Set<SideDrawerHandle>();
+
+  /** Make `page`, the top bar and view column, the element the drawers push aside, and listen there for swipes. */
+  attachPage(page: HTMLElement): () => void {
+    this.#page = page;
+    const stopListening = this.#listen(page, null);
+    return () => {
+      stopListening();
+      if (this.#page === page) this.#page = null;
+      page.style.transform = "";
+      page.style.transition = "";
+      page.style.willChange = "";
+    };
+  }
+
+  /** Register a drawer whose layer is `layer`, so swipes on it close it and the page can reveal it. */
+  register(handle: SideDrawerHandle, layer: HTMLElement): () => void {
+    this.#handles.add(handle);
+    const stopListening = this.#listen(layer, handle);
+    return () => {
+      stopListening();
+      this.#handles.delete(handle);
+      if (this.#motion.kind !== "closed" && this.#motion.handle === handle) {
+        this.#setMotion({ kind: "closed" });
+        if (this.#page) {
+          this.#page.style.transform = "";
+          this.#page.style.transition = "";
+          this.#page.style.willChange = "";
+        }
+      }
+    };
+  }
+
+  /** Move a drawer toward the rest its owner holds it at, closing any other drawer at once. */
+  sync(handle: SideDrawerHandle): void {
+    const motion = this.#motion;
+    if (motion.kind === "dragging") return;
+    if (handle.isOpen()) {
+      if (motion.kind !== "closed" && motion.handle !== handle) {
+        const other = motion.handle;
+        this.#finish(other, "closed");
+        if (other.isOpen()) other.onClose();
+      }
+      this.#settleTo(handle, "open");
+    } else if (motion.kind !== "closed" && motion.handle === handle) {
+      this.#settleTo(handle, "closed");
+    }
+  }
+
+  /** Close a drawer that can no longer show, at once, such as one whose view was left. */
+  release(handle: SideDrawerHandle): void {
+    if (this.#motion.kind !== "closed" && this.#motion.handle === handle) this.#finish(handle, "closed");
+    if (handle.isOpen()) handle.onClose();
+  }
+
+  #setMotion(next: DrawerMotion): void {
+    if (this.#motion.kind === "settling" && this.#motion.timer !== null) clearTimeout(this.#motion.timer);
+    this.#motion = next;
+    this.shown = next.kind === "closed" ? null : next.handle;
+  }
+
+  #width(handle: SideDrawerHandle): number {
+    return handle.elements()?.clip.offsetWidth ?? 0;
+  }
+
+  /** How far the page sits pushed aside toward revealing `handle` right now, including partway through a settle. */
+  #measuredReveal(handle: SideDrawerHandle): number {
+    const layer = handle.elements()?.layer;
+    if (!this.#page || !layer) return 0;
+    const offset = this.#page.getBoundingClientRect().left - layer.getBoundingClientRect().left;
+    return Math.min(Math.max(offset * sideDrawerDirection(handle.side), 0), this.#width(handle));
+  }
+
+  #paint(handle: SideDrawerHandle, reveal: number, mode: "drag" | "settle" | "rest", duration = SIDE_DRAWER_SETTLE_MS): void {
+    const elements = handle.elements();
+    const page = this.#page;
+    const width = this.#width(handle);
+    const direction = sideDrawerDirection(handle.side);
+    const progress = sideDrawerProgress(reveal, width);
+    const transition = mode === "settle"
+      ? `transform ${duration}ms ${SIDE_DRAWER_SETTLE_EASING}, opacity ${duration}ms ${SIDE_DRAWER_SETTLE_EASING}`
+      : "none";
+    const resting = mode === "rest";
+    for (const element of [page, elements?.shade, elements?.clip, elements?.panel, elements?.panelShade]) {
+      if (element) element.style.transition = transition;
+    }
+    if (page) {
+      page.style.transform = resting && reveal === 0 ? "" : `translate3d(${direction * reveal}px, 0, 0)`;
+      page.style.willChange = mode === "drag" ? "transform" : "";
+    }
+    if (!elements) return;
+    elements.shade.style.transform = `translate3d(${direction * reveal}px, 0, 0)`;
+    elements.shade.style.opacity = String(SIDE_DRAWER_PAGE_SHADE * progress);
+    elements.clip.style.transform = resting ? "" : `translate3d(${direction * (reveal - width)}px, 0, 0)`;
+    elements.panel.style.transform = resting ? "" : `translate3d(${direction * (width - reveal)}px, 0, 0)`;
+    elements.panelShade.style.opacity = String(SIDE_DRAWER_SIDEBAR_SHADE * (1 - progress));
+  }
+
+  #finish(handle: SideDrawerHandle, rest: SideDrawerRest): void {
+    this.#setMotion(rest === "open" ? { kind: "open", handle } : { kind: "closed" });
+    this.#paint(handle, rest === "open" ? this.#width(handle) : 0, "rest");
+  }
+
+  /** Ease `handle` to `target` from `from`, the reveal a finger released it at, or otherwise from where it is on screen. */
+  #settleTo(handle: SideDrawerHandle, target: SideDrawerRest, from?: number): void {
+    const motion = this.#motion;
+    if (from === undefined) {
+      if (target === "closed" && motion.kind === "closed") return;
+      if (motion.kind !== "closed" && motion.handle === handle) {
+        if (motion.kind === "open" && target === "open") return;
+        if (motion.kind === "settling" && motion.target === target) return;
+      }
+      from = motion.kind === "closed" ? 0 : motion.kind === "open" ? this.#width(handle) : this.#measuredReveal(handle);
+    }
+    const width = this.#width(handle);
+    const to = target === "open" ? width : 0;
+    const duration = prefersReducedMotion() ? 0 : SIDE_DRAWER_SETTLE_MS;
+    if (duration === 0 || from === to) {
+      this.#finish(handle, target);
+      return;
+    }
+    const settling: DrawerMotion & { kind: "settling" } = { kind: "settling", handle, target, timer: null };
+    this.#setMotion(settling);
+    this.#paint(handle, from, "drag");
+    // Commit the start position before the transition so the browser eases from it.
+    void handle.elements()?.clip.offsetWidth;
+    this.#paint(handle, to, "settle", duration);
+    settling.timer = setTimeout(() => {
+      if (this.#motion === settling) this.#finish(handle, target);
+    }, duration);
+  }
+
+  /** The drawer at `side` that may open now, if any. */
+  #enabledHandle(side: SideDrawerSide): SideDrawerHandle | null {
+    for (const handle of this.#handles) {
+      if (handle.side === side && handle.elements() && handle.enabled()) return handle;
+    }
+    return null;
+  }
+
+  /**
+   * Return whether something under the touch keeps a horizontal drag for itself: text entry, an overlay the view opened
+   * over itself, a drag handle such as a column resize grip, a horizontal scroller with room to scroll, or a selection.
+   */
+  #innerControlKeepsDrag(touch: PendingTouch, deltaX: number, handle: SideDrawerHandle): boolean {
+    const panel = handle.elements()?.panel ?? null;
+    for (let current = touch.target; current && current !== touch.root && current !== panel; current = current.parentElement) {
+      if (current.matches(INNER_CONTROL_SELECTOR)) return true;
+      if (ownsHorizontalTouch(current) || scrollsHorizontallyToward(current, deltaX)) return true;
+    }
+    const selection = document.getSelection();
+    return Boolean(selection && !selection.isCollapsed && selection.anchorNode && touch.root.contains(selection.anchorNode));
+  }
+
+  #touchStart(event: TouchEvent, root: HTMLElement, handle: SideDrawerHandle | null): void {
+    const touch = event.touches[0];
+    const motion = this.#motion;
+    const takes = handle === null ? motion.kind === "closed" : motion.kind !== "closed" && motion.handle === handle;
+    if (!takes || event.touches.length !== 1 || !touch || motion.kind === "dragging") {
+      this.#pending = null;
+      return;
+    }
+    this.#pending = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTime: event.timeStamp,
+      target: event.target instanceof Element ? event.target : null,
+      root,
+      handle,
+    };
+  }
+
+  /** Start a drag once a pending touch shows it is one, or leave the touch to the view. */
+  #claim(event: TouchEvent, touch: Touch): void {
+    const start = this.#pending;
+    if (!start) return;
+    const deltaX = touch.clientX - start.startX;
+    const deltaY = touch.clientY - start.startY;
+    if (Math.hypot(deltaX, deltaY) <= TOUCH_SLOP_PX) return;
+    this.#pending = null;
+    if (event.defaultPrevented || touchHoldActive() || event.timeStamp - start.startTime >= TOUCH_LONG_PRESS_MS) return;
+    const motion = this.#motion;
+    let handle: SideDrawerHandle | null;
+    let startReveal: number;
+    if (start.handle === null) {
+      const side = motion.kind === "closed" ? sideDrawerClosedDragSide(deltaX, deltaY) : null;
+      handle = side ? this.#enabledHandle(side) : null;
+      startReveal = 0;
+    } else {
+      handle = motion.kind !== "closed" && motion.handle === start.handle ? start.handle : null;
+      const rest: SideDrawerRest = motion.kind === "settling" ? motion.target : "open";
+      if (handle && !sideDrawerClaimsDrag(sideDrawerDirection(handle.side) * deltaX, deltaY, rest)) handle = null;
+      // The drag starts from the drawer's position on screen, so it never snaps out of a settle still under way.
+      startReveal = handle ? (motion.kind === "open" ? this.#width(handle) : this.#measuredReveal(handle)) : 0;
+    }
+    if (!handle || this.#innerControlKeepsDrag(start, deltaX, handle)) return;
+    // The drag starts where the finger is now, so the page does not jump by the slop.
+    this.#setMotion({ kind: "dragging", handle, originX: touch.clientX, startReveal, reveal: startReveal, samples: [] });
+    if (document.activeElement instanceof HTMLElement && isTextEntryElement(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }
+
+  #touchMove(event: TouchEvent): void {
+    const touch = event.touches[0];
+    if (!touch || event.touches.length !== 1) return;
+    if (this.#motion.kind !== "dragging") this.#claim(event, touch);
+    const motion = this.#motion;
+    if (motion.kind !== "dragging") return;
+    if (event.cancelable) event.preventDefault();
+    const direction = sideDrawerDirection(motion.handle.side);
+    motion.samples.push({ x: direction * touch.clientX, time: event.timeStamp });
+    if (motion.samples.length > MAX_SAMPLES) motion.samples.shift();
+    motion.reveal = sideDrawerDragOffset(
+      motion.startReveal,
+      direction * (touch.clientX - motion.originX),
+      this.#width(motion.handle),
+    );
+    this.#paint(motion.handle, motion.reveal, "drag");
+  }
+
+  #touchEnd(): void {
+    this.#pending = null;
+    const motion = this.#motion;
+    if (motion.kind !== "dragging") return;
+    const { handle, reveal } = motion;
+    const target = settleSideDrawer(reveal, sideDrawerReleaseVelocity(motion.samples), this.#width(handle));
+    // The settle starts before the owner hears about it, so the sync that follows finds it under way.
+    this.#settleTo(handle, target, reveal);
+    if (target === "open" && !handle.isOpen()) handle.onOpen();
+    else if (target === "closed" && handle.isOpen()) handle.onClose();
+  }
+
+  #listen(element: HTMLElement, handle: SideDrawerHandle | null): () => void {
+    const start = (event: TouchEvent) => this.#touchStart(event, element, handle);
+    const move = (event: TouchEvent) => this.#touchMove(event);
+    const end = () => this.#touchEnd();
+    element.addEventListener("touchstart", start, { passive: true });
+    element.addEventListener("touchmove", move, { passive: false });
+    element.addEventListener("touchend", end);
+    element.addEventListener("touchcancel", end);
+    return () => {
+      element.removeEventListener("touchstart", start);
+      element.removeEventListener("touchmove", move);
+      element.removeEventListener("touchend", end);
+      element.removeEventListener("touchcancel", end);
+    };
+  }
+}
+
+/** Create the phone shell's side drawers for the views below. Call during component initialization. */
+export function provideSideDrawers(): SideDrawers {
+  const drawers = new SideDrawers();
+  setContext(SIDE_DRAWERS_KEY, drawers);
+  return drawers;
+}
+
+/**
+ * Return the phone shell's side drawers. Outside the shell a drawer gets its own controller with no page, so it opens
+ * and closes from its button and takes no swipes. Call during component initialization.
+ */
+export function getSideDrawers(): SideDrawers {
+  return getContext<SideDrawers | undefined>(SIDE_DRAWERS_KEY) ?? new SideDrawers();
+}

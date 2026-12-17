@@ -34,7 +34,8 @@
    * Every open tab on the phone as a grid of cards, as a phone browser's tab switcher shows them. Tapping a card opens
    * its tab. Holding one lifts it: dropped beside a card it moves there, and dropped onto a card it groups with it.
    * Groups show as one card that opens the group's own grid. A filter narrows the tabs by name, a segment lists the
-   * groups, and select mode groups or closes several tabs at once.
+   * groups, and select mode groups or closes several tabs at once. It fills the shell's end side drawer, which owns its
+   * place on screen and Back.
    */
   let {
     tabs,
@@ -95,7 +96,6 @@
     onDrop: (id, drop) => applyDrop(openGroupCards, id, drop),
   });
 
-  $effect(() => mobileBackStack.activate({ handle: onClose }));
   $effect(() => {
     if (!selecting) return;
     return mobileBackStack.activate({ handle: stopSelecting });
@@ -451,15 +451,8 @@
   </div>
 {/snippet}
 
-<div
-  class="fixed inset-0 z-60 flex flex-col text-foreground"
-  style="background-color: var(--cal-bg); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
-  role="dialog"
-  aria-modal="true"
-  aria-label={t("mobile.tabs.switcher")}
-  data-mobile-tab-switcher
->
-  <header class="relative flex h-12 shrink-0 items-center gap-1 pr-1 pl-3">
+<div class="flex min-h-0 flex-1 flex-col text-foreground" data-mobile-tab-switcher>
+  <header class="relative flex h-(--mobile-topbar-h) shrink-0 items-center gap-1 pr-1 pl-3">
     {#if selecting && !openGroup}
       {@render selectionHeader()}
     {:else}

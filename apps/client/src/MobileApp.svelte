@@ -11,6 +11,7 @@
   import ConfirmationHost from "$lib/components/ui/ConfirmationHost.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
+  import MobileSideDrawer from "$lib/components/mobile/MobileSideDrawer.svelte";
   import { ensureDbUrl } from "$lib/api/db";
   import { setSyncForeground } from "$lib/api/sync";
   import { savePhoneNotificationLabels } from "$lib/api/notifications";
@@ -28,6 +29,7 @@
     type LoadFailure,
   } from "$lib/module-load-recovery";
   import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
+  import { provideSideDrawers } from "$lib/mobile/side-drawers.svelte";
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
   import { listenForMemoryTrims, MemoryTrim, runAtIdle } from "$lib/mobile/memory-trim.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
@@ -195,8 +197,13 @@
   let stopQuickNoteReminderWatch: (() => void) | null = null;
   let quickNotesTrashPurge = $state.raw<QuickNotesTrashPurgeRuntime | null>(null);
   let quickNotesTrashPurgeLoad: Promise<void> | null = null;
-  /** The tab switcher stays closed while its chunk loads and the page it covers is copied. */
+  /**
+   * The tab switcher, the end side drawer. Its button keeps it closed while the page it covers is copied; a swipe opens
+   * it at once, since the page was copied when it settled.
+   */
   let tabSwitcher = $state<"closed" | "opening" | "open">("closed");
+  const sideDrawers = provideSideDrawers();
+  let drawerPageElement = $state<HTMLElement | null>(null);
   let shellElement = $state<HTMLElement | null>(null);
   let sectionElement = $state<HTMLElement | null>(null);
   let TabSwitcherSurface = $state<TabSwitcherComponent | null>(null);
@@ -346,7 +353,7 @@
 
   /** Whether the active tab's page is on screen with nothing over it. */
   function tabPageShown(): boolean {
-    return tabPagePresented && document.visibilityState === "visible" && sectionElement !== null && showsUncovered(sectionElement);
+    return tabPagePresented && sideDrawers.shown === null && document.visibilityState === "visible" && sectionElement !== null && showsUncovered(sectionElement);
   }
 
   /**
@@ -391,9 +398,37 @@
     }
   }
 
+  /** Holds the tab switcher open after a swipe revealed it, closing any floating panel it slid over. */
+  function openTabsFromSwipe(): void {
+    closeFloatingPanels();
+    tabSwitcher = "open";
+  }
+
+  /** The tabs open with a swipe only where their button shows, over a section nothing covers. */
+  const tabsDrawerEnabled = $derived(topBarVisible && !sectionCovered);
+
+  // The switcher's chunk loads once the tabs can open, so a swipe finds it ready on its first frame.
+  $effect(() => {
+    if (!topBarVisible || TabSwitcherSurface) return;
+    runAtIdle(() => {
+      void import("$lib/components/mobile/MobileTabSwitcher.svelte").then(
+        (module) => {
+          if (!mobileAppDisposed) TabSwitcherSurface ??= module.default;
+        },
+        (error: unknown) => console.error("Failed to preload the tab switcher", error),
+      );
+    });
+  });
+
+  $effect(() => {
+    const page = drawerPageElement;
+    if (!page) return;
+    return sideDrawers.attachPage(page);
+  });
+
   // The page is copied again each time it settles on a place, since a tab can be left without opening the switcher.
   $effect(() => {
-    if (!tabPagePresented || tabSwitcher !== "closed") return;
+    if (!tabPagePresented || tabSwitcher !== "closed" || sideDrawers.shown !== null) return;
     void workspaceTabs.activeTab.location;
     void theme.id;
     const timer = window.setTimeout(() => void captureTabPreview({ unlessFresh: true }), TAB_PREVIEW_SETTLE_MS);
@@ -1203,7 +1238,7 @@
     aria-hidden={sectionCovered ? "true" : undefined}
     data-mobile-drawer-host
   >
-    <div class="flex min-h-0 flex-1 flex-col" data-mobile-drawer-page>
+    <div bind:this={drawerPageElement} class="flex min-h-0 flex-1 flex-col" data-mobile-drawer-page>
     {#if topBarVisible}
     <MobileTopBar
       {SearchFieldSurface}
@@ -1277,6 +1312,19 @@
       {/if}
     </main>
     </div>
+    {#if TabSwitcherSurface}
+      <MobileSideDrawer
+        side="end"
+        open={tabSwitcher === "open"}
+        enabled={() => tabsDrawerEnabled}
+        label={t("mobile.tabs.switcher")}
+        lazy
+        onOpen={openTabsFromSwipe}
+        onClose={() => { tabSwitcher = "closed"; }}
+      >
+        <TabSwitcherSurface tabs={workspaceTabs} onOpenHelp={openOnboardingReplay} onClose={() => { tabSwitcher = "closed"; }} />
+      </MobileSideDrawer>
+    {/if}
   </div>
 
   {#if PomodoroMenuSurface && SyncDevicesControlSurface}
@@ -1307,10 +1355,6 @@
         />
       </div>
     </div>
-  {/if}
-
-  {#if TabSwitcherSurface && tabSwitcher === "open"}
-    <TabSwitcherSurface tabs={workspaceTabs} onOpenHelp={openOnboardingReplay} onClose={() => { tabSwitcher = "closed"; }} />
   {/if}
 
   {#if MusicPlaybackHostSurface}

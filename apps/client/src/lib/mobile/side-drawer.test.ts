@@ -3,6 +3,8 @@ import {
   SIDE_DRAWER_FLING_VELOCITY,
   settleSideDrawer,
   sideDrawerClaimsDrag,
+  sideDrawerClosedDragSide,
+  sideDrawerDirection,
   sideDrawerDragOffset,
   sideDrawerProgress,
   sideDrawerReleaseVelocity,
@@ -77,5 +79,37 @@ describe("sideDrawerProgress", () => {
     expect(sideDrawerProgress(150, 300)).toBe(0.5);
     expect(sideDrawerProgress(300, 300)).toBe(1);
     expect(sideDrawerProgress(50, 0)).toBe(0);
+  });
+});
+
+describe("sideDrawerClosedDragSide", () => {
+  it("opens the start side on a drag to the right and the end side on a drag to the left", () => {
+    expect(sideDrawerClosedDragSide(30, 5)).toBe("start");
+    expect(sideDrawerClosedDragSide(-30, -5)).toBe("end");
+  });
+
+  it("leaves diagonal and vertical drags to scrolling", () => {
+    expect(sideDrawerClosedDragSide(20, 20)).toBeNull();
+    expect(sideDrawerClosedDragSide(-5, 40)).toBeNull();
+  });
+});
+
+describe("sideDrawerDirection", () => {
+  it("reveals the start side to the right and the end side to the left", () => {
+    expect(sideDrawerDirection("start")).toBe(1);
+    expect(sideDrawerDirection("end")).toBe(-1);
+  });
+
+  it("mirrors an end side drag into the same reveal math as the start side", () => {
+    const direction = sideDrawerDirection("end");
+    expect(sideDrawerClaimsDrag(direction * -30, 4, "closed")).toBe(true);
+    expect(sideDrawerClaimsDrag(direction * 30, 4, "open")).toBe(true);
+    expect(sideDrawerDragOffset(0, direction * -120, 300)).toBe(120);
+    const velocity = sideDrawerReleaseVelocity([
+      { x: direction * 200, time: 0 },
+      { x: direction * 100, time: 50 },
+    ]);
+    expect(velocity).toBeGreaterThan(SIDE_DRAWER_FLING_VELOCITY);
+    expect(settleSideDrawer(140, velocity, 300)).toBe("open");
   });
 });

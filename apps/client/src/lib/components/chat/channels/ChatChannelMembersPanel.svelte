@@ -16,7 +16,7 @@
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
   import MemberRoleSelect from "$lib/components/contacts/MemberRoleSelect.svelte";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
@@ -177,11 +177,9 @@
 {/snippet}
 
 {#if mobileLayout}
-  <ProjectPickerMobileDialog label={t("chat.organization.membersPanelTitle")} closeLabel={t("chat.organization.closeMembers")} {onClose}>
-    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden rounded-2xl" data-floating-root data-chat-members-panel>
-      {@render content(true)}
-    </div>
-  </ProjectPickerMobileDialog>
+  <BottomSheet label={t("chat.organization.membersPanelTitle")} {onClose} rootAttributes={{ "data-floating-root": true, "data-chat-members-panel": true }}>
+    {@render content(true)}
+  </BottomSheet>
 {:else if anchor}
   <div
     class="surface-floating fixed z-80 flex flex-col overflow-hidden outline-none"

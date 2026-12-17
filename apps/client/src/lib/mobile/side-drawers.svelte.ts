@@ -103,7 +103,7 @@ function ownsHorizontalTouch(element: Element): boolean {
  */
 export class SideDrawers {
   /** The drawer on screen, open or moving, or null while every drawer rests closed. */
-  shown = $state<SideDrawerHandle | null>(null);
+  shown = $state.raw<SideDrawerHandle | null>(null);
   #motion: DrawerMotion = { kind: "closed" };
   #pending: PendingTouch | null = null;
   #page: HTMLElement | null = null;

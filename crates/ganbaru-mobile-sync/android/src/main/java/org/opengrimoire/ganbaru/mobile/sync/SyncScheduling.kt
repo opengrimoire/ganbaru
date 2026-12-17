@@ -15,7 +15,12 @@ internal enum class PassOutcome(val wire: String) {
 }
 
 /** The result of one native background pass. */
-internal data class PassResult(val outcome: PassOutcome, val discoveryNames: List<String>) {
+internal data class PassResult(
+  val outcome: PassOutcome,
+  val discoveryNames: List<String>,
+  /** System notifications for new rows of the notifications list, when the pass collected them. */
+  val phoneNotices: PhoneNotices? = null,
+) {
   companion object {
     val FAILED = PassResult(PassOutcome.FAILED, emptyList())
   }

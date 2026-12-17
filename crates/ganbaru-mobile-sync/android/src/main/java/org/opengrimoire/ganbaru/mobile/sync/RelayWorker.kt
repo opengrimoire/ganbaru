@@ -20,7 +20,8 @@ class RelayWorker(context: Context, parameters: WorkerParameters) : CoroutineWor
       return Result.success()
     }
     val input = RelayScheduling.passInput(metered())
-    withContext(Dispatchers.IO) { SyncNative.run(configDir, input) }
+    val result = withContext(Dispatchers.IO) { SyncNative.run(configDir, input) }
+    PhoneNoticePoster.post(applicationContext, result.phoneNotices)
     return Result.success()
   }
 

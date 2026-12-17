@@ -143,6 +143,15 @@ class MobileSyncPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  /**
+   * Removes the notifications posted for rows of the notifications list, since the app is in the
+   * foreground, and reports whether one of them opened it.
+   */
+  @Command
+  fun takePhoneNotices(invoke: Invoke) {
+    invoke.resolve(JSObject().apply { put("opened", PhoneNoticePoster.take(context)) })
+  }
+
   @Command
   fun connectivityStatus(invoke: Invoke) {
     val activities = context.getSystemService(ActivityManager::class.java)

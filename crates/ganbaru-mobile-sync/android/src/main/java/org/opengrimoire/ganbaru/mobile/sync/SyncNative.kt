@@ -69,6 +69,7 @@ internal object SyncNative {
     PassResult(
       PassOutcome.fromWire(value.optString("outcome")),
       if (names == null) emptyList() else (0 until names.length()).map { names.getString(it) },
+      PhoneNotices.fromJson(value.optJSONObject("phoneNotices")),
     )
   } catch (error: JSONException) {
     Log.e(TAG, "Native background sync returned an unreadable result", error)

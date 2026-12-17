@@ -20,11 +20,13 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
       return Result.success()
     }
     var result = withContext(Dispatchers.IO) { SyncNative.run(configDir, null) }
+    PhoneNoticePoster.post(applicationContext, result.phoneNotices)
     var followUp = SyncScheduling.followUp(result, browsed = false)
     if (followUp == PassFollowUp.BROWSE) {
       val records = CoordinatorBrowser(applicationContext).browse(result.discoveryNames)
       if (records != null) {
         result = withContext(Dispatchers.IO) { SyncNative.run(configDir, records) }
+        PhoneNoticePoster.post(applicationContext, result.phoneNotices)
       }
       followUp = SyncScheduling.followUp(result, browsed = true)
     }

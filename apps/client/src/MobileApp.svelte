@@ -1195,11 +1195,15 @@
       {@render loadingRing()}
     </section>
   {:else}
+  <!-- A destination sidebar opens as a side drawer in this column, from the top of the screen to the bottom bar, and
+       pushes the top bar and the view aside together. -->
   <div
-    class="flex min-h-0 flex-1 flex-col"
+    class="relative flex min-h-0 flex-1 flex-col"
     inert={sectionCovered}
     aria-hidden={sectionCovered ? "true" : undefined}
+    data-mobile-drawer-host
   >
+    <div class="flex min-h-0 flex-1 flex-col" data-mobile-drawer-page>
     {#if topBarVisible}
     <MobileTopBar
       {SearchFieldSurface}
@@ -1217,7 +1221,6 @@
         class="h-full"
         class:hidden={projectSetupShown}
         class:isolate={blankTab}
-        data-mobile-place-host
         inert={blankTab || projectSetupShown}
         aria-hidden={blankTab ? "true" : undefined}
       >
@@ -1273,6 +1276,7 @@
         </div>
       {/if}
     </main>
+    </div>
   </div>
 
   {#if PomodoroMenuSurface && SyncDevicesControlSurface}

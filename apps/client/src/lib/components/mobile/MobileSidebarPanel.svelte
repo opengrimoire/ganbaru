@@ -22,12 +22,13 @@
   import { portal } from "$lib/utils/portal";
   import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { TOUCH_LONG_PRESS_MS, TOUCH_SLOP_PX, touchHoldActive } from "$lib/utils/touch-hold";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   /**
    * A destination sidebar on the phone shell, kept mounted under the current view as a side drawer. A horizontal swipe
-   * to the right anywhere on the view, or the sidebar button, pushes the view aside to reveal it while the sidebar
-   * brightens; a swipe to the left, a tap on the pushed view, or Android Back closes it. The drawer follows the finger
-   * and settles by where and how fast it was released. Menus and dialogs the sidebar opens belong in `children`, so
+   * to the right anywhere on the view, or the sidebar button, pushes the top bar and the view aside to reveal it from the
+   * top of the screen to the bottom bar while the sidebar brightens; a swipe to the left, a tap on the pushed
+   * view, or Android Back closes it. The drawer follows the finger and settles by where and how fast it was released. Menus and dialogs the sidebar opens belong in `children`, so
    * Back closes them first.
    */
   let {
@@ -59,6 +60,7 @@
   const { t } = getLocalization();
   const iconStrokeWidth = 1.5;
   const mobileBackStack = getMobileBackStack();
+  const paneShown = getWorkspacePaneShown();
   setContext(
     "ganbaru-mobile-nested-back",
     (handle: () => void) => mobileBackStack.activate({ handle }),
@@ -95,7 +97,9 @@
   let motionKind = $state<DrawerMotion["kind"]>("closed");
   let motion: DrawerMotion = { kind: "closed" };
   let pending: PendingTouch | null = null;
-  /** The kept place the drawer belongs to, which the drawer pushes aside. */
+  /** The kept place the drawer belongs to. */
+  let place = $state<HTMLElement | null>(null);
+  /** The top bar and view column the drawer pushes aside. */
   let page = $state<HTMLElement | null>(null);
 
   function setMotion(next: DrawerMotion): void {
@@ -181,7 +185,17 @@
   }
 
   $effect(() => {
-    page = anchor?.closest<HTMLElement>("[data-mobile-place]") ?? null;
+    place = anchor?.closest<HTMLElement>("[data-mobile-place]") ?? null;
+    page = place?.closest<HTMLElement>("[data-mobile-drawer-page]") ?? null;
+  });
+
+  // Leaving the view closes its drawer at once, since the top bar it pushed aside now belongs to another view.
+  $effect(() => {
+    if (paneShown()) return;
+    untrack(() => {
+      if (motion.kind !== "closed") finish("closed");
+      if (open) onClose();
+    });
   });
 
   $effect(() => {
@@ -205,6 +219,7 @@
     const element = page;
     if (!element) return;
     return () => {
+      if (motion.kind === "closed") return;
       element.style.transform = "";
       element.style.transition = "";
       element.style.willChange = "";
@@ -328,8 +343,9 @@
 
   $effect(() => {
     const element = page;
-    if (!element) return;
-    return listenForDrags(element, () => motion.kind === "closed");
+    if (!element || !paneShown()) return;
+    // A new tab or project setup covers the view and makes it inert, so swipes there leave the drawer shut.
+    return listenForDrags(element, () => motion.kind === "closed" && !place?.closest("[inert]"));
   });
 
   $effect(() => {
@@ -346,7 +362,7 @@
 <span bind:this={anchor} hidden></span>
 <div
   bind:this={layer}
-  use:portal={"[data-mobile-place-host]"}
+  use:portal={"[data-mobile-drawer-host]"}
   class="mobile-side-drawer"
   class:active={motionKind !== "closed"}
   inert={motionKind === "closed"}
@@ -369,8 +385,8 @@
       aria-label={title}
       tabindex="-1"
     >
-      <!-- Sized like the top bar address and as tall as the action row beside it, so the search reads as one bar with the view. -->
-      <div class="flex h-12 shrink-0 items-center pr-(--mobile-chrome-inset) pl-2">
+      <!-- The drawer covers the top bar, so its search takes the top bar height and address shape. -->
+      <div class="flex h-(--mobile-topbar-h) shrink-0 items-center pr-(--mobile-chrome-inset) pl-2">
         <div class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-accent/55 pl-3.5">
           <Search size={18} strokeWidth={iconStrokeWidth} class="shrink-0 opacity-60" aria-hidden="true" />
           <input

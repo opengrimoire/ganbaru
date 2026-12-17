@@ -499,7 +499,7 @@
             mobileCustomizationMenuOpen = !mobileCustomizationMenuOpen;
           }}
         >
-          <SlidersHorizontal size={20} strokeWidth={1.5} />
+          <SlidersHorizontal size={16} strokeWidth={1.75} />
         </button>
         {#if mobileCustomizationMenuOpen}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -535,8 +535,7 @@
         open={projectToolbarPanel === "members"}
         avatars={false}
         buttonClass={(open) => toolbarIconButtonClass(false, open)}
-        iconSize={20}
-        iconStrokeWidth={1.5}
+        iconSize={16}
         onOpen={() => {
           closeMobileMenus();
           projectNavigatorOpen = false;
@@ -556,7 +555,7 @@
           onToggleToolbarPanel("settings");
         }}
       >
-        <Settings size={20} strokeWidth={1.5} />
+        <Settings size={16} strokeWidth={1.75} />
       </button>
     </div>
   {:else}

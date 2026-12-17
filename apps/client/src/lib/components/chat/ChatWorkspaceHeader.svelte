@@ -91,7 +91,7 @@
   const toolbarMembersTriggerClass = $derived(cn("chat-members-trigger", mobilePresentation && "mobile-chrome-button"));
   /** Avatars shown in the header trigger before the count takes over. */
   const MEMBER_STACK_LIMIT = 3;
-  const MEMBER_STACK_AVATAR_SIZE = 18;
+  const memberStackAvatarSize = $derived(mobilePresentation ? 22 : 18);
   type ChatChannelMembersPanelComponent =
     typeof import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte").default;
   let navigatorOpen = $state(false);
@@ -396,7 +396,7 @@
           {#if projectViewSwitcher}{@render projectViewSwitcher()}{/if}
           <!-- The address pill names the open channel, so the row keeps only its audience; a direct conversation is named here. -->
           {#if selectedChannel}{@render audienceBadge()}
-          {:else if directConversation}<span class="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-xs font-medium text-foreground" data-mobile-direct-name><UserRound size={12} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>{@render audienceBadge()}{/if}
+          {:else if directConversation}<span class="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 font-semibold text-foreground" data-mobile-direct-name><UserRound size={20} strokeWidth={1.5} aria-hidden="true" class="shrink-0" /><span class="truncate">{directConversation.title}</span></span>{@render audienceBadge()}{/if}
         </div>
       {/if}
     {:else}
@@ -536,8 +536,8 @@
     {#if selectedChannel}
       <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
         <span class="chat-members-stack" aria-hidden="true">
-          <LocalPersonAvatar size={MEMBER_STACK_AVATAR_SIZE} />
-          {#each memberStackAgents as agent (agent.participant.id)}<ChatParticipantAvatar participant={agent.participant} {agent} size={MEMBER_STACK_AVATAR_SIZE} />{/each}
+          <LocalPersonAvatar size={memberStackAvatarSize} />
+          {#each memberStackAgents as agent (agent.participant.id)}<ChatParticipantAvatar participant={agent.participant} {agent} size={memberStackAvatarSize} />{/each}
         </span>
         <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
       </button>
@@ -584,4 +584,5 @@
   /* The phone action row uses the same touch targets and round highlights as the Projects and Notes rows. */
   .mobilePresentation .chat-toolbar-icon-button { width: var(--mobile-chrome-column); }
   .mobilePresentation .chat-members-trigger { padding-inline: 0.125rem 0.25rem; }
+  .mobilePresentation .chat-members-count { font-size: calc(1rem * var(--type-scale)); }
 </style>

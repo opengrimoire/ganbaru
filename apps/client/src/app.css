@@ -243,6 +243,9 @@
   --mobile-chrome-inset: 0.25rem;
   /* Diameter of the round pressed and open highlight inside a chrome column. */
   --mobile-chrome-highlight: 2rem;
+  /* Size and stroke of a line icon alone in a chrome column, matching the Quick notes and Music header icons. */
+  --mobile-chrome-icon-size: 1.25rem;
+  --mobile-chrome-icon-stroke: 1.5;
 }
 
 /* Touch layouts raise collection rows to the 44px target that their header menu triggers already use. These stay outside the layers so they win over the default above. */

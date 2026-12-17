@@ -93,9 +93,6 @@
     viewOptions.find((option) => option.mode === viewMode) ?? viewOptions[0],
   );
   const todayShortcuts = ["0"] as const;
-  /** Phone toolbar icons match the Quick notes and Music header buttons. */
-  const MOBILE_ICON_SIZE = 20;
-  const MOBILE_ICON_STROKE = 1.5;
 
   function shortcutTitle(shortcuts: readonly string[]): string {
     const labels = shortcuts.map((shortcut) =>
@@ -282,7 +279,7 @@
       title={t("calendar.toolbar.previousTitle", shortcutTitle(["←"]))}
       aria-label={t("calendar.toolbar.previous")}
     >
-      <ChevronLeft size={mobileLayout ? MOBILE_ICON_SIZE : 14} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
+      <ChevronLeft size={14} />
     </button>
 
     <!-- Month/year label with mini calendar popover -->
@@ -333,7 +330,7 @@
       title={t("calendar.toolbar.nextTitle", shortcutTitle(["→"]))}
       aria-label={t("calendar.toolbar.next")}
     >
-      <ChevronRight size={mobileLayout ? MOBILE_ICON_SIZE : 14} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
+      <ChevronRight size={14} />
     </button>
   </div>
 
@@ -352,7 +349,7 @@
       : 'text-foreground hover:bg-accent'}"
     title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
   >
-    <RotateCcw size={mobileLayout ? MOBILE_ICON_SIZE : 13} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
+    <RotateCcw size={13} />
   </button>
   {/snippet}
   {#if mobileLayout}
@@ -371,7 +368,7 @@
         showViewPicker = !showViewPicker;
       }}
     >
-      <CalendarDaysIcon days={activeViewOption.days} strokeWidth={MOBILE_ICON_STROKE} />
+      <CalendarDaysIcon days={activeViewOption.days} />
     </button>
     {#if showViewPicker}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -474,7 +471,7 @@
       title={t("calendar.toolbar.calendars")}
       aria-label={t("calendar.toolbar.calendars")}
     >
-      <Layers size={mobileLayout ? MOBILE_ICON_SIZE : 13} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
+      <Layers size={13} />
     </button>
 
     {#if showAccountPicker}

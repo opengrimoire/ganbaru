@@ -519,7 +519,7 @@
 {/snippet}
 
 {#snippet mobileHeader()}
-  <div class="flex h-12 min-w-0 flex-1 items-center gap-0 text-identity font-medium">
+  <div class="flex h-12 min-w-0 flex-1 items-center gap-0 font-semibold">
     {#if (selectedPageTitle || databaseSelected) && onOpenExplorer}
       <button
         type="button"
@@ -572,7 +572,7 @@
     onpointerleave={navigatorHover.leave}
     onclick={(event) => openDatabaseNavigator(event.currentTarget, true)}
   >
-    <Database size={identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" />
+    <Database size={mobileLayout ? 20 : identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" />
     <span class={cn("truncate text-foreground", mobileLayout ? "min-w-0" : "max-w-48")}>{selectedDatabaseTitle}</span>
     <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="notes" class="shrink-0 text-muted-foreground" />
   </button>

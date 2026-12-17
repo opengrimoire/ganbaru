@@ -236,7 +236,8 @@ html[data-shell="mobile"] {
 
 /*
  * An icon button in a phone action row. The whole chrome column stays the touch target, while its transparent border
- * insets every fill to a round highlight the size of the top bar one, so both bars highlight alike.
+ * insets every fill to a round highlight the size of the top bar one, so both bars highlight alike. A lone icon takes the shared
+ * phone icon size whatever size its markup asks for, so every action row reads at one scale.
  */
 @utility mobile-chrome-button {
   height: 3rem;
@@ -247,6 +248,11 @@ html[data-shell="mobile"] {
   border-inline-width: calc((var(--mobile-chrome-column) - var(--mobile-chrome-highlight)) / 2);
   border-radius: calc(infinity * 1px);
   background-clip: padding-box;
+  & > svg:only-of-type {
+    width: var(--mobile-chrome-icon-size);
+    height: var(--mobile-chrome-icon-size);
+    stroke-width: var(--mobile-chrome-icon-stroke);
+  }
   &:active:not(:disabled) {
     background-color: color-mix(in oklab, var(--accent) 70%, transparent);
   }

@@ -20,6 +20,18 @@
   import { getChat, getChatStore, resetChatForVault } from "$lib/stores/chat.svelte";
   import { openChatNotification, showProjectChat } from "$lib/stores/chat-opener";
   import { getNotifications } from "$lib/stores/notifications.svelte";
+  import { getNotificationsLauncher } from "$lib/stores/notifications-launcher.svelte";
+  import { openNotificationTarget } from "$lib/notifications/open";
+  import {
+    LIST_NOTIFICATION_OPEN_EVENT,
+    announcedRows,
+    createListAnnouncer,
+    listNotificationText,
+    parseListNotificationOpen,
+    type ListNotificationOpen,
+  } from "$lib/notifications/announcer";
+  import { setTrayUnreadNotifications, showListNotification } from "$lib/api/notifications";
+  import { getChatQuietStatus } from "$lib/chat/notifications/quiet-status.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
   import { parseChatChangeNotification } from "$lib/chat/validation";
   import type { ChatBehaviorPreferences } from "$lib/chat/contracts";
@@ -378,6 +390,77 @@
   let shellStartupMs = $state<number | null>(null);
   let startupMemorySnapshot = $state<StartupMemorySnapshot>({ status: "pending" });
 
+  /**
+   * Shows desktop notifications for new rows of the notifications list that have no notification of their own, and
+   * opens their targets. Only the main window calls it.
+   *
+   * @returns A function that stops announcing and listening.
+   */
+  /** Keeps the tray item that opens the notifications list showing the unread count. */
+  function startTrayUnreadCount(): () => void {
+    return $effect.root(() => {
+      $effect(() => {
+        const unread = getNotifications().unread;
+        void setTrayUnreadNotifications(unread).catch((error: unknown) => {
+          console.error("[notifications] tray unread count failed:", error);
+        });
+      });
+    });
+  }
+
+  function startListAnnouncements(): () => void {
+    const quietStatus = getChatQuietStatus();
+    const announcer = createListAnnouncer<ReturnType<typeof setTimeout>>({
+      quietState: () => quietStatus.state,
+      refreshQuiet: () => quietStatus.refresh(),
+      setTimer: (callback, timeoutMs) => setTimeout(callback, timeoutMs),
+      clearTimer: (timer) => clearTimeout(timer),
+      deliver: (items) => {
+        const choices = {
+          peopleEnabled: preferences.collaborationInvitationNotificationsEnabled,
+          includeContent: preferences.collaborationNotificationIncludeContent,
+          appUpdatesEnabled: updates.autoNotifications,
+          syncEnabled: preferences.syncNotificationsEnabled,
+        };
+        const shown = announcedRows(getNotifications().stillUnread(items), choices);
+        if (shown.length === 0) return;
+        void showListNotification({
+          ...listNotificationText(t, shown, choices.includeContent),
+          playSound: true,
+        }).catch((error: unknown) => {
+          console.error("[notifications] list notification failed:", error);
+        });
+      },
+    });
+    const releaseQuiet = quietStatus.use(() => announcer.reevaluate());
+    const stopAnnouncing = getNotifications().startAnnouncing({
+      announce: (items) => announcer.push(items),
+      reset: () => announcer.reset(),
+    });
+    let disposed = false;
+    const openEvents = listen<unknown>(LIST_NOTIFICATION_OPEN_EVENT, (event) => {
+      if (disposed) return;
+      let opened: ListNotificationOpen;
+      try {
+        opened = parseListNotificationOpen(event.payload);
+      } catch (error: unknown) {
+        console.error("[notifications] opened list notification was malformed:", error);
+        return;
+      }
+      if (opened.rowKey !== null) getNotifications().markReadByKey(opened.rowKey);
+      if (opened.target.kind === "list") getNotificationsLauncher().open();
+      else openNotificationTarget(opened.target);
+    });
+    return () => {
+      disposed = true;
+      stopAnnouncing();
+      releaseQuiet();
+      openEvents.then((unlisten) => unlisten()).catch((error: unknown) => {
+        console.error("[notifications] list notification listener failed:", error);
+      });
+    };
+  }
+
   /** Claims received invitations from the native notice ledger; null outside the main window. */
   let invitationNoticeClaims: NoticeClaimRunner | null = null;
 
@@ -388,6 +471,8 @@
     const invitations = getInvitations();
     invitations.start();
     const stopNotifications = getNotifications().start();
+    const stopListAnnouncements = startListAnnouncements();
+    const stopTrayUnreadCount = startTrayUnreadCount();
     const claims = createNoticeClaimRunner({
       claim: claimInvitationNotices,
       show: (notice) => showCollaborationNotification({
@@ -423,6 +508,8 @@
       disposed = true;
       claims.dispose();
       invitationNoticeClaims = null;
+      stopListAnnouncements();
+      stopTrayUnreadCount();
       stopNotifications();
       stopJoined();
       unsubscribeVault();
@@ -606,6 +693,7 @@
           console.error("Ignored an invalid Chat notification target:", e);
           return;
         }
+        if (target.kind === "assignment") getNotifications().markAssignmentRead(target.assignmentId);
         void openChatNotification(target)
           .catch((e) => console.error("Failed to open a Chat notification:", e));
       })

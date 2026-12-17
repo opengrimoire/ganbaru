@@ -20,7 +20,7 @@ export const focusAndShortcuts = {
     idlePauseDefault: "Pausa por inactividad predeterminada",
     idlePauseDefaultDescription:
       "Activa Pausar por inactividad para eventos Pomodoro nuevos",
-    notificationHeading: "Notificación",
+    backgroundHeading: "Ejecución en segundo plano",
     androidBackgroundUnavailable:
       "Los ajustes de segundo plano de Android no están disponibles temporalmente.",
     androidAutostart: "Inicio automático en segundo plano",

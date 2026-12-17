@@ -1063,11 +1063,14 @@ export async function syncNow(): Promise<void> {
 
 /**
  * Tells the phone's sync service whether the app is visible. A phone serves other enrolled
- * members only while it is in the foreground; hiding the app stops that listener.
+ * members only while it is in the foreground; hiding the app stops that listener. Coming to the
+ * foreground also removes the system notifications for rows of the notifications list.
  * @param visible Whether the app is in the foreground.
+ * @returns Whether one of those notifications opened the app, so it shows the notifications list.
  */
-export async function setSyncForeground(visible: boolean): Promise<void> {
-  await invoke("sync_set_foreground", { visible });
+export async function setSyncForeground(visible: boolean): Promise<{ openNotifications: boolean }> {
+  const report = readRecord(await invoke<unknown>("sync_set_foreground", { visible }), "foreground report");
+  return { openNotifications: readBoolean(report.openNotifications, "foreground report.openNotifications") };
 }
 
 export async function setSyncPaused(paused: boolean): Promise<void> {

@@ -2,7 +2,7 @@ import type { ChatChannelId, ChatReplyThreadId, ChatWorkAssignmentId } from "$li
 import { readEnum, readIdentifier, readNullable, readRecord, readString } from "$lib/chat/validation/readers";
 import type { ChatAttentionKind, ChatAttentionSignal, ChatNotificationDelivery } from "./gate";
 
-const CHAT_NOTIFICATION_TARGET_KINDS = ["assignment", "reviewQueue", "message"] as const;
+const CHAT_NOTIFICATION_TARGET_KINDS = ["assignment", "notifications", "message"] as const;
 /** Longest direct conversation title a message target carries, in bytes, as the native side bounds it. */
 export const MAX_TARGET_TITLE_BYTES = 256;
 
@@ -34,7 +34,7 @@ export type ChatNotificationTarget =
     replyThreadId: ChatReplyThreadId;
     assignmentId: ChatWorkAssignmentId;
   }
-  | { kind: "reviewQueue" }
+  | { kind: "notifications" }
   | {
     kind: "message";
     projectId: string;
@@ -111,7 +111,7 @@ export function chatNotificationText(
     title: labels.summaryTitle(delivery.signals.length),
     body: labels.list(parts),
     openLabel: labels.openList,
-    target: { kind: "reviewQueue" },
+    target: { kind: "notifications" },
   };
 }
 
@@ -146,7 +146,7 @@ function parseMessageTarget(record: Record<string, unknown>, label: string): Cha
 export function parseChatNotificationTarget(value: unknown, label = "Chat notification target"): ChatNotificationTarget {
   const record = readRecord(value, label);
   const kind = readEnum(record.kind, CHAT_NOTIFICATION_TARGET_KINDS, `${label}.kind`);
-  if (kind === "reviewQueue") return { kind };
+  if (kind === "notifications") return { kind };
   if (kind === "message") return parseMessageTarget(record, label);
   return {
     kind,

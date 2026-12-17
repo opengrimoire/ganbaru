@@ -227,6 +227,12 @@ describe("parseChatReviewQueue", () => {
     kind: "review",
     projectId: "project:alpha",
     projectName: "Alpha",
+    projectPicture: {
+      color: 4,
+      iconName: "rocket",
+      iconShown: true,
+      image: { path: "project-icons/alpha.png", centerX: 2500, centerY: 5000, zoom: 20000, shown: false },
+    },
     channelId: "channel:general",
     channelName: "general",
     replyThreadId: "reply-thread:review",
@@ -249,6 +255,14 @@ describe("parseChatReviewQueue", () => {
       failureCount: 7,
       truncated: true,
     });
+  });
+
+  it("reads a queue from a native build that sends no project picture as one without a picture", () => {
+    const { projectPicture: _picture, ...older } = review;
+    expect(parseChatReviewQueue({ items: [older], total: 1, failureCount: 0, truncated: false }).items[0]!.projectPicture)
+      .toEqual({ color: null, iconName: null, iconShown: false, image: null });
+    expect(() => parseChatReviewQueue({ items: [{ ...review, projectPicture: { ...review.projectPicture, iconShown: "yes" } }], total: 1, failureCount: 0, truncated: false }))
+      .toThrow("iconShown");
   });
 
   it("refuses unknown kinds, negative counts, and missing ids", () => {

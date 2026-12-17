@@ -19,13 +19,6 @@
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
 
   /** Settings > Profile: names and picture save as soon as they change, followed by the contact code settings. */
-  let {
-    notificationsAvailable = true,
-  }: {
-    /** Whether this platform shows invitation notifications, so their settings appear. */
-    notificationsAvailable?: boolean;
-  } = $props();
-
   const notes = getNotes();
   const { t } = getLocalization();
   const PROFILE_AVATAR_SIZE = 40;
@@ -178,6 +171,6 @@
       {/if}
     </section>
 
-    <ContactCodeSettings {notificationsAvailable} />
+    <ContactCodeSettings />
   </div>
 </div>

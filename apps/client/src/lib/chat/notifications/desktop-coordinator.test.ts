@@ -22,6 +22,7 @@ function item(id: string, kind: ChatReviewQueueKind): ChatReviewQueueItemRead {
     kind,
     projectId: "project:one",
     projectName: "One",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId: "channel:one",
     channelName: "general",
     replyThreadId: `reply-thread:${id}`,

@@ -18,7 +18,7 @@
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import ChatAppAgentSettings from "./ChatAppAgentSettings.svelte";
 
-  /** Chat behavior preferences as the general, agents, terminal, and notification sections of Chat settings. */
+  /** Chat behavior preferences as the general, agents, and terminal sections of Chat settings. */
   const localization = getLocalization();
   const { t } = localization;
   const chat = getChat();
@@ -145,19 +145,6 @@
           onReset={() => reset("terminalScrollbackLines")}
         />
         <SwitchField label={t("settings.chat.behavior.confirmPaste")} description={t("settings.chat.behavior.confirmPasteDescription")} checked={behavior.confirmMultilineTerminalPaste} disabled={saving} onChange={(value) => void update({ confirmMultilineTerminalPaste: value })} />
-      </div>
-    </section>
-
-    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
-
-    <section class="flex flex-col gap-4">
-      <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.chat.behavior.notificationsHeading")}</h2>
-      <div class="flex flex-col gap-3">
-        <SwitchField label={t("settings.chat.behavior.notifyWaiting")} description={t("settings.chat.behavior.notifyWaitingDescription")} checked={behavior.notifyWaitingForYou} disabled={saving} onChange={(value) => void update({ notifyWaitingForYou: value })} />
-        <SwitchField label={t("settings.chat.behavior.notifyReview")} description={t("settings.chat.behavior.notifyReviewDescription")} checked={behavior.notifyReviewReady} disabled={saving} onChange={(value) => void update({ notifyReviewReady: value })} />
-        <SwitchField label={t("settings.chat.behavior.notifyFailures")} description={t("settings.chat.behavior.notifyFailuresDescription")} checked={behavior.notifyFailures} disabled={saving} onChange={(value) => void update({ notifyFailures: value })} />
-        <SwitchField label={t("settings.chat.behavior.notificationContent")} description={t("settings.chat.behavior.notificationContentDescription")} checked={behavior.notificationIncludeContent} disabled={saving} onChange={(value) => void update({ notificationIncludeContent: value })} />
-        <SwitchField label={t("settings.chat.behavior.announceBackground")} description={t("settings.chat.behavior.announceBackgroundDescription")} checked={behavior.announceBackgroundWork} disabled={saving} onChange={(value) => void update({ announceBackgroundWork: value })} />
       </div>
     </section>
   {:else}

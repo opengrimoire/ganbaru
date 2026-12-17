@@ -280,6 +280,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notifications::android::mobile_notification_ensure_quick_note_channel,
             notifications::android::mobile_notification_background_execution_status,
             notifications::android::mobile_notification_exact_alarm_status,
+            notifications::notifications_save_phone_labels,
             notifications::android::mobile_notification_open_background_execution_settings,
             notifications::android::mobile_notification_open_exact_alarm_settings,
             notifications::android::mobile_notification_open_settings,

@@ -13,7 +13,8 @@ export const general = {
     focus: "Focus",
     music: "Music",
     distractions: "Distractions",
-    data: "Data & Sync",
+    data: "Sync",
+    notifications: "Notifications",
     shortcuts: "Shortcuts",
     about: "About",
   },
@@ -127,8 +128,11 @@ export const general = {
       `${versions} ${versions === 1 ? "version" : "versions"} using ${storage} will be permanently removed. Project-specific retention settings are not affected.`,
     historyRetentionUpdateFailed: "Could not update version history retention.",
   },
+  syncNotifications: {
+    enable: "Notify me about sync and backups",
+    enableDescription: "Shows a notification for sync conflicts, recovery kit reminders, and failed backups on this device",
+  },
   notesNotifications: {
-    heading: "Notifications",
     enable: "Enable mention notifications",
     enableDescription:
       "Deliver reminder, user mention, and task mention notifications from this device only",

@@ -28,7 +28,6 @@ export const chatSettings = {
     idleTimeoutDescription: "Detiene una sesión de proveedor sin uso tras este tiempo",
     confirmPaste: "Confirmar pegado multilínea en terminal",
     confirmPasteDescription: "Pregunta antes de pegar más de una línea",
-    notificationsHeading: "Notificaciones",
     notifyWaiting: "Notificar cuando el trabajo o un mensaje te espera",
     notifyWaitingDescription: "Cuando un agente necesita una respuesta o una aprobación, o alguien te menciona o te escribe",
     notifyReview: "Notificar cuando el trabajo está listo para revisar",

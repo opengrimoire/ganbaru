@@ -7,12 +7,10 @@
     DEFAULT_FOCUS_BREAK_END_WARNING_SECONDS,
     DEFAULT_FOCUS_BREAK_EXTENSION_LIMIT,
     DEFAULT_FOCUS_BREAK_FINISHED_REPEAT_SECONDS,
-    DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES,
     FOCUS_BREAK_END_ESC_PRESS_OPTIONS,
     FOCUS_BREAK_EXTENSION_LIMIT_OPTIONS,
     FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS,
     FOCUS_BREAK_SOUND_INTERVAL_SECONDS_OPTIONS,
-    FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_OPTIONS,
   } from "$lib/stores/preference-options";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
@@ -64,13 +62,6 @@
     })),
   ]);
 
-  const pausedFocusWarningOptions = $derived<SelectOption[]>(
-    FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_OPTIONS.map((minutes) => {
-      if (minutes === 0) return { value: String(minutes), label: t("settings.focus.optionNone") };
-      return { value: String(minutes), label: t("settings.focus.everyMinutes", minutes) };
-    }),
-  );
-
   let showDisableIdlePauseConfirm = $state(false);
   let showDisableBreakEndConfirm = $state(false);
   let showDisableBreakExtensionConfirm = $state(false);
@@ -121,12 +112,6 @@
     if (!Number.isFinite(limit)) return;
     preferences.setFocusBreakExtensionLimit(limit);
     showDisableBreakExtensionConfirm = false;
-  }
-
-  function handlePausedFocusWarningChange(value: string): void {
-    const minutes = Number(value);
-    if (!Number.isFinite(minutes)) return;
-    preferences.setFocusPauseNotificationIntervalMinutes(minutes);
   }
 
   function handleIdlePauseDefaultChange(checked: boolean): void {
@@ -198,23 +183,16 @@
     </div>
   </section>
 
-  <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+  {#if backgroundExecutionSettings}
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
-  <section class="flex flex-col gap-4">
-    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.focus.notificationHeading")}</h2>
-    <div class="flex flex-col gap-3">
-      <Select
-        label={t("settings.focus.pausedFocusWarning")}
-        description={t("settings.focus.pausedFocusWarningDescription")}
-        value={String(preferences.focusPauseNotificationIntervalMinutes)}
-        options={pausedFocusWarningOptions}
-        onChange={handlePausedFocusWarningChange}
-        canReset={preferences.focusPauseNotificationIntervalMinutes !== DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES}
-        onReset={() => preferences.resetFocusPauseNotificationIntervalMinutes()}
-      />
-      {@render backgroundExecutionSettings?.()}
-    </div>
-  </section>
+    <section class="flex flex-col gap-4">
+      <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.focus.backgroundHeading")}</h2>
+      <div class="flex flex-col gap-3">
+        {@render backgroundExecutionSettings()}
+      </div>
+    </section>
+  {/if}
 
   <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 

@@ -17,7 +17,7 @@ use ganbaru_collaboration::limits::{MAX_TITLE_BYTES, MAX_TRANSFER_OFFER_LIFETIME
 use ganbaru_collaboration::{
     GrantSource, MemberStatus, SenderStanding, TakingDevice, TransferAnswer, TransferOffer,
     TransferOfferId, members_of_space, read_transfer_answer, read_transfer_offer, scope_of_space,
-    shows_name, transfer_answer_message, transfer_answer_offer, transfer_offer_message,
+    transfer_answer_message, transfer_answer_offer, transfer_offer_message,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_sync_contracts::ids::hex;
@@ -71,7 +71,9 @@ pub struct TransferOfferView {
     /// The item's title as this vault holds it, cut to the invitation title bound; absent for
     /// a conversation or an item this vault does not hold.
     title: Option<String>,
-    /// The other person's contact name, when one is stored.
+    /// The project the item belongs to on this device, when it is held here.
+    project: Option<super::scoped::ScopeProjectView>,
+    /// The other person's name: their contact name, else the name they publish to a shared space.
     other_name: Option<String>,
     offered_at: Option<String>,
     expires_at: Option<String>,
@@ -630,10 +632,13 @@ pub(super) async fn list_offers(
             .await
             .map_err(CollaborationError::Failed)?
             .map(|title| bounded_title(&title));
-        let other_name = contact_store::contact_by_key(pool, &other.to_text())
-            .await?
-            .map(|contact| contact.display_name)
-            .filter(|name| shows_name(name));
+        let project = match &scope {
+            Some((kind, root_key)) => super::scoped::scope_project(pool, *kind, root_key)
+                .await
+                .map_err(CollaborationError::Failed)?,
+            None => None,
+        };
+        let other_name = contact_store::known_person_name(pool, &other).await?;
         views.push(TransferOfferView {
             offer_id: hex(stored.offer.id.as_bytes()),
             direction: stored.direction.as_str(),
@@ -648,6 +653,7 @@ pub(super) async fn list_offers(
             owner_key: stored.owner.to_text(),
             candidate_key: stored.offer.candidate.to_text(),
             title,
+            project,
             other_name,
             offered_at: time_text(stored.offer.offered_at_ms),
             expires_at: time_text(stored.offer.expires_at_ms),

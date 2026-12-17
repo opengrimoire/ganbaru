@@ -1596,6 +1596,33 @@ impl ChatReviewQueueKind {
     }
 }
 
+/// What a project draws as its avatar: its color with an image or an icon over it, or its initials.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProjectPictureRead {
+    /// The project's event palette slot, `None` for the default color.
+    pub color: Option<u8>,
+    /// A Lucide name, or `emoji:` followed by an emoji; `None` for no icon.
+    pub icon_name: Option<String>,
+    /// Whether the icon shows instead of the initials.
+    pub icon_shown: bool,
+    /// The project's image, `None` for no image.
+    pub image: Option<ChatProjectImageRead>,
+}
+
+/// A project image with its square crop, in ten thousandths of the image.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProjectImageRead {
+    /// Managed path, `project-icons/{file}`.
+    pub path: String,
+    pub center_x: i64,
+    pub center_y: i64,
+    pub zoom: i64,
+    /// Whether the image shows instead of the icon or the initials.
+    pub shown: bool,
+}
+
 /// One assignment that waits for the person, in any channel of any project.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1606,6 +1633,8 @@ pub struct ChatReviewQueueItemRead {
     pub kind: ChatReviewQueueKind,
     pub project_id: String,
     pub project_name: String,
+    /// What the project draws as its avatar.
+    pub project_picture: ChatProjectPictureRead,
     pub channel_id: ChatChannelId,
     pub channel_name: String,
     pub reply_thread_id: ChatReplyThreadId,

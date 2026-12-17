@@ -117,6 +117,19 @@ pub(crate) async fn quiet_reading_at<R: Runtime>(
     reading_in_zone(&preferences, activity, now_ms, &zone)
 }
 
+/// Whether `preferences` or the Focus phase `activity` keep this device quiet at `now_ms`, in the
+/// device zone. Used where no Tauri runtime runs, as in a background pass.
+#[cfg(any(mobile, test))]
+pub(crate) fn quiet_at(
+    preferences: &QuietPeriodPreferences,
+    activity: Option<FocusPhaseActivity>,
+    now_ms: i64,
+) -> ChatResult<bool> {
+    let zone = ganbaru_civil_time::system_zone().map_err(local_time_error)?;
+    let reading = reading_in_zone(preferences, activity, now_ms, &zone)?;
+    Ok(matches!(reading.state, QuietPeriodState::Quiet { .. }))
+}
+
 /// This device's quiet state now, with its end as an instant. Repeating scheduled messages,
 /// notifications, and budget warnings hold for it.
 pub(crate) async fn current_quiet_state<R: Runtime>(

@@ -2,14 +2,14 @@
 
 Status: Implemented in source. Delivery between people and devices shares the pending physical acceptance of [sync](../data/sync.md) and [collaboration](collaboration/README.md).
 
-The notifications button gathers what waits for the person in one place, so an invitation or a mention missed as a system notification is still found later. It sits in the title bar on desktop and in the bottom bar on Android, with a dot while something is unread. The title bar button can be hidden like the other title bar controls, and only the window the app starts with has it. Ctrl+Shift+N opens or closes the list, also while the button is hidden.
+The notifications button gathers what waits for the person in one place, so an invitation or a mention missed as a system notification is still found later. It sits in the title bar on desktop, and on Android it is a page in the bottom bar; either way the button shows a dot while something is unread. The title bar button can be hidden like the other title bar controls, and only the window the app starts with has it. Ctrl+Shift+N opens or closes the list, also while the button is hidden. On desktop the tray menu also opens it, from an item that reads "Notifications (3)" while three rows are unread.
 
 ## The list
 
-- Each row is one short line that says what happened, with who or where under it and how long ago.
+- Each row is one short line that says what happened, with a second line that says what or where, naming the project in parentheses after a channel, page, or direct message that belongs to one, and how long ago. Standing conditions such as an unsaved recovery kit, a conflict, or an available update record no moment of their own, so they show when this device first listed them. A person is named by their contact name, else by the name they publish to a shared space, so people met through a shared project are named without being contacts. A row about a person or a Chat agent shows their avatar with a small badge: the avatar of the project the row happens in, or its kind when it belongs to no project this device holds, such as an invitation not yet accepted. Any other row shows a tile in its kind's own color.
 - Unread rows come first, then newest first.
-- Selecting a row marks it as read, closes the list, and opens the place where the person acts on it. Read all marks every row as read without opening anything.
-- Reading never resolves anything. A row leaves the list when what it names is settled: the invitation is answered, the conflict is resolved, the update is installed. Mentions and messages leave after seven days.
+- Selecting a row marks it as read, closes the list, and opens the place where the person acts on it. Mark all as read reads every row without opening anything. Read rows look dimmer than unread ones and can be hidden, a choice each device remembers. A settings button next to these opens Settings > Notifications. Opening a row's system notification reads it too. A message row is read once its message is read in Chat, and a Notes mention once its page is on screen in the focused window.
+- Reading never resolves anything. A row leaves the list when what it names is settled: the invitation is answered, the conflict is resolved, the update is installed. Unread messages from one conversation share a row that counts them. Mentions and messages leave after seven days.
 - Read state belongs to each device and vault. It does not sync.
 - A source that cannot be read shows an error with a retry under the rows of the other sources.
 
@@ -21,10 +21,10 @@ The notifications button gathers what waits for the person in one place, so an i
 | People waiting for approval to join, and offers to take over a shared space (desktop) | Settings > Contacts > Invitations |
 | Contact requests received | Settings > Contacts |
 | Chat mentions and direct messages from other people | The message |
-| Agent work that needs an answer or a review | The reply thread, or the review queue |
+| Agent work that needs an answer or a review | The reply thread; a summary of several opens this list |
 | Mentions of the person in Notes | The block |
-| Sync conflicts, late changes, contested authority, and a recovery kit not saved yet | Settings > Data |
-| A failed automatic backup | Settings > Data |
+| Sync conflicts, late changes, contested authority, and a recovery kit not saved yet | Settings > Sync |
+| A failed automatic backup | Settings > Sync |
 | A new version of the app | Settings > About |
 
 Linux, Windows, and Android list the same kinds, except the ones only the desktop that shares a space can act on. On Android the app update is listed only in the directly installed release APK, since other builds cannot install it.
@@ -38,4 +38,4 @@ A kind belongs here only when it is rare, still matters hours later, and has a p
 - Sync progress, unreachable devices, and devices on another version, which the devices control shows.
 - Provider CLI updates, which arrive almost daily and have the updates indicator in the title bar.
 
-System notifications are separate: their own settings decide whether they show, and turning one off does not remove its kind from this list. Android shows no system notification for Chat and Notes mentions, so there the list is the only place that gathers them.
+System notifications are separate: Settings > Notifications decides whether they show, gathering the Chat, Notes, invitation, sync, and Focus switches and the quiet periods (Android shows the Chat message, Notes mention, and Focus switches and the quiet periods there), and turning one off does not remove its kind from this list. On desktop, the kinds without a system notification of their own (join approvals, ownership offers, contact requests, sync conflicts, recovery kit and anchor items, backup failures, and app updates) post one when a new unread row appears: once per row on each device, never for rows that were already there, held during Focus and quiet periods, and grouped into one notification when several arrive together. Rows about another person follow the invitation notification switch and name nobody unless notification content is allowed; sync, recovery, and backup rows follow a sync switch of each device. On Android, Chat mentions and direct messages and Notes person mentions post a system notification after a background sync pass finds them, also while the app is closed: one per conversation counting its unread messages, and one per Notes mention. They follow the same switches and content settings, are held during Focus and quiet periods, are never posted for rows the phone already had when it first ran this or while the app is open, disappear when their row is read on any device, and opening one shows the notifications list. The other kinds have no system notification on Android.

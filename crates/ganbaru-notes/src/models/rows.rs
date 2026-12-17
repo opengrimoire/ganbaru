@@ -171,6 +171,10 @@ pub struct NoteMentionNotificationRow {
     pub source_id: String,
     pub page_id: String,
     pub page_title: String,
+    /// The name of the project the page belongs to, `None` for a page outside every project.
+    pub project_name: Option<String>,
+    #[sqlx(flatten)]
+    pub project_picture: NoteMentionProjectPictureRow,
     pub block_id: Option<String>,
     pub comment_id: Option<String>,
     pub kind: String,
@@ -187,6 +191,20 @@ pub struct NoteMentionNotificationRow {
     pub last_edited_time: String,
     /// The current local user muted this page or discussion, so delivery stays silent.
     pub suppressed: bool,
+}
+
+/// The picture columns of the project a mentioned page belongs to, all `None` for a page outside
+/// every project.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct NoteMentionProjectPictureRow {
+    pub project_color: Option<i64>,
+    pub project_icon_name: Option<String>,
+    pub project_icon_enabled: Option<bool>,
+    pub project_image_path: Option<String>,
+    pub project_image_center_x: Option<i64>,
+    pub project_image_center_y: Option<i64>,
+    pub project_image_zoom: Option<i64>,
+    pub project_image_enabled: Option<bool>,
 }
 
 #[derive(Clone, Serialize, sqlx::FromRow)]

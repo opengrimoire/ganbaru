@@ -50,7 +50,7 @@ export function mobileSurfaces(): ProbedSurface[] {
     { id: "mobile:tab-switcher", scope: SHELL_SCOPE, open: () => press("[data-mobile-tabs-button]"), close: goBack },
     { id: "mobile:calendar:return", scope: SECTION_SCOPE, open: () => pressBar("calendar") },
     { id: "mobile:focus-menu", scope: SHELL_SCOPE, open: () => press("[data-mobile-pomodoro-trigger]"), close: goBack },
-    { id: "mobile:notifications", scope: SHELL_SCOPE, open: () => press("[data-mobile-notifications-trigger]"), close: goBack },
+    { id: "mobile:notifications", scope: SHELL_SCOPE, open: () => pressBar("notifications"), close: goBack },
     ...pages,
   ];
 }

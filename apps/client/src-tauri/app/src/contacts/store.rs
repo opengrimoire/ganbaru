@@ -391,6 +391,26 @@ where
     Ok(row.map(|(name, hue)| (name, palette_color_of_hue(hue))))
 }
 
+/// The name this vault knows a person by: the contact name when they are a contact, else the name
+/// they publish in the member directory of a shared space this vault holds, so people met through
+/// a shared space are named without being contacts. `None` when neither gives a name fit to show.
+pub(crate) async fn known_person_name(
+    pool: &SqlitePool,
+    person: &PersonPublicKey,
+) -> Result<Option<String>, String> {
+    let contact = contact_by_key(pool, &person.to_text())
+        .await?
+        .map(|contact| contact.display_name)
+        .filter(|name| ganbaru_collaboration::shows_name(name));
+    if contact.is_some() {
+        return Ok(contact);
+    }
+    Ok(member_directory_entry(pool, person)
+        .await?
+        .map(|(name, _)| name)
+        .filter(|name| ganbaru_collaboration::shows_name(name)))
+}
+
 #[cfg(test)]
 pub(crate) async fn contact_by_id<'e, E>(
     executor: E,

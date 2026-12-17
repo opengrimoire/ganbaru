@@ -15,7 +15,7 @@ export const focusAndShortcuts = {
     idleThresholdDescription: "Pause focus after this much inactivity",
     idlePauseDefault: "Idle pause by default",
     idlePauseDefaultDescription: "Turns on Pause on inactivity for new Pomodoro events",
-    notificationHeading: "Notification",
+    backgroundHeading: "Running in the background",
     androidBackgroundUnavailable: "Android background settings are temporarily unavailable.",
     androidAutostart: "Background autostart",
     androidAutostartDescription:

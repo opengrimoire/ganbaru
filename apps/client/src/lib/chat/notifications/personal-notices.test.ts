@@ -21,6 +21,7 @@ function notice(id: string, overrides: Partial<ChatPersonalNotice> = {}): ChatPe
     authorName: "Bob",
     preview: `Message ${id}`,
     createdAt: "2026-11-12T10:00:00.000Z",
+    unreadCount: 1,
     ...overrides,
   };
 }
@@ -97,6 +98,20 @@ describe("personal notice coordinator", () => {
     test.coordinator.refresh();
     await settle();
     expect(test.delivered).toEqual([["new"]]);
+  });
+
+  it("carries the still unread messages of the previous notification into the next one", async () => {
+    const test = start();
+    await settle();
+    test.coordinator.refresh();
+    await settle();
+    for (const native of [["a"], ["b", "a"], ["c", "b"], ["d", "c", "b"]]) {
+      test.native = native.map((id) => notice(id));
+      if (native[0] === "d") test.visible.add("b");
+      test.coordinator.refresh();
+      await settle();
+    }
+    expect(test.delivered).toEqual([["a"], ["b", "a"], ["c", "b"], ["d", "c"]]);
   });
 
   it("does not notify a message whose place the person is looking at", async () => {

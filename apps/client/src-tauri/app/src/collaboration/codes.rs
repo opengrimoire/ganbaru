@@ -116,8 +116,12 @@ pub struct PendingApprovalView {
     scope_kind: &'static str,
     root_key: String,
     title: String,
+    /// The project the item belongs to on this device, when it is held here.
+    project: Option<super::scoped::ScopeProjectView>,
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
+    /// When the redemption arrived, `None` once it was approved.
+    redeemed_at: Option<String>,
     /// The invitation an approval issued that has not reached the redeemer's mailbox, with
     /// its pasteable text; absent before the invitation is issued.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1062,13 +1066,17 @@ pub(super) async fn pending_approvals(
         if !records.issued_code_here(&id, device_id) {
             continue;
         }
-        let (state, redeemer, card) = match &record.state {
-            CodeState::Redeemed { redeemer, .. } if record.is_open(now_ms) => (
+        let (state, redeemer, card, redeemed_at_ms) = match &record.state {
+            CodeState::Redeemed {
+                redeemer,
+                redeemed_at_ms,
+            } if record.is_open(now_ms) => (
                 "redeemed",
                 redeemer.card.public_key,
                 Some(redeemer.as_ref()),
+                Some(*redeemed_at_ms),
             ),
-            CodeState::Approved { redeemer } => ("approved", *redeemer, None),
+            CodeState::Approved { redeemer } => ("approved", *redeemer, None, None),
             _ => continue,
         };
         let Some(offer) = load_offer(pool, &id, now_ms).await? else {
@@ -1100,10 +1108,11 @@ pub(super) async fn pending_approvals(
                 let name = &card.card.display_name;
                 shows_name(name).then(|| name.clone())
             }
-            None => contact_store::contact_by_key(pool, &redeemer.to_text())
-                .await?
-                .map(|contact| contact.display_name),
+            None => contact_store::known_person_name(pool, &redeemer).await?,
         };
+        let project = super::scoped::scope_project(pool, offer.target.kind, &offer.target.root_key)
+            .await
+            .map_err(CollaborationError::Failed)?;
         views.push(PendingApprovalView {
             code_id: code_id_text(&id),
             state,
@@ -1113,8 +1122,10 @@ pub(super) async fn pending_approvals(
             scope_kind: offer.target.kind.as_str(),
             root_key: offer.target.root_key,
             title: offer.title,
+            project,
             capabilities: capability_names(offer.capabilities),
             access_ends_at,
+            redeemed_at: redeemed_at_ms.and_then(time_text),
             invitation,
         });
     }

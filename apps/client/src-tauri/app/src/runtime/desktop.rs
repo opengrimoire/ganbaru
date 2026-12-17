@@ -594,6 +594,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             notifications::desktop::show_notes_notification,
             notifications::desktop::show_chat_notification,
             notifications::desktop::show_collaboration_notification,
+            notifications::desktop::show_list_notification,
+            tray::tray_set_unread_notifications,
             notifications::desktop::show_project_task_notification,
             notifications::desktop::show_quick_note_notification,
             notifications::desktop::show_benchmark_notification,

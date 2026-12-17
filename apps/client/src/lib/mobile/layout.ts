@@ -88,49 +88,6 @@ export function mobileTopBarPanelGeometry({
   };
 }
 
-export interface MobileBottomBarPanelGeometryInput extends MobileCenteredPanelGeometryInput {
-  anchorTop: number;
-  desiredHeight: number;
-  viewportTop: number;
-  viewportHeight: number;
-  gap?: number;
-}
-
-export interface MobileBottomBarPanelGeometry extends MobileCenteredPanelGeometry {
-  /** Viewport coordinate of the panel's bottom edge, which rests just above its trigger. */
-  bottom: number;
-  /** The most height the panel may take above its trigger. */
-  height: number;
-}
-
-/** Place a mobile utility panel above its bottom-bar trigger within the visible viewport. */
-export function mobileBottomBarPanelGeometry({
-  anchorTop,
-  desiredHeight,
-  viewportTop,
-  viewportHeight,
-  gap = 4,
-  ...horizontalInput
-}: MobileBottomBarPanelGeometryInput): MobileBottomBarPanelGeometry {
-  const horizontal = mobileCenteredPanelGeometry(horizontalInput);
-  const safeViewportTop = Number.isFinite(viewportTop) ? viewportTop : 0;
-  const safeViewportHeight = finiteNonNegative(viewportHeight);
-  const safeInset = Math.min(
-    finiteNonNegative(horizontalInput.inset ?? 8),
-    safeViewportHeight / 2,
-  );
-  const topBound = safeViewportTop + safeInset;
-  const bottomBound = safeViewportTop + safeViewportHeight - safeInset;
-  const safeAnchorTop = Number.isFinite(anchorTop) ? anchorTop : bottomBound;
-  const bottom = clamp(safeAnchorTop - finiteNonNegative(gap), topBound, bottomBound);
-
-  return {
-    ...horizontal,
-    bottom,
-    height: Math.min(finiteNonNegative(desiredHeight), Math.max(0, bottom - topBound)),
-  };
-}
-
 export interface MobileSidePanelGeometryInput {
   /** Viewport coordinate of the trigger's left edge; the panel ends just before it. */
   anchorLeft: number;

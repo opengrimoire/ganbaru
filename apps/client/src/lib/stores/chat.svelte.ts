@@ -76,7 +76,7 @@ import {
 } from "$lib/stores/chat/organizational-controller.svelte";
 import { ChatCommunicationController } from "$lib/stores/chat/communication-controller.svelte";
 import { ChatReviewQueueController } from "$lib/stores/chat/review-queue-controller.svelte";
-import { channelNeedsVisit, type ChatBatchAcceptSummary } from "$lib/chat/review-queue/model";
+import { channelNeedsVisit } from "$lib/chat/review-queue/model";
 import { ChatTimelineController } from "$lib/stores/chat/timeline-controller.svelte";
 import { ExactExecutionReadCache, type ExactExecutionRead } from "$lib/chat/timeline/reply-thread-model";
 import {
@@ -232,14 +232,8 @@ class ChatSharedState {
     this.archivedAgents = archivedAgents;
     return true;
   }
-  /** The vault-wide queue of work that waits for the person, which every pane's rail shows. */
-  readonly reviewQueue = new ChatReviewQueueController({
-    onReviewed: (channelIds) => {
-      const changes = chatWindowChanges({ channelIds });
-      publishChatChanges(changes);
-      for (const store of paneStores.all()) store.refreshFromOtherPane(changes);
-    },
-  });
+  /** The vault-wide queue of work that waits for the person, which the notifications list shows. */
+  readonly reviewQueue = new ChatReviewQueueController();
 }
 
 const shared = new ChatSharedState();
@@ -1541,13 +1535,6 @@ export class ChatStore {
     return () => isNewest() && channelRequest === this.channelSelectionRequest;
   }
 
-  /**
-   * Accepts the selected reviews of the queue against the revisions it showed, then rereads the queue. Work that
-   * changed since then is counted as stale and stays in the queue.
-   */
-  async acceptReviewItems(assignmentIds: readonly ChatWorkAssignmentId[]): Promise<ChatBatchAcceptSummary> {
-    return shared.reviewQueue.acceptReviewItems(assignmentIds);
-  }
 
   /**
    * Rereads the vault-wide review queue and resolves once the read settled; a failure sets `reviewQueueError`.

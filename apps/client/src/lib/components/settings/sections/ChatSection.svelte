@@ -6,7 +6,6 @@
   import ChatBehaviorSettings from "$lib/components/settings/chat/ChatBehaviorSettings.svelte";
   import ChatBrowserPreviewSettings from "$lib/components/settings/chat/ChatBrowserPreviewSettings.svelte";
   import ChatDiagnosticsSettings from "$lib/components/settings/chat/ChatDiagnosticsSettings.svelte";
-  import ChatQuietPeriodsSettings from "$lib/components/settings/chat/ChatQuietPeriodsSettings.svelte";
   import ChatSyncConflicts from "$lib/components/settings/chat/ChatSyncConflicts.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -51,8 +50,6 @@
   <div class="flex flex-col gap-6 pb-4">
     <ChatSyncConflicts />
     <ChatBehaviorSettings />
-    {@render separator()}
-    <ChatQuietPeriodsSettings />
     {@render separator()}
     <ChatBrowserPreviewSettings />
     {@render separator()}

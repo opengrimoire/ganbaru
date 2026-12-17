@@ -868,6 +868,23 @@ export const CHAT_REVIEW_QUEUE_KINDS = ["answer", "approval", "review", "failure
  */
 export type ChatReviewQueueKind = (typeof CHAT_REVIEW_QUEUE_KINDS)[number];
 
+/** A project's uploaded image as stored, its crop center and zoom in ten thousandths. */
+export interface ChatProjectImageRead {
+  path: string;
+  centerX: number;
+  centerY: number;
+  zoom: number;
+  shown: boolean;
+}
+
+/** What a project draws as its avatar: its color, and an icon or image on it when set. */
+export interface ChatProjectPictureRead {
+  color: number | null;
+  iconName: string | null;
+  iconShown: boolean;
+  image: ChatProjectImageRead | null;
+}
+
 /** One assignment that waits for the person, in any channel of any project. */
 export interface ChatReviewQueueItemRead {
   assignmentId: ChatWorkAssignmentId;
@@ -876,6 +893,7 @@ export interface ChatReviewQueueItemRead {
   kind: ChatReviewQueueKind;
   projectId: string;
   projectName: string;
+  projectPicture: ChatProjectPictureRead;
   channelId: ChatChannelId;
   channelName: string;
   replyThreadId: ChatReplyThreadId;

@@ -1006,19 +1006,32 @@ pub async fn notes_list_pending_mention_notifications<R: Runtime>(
 const RECENT_MENTION_WINDOW_DAYS: i64 = 7;
 
 /// Lists the recent mentions of the local person that other people wrote in Notes, newest first,
-/// leaving out people the vault blocked.
+/// leaving out people the vault blocked and naming each author as a contact or as a member of a
+/// shared space.
 #[tauri::command]
 pub async fn notes_list_recent_mentions<R: Runtime>(
     app: AppHandle<R>,
     db_url: String,
 ) -> Result<Vec<mention_notifications::RecentPersonMention>, String> {
     let pool = connect_notes(app, db_url).await?;
+    recent_mentions(&pool).await
+}
+
+/// The recent mentions of the local person that other people wrote in Notes, newest first, as
+/// [`notes_list_recent_mentions`] lists them.
+pub(crate) async fn recent_mentions(
+    pool: &sqlx::SqlitePool,
+) -> Result<Vec<mention_notifications::RecentPersonMention>, String> {
     let since = (chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
         - chrono::Duration::days(RECENT_MENTION_WINDOW_DAYS))
     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let blocked = crate::contacts::store::blocked_keys(&pool).await?;
-    let mut mentions = mention_notifications::list_recent_person_mentions(&pool, &since).await?;
+    let blocked = crate::contacts::store::blocked_keys(pool).await?;
+    let mut mentions = mention_notifications::list_recent_person_mentions(pool, &since).await?;
     mentions.retain(|mention| !blocked.contains(&mention.author.to_text()));
+    for mention in &mut mentions {
+        mention.author_name =
+            crate::contacts::store::known_person_name(pool, &mention.author).await?;
+    }
     Ok(mentions)
 }
 

@@ -1254,3 +1254,51 @@ async fn a_request_sent_from_a_member_card_reaches_its_person() {
     .unwrap();
     assert_eq!(stored, 1, "the recipient holds the request to answer");
 }
+
+#[tokio::test]
+async fn a_scope_names_the_project_it_belongs_to_with_its_picture() {
+    let pool = migrated_memory_pool().await;
+    sqlx::query(
+        "INSERT INTO projects (id, name, color, icon_name, icon_enabled)
+         VALUES ('p1', 'Garden', 12, 'sprout', 1);
+         INSERT INTO notes_folders (id, project_id, name) VALUES ('folder', 'p1', 'Plans');
+         INSERT INTO notes_pages (id, project_id, title) VALUES ('page', 'p1', 'Beds');
+         INSERT INTO notes_pages (id, title) VALUES ('loose', 'Loose');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let garden = ScopeProjectView {
+        name: "Garden".to_string(),
+        picture: ChatProjectPictureRead {
+            color: Some(12),
+            icon_name: Some("sprout".to_string()),
+            icon_shown: true,
+            image: None,
+        },
+    };
+    for (kind, root) in [
+        (ScopeKind::Project, "p1"),
+        (ScopeKind::NotesFolder, "folder"),
+        (ScopeKind::NotesPage, "page"),
+    ] {
+        assert_eq!(
+            scope_project(&pool, kind, root).await.unwrap(),
+            Some(garden.clone()),
+            "{kind:?}"
+        );
+    }
+    for (kind, root) in [
+        (ScopeKind::NotesPage, "loose"),
+        (ScopeKind::NotesPage, "missing"),
+        (ScopeKind::Project, "missing"),
+        (ScopeKind::ChatChannel, "missing"),
+        (ScopeKind::ChatConversation, "missing"),
+    ] {
+        assert_eq!(
+            scope_project(&pool, kind, root).await.unwrap(),
+            None,
+            "{kind:?} {root}"
+        );
+    }
+}

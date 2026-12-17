@@ -15,6 +15,16 @@ export const sync = {
     hub: "Tus otros dispositivos se sincronizan a través de este",
     client: "Este dispositivo se sincroniza a través de tu dispositivo principal",
   },
+  healthToast: {
+    paused: "Sincronización en pausa",
+    unreachable: "Sin conexión con tus dispositivos",
+    deviceUnreachable: (name: string) => `Sin conexión con ${name}`,
+    devicesUnreachable: (count: number) => `Sin conexión con ${count} dispositivos`,
+    updateThisDevice: "Actualiza para seguir sincronizando",
+    updateOtherDevice: "Un dispositivo necesita actualizarse",
+    recovered: "De nuevo sincronizado",
+    resumed: "Sincronización activa de nuevo",
+  },
   halted: {
     paused: "La sincronización está en pausa",
     networkClosed: "Tus dispositivos no pueden llegar a esta computadora",

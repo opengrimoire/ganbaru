@@ -78,6 +78,8 @@ pub struct InvitationView {
     scope_kind: Option<&'static str>,
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
+    /// When the inviter signed it, by the inviter's clock; `None` when it cannot be shown.
+    created_at: Option<String>,
     expires_at: String,
     state: &'static str,
     held: bool,
@@ -282,6 +284,7 @@ pub(super) async fn invitation_views(
             scope_kind: offered.scope_kind().map(scope_kind_name),
             capabilities: capability_names(offered.capabilities),
             access_ends_at: access_ends_at.flatten(),
+            created_at: time_text(offered.created_at_ms),
             expires_at,
             state: match entry.state {
                 ReceivedState::Pending => "pending",

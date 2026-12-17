@@ -730,7 +730,7 @@ describe("ChatChannelRail", () => {
     expect(selectChannel).not.toHaveBeenCalled();
   });
 
-  describe("review queue", () => {
+  describe("attention", () => {
     function mountRail(presentation: "column" | "panel" = "column"): void {
       component = mount(ChatChannelRail, {
         target,
@@ -744,52 +744,14 @@ describe("ChatChannelRail", () => {
       });
     }
 
-    it("is hidden while no work waits", async () => {
-      getChat().reviewQueue = { items: [], total: 0, failureCount: 0, truncated: false };
-      mountRail();
-      await tick();
-
-      expect(document.querySelector("[data-chat-review-queue]")).toBeNull();
-    });
-
-    it("counts the total without failures and says how many items the cap leaves out", async () => {
-      getChat().reviewQueue = {
-        items: [
-          queueItem("assignment-answer", "answer"),
-          queueItem("assignment-failure", "failure"),
-          queueItem("assignment-review", "review"),
-        ],
-        total: 206,
-        failureCount: 1,
-        truncated: true,
-      };
-      mountRail();
-      await tick();
-
-      const queue = document.querySelector<HTMLElement>("[data-chat-review-queue]");
-      expect(queue?.getAttribute("aria-label")).toBe("Needs you, 205 items");
-      expect([...queue?.querySelectorAll<HTMLElement>("[data-review-kind]") ?? []].map((row) => row.dataset.reviewKind))
-        .toEqual(["answer", "review"]);
-      expect(queue?.textContent).toContain("203 more items are not shown");
-    });
-
-    it("uses the same heading as the other sections and collapses the queue", async () => {
-      getChat().reviewQueue = { items: [queueItem("assignment-answer", "answer")], total: 1, failureCount: 0, truncated: false };
-      mountRail();
-      await tick();
-
-      const queue = document.querySelector<HTMLElement>("[data-chat-review-queue]");
-      const toggle = queue?.querySelector<HTMLButtonElement>(".section-heading .section-toggle");
-      expect(toggle?.textContent?.trim()).toBe("Needs you");
-      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-      toggle?.click();
-      await tick();
-      expect(queue?.querySelectorAll("[data-review-kind]")).toHaveLength(0);
-    });
-
-    it("stays hidden while only failures are queued, and marks the channel instead", async () => {
+    it("lists no queued work and marks channels with unread messages and unseen failures", async () => {
       const chat = getChat();
-      chat.reviewQueue = { items: [queueItem("assignment-failure", "failure")], total: 1, failureCount: 1, truncated: false };
+      chat.reviewQueue = {
+        items: [queueItem("assignment-review", "review"), queueItem("assignment-failure", "failure")],
+        total: 2,
+        failureCount: 1,
+        truncated: false,
+      };
       chat.activeChannels = [
         { ...channel("channel-general", "general"), unreadCount: 2, unreadReplyCount: 1, unseenFailure: true },
         { ...channel("channel-design", "design"), unseenFailure: true },
@@ -798,7 +760,7 @@ describe("ChatChannelRail", () => {
       mountRail();
       await tick();
 
-      expect(document.querySelector("[data-chat-review-queue]")).toBeNull();
+      expect(document.querySelector("[data-review-kind]")).toBeNull();
       const row = (id: string) => document.querySelector<HTMLElement>(`[data-chat-channel-id="${id}"]`);
       expect(row("channel-general")?.querySelector(".unread-count")?.textContent).toBe("3");
       expect(row("channel-general")?.querySelector(".unread-count")?.getAttribute("aria-label")).toBe("3 new messages");
@@ -808,32 +770,6 @@ describe("ChatChannelRail", () => {
       expect(row("channel-design")?.querySelector("[data-chat-unseen-failure]")).not.toBeNull();
       expect(row("channel-quiet")?.querySelector(".unread-count")?.textContent).toBe("3");
       expect(row("channel-quiet")?.querySelector("[data-chat-unseen-failure]")).toBeNull();
-    });
-
-    it("offers selection for reviews in the docked rail and leaves it out of the phone panel", async () => {
-      getChat().reviewQueue = {
-        items: [queueItem("assignment-review", "review"), queueItem("assignment-failure", "failure")],
-        total: 2,
-        failureCount: 1,
-        truncated: false,
-      };
-      mountRail();
-      await tick();
-
-      const docked = document.querySelector<HTMLElement>("[data-chat-review-queue]");
-      expect(docked?.querySelectorAll("input[type='checkbox']")).toHaveLength(1);
-      expect(docked?.querySelector(".queue-accept")).not.toBeNull();
-      expect(docked?.textContent).not.toContain("more item");
-
-      if (component) await unmount(component);
-      component = null;
-      mountRail("panel");
-      await tick();
-
-      const phone = document.querySelector<HTMLElement>("[data-chat-review-queue]");
-      expect(phone).not.toBeNull();
-      expect(phone?.querySelectorAll("input[type='checkbox']")).toHaveLength(0);
-      expect(phone?.querySelector(".queue-accept")).toBeNull();
     });
 
     it("marks channels whose work waits for the person and keeps working channels quiet", async () => {
@@ -884,6 +820,7 @@ function queueItem(assignmentId: string, kind: ChatReviewQueueKind): ChatReviewQ
     kind,
     projectId: "project-1",
     projectName: "Ganbaru",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId: "channel-general",
     channelName: "general",
     replyThreadId: `reply-thread-${assignmentId}`,

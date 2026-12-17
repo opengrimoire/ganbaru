@@ -25,7 +25,6 @@ export const chatSettings = {
     idleTimeoutDescription: "Stop an unused provider session after this long",
     confirmPaste: "Confirm multiline terminal paste",
     confirmPasteDescription: "Ask before pasting more than one line",
-    notificationsHeading: "Notifications",
     notifyWaiting: "Notify when work or a message waits for you",
     notifyWaitingDescription: "When an agent needs an answer or an approval, or someone mentions you or writes to you",
     notifyReview: "Notify when work is ready for review",

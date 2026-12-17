@@ -6,12 +6,16 @@ const mention = {
   conversationId: "conversation:1",
   kind: "mention",
   projectId: "project:1",
+  projectName: "Garden",
+  projectPicture: { color: 3, iconName: "sprout", iconShown: true, image: { path: "project-icons/a.png", centerX: 5000, centerY: 5000, zoom: 10000, shown: true } },
   channelId: "channel:1",
   channelName: "design",
   replyThreadId: "reply-thread:1",
   authorName: "Bob",
+  authorKey: null,
   preview: "Can you look at this?",
   createdAt: "2026-08-04T12:00:00.000Z",
+  unreadCount: 3,
 };
 
 describe("Chat personal notices", () => {
@@ -21,6 +25,11 @@ describe("Chat personal notices", () => {
   it("reads a mention in a reply thread and a direct message without a channel", () => {
     const direct = { ...mention, itemId: "item:2", kind: "direct", channelId: null, channelName: null, replyThreadId: null, authorName: null };
     expect(parseChatPersonalNotices([mention, direct])).toEqual([mention, direct]);
+  });
+
+  it("reads a notice from a native build that sends no project name or picture", () => {
+    const { projectName: _name, projectPicture: _picture, ...older } = mention;
+    expect(parseChatPersonalNotices([older])).toEqual([{ ...older, projectName: null, projectPicture: null }]);
   });
 
   it("drops a kind the native side does not define", () => {
@@ -50,5 +59,7 @@ describe("Chat personal notices", () => {
   it("drops a missing item id or a malformed timestamp", () => {
     expect(parseChatPersonalNotices([{ ...mention, itemId: "" }])).toEqual([]);
     expect(parseChatPersonalNotices([{ ...mention, createdAt: "yesterday" }])).toEqual([]);
+    expect(parseChatPersonalNotices([{ ...mention, unreadCount: 0 }])).toEqual([]);
+    expect(parseChatPersonalNotices([{ ...mention, unreadCount: 1.5 }])).toEqual([]);
   });
 });

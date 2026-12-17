@@ -76,7 +76,7 @@ vi.mock("$lib/api/chat/notices", async (importOriginal) => ({
 /** The main window's readers of the background Chat lists, wired as `App.svelte` and the Chat store wire them. */
 function mainWindow() {
   const quietStatus = new ChatQuietStatus({ read: () => Promise.resolve({ quiet: false, reason: null, endsAt: null }) });
-  const reviewQueue = new ChatReviewQueueController({ onReviewed: () => undefined });
+  const reviewQueue = new ChatReviewQueueController();
   const notifications = createChatNotificationCoordinator({
     isThreadVisible: () => false,
     behavior: () => null,

@@ -44,11 +44,22 @@ pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<NoteMentionNotificati
 #[derive(Serialize)]
 pub struct RecentPersonMention {
     #[serde(flatten)]
-    notification: NoteMentionNotificationDto,
+    pub notification: NoteMentionNotificationDto,
     author_person_id: String,
-    /// The author's key, for callers that leave out people the vault blocked.
-    #[serde(skip)]
+    /// The author's key, for callers that leave out people the vault blocked and show who wrote it.
+    #[serde(rename = "author_key", serialize_with = "serialize_person_key")]
     pub author: PersonPublicKey,
+    /// The name the caller knows the author by: `None` as listed here, and after the caller looks
+    /// the author up when it knows none.
+    pub author_name: Option<String>,
+}
+
+/// Writes a person key as its text form.
+fn serialize_person_key<S: serde::Serializer>(
+    key: &PersonPublicKey,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&key.to_text())
 }
 
 /// Lists the mentions of the local person created at or after `since` that another person wrote,
@@ -101,6 +112,7 @@ pub async fn list_recent_person_mentions(
             notification: NoteMentionNotificationDto::new(row),
             author_person_id,
             author,
+            author_name: None,
         });
     }
     Ok(mentions)
@@ -600,9 +612,19 @@ async fn active_notification_rows(
             Some(since),
         ),
     };
+    let page_project = crate::structure::page_project_sql("page");
     let mut query = sqlx::query_as::<_, NoteMentionNotificationRow>(sqlx::AssertSqlSafe(format!(
         "SELECT notification.*,
                 page.title AS page_title,
+                project.name AS project_name,
+                project.color AS project_color,
+                project.icon_name AS project_icon_name,
+                project.icon_enabled AS project_icon_enabled,
+                project.image_path AS project_image_path,
+                project.image_center_x AS project_image_center_x,
+                project.image_center_y AS project_image_center_y,
+                project.image_zoom AS project_image_zoom,
+                project.image_enabled AS project_image_enabled,
                 CASE
                     WHEN COALESCE(settings.level, 'all') = 'none' THEN 1
                     WHEN COALESCE(settings.level, 'all') = 'mentions'
@@ -619,6 +641,7 @@ async fn active_notification_rows(
                 END AS suppressed
          FROM notes_mention_notifications AS notification
          JOIN notes_pages AS page ON page.id = notification.page_id
+         LEFT JOIN projects AS project ON project.id = {page_project}
          LEFT JOIN notes_page_notification_settings AS settings
            ON settings.page_id = notification.page_id
           AND settings.person_id = ?1

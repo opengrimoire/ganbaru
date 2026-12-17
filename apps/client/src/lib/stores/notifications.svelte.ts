@@ -27,7 +27,6 @@ import {
   type NotificationSource,
 } from "$lib/notifications/model";
 import { PolledSource } from "$lib/notifications/polled-source.svelte";
-import { NOTIFICATIONS_PREVIEW, previewNotificationItems } from "$lib/notifications/preview";
 import {
   firstSeenStorageKey,
   parseFirstSeen,
@@ -138,9 +137,6 @@ function updateAnnounced(next: Announced): void {
   }
 }
 
-/** Fixes the preview rows' times so their order does not shift while the panel is open. */
-const previewStartedAtMs = Date.now();
-
 let read = $state.raw<ReadonlySet<string>>(readStored());
 let firstSeen = $state.raw<FirstSeen>(firstSeenStored());
 /** Read without tracking, since only the announcement pass writes it. */
@@ -219,11 +215,7 @@ const reported = $derived.by((): NotificationItem[] => {
     ...appUpdateItems(t, availableAppUpdate()),
   ];
 });
-/** The reported rows, plus the temporary preview rows, which never notify. */
-const gathered = $derived(
-  NOTIFICATIONS_PREVIEW ? [...reported, ...previewNotificationItems(t, previewStartedAtMs)] : reported,
-);
-const listed = $derived(withFirstSeen(gathered, firstSeen));
+const listed = $derived(withFirstSeen(reported, firstSeen));
 
 /** What was read here, plus what was seen in the invitations inbox, which reads the same items. */
 const effectiveRead = $derived.by((): ReadonlySet<string> => {
@@ -370,7 +362,7 @@ function start(): () => void {
     });
     $effect(() => readAgentIcons(reviewQueue.value ?? []));
     $effect(() => {
-      updateFirstSeen(recordFirstSeen(firstSeen, gathered, readySources, Date.now()));
+      updateFirstSeen(recordFirstSeen(firstSeen, reported, readySources, Date.now()));
     });
   }));
 

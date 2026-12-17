@@ -1,5 +1,5 @@
 import { formatTimeLabel } from "$lib/calendar/utils";
-import { CHAT_ALL_WEEKDAYS_MASK, type ChatQuietWindow, type ChatRecurrenceSpec } from "$lib/chat/contracts";
+import { CHAT_ALL_WEEKDAYS_MASK, type ChatRecurrenceSpec } from "$lib/chat/contracts";
 import { formatDateTime, formatList } from "$lib/i18n/formatters";
 import type { AppLocale } from "$lib/i18n/locales";
 import type { Translate } from "$lib/i18n/translator.svelte";
@@ -49,12 +49,3 @@ export function chatRecurrenceSummary(spec: ChatRecurrenceSpec, display: ChatRec
     : t("chat.organization.repeat.inZone", summary, spec.timeZone);
 }
 
-/** A one-line localized description of a quiet window, such as "Every day, 22:00 to 07:00". */
-export function chatQuietWindowSummary(window: ChatQuietWindow, display: ChatRecurrenceDisplay): string {
-  return display.t(
-    "settings.chat.quietPeriods.windowSummary",
-    chatWeekdayMaskLabel(window.weekdays, display),
-    formatTimeLabel(chatLocalMinuteTime(window.startMinute), display.timeFormat),
-    formatTimeLabel(chatLocalMinuteTime(window.endMinute), display.timeFormat),
-  );
-}

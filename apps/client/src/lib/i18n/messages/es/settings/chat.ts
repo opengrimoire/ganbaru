@@ -142,7 +142,6 @@ export const chatSettings = {
     days: "Días",
     from: "Desde",
     to: "Hasta",
-    windowSummary: (days: string, start: string, end: string) => `${days}, de ${start} a ${end}`,
     quietWindow: "En silencio ahora.",
     quietWindowUntil: (value: string) => `En silencio hasta ${value}.`,
     quietFocus: "En silencio mientras corre una fase de trabajo del temporizador.",

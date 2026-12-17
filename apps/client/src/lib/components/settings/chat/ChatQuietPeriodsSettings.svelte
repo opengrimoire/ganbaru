@@ -15,7 +15,6 @@
     removeChatQuietWindow,
     updateChatQuietWindow,
   } from "$lib/chat/composer/quiet-periods";
-  import { chatQuietWindowSummary } from "$lib/chat/composer/recurrence-presentation";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { announceChatQuietPeriodsSaved } from "$lib/chat/notifications/quiet-status.svelte";
   import { formatTimeLabel } from "$lib/calendar/utils";
@@ -25,24 +24,25 @@
   import { SETTINGS_ICON_BUTTON_CLASS, SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { localTimezone } from "$lib/stores/calendar/event-payloads";
   import { getPreferences } from "$lib/stores/preferences.svelte";
 
-  /** This device's quiet windows, during which repeating Chat messages wait. They never sync. */
+  /**
+   * This device's quiet windows, during which repeating Chat messages wait. They never sync. Edits show at once and
+   * save in the background, so the controls never wait or dim while a save runs.
+   */
   const localization = getLocalization();
   const { t } = localization;
   const preferences = getPreferences();
   let windows = $state<ChatQuietWindow[] | null>(null);
   let quietState = $state<ChatQuietStateRead | null>(null);
-  let saving = $state(false);
   let error = $state<string | null>(null);
+  /** The windows the backend last confirmed, shown again when a save fails. */
+  let confirmed: ChatQuietWindow[] = [];
+  /** The newest edit not yet written; quick edits collapse into one write of the last. */
+  let queued: ChatQuietWindow[] | null = null;
+  /** The write loop in flight, so only one runs at a time. */
+  let writing: Promise<void> | null = null;
 
-  const display = $derived({
-    t,
-    locale: localization.locale,
-    timeFormat: preferences.calendarTimeFormat,
-    localTimeZone: localTimezone(),
-  });
   const quietStateLabel = $derived.by(() => {
     if (!quietState?.quiet) return null;
     const ends = quietState.endsAt
@@ -63,33 +63,40 @@
     try {
       const [preferencesRead, state] = await Promise.all([readChatQuietPeriods(), readChatQuietState()]);
       windows = preferencesRead.windows;
+      confirmed = preferencesRead.windows;
       quietState = state;
     } catch (cause: unknown) {
       error = chatErrorMessage(cause);
     }
   }
 
-  async function save(next: ChatQuietWindow[] | null): Promise<void> {
-    if (next === null || saving) return;
-    const previous = windows;
+  /** Shows `next` at once and writes it after any write in flight. */
+  function save(next: ChatQuietWindow[] | null): void {
+    if (next === null) return;
     windows = next;
-    saving = true;
-    error = null;
-    try {
-      windows = (await saveChatQuietPeriods({ windows: next })).windows;
-    } catch (cause: unknown) {
-      windows = previous;
-      error = chatErrorMessage(cause);
-      saving = false;
-      return;
+    queued = next;
+    writing ??= writeQueued().finally(() => {
+      writing = null;
+    });
+  }
+
+  async function writeQueued(): Promise<void> {
+    while (queued !== null) {
+      const target = queued;
+      queued = null;
+      try {
+        confirmed = (await saveChatQuietPeriods({ windows: target })).windows;
+        error = null;
+      } catch (cause: unknown) {
+        error = chatErrorMessage(cause);
+      }
+      if (queued === null) windows = confirmed;
     }
     announceChatQuietPeriodsSaved();
     try {
       quietState = await readChatQuietState();
     } catch (cause: unknown) {
       error = chatErrorMessage(cause);
-    } finally {
-      saving = false;
     }
   }
 
@@ -102,68 +109,65 @@
 </script>
 
 <section class="flex flex-col gap-4">
-  <div class="px-1">
-    <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("settings.chat.quietPeriods.heading")}</h2>
-  </div>
+  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.chat.quietPeriods.heading")}</h2>
   {#if error}<Notice class="text-sm" message={error} onRetry={windows ? undefined : () => void load()} />{/if}
   {#if quietStateLabel}<p role="status" class="px-1 text-[0.8rem] text-muted-foreground">{quietStateLabel}</p>{/if}
   {#if windows}
     {#if windows.length === 0}
       <p class="px-1 text-[0.8rem] text-muted-foreground">{t("settings.chat.quietPeriods.empty")}</p>
+    {:else}
+      <ul class="quiet-windows">
+        {#each windows as window, index (index)}
+          <li class="quiet-window">
+            <div class="quiet-days">
+              <ChatWeekdayToggles
+                mask={window.weekdays}
+                label={t("settings.chat.quietPeriods.days")}
+                onChange={(weekdays) => save(updateChatQuietWindow(windows ?? [], index, { weekdays }))}
+              />
+            </div>
+            <div class="flex items-center gap-1.5 text-[0.8rem] text-muted-foreground">
+              <Select
+                inline
+                class="w-24"
+                ariaLabel={t("settings.chat.quietPeriods.from")}
+                value={String(window.startMinute)}
+                options={timeOptions(window.startMinute)}
+                onChange={(value) => save(updateChatQuietWindow(windows ?? [], index, { startMinute: Number(value) }))}
+              />
+              <span aria-hidden="true">–</span>
+              <Select
+                inline
+                class="w-24"
+                ariaLabel={t("settings.chat.quietPeriods.to")}
+                value={String(window.endMinute)}
+                options={timeOptions(window.endMinute).filter((option) => option.value !== String(window.startMinute))}
+                onChange={(value) => save(updateChatQuietWindow(windows ?? [], index, { endMinute: Number(value) }))}
+              />
+              <button
+                type="button"
+                class={SETTINGS_ICON_BUTTON_CLASS}
+                aria-label={t("settings.chat.quietPeriods.remove")}
+                onclick={() => save(removeChatQuietWindow(windows ?? [], index))}
+              ><Trash2 size={13} /></button>
+            </div>
+          </li>
+        {/each}
+      </ul>
     {/if}
-    {#each windows as window, index (index)}
-      <div class="quiet-window">
-        <div class="flex items-center gap-2">
-          <span class="min-w-0 flex-1 truncate text-[0.866667rem] text-foreground">{chatQuietWindowSummary(window, display)}</span>
-          <button
-            type="button"
-            class={SETTINGS_ICON_BUTTON_CLASS}
-            aria-label={t("settings.chat.quietPeriods.remove")}
-            disabled={saving}
-            onclick={() => void save(removeChatQuietWindow(windows ?? [], index))}
-          ><Trash2 size={13} /></button>
-        </div>
-        <ChatWeekdayToggles
-          mask={window.weekdays}
-          label={t("settings.chat.quietPeriods.days")}
-          disabled={saving}
-          onChange={(weekdays) => void save(updateChatQuietWindow(windows ?? [], index, { weekdays }))}
-        />
-        <div class="flex flex-wrap items-center gap-2 text-[0.8rem] text-muted-foreground">
-          <span>{t("settings.chat.quietPeriods.from")}</span>
-          <Select
-            inline
-            class="w-28"
-            ariaLabel={t("settings.chat.quietPeriods.from")}
-            value={String(window.startMinute)}
-            options={timeOptions(window.startMinute)}
-            disabled={saving}
-            onChange={(value) => void save(updateChatQuietWindow(windows ?? [], index, { startMinute: Number(value) }))}
-          />
-          <span>{t("settings.chat.quietPeriods.to")}</span>
-          <Select
-            inline
-            class="w-28"
-            ariaLabel={t("settings.chat.quietPeriods.to")}
-            value={String(window.endMinute)}
-            options={timeOptions(window.endMinute).filter((option) => option.value !== String(window.startMinute))}
-            disabled={saving}
-            onChange={(value) => void save(updateChatQuietWindow(windows ?? [], index, { endMinute: Number(value) }))}
-          />
-        </div>
-      </div>
-    {/each}
     <div class="px-1">
       <button
         type="button"
         class={SETTINGS_SECONDARY_BUTTON_CLASS}
-        disabled={saving || windows.length >= CHAT_MAX_QUIET_WINDOWS}
-        onclick={() => void save(addChatQuietWindow(windows ?? []))}
+        disabled={windows.length >= CHAT_MAX_QUIET_WINDOWS}
+        onclick={() => save(addChatQuietWindow(windows ?? []))}
       ><Plus size={13} />{t("settings.chat.quietPeriods.add")}</button>
     </div>
   {/if}
 </section>
 
 <style>
-  .quiet-window { display:grid; gap:0.45rem; border:1px solid var(--border); border-radius:0.375rem; padding:0.6rem; }
+  .quiet-windows { display:flex; flex-direction:column; gap:0.5rem; }
+  .quiet-window { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.5rem 0.75rem; padding-inline:0.25rem; }
+  .quiet-days { flex:1 1 15rem; max-width:20rem; min-width:0; }
 </style>

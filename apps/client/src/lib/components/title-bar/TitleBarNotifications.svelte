@@ -1,7 +1,6 @@
 <script lang="ts">
   import Bell from "@lucide/svelte/icons/bell";
   import NotificationsPanel from "$lib/components/notifications/NotificationsPanel.svelte";
-  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getNotifications } from "$lib/stores/notifications.svelte";
@@ -27,6 +26,8 @@
   } = $props();
 
   const PANEL_MAX_HEIGHT = 480;
+  /** Wider than the shared list width, since each row holds an avatar, a time, and a two-line title beside its detail. */
+  const PANEL_WIDTH = 360;
 
   const { t } = getLocalization();
   const notifications = getNotifications();
@@ -42,7 +43,7 @@
       triggerRect: anchor.getBoundingClientRect(),
       viewportWidth: layoutWidth,
       viewportHeight: layoutHeight,
-      preferredWidth: FLOATING_WIDTH.lg,
+      preferredWidth: PANEL_WIDTH,
       preferredMaxHeight: PANEL_MAX_HEIGHT,
       contentHeight: 0,
       horizontalAlign: "end",

@@ -1304,17 +1304,17 @@
   .message-result > span:last-child { display:-webkit-box; overflow:hidden; color:var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); line-height: calc(1rem * var(--type-scale)); -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; }
   .section-heading { --section-heading-gap: 0.2rem; --section-heading-inset: 0.5rem; display: flex; min-height: var(--explorer-row-height); align-items: center; gap: var(--section-heading-gap); padding-inline: var(--section-heading-inset); color: var(--muted-foreground); }
   .channel-section > .section-heading { padding-inline-end: 0; }
-  .section-heading.section-renaming { border-radius: 0.375rem; background: var(--explorer-row-hover, color-mix(in oklab, var(--accent) 50%, transparent)); }
+  .section-heading.section-renaming { border-radius: var(--explorer-row-radius); background: var(--explorer-row-hover, color-mix(in oklab, var(--accent) 50%, transparent)); }
   .section-rename-input { min-width: 0; width: 0; flex: 1; min-height: var(--explorer-action-size); border: 0; background: transparent; color: var(--foreground); caret-color: var(--primary); font: inherit; outline: none; }
   .section-rename-control { color: var(--foreground); }
   .section-heading > .section-rename-control:last-child { margin-inline-end: var(--explorer-row-action-end-inset); }
-  .section-heading > button { display: flex; min-width: var(--explorer-action-size); min-height: var(--explorer-action-size); align-items: center; justify-content: center; gap: 0.2rem; border-radius: 0.3rem; }
+  .section-heading > button { display: flex; min-width: var(--explorer-action-size); min-height: var(--explorer-action-size); align-items: center; justify-content: center; gap: 0.2rem; border-radius: var(--explorer-row-radius); }
   .section-heading > .section-create-action { margin-inline-end: calc(-1 * var(--section-heading-gap)); }
   .section-heading > .section-create-action:is(:hover, :focus-visible) { background: transparent; color: var(--foreground); }
   .channel-section > .section-heading > .explorer-row-action { margin-inline-end: 0; opacity: 1; }
   .section-heading > :is(.section-toggle, .section-rename-control):active { background: var(--explorer-icon-hover, var(--accent)); color: var(--foreground); }
   @media (hover: hover) { .section-heading > :is(.section-toggle, .section-rename-control):hover { background: var(--explorer-icon-hover, var(--accent)); color: var(--foreground); } }
-  .section-heading > .section-toggle { min-width: 0; flex: 1; justify-content: flex-start; margin-inline-start: calc(-1 * var(--section-heading-inset)); padding-inline: var(--section-heading-inset); border-radius: 0.375rem; }
+  .section-heading > .section-toggle { min-width: 0; flex: 1; justify-content: flex-start; margin-inline-start: calc(-1 * var(--section-heading-inset)); padding-inline: var(--section-heading-inset); border-radius: var(--explorer-row-radius); }
   .section-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .section-toggle :global(.section-chevron) { flex: 0 0 auto; transition: opacity 120ms ease; }
   .section-context-menu, .channel-context-menu { max-height: min(22rem, calc(100vh - 4rem)); overflow-y: auto; }
@@ -1326,10 +1326,10 @@
   .channel-row-group.rail-reorder-before::before { top: -1px; }
   .channel-row-group.rail-reorder-after::after { bottom: -1px; }
   .rail-touch-dragged { opacity: 0.5; }
-  .rail-drop-section > .section-heading { border-radius: 0.375rem; background: var(--explorer-row-highlight); }
-  .channel-row { display: flex; width: 100%; min-width: 0; min-height: var(--explorer-row-height); align-items: center; gap: 0.375rem; border-radius: 0.35rem; padding: var(--explorer-row-padding) 0.5rem; color: var(--foreground); text-align: left; }
+  .rail-drop-section > .section-heading { border-radius: var(--explorer-row-radius); background: var(--explorer-row-highlight); }
+  .channel-row { display: flex; width: 100%; min-width: 0; min-height: var(--explorer-row-height); align-items: center; gap: 0.375rem; border-radius: var(--explorer-row-radius); padding: var(--explorer-row-padding) 0.5rem; color: var(--foreground); text-align: left; }
   .channel-row-group .channel-row { flex: 1; }
-  .explorer-touch .section-heading > button { min-width: var(--touch-target-min); min-height: var(--touch-target-min); }
+  .explorer-touch .section-heading > button { min-width: var(--explorer-row-height); min-height: var(--explorer-row-height); }
   .explorer-touch .section-heading > .section-toggle { min-width: 0; }
   /* Touch headings keep the row action end inset, so their actions line up with the channel rows below. */
   .explorer-touch .channel-section > .section-heading > .explorer-row-action { margin-inline-end: var(--explorer-row-action-end-inset); }

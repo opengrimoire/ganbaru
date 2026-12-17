@@ -906,6 +906,7 @@ html[data-hover-suppressed] .content-panel * {
   --explorer-toolbar-icon-size: var(--explorer-row-icon-size);
   --explorer-action-size: 1.75rem;
   --explorer-row-action-end-inset: 0.375rem;
+  --explorer-row-radius: 0.375rem;
   --explorer-icon-stroke: var(--icon-stroke-width-compact);
   --explorer-text-size: calc(0.866667rem * var(--type-scale));
   --explorer-line-height: calc(1.3rem * var(--type-scale));
@@ -1058,7 +1059,7 @@ html[data-hover-suppressed] .content-panel * {
 .explorer-row {
   --explorer-row-highlight: var(--explorer-row-hover, color-mix(in oklab, var(--accent) 50%, transparent));
   min-height: var(--explorer-row-height, 2rem);
-  border-radius: 0.375rem;
+  border-radius: var(--explorer-row-radius, 0.375rem);
 }
 
 /* Touch shows press feedback only while pressed; a tap would otherwise leave a sticky hover highlight. */
@@ -1216,10 +1217,37 @@ html[data-hover-suppressed] .content-panel * {
   --explorer-background: transparent;
   --explorer-row-hover: var(--accent);
   --explorer-row-icon-size: 18px;
+  --explorer-row-padding: 0.25rem;
+  /* Dense like a phone file tree: a long press, not a row button, holds the actions. See ui-foundations.md. */
+  --explorer-row-height: 2.5rem;
+  /* Rows highlight as pills, matching the search field above them. */
+  --explorer-row-radius: 9999px;
 }
 
-.explorer-panel :is(.explorer-row, .section-heading > button, .explorer-icon) {
-  border-radius: 0.75rem;
+/* Toolbar and heading buttons share the pill shape. */
+.explorer-panel :is(.section-heading > button, .explorer-icon) {
+  border-radius: var(--explorer-row-radius);
+}
+
+.explorer-panel .explorer-row :is(.channel-row, .explorer-row-disclosure) {
+  min-height: var(--explorer-row-height);
+}
+
+.explorer-panel .explorer-row .explorer-row-disclosure {
+  width: 2rem;
+  min-width: 2rem;
+}
+
+/* The row actions open with a long press; the button stays reachable for screen readers and keyboards. */
+.explorer-panel .explorer-row .explorer-row-action:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .explorer-sidebar .explorer-row > button.explorer-row-label,

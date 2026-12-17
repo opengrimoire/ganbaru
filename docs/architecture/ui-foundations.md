@@ -116,6 +116,7 @@ Panels were restyled one at a time, so radii, shadows, text sizes, input styles,
 - Calendar-colored pickers (icon picker, event and quick note color pickers) keep the Calendar background so they match the surface that opens them, while sharing the radius and shadow.
 - The settings panels opened from the Projects, Notes, and Chat toolbars keep their own section order and layout inside shared chrome.
 - Quick notes tags are created and renamed in place: the input takes the chip's shape and grows with its name instead of using a bordered `field`, so the tag row keeps its height.
+- Phone sidebar explorers (Notes, Chat) use dense 2.5rem pill rows below the touch row height, like a phone file tree, so a long list fits on screen; a row's actions open from a long press in a bottom sheet instead of a row button.
 - The Quick notes editor's formatting panel paints with the note color, like the sheets the phone editor opens, so it reads as part of the note it formats.
 
 New exceptions need a product reason recorded here.

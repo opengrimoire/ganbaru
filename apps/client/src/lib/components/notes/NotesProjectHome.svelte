@@ -1718,7 +1718,10 @@
   .notes-project-explorer-mobile :global(.notes-page-row-content),
   .notes-project-explorer-mobile :global(.notes-folder-row-content),
   .notes-project-explorer-mobile :global(.notes-page-row-content > button),
-  .notes-project-explorer-mobile :global(.notes-folder-row-content > button),
+  .notes-project-explorer-mobile :global(.notes-folder-row-content > button) {
+    min-height: var(--explorer-row-height);
+  }
+
   .notes-project-explorer-mobile :global(.notes-page-action-menu > button),
   .notes-project-explorer-mobile :global(.notes-folder-action-menu > button) {
     min-height: var(--touch-target-min);

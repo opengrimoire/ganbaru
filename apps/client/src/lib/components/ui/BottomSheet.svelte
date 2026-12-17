@@ -1,7 +1,7 @@
 <!--
   @component
   A modal bottom sheet for phone surfaces: it rests on the bottom edge above the system navigation and the keyboard,
-  grows with its content up to most of the screen, and scrolls inside. The backdrop, Android Back, and Escape close it.
+  grows with its content up to most of the screen, and scrolls inside. The backdrop, Android Back, Escape, and pulling it down from anywhere on its surface close it.
   Pickers and menus opened from inside stack above it.
   With `draggable`, it instead fills most of the screen and rests at a peek or at full height, following drags on its
   grabber and content; the content marks its scroller with `data-sheet-scroll` so the sheet sizes itself to it.
@@ -12,7 +12,7 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { createBackdropPress } from "$lib/utils/backdrop-press";
   import { portal } from "$lib/utils/portal";
-  import { DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
+  import { DismissibleSheetController, DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
   import type { TransitionConfig } from "svelte/transition";
   import { cubicIn, quintOut } from "svelte/easing";
@@ -60,33 +60,10 @@
     onClose: () => onClose(),
   });
 
-  /** A finger dragging the sheet down by its grabber, with how far it has moved. */
-  type SheetDrag = { pointerId: number; originY: number; deltaY: number };
-  /** Share of the sheet height a drag must pass to close it on release. */
-  const DISMISS_SHARE = 0.25;
-  /** Distance in CSS pixels a drag passes to close the sheet however tall it is. */
-  const DISMISS_MIN_PX = 96;
-  let drag = $state<SheetDrag | null>(null);
-  const dragOffset = $derived(drag ? Math.max(0, drag.deltaY) : 0);
-
-  function startDrag(event: PointerEvent): void {
-    if (draggable || event.button !== 0 || drag) return;
-    if (event.currentTarget instanceof Element) event.currentTarget.setPointerCapture(event.pointerId);
-    drag = { pointerId: event.pointerId, originY: event.clientY, deltaY: 0 };
-  }
-
-  function moveDrag(event: PointerEvent): void {
-    if (drag?.pointerId === event.pointerId) drag = { ...drag, deltaY: event.clientY - drag.originY };
-  }
-
-  /** Closes the sheet when the drag went far enough down, and lets it settle back otherwise. */
-  function endDrag(event: PointerEvent): void {
-    if (drag?.pointerId !== event.pointerId) return;
-    const height = element?.offsetHeight ?? 0;
-    const dismiss = event.type === "pointerup" && dragOffset > Math.min(DISMISS_MIN_PX, height * DISMISS_SHARE);
-    drag = null;
-    if (dismiss) onClose();
-  }
+  const sheetDismiss = new DismissibleSheetController({
+    sheet: () => (draggable ? undefined : element),
+    onClose: () => onClose(),
+  });
 
   const surface = getSheetSurface();
   const surfaceStyle = $derived.by(() => {
@@ -106,7 +83,9 @@
    */
   function slide(node: Element, { duration, easing }: { duration: number; easing: (t: number) => number }): TransitionConfig {
     if (draggable || !motionAllowed(node)) return { duration: 0 };
-    return { duration, easing, css: (_t, u) => `transform: translate3d(0, ${u * 100}%, 0);` };
+    // A sheet pulled down and let go leaves from where the finger left it.
+    const from = sheetDismiss.offset;
+    return { duration, easing, css: (_t, u) => `transform: translate3d(0, calc(${from * (1 - u)}px + ${u * 100}%), 0);` };
   }
 
   /** Fades the backdrop with the sheet, so the dimming eases in and out instead of flashing. */
@@ -158,9 +137,9 @@
     {...rootAttributes}
     class="bottom-sheet surface-floating relative z-10 flex min-h-0 flex-col overflow-hidden rounded-t-sheet rounded-b-none outline-none"
     class:bottom-sheet-draggable={draggable}
-    class:bottom-sheet-settling={draggable ? sheetDrag.animated : drag === null}
+    class:bottom-sheet-settling={draggable ? sheetDrag.animated : !sheetDismiss.dragging}
     style={surfaceStyle}
-    style:transform={draggable ? `translate3d(0, ${sheetDrag.offset}, 0)` : dragOffset > 0 ? `translateY(${dragOffset}px)` : undefined}
+    style:transform={draggable ? `translate3d(0, ${sheetDrag.offset}, 0)` : sheetDismiss.offset > 0 ? `translate3d(0, ${sheetDismiss.offset}px, 0)` : undefined}
     in:slide|global={{ duration: 320, easing: quintOut }}
     out:slide|global={{ duration: 220, easing: cubicIn }}
     role="dialog"
@@ -169,15 +148,8 @@
     tabindex="-1"
     onclick={(event) => event.stopPropagation()}
   >
-    <!-- Dragging the top edge down closes the sheet, as on the Calendar event sheet; a draggable sheet shows a grabber and follows touches on its whole surface instead. -->
-    <div
-      class="bottom-sheet-handle"
-      aria-hidden="true"
-      onpointerdown={startDrag}
-      onpointermove={moveDrag}
-      onpointerup={endDrag}
-      onpointercancel={endDrag}
-    >{#if draggable}<div class="bottom-sheet-grabber"></div>{/if}</div>
+    <!-- Pulling the sheet down from anywhere closes it, as on the Calendar event sheet; a draggable sheet shows a grabber. -->
+    <div class="bottom-sheet-handle" aria-hidden="true">{#if draggable}<div class="bottom-sheet-grabber"></div>{/if}</div>
     {@render children()}
   </div>
 </div>
@@ -193,7 +165,7 @@
   .bottom-sheet :global(.menu-item) { gap:0.875rem; }
   .bottom-sheet :global(.menu-item > svg) { width:1.25rem; height:1.25rem; }
   .bottom-sheet-settling { transition:transform 180ms ease-out; }
-  .bottom-sheet-handle { flex:0 0 auto; display:flex; justify-content:center; padding-top:0.75rem; touch-action:none; cursor:grab; }
+  .bottom-sheet-handle { flex:0 0 auto; display:flex; justify-content:center; padding-top:0.75rem; }
   .bottom-sheet-grabber { width:2.25rem; height:2px; border-radius:9999px; background:var(--foreground); opacity:0.5; }
   /* A draggable sheet fills the frame and moves down to show part of itself; the frame clips what lies below it. */
   .bottom-sheet-frame-draggable { overflow:clip; }

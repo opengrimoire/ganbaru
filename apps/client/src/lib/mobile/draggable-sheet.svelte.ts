@@ -285,3 +285,119 @@ export class DraggableSheetController {
     }
   }
 }
+
+export interface DismissibleSheetOptions {
+  /** The sheet element, as tall as its content. */
+  sheet: () => HTMLElement | undefined;
+  onClose: () => void;
+}
+
+interface DismissGesture {
+  startX: number;
+  startY: number;
+  target: Element | null;
+  claimed: "sheet" | "none" | null;
+  samples: BottomSheetSample[];
+}
+
+/**
+ * Lets a sheet that fits its content be pulled down to close from anywhere on its surface, as the draggable sheets
+ * are: it follows the finger once a downward drag is not scrolling content, closes when the release carries it below
+ * the close share of its height, and otherwise slides back up.
+ */
+export class DismissibleSheetController {
+  /** How far the finger has pulled the sheet down, in CSS pixels; kept after a closing release so the exit starts there. */
+  offset = $state(0);
+  /** Whether a finger is moving the sheet, so position changes follow it without easing. */
+  dragging = $state(false);
+  private gesture: DismissGesture | null = null;
+
+  constructor(private readonly options: DismissibleSheetOptions) {
+    $effect(() => {
+      const sheet = options.sheet();
+      if (!sheet) return;
+      const start = (event: TouchEvent) => this.handleTouchStart(event);
+      const move = (event: TouchEvent) => this.handleTouchMove(event, sheet);
+      const end = () => this.handleTouchEnd(sheet);
+      sheet.addEventListener("touchstart", start, { passive: true });
+      sheet.addEventListener("touchmove", move, { passive: false });
+      sheet.addEventListener("touchend", end);
+      sheet.addEventListener("touchcancel", end);
+      return () => {
+        sheet.removeEventListener("touchstart", start);
+        sheet.removeEventListener("touchmove", move);
+        sheet.removeEventListener("touchend", end);
+        sheet.removeEventListener("touchcancel", end);
+      };
+    });
+  }
+
+  private handleTouchStart(event: TouchEvent): void {
+    const touch = event.touches[0];
+    if (event.touches.length !== 1 || !touch) {
+      this.release();
+      return;
+    }
+    this.gesture = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      target: event.target instanceof Element ? event.target : null,
+      claimed: null,
+      samples: [{ y: touch.clientY, time: event.timeStamp }],
+    };
+  }
+
+  private handleTouchMove(event: TouchEvent, sheet: HTMLElement): void {
+    const gesture = this.gesture;
+    const touch = event.touches[0];
+    if (!gesture || gesture.claimed === "none" || !touch) return;
+    if (gesture.claimed === null && event.defaultPrevented) {
+      gesture.claimed = "none";
+      return;
+    }
+    const deltaX = touch.clientX - gesture.startX;
+    const deltaY = touch.clientY - gesture.startY;
+    if (gesture.claimed === null) {
+      if (Math.hypot(deltaX, deltaY) <= TOUCH_SLOP_PX) return;
+      const pullsDown = deltaY > 0 && deltaY > Math.abs(deltaX);
+      gesture.claimed = pullsDown && !nestedControlKeepsDrag(gesture.target, sheet, deltaY) ? "sheet" : "none";
+      if (gesture.claimed === "none") return;
+      // The drag starts from where the claim was decided, so the sheet does not jump by the slop.
+      gesture.startY = touch.clientY;
+      gesture.samples = [{ y: touch.clientY, time: event.timeStamp }];
+      if (document.activeElement instanceof HTMLElement && isTextEntryElement(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    }
+    if (event.cancelable) event.preventDefault();
+    gesture.samples.push({ y: touch.clientY, time: event.timeStamp });
+    if (gesture.samples.length > MAX_SAMPLES) gesture.samples.shift();
+    this.dragging = true;
+    this.offset = Math.max(0, touch.clientY - gesture.startY);
+  }
+
+  private handleTouchEnd(sheet: HTMLElement): void {
+    const gesture = this.gesture;
+    this.gesture = null;
+    if (!gesture || gesture.claimed !== "sheet") return;
+    const height = sheet.offsetHeight;
+    const heights = bottomSheetHeights(height, 0, height);
+    const result = settleBottomSheet(height - this.offset, bottomSheetReleaseVelocity(gesture.samples), heights, "close");
+    this.dragging = false;
+    if (result === "close") {
+      this.options.onClose();
+      // A host that keeps the sheet open gets it back in place once the exit would have finished.
+      window.setTimeout(() => {
+        if (!this.dragging && sheet.isConnected) this.offset = 0;
+      }, BOTTOM_SHEET_SETTLE_MS * 2);
+      return;
+    }
+    this.offset = 0;
+  }
+
+  private release(): void {
+    this.gesture = null;
+    this.dragging = false;
+    this.offset = 0;
+  }
+}

@@ -27,9 +27,9 @@
   /**
    * A destination sidebar on the phone shell, kept mounted under the current view as a side drawer. A horizontal swipe
    * to the right anywhere on the view, or the sidebar button, pushes the top bar and the view aside to reveal it from the
-   * top of the screen to the bottom bar while the sidebar brightens; a swipe to the left, a tap on the pushed
-   * view, or Android Back closes it. The drawer follows the finger and settles by where and how fast it was released. Menus and dialogs the sidebar opens belong in `children`, so
-   * Back closes them first.
+   * top of the screen to the bottom bar while the sidebar brightens; a swipe to the left, a tap on the pushed view, or
+   * Android Back closes it. The drawer follows the finger and settles by where and how fast it was released. Menus and
+   * dialogs the sidebar opens belong in `children`, so Back closes them first.
    */
   let {
     open,

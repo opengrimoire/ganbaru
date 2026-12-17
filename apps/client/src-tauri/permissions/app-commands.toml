@@ -856,6 +856,7 @@ commands.allow = [
   "themes_replace_content",
   "themes_resolve_conflict",
   "toggle_devtools",
+  "tray_set_unread_notifications",
   "updater_install_context",
   "updates_check",
   "updates_install",

@@ -2,7 +2,7 @@
 
 Status: Implemented in source. Delivery between people and devices shares the pending physical acceptance of [sync](../data/sync.md) and [collaboration](collaboration/README.md).
 
-The notifications button gathers what waits for the person in one place, so an invitation or a mention missed as a system notification is still found later. It sits in the title bar on desktop, and on Android it is a page in the bottom bar; either way the button shows a dot while something is unread. The title bar button can be hidden like the other title bar controls, and only the window the app starts with has it. Ctrl+Shift+N opens or closes the list, also while the button is hidden.
+The notifications button gathers what waits for the person in one place, so an invitation or a mention missed as a system notification is still found later. It sits in the title bar on desktop, and on Android it is a page in the bottom bar; either way the button shows a dot while something is unread. The title bar button can be hidden like the other title bar controls, and only the window the app starts with has it. Ctrl+Shift+N opens or closes the list, also while the button is hidden. On desktop the tray menu also opens it, from an item that reads "Notifications (3)" while three rows are unread.
 
 ## The list
 

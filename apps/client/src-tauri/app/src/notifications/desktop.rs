@@ -563,6 +563,16 @@ struct ListNotificationOpen {
     row_key: Option<String>,
 }
 
+/// Raises the main window and opens its notifications list, as a summary notification does.
+pub(crate) fn open_notifications_list(app: &tauri::AppHandle) {
+    let opened = ListNotificationOpen {
+        target: ListNotificationTarget::List,
+        row_key: None,
+    };
+    let _ = app.emit("list-notification-open", opened);
+    focus_main_window(app.clone());
+}
+
 /// Shows a notification for rows of the notifications list that have no notification of their
 /// own: contact requests, join requests, ownership offers, sync problems, backup failures, and
 /// updates. Labels come from the frontend catalog; opening it emits `list-notification-open` with

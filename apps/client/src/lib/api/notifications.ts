@@ -21,3 +21,8 @@ export async function showListNotification(request: ShowListNotificationRequest)
     playSound: request.playSound,
   });
 }
+
+/** Shows the unread count of the notifications list on the tray item that opens it. Desktop only. */
+export async function setTrayUnreadNotifications(unread: number): Promise<void> {
+  await invoke("tray_set_unread_notifications", { unread });
+}

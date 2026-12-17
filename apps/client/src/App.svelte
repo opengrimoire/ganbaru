@@ -30,7 +30,7 @@
     parseListNotificationOpen,
     type ListNotificationOpen,
   } from "$lib/notifications/announcer";
-  import { showListNotification } from "$lib/api/notifications";
+  import { setTrayUnreadNotifications, showListNotification } from "$lib/api/notifications";
   import { getChatQuietStatus } from "$lib/chat/notifications/quiet-status.svelte";
   import { showChatNotification } from "$lib/api/chat/notifications";
   import { parseChatChangeNotification } from "$lib/chat/validation";
@@ -396,6 +396,18 @@
    *
    * @returns A function that stops announcing and listening.
    */
+  /** Keeps the tray item that opens the notifications list showing the unread count. */
+  function startTrayUnreadCount(): () => void {
+    return $effect.root(() => {
+      $effect(() => {
+        const unread = getNotifications().unread;
+        void setTrayUnreadNotifications(unread).catch((error: unknown) => {
+          console.error("[notifications] tray unread count failed:", error);
+        });
+      });
+    });
+  }
+
   function startListAnnouncements(): () => void {
     const quietStatus = getChatQuietStatus();
     const announcer = createListAnnouncer<ReturnType<typeof setTimeout>>({
@@ -459,6 +471,7 @@
     invitations.start();
     const stopNotifications = getNotifications().start();
     const stopListAnnouncements = startListAnnouncements();
+    const stopTrayUnreadCount = startTrayUnreadCount();
     const claims = createNoticeClaimRunner({
       claim: claimInvitationNotices,
       show: (notice) => showCollaborationNotification({
@@ -495,6 +508,7 @@
       claims.dispose();
       invitationNoticeClaims = null;
       stopListAnnouncements();
+      stopTrayUnreadCount();
       stopNotifications();
       stopJoined();
       unsubscribeVault();

@@ -692,6 +692,7 @@
           console.error("Ignored an invalid Chat notification target:", e);
           return;
         }
+        if (target.kind === "assignment") getNotifications().markAssignmentRead(target.assignmentId);
         void openChatNotification(target)
           .catch((e) => console.error("Failed to open a Chat notification:", e));
       })

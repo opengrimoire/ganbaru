@@ -162,16 +162,21 @@
     return "home";
   });
   const paneShown = getWorkspacePaneShown();
-  let documentVisible = $state(document.visibilityState === "visible");
+  let windowFocused = $state(document.hasFocus());
   onMount(() => {
-    const track = () => { documentVisible = document.visibilityState === "visible"; };
-    document.addEventListener("visibilitychange", track);
-    return () => document.removeEventListener("visibilitychange", track);
+    const track = () => { windowFocused = document.hasFocus(); };
+    window.addEventListener("focus", track);
+    window.addEventListener("blur", track);
+    return () => {
+      window.removeEventListener("focus", track);
+      window.removeEventListener("blur", track);
+    };
   });
 
-  // A mention is read once its page is on screen, as a message is once its conversation is.
+  // A mention is read once its page is on screen in the focused window, as a direct message is once its
+  // conversation is.
   $effect(() => {
-    if (!documentVisible || !paneShown()) return;
+    if (!windowFocused || !paneShown()) return;
     const notifications = getNotifications();
     if (activeSurfaceKind === "editor" && notes.selectedPageId !== null) {
       notifications.markNotesPageSeen(notes.selectedPageId);

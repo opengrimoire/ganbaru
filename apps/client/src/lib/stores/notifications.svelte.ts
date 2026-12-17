@@ -449,6 +449,13 @@ export function getNotifications() {
       const keys = listed.flatMap((item) => item.target.kind === "notes" && item.target.pageId === pageId ? item.keys : []);
       if (stopRunning !== null && keys.length > 0) untrack(() => updateRead(markRead(read, keys)));
     },
+    /** Marks the row of an agent assignment read, for its Chat notification opened outside the list. */
+    markAssignmentRead(assignmentId: string): void {
+      const keys = listed.flatMap((item) => item.target.kind === "chat"
+        && item.target.target.kind === "assignment"
+        && item.target.target.assignmentId === assignmentId ? item.keys : []);
+      if (keys.length > 0) updateRead(markRead(read, keys));
+    },
     /** Marks the listed row with this key as read, for a notification opened outside the list. */
     markReadByKey(key: string): void {
       const item = listed.find((candidate) => candidate.key === key);

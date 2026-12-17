@@ -441,6 +441,19 @@ export function getNotifications() {
     get failed(): boolean { return failed; },
     isUnread(item: NotificationItem): boolean { return isUnread(item, effectiveRead); },
     markRead(item: NotificationItem): void { updateRead(markRead(read, item.keys)); },
+    /**
+     * Marks the Notes mention rows of a page as read, for a page on screen. Reads the rows, so an effect calling it
+     * also reads mentions that arrive while the page shows. Only the window that keeps the list marks them.
+     */
+    markNotesPageSeen(pageId: string): void {
+      const keys = listed.flatMap((item) => item.target.kind === "notes" && item.target.pageId === pageId ? item.keys : []);
+      if (stopRunning !== null && keys.length > 0) untrack(() => updateRead(markRead(read, keys)));
+    },
+    /** Marks the listed row with this key as read, for a notification opened outside the list. */
+    markReadByKey(key: string): void {
+      const item = listed.find((candidate) => candidate.key === key);
+      if (item) updateRead(markRead(read, item.keys));
+    },
     readAll(): void { updateRead(markRead(read, listed.flatMap((item) => item.keys))); },
     start,
     startAnnouncing,

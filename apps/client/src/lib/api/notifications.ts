@@ -9,7 +9,7 @@ export interface ShowListNotificationRequest extends ListNotificationText {
 
 /**
  * Shows a desktop notification for rows of the notifications list. Opening it emits `list-notification-open` with the
- * target and raises the main window.
+ * target and the row key, and raises the main window.
  */
 export async function showListNotification(request: ShowListNotificationRequest): Promise<void> {
   await invoke("show_list_notification", {
@@ -17,6 +17,7 @@ export async function showListNotification(request: ShowListNotificationRequest)
     body: request.body,
     openLabel: request.openLabel,
     target: request.target,
+    rowKey: request.rowKey,
     playSound: request.playSound,
   });
 }

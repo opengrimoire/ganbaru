@@ -6,6 +6,7 @@ import {
   announcedRows,
   createListAnnouncer,
   listNotificationText,
+  parseListNotificationOpen,
   parseListNotificationTarget,
   stillUnreadRows,
 } from "./announcer";
@@ -103,7 +104,7 @@ describe("createListAnnouncer", () => {
 describe("listNotificationText", () => {
   it("uses one row's own text and target", () => {
     const text = listNotificationText(t, [item("conflict", "a", { kind: "settings", section: "data" })], false);
-    expect(text).toMatchObject({ title: "Title a", body: "Detail a", target: { kind: "settings", section: "data" } });
+    expect(text).toMatchObject({ title: "Title a", body: "Detail a", target: { kind: "settings", section: "data" }, rowKey: "conflict:a" });
   });
 
   it("names nobody for a row about another person unless content is allowed", () => {
@@ -114,7 +115,7 @@ describe("listNotificationText", () => {
 
   it("counts several rows and opens the list", () => {
     const text = listNotificationText(t, [item("conflict", "a"), item("backup", "b")], true);
-    expect(text).toMatchObject({ title: "notifications.system.summary(2)", target: { kind: "list" } });
+    expect(text).toMatchObject({ title: "notifications.system.summary(2)", target: { kind: "list" }, rowKey: null });
   });
 });
 
@@ -148,5 +149,17 @@ describe("stillUnreadRows", () => {
     const held = [item("conflict", "a"), read, item("appUpdate", "gone")];
     const rows = stillUnreadRows(held, [current, read], (row) => row !== read);
     expect(rows).toEqual([current]);
+  });
+});
+
+describe("parseListNotificationOpen", () => {
+  it("reads the target and the row an opened notification showed", () => {
+    expect(parseListNotificationOpen({ target: { kind: "contacts" }, rowKey: "contact:1" })).toEqual({ target: { kind: "contacts" }, rowKey: "contact:1" });
+    expect(parseListNotificationOpen({ target: { kind: "list" }, rowKey: null })).toEqual({ target: { kind: "list" }, rowKey: null });
+  });
+
+  it("rejects a bare target or a malformed row key", () => {
+    expect(() => parseListNotificationOpen({ kind: "list" })).toThrow();
+    expect(() => parseListNotificationOpen({ target: { kind: "list" }, rowKey: 3 })).toThrow();
   });
 });

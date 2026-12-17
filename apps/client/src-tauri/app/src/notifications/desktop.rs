@@ -545,23 +545,47 @@ impl ListNotificationTarget {
     }
 }
 
+/// The longest notifications list row key a list notification carries back.
+const MAX_LIST_ROW_KEY_BYTES: usize = 512;
+
+/// Whether a row key is short printable text, so the open event carries back only keys the
+/// frontend could have sent.
+fn is_list_row_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= MAX_LIST_ROW_KEY_BYTES && !key.chars().any(char::is_control)
+}
+
+/// What `list-notification-open` carries: where to go, and the row the notification showed,
+/// which opening it marks as read. A summary of several rows names none.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListNotificationOpen {
+    target: ListNotificationTarget,
+    row_key: Option<String>,
+}
+
 /// Shows a notification for rows of the notifications list that have no notification of their
 /// own: contact requests, join requests, ownership offers, sync problems, backup failures, and
 /// updates. Labels come from the frontend catalog; opening it emits `list-notification-open` with
-/// the target and raises the main window.
+/// the target and the row key, and raises the main window.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn show_list_notification(
     app: tauri::AppHandle,
     title: String,
     body: String,
     open_label: String,
     target: ListNotificationTarget,
+    row_key: Option<String>,
     play_sound: bool,
     app_sounds: State<'_, AppSoundState>,
 ) -> Result<(), String> {
     if !target.is_valid() {
         return Err("List notification names an invalid invitation id".to_owned());
     }
+    if row_key.as_deref().is_some_and(|key| !is_list_row_key(key)) {
+        return Err("List notification names an invalid row key".to_owned());
+    }
+    let opened = ListNotificationOpen { target, row_key };
     if play_sound {
         app_sounds.play(AppSound::EventNotification);
     }
@@ -582,7 +606,7 @@ pub fn show_list_notification(
         "Failed to show list notification",
         move |action| {
             if action == "open" || action == "default" {
-                let _ = app.emit("list-notification-open", target);
+                let _ = app.emit("list-notification-open", opened);
                 focus_main_window(app);
             }
         },
@@ -1075,6 +1099,22 @@ mod notification_bounds_tests {
                 serde_json::json!({ "kind": "settings", "section": "chat" })
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn list_notification_open_carries_a_bounded_printable_row_key() {
+        assert!(is_list_row_key("message:mention:conversation-1"));
+        assert!(!is_list_row_key(""));
+        assert!(!is_list_row_key("message\nkey"));
+        assert!(!is_list_row_key(&"k".repeat(MAX_LIST_ROW_KEY_BYTES + 1)));
+        let opened = ListNotificationOpen {
+            target: ListNotificationTarget::Contacts,
+            row_key: Some("contact:1".to_owned()),
+        };
+        assert_eq!(
+            serde_json::to_value(opened).unwrap(),
+            serde_json::json!({ "target": { "kind": "contacts" }, "rowKey": "contact:1" })
         );
     }
 

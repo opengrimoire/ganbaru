@@ -27,8 +27,8 @@
     announcedRows,
     createListAnnouncer,
     listNotificationText,
-    parseListNotificationTarget,
-    type ListNotificationTarget,
+    parseListNotificationOpen,
+    type ListNotificationOpen,
   } from "$lib/notifications/announcer";
   import { showListNotification } from "$lib/api/notifications";
   import { getChatQuietStatus } from "$lib/chat/notifications/quiet-status.svelte";
@@ -427,15 +427,16 @@
     let disposed = false;
     const openEvents = listen<unknown>(LIST_NOTIFICATION_OPEN_EVENT, (event) => {
       if (disposed) return;
-      let target: ListNotificationTarget;
+      let opened: ListNotificationOpen;
       try {
-        target = parseListNotificationTarget(event.payload);
+        opened = parseListNotificationOpen(event.payload);
       } catch (error: unknown) {
-        console.error("[notifications] list notification target was malformed:", error);
+        console.error("[notifications] opened list notification was malformed:", error);
         return;
       }
-      if (target.kind === "list") getNotificationsLauncher().open();
-      else openNotificationTarget(target);
+      if (opened.rowKey !== null) getNotifications().markReadByKey(opened.rowKey);
+      if (opened.target.kind === "list") getNotificationsLauncher().open();
+      else openNotificationTarget(opened.target);
     });
     return () => {
       disposed = true;

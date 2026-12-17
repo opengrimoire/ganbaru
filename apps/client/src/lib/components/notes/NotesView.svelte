@@ -23,6 +23,8 @@
   import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
+  import { getNotifications } from "$lib/stores/notifications.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { isAppShortcutBlockedTarget, isEditableKeyboardTarget } from "$lib/utils";
   import {
     loadNotesOptionalComponent,
@@ -158,6 +160,24 @@
     if (notes.selectedPageId !== null
       && !notes.isPagePendingRemoval(notes.selectedPageId)) return "editor";
     return "home";
+  });
+  const paneShown = getWorkspacePaneShown();
+  let documentVisible = $state(document.visibilityState === "visible");
+  onMount(() => {
+    const track = () => { documentVisible = document.visibilityState === "visible"; };
+    document.addEventListener("visibilitychange", track);
+    return () => document.removeEventListener("visibilitychange", track);
+  });
+
+  // A mention is read once its page is on screen, as a message is once its conversation is.
+  $effect(() => {
+    if (!documentVisible || !paneShown()) return;
+    const notifications = getNotifications();
+    if (activeSurfaceKind === "editor" && notes.selectedPageId !== null) {
+      notifications.markNotesPageSeen(notes.selectedPageId);
+    }
+    const peekPageId = showPagePeek ? contextualPane?.store.selectedPageId : null;
+    if (peekPageId) notifications.markNotesPageSeen(peekPageId);
   });
   const activeSurfaceLoadState = $derived(
     activeSurfaceKind === "archive" || activeSurfaceKind === "trash"

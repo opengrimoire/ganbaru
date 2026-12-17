@@ -1,5 +1,5 @@
 import type { ChatQuietState } from "$lib/chat/notifications/gate";
-import { readEnum, readIdentifier, readNullable, readRecord } from "$lib/utils/readers";
+import { readEnum, readIdentifier, readNullable, readRecord, readString } from "$lib/utils/readers";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import type { AnnouncedSource } from "./announced";
 import type { NotificationItem } from "./model";
@@ -23,6 +23,8 @@ export interface ListNotificationText {
   body: string;
   openLabel: string;
   target: ListNotificationTarget;
+  /** The row the notification shows, which opening it marks as read; `null` for a summary of several rows. */
+  rowKey: string | null;
 }
 
 /** The parts of the person's choices that shape list notifications. */
@@ -73,12 +75,12 @@ export function listNotificationText(
   const openLabel = t("notifications.system.open");
   const [only] = items;
   if (items.length !== 1 || only === undefined) {
-    return { title: t("notifications.system.summary", items.length), body: "", openLabel, target: { kind: "list" } };
+    return { title: t("notifications.system.summary", items.length), body: "", openLabel, target: { kind: "list" }, rowKey: null };
   }
   if (PEOPLE_SOURCES.has(only.source) && !includeContent) {
-    return { title: t("notifications.system.hidden"), body: "", openLabel, target: targetOf(only) };
+    return { title: t("notifications.system.hidden"), body: "", openLabel, target: targetOf(only), rowKey: only.key };
   }
-  return { title: only.title, body: only.detail, openLabel, target: targetOf(only) };
+  return { title: only.title, body: only.detail, openLabel, target: targetOf(only), rowKey: only.key };
 }
 
 /** What the announcer reads and calls, injected so tests drive the clock and the quiet state. */
@@ -147,8 +149,8 @@ const LIST_TARGET_KINDS = ["list", "invitations", "contacts", "settings"] as con
 const SETTINGS_SECTIONS = ["data", "about"] as const;
 
 /**
- * Validates the payload of `list-notification-open`.
- *
+ * Validates the target a list notification names.
+ * @param value The untrusted target.
  * @param value The untrusted event payload.
  * @throws When the payload is not a list notification target.
  */
@@ -167,6 +169,26 @@ export function parseListNotificationTarget(value: unknown, label = "List notifi
     case "settings":
       return { kind, section: readEnum(record.section, SETTINGS_SECTIONS, `${label}.section`) };
   }
+}
+
+/** What opening a list notification carries: where to go, and the row it showed, `null` for a summary. */
+export interface ListNotificationOpen {
+  target: ListNotificationTarget;
+  rowKey: string | null;
+}
+
+/**
+ * Validates the payload of `list-notification-open`.
+ *
+ * @param value The untrusted event payload.
+ * @throws When the payload is not an opened list notification.
+ */
+export function parseListNotificationOpen(value: unknown, label = "List notification open"): ListNotificationOpen {
+  const record = readRecord(value, label);
+  return {
+    target: parseListNotificationTarget(record.target, `${label}.target`),
+    rowKey: readNullable(record.rowKey, `${label}.rowKey`, readString),
+  };
 }
 
 /**

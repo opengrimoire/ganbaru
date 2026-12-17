@@ -407,6 +407,7 @@
         const choices = {
           peopleEnabled: preferences.collaborationInvitationNotificationsEnabled,
           includeContent: preferences.collaborationNotificationIncludeContent,
+          appUpdatesEnabled: updates.autoNotifications,
         };
         const shown = announcedRows(getNotifications().stillUnread(items), choices);
         if (shown.length === 0) return;

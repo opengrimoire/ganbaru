@@ -31,11 +31,17 @@ export interface ListNotificationChoices {
   peopleEnabled: boolean;
   /** Whether a notification about another person may name them and their item. */
   includeContent: boolean;
+  /** Whether app updates notify, the update notifications switch. */
+  appUpdatesEnabled: boolean;
 }
 
-/** The rows to announce under `choices`: rows about another person only while their switch is on. */
+/** The rows to announce under `choices`: rows about another person and app updates only while their switch is on. */
 export function announcedRows(items: readonly NotificationItem[], choices: ListNotificationChoices): NotificationItem[] {
-  return choices.peopleEnabled ? [...items] : items.filter((item) => !PEOPLE_SOURCES.has(item.source));
+  return items.filter((item) => {
+    if (PEOPLE_SOURCES.has(item.source)) return choices.peopleEnabled;
+    if (item.source === "appUpdate") return choices.appUpdatesEnabled;
+    return true;
+  });
 }
 
 function targetOf(item: NotificationItem): ListNotificationTarget {

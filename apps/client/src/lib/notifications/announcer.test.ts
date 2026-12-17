@@ -119,10 +119,10 @@ describe("listNotificationText", () => {
 });
 
 describe("announcedRows", () => {
-  it("drops rows about another person while their notifications are off", () => {
-    const rows = [item("approval", "a"), item("transfer", "b"), item("contactRequest", "c"), item("conflict", "d")];
-    expect(announcedRows(rows, { peopleEnabled: false, includeContent: true }).map((row) => row.source)).toEqual(["conflict"]);
-    expect(announcedRows(rows, { peopleEnabled: true, includeContent: false })).toHaveLength(4);
+  it("drops rows about another person or app updates while their notifications are off", () => {
+    const rows = [item("approval", "a"), item("transfer", "b"), item("contactRequest", "c"), item("conflict", "d"), item("appUpdate", "e")];
+    expect(announcedRows(rows, { peopleEnabled: false, includeContent: true, appUpdatesEnabled: true }).map((row) => row.source)).toEqual(["conflict", "appUpdate"]);
+    expect(announcedRows(rows, { peopleEnabled: true, includeContent: false, appUpdatesEnabled: false })).toHaveLength(4);
   });
 });
 

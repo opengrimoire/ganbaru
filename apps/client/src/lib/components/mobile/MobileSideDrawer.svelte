@@ -149,11 +149,19 @@
     visibility: visible;
   }
 
+  /*
+   * The shade reaches a little under the drawer, so the page edge and the shade, snapped to device pixels apart, never
+   * leave an unshaded line of page beside the drawer.
+   */
   .mobile-side-drawer-shade {
     position: absolute;
-    inset: 0;
+    inset: 0 0 0 -2px;
     background: black;
     opacity: 0;
+  }
+
+  .mobile-side-drawer[data-side="end"] .mobile-side-drawer-shade {
+    inset: 0 -2px 0 0;
   }
 
   .mobile-side-drawer-clip {

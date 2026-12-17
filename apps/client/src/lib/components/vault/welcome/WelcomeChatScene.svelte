@@ -545,12 +545,12 @@
 </div>
 
 <style>
-  .members { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 1.75rem; color: var(--foreground); --members-badge-bg: var(--cal-bg); }
-  .members.hovered { background-color: var(--accent); --members-badge-bg: var(--accent); }
-  .members-icon { position: relative; display: grid; place-items: center; }
-  .members-count { position: absolute; inset-inline-end: -0.375rem; bottom: -0.25rem; min-width: 0.8125rem; height: 0.8125rem; padding-inline: 0.1875rem; display: grid; place-items: center; border-radius: 999px; background-color: var(--members-badge-bg); box-shadow: 0 0 0 1.5px var(--members-badge-bg); font-size: 0.5625rem; font-weight: 600; line-height: 1; }
+  .members { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; min-width: 1.75rem; padding-inline: 0.25rem; color: var(--foreground); }
+  .members.hovered { background-color: var(--accent); }
+  .members-icon { display: flex; align-items: flex-end; }
+  .members-count { margin-inline-start: 0.0625rem; margin-block-end: -0.1875rem; font-size: 0.625rem; font-weight: 600; line-height: 1; }
   .members.mobile { width: var(--mobile-chrome-column); height: 3rem; }
-  .members.mobile .members-count { inset-inline-end: -0.4375rem; min-width: 0.9375rem; height: 0.9375rem; font-size: 0.625rem; }
+  .members.mobile .members-count { font-size: 0.6875rem; }
   .header-button { display: flex; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 0.375rem; color: var(--foreground); }
   .header-button.hovered { background-color: var(--accent); }
   .global-actions { position: absolute; top: 0; right: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; background: var(--cal-bg); padding-right: 0.75rem; }

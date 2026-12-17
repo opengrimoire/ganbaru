@@ -560,20 +560,19 @@
   .chat-context-divider { flex:0 0 auto;padding-inline:0.125rem;font-weight:600;color:var(--muted-foreground); }
   .chat-inline-new-button,.chat-toolbar-icon-button { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
   .chat-workspace-header:not(.mobilePresentation) :is(.chat-inline-new-button,.chat-toolbar-icon-button) { height:1.75rem;width:1.75rem;border-radius:0.375rem; }
-  .chat-members-trigger { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); --members-badge-bg:var(--cal-bg); }
-  .chat-workspace-header:not(.mobilePresentation) .chat-members-trigger { width:1.75rem;height:1.75rem;border-radius:0.375rem; }
-  .chat-members-trigger.open { background-color:var(--accent); --members-badge-bg:var(--accent); }
+  .chat-members-trigger { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
+  .chat-workspace-header:not(.mobilePresentation) .chat-members-trigger { min-width:1.75rem;height:1.75rem;padding-inline:0.25rem;border-radius:0.375rem; }
+  .chat-members-trigger.open { background-color:var(--accent); }
   @media (hover: hover) {
     .chat-inline-new-button:hover,.chat-toolbar-icon-button:hover,.chat-members-trigger:hover { background-color:var(--accent); }
-    .chat-members-trigger:hover { --members-badge-bg:var(--accent); }
   }
-  /* The member count sits on the icon's lower right corner, cut out of it by a ring of the surface behind. */
-  .chat-members-icon { position:relative;display:grid;place-items:center; }
-  .chat-members-count { position:absolute;inset-inline-end:-0.375rem;bottom:-0.25rem;min-width:0.8125rem;height:0.8125rem;padding-inline:0.1875rem;display:grid;place-items:center;border-radius:999px;background-color:var(--members-badge-bg);box-shadow:0 0 0 1.5px var(--members-badge-bg);font-size:calc(0.5625rem * var(--type-scale));font-weight:600;line-height:1; }
+  /* The member count sits past the icon's lower right corner as a small subscript, leaving the icon whole. */
+  .chat-members-icon { display:flex;align-items:flex-end; }
+  .chat-members-count { margin-inline-start:0.0625rem;margin-block-end:-0.1875rem;font-size:calc(0.625rem * var(--type-scale));font-weight:600;line-height:1; }
   .chat-branch { display:none;min-width:0;max-width:9rem;align-items:center;gap:0.3rem;border-radius:0.375rem;padding:0.25rem 0.4rem;color:var(--muted-foreground);font-size: calc(0.666667rem * var(--type-scale)); }
   .chat-branch span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
   @container chat-shell (min-width:760px) { .chat-branch { display:inline-flex; } }
   /* The phone action row uses the same touch targets and round highlights as the Projects and Notes rows. */
   .mobilePresentation .chat-toolbar-icon-button { width: var(--mobile-chrome-column); }
-  .mobilePresentation .chat-members-count { inset-inline-end:-0.4375rem;min-width:0.9375rem;height:0.9375rem;font-size:calc(0.625rem * var(--type-scale)); }
+  .mobilePresentation .chat-members-count { font-size:calc(0.6875rem * var(--type-scale)); }
 </style>

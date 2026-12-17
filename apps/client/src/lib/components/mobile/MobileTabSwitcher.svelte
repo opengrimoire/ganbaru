@@ -451,7 +451,7 @@
   </div>
 {/snippet}
 
-<div class="flex min-h-0 flex-1 flex-col text-foreground" data-mobile-tab-switcher>
+<div class="flex min-h-0 flex-1 flex-col" data-mobile-tab-switcher>
   <header class="relative flex h-(--mobile-topbar-h) shrink-0 items-center gap-1 pr-1 pl-3">
     {#if selecting && !openGroup}
       {@render selectionHeader()}

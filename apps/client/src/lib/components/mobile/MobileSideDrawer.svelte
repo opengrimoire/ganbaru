@@ -181,11 +181,6 @@
     outline: none;
   }
 
-  .mobile-side-drawer[data-side="end"] .mobile-side-drawer-panel {
-    background: var(--cal-bg);
-    color: var(--foreground);
-  }
-
   .mobile-side-drawer-panel-shade {
     position: absolute;
     inset: 0;

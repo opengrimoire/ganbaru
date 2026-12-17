@@ -7,8 +7,10 @@ import type { NotificationItem } from "./model";
 /** How long new rows wait before they are announced, so a burst, such as one sync, becomes one notification. */
 export const LIST_ANNOUNCE_COALESCE_MS = 3_000;
 
-/** The sources about another person, which follow the invitation notification switches of Settings > Contacts. */
+/** The sources about another person, which follow the invitation notification switches. */
 const PEOPLE_SOURCES: ReadonlySet<string> = new Set<AnnouncedSource>(["approval", "transfer", "contactRequest"]);
+/** The sources about sync, recovery, and backups, which follow the sync notification switch. */
+const SYNC_SOURCES: ReadonlySet<string> = new Set<AnnouncedSource>(["conflict", "authority", "backup"]);
 
 /** Where a list notification leads, as `show_list_notification` takes it and `list-notification-open` returns it. */
 export type ListNotificationTarget =
@@ -35,13 +37,16 @@ export interface ListNotificationChoices {
   includeContent: boolean;
   /** Whether app updates notify, the update notifications switch. */
   appUpdatesEnabled: boolean;
+  /** Whether sync, recovery, and backup rows notify. */
+  syncEnabled: boolean;
 }
 
-/** The rows to announce under `choices`: rows about another person and app updates only while their switch is on. */
+/** The rows to announce under `choices`: rows about another person, sync, and app updates only while their switch is on. */
 export function announcedRows(items: readonly NotificationItem[], choices: ListNotificationChoices): NotificationItem[] {
   return items.filter((item) => {
     if (PEOPLE_SOURCES.has(item.source)) return choices.peopleEnabled;
     if (item.source === "appUpdate") return choices.appUpdatesEnabled;
+    if (SYNC_SOURCES.has(item.source)) return choices.syncEnabled;
     return true;
   });
 }

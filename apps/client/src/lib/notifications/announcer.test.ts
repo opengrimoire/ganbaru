@@ -120,10 +120,12 @@ describe("listNotificationText", () => {
 });
 
 describe("announcedRows", () => {
-  it("drops rows about another person or app updates while their notifications are off", () => {
-    const rows = [item("approval", "a"), item("transfer", "b"), item("contactRequest", "c"), item("conflict", "d"), item("appUpdate", "e")];
-    expect(announcedRows(rows, { peopleEnabled: false, includeContent: true, appUpdatesEnabled: true }).map((row) => row.source)).toEqual(["conflict", "appUpdate"]);
-    expect(announcedRows(rows, { peopleEnabled: true, includeContent: false, appUpdatesEnabled: false })).toHaveLength(4);
+  it("drops rows about another person, sync, or app updates while their notifications are off", () => {
+    const rows = [item("approval", "a"), item("transfer", "b"), item("contactRequest", "c"), item("conflict", "d"), item("authority", "f"), item("backup", "g"), item("appUpdate", "e")];
+    const all = { peopleEnabled: true, includeContent: true, appUpdatesEnabled: true, syncEnabled: true };
+    expect(announcedRows(rows, { ...all, peopleEnabled: false }).map((row) => row.source)).toEqual(["conflict", "authority", "backup", "appUpdate"]);
+    expect(announcedRows(rows, { ...all, appUpdatesEnabled: false })).toHaveLength(6);
+    expect(announcedRows(rows, { ...all, syncEnabled: false }).map((row) => row.source)).toEqual(["approval", "transfer", "contactRequest", "appUpdate"]);
   });
 });
 

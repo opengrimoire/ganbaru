@@ -12,12 +12,12 @@
 
   /**
    * Settings > Notifications: what each feature notifies about, and the quiet periods that hold them. Platforms that do
-   * not deliver Chat, Notes, or invitation notifications show only the Focus warning.
+   * not deliver Chat, Notes, invitation, or sync notifications show only the Focus warning.
    */
   let {
     desktopNotifications = true,
   }: {
-    /** Whether Chat, Notes, invitation notifications, and quiet periods apply on this platform. */
+    /** Whether Chat, Notes, invitation, and sync notifications and quiet periods apply on this platform. */
     desktopNotifications?: boolean;
   } = $props();
 
@@ -104,6 +104,20 @@
           checked={preferences.collaborationNotificationIncludeContent}
           disabled={!preferences.collaborationInvitationNotificationsEnabled}
           onChange={preferences.setCollaborationNotificationIncludeContent}
+        />
+      </div>
+    </section>
+
+    {@render separator()}
+
+    <section class="flex flex-col gap-4">
+      <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.section.data")}</h2>
+      <div class="flex flex-col gap-3">
+        <SwitchField
+          label={t("settings.syncNotifications.enable")}
+          description={t("settings.syncNotifications.enableDescription")}
+          checked={preferences.syncNotificationsEnabled}
+          onChange={preferences.setSyncNotificationsEnabled}
         />
       </div>
     </section>

@@ -131,6 +131,10 @@ export const general = {
       `Se eliminarán permanentemente ${versions} ${versions === 1 ? "versión" : "versiones"} que usan ${storage}. Los ajustes específicos de cada proyecto no cambiarán.`,
     historyRetentionUpdateFailed: "No se pudo actualizar la retención del historial de versiones.",
   },
+  syncNotifications: {
+    enable: "Notificarme sobre sincronización y copias de seguridad",
+    enableDescription: "Muestra una notificación por conflictos de sincronización, recordatorios del kit de recuperación y copias de seguridad fallidas en este dispositivo",
+  },
   notesNotifications: {
     enable: "Activar notificaciones de menciones",
     enableDescription:

@@ -21,6 +21,7 @@ import {
   DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES,
   DEFAULT_NOTES_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  DEFAULT_SYNC_NOTIFICATIONS_ENABLED,
   DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
   DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
   DEFAULT_NOTES_REMINDER_NOTIFICATIONS_ENABLED,
@@ -128,6 +129,7 @@ const NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
   "preferences.notesTaskMentionNotificationsEnabled";
 const NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
   "preferences.notesNotificationIncludeContent";
+const SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY = "preferences.syncNotificationsEnabled";
 const COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
   "preferences.collaborationInvitationNotificationsEnabled";
 const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
@@ -393,6 +395,9 @@ let notesNotificationIncludeContent = $state<boolean>(
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
   ),
 );
+let syncNotificationsEnabled = $state<boolean>(
+  loadSavedBooleanPreference(SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY, DEFAULT_SYNC_NOTIFICATIONS_ENABLED),
+);
 let collaborationInvitationNotificationsEnabled = $state<boolean>(
   loadSavedBooleanPreference(
     COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
@@ -489,6 +494,10 @@ export function reloadSavedPreferences(): void {
   notesNotificationIncludeContent = loadSavedBooleanPreference(
     NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  );
+  syncNotificationsEnabled = loadSavedBooleanPreference(
+    SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_SYNC_NOTIFICATIONS_ENABLED,
   );
   collaborationInvitationNotificationsEnabled = loadSavedBooleanPreference(
     COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
@@ -749,6 +758,11 @@ function setNotesNotificationIncludeContent(value: boolean): void {
   setConfigKey(NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
 }
 
+function setSyncNotificationsEnabled(value: boolean): void {
+  syncNotificationsEnabled = value;
+  setConfigKey(SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
+}
+
 function setCollaborationInvitationNotificationsEnabled(value: boolean): void {
   collaborationInvitationNotificationsEnabled = value;
   setConfigKey(COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
@@ -921,6 +935,10 @@ export function getPreferences() {
     get notesNotificationIncludeContent(): boolean {
       return notesNotificationIncludeContent;
     },
+    /** Whether sync, recovery, and backup rows show a desktop notification on this device. */
+    get syncNotificationsEnabled(): boolean {
+      return syncNotificationsEnabled;
+    },
     /** Whether a received invitation shows a desktop notification; shared by every enrolled device. */
     get collaborationInvitationNotificationsEnabled(): boolean {
       return collaborationInvitationNotificationsEnabled;
@@ -986,6 +1004,7 @@ export function getPreferences() {
     setNotesUserMentionNotificationsEnabled,
     setNotesTaskMentionNotificationsEnabled,
     setNotesNotificationIncludeContent,
+    setSyncNotificationsEnabled,
     setCollaborationInvitationNotificationsEnabled,
     setCollaborationNotificationIncludeContent,
     setNotesShowPropertyIcons,
@@ -1071,6 +1090,9 @@ export function getPreferences() {
     },
     resetNotesNotificationIncludeContent() {
       setNotesNotificationIncludeContent(DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT);
+    },
+    resetSyncNotificationsEnabled() {
+      setSyncNotificationsEnabled(DEFAULT_SYNC_NOTIFICATIONS_ENABLED);
     },
     resetCollaborationInvitationNotificationsEnabled() {
       setCollaborationInvitationNotificationsEnabled(DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED);

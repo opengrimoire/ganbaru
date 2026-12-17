@@ -128,6 +128,10 @@ export const general = {
       `${versions} ${versions === 1 ? "version" : "versions"} using ${storage} will be permanently removed. Project-specific retention settings are not affected.`,
     historyRetentionUpdateFailed: "Could not update version history retention.",
   },
+  syncNotifications: {
+    enable: "Notify me about sync and backups",
+    enableDescription: "Shows a notification for sync conflicts, recovery kit reminders, and failed backups on this device",
+  },
   notesNotifications: {
     enable: "Enable mention notifications",
     enableDescription:

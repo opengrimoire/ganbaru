@@ -397,6 +397,7 @@ fn candidate() -> NoticeCandidate {
         reply_thread_id: None,
         markdown: "Hello\n\n  there".to_owned(),
         created_at: "2026-08-04T12:00:00.000Z".to_owned(),
+        group_unread: 1,
     }
 }
 
@@ -471,7 +472,8 @@ fn a_blocked_person_or_their_published_agent_causes_no_notice() {
     assert!(admit(candidate(), Some(other), &blocked).is_some());
 }
 
-/// A candidate: its item, conversation, thread, time, channel, text, and whether it is a mention.
+/// A candidate: its item, conversation, thread, time, channel, text, whether it is a mention, and
+/// how many candidates share its conversation and kind.
 type CandidateRow = (
     String,
     String,
@@ -480,6 +482,7 @@ type CandidateRow = (
     Option<String>,
     String,
     bool,
+    i64,
 );
 
 /// The candidates of `local_id` since `since` as `query` reads them.
@@ -489,11 +492,13 @@ async fn candidate_rows(
     local_id: &str,
     since: &str,
     limit: i64,
+    per_group: i64,
 ) -> Vec<CandidateRow> {
     sqlx::query(sqlx::AssertSqlSafe(query.to_owned()))
         .bind(local_id)
         .bind(since)
         .bind(limit)
+        .bind(per_group)
         .fetch_all(pool)
         .await
         .unwrap()
@@ -507,6 +512,7 @@ async fn candidate_rows(
                 row.get("channel_id"),
                 row.get("normalized_markdown"),
                 row.get("mentioned"),
+                row.get("group_unread"),
             )
         })
         .collect()
@@ -524,17 +530,37 @@ async fn assert_candidates_match_reference(
         NOTICE_CANDIDATES_SQL.replace("item.created_at >= ?2", "+item.created_at >= ?2");
     assert_ne!(reference, NOTICE_CANDIDATES_SQL);
     for since in starts {
-        for limit in [i64::MAX, MAX_NOTICE_CANDIDATES, 2] {
+        for (limit, per_group) in [
+            (i64::MAX, i64::MAX),
+            (MAX_NOTICE_CANDIDATES, MAX_NOTICES_PER_GROUP),
+            (2, i64::MAX),
+            (i64::MAX, 1),
+        ] {
             assert_eq!(
-                candidate_rows(pool, NOTICE_CANDIDATES_SQL, local_id, since, limit).await,
-                candidate_rows(pool, &reference, local_id, since, limit).await,
-                "since {since}, at most {limit}"
+                candidate_rows(
+                    pool,
+                    NOTICE_CANDIDATES_SQL,
+                    local_id,
+                    since,
+                    limit,
+                    per_group
+                )
+                .await,
+                candidate_rows(pool, &reference, local_id, since, limit, per_group).await,
+                "since {since}, at most {limit}, at most {per_group} a group"
             );
         }
     }
-    candidate_rows(pool, NOTICE_CANDIDATES_SQL, local_id, starts[0], i64::MAX)
-        .await
-        .len()
+    candidate_rows(
+        pool,
+        NOTICE_CANDIDATES_SQL,
+        local_id,
+        starts[0],
+        i64::MAX,
+        i64::MAX,
+    )
+    .await
+    .len()
 }
 
 #[test]
@@ -716,4 +742,79 @@ fn a_candidate_carries_its_projects_name_and_picture() {
             })
         );
     });
+}
+
+#[test]
+fn a_busy_conversation_keeps_its_full_count_without_crowding_out_a_quiet_one() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        let busy = usize::try_from(MAX_NOTICES_PER_GROUP).unwrap() + 5;
+        for index in 0..busy {
+            let item = format!("item:busy-{index:02}");
+            let order_key = format!("b{index:02}");
+            let created_at = format!("2026-08-04T13:{index:02}:00.000Z");
+            insert(
+                &pool,
+                Message {
+                    item: &item,
+                    order_key: &order_key,
+                    mentions: &[LOCAL],
+                    created_at: &created_at,
+                    ..Message::default()
+                },
+            )
+            .await;
+        }
+        insert(
+            &pool,
+            Message {
+                item: "item:quiet",
+                conversation: DIRECT,
+                ..Message::default()
+            },
+        )
+        .await;
+
+        let candidates = notice_candidates(&pool, LOCAL, SINCE).await.unwrap();
+        let mentions: Vec<_> = candidates
+            .iter()
+            .filter(|candidate| candidate.kind == ChatPersonalNoticeKind::Mention)
+            .collect();
+        assert_eq!(
+            mentions.len(),
+            usize::try_from(MAX_NOTICES_PER_GROUP).unwrap()
+        );
+        assert_eq!(mentions[0].item_id, format!("item:busy-{:02}", busy - 1));
+        assert!(
+            mentions
+                .iter()
+                .all(|candidate| candidate.group_unread == u32::try_from(busy).unwrap())
+        );
+        let quiet = candidates
+            .iter()
+            .find(|candidate| candidate.item_id == "item:quiet")
+            .expect("the quiet conversation keeps its notice");
+        assert_eq!(quiet.group_unread, 1);
+    });
+}
+
+#[test]
+fn refused_candidates_leave_the_unread_count() {
+    let notice = |item: &str, conversation: &str, unread_count| {
+        let mut candidate = candidate();
+        candidate.item_id = item.to_owned();
+        candidate.conversation_id = conversation.to_owned();
+        candidate.group_unread = unread_count;
+        admit(candidate, Some(verified(Some(BOB), false)), &HashSet::new()).unwrap()
+    };
+    let mut notices = [
+        notice("item:a", DIRECT, 12),
+        notice("item:b", "conversation:other", 3),
+    ];
+    let refused = HashMap::from([((DIRECT.to_owned(), ChatPersonalNoticeKind::Direct), 2)]);
+
+    discount_refused(&mut notices, &refused);
+
+    assert_eq!(notices[0].unread_count, 10);
+    assert_eq!(notices[1].unread_count, 3);
 }

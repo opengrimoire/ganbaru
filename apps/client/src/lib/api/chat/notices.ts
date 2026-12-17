@@ -40,12 +40,20 @@ export interface ChatPersonalNotice {
   /** The start of the message text, shown only when the device allows content in notifications. */
   preview: string;
   createdAt: string;
+  /** How many unread notices share its conversation and kind, this one included, counting those the read did not load. */
+  unreadCount: number;
 }
 
 function readBoundedText(value: unknown, label: string): string {
   const text = readString(value, label);
   if ([...text].length > MAX_NOTICE_TEXT_CHARS) throw new Error(`${label} exceeds ${MAX_NOTICE_TEXT_CHARS} characters`);
   return text;
+}
+
+/** Reads a count of unread notices, which always includes the notice that carries it. */
+function readUnreadCount(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new Error(`${label} must be a positive integer`);
+  return value;
 }
 
 function readNotice(value: unknown, label: string): ChatPersonalNotice {
@@ -70,6 +78,7 @@ function readNotice(value: unknown, label: string): ChatPersonalNotice {
     authorKey: record.authorKey === undefined ? null : readNullable(record.authorKey, `${label}.authorKey`, readBoundedText),
     preview: readBoundedText(record.preview, `${label}.preview`),
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
+    unreadCount: readUnreadCount(record.unreadCount, `${label}.unreadCount`),
   };
 }
 
@@ -91,9 +100,6 @@ export function parseChatPersonalNotices(value: unknown): ChatPersonalNotice[] {
     }
   });
 }
-
-/** The most messages one read of personal notices returns, matching the native read. */
-export const MAX_CHAT_PERSONAL_NOTICES = 50;
 
 /**
  * Reads the recent unread messages that mention this device's person or were written to them in a direct

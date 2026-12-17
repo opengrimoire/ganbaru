@@ -231,6 +231,24 @@ fn clip(text: &str, max_chars: usize) -> String {
     }
 }
 
+/// How many unread notices `unread` stands for: the count each kind carries, since a read loads
+/// only the newest notices of a busy conversation.
+fn unread_total(unread: &[&ChatPersonalNotice]) -> u32 {
+    [
+        ChatPersonalNoticeKind::Mention,
+        ChatPersonalNoticeKind::Direct,
+    ]
+    .into_iter()
+    .map(|kind| {
+        let loaded = unread.iter().filter(|notice| notice.kind == kind);
+        let shown = u32::try_from(loaded.clone().count()).unwrap_or(u32::MAX);
+        loaded
+            .map(|notice| notice.unread_count)
+            .fold(shown, u32::max)
+    })
+    .fold(0, u32::saturating_add)
+}
+
 /// The notification of one Chat conversation, counting its unread notices.
 fn chat_notice(
     unread: &[&ChatPersonalNotice],
@@ -245,7 +263,8 @@ fn chat_notice(
             .unwrap_or_else(|| labels.unknown_author.clone())
     };
     let authors: BTreeSet<String> = unread.iter().map(|notice| author(notice)).collect();
-    let count = unread.len().to_string();
+    let total = unread_total(unread);
+    let count = total.to_string();
     let channel = newest.channel_name.as_deref();
     let newest_author = author(newest);
     let mention = newest.kind == ChatPersonalNoticeKind::Mention && channel.is_some();
@@ -255,7 +274,10 @@ fn chat_notice(
         ("channel", channel),
         ("count", count.as_str()),
     ];
-    let template = match (unread.len(), authors.len() == 1, mention) {
+    // Unloaded notices may have other authors, so only a fully loaded group names one author.
+    let one_author =
+        authors.len() == 1 && usize::try_from(total).is_ok_and(|total| total == unread.len());
+    let template = match (total, one_author, mention) {
         (1, _, true) => &labels.mention_title,
         (1, _, false) => &labels.direct_title,
         (_, true, true) => &labels.mention_from,
@@ -621,6 +643,7 @@ mod tests {
             author_key: None,
             preview: format!("text of {item}"),
             created_at: "2026-12-16T10:00:00.000Z".into(),
+            unread_count: 1,
         }
     }
 
@@ -746,6 +769,19 @@ mod tests {
         assert_eq!(
             run(&many, store(&[]), Delivery::Announce).0.items[0].title,
             "2 mentions in #general"
+        );
+        let mut busy = notice("m3", "c2", Some("Bob"), None);
+        busy.unread_count = 70;
+        assert_eq!(
+            run(
+                &candidates(vec![busy], vec![]),
+                store(&[]),
+                Delivery::Announce
+            )
+            .0
+            .items[0]
+                .title,
+            "70 new messages"
         );
         let direct = candidates(vec![notice("m1", "c1", None, None)], vec![]);
         assert_eq!(

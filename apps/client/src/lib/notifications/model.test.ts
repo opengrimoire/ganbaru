@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CHAT_PERSONAL_NOTICES, type ChatPersonalNotice } from "$lib/api/chat/notices";
+import type { ChatPersonalNotice } from "$lib/api/chat/notices";
 import type { PendingApproval, ReceivedInvitation, TransferOffer } from "$lib/api/collaboration";
 import type { RecentNotesMention } from "$lib/api/notes/collaboration";
 import type { SyncLateChange } from "$lib/api/sync";
@@ -74,6 +74,7 @@ function notice(overrides: Partial<ChatPersonalNotice> = {}): ChatPersonalNotice
     authorName: "Alice",
     preview: "Hello",
     createdAt: "2026-06-15T10:00:00Z",
+    unreadCount: 1,
     ...overrides,
   };
 }
@@ -152,9 +153,9 @@ describe("Chat notifications", () => {
     expect(plain(messages!.title)).toBe("Alice sent you 2 messages (Project)");
   });
 
-  it("shows a count from a full read as a lower bound", () => {
-    const notices = Array.from({ length: MAX_CHAT_PERSONAL_NOTICES }, (_, index) => notice({ itemId: `m${index}` }));
-    expect(plain(messageItems(t, notices)[0]!.title)).toBe(`Alice mentioned you ${MAX_CHAT_PERSONAL_NOTICES}+ times in #general (Project)`);
+  it("counts the unread messages a read only counted, without naming one author", () => {
+    const notices = [notice({ itemId: "a", unreadCount: 70 }), notice({ itemId: "b", unreadCount: 70 })];
+    expect(plain(messageItems(t, notices)[0]!.title)).toBe("70 mentions in #general (Project)");
   });
 
   it("is unread again when a conversation gets another message", () => {

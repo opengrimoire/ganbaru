@@ -15,7 +15,7 @@ use ganbaru_chat_contracts::models::{
 };
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use super::review_queue::project_picture_from_row;
@@ -26,12 +26,15 @@ use crate::chat::shared_authors::{SharedAuthors, shared_message_author};
 /// announce a backlog.
 const NOTICE_WINDOW_DAYS: i64 = 7;
 /// The most candidate messages one read considers, newest first.
-const MAX_NOTICE_CANDIDATES: i64 = 50;
+const MAX_NOTICE_CANDIDATES: i64 = 400;
+/// The most candidate messages one read loads from one conversation and kind, newest first, so a
+/// busy conversation cannot crowd out the others. The rest are only counted.
+const MAX_NOTICES_PER_GROUP: i64 = 10;
 /// The longest preview a notice carries, in characters.
 const MAX_PREVIEW_CHARS: usize = 160;
 
 /// Why a message is a notice for this device's person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatPersonalNoticeKind {
     /// The message mentions the person.
@@ -64,6 +67,9 @@ pub struct ChatPersonalNotice {
     /// The start of the message text, shown only when the device allows content in notifications.
     pub preview: String,
     pub created_at: String,
+    /// How many unread notices of the same conversation and kind there are, this one included,
+    /// counting those the read did not load.
+    pub unread_count: u32,
 }
 
 /// A stored message that may become a notice, before its author is verified.
@@ -80,6 +86,8 @@ struct NoticeCandidate {
     reply_thread_id: Option<String>,
     markdown: String,
     created_at: String,
+    /// How many candidates share its conversation and kind, loaded or not.
+    group_unread: u32,
 }
 
 #[tauri::command]
@@ -129,13 +137,31 @@ async fn list_personal_notices(
         })?;
     let mut authors = SharedAuthors::default();
     let mut notices = Vec::new();
+    let mut refused: HashMap<(String, ChatPersonalNoticeKind), u32> = HashMap::new();
     for candidate in candidates {
+        let group = (candidate.conversation_id.clone(), candidate.kind);
         let author = shared_message_author(pool, &candidate.item_id, &mut authors).await?;
-        if let Some(notice) = admit(candidate, author, &blocked) {
-            notices.push(notice);
+        match admit(candidate, author, &blocked) {
+            Some(notice) => notices.push(notice),
+            None => *refused.entry(group).or_default() += 1,
         }
     }
+    discount_refused(&mut notices, &refused);
     Ok(notices)
+}
+
+/// Takes the loaded candidates that `admit` refused out of the unread count of their group. The
+/// candidates a read did not load are counted as they are, since checking each author would read
+/// the whole backlog.
+fn discount_refused(
+    notices: &mut [ChatPersonalNotice],
+    refused: &HashMap<(String, ChatPersonalNoticeKind), u32>,
+) {
+    for notice in notices {
+        if let Some(count) = refused.get(&(notice.conversation_id.clone(), notice.kind)) {
+            notice.unread_count = notice.unread_count.saturating_sub(*count).max(1);
+        }
+    }
 }
 
 /// The start of the notice window ending at `now`.
@@ -143,12 +169,15 @@ fn window_start(now: DateTime<Utc>) -> String {
     (now - chrono::Duration::days(NOTICE_WINDOW_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// The notice candidates of the person `?1` since `?2`, at most `?3`, newest first.
+/// The notice candidates of the person `?1` since `?2`, at most `?3` and at most `?4` of one
+/// conversation and kind, newest first, each with the size of its group.
 ///
 /// The cross joins start from the items of the window. With table statistics SQLite would otherwise
-/// start from the few conversations and read every message they hold.
+/// start from the few conversations and read every message they hold. The candidates are materialized
+/// before they are ranked, so the ranking does not turn the read into a walk of every item.
 const NOTICE_CANDIDATES_SQL: &str =
-    "SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at,
+    "WITH candidate AS MATERIALIZED (
+     SELECT item.id, item.conversation_id, item.reply_thread_id, item.created_at,
             conversation.project_id, project.name AS project_name, conversation.conversation_kind,
             project.color AS project_color, project.icon_name AS project_icon_name,
             project.icon_enabled AS project_icon_enabled, project.image_path AS project_image_path,
@@ -194,7 +223,17 @@ const NOTICE_CANDIDATES_SQL: &str =
                   AND (cursor.last_read_order_key, cursor.last_read_item_id)
                       >= (item.order_key, item.id)
             ) END
-     ORDER BY item.created_at DESC, item.id DESC
+     ),
+     ranked AS (
+         SELECT candidate.*,
+                ROW_NUMBER() OVER (unread_group ORDER BY created_at DESC, id DESC) AS group_rank,
+                COUNT(*) OVER unread_group AS group_unread
+         FROM candidate
+         WINDOW unread_group AS (PARTITION BY conversation_id, mentioned)
+     )
+     SELECT * FROM ranked
+     WHERE group_rank <= ?4
+     ORDER BY created_at DESC, id DESC
      LIMIT ?3";
 
 /// The live, unread messages since `since` that mention `local_id` or sit at the root of a direct
@@ -211,6 +250,7 @@ async fn notice_candidates(
         .bind(local_id)
         .bind(since)
         .bind(MAX_NOTICE_CANDIDATES)
+        .bind(MAX_NOTICES_PER_GROUP)
         .fetch_all(pool)
         .await
         .map_err(persistence_error)?;
@@ -241,6 +281,11 @@ async fn notice_candidates(
                     .try_get("normalized_markdown")
                     .map_err(persistence_error)?,
                 created_at: row.try_get("created_at").map_err(persistence_error)?,
+                group_unread: row
+                    .try_get::<i64, _>("group_unread")
+                    .map_err(persistence_error)?
+                    .try_into()
+                    .unwrap_or(u32::MAX),
             })
         })
         .collect()
@@ -279,6 +324,7 @@ fn admit(
         author_key: author.person_key,
         author_name: author.display_name.filter(|name| !name.trim().is_empty()),
         created_at: candidate.created_at,
+        unread_count: candidate.group_unread,
     })
 }
 

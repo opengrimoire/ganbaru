@@ -15,6 +15,7 @@ const mention = {
   authorKey: null,
   preview: "Can you look at this?",
   createdAt: "2026-08-04T12:00:00.000Z",
+  unreadCount: 3,
 };
 
 describe("Chat personal notices", () => {
@@ -58,5 +59,7 @@ describe("Chat personal notices", () => {
   it("drops a missing item id or a malformed timestamp", () => {
     expect(parseChatPersonalNotices([{ ...mention, itemId: "" }])).toEqual([]);
     expect(parseChatPersonalNotices([{ ...mention, createdAt: "yesterday" }])).toEqual([]);
+    expect(parseChatPersonalNotices([{ ...mention, unreadCount: 0 }])).toEqual([]);
+    expect(parseChatPersonalNotices([{ ...mention, unreadCount: 1.5 }])).toEqual([]);
   });
 });

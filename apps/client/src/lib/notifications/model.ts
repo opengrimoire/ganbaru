@@ -1,5 +1,5 @@
 import type { AutomaticBackupFailureKind } from "$lib/vault/automatic-backup";
-import { MAX_CHAT_PERSONAL_NOTICES, type ChatPersonalNotice } from "$lib/api/chat/notices";
+import type { ChatPersonalNotice } from "$lib/api/chat/notices";
 import type {
   PendingApproval,
   ReceivedInvitation,
@@ -302,23 +302,24 @@ function assignmentDetail(t: Translate, signal: ChatAttentionSignal): string {
 
 /**
  * The title of a conversation's row: the newest message's author alone, or with how many messages wait when there are
- * several. Several authors are counted without a name. A count read from a full notices read is a lower bound.
+ * several. Several authors are counted without a name. Only a fully loaded group names one author, since the
+ * messages a read only counted may have others.
  */
 function messageRowTitle(
   t: Translate,
   newest: ChatPersonalNotice,
   members: readonly ChatPersonalNotice[],
-  capped: boolean,
 ): string {
   const author = isolateText(newest.authorName ?? t("chat.timeline.unknownAuthor"));
   const channel = newest.kind === "mention" && newest.channelName !== null ? isolateText(newest.channelName) : null;
-  if (members.length === 1) {
+  const total = Math.max(members.length, ...members.map((member) => member.unreadCount));
+  if (total === 1) {
     return channel === null
       ? t("chat.notifications.directTitle", author)
       : t("chat.notifications.mentionTitle", author, channel);
   }
-  const count = capped ? `${members.length}+` : String(members.length);
-  const oneAuthor = members.every((member) => member.authorKey === newest.authorKey && member.authorName === newest.authorName);
+  const count = String(total);
+  const oneAuthor = total === members.length && members.every((member) => member.authorKey === newest.authorKey && member.authorName === newest.authorName);
   if (channel === null) {
     return oneAuthor
       ? t("notifications.messages.directFrom", author, count)
@@ -337,7 +338,6 @@ function messageRowTitle(
  * @param notices Unread messages, in any order.
  */
 export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[]): NotificationItem[] {
-  const capped = notices.length >= MAX_CHAT_PERSONAL_NOTICES;
   const groups = new Map<string, ChatPersonalNotice[]>();
   for (const notice of notices) {
     if (notice.projectId === null) continue;
@@ -353,7 +353,7 @@ export function messageItems(t: Translate, notices: readonly ChatPersonalNotice[
       source: "message",
       title: inProject(
         t,
-        messageRowTitle(t, newest, members, capped),
+        messageRowTitle(t, newest, members),
         newest.projectName,
       ),
       detail: trimmedOrNull(newest.preview) ?? t("chat.notifications.messageBody"),

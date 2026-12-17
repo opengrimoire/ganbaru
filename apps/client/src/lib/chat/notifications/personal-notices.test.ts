@@ -21,6 +21,7 @@ function notice(id: string, overrides: Partial<ChatPersonalNotice> = {}): ChatPe
     authorName: "Bob",
     preview: `Message ${id}`,
     createdAt: "2026-11-12T10:00:00.000Z",
+    unreadCount: 1,
     ...overrides,
   };
 }

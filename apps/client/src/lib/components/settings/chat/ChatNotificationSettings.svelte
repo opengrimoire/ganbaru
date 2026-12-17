@@ -12,6 +12,13 @@
    * Chat notification preferences for Settings > Notifications. Loads Chat on its own, so a Chat failure shows its
    * error and retry here without hiding the other notification settings.
    */
+  let {
+    phone = false,
+  }: {
+    /** Whether only the message and mention switches show, since a phone runs no agents. */
+    phone?: boolean;
+  } = $props();
+
   const { t } = getLocalization();
   const chat = getChat();
   let initializing = $state(!chat.loaded);
@@ -66,10 +73,14 @@
     {#if error}<Notice class="px-1 text-[0.733333rem]" message={error} />{/if}
     <div class="flex flex-col gap-3">
       <SwitchField label={t("settings.chat.behavior.notifyWaiting")} description={t("settings.chat.behavior.notifyWaitingDescription")} checked={behavior.notifyWaitingForYou} disabled={saving} onChange={(value) => void update({ notifyWaitingForYou: value })} />
-      <SwitchField label={t("settings.chat.behavior.notifyReview")} description={t("settings.chat.behavior.notifyReviewDescription")} checked={behavior.notifyReviewReady} disabled={saving} onChange={(value) => void update({ notifyReviewReady: value })} />
-      <SwitchField label={t("settings.chat.behavior.notifyFailures")} description={t("settings.chat.behavior.notifyFailuresDescription")} checked={behavior.notifyFailures} disabled={saving} onChange={(value) => void update({ notifyFailures: value })} />
+      {#if !phone}
+        <SwitchField label={t("settings.chat.behavior.notifyReview")} description={t("settings.chat.behavior.notifyReviewDescription")} checked={behavior.notifyReviewReady} disabled={saving} onChange={(value) => void update({ notifyReviewReady: value })} />
+        <SwitchField label={t("settings.chat.behavior.notifyFailures")} description={t("settings.chat.behavior.notifyFailuresDescription")} checked={behavior.notifyFailures} disabled={saving} onChange={(value) => void update({ notifyFailures: value })} />
+      {/if}
       <SwitchField label={t("settings.chat.behavior.notificationContent")} description={t("settings.chat.behavior.notificationContentDescription")} checked={behavior.notificationIncludeContent} disabled={saving} onChange={(value) => void update({ notificationIncludeContent: value })} />
-      <SwitchField label={t("settings.chat.behavior.announceBackground")} description={t("settings.chat.behavior.announceBackgroundDescription")} checked={behavior.announceBackgroundWork} disabled={saving} onChange={(value) => void update({ announceBackgroundWork: value })} />
+      {#if !phone}
+        <SwitchField label={t("settings.chat.behavior.announceBackground")} description={t("settings.chat.behavior.announceBackgroundDescription")} checked={behavior.announceBackgroundWork} disabled={saving} onChange={(value) => void update({ announceBackgroundWork: value })} />
+      {/if}
     </div>
   {/if}
 </section>

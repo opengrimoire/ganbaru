@@ -48,4 +48,8 @@ export const notifications = {
     hidden: "New notification",
     open: "Open",
   },
+  phoneChannel: {
+    name: "Messages and mentions",
+    description: "Direct messages and mentions for you in Chat and Notes",
+  },
 } as const;

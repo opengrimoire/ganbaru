@@ -11,15 +11,17 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
 
   /**
-   * Settings > Notifications: what each feature notifies about, and the quiet periods that hold them. Platforms that do
-   * not deliver Chat, Notes, invitation, or sync notifications show only the Focus warning.
+   * Settings > Notifications: what each feature notifies about, and the quiet periods that hold them. A phone shows
+   * the message and mention switches it posts notifications for, and the Focus warning.
    */
   let {
-    desktopNotifications = true,
+    platform = "desktop",
   }: {
-    /** Whether Chat, Notes, invitation, and sync notifications and quiet periods apply on this platform. */
-    desktopNotifications?: boolean;
+    /** Desktop delivers every notification kind; a phone delivers Chat messages, Notes mentions, and Focus warnings. */
+    platform?: "desktop" | "phone";
   } = $props();
+
+  const desktop = $derived(platform === "desktop");
 
   const { t } = getLocalization();
   const preferences = getPreferences();
@@ -42,20 +44,20 @@
 {/snippet}
 
 <div class="flex flex-col gap-6 pb-4">
-  {#if desktopNotifications}
-    <ChatNotificationSettings />
+  <ChatNotificationSettings phone={!desktop} />
 
-    {@render separator()}
+  {@render separator()}
 
-    <section class="flex flex-col gap-4">
-      <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.section.notes")}</h2>
-      <div class="flex flex-col gap-3">
-        <SwitchField
-          label={t("settings.notesNotifications.enable")}
-          description={t("settings.notesNotifications.enableDescription")}
-          checked={preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesMentionNotificationsEnabled}
-        />
+  <section class="flex flex-col gap-4">
+    <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.section.notes")}</h2>
+    <div class="flex flex-col gap-3">
+      <SwitchField
+        label={t("settings.notesNotifications.enable")}
+        description={t("settings.notesNotifications.enableDescription")}
+        checked={preferences.notesMentionNotificationsEnabled}
+        onChange={preferences.setNotesMentionNotificationsEnabled}
+      />
+      {#if desktop}
         <SwitchField
           label={t("settings.notesNotifications.reminders")}
           description={t("settings.notesNotifications.remindersDescription")}
@@ -63,13 +65,15 @@
           disabled={!preferences.notesMentionNotificationsEnabled}
           onChange={preferences.setNotesReminderNotificationsEnabled}
         />
-        <SwitchField
-          label={t("settings.notesNotifications.userMentions")}
-          description={t("settings.notesNotifications.userMentionsDescription")}
-          checked={preferences.notesUserMentionNotificationsEnabled}
-          disabled={!preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesUserMentionNotificationsEnabled}
-        />
+      {/if}
+      <SwitchField
+        label={t("settings.notesNotifications.userMentions")}
+        description={t("settings.notesNotifications.userMentionsDescription")}
+        checked={preferences.notesUserMentionNotificationsEnabled}
+        disabled={!preferences.notesMentionNotificationsEnabled}
+        onChange={preferences.setNotesUserMentionNotificationsEnabled}
+      />
+      {#if desktop}
         <SwitchField
           label={t("settings.notesNotifications.taskMentions")}
           description={t("settings.notesNotifications.taskMentionsDescription")}
@@ -77,18 +81,20 @@
           disabled={!preferences.notesMentionNotificationsEnabled}
           onChange={preferences.setNotesTaskMentionNotificationsEnabled}
         />
-        <SwitchField
-          label={t("settings.notesNotifications.includeContent")}
-          description={t("settings.notesNotifications.includeContentDescription")}
-          checked={preferences.notesNotificationIncludeContent}
-          disabled={!preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesNotificationIncludeContent}
-        />
-      </div>
-    </section>
+      {/if}
+      <SwitchField
+        label={t("settings.notesNotifications.includeContent")}
+        description={t("settings.notesNotifications.includeContentDescription")}
+        checked={preferences.notesNotificationIncludeContent}
+        disabled={!preferences.notesMentionNotificationsEnabled}
+        onChange={preferences.setNotesNotificationIncludeContent}
+      />
+    </div>
+  </section>
 
-    {@render separator()}
+  {@render separator()}
 
+  {#if desktop}
     <section class="flex flex-col gap-4">
       <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.notifications.heading")}</h2>
       <div class="flex flex-col gap-3">
@@ -140,8 +146,6 @@
     </div>
   </section>
 
-  {#if desktopNotifications}
-    {@render separator()}
-    <ChatQuietPeriodsSettings />
-  {/if}
+  {@render separator()}
+  <ChatQuietPeriodsSettings />
 </div>

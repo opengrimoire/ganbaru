@@ -51,4 +51,8 @@ export const notifications = {
     hidden: "Notificación nueva",
     open: "Abrir",
   },
+  phoneChannel: {
+    name: "Mensajes y menciones",
+    description: "Mensajes directos y menciones para ti en Chat y Notas",
+  },
 } as const satisfies MessageShape<typeof enNotifications>;

@@ -13,6 +13,8 @@
   import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
   import { ensureDbUrl } from "$lib/api/db";
   import { setSyncForeground } from "$lib/api/sync";
+  import { savePhoneNotificationLabels } from "$lib/api/notifications";
+  import { buildPhoneLabels } from "$lib/notifications/phone-labels";
   import { takeViewSnapshot } from "$lib/api/view-snapshot";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
@@ -979,8 +981,14 @@
         schedulerResume = null;
       });
     };
+    // Opening the app from a message or mention notification shows the notifications list.
     const reportSyncForeground = (): void => {
-      setSyncForeground(document.visibilityState === "visible").catch((error) => {
+      setSyncForeground(document.visibilityState === "visible").then((report) => {
+        if (!report.openNotifications) return;
+        void backendReadyOnce.then(() => {
+          if (!mobileAppDisposed) openPage("notifications");
+        });
+      }, (error: unknown) => {
         console.error("Failed to report the app visibility to sync", error);
       });
     };
@@ -1069,6 +1077,23 @@
     if (!backendReady || !calendar.loaded) return;
     void calendarNotificationScheduler?.reconcile();
     void pomodoroScheduleScheduler?.reconcile();
+  });
+
+  /** The phone notification text last stored, so startup and repeated language reads store it once. */
+  let savedPhoneLabels: string | null = null;
+
+  // Background passes post message and mention notifications in the app language, so its text is stored again when the language changes.
+  $effect(() => {
+    const _notificationLocale = localization.locale;
+    if (!backendReady) return;
+    const labels = buildPhoneLabels(t);
+    const serialized = JSON.stringify(labels);
+    if (serialized === savedPhoneLabels) return;
+    savedPhoneLabels = serialized;
+    savePhoneNotificationLabels(labels).catch((error: unknown) => {
+      savedPhoneLabels = null;
+      console.error("Failed to store the phone notification text", error);
+    });
   });
 
   // Reminder copy follows the app language, so a language change reschedules the alarms with the new text.

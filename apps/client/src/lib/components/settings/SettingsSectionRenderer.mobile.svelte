@@ -60,7 +60,7 @@
 {:else if activeSection === "data"}
   <MobileDataSection />
 {:else if activeSection === "notifications"}
-  <NotificationsSection desktopNotifications={false} />
+  <NotificationsSection platform="phone" />
 {:else if activeSection === "about"}
   <AboutSection>
     {#snippet build()}

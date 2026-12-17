@@ -11,7 +11,6 @@
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Check from "@lucide/svelte/icons/check";
   import Settings from "@lucide/svelte/icons/settings";
@@ -26,6 +25,7 @@
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
+  import CalendarDaysIcon from "$lib/components/ui/CalendarDaysIcon.svelte";
 
   const calendarsStore = getCalendars();
   const settingsLauncher = getSettingsLauncher();
@@ -66,20 +66,23 @@
     const options: {
       mode: CalendarViewMode;
       label: string;
+      days: number;
       title: string;
       shortcuts: string[];
     }[] = [
-      { mode: "day", label: "1d", title: t("calendar.toolbar.dayView"), shortcuts: ["1"] },
+      { mode: "day", label: "1d", days: 1, title: t("calendar.toolbar.dayView"), shortcuts: ["1"] },
       {
         mode: "workweek",
         label: "5d",
+        days: 5,
         title: t("calendar.toolbar.workCycleView"),
         shortcuts: ["2"],
       },
-      { mode: "week", label: "7d", title: t("calendar.toolbar.weekView"), shortcuts: ["3"] },
+      { mode: "week", label: "7d", days: 7, title: t("calendar.toolbar.weekView"), shortcuts: ["3"] },
       {
         mode: "month",
         label: "31d",
+        days: 31,
         title: t("calendar.toolbar.monthView"),
         shortcuts: ["4"],
       },
@@ -340,7 +343,7 @@
   <div data-calendar-mobile-fixed class="relative shrink-0">
     <button
       type="button"
-      class="mobile-chrome-button flex w-(--mobile-chrome-column) items-center justify-center text-xs font-medium text-foreground transition-colors hover:bg-accent {showViewPicker ? 'bg-accent' : ''}"
+      class="mobile-chrome-button flex w-(--mobile-chrome-column) items-center justify-center text-foreground transition-colors hover:bg-accent {showViewPicker ? 'bg-accent' : ''}"
       aria-label={activeViewOption.title}
       title={activeViewOption.title}
       aria-haspopup="menu"
@@ -351,8 +354,7 @@
         showViewPicker = !showViewPicker;
       }}
     >
-      <span>{activeViewOption.label}</span>
-      <ChevronDown size={11} aria-hidden="true" />
+      <CalendarDaysIcon days={activeViewOption.days} />
     </button>
     {#if showViewPicker}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -372,7 +374,7 @@
             class="menu-item"
             onclick={() => selectView(option.mode)}
           >
-            <span class="w-7 text-panel-detail font-semibold">{option.label}</span>
+            <CalendarDaysIcon days={option.days} size={20} class="shrink-0" />
             <span class="min-w-0 flex-1 truncate">{option.title}</span>
             {#if viewMode === option.mode}<Check size={14} class="shrink-0" aria-hidden="true" />{/if}
           </button>

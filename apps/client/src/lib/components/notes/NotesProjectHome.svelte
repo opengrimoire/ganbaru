@@ -98,6 +98,8 @@
   let {
     mobileLayout = false,
     panel = false,
+    panelOpen = false,
+    onOpenPanel = undefined,
     onClosePanel = undefined,
     projectId = null,
     sharedShellsProjectId = null,
@@ -109,9 +111,13 @@
     onBeforeDocumentNavigation,
   }: {
     mobileLayout?: boolean;
-    /** Floats the phone explorer over an open note, closing it after a note opens. */
+    /** Keeps the phone explorer as a side drawer under an open note, closing it after a note opens. */
     panel?: boolean;
-    /** Closes the panel presentation. */
+    /** Whether the side drawer is open. */
+    panelOpen?: boolean;
+    /** Opens the side drawer, after a swipe opened it. */
+    onOpenPanel?: () => void;
+    /** Closes the side drawer. */
     onClosePanel?: () => void;
     projectId?: string | null;
     /** The one project whose home lists shared pages held without their project, or `null` when there are no projects. */
@@ -1607,10 +1613,12 @@
 
 {#if panel}
   <MobileSidebarPanel
+    open={panelOpen}
     title={t("notes.explorerLabel")}
     searchLabel={t("notes.searchLabel")}
     clearSearchLabel={t("notes.clearSearch")}
     bind:query={search}
+    onOpen={() => onOpenPanel?.()}
     onClose={() => onClosePanel?.()}
   >
     {@render explorer()}

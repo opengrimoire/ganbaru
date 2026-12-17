@@ -102,7 +102,7 @@
     onCollapse: () => void;
   } = $props();
 
-  /** The phone shell opens the rail as a floating panel that closes after a channel opens. */
+  /** The phone shell keeps the rail as a side drawer under the view, which closes after a channel opens. */
   const panel = $derived(presentation === "panel");
   const chat = useChat();
   const paneEvents = useChatPaneEvents();
@@ -934,21 +934,24 @@
 </script>
 
 {#if panel}
-  {#if expanded}
-    <MobileSidebarPanel
-      title={t("chat.channels.explorerLabel")}
-      searchLabel={t("chat.channels.search")}
-      clearSearchLabel={t("chat.channels.clearSearch")}
-      bind:query
-      onClose={onCollapse}
-    >
-      <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" role="group" aria-label={t("chat.channels.explorerLabel")}>
-        {@render railBody("hide-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2")}
-      </div>
+  <MobileSidebarPanel
+    open={expanded}
+    title={t("chat.channels.explorerLabel")}
+    searchLabel={t("chat.channels.search")}
+    clearSearchLabel={t("chat.channels.clearSearch")}
+    bind:query
+    onOpen={onExpand}
+    onClose={onCollapse}
+  >
+    <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" role="group" aria-label={t("chat.channels.explorerLabel")}>
+      {@render railBody("hide-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2")}
+    </div>
+    {#if expanded}
       {@render railMenus()}
       {@render railDialogs()}
-    </MobileSidebarPanel>
-  {:else}
+    {/if}
+  </MobileSidebarPanel>
+  {#if !expanded}
     {@render railMenus()}
     {@render railDialogs()}
   {/if}

@@ -118,7 +118,7 @@
 
 <div class="absolute inset-0 isolate flex flex-col bg-(--cal-bg)" bind:clientWidth={width} bind:clientHeight={height}>
   {#if mobileShell}
-    <WelcomePhoneCalendarToolbar date={day} viewLabel="1d" />
+    <WelcomePhoneCalendarToolbar date={day} viewDays={1} />
   {/if}
   <div class="flex shrink-0 border-b border-sidebar" style:height={`${HEADER_H}px`}>
     <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>

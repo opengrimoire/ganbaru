@@ -881,7 +881,7 @@
     <!-- The Calendar's day, as the Calendar film draws it, with the event the panel gives its music. -->
     <div class="relative min-h-0 flex-1">
       <div class="absolute inset-0 isolate flex flex-col bg-(--cal-bg)">
-        {#if mobileShell}<WelcomePhoneCalendarToolbar date={sceneDate} viewLabel="1d" />{/if}
+        {#if mobileShell}<WelcomePhoneCalendarToolbar date={sceneDate} viewDays={1} />{/if}
         <div class="flex shrink-0 border-b border-sidebar" style:height={`${HEADER_H}px`}>
           <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
           <WelcomeDayHeaderLabel date={sceneDate} format={dayFormat} />

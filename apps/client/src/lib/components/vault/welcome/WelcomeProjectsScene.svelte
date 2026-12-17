@@ -1454,7 +1454,7 @@
           style:opacity={calendarShown < 1 ? calendarShown : undefined}
         >
           {#if mobileShell}
-            <WelcomePhoneCalendarToolbar date={sceneDate} viewLabel="1d" />
+            <WelcomePhoneCalendarToolbar date={sceneDate} viewDays={1} />
             <WelcomePhoneCalendarCorner />
           {/if}
           <div class="flex shrink-0 border-b border-sidebar" style:height={`${CAL_HEADER_H}px`}>

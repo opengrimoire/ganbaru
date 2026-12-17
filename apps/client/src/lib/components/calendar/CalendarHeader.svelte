@@ -93,6 +93,9 @@
     viewOptions.find((option) => option.mode === viewMode) ?? viewOptions[0],
   );
   const todayShortcuts = ["0"] as const;
+  /** Phone toolbar icons match the Quick notes and Music header buttons. */
+  const MOBILE_ICON_SIZE = 20;
+  const MOBILE_ICON_STROKE = 1.5;
 
   function shortcutTitle(shortcuts: readonly string[]): string {
     const labels = shortcuts.map((shortcut) =>
@@ -279,7 +282,7 @@
       title={t("calendar.toolbar.previousTitle", shortcutTitle(["←"]))}
       aria-label={t("calendar.toolbar.previous")}
     >
-      <ChevronLeft size={14} />
+      <ChevronLeft size={mobileLayout ? MOBILE_ICON_SIZE : 14} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
     </button>
 
     <!-- Month/year label with mini calendar popover -->
@@ -287,7 +290,7 @@
       <button
         bind:this={miniCalendarButton}
         onclick={toggleMiniCalendar}
-        class="relative flex items-center px-1.5 text-identity {embedded ? 'font-normal' : 'font-medium'} leading-none text-foreground transition-colors {mobileLayout ? 'mobile-chrome-button justify-start' : 'h-7 rounded-md'} {showMiniCalendar ? 'bg-accent' : 'hover:bg-accent'}"
+        class="relative flex items-center px-1.5 {mobileLayout ? 'font-semibold' : embedded ? 'text-identity font-normal' : 'text-identity font-medium'} leading-none text-foreground transition-colors {mobileLayout ? 'mobile-chrome-button justify-start' : 'h-7 rounded-md'} {showMiniCalendar ? 'bg-accent' : 'hover:bg-accent'}"
       >
         <span bind:this={monthYearMeasure} aria-hidden="true" class="pointer-events-none absolute invisible whitespace-nowrap">
           {fullMonthYear}
@@ -330,7 +333,7 @@
       title={t("calendar.toolbar.nextTitle", shortcutTitle(["→"]))}
       aria-label={t("calendar.toolbar.next")}
     >
-      <ChevronRight size={14} />
+      <ChevronRight size={mobileLayout ? MOBILE_ICON_SIZE : 14} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
     </button>
   </div>
 
@@ -354,7 +357,7 @@
         showViewPicker = !showViewPicker;
       }}
     >
-      <CalendarDaysIcon days={activeViewOption.days} />
+      <CalendarDaysIcon days={activeViewOption.days} strokeWidth={MOBILE_ICON_STROKE} />
     </button>
     {#if showViewPicker}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -453,7 +456,7 @@
       : 'text-foreground hover:bg-accent'}"
     title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
   >
-    <RotateCcw size={13} />
+    <RotateCcw size={mobileLayout ? MOBILE_ICON_SIZE : 13} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
   </button>
 
   <!-- Calendar account picker -->
@@ -468,7 +471,7 @@
       title={t("calendar.toolbar.calendars")}
       aria-label={t("calendar.toolbar.calendars")}
     >
-      <Layers size={13} />
+      <Layers size={mobileLayout ? MOBILE_ICON_SIZE : 13} strokeWidth={mobileLayout ? MOBILE_ICON_STROKE : 2} />
     </button>
 
     {#if showAccountPicker}

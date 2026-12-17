@@ -4,11 +4,11 @@
 </script>
 
 <script lang="ts">
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Layers from "@lucide/svelte/icons/layers";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import CalendarDaysIcon from "$lib/components/ui/CalendarDaysIcon.svelte";
   import { formatMonthYear } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
@@ -19,16 +19,18 @@
    */
   let {
     date,
-    viewLabel,
+    viewDays,
   }: {
     /** The day the Calendar shows, which names the month. */
     date: Date;
-    /** The view selector's label for the view on screen. */
-    viewLabel: string;
+    /** How many days the view on screen shows, printed in the view selector icon. */
+    viewDays: number;
   } = $props();
 
   const localization = getLocalization();
 
+  const ICON_SIZE = 20;
+  const ICON_STROKE = 1.5;
   const COLUMN_CLASS = "mobile-chrome-button flex w-(--mobile-chrome-column) shrink-0 items-center justify-center";
 </script>
 
@@ -36,16 +38,13 @@
   class="flex shrink-0 items-center px-(--mobile-chrome-inset) text-foreground"
   style:height={`${WELCOME_PHONE_CALENDAR_TOOLBAR_H}px`}
 >
-  <span class={COLUMN_CLASS}><ChevronLeft size={14} /></span>
-  <span class="min-w-0 truncate px-1.5 text-identity leading-none font-medium whitespace-nowrap">
+  <span class={COLUMN_CLASS}><ChevronLeft size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
+  <span class="min-w-0 truncate px-1.5 leading-none font-semibold whitespace-nowrap">
     {formatMonthYear(date, localization.locale)}
   </span>
-  <span class={COLUMN_CLASS}><ChevronRight size={14} /></span>
+  <span class={COLUMN_CLASS}><ChevronRight size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
   <span class="flex-1"></span>
-  <span class={cn(COLUMN_CLASS, "text-xs font-medium")}>
-    <span>{viewLabel}</span>
-    <ChevronDown size={11} aria-hidden="true" />
-  </span>
-  <span class={cn(COLUMN_CLASS, "text-muted-foreground/30")}><RotateCcw size={13} /></span>
-  <span class={COLUMN_CLASS}><Layers size={13} /></span>
+  <span class={COLUMN_CLASS}><CalendarDaysIcon days={viewDays} strokeWidth={ICON_STROKE} /></span>
+  <span class={cn(COLUMN_CLASS, "text-muted-foreground/30")}><RotateCcw size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
+  <span class={COLUMN_CLASS}><Layers size={ICON_SIZE} strokeWidth={ICON_STROKE} /></span>
 </div>

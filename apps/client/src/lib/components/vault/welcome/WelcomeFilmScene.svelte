@@ -630,7 +630,7 @@
       </WelcomeTitleBar>
     {:else}
       <!-- The phone Calendar's toolbar. -->
-      <WelcomePhoneCalendarToolbar date={filmDate} viewLabel={`${viewDays}d`} />
+      <WelcomePhoneCalendarToolbar date={filmDate} {viewDays} />
     {/if}
 
     <!-- The Focus ring's menu, open while it is used to pause Focus: under the title bar, or at the left of a phone's Pomodoro square, where it has no Music items. -->

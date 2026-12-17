@@ -461,7 +461,7 @@ describe("ChatWorkspaceHeader", () => {
     const membersTrigger = target.querySelector<HTMLButtonElement>("[data-chat-members-trigger]");
 
     expect(membersTrigger?.querySelector(".chat-members-count")?.textContent).toBe("1");
-    expect(membersTrigger?.querySelector(".chat-members-stack")?.getAttribute("aria-hidden")).toBe("true");
+    expect(membersTrigger?.querySelector(".chat-members-icon")?.getAttribute("aria-hidden")).toBe("true");
     expect(membersTrigger?.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector("[data-chat-members-panel]")).toBeNull();
 

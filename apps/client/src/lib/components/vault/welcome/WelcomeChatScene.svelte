@@ -35,6 +35,7 @@
   import Search from "@lucide/svelte/icons/search";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import Smile from "@lucide/svelte/icons/smile";
+  import UserRound from "@lucide/svelte/icons/user-round";
   import Square from "@lucide/svelte/icons/square";
   import SquareArrowOutUpRight from "@lucide/svelte/icons/square-arrow-out-up-right";
   import X from "@lucide/svelte/icons/x";
@@ -111,10 +112,10 @@
   /** The header's identity icons, as the breadcrumb draws them, and the phone header's icons. */
   const IDENTITY_ICON_SIZE = 14;
   const IDENTITY_ICON_STROKE_WIDTH = 1.5;
-  const MOBILE_ICON_SIZE = 16;
-  const MOBILE_ICON_STROKE_WIDTH = 1.75;
-  /** The members trigger's avatars, as the header stacks them. */
-  const MEMBER_AVATAR_SIZE = 18;
+  const MOBILE_ICON_SIZE = 20;
+  const MOBILE_ICON_STROKE_WIDTH = 1.5;
+  /** The members trigger icon, as the header draws it. */
+  const MEMBERS_ICON_SIZE = mobileShell ? MOBILE_ICON_SIZE : 16;
   /** A message's avatar, a reference picker row's, and a reply strip's, as Chat draws them. */
   const MESSAGE_AVATAR_SIZE = 34;
   const PICKER_AVATAR_SIZE = 28;
@@ -249,6 +250,13 @@
 </script>
 
 <!-- An activity line of the turn: its icon, then its text, which shimmers while the step runs. -->
+{#snippet membersIcon()}
+  <span class="members-icon">
+    <UserRound size={MEMBERS_ICON_SIZE} strokeWidth={1.5} />
+    <span class="members-count tabular-nums">{formatNumber(localization.locale, CHAT_SCENE_AGENTS.length + 1)}</span>
+  </span>
+{/snippet}
+
 {#snippet step(icon: typeof FileText, text: string, active: boolean)}
   {@const Icon = icon}
   <span class={cn("process-step", active && "active")}>
@@ -390,7 +398,7 @@
               <PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
             </span>
             <span class="min-w-0 flex-1"></span>
-            <span class="members"><span class="members-stack"><LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />{#each CHAT_SCENE_AGENTS as agent (agent.key)}<ChatModelAvatar familyId={agent.familyId} label={agent.name} size={MEMBER_AVATAR_SIZE} />{/each}</span><span class="members-count tabular-nums">{formatNumber(localization.locale, CHAT_SCENE_AGENTS.length + 1)}</span></span>
+            <span class="members mobile">{@render membersIcon()}</span>
           {:else}
             <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
               <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:group") && "bg-accent")} data-scene-hover="crumb:group">
@@ -412,11 +420,7 @@
             <span class="flex-1"></span>
             <span class={cn("header-button", hovered("folder") && "hovered")} data-scene-hover="folder"><FolderOpen size={HEADER_ACTION_ICON_SIZE} /></span>
             <span class={cn("members h-7 rounded-md", hovered("members") && "hovered")} data-scene-hover="members">
-              <span class="members-stack">
-                <LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />
-                {#each CHAT_SCENE_AGENTS as agent (agent.key)}<ChatModelAvatar familyId={agent.familyId} label={agent.name} size={MEMBER_AVATAR_SIZE} />{/each}
-              </span>
-              <span class="members-count tabular-nums">{formatNumber(localization.locale, CHAT_SCENE_AGENTS.length + 1)}</span>
+              {@render membersIcon()}
             </span>
           {/if}
         </div>
@@ -541,13 +545,12 @@
 </div>
 
 <style>
-  .members { display: flex; flex: 0 0 auto; align-items: center; gap: 0.3rem; padding-inline: 0.3rem 0.5rem; color: var(--foreground); }
-  .members.hovered { background-color: var(--accent); }
-  .members-stack { display: flex; align-items: center; }
-  .members-stack > :global(span) { flex: 0 0 auto; border-radius: 22%; box-shadow: 0 0 0 1.5px var(--cal-bg); }
-  .members.hovered .members-stack > :global(span) { box-shadow: 0 0 0 1.5px var(--accent); }
-  .members-count { font-size: 0.733333rem; font-weight: 500; }
-  .members-stack > :global(span + span) { margin-inline-start: -0.3rem; }
+  .members { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 1.75rem; color: var(--foreground); --members-badge-bg: var(--cal-bg); }
+  .members.hovered { background-color: var(--accent); --members-badge-bg: var(--accent); }
+  .members-icon { position: relative; display: grid; place-items: center; }
+  .members-count { position: absolute; inset-inline-end: -0.375rem; bottom: -0.25rem; min-width: 0.8125rem; height: 0.8125rem; padding-inline: 0.1875rem; display: grid; place-items: center; border-radius: 999px; background-color: var(--members-badge-bg); box-shadow: 0 0 0 1.5px var(--members-badge-bg); font-size: 0.5625rem; font-weight: 600; line-height: 1; }
+  .members.mobile { width: var(--mobile-chrome-column); height: 3rem; }
+  .members.mobile .members-count { inset-inline-end: -0.4375rem; min-width: 0.9375rem; height: 0.9375rem; font-size: 0.625rem; }
   .header-button { display: flex; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 0.375rem; color: var(--foreground); }
   .header-button.hovered { background-color: var(--accent); }
   .global-actions { position: absolute; top: 0; right: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; background: var(--cal-bg); padding-right: 0.75rem; }

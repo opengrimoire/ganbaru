@@ -1308,11 +1308,7 @@
         <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
           <div class="flex h-12 min-w-0 flex-1 items-center">
             <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
-            <span class="mobile-chrome-button flex min-w-0 items-center justify-start gap-1.5 px-1.5 text-foreground">
-              <List size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} class="shrink-0" />
-              <span class="min-w-0 truncate font-semibold">{t("projects.tabs.list")}</span>
-              <ChevronDown size={14} class="shrink-0" />
-            </span>
+            <span class={MOBILE_CHROME_BUTTON_CLASS}><List size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>
             <span data-cursor="projects-header-space" class="h-full min-w-0 flex-1"></span>
           </div>
           <span class={MOBILE_CHROME_BUTTON_CLASS}><SlidersHorizontal size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} /></span>

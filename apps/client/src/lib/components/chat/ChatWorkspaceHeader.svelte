@@ -31,8 +31,6 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
-  import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
-  import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -90,9 +88,8 @@
   const identityIconStrokeWidth = COMPACT_IDENTITY_ICON_STROKE_WIDTH;
   const toolbarIconButtonClass = $derived(cn("chat-toolbar-icon-button", mobilePresentation && "mobile-chrome-button"));
   const toolbarMembersTriggerClass = $derived(cn("chat-members-trigger", mobilePresentation && "mobile-chrome-button"));
-  /** Avatars shown in the header trigger before the count takes over. */
-  const MEMBER_STACK_LIMIT = 3;
-  const memberStackAvatarSize = $derived(mobilePresentation ? 22 : 18);
+  /** The members trigger icon: the phone chrome size on phones, a little above the desktop toolbar icons so its count fits. */
+  const membersIconSize = $derived(mobilePresentation ? 20 : 16);
   type ChatChannelMembersPanelComponent =
     typeof import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte").default;
   let navigatorOpen = $state(false);
@@ -164,9 +161,6 @@
     actionError && actionError.folderId === selectedFolder?.workingFolder.id ? actionError.message : null,
   );
   const memberSummary = $derived(summarizeChannelMembers(selectedChannel?.memberships ?? []));
-  const memberStackAgents = $derived(chat.agents
-    .filter((agent) => memberSummary.agentIds.has(agent.participant.id))
-    .slice(0, MEMBER_STACK_LIMIT - 1));
 
   function triggerForMode(mode: ChatNavigatorMode): HTMLButtonElement | null {
     if (mode === "groups") return selectedGroup ? groupTriggerElement : projectTriggerElement;
@@ -536,11 +530,10 @@
     {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
     {#if selectedChannel}
       <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
-        <span class="chat-members-stack" aria-hidden="true">
-          <LocalPersonAvatar size={memberStackAvatarSize} />
-          {#each memberStackAgents as agent (agent.participant.id)}<ChatParticipantAvatar participant={agent.participant} {agent} size={memberStackAvatarSize} />{/each}
+        <span class="chat-members-icon" aria-hidden="true">
+          <UserRound size={membersIconSize} strokeWidth={1.5} />
+          <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
         </span>
-        <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
       </button>
     {/if}
     {#if selectedFolder?.currentBranch}<span class="chat-branch" title={t("chat.header.branch", selectedFolder.currentBranch)}><GitBranch size={13} /><span>{selectedFolder.currentBranch}</span></span>{/if}
@@ -567,23 +560,20 @@
   .chat-context-divider { flex:0 0 auto;padding-inline:0.125rem;font-weight:600;color:var(--muted-foreground); }
   .chat-inline-new-button,.chat-toolbar-icon-button { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
   .chat-workspace-header:not(.mobilePresentation) :is(.chat-inline-new-button,.chat-toolbar-icon-button) { height:1.75rem;width:1.75rem;border-radius:0.375rem; }
-  .chat-members-trigger { display:flex;flex:0 0 auto;align-items:center;gap:0.3rem;padding-inline:0.3rem 0.5rem;color:var(--foreground); }
-  .chat-workspace-header:not(.mobilePresentation) .chat-members-trigger { height:1.75rem;border-radius:0.375rem; }
-  .chat-members-trigger.open { background-color:var(--accent); }
+  .chat-members-trigger { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); --members-badge-bg:var(--cal-bg); }
+  .chat-workspace-header:not(.mobilePresentation) .chat-members-trigger { width:1.75rem;height:1.75rem;border-radius:0.375rem; }
+  .chat-members-trigger.open { background-color:var(--accent); --members-badge-bg:var(--accent); }
   @media (hover: hover) {
     .chat-inline-new-button:hover,.chat-toolbar-icon-button:hover,.chat-members-trigger:hover { background-color:var(--accent); }
-    .chat-members-trigger:hover .chat-members-stack > :global(span) { box-shadow:0 0 0 1.5px var(--accent); }
+    .chat-members-trigger:hover { --members-badge-bg:var(--accent); }
   }
-  .chat-members-stack { display:flex;align-items:center; }
-  .chat-members-stack > :global(span) { flex:0 0 auto;border-radius:22%;box-shadow:0 0 0 1.5px var(--cal-bg); }
-  .chat-members-trigger.open .chat-members-stack > :global(span) { box-shadow:0 0 0 1.5px var(--accent); }
-  .chat-members-stack > :global(span + span) { margin-inline-start:-0.3rem; }
-  .chat-members-count { font-size: calc(0.733333rem * var(--type-scale));font-weight:500; }
+  /* The member count sits on the icon's lower right corner, cut out of it by a ring of the surface behind. */
+  .chat-members-icon { position:relative;display:grid;place-items:center; }
+  .chat-members-count { position:absolute;inset-inline-end:-0.375rem;bottom:-0.25rem;min-width:0.8125rem;height:0.8125rem;padding-inline:0.1875rem;display:grid;place-items:center;border-radius:999px;background-color:var(--members-badge-bg);box-shadow:0 0 0 1.5px var(--members-badge-bg);font-size:calc(0.5625rem * var(--type-scale));font-weight:600;line-height:1; }
   .chat-branch { display:none;min-width:0;max-width:9rem;align-items:center;gap:0.3rem;border-radius:0.375rem;padding:0.25rem 0.4rem;color:var(--muted-foreground);font-size: calc(0.666667rem * var(--type-scale)); }
   .chat-branch span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
   @container chat-shell (min-width:760px) { .chat-branch { display:inline-flex; } }
   /* The phone action row uses the same touch targets and round highlights as the Projects and Notes rows. */
   .mobilePresentation .chat-toolbar-icon-button { width: var(--mobile-chrome-column); }
-  .mobilePresentation .chat-members-trigger { padding-inline: 0.125rem 0.25rem; }
-  .mobilePresentation .chat-members-count { font-size: calc(1rem * var(--type-scale)); }
+  .mobilePresentation .chat-members-count { inset-inline-end:-0.4375rem;min-width:0.9375rem;height:0.9375rem;font-size:calc(0.625rem * var(--type-scale)); }
 </style>

@@ -7,6 +7,7 @@
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import LayoutGrid from "@lucide/svelte/icons/layout-grid";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import Star from "@lucide/svelte/icons/star";
@@ -25,9 +26,9 @@
   import { createProjectViewActions } from "./view-actions.svelte";
 
   /**
-   * Phone toolbar switcher for the selected project's views: it names the open view, and its menu lists the views and
-   * ends with an Add view row that expands the view types in place, so a new view is created and opened from the same
-   * menu. Each view's trailing button turns the menu into that view's actions, which rename, move, star, or remove it.
+   * Phone toolbar switcher for the selected project's views: it shows the open view's icon, and its menu names
+   * the views and ends with an Add view row that expands the view types in place, so a new view is created and opened
+   * from the same menu. Each view's trailing button turns the menu into that view's actions, which rename, move, star, or remove it.
    */
   let {
     projectId,
@@ -59,7 +60,7 @@
   const views = $derived(actions.views);
   const activeView = $derived(views.find((view) => view.id === projects.activeViewId) ?? null);
   const activeLabel = $derived(activeView ? actions.viewName(activeView) : t("projects.toolbar.views"));
-  const ActiveIcon = $derived(activeView ? PROJECT_VIEW_TYPE_ICONS[activeView.viewType] : null);
+  const ActiveIcon = $derived(activeView ? PROJECT_VIEW_TYPE_ICONS[activeView.viewType] : LayoutGrid);
   const menuOpen = $derived(menu.page !== "closed");
   const menuView = $derived.by(() => {
     const current = menu;
@@ -188,7 +189,7 @@
   bind:this={switcherButton}
   type="button"
   class={cn(
-    "mobile-chrome-button flex min-w-0 items-center justify-start gap-1.5 px-1.5 text-foreground transition-colors hover:bg-accent",
+    "mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors hover:bg-accent",
     menuOpen && "bg-accent",
   )}
   aria-label={activeLabel}
@@ -198,9 +199,7 @@
   data-project-mobile-view-switcher
   onclick={toggleMenu}
 >
-  {#if ActiveIcon}<ActiveIcon class="shrink-0" size={20} strokeWidth={1.5} aria-hidden="true" />{/if}
-  <span class="min-w-0 truncate font-semibold">{activeLabel}</span>
-  <ChevronDown class="shrink-0" size={14} aria-hidden="true" />
+  <ActiveIcon size={20} strokeWidth={1.5} aria-hidden="true" />
 </button>
 
 {#if menu.page === "list"}

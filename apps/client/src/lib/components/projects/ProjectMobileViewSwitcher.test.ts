@@ -89,9 +89,10 @@ afterEach(async () => {
 });
 
 describe("ProjectMobileViewSwitcher", () => {
-  it("names the open view and lists every view with the open one checked", () => {
+  it("names the open view to assistive technology and lists every view with the open one checked", () => {
     render();
-    expect(switcher().textContent?.trim()).toBe("Backlog");
+    expect(switcher().textContent?.trim()).toBe("");
+    expect(switcher().getAttribute("aria-label")).toBe("Backlog");
 
     switcher().click();
     flushSync();

@@ -17,7 +17,10 @@ export interface PersonalNoticeCoordinatorOptions {
   isVisible(notice: ChatPersonalNotice): boolean;
   /** Whether these notifications are on, or `null` while the Chat settings are not read, which holds them. */
   enabled(): boolean | null;
-  /** Delivers notices that arrived together, newest first. */
+  /**
+   * Delivers the notices one notification shows, newest first: those that just arrived and the still unread ones of
+   * the notification before, which the new one replaces where the system allows it.
+   */
   deliver(notices: ChatPersonalNotice[]): void;
   /** The quiet status to read; the window's shared one by default. */
   quietStatus?: ChatQuietStatus;
@@ -40,7 +43,8 @@ export interface PersonalNoticeCoordinator {
 
 /**
  * Creates the coordinator that notifies the person of mentions and direct messages. A notice is announced once:
- * when it is delivered, when the person already sees its place, or when the notifications are off. While quiet or
+ * when it is delivered, when the person already sees its place, or when the notifications are off. Each
+ * notification also carries the still unread notices of the one before, since it replaces that one. While quiet or
  * while the settings are unknown, new notices are held and delivered together once both allow it, as long as they are
  * still unread. Overlapping reads are shared by the `list` the window passes, and a list older than one already processed is dropped.
  *
@@ -53,6 +57,8 @@ export function createPersonalNoticeCoordinator(options: PersonalNoticeCoordinat
   /** Ids already announced, or `null` until the baseline read of this vault. */
   let seen: Set<string> | null = null;
   let held: ChatPersonalNotice[] = [];
+  /** Ids the latest notification showed, carried into the next one while they stay unread and out of sight. */
+  let onScreen = new Set<string>();
   /** Counts reads asked for, so a list older than one already processed is dropped. */
   let requested = 0;
   let processedRequest = 0;
@@ -93,7 +99,13 @@ export function createPersonalNoticeCoordinator(options: PersonalNoticeCoordinat
     }
     held = [];
     remember(waiting.map((notice) => notice.itemId));
-    if (waiting.length > 0) options.deliver(waiting);
+    if (waiting.length === 0) return;
+    const arrived = new Set(waiting.map((notice) => notice.itemId));
+    const shown = notices.filter((notice) =>
+      arrived.has(notice.itemId) || (onScreen.has(notice.itemId) && !options.isVisible(notice))
+    );
+    onScreen = new Set(shown.map((notice) => notice.itemId));
+    options.deliver(shown);
   }
 
   function read(changeKey: ChatChangeKey | null = null): void {
@@ -130,6 +142,7 @@ export function createPersonalNoticeCoordinator(options: PersonalNoticeCoordinat
       generation += 1;
       seen = null;
       held = [];
+      onScreen = new Set();
       processedList = null;
     },
     dispose() {

@@ -90,6 +90,64 @@ async fn listen_for_action(
     drop(slot);
 }
 
+/// One notification shown in place of the previous one from the same source while that is still
+/// on screen, as Linux notification servers allow, so a burst of Chat messages stays one
+/// notification. Only the latest shown notification acts on its buttons.
+#[cfg(any(target_os = "linux", test))]
+struct ReplacingNotification {
+    state: std::sync::Mutex<ReplacingState>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+struct ReplacingState {
+    /// The server id of the latest shown notification.
+    shown_id: Option<u32>,
+    /// Counts notifications begun, so a late show or action of an older one is ignored.
+    turn: u64,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl ReplacingNotification {
+    const fn new() -> Self {
+        Self {
+            state: std::sync::Mutex::new(ReplacingState {
+                shown_id: None,
+                turn: 0,
+            }),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, ReplacingState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Begins the next notification: returns its turn and the server id it replaces, if any.
+    fn begin(&self) -> (u64, Option<u32>) {
+        let mut state = self.state();
+        state.turn += 1;
+        (state.turn, state.shown_id)
+    }
+
+    /// Records the server id of the notification of `turn`, unless a newer one has begun.
+    fn shown(&self, turn: u64, id: u32) {
+        let mut state = self.state();
+        if state.turn == turn {
+            state.shown_id = Some(id);
+        }
+    }
+
+    /// Whether the notification of `turn` is still the latest, so its actions apply.
+    fn is_current(&self, turn: u64) -> bool {
+        self.state().turn == turn
+    }
+}
+
+/// The notification of messages that mention or write to the reader.
+#[cfg(target_os = "linux")]
+static CHAT_MESSAGE_NOTIFICATION: ReplacingNotification = ReplacingNotification::new();
+
 /// Shows a notification off the calling thread and runs `on_action` for the action the user picks.
 ///
 /// Each listening notification holds one of `MAX_NOTIFICATION_ACTION_WAITS` slots, so repeated
@@ -101,26 +159,7 @@ where
     F: FnOnce(&str) + Send + 'static,
 {
     #[cfg(target_os = "linux")]
-    tauri::async_runtime::spawn(async move {
-        let mut notification = notification;
-        let action_slot = reserve_action_wait(&NOTIFICATION_ACTION_WAITS, &mut notification);
-        let handle = match notification.show_async().await {
-            Ok(handle) => handle,
-            Err(error) => {
-                eprintln!("{error_context}: {error}");
-                return;
-            }
-        };
-        let Some(action_slot) = action_slot else {
-            return;
-        };
-        let wait = handle.wait_for_action_async(|response| {
-            if let Some(action) = response_action(response) {
-                on_action(action);
-            }
-        });
-        listen_for_action(action_slot, wait).await;
-    });
+    spawn_linux_notification(notification, None, error_context, on_action);
 
     #[cfg(target_os = "windows")]
     tauri::async_runtime::spawn_blocking(move || {
@@ -155,6 +194,53 @@ where
             }
         });
     }
+}
+
+/// Shows a notification on Linux as [`spawn_notification`] does; with `replacing`, it takes the
+/// place of the latest one shown through it, and acts only while it is that latest one.
+#[cfg(target_os = "linux")]
+fn spawn_linux_notification<F>(
+    notification: Notification,
+    replacing: Option<&'static ReplacingNotification>,
+    error_context: &'static str,
+    on_action: F,
+) where
+    F: FnOnce(&str) + Send + 'static,
+{
+    tauri::async_runtime::spawn(async move {
+        let mut notification = notification;
+        let turn = replacing.map(|replacing| {
+            let (turn, replaced_id) = replacing.begin();
+            if let Some(id) = replaced_id {
+                notification.id(id);
+            }
+            turn
+        });
+        let action_slot = reserve_action_wait(&NOTIFICATION_ACTION_WAITS, &mut notification);
+        let handle = match notification.show_async().await {
+            Ok(handle) => handle,
+            Err(error) => {
+                eprintln!("{error_context}: {error}");
+                return;
+            }
+        };
+        if let (Some(replacing), Some(turn)) = (replacing, turn) {
+            replacing.shown(turn, handle.id());
+        }
+        let Some(action_slot) = action_slot else {
+            return;
+        };
+        let wait = handle.wait_for_action_async(|response| {
+            let current = match (replacing, turn) {
+                (Some(replacing), Some(turn)) => replacing.is_current(turn),
+                _ => true,
+            };
+            if let Some(action) = response_action(response).filter(|_| current) {
+                on_action(action);
+            }
+        });
+        listen_for_action(action_slot, wait).await;
+    });
 }
 
 /// Returns the action key a notification response invoked, reporting a body click as the D-Bus
@@ -410,7 +496,8 @@ impl ChatNotificationTarget {
 }
 
 /// Shows a Chat attention notification. Labels come from the frontend catalog; opening it emits
-/// `chat-notification-open` with the target and raises the main window.
+/// `chat-notification-open` with the target and raises the main window. On Linux a message
+/// notification replaces the previous one, so the frontend sends every still unread message it covers.
 #[tauri::command]
 pub fn show_chat_notification(
     app: tauri::AppHandle,
@@ -435,16 +522,28 @@ pub fn show_chat_notification(
         notification.action("open", &open_label);
     }
     apply_linux_notification_hints(&mut notification, Some("im"), true, true);
-    spawn_notification(
-        notification,
-        "Failed to show Chat notification",
-        move |action| {
-            if action == "open" || action == "default" {
-                let _ = app.emit("chat-notification-open", target);
-                focus_main_window(app);
-            }
-        },
-    );
+    let is_message = matches!(target, ChatNotificationTarget::Message { .. });
+    let on_action = move |action: &str| {
+        if action == "open" || action == "default" {
+            let _ = app.emit("chat-notification-open", target);
+            focus_main_window(app);
+        }
+    };
+    let error_context = "Failed to show Chat notification";
+    // Message notifications replace one another where the system allows it.
+    #[cfg(target_os = "linux")]
+    if is_message {
+        spawn_linux_notification(
+            notification,
+            Some(&CHAT_MESSAGE_NOTIFICATION),
+            error_context,
+            on_action,
+        );
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = is_message;
+    spawn_notification(notification, error_context, on_action);
     Ok(())
 }
 
@@ -1310,5 +1409,36 @@ mod focus_alert_tests {
             response_action(&NotificationResponse::Closed(CloseReason::Dismissed)),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod replacing_notification_tests {
+    use super::*;
+
+    #[test]
+    fn each_notification_replaces_the_latest_shown_one_and_only_the_latest_acts() {
+        let replacing = ReplacingNotification::new();
+        let (first_turn, replaced) = replacing.begin();
+        assert_eq!(
+            replaced, None,
+            "nothing is shown yet, so nothing is replaced"
+        );
+        replacing.shown(first_turn, 41);
+
+        let (second_turn, replaced) = replacing.begin();
+        assert_eq!(replaced, Some(41));
+        assert!(!replacing.is_current(first_turn));
+        assert!(replacing.is_current(second_turn));
+
+        let (third_turn, _) = replacing.begin();
+        replacing.shown(second_turn, 52);
+        let (_, replaced) = replacing.begin();
+        assert_eq!(
+            replaced,
+            Some(41),
+            "a show that finished after a newer one began does not take its place"
+        );
+        assert!(!replacing.is_current(third_turn));
     }
 }

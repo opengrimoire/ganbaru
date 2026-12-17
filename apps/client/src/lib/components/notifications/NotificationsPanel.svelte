@@ -121,7 +121,7 @@
       />
       <span class="min-w-0 flex-1">
         <span class="flex items-baseline gap-2">
-          <span class={cn("line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word", unread ? "font-medium" : "text-muted-foreground")}>
+          <span class={cn("line-clamp-2 min-w-0 flex-1 my-[0.0625em] leading-snug wrap-break-word", unread ? "font-medium" : "text-muted-foreground")}>
             {item.title}
           </span>
           {#if item.atMs !== null}

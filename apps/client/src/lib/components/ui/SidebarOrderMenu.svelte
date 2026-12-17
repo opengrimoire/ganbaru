@@ -8,6 +8,8 @@
   import Check from "@lucide/svelte/icons/check";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
+  import ActionSheet from "./ActionSheet.svelte";
+  import { TOUCH_MENUS } from "./picker-presentation";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import {
     SIDEBAR_SORT_ORDER_LABEL_KEYS,
@@ -120,7 +122,7 @@
   }
 
   $effect(() => {
-    if (!open) return;
+    if (!open || TOUCH_MENUS) return;
     const closeOutside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
@@ -145,6 +147,31 @@
   });
 </script>
 
+{#snippet optionRows(sheet: boolean)}
+  {#each options as option, index (option)}
+    {#if startsGroup(option, index)}
+      <div
+        class="menu-separator"
+        role="separator"
+        onmousemove={(event) => highlightNearest(event, options[index - 1], option)}
+      ></div>
+    {/if}
+    <button
+      type="button"
+      class={cn("menu-item grid", sheet ? "grid-cols-[1fr_1rem]" : "grid-cols-[max-content_1rem]", hovered === option && "bg-accent")}
+      role="menuitemradio"
+      aria-checked={checked(option)}
+      onmouseenter={() => {
+        hovered = option;
+      }}
+      onclick={() => select(option)}
+    >
+      <span>{optionLabel(option)}</span>
+      {#if checked(option)}<Check class="size-4" />{/if}
+    </button>
+  {/each}
+{/snippet}
+
 <div class="relative inline-flex shrink-0">
   <button
     bind:this={buttonElement}
@@ -158,7 +185,11 @@
   >
     <ArrowUpDown class={iconClass} size={iconSize} strokeWidth={iconStrokeWidth} aria-hidden="true" />
   </button>
-  {#if open}
+  {#if open && TOUCH_MENUS}
+    <ActionSheet title={label} onClose={() => { open = false; }}>
+      <div class="contents" data-sidebar-order-menu>{@render optionRows(true)}</div>
+    </ActionSheet>
+  {:else if open}
     <div
       bind:this={menuElement}
       class={cn("surface-floating fixed flex flex-col overflow-hidden", menuZIndexClass)}
@@ -172,28 +203,7 @@
       }}
     >
       <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto" use:scrollEdgeFadeAction>
-        {#each options as option, index (option)}
-          {#if startsGroup(option, index)}
-            <div
-              class="menu-separator"
-              role="separator"
-              onmousemove={(event) => highlightNearest(event, options[index - 1], option)}
-            ></div>
-          {/if}
-          <button
-            type="button"
-            class={cn("menu-item grid grid-cols-[max-content_1rem]", hovered === option && "bg-accent")}
-            role="menuitemradio"
-            aria-checked={checked(option)}
-            onmouseenter={() => {
-              hovered = option;
-            }}
-            onclick={() => select(option)}
-          >
-            <span>{optionLabel(option)}</span>
-            {#if checked(option)}<Check class="size-4" />{/if}
-          </button>
-        {/each}
+        {@render optionRows(false)}
       </div>
     </div>
   {/if}

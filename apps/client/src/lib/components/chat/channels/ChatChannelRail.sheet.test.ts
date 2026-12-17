@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatChannelRead } from "$lib/chat/contracts";
 import { readChatSidebarSections, saveChatSidebarSections } from "$lib/chat/channel-sections";
 import { getChat } from "$lib/stores/chat.svelte";
+import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
 import { TOUCH_LONG_PRESS_MS } from "$lib/utils/touch-hold";
 import ChatChannelRail from "./ChatChannelRail.svelte";
@@ -141,6 +142,41 @@ describe("ChatChannelRail on phones", () => {
     await tick();
     expect(document.querySelector(".channel-context-menu")).toBeNull();
     expect(readChatSidebarSections("project-1")[0]?.channelIds).toEqual(["channel-design", "channel-general"]);
+  });
+
+  it("opens section actions when a touch hold on a section heading ends without moving in the custom order", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    saveChatSidebarSections("project-1", [
+      { id: "section-design", name: "Design", collapsed: false, channelIds: ["channel-design"] },
+      { id: "section-ops", name: "Ops", collapsed: false, channelIds: [] },
+    ]);
+    getChatSidebarOrder().setProjectOrder("project-1", "custom");
+    try {
+      component = mount(ChatChannelRail, {
+        target,
+        props: { expanded: true, showCollapsedStrip: true, onExpand: vi.fn(), onCollapse: vi.fn() },
+      });
+      await tick();
+      const design = [...target.querySelectorAll<HTMLButtonElement>(".section-toggle")]
+        .find((button) => button.textContent?.trim() === "Design");
+      if (!design) throw new Error("Section heading is missing");
+      const touch = (element: EventTarget, type: string, clientY: number) => element.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, button: 0, pointerId: 8, isPrimary: true, pointerType: "touch", clientX: 20, clientY }),
+      );
+
+      touch(design, "pointerdown", 10);
+      vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS);
+      touch(window, "pointermove", 13);
+      touch(window, "pointerup", 13);
+      await tick();
+      vi.advanceTimersByTime(0);
+      await tick();
+
+      expect(document.querySelector('.section-context-menu[role="menu"]')?.getAttribute("aria-label")).toBe("Design");
+      expect(readChatSidebarSections("project-1").map((section) => section.id)).toEqual(["section-design", "section-ops"]);
+    } finally {
+      getChatSidebarOrder().setProjectOrder("project-1", null);
+    }
   });
 });
 

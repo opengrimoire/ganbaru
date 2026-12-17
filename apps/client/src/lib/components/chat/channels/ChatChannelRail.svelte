@@ -217,7 +217,9 @@
     description: "chat sidebar sections",
     onHoldRelease: (sectionId) => {
       const section = sections.find((candidate) => candidate.id === sectionId);
-      const trigger = railElement?.querySelector<HTMLButtonElement>(`[data-chat-section-drop="${CSS.escape(sectionId)}"] > .section-heading .explorer-row-action`);
+      const sectionElement = [...railElement?.querySelectorAll<HTMLElement>("[data-chat-section-drop]") ?? []]
+        .find((element) => element.dataset.chatSectionDrop === sectionId);
+      const trigger = sectionElement?.querySelector<HTMLButtonElement>(":scope > .section-heading .explorer-row-action");
       if (section && trigger) void openSectionContextMenu(trigger, { kind: "section", section });
     },
   });

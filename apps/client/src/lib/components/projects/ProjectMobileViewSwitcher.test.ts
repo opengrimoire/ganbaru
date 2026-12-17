@@ -136,7 +136,7 @@ describe("ProjectMobileViewSwitcher", () => {
     switcher().click();
     flushSync();
     const menu = openMenu();
-    expect(menu?.lastElementChild?.lastElementChild).toBe(addViewRow());
+    expect(menu?.querySelector(".contents")?.lastElementChild).toBe(addViewRow());
     expect(menu?.querySelector("[data-project-add-view]")).toBeNull();
 
     addViewRow().click();
@@ -191,10 +191,10 @@ describe("ProjectMobileViewSwitcher", () => {
     document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="list"]')?.click();
     flushSync();
     const menu = document.body.querySelector<HTMLElement>('[data-project-mobile-view-menu="list"]');
-    expect(menu?.textContent).toContain("Backlog");
+    expect(openMenu()?.getAttribute("aria-label")).toBe("Backlog");
     expect(menu?.querySelector('[role="menuitemradio"]')).toBeNull();
 
-    menu?.querySelector<HTMLButtonElement>("button")?.click();
+    document.body.querySelector<HTMLButtonElement>("[data-action-sheet-back]")?.click();
     flushSync();
     expect(document.body.querySelector("[data-project-mobile-view-menu]")).toBeNull();
     expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
@@ -225,6 +225,33 @@ describe("ProjectMobileViewSwitcher", () => {
     flushSync();
     expect(store.renameView).toHaveBeenCalledWith("overview", "Summary");
     expect(document.body.querySelector("[data-project-mobile-view-menu] input")).toBeNull();
+  });
+
+  it("goes back from a view's actions on Escape, after first cancelling a rename", () => {
+    render();
+    switcher().click();
+    flushSync();
+    document.body.querySelector<HTMLButtonElement>('[data-project-mobile-view-actions="overview"]')?.click();
+    flushSync();
+    [...document.body.querySelectorAll<HTMLButtonElement>("[data-project-mobile-view-menu] button")]
+      .find((button) => button.textContent?.trim() === "Rename view")
+      ?.click();
+    flushSync();
+    const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    escape();
+    flushSync();
+    expect(document.body.querySelector("[data-project-mobile-view-menu] input")).toBeNull();
+    expect(document.body.querySelector("[data-project-mobile-view-menu]")).not.toBeNull();
+
+    escape();
+    flushSync();
+    expect(document.body.querySelector("[data-project-mobile-view-menu]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
+
+    escape();
+    flushSync();
+    expect(openMenu()).toBeNull();
   });
 
   it("removes a view only after the confirmation", () => {

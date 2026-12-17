@@ -1,30 +1,48 @@
 <!--
   @component
   The phone form of a row or context menu: a bottom sheet titled with the item it acts on, holding `menu-item` rows.
-  The backdrop, Back, and Escape close it; an inline step such as a destination list expands inside it.
+  The backdrop, Back, and Escape close it; an inline step such as a destination list expands inside it. With `onBack`,
+  the title becomes a back button and Back or Escape return through it, for a sheet that shows a nested step.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
   import BottomSheet from "./BottomSheet.svelte";
 
   let {
     title,
     onClose,
+    onBack,
+    onEscape,
     children,
     class: className = "",
   }: {
     /** Name of the item the actions apply to, shown above them and used as the accessible name. */
     title: string;
     onClose: () => void;
+    /** Returns from a nested step to the previous one; the title then reads as a back button. */
+    onBack?: () => void;
+    /** Takes Escape first, such as to cancel an inline rename; returns whether it did. */
+    onEscape?: () => boolean;
     children: Snippet;
     /** Extra classes for the menu body, such as a hook other styles target. */
     class?: string;
   } = $props();
+
+  const { t } = getLocalization();
 </script>
 
-<BottomSheet label={title} {onClose}>
+<BottomSheet label={title} {onClose} {onBack} {onEscape}>
   <div class="flex min-h-0 flex-col">
-    <h2 class="truncate px-4 pb-1 pt-1 font-semibold">{title}</h2>
+    {#if onBack}
+      <button type="button" class="flex min-w-0 items-center gap-2 px-3 pb-1 pt-1 text-left font-semibold" aria-label={`${t("common.back")}: ${title}`} data-action-sheet-back onclick={onBack}>
+        <ChevronLeft class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span class="min-w-0 truncate">{title}</span>
+      </button>
+    {:else}
+      <h2 class="truncate px-4 pb-1 pt-1 font-semibold">{title}</h2>
+    {/if}
     <div class={`surface-floating-body flex min-h-0 flex-col overflow-y-auto overscroll-contain ${className}`} role="menu" aria-label={title}>
       {@render children()}
     </div>

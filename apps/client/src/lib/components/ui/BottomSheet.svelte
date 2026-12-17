@@ -21,6 +21,7 @@
   let {
     label,
     onClose,
+    onBack,
     children,
     rootAttributes = {},
     onEscape,
@@ -31,6 +32,8 @@
     /** Accessible name of the sheet. */
     label: string;
     onClose: () => void;
+    /** Takes Android Back and Escape instead of closing, such as to return from a nested step of the sheet to its first one. */
+    onBack?: () => void;
     children: Snippet;
     /** Data attributes for the sheet element, such as the `data-floating-root` a menu inside portals into. */
     rootAttributes?: Record<`data-${string}`, string | boolean>;
@@ -113,14 +116,14 @@
   }
 
   onMount(() => {
-    const deactivateBack = mobileBackStack.activate({ handle: () => onClose() });
+    const deactivateBack = mobileBackStack.activate({ handle: () => (onBack ?? onClose)() });
     const deactivateKeyboard = activateIsolatingKeyboardLayer((event) => {
       if (event.key !== "Escape") {
         onKeydown?.(event);
         return event.defaultPrevented;
       }
       event.preventDefault();
-      if (!onEscape?.()) onClose();
+      if (!onEscape?.()) (onBack ?? onClose)();
       return true;
     });
     let deactivateFocus = (): void => undefined;

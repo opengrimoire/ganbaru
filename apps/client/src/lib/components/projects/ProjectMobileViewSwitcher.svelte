@@ -4,7 +4,6 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
-  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
@@ -15,20 +14,17 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { PROJECT_CONTENT_VIEW_TYPES, type ProjectView, type ProjectViewType } from "$lib/projects/types";
   import { projectViewAddOptions, projectViewsFor } from "$lib/projects/views";
-  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
-  import { anchoredPopover } from "$lib/utils/anchored-popover";
-  import { portal } from "$lib/utils/portal";
-  import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
   import ProjectViewRemoveDialog from "./ProjectViewRemoveDialog.svelte";
   import { PROJECT_VIEW_TYPE_ICONS, projectViewLabel, projectViewTypeLabel } from "./sidebar/project-view-presentation";
   import { createProjectViewActions } from "./view-actions.svelte";
 
   /**
    * Phone toolbar switcher for the selected project's views: it shows the open view's icon, and its menu names
-   * the views and ends with an Add view row that expands the view types in place, so a new view is created and opened
-   * from the same menu. Each view's trailing button turns the menu into that view's actions, which rename, move, star, or remove it.
+   * the views in a bottom sheet and ends with an Add view row that expands the view types in place, so a new view is created and opened
+   * from the same menu. Each view's trailing button turns the sheet into that view's actions to rename, move, star, or remove it, with the sheet title as the way back.
    */
   let {
     projectId,
@@ -46,13 +42,11 @@
     | { page: "view"; viewId: string; renaming: boolean };
 
   const projects = useProjects();
-  const mobileBackStack = getMobileBackStack();
   const { t } = getLocalization();
   const actions = createProjectViewActions(() => projectId, "phone toolbar");
 
   let menu = $state.raw<MenuState>({ page: "closed" });
   let nameDraft = $state("");
-  let switcherButton = $state<HTMLButtonElement | null>(null);
   let menuElement = $state<HTMLDivElement | null>(null);
   let addGroup = $state<HTMLDivElement | null>(null);
   let renameInput = $state<HTMLInputElement | null>(null);
@@ -77,11 +71,6 @@
         .map((option) => option.viewType)
       : [],
   );
-
-  $effect(() => {
-    if (!menuOpen) return;
-    return mobileBackStack.activate({ handle: goBack });
-  });
 
   $effect(() => {
     if (menu.page === "view" && !menuView) menu = { page: "list", addOpen: false };
@@ -173,20 +162,15 @@
     actions.requestRemove(view);
   }
 
-  function handleMenuKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape") return;
-    event.stopPropagation();
-    if (menu.page === "view") {
-      goBack();
-      return;
-    }
-    closeMenu();
-    switcherButton?.focus();
+  /** Escape first cancels an inline rename; otherwise the sheet goes back a step or closes. */
+  function cancelRenameOnEscape(): boolean {
+    if (menu.page !== "view" || !menu.renaming) return false;
+    menu = { ...menu, renaming: false };
+    return true;
   }
 </script>
 
 <button
-  bind:this={switcherButton}
   type="button"
   class={cn(
     "mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors hover:bg-accent",
@@ -202,19 +186,15 @@
   <ActiveIcon size={20} strokeWidth={1.5} aria-hidden="true" />
 </button>
 
-{#if menu.page === "list"}
-  <div
-    bind:this={menuElement}
-    use:portal
-    use:anchoredPopover={{ anchor: switcherButton ?? undefined, onOutside: closeMenu }}
-    class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
-    role="menu"
-    tabindex="-1"
-    aria-label={t("projects.toolbar.views")}
-    data-app-floating-surface
-    onkeydown={handleMenuKeydown}
+{#if menu.page !== "closed"}
+  <ActionSheet
+    title={menuView ? actions.viewName(menuView) : t("projects.toolbar.views")}
+    onClose={closeMenu}
+    onBack={menu.page === "view" ? goBack : undefined}
+    onEscape={cancelRenameOnEscape}
   >
-    <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
+  {#if menu.page === "list"}
+    <div bind:this={menuElement} class="contents">
       {#each views as view (view.id)}
         {@const Icon = PROJECT_VIEW_TYPE_ICONS[view.viewType]}
         {@const active = view.id === activeView?.id}
@@ -239,7 +219,7 @@
             data-project-mobile-view-actions={view.id}
             onclick={() => showViewActions(view)}
           >
-            <Ellipsis size={16} aria-hidden="true" />
+            <Ellipsis size={18} aria-hidden="true" />
           </button>
         </div>
       {:else}
@@ -283,30 +263,11 @@
         {/if}
       {/if}
     </div>
-  </div>
-{:else if menu.page === "view" && menuView}
+  {:else if menu.page === "view" && menuView}
   {@const view = menuView}
-  {@const name = actions.viewName(view)}
   {@const starred = projects.isViewStarred(view.id)}
   {@const editable = actions.structureEditable}
-  <div
-    bind:this={menuElement}
-    use:portal
-    use:anchoredPopover={{ anchor: switcherButton ?? undefined, onOutside: closeMenu }}
-    class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
-    role="menu"
-    tabindex="-1"
-    aria-label={t("projects.sidebar.viewActions", name)}
-    data-app-floating-surface
-    data-project-mobile-view-menu={view.id}
-    onkeydown={handleMenuKeydown}
-  >
-    <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" use:scrollEdgeFadeAction>
-      <button type="button" role="menuitem" class="menu-item font-medium" aria-label={t("common.back")} onclick={goBack}>
-        <ChevronLeft class="text-muted-foreground" />
-        <span class="min-w-0 flex-1 truncate">{name}</span>
-      </button>
-      <div role="separator" class="menu-separator"></div>
+    <div bind:this={menuElement} class="contents" data-project-mobile-view-menu={view.id}>
       {#if editable}
         {#if menu.renaming}
           <input
@@ -358,7 +319,8 @@
         </button>
       {/if}
     </div>
-  </div>
+  {/if}
+  </ActionSheet>
 {/if}
 
 {#if actions.removeCandidate}

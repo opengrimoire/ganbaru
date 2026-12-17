@@ -34,7 +34,8 @@ function shellHandlers(): Record<string, IpcHandler> {
     read_benchmark_state: () => null,
     select_database_target: () => "sqlite:ganbaru.sqlite",
     sync_subscribe: () => null,
-    sync_set_foreground: () => null,
+    sync_set_foreground: () => ({ openNotifications: false }),
+    notifications_save_phone_labels: () => null,
     focus_subscribe: () => null,
     focus_snapshot: () => ({ vaultId: MOBILE_SHELL_VAULT_ID, vaultGeneration: 1, snapshot: null, error: null }),
     // The Focus presentation checks its stream when the app resumes.

@@ -556,6 +556,7 @@ requirePrivateRouteActivity(
   "DistractionsNotificationRouteActivity",
   "distractions plugin",
 );
+requirePrivateRouteActivity(mobileSyncManifest, "PhoneNoticeRouteActivity", "mobile sync plugin");
 for (const [source, label] of [
   [mobileNotificationsPlugin, "notifications plugin"],
   [mobileDistractionsPlugin, "distractions plugin"],

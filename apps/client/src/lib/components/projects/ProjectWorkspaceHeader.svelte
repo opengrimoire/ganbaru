@@ -10,7 +10,7 @@
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
+  import { COMPACT_IDENTITY_AVATAR_SIZE, MOBILE_CHROME_AVATAR_SIZE } from "$lib/icon-sizing";
   import {
     projectNavigatorPanelGeometry,
     projectToolbarPanelsForView,
@@ -342,7 +342,7 @@
     onclick={() => toggleProjectNavigator(projectCrumbMode, projectTriggerElement)}
   >
     {#snippet icon()}
-      <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} />
+      <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
     {/snippet}
   </MobileContextSwitcher>
 {/snippet}

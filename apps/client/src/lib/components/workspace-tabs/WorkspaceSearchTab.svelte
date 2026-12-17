@@ -47,11 +47,14 @@
   let {
     focusRequest,
     listOpenTabs,
+    phone = false,
   }: {
     /** Grows each time the person asks for the address field, so it takes the keyboard again. */
     focusRequest: number;
     /** List the open tabs below the places, for when the strip cannot show them all. */
     listOpenTabs: boolean;
+    /** Draw the field at the phone top bar scale, with body size text and a larger icon. */
+    phone?: boolean;
   } = $props();
 
   const ICON_SIZE = 13;
@@ -59,6 +62,8 @@
   /** The field draws its icon and text where the tab draws its own, so opening it changes only their color. */
   const FIELD_ICON_SIZE = 14;
   const FIELD_ICON_STROKE_WIDTH = 1.5;
+  /** Phone field icon, sized to sit beside body size text. */
+  const PHONE_FIELD_ICON_SIZE = 18;
   /** A wait for results shorter than this shows no list at all, as other loaders wait before showing. */
   const SEARCH_WAIT_REVEAL_MS = 300;
 
@@ -360,14 +365,14 @@
 
 <div
   bind:this={draftElement}
-  class="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-3 pr-1"
+  class={cn("flex h-full min-w-0 flex-1 items-center pr-1", phone ? "gap-2 pl-3.5" : "gap-1.5 pl-3")}
   role="presentation"
   onwheel={(event) => event.stopPropagation()}
   onfocusin={() => (focused = true)}
   onfocusout={handleFocusOut}
   onmousedown={(event) => { if (event.button === 2) dismiss(); }}
 >
-  <Search size={FIELD_ICON_SIZE} strokeWidth={FIELD_ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
+  <Search size={phone ? PHONE_FIELD_ICON_SIZE : FIELD_ICON_SIZE} strokeWidth={FIELD_ICON_STROKE_WIDTH} class="shrink-0 opacity-60" aria-hidden="true" />
   <form class="relative flex min-w-0 flex-1 items-center" onsubmit={handleSubmit}>
     <input
       bind:this={input}
@@ -387,11 +392,11 @@
       autocomplete="off"
       spellcheck="false"
       enterkeyhint="go"
-      class="field-bare min-w-0 flex-1 text-sm font-medium"
+      class={cn("field-bare min-w-0 flex-1 font-medium", !phone && "text-sm")}
     />
     {#if focused && completion}
       <!-- The typed text, kept invisible, pushes the completion to where the caret ends. -->
-      <div class="pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre text-sm font-medium" aria-hidden="true">
+      <div class={cn("pointer-events-none absolute inset-0 flex items-center overflow-hidden whitespace-pre font-medium", !phone && "text-sm")} aria-hidden="true">
         <span class="invisible">{draft.query}</span><span class="text-muted-foreground">{completion}</span>
       </div>
     {/if}

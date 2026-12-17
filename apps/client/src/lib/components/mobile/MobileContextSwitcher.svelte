@@ -21,8 +21,8 @@
   const { t } = getLocalization();
 </script>
 
-<!-- The top bar starts with the open view's context switcher, a round button with the project's icon that opens that
-     view's navigator. -->
+<!-- The top bar starts with the open view's context switcher, a chrome column button with the project's icon that
+     opens that view's navigator. -->
 <button
   bind:this={triggerElement}
   type="button"
@@ -31,14 +31,7 @@
   aria-haspopup="dialog"
   aria-expanded={expanded}
   {onclick}
-  class="group flex h-full w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
+  class={cn("mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors", expanded && "bg-accent")}
 >
-  <span
-    class={cn(
-      "grid size-9 place-items-center rounded-full bg-accent/55 transition-colors group-active:bg-accent/70",
-      expanded && "bg-accent",
-    )}
-  >
-    <span class="grid size-5 place-items-center" aria-hidden="true">{@render icon()}</span>
-  </span>
+  <span class="grid size-5 place-items-center" aria-hidden="true">{@render icon()}</span>
 </button>

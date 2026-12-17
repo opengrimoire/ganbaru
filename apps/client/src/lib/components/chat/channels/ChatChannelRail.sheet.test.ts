@@ -81,6 +81,27 @@ describe("ChatChannelRail on phones", () => {
     expect(readChatSidebarSections("project-1")[0]?.channelIds).toContain("channel-general");
   });
 
+  it("opens section actions in a titled sheet from a long press on a section heading", async () => {
+    component = mount(ChatChannelRail, {
+      target,
+      props: { expanded: true, showCollapsedStrip: true, onExpand: vi.fn(), onCollapse: vi.fn() },
+    });
+    await tick();
+    const headings = [...target.querySelectorAll<HTMLButtonElement>(".section-toggle")];
+    const longPress = (label: string) => headings
+      .find((button) => button.textContent?.trim() === label)
+      ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+
+    longPress("Design");
+    await tick();
+    expect(document.querySelector('.section-context-menu[role="menu"]')?.getAttribute("aria-label")).toBe("Design");
+
+    longPress("Channels");
+    await tick();
+    expect(document.querySelectorAll(".section-context-menu")).toHaveLength(1);
+    expect(document.querySelector('.section-context-menu[role="menu"]')?.getAttribute("aria-label")).toBe("Channels");
+  });
+
   it("opens channel actions when a touch hold ends without moving, and drags instead once the finger moves", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     component = mount(ChatChannelRail, {

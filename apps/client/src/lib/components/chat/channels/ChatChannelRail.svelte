@@ -415,13 +415,13 @@
   }
 
   /** Opens a section's actions from a right click or a long press on its heading. */
-  function openSectionMenuFromHeading(event: MouseEvent, section: ChatSidebarSection): void {
+  function openSectionMenuFromHeading(event: MouseEvent, menuTarget: SectionMenuTarget): void {
     const trigger = event.currentTarget instanceof HTMLElement
       ? event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".explorer-row-action")
       : null;
     if (!trigger) return;
     event.preventDefault();
-    void openSectionContextMenu(trigger, { kind: "section", section });
+    void openSectionContextMenu(trigger, menuTarget);
   }
 
   /** Opens the actions of a section heading below its actions button. */
@@ -1051,7 +1051,7 @@
         {/if}
         <section class="channel-section" role="group" data-chat-section-drop="" class:rail-drop-section={touchDropSectionId === null} ondragover={handleSectionDragOver} ondrop={(event) => handleDrop(event, null)}>
           <div class="section-heading">
-            <button type="button" class="section-toggle" class:collapsed={channelsCollapsed} aria-label={sectionToggleLabel(t("chat.channels.defaultSection"), channelsCollapsed)} aria-expanded={!channelsCollapsed} onclick={() => { channelsCollapsed = !channelsCollapsed; }}>
+            <button type="button" class="section-toggle" class:collapsed={channelsCollapsed} aria-label={sectionToggleLabel(t("chat.channels.defaultSection"), channelsCollapsed)} aria-expanded={!channelsCollapsed} onclick={() => { channelsCollapsed = !channelsCollapsed; }} oncontextmenu={(event) => openSectionMenuFromHeading(event, { kind: "channels" })}>
               <span use:overflowTooltip={t("chat.channels.defaultSection")}>{t("chat.channels.defaultSection")}</span>
               {#if channelsCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
             </button>
@@ -1106,7 +1106,7 @@
                 <button type="button" class="explorer-icon section-rename-control" aria-label={t("chat.save")} disabled={!sectionNameDraft.trim() || [...sectionNameDraft.trim()].length > 80} data-app-tooltip-disabled="true" onpointerdown={() => { sectionRenameControlPointerActive = true; }} onpointerup={releaseSectionRenameControlPointer} onpointercancel={() => { sectionRenameControlPointerActive = false; }} onkeydown={handleSectionRenameControlKeydown} onclick={(event) => finishSectionRenameAndFocus(event, true)}><Check size={14} /></button>
                 <button type="button" class="explorer-icon section-rename-control" aria-label={t("chat.cancel")} data-app-tooltip-disabled="true" onpointerdown={() => { sectionRenameControlPointerActive = true; }} onpointerup={releaseSectionRenameControlPointer} onpointercancel={() => { sectionRenameControlPointerActive = false; }} onkeydown={handleSectionRenameControlKeydown} onclick={(event) => finishSectionRenameAndFocus(event, false)}><X size={14} /></button>
               {:else}
-                <button type="button" class="section-toggle" class:collapsed={section.collapsed} aria-label={sectionToggleLabel(section.name, section.collapsed)} aria-expanded={!section.collapsed} onpointerdown={(event) => sectionDrag.pointerDown(event, section.id)} onclick={() => toggleSection(section.id)} oncontextmenu={(event) => openSectionMenuFromHeading(event, section)}>
+                <button type="button" class="section-toggle" class:collapsed={section.collapsed} aria-label={sectionToggleLabel(section.name, section.collapsed)} aria-expanded={!section.collapsed} onpointerdown={(event) => sectionDrag.pointerDown(event, section.id)} onclick={() => toggleSection(section.id)} oncontextmenu={(event) => openSectionMenuFromHeading(event, { kind: "section", section })}>
                   {#if section.starred}<Star class="section-star size-2.5 shrink-0 translate-y-[-0.05em] fill-current text-primary" aria-hidden="true" />{/if}
                   <span use:overflowTooltip={section.name}>{section.name}</span>
                   {#if section.collapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
@@ -1123,7 +1123,7 @@
         {#if projects.selectedProjectId && !query.trim()}
           <section class="channel-section" aria-label={t("collaboration.privateChat.section")} data-chat-direct-section>
             <div class="section-heading">
-              <button type="button" class="section-toggle" class:collapsed={directCollapsed} aria-label={sectionToggleLabel(t("collaboration.privateChat.section"), directCollapsed)} aria-expanded={!directCollapsed} onclick={() => { directCollapsed = !directCollapsed; }}>
+              <button type="button" class="section-toggle" class:collapsed={directCollapsed} aria-label={sectionToggleLabel(t("collaboration.privateChat.section"), directCollapsed)} aria-expanded={!directCollapsed} onclick={() => { directCollapsed = !directCollapsed; }} oncontextmenu={(event) => openSectionMenuFromHeading(event, { kind: "direct" })}>
                 <span use:overflowTooltip={t("collaboration.privateChat.section")}>{t("collaboration.privateChat.section")}</span>
                 {#if directCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
               </button>

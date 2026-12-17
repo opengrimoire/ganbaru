@@ -16,7 +16,8 @@ export const general = {
     focus: "Enfoque",
     music: "Música",
     distractions: "Distracciones",
-    data: "Datos y sincronización",
+    data: "Sincronización",
+    notifications: "Notificaciones",
     shortcuts: "Atajos",
     about: "Acerca de",
   },
@@ -131,7 +132,6 @@ export const general = {
     historyRetentionUpdateFailed: "No se pudo actualizar la retención del historial de versiones.",
   },
   notesNotifications: {
-    heading: "Notificaciones",
     enable: "Activar notificaciones de menciones",
     enableDescription:
       "Envía notificaciones de recordatorios, menciones de usuario y menciones de tareas solo desde este dispositivo",

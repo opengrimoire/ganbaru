@@ -11,6 +11,7 @@
   import AgentsSection from "$lib/components/settings/sections/AgentsSection.svelte";
   import FocusSection from "$lib/components/settings/sections/FocusSection.svelte";
   import MusicSection from "$lib/components/settings/sections/MusicSection.svelte";
+  import NotificationsSection from "$lib/components/settings/sections/NotificationsSection.svelte";
   import DistractionsSection from "$lib/components/settings/distractions/DistractionsSection.svelte";
   import AboutBuildSection from "$lib/components/settings/sections/AboutBuildSection.svelte";
   import ShortcutsSection from "$lib/components/settings/sections/ShortcutsSection.svelte";
@@ -64,6 +65,7 @@
     projects: ProjectsSection,
     focus: FocusSection,
     music: MusicSection,
+    notifications: NotificationsSection,
     shortcuts: ShortcutsSection,
   };
 

@@ -30,7 +30,7 @@ export const contacts = {
     verificationLabel: "Verification code",
   },
   notifications: {
-    heading: "Invitation notifications",
+    heading: "Invitations",
     enable: "Notify me about invitations",
     enableDescription: "Shows a notification when someone invites you, on each of your computers",
     includeContent: "Show who invited you",

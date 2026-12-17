@@ -9,6 +9,7 @@
   import FocusSection from "$lib/components/settings/sections/FocusSection.svelte";
   import DistractionsSection from "$lib/components/settings/distractions/DistractionsSection.svelte";
   import MobileDataSection from "$lib/components/settings/mobile/MobileDataSection.svelte";
+  import NotificationsSection from "$lib/components/settings/sections/NotificationsSection.svelte";
   import type { SettingsSectionRendererProps } from "./section-renderer-contracts";
 
   let {
@@ -23,7 +24,7 @@
 {#if activeSection === "appearance"}
   <AppearanceSection />
 {:else if activeSection === "profile"}
-  <ProfileSection notificationsAvailable={false} />
+  <ProfileSection />
 {:else if activeSection === "contacts"}
   <ContactsSection initialTab={initialContactsTab} />
 {:else if activeSection === "calendars"}
@@ -31,7 +32,7 @@
 {:else if activeSection === "projects"}
   <ProjectsSection />
 {:else if activeSection === "notes"}
-  <NotesSection transfersAvailable={false} notificationsAvailable={false} />
+  <NotesSection transfersAvailable={false} />
 {:else if activeSection === "chat"}
   {#await import("$lib/components/settings/mobile/MobileChatSection.svelte") then module}
     {@const MobileChatSection = module.default}
@@ -58,6 +59,8 @@
   />
 {:else if activeSection === "data"}
   <MobileDataSection />
+{:else if activeSection === "notifications"}
+  <NotificationsSection desktopNotifications={false} />
 {:else if activeSection === "about"}
   <AboutSection>
     {#snippet build()}

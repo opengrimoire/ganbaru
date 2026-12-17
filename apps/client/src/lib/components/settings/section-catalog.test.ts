@@ -16,6 +16,11 @@ describe("settingsSectionsForShell", () => {
     expect(mobileIds).toEqual(desktopIds.filter((id) => id !== "shortcuts" && id !== "agents"));
   });
 
+  it("places notifications right after sync", () => {
+    const desktopIds = SETTINGS_SECTIONS.map((section) => section.id);
+    expect(desktopIds.indexOf("notifications")).toBe(desktopIds.indexOf("data") + 1);
+  });
+
   it("places agents right after chat", () => {
     const desktopIds = SETTINGS_SECTIONS.map((section) => section.id);
     expect(desktopIds.indexOf("agents")).toBe(desktopIds.indexOf("chat") + 1);

@@ -79,7 +79,7 @@ describe("Notes settings section", () => {
     mocks.impact.mockReturnValueOnce(new Promise<RetentionImpact>((resolve) => {
       finishImpact = resolve;
     }));
-    component = mount(NotesSection, { target, props: { transfersAvailable: false, notificationsAvailable: false } });
+    component = mount(NotesSection, { target, props: { transfersAvailable: false } });
     flushSync();
 
     chooseRetention("30 days");

@@ -34,11 +34,9 @@
   let {
     onOpenTransferPanel = () => {},
     transfersAvailable = true,
-    notificationsAvailable = true,
   }: {
     onOpenTransferPanel?: (operation: NotesTransferOperation) => void;
     transfersAvailable?: boolean;
-    notificationsAvailable?: boolean;
   } = $props();
 
   const preferences = getPreferences();
@@ -230,51 +228,6 @@
       />
     </div>
   </section>
-
-  {#if notificationsAvailable}
-    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
-
-    <section class="flex flex-col gap-4">
-      <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.notesNotifications.heading")}</h2>
-
-      <div class="flex flex-col gap-3">
-        <SwitchField
-          label={t("settings.notesNotifications.enable")}
-          description={t("settings.notesNotifications.enableDescription")}
-          checked={preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesMentionNotificationsEnabled}
-        />
-        <SwitchField
-          label={t("settings.notesNotifications.reminders")}
-          description={t("settings.notesNotifications.remindersDescription")}
-          checked={preferences.notesReminderNotificationsEnabled}
-          disabled={!preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesReminderNotificationsEnabled}
-        />
-        <SwitchField
-          label={t("settings.notesNotifications.userMentions")}
-          description={t("settings.notesNotifications.userMentionsDescription")}
-          checked={preferences.notesUserMentionNotificationsEnabled}
-          disabled={!preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesUserMentionNotificationsEnabled}
-        />
-        <SwitchField
-          label={t("settings.notesNotifications.taskMentions")}
-          description={t("settings.notesNotifications.taskMentionsDescription")}
-          checked={preferences.notesTaskMentionNotificationsEnabled}
-          disabled={!preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesTaskMentionNotificationsEnabled}
-        />
-        <SwitchField
-          label={t("settings.notesNotifications.includeContent")}
-          description={t("settings.notesNotifications.includeContentDescription")}
-          checked={preferences.notesNotificationIncludeContent}
-          disabled={!preferences.notesMentionNotificationsEnabled}
-          onChange={preferences.setNotesNotificationIncludeContent}
-        />
-      </div>
-    </section>
-  {/if}
 
   {#if transfersAvailable}
     <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>

@@ -13,7 +13,8 @@ export const general = {
     focus: "Focus",
     music: "Music",
     distractions: "Distractions",
-    data: "Data & Sync",
+    data: "Sync",
+    notifications: "Notifications",
     shortcuts: "Shortcuts",
     about: "About",
   },
@@ -128,7 +129,6 @@ export const general = {
     historyRetentionUpdateFailed: "Could not update version history retention.",
   },
   notesNotifications: {
-    heading: "Notifications",
     enable: "Enable mention notifications",
     enableDescription:
       "Deliver reminder, user mention, and task mention notifications from this device only",

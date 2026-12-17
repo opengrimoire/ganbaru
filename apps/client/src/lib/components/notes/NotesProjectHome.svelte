@@ -155,6 +155,8 @@
   const navigationAutoScrollStepPx = 12;
   const navigationPointerDragThresholdPx = 5;
   const navigationDragSettleMs = 200;
+  /** How long a drop waits for its move to save before the card leaves without it. */
+  const navigationDropLandWaitMs = 90;
   const navigationLayoutShiftMs = 180;
   const navigationRowContentSelector = ".notes-folder-row-content, .notes-page-row-content";
 
@@ -183,6 +185,8 @@
     item: NotesNavigationDragItem;
     title: string;
     icon: NotesPageIcon | null;
+    /** Distance from the row edge to its icon, so the card keeps the row's indent and disclosure space. */
+    iconInset: number | null;
     geometry: NotesNavigationDragCardGeometry;
     frame: NotesNavigationRect;
     phase: NotesNavigationDragCardPhase;
@@ -347,6 +351,8 @@
       pointer,
       explorerScrollElement?.clientWidth ?? source.width,
     );
+    const icon = content.querySelector(".explorer-row-icon:not(.explorer-row-disclosure *)");
+    const iconInset = icon ? icon.getBoundingClientRect().left - source.left : null;
     const origin = notesNavigationDragCardOrigin(geometry, pointer);
     clearNavigationDragCardTimer();
     navigationDragCardSequence += 1;
@@ -355,6 +361,7 @@
       item: pending.item,
       ...details,
       geometry,
+      iconInset,
       frame: { left: origin.x, top: origin.y, width: geometry.width, height: geometry.height },
       phase: "lifted",
     };
@@ -444,6 +451,15 @@
     shiftNavigationRows(previousTops);
   }
 
+  /** Whether `item` shows as lifted: it is being dragged, or its drop is still being saved. */
+  function navigationItemLifted(item: NotesNavigationDragItem): boolean {
+    return [draggingNavigationItem, movingNavigationItem].some((lifted) => lifted?.kind === item.kind && lifted.id === item.id);
+  }
+
+  /**
+   * Land the card on the moved row once the move is saved. A save slower than {@link navigationDropLandWaitMs} lets
+   * the card leave toward its destination at once, with the row dimmed in its old place until the list moves it.
+   */
   async function dropNavigationItem(
     source: NotesNavigationDragItem,
     target: NotesNavigationDropTarget,
@@ -451,9 +467,18 @@
     const cardId = navigationDragCard?.id ?? null;
     const previousTops = navigationRowTops();
     const requestedProjectId = projectId;
+    movingNavigationItem = source;
+    const move = moveNavigationItem(source, target);
+    let landWait = 0;
+    const waited = await Promise.race([
+      move.then(() => false, () => false),
+      new Promise<boolean>((resolve) => { landWait = window.setTimeout(() => resolve(true), navigationDropLandWaitMs); }),
+    ]);
+    window.clearTimeout(landWait);
+    if (waited && cardId !== null) landNavigationDragCardEarly(cardId, target);
     try {
-      if (await moveNavigationItem(source, target) === "offeredCopy") {
-        returnNavigationDragCard();
+      if (await move === "offeredCopy") {
+        if (!waited) returnNavigationDragCard();
         return;
       }
     } catch (error: unknown) {
@@ -461,13 +486,21 @@
         projectId: requestedProjectId,
         failure: notesFailure(error, t("notes.navigationMoveFailed")),
       };
-      returnNavigationDragCard();
+      if (!waited) returnNavigationDragCard();
       return;
+    } finally {
+      if (movingNavigationItem === source) movingNavigationItem = null;
     }
     await tick();
     const destinationKey = explorerItems.find((item) => explorerItemMatches(item, source))?.key ?? null;
-    shiftNavigationRows(previousTops, destinationKey);
-    if (cardId !== null) landNavigationDragCard(cardId, source, target);
+    shiftNavigationRows(previousTops, waited ? null : destinationKey);
+    if (cardId !== null && !waited) landNavigationDragCard(cardId, source, target);
+  }
+
+  /** Send the card into the folder it was dropped on, or fade it where it was released, before the move is saved. */
+  function landNavigationDragCardEarly(cardId: number, target: NotesNavigationDropTarget): void {
+    const folderRow = target.kind === "folder" ? navigationRowContent({ kind: "folder", id: target.id }) : null;
+    finishNavigationDragCard(cardId, folderRow ? { kind: "absorb", frame: viewportRect(folderRow) } : { kind: "fade" });
   }
 
   /** Save the sibling order a drop lands in, then slide the rows aside and settle the card onto its new slot. */
@@ -753,6 +786,8 @@
   let pageOpenFailure = $state.raw<(ProjectNotesFailure & { pageId: string }) | null>(null);
   const pageOpenError = $derived(pageOpenFailure && pageOpenFailure.projectId === projectId ? pageOpenFailure : null);
   let draggingNavigationItem = $state<NotesNavigationDragItem | null>(null);
+  /** A dropped row whose move is still saving, shown lifted in its old place until the list moves it. */
+  let movingNavigationItem = $state.raw<NotesNavigationDragItem | null>(null);
   let navigationDropTarget = $state.raw<NotesNavigationDropTarget | null>(null);
   let navigationDropResolution = $state<NotesNavigationDropResolution | null>(null);
   let navigationReorder = $state.raw<NavigationReorder | null>(null);
@@ -1487,7 +1522,7 @@
             collapsed={item.collapsed}
             renameRequestId={folderRenameTargetId === item.folder.id ? folderRenameRequestId : 0}
             moveTargets={folderMoveTargets(item.folder)}
-            navigationDragging={draggingNavigationItem?.kind === "folder" && draggingNavigationItem.id === item.folder.id}
+            navigationDragging={navigationItemLifted({ kind: "folder", id: item.folder.id })}
             onActivate={() => {
               onCreationFolderChange(item.folder.id);
             }}
@@ -1529,7 +1564,7 @@
             selected={item.page.id === selectedRootPageId}
             showDisclosure={false}
             highlightRequestId={item.page.id === selectedRootPageId ? currentFileHighlightRequestId : 0}
-            navigationDragging={draggingNavigationItem?.kind === "page" && draggingNavigationItem.id === item.page.id}
+            navigationDragging={navigationItemLifted({ kind: "page", id: item.page.id })}
             onSelect={() => {
               onCreationFolderChange(notesPageContainingFolderId(item.page.id, projectPages));
               void selectPrimaryPage(item.page.id);
@@ -1637,6 +1672,8 @@
     forbidden={navigationDropResolution === "forbidden"}
     hint={navigationDragHint}
     durationMs={navigationDragSettleMs}
+    touch={mobileLayout}
+    iconInset={navigationDragCard.iconInset}
   />
 {/if}
 

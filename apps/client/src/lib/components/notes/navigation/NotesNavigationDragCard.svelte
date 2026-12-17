@@ -25,6 +25,8 @@
     forbidden = false,
     hint = null,
     durationMs,
+    touch = false,
+    iconInset = null,
   }: {
     kind: "folder" | "page";
     title: string;
@@ -34,6 +36,10 @@
     forbidden?: boolean;
     hint?: string | null;
     durationMs: number;
+    /** Whether the card copies a phone explorer row, with its pill shape and icon size. */
+    touch?: boolean;
+    /** Distance from the card edge to its icon, copied from the lifted row. */
+    iconInset?: number | null;
   } = $props();
 
   let shownHint = $state<string | null>(null);
@@ -46,7 +52,8 @@
 <div
   use:portal
   class={cn(
-    "notes-navigation-drag-card explorer-sidebar pointer-events-none fixed top-0 left-0 z-90 rounded-md",
+    "notes-navigation-drag-card explorer-sidebar pointer-events-none fixed top-0 left-0 z-90",
+    touch ? "explorer-touch explorer-panel rounded-full" : "rounded-md",
     phase === "lifted"
       ? "scale-[1.02] shadow-xl ring-1 ring-border starting:scale-100 starting:shadow-none"
       : "scale-100 shadow-none",
@@ -60,7 +67,7 @@
   style:--notes-drag-card-duration={`${durationMs}ms`}
   aria-hidden="true"
 >
-  <div class="explorer-row flex h-full min-w-0 items-center gap-1.5 px-2">
+  <div class="explorer-row flex h-full min-w-0 items-center gap-1.5 px-2" style:padding-left={iconInset === null ? undefined : `${Math.max(0, iconInset)}px`}>
     {#if kind === "folder"}
       <Folder size={COMPACT_IDENTITY_ICON_SIZE} class="explorer-row-icon" strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} />
     {:else}

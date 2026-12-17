@@ -1209,7 +1209,7 @@
     />
     {/if}
 
-    <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" data-mobile-place-host style="background-color: var(--cal-bg);">
+    <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
       <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
            is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page.
            Project setup hides the places instead, so the ones left stay mounted for when setup ends. -->
@@ -1217,6 +1217,7 @@
         class="h-full"
         class:hidden={projectSetupShown}
         class:isolate={blankTab}
+        data-mobile-place-host
         inert={blankTab || projectSetupShown}
         aria-hidden={blankTab ? "true" : undefined}
       >

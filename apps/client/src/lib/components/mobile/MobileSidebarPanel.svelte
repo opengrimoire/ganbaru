@@ -82,6 +82,9 @@
 
   /** Release samples kept for velocity; older ones fall outside the velocity window anyway. */
   const MAX_SAMPLES = 8;
+  /** Elements under a touch that keep horizontal drags: text entry and overlays a view opens over itself. */
+  const INNER_CONTROL_SELECTOR =
+    'input, textarea, select, [role="dialog"], [aria-modal="true"], .surface-floating, .surface-dialog';
 
   let anchor = $state<HTMLSpanElement | null>(null);
   let shade = $state<HTMLButtonElement | null>(null);
@@ -219,11 +222,24 @@
       : element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
   }
 
-  /** Return whether a control under the touch keeps a horizontal drag for itself. */
+  /** Return whether `element` handles horizontal touch movement itself instead of letting the page pan. */
+  function ownsHorizontalTouch(element: Element): boolean {
+    const { touchAction } = getComputedStyle(element);
+    return touchAction !== "" && touchAction !== "auto" && touchAction !== "manipulation" && !touchAction.includes("pan-x");
+  }
+
+  /**
+   * Return whether something under the touch keeps a horizontal drag for itself: text entry, an overlay the view opened
+   * over itself, a drag handle such as a column resize grip, a horizontal scroller with room to scroll, or a selection.
+   */
   function innerControlKeepsDrag(touch: PendingTouch, deltaX: number): boolean {
-    for (let current = touch.target; current && current !== touch.root; current = current.parentElement) {
-      if (current.matches("input, textarea, select, [data-side-drawer-ignore]")) return true;
-      if (scrollsHorizontallyToward(current, deltaX)) return true;
+    for (
+      let current = touch.target;
+      current && current !== touch.root && current !== panel;
+      current = current.parentElement
+    ) {
+      if (current.matches(INNER_CONTROL_SELECTOR)) return true;
+      if (ownsHorizontalTouch(current) || scrollsHorizontallyToward(current, deltaX)) return true;
     }
     const selection = document.getSelection();
     return Boolean(

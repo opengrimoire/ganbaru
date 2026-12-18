@@ -31,8 +31,8 @@
   const BEZEL = 6;
   /** From this canvas width, the page lists its extensions in two columns. */
   const TWO_COLUMNS_MIN_W = 500;
-  /** The open height of the row with the load button, in pixels. */
-  const ACTIONS_H = 40;
+  /** The open height of the row with the load button, in rem like the buttons in it, since WebKit does not zoom rem sizes. */
+  const ACTIONS_H = 2.5;
   /** How far down Ganbaru's card starts before it settles into the list, in pixels. */
   const CARD_RISE = 8;
   /** Apple's windows keep their controls on the left; other systems keep them on the right. */
@@ -59,7 +59,7 @@
 {#snippet toggle(on: number)}
   <span class="relative h-3.5 w-6 shrink-0 overflow-hidden rounded-full bg-foreground/20">
     <span class="absolute inset-0 bg-primary" style:opacity={on}></span>
-    <span class="absolute top-0.5 left-0.5 size-2.5 rounded-full bg-background" style:transform={`translateX(${on * 10}px)`}></span>
+    <span class="absolute top-0.5 left-0.5 size-2.5 rounded-full bg-background" style:transform={`translateX(${on * 100}%)`}></span>
   </span>
 {/snippet}
 
@@ -87,8 +87,8 @@
       </div>
 
       <!-- The row that developer mode opens, with the button that loads a folder and placeholders for its neighbors. -->
-      <div class="shrink-0 overflow-hidden bg-foreground/4" style:height={`${frame.actions * ACTIONS_H}px`}>
-        <div class="flex items-center gap-2 px-4" style:height={`${ACTIONS_H}px`}>
+      <div class="shrink-0 overflow-hidden bg-foreground/4" style:height={`${frame.actions * ACTIONS_H}rem`}>
+        <div class="flex items-center gap-2 px-4" style:height={`${ACTIONS_H}rem`}>
           <span
             class="flex h-6.5 items-center rounded-full border border-primary/50 px-3 text-[11px] font-medium whitespace-nowrap text-primary"
             style:transform={filmPressTransform(frame.loadPress)}
@@ -113,7 +113,7 @@
               <span class="h-1.5 w-full rounded-full bg-foreground/10"></span>
               <span class="h-1.5 w-3/5 rounded-full bg-foreground/10"></span>
             </span>
-            <span class="self-end">{@render toggle(1)}</span>
+            <span class="flex self-end">{@render toggle(1)}</span>
           </div>
         {/each}
         <div
@@ -127,7 +127,7 @@
             <span class="h-1.5 w-full rounded-full bg-foreground/10"></span>
             <span class="h-1.5 w-3/5 rounded-full bg-foreground/10"></span>
           </span>
-          <span class="self-end">{@render toggle(1)}</span>
+          <span class="flex self-end">{@render toggle(1)}</span>
         </div>
       </div>
 

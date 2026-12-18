@@ -11,7 +11,7 @@ import {
   readUtcTimestamp,
 } from "$lib/utils/readers";
 import type { ChatProjectPictureRead, UtcTimestamp } from "$lib/chat/contracts";
-import { parseProjectPicture } from "$lib/chat/validation/organizational";
+import { parseProjectPicture } from "$lib/chat/validation/project-picture";
 import { notifyCollaborationChanged } from "$lib/api/collaboration-events";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 import { SYNC_RELAY_PROBLEMS, type SyncRelayProblem } from "./sync";

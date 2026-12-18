@@ -9,7 +9,7 @@ import {
   readUtcTimestamp,
 } from "$lib/chat/validation/readers";
 import type { ChatProjectPictureRead } from "$lib/chat/contracts";
-import { parseProjectPicture } from "$lib/chat/validation/organizational";
+import { parseProjectPicture } from "$lib/chat/validation/project-picture";
 
 const NOTICE_KINDS = ["mention", "direct"] as const;
 /** Longest name or preview a notice may carry, in characters, so a hostile row cannot flood a notification. */

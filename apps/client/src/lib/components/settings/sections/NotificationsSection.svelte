@@ -1,6 +1,6 @@
 <script lang="ts">
-  import ChatNotificationSettings from "$lib/components/settings/chat/ChatNotificationSettings.svelte";
-  import ChatQuietPeriodsSettings from "$lib/components/settings/chat/ChatQuietPeriodsSettings.svelte";
+  import ChatNotificationSettings from "$lib/components/settings/notifications/ChatNotificationSettings.svelte";
+  import ChatQuietPeriodsSettings from "$lib/components/settings/notifications/ChatQuietPeriodsSettings.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import SwitchField from "$lib/components/ui/SwitchField.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";

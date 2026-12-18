@@ -23,7 +23,6 @@
   import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
-  import { getNotifications } from "$lib/stores/notifications.svelte";
   import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { isAppShortcutBlockedTarget, isEditableKeyboardTarget } from "$lib/utils";
   import {
@@ -173,11 +172,21 @@
     };
   });
 
+  type NotificationsStore = ReturnType<typeof import("$lib/stores/notifications.svelte").getNotifications>;
+  let notifications = $state.raw<NotificationsStore | null>(null);
+
+  // The notifications list reads from every feature, so it loads beside Notes instead of delaying the view.
+  onMount(() => {
+    void import("$lib/stores/notifications.svelte").then(
+      (module) => { notifications = module.getNotifications(); },
+      (error: unknown) => console.error("Failed to load notifications for Notes", error),
+    );
+  });
+
   // A mention is read once its page is on screen in the focused window, as a direct message is once its
   // conversation is.
   $effect(() => {
-    if (!windowFocused || !paneShown()) return;
-    const notifications = getNotifications();
+    if (!notifications || !windowFocused || !paneShown()) return;
     if (activeSurfaceKind === "editor" && notes.selectedPageId !== null) {
       notifications.markNotesPageSeen(notes.selectedPageId);
     }

@@ -53,7 +53,7 @@
 //! meets. `y1` and `y4` are built once into `<target>/seeded-vaults/`, keyed by
 //! [`SEEDER_VERSION`], the migration set, the profile, the shape, the anchor, and the seed, and
 //! reused by file copy. An entry of an older migration set is upgraded by applying the missing
-//! migrations, and one of the previous seeder version by running the stage it lacks; see [`cache`].
+//! migrations; see [`cache`].
 //! The builder runs no `ANALYZE`, so the planner sees the same missing statistics a fresh install
 //! does.
 //!
@@ -90,12 +90,7 @@ mod tests;
 
 /// Version of the seeded data shape. Raise it whenever a builder writes different rows, so a
 /// cached vault of an older shape is replaced.
-pub(crate) const SEEDER_VERSION: u32 = 5;
-
-/// The seeder version a cached standalone vault can have and still become a current one. Its rows are
-/// those of [`seed_previous_version`], so running [`chat_readers`] on a copy gives the rows of a
-/// fresh build.
-const PREVIOUS_SEEDER_VERSION: u32 = 4;
+pub(crate) const SEEDER_VERSION: u32 = 1;
 
 /// Version of the paired history built on the seeded rows. Raise it whenever the history changes but
 /// the rows do not, so only cached paired builds are replaced.
@@ -228,22 +223,12 @@ impl SeedOptions {
     /// The cache key without its migration set, so entries that share it hold the same build at
     /// different schema versions.
     fn build_key(&self) -> String {
-        self.build_key_of(SEEDER_VERSION)
-    }
-
-    /// The build key of the entry of [`PREVIOUS_SEEDER_VERSION`] this build can start from. A paired
-    /// build has none: its operations already carry the older rows.
-    fn previous_build_key(&self) -> Option<String> {
-        (self.shape == SeedShape::Standalone).then(|| self.build_key_of(PREVIOUS_SEEDER_VERSION))
-    }
-
-    fn build_key_of(&self, seeder_version: u32) -> String {
         let history = match self.shape {
             SeedShape::Standalone => String::new(),
             SeedShape::Paired => format!(".{PAIRED_VERSION}"),
         };
         format!(
-            "{}-v{seeder_version}{history}-{}-{:016x}",
+            "{}-v{SEEDER_VERSION}{history}-{}-{:016x}",
             self.cache_prefix(),
             self.anchor.format("%Y%m%d"),
             self.seed,
@@ -697,24 +682,8 @@ async fn seed_all(
     device_dir: Option<&Path>,
     options: SeedOptions,
 ) -> Result<(), String> {
-    let seed = Seed::new(pool, options)?;
+    let seed = &Seed::new(pool, options)?;
     let mut timer = PhaseTimer::new(options);
-    seed_previous_version(&seed, &mut timer).await?;
-    chat_readers::seed(&seed).await?;
-    timer.lap("chat readers");
-    normalize_capture_stamps(pool, options).await?;
-    timer.lap("capture stamps");
-    if let Some(device_dir) = device_dir {
-        sync_history::seed(&seed, device_dir).await?;
-        timer.lap("sync history");
-    }
-    Ok(())
-}
-
-/// Writes the rows a build of [`PREVIOUS_SEEDER_VERSION`] holds, apart from its capture stamps. A
-/// change here makes cached vaults of that version differ from fresh builds, so it needs a new
-/// seeder version with no previous one.
-async fn seed_previous_version(seed: &Seed<'_>, timer: &mut PhaseTimer) -> Result<(), String> {
     seed_identity(seed).await?;
     quick_notes::seed(seed).await?;
     timer.lap("quick notes");
@@ -739,6 +708,14 @@ async fn seed_previous_version(seed: &Seed<'_>, timer: &mut PhaseTimer) -> Resul
     timer.lap("music");
     receipts::seed(seed).await?;
     timer.lap("receipts");
+    chat_readers::seed(seed).await?;
+    timer.lap("chat readers");
+    normalize_capture_stamps(pool, options).await?;
+    timer.lap("capture stamps");
+    if let Some(device_dir) = device_dir {
+        sync_history::seed(seed, device_dir).await?;
+        timer.lap("sync history");
+    }
     Ok(())
 }
 

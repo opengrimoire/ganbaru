@@ -7,16 +7,14 @@
 //! An entry that matches on everything but the migration set is upgraded instead of seeded again
 //! when its history is a prefix of the embedded migrations: the new entry is a copy with the missing
 //! migrations applied, which is what an existing install holds after an update. A history with a
-//! changed or missing migration is never upgraded, and neither is an entry of another seeder version,
-//! with one exception: a standalone entry of [`super::PREVIOUS_SEEDER_VERSION`] becomes a current
-//! one by also running the stage that version lacks. That source is kept, because it stays usable
-//! and building it again takes much longer than storing it.
+//! changed or missing migration is never upgraded, and neither is an entry of another seeder
+//! version, anchor, or seed.
 //!
 //! The upgrade runs no `ANALYZE` and no `PRAGMA optimize`, like the builders.
 
 use super::{
-    DATABASE_FILE, DEVICE_DIR, Seed, SeedOptions, SeedShape, build_seeded_database, chat_readers,
-    copy_tree, finish_seeding_pool, normalize_capture_stamps, pair_seeded_database, seeding_pool,
+    DATABASE_FILE, DEVICE_DIR, SeedOptions, SeedShape, build_seeded_database, copy_tree,
+    finish_seeding_pool, normalize_capture_stamps, pair_seeded_database, seeding_pool,
     sync_history, unique_temp_dir_in,
 };
 use sha2::{Digest, Sha256};
@@ -54,9 +52,9 @@ pub(super) async fn cached_entry(options: SeedOptions) -> Result<PathBuf, String
     store_entry(&cache, &staging, options, built)
 }
 
-/// The entry of `options` in `cache`, upgraded from an entry of an older migration set or of the
-/// previous seeder version when there is one, or `None` when it has to be built. Stale entries of its
-/// slot are removed last, so a failed upgrade keeps its source.
+/// The entry of `options` in `cache`, upgraded from an entry of an older migration set when there
+/// is one, or `None` when it has to be built. Stale entries of its slot are removed last, so a
+/// failed upgrade keeps its source.
 pub(super) async fn current_entry(
     cache: &Path,
     options: SeedOptions,
@@ -67,24 +65,19 @@ pub(super) async fn current_entry(
         let source = others
             .iter()
             .filter_map(|other| match other.history {
-                // The fewest steps first: the same build, then the longest history.
-                History::Older(applied) => Some((other.build, applied, &other.path)),
+                // The longest history needs the fewest migrations.
+                History::Older(applied) => Some((applied, &other.path)),
                 History::Newer | History::Unrelated => None,
             })
             .max();
-        if let Some((build, _, source)) = source {
+        if let Some((_, source)) = source {
             let staging = staging_folder(cache, options)?;
-            let upgraded = upgrade_entry(source, build, &staging, options).await;
+            let upgraded = upgrade_entry(source, &staging, options).await;
             store_entry(cache, &staging, options, upgraded)?;
         }
     }
     for other in others {
-        let keep = match other.history {
-            History::Older(_) => other.build == Build::Previous,
-            History::Newer => true,
-            History::Unrelated => false,
-        };
-        if !keep {
+        if other.history != History::Newer {
             remove_entry(&other.path)?;
         }
     }
@@ -94,19 +87,7 @@ pub(super) async fn current_entry(
 /// An entry in the slot of some options, under another key than theirs.
 struct OtherEntry {
     path: PathBuf,
-    build: Build,
     history: History,
-}
-
-/// Which builder wrote the rows of an entry, from the one that needs more steps to the current one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Build {
-    /// A builder whose rows cannot be completed: another seeder version, anchor, or seed.
-    Other,
-    /// The previous seeder version, which lacks the last stage.
-    Previous,
-    /// This one.
-    Current,
 }
 
 /// How the migrations an entry was built with relate to the embedded ones.
@@ -124,7 +105,6 @@ enum History {
 async fn other_entries(cache: &Path, options: SeedOptions) -> Result<Vec<OtherEntry>, String> {
     let key = options.cache_key();
     let current = format!("{}-", options.build_key());
-    let previous = options.previous_build_key().map(|key| format!("{key}-"));
     let slot = options.cache_prefix();
     let entries = std::fs::read_dir(cache).map_err(|e| format!("read {}: {e}", cache.display()))?;
     let mut others = Vec::new();
@@ -135,22 +115,12 @@ async fn other_entries(cache: &Path, options: SeedOptions) -> Result<Vec<OtherEn
             continue;
         }
         let path = entry.path();
-        let build = if name.starts_with(&current) {
-            Build::Current
-        } else if previous.as_ref().is_some_and(|key| name.starts_with(key)) {
-            Build::Previous
+        let history = if name.starts_with(&current) {
+            entry_history(&path, options).await
         } else {
-            Build::Other
+            History::Unrelated
         };
-        let history = match build {
-            Build::Other => History::Unrelated,
-            Build::Previous | Build::Current => entry_history(&path, options).await,
-        };
-        others.push(OtherEntry {
-            path,
-            build,
-            history,
-        });
+        others.push(OtherEntry { path, history });
     }
     Ok(others)
 }
@@ -204,24 +174,15 @@ fn databases(entry: &Path, options: SeedOptions) -> Vec<PathBuf> {
     databases
 }
 
-/// Copies the entry at `source`, which `build` wrote, into `folder`, applies the missing migrations to
-/// its databases, and runs the stage `build` lacks.
-async fn upgrade_entry(
-    source: &Path,
-    build: Build,
-    folder: &Path,
-    options: SeedOptions,
-) -> Result<(), String> {
+/// Copies the entry at `source` into `folder` and applies the missing migrations to its databases.
+async fn upgrade_entry(source: &Path, folder: &Path, options: SeedOptions) -> Result<(), String> {
     copy_tree(source, folder)?;
     for database in databases(folder, options) {
         let pool = seeding_pool(&database).await?;
         let migrated = async {
             ganbaru_db::run_migrations(&pool).await?;
             ganbaru_db::validate_current_schema(&pool).await?;
-            if build == Build::Previous {
-                chat_readers::seed(&Seed::new(&pool, options)?).await?;
-            }
-            // The stage, and a migration that writes synced rows, capture them with the current time.
+            // A migration that writes synced rows captures them with the current time.
             normalize_capture_stamps(&pool, options).await
         }
         .await;
@@ -297,12 +258,9 @@ pub(super) fn migration_set_hash() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{
-        assert_profile_counts, assert_schema_invariants, content_digest, differing_tables, open,
-    };
+    use super::super::tests::{assert_profile_counts, assert_schema_invariants, open};
     use super::super::{
-        PREVIOUS_SEEDER_VERSION, PhaseTimer, SeedProfile, copy_file, default_anchor, seed_all,
-        seed_previous_version, table_counts, unique_temp_dir,
+        SeedProfile, copy_file, default_anchor, seed_all, table_counts, unique_temp_dir,
     };
     use super::*;
 
@@ -399,73 +357,6 @@ mod tests {
         // The stored entry is current, so the next request reads it as it is.
         assert_eq!(current_entry(&cache, tiny()).await.unwrap(), Some(entry));
         std::fs::remove_dir_all(&cache).unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_entry_of_the_previous_seeder_version_becomes_a_fresh_build_and_is_kept() {
-        let cache = unique_temp_dir("seeded-cache").unwrap();
-        let previous = cache.join(format!(
-            "{}-{}",
-            tiny().previous_build_key().unwrap(),
-            migration_set_hash()
-        ));
-        std::fs::create_dir(&previous).unwrap();
-        let database = previous.join(DATABASE_FILE);
-        ganbaru_db::test_support::write_migrated_database(&database)
-            .await
-            .unwrap();
-        let pool = seeding_pool(&database).await.unwrap();
-        let seed = Seed::new(&pool, tiny()).unwrap();
-        seed_previous_version(&seed, &mut PhaseTimer::new(tiny()))
-            .await
-            .unwrap();
-        normalize_capture_stamps(&pool, tiny()).await.unwrap();
-        finish_seeding_pool(&pool).await.unwrap();
-        pool.close().await;
-        let before = std::fs::read(&database).unwrap();
-
-        let entry = current_entry(&cache, tiny()).await.unwrap().unwrap();
-
-        assert_eq!(
-            entry_names(&cache),
-            [
-                previous.file_name().unwrap().to_string_lossy().into_owned(),
-                tiny().cache_key()
-            ]
-        );
-        assert!(std::fs::read(&database).unwrap() == before);
-        let fresh = cache.join("fresh.sqlite");
-        build_seeded_database(&fresh, None, tiny()).await.unwrap();
-        let (upgraded, built) = (open(&entry.join(DATABASE_FILE)).await, open(&fresh).await);
-        assert_schema_invariants(&upgraded).await;
-        let (left, right) = (
-            content_digest(&upgraded).await,
-            content_digest(&built).await,
-        );
-        let differing = differing_tables(&left, &right);
-        assert!(differing.is_empty(), "tables differ: {differing:?}");
-        upgraded.close().await;
-        built.close().await;
-
-        // An entry of this build is the closer source, so the stage never runs twice.
-        std::fs::rename(&entry, cache.join(format!("{}-older", tiny().build_key()))).unwrap();
-        let entry = current_entry(&cache, tiny()).await.unwrap().unwrap();
-        let pool = open(&entry.join(DATABASE_FILE)).await;
-        assert_profile_counts(&table_counts(&pool).await.unwrap(), tiny());
-        pool.close().await;
-        assert!(previous.is_dir());
-        std::fs::remove_dir_all(&cache).unwrap();
-    }
-
-    #[test]
-    fn only_a_standalone_build_has_a_previous_version() {
-        let previous = tiny().previous_build_key().unwrap();
-        assert_ne!(previous, tiny().build_key());
-        assert!(previous.contains(&format!("-v{PREVIOUS_SEEDER_VERSION}-")));
-        assert_eq!(
-            SeedOptions::paired(SeedProfile::Tiny).previous_build_key(),
-            None
-        );
     }
 
     #[tokio::test]

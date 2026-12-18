@@ -568,8 +568,8 @@ pub async fn distractions_install_browser_extension(
         .map_err(|error| error.to_string())?
 }
 
-/// Shows the extension folder in the file manager.
+/// Opens the folder that holds the extension folder, so the person can drag the latter into a browser.
 #[tauri::command]
 pub fn distractions_reveal_browser_extension(app: tauri::AppHandle) -> Result<(), String> {
-    vault::reveal_folder(&extension_folder(&app)?)
+    vault::reveal_folder(&install_folder(&app)?)
 }

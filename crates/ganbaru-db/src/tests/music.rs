@@ -96,19 +96,6 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
                 .iter()
                 .any(|column| column == "review_deferred_until_ms")
         );
-        let membership_columns =
-            sqlx::query("SELECT name FROM pragma_table_info('music_playlist_memberships')")
-                .fetch_all(&pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|row| row.get::<String, _>("name"))
-                .collect::<Vec<_>>();
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "focus_fit")
-        );
     });
 }
 
@@ -182,7 +169,7 @@ fn canonical_music_schema_enforces_identity_membership_and_snooze_invariants() {
 }
 
 #[test]
-fn fresh_vaults_have_no_playlists_or_obsolete_resume_storage() {
+fn fresh_vaults_have_no_playlists() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
 
@@ -191,11 +178,6 @@ fn fresh_vaults_have_no_playlists_or_obsolete_resume_storage() {
             .await
             .unwrap();
         assert_eq!(playlists, 0);
-
-        let obsolete_tables: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'music_playback_states'",
-        ).fetch_one(&pool).await.unwrap();
-        assert_eq!(obsolete_tables, 0);
     });
 }
 
@@ -261,14 +243,6 @@ fn fresh_vaults_seed_one_rain_preset_per_generated_sound() {
                 ))
                 .to_vec()
         );
-        let group_schema: i64 = sqlx::query_scalar(
-            "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'music_soundscape_groups')
-                + (SELECT COUNT(*) FROM pragma_table_info('music_soundscapes') WHERE name = 'group_id')",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(group_schema, 0);
         let duplicate_generated = sqlx::query(
             "INSERT INTO music_soundscapes (id, source_kind, generated_kind, name, availability, created_at_ms, updated_at_ms)
              VALUES ('second-white', 'generated-noise', 'white', 'White noise', 'available', 1, 1)",

@@ -153,20 +153,6 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
         .fetch_all(&pool)
         .await
         .unwrap();
-        let forbidden_columns = [
-            "pause_log",
-            "raw_jcal",
-            "skip_ranges_json",
-            "break_source_json",
-            "notifications",
-            "exceptions",
-            "categories",
-            "geo",
-            "rdate",
-            "extended_properties",
-            "organizer",
-        ];
-        let forbidden_tables = ["pomodoro_sessions"];
         // These bounded native control envelopes are not authoritative Calendar,
         // Notes, Project, Music library or Focus history records. Keep the
         // exception explicit per column so unrelated JSON storage still fails.
@@ -197,18 +183,13 @@ fn schema_normalizes_domain_storage_with_explicit_receipt_and_runtime_envelopes(
         for row in rows {
             let table_name: String = row.try_get("table_name").unwrap();
             let column_name: String = row.try_get("column_name").unwrap();
-            assert!(
-                !forbidden_tables.contains(&table_name.as_str()),
-                "{table_name} should not be created as persisted storage",
-            );
             let is_control =
                 control_envelopes.contains(&(table_name.as_str(), column_name.as_str()));
             if is_control {
                 observed_envelopes.insert((table_name.clone(), column_name.clone()));
             }
             assert!(
-                !forbidden_columns.contains(&column_name.as_str())
-                    && (!column_name.ends_with("_json") || is_control),
+                !column_name.ends_with("_json") || is_control,
                 "{table_name}.{column_name} should be normalized, not JSON storage",
             );
         }

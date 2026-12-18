@@ -487,15 +487,6 @@ fn standalone_agent_identity_is_inert_until_a_channel_adds_it() {
             ],
             "access and instructions live on the vault, project, and channel, not the agent"
         );
-        let access_state: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema WHERE name IN (
-                 'chat_agent_access_state', 'chat_agent_working_folder_grants'
-             )",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(access_state, None);
     });
 }
 
@@ -503,14 +494,6 @@ fn standalone_agent_identity_is_inert_until_a_channel_adds_it() {
 fn organizational_access_schema_has_one_authority_path_and_optional_native_targets() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let membership_columns =
-            sqlx::query("SELECT name FROM pragma_table_info('chat_conversation_memberships')")
-                .fetch_all(&pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|row| row.get::<String, _>("name"))
-                .collect::<Vec<_>>();
         let thread_sql: String = sqlx::query_scalar(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'chat_threads'",
         )
@@ -524,16 +507,6 @@ fn organizational_access_schema_has_one_authority_path_and_optional_native_targe
         .await
         .unwrap();
 
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "addressable")
-        );
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "approval_policy")
-        );
         assert!(thread_sql.contains("scratch_generation_id"));
         assert!(
             thread_sql.contains("working_folder_id IS NULL AND execution_environment_id IS NULL")

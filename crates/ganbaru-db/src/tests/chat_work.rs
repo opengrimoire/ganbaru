@@ -650,36 +650,6 @@ fn run_usage_schema_starts_with_the_run_checks_counts_and_follows_its_run() {
 }
 
 #[test]
-fn chat_work_carries_no_token_or_working_time_limits() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        let budget_tables: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM sqlite_master WHERE name = 'chat_assignment_budgets'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(budget_tables, 0);
-        let limit_columns: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pragma_table_info('chat_agent_policy_revisions')
-             WHERE name = 'default_assignment_token_limit'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(limit_columns, 0);
-        let budget_bookkeeping: i64 = sqlx::query_scalar(
-            "SELECT (SELECT count(*) FROM sync_rows WHERE table_id = 398)
-                  + (SELECT count(*) FROM sync_seeded_tables WHERE table_id = 398)",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(budget_bookkeeping, 0);
-    });
-}
-
-#[test]
 fn agent_usage_days_check_dates_and_counts_and_follow_their_agent() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;

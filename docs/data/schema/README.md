@@ -46,7 +46,7 @@ Foreign keys that must block deleting a referenced row use `ON DELETE NO ACTION`
 
 Table names are plural snake case and start with their owner. Domains that hold many independent aggregates use the domain name (`notes_`, `music_`, `chat_`, `pomodoro_`, `distractions_`, `calendar_`); child tables of a single aggregate root use the root in singular form (`project_tasks`, `quick_note_tags`, `theme_tokens`). Preserved iCalendar data uses `icalendar_` because it mirrors RFC 5545 objects rather than app concepts. Booleans are `INTEGER` 0 or 1 guarded by a `CHECK`, and index names follow `idx_<table>_<purpose>`.
 
-The baseline groups tables by domain with parents before children, follows each table with its indexes, ends each section with its triggers, and seeds data last. New migrations keep new objects in the same naming scheme.
+The baseline groups tables by domain. Each domain section defines its tables with their indexes, then its seed rows, then its views and triggers. Tables are in name order, except that a table follows the tables of its section that it references. Columns run in one order: primary key, sync key, attributes, ordering key, revision, creation time, update time. New migrations keep new objects in the same naming scheme and column order.
 
 ## Canonical, derived, and device-local state
 

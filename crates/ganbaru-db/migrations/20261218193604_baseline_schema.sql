@@ -2,7 +2,8 @@
 --
 -- Sections follow domain dependencies. Each one defines its tables with their indexes, then seed
 -- rows, then views and triggers, so seeding fires no triggers. Tables are in name order, except
--- that a table follows the tables of its section that it references.
+-- that a table follows the tables of its section that it references. Columns run in one order:
+-- primary key, sync key, attributes, ordering key, revision, creation time, update time.
 --
 --   1. Vault
 --   2. Themes
@@ -97,8 +98,6 @@ CREATE TABLE themes (
   blend_canvas TEXT NOT NULL,
   seed_blend_canvas TEXT NOT NULL,
   derivation_engine_version INTEGER NOT NULL,
-  created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL,
   icon_label TEXT NOT NULL CHECK (icon_label IN ('light', 'dark')),
   seed_icon_label TEXT NOT NULL CHECK (seed_icon_label IN ('light', 'dark')),
   calendar_default_mode TEXT NOT NULL DEFAULT 'app-canvas' CHECK (calendar_default_mode IN ('light', 'dark', 'app-canvas', 'custom')),
@@ -106,9 +105,12 @@ CREATE TABLE themes (
   seed_calendar_default_mode TEXT NOT NULL DEFAULT 'app-canvas' CHECK (seed_calendar_default_mode IN ('light', 'dark', 'app-canvas', 'custom')),
   seed_calendar_default_custom TEXT NOT NULL DEFAULT '#27282A',
   upgrade_dismissed_engine_version INTEGER NOT NULL DEFAULT 0
-    CHECK (upgrade_dismissed_engine_version >= 0)
-, seed_derivation_engine_version INTEGER NOT NULL DEFAULT 0
-  CHECK (seed_derivation_engine_version >= 0));
+    CHECK (upgrade_dismissed_engine_version >= 0),
+  seed_derivation_engine_version INTEGER NOT NULL DEFAULT 0
+    CHECK (seed_derivation_engine_version >= 0),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
 
 CREATE TABLE theme_event_palette (
   theme_id TEXT NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
@@ -132,7 +134,6 @@ CREATE TABLE theme_seed_tokens (
   isolated INTEGER NOT NULL DEFAULT 0 CHECK (isolated IN (0, 1)),
   PRIMARY KEY (theme_id, kind, key)
 );
-CREATE INDEX idx_theme_seed_tokens_kind ON theme_seed_tokens(theme_id, kind);
 
 CREATE TABLE theme_tokens (
   theme_id TEXT NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
@@ -142,7 +143,6 @@ CREATE TABLE theme_tokens (
   isolated INTEGER NOT NULL DEFAULT 0 CHECK (isolated IN (0, 1)),
   PRIMARY KEY (theme_id, kind, key)
 );
-CREATE INDEX idx_theme_tokens_kind ON theme_tokens(theme_id, kind);
 
 -- Themes triggers.
 
@@ -414,10 +414,8 @@ CREATE TABLE contact_requests (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_contact_requests_peer ON contact_requests(direction, public_key, state);
-CREATE INDEX idx_contact_requests_peer_request
-ON contact_requests(public_key, peer_request_id);
-CREATE INDEX idx_contact_requests_state
-ON contact_requests(direction, state, expires_at);
+CREATE INDEX idx_contact_requests_peer_request ON contact_requests(public_key, peer_request_id);
+CREATE INDEX idx_contact_requests_state ON contact_requests(direction, state, expires_at);
 
 CREATE TABLE contacts (
   public_key TEXT PRIMARY KEY NOT NULL CHECK (length(public_key) = 43),
@@ -741,7 +739,7 @@ BEGIN
     SELECT RAISE(ABORT, 'The person identity cannot change');
 END;
 
--- 4. Projects: Projects, their structure and tasks, people, custom fields, views, and working folder bindings.
+-- 4. Projects: Projects, their structure and tasks, people, custom fields, views, and folders.
 
 CREATE TABLE projects (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -782,8 +780,6 @@ CREATE TABLE projects (
   break_playlist_id TEXT,
   work_environment_id TEXT,
   blocker_ruleset_id TEXT,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   default_event_name TEXT CHECK (
       default_event_name IS NULL OR trim(default_event_name) <> ''
   ),
@@ -802,17 +798,27 @@ CREATE TABLE projects (
   notes_history_retention_days INTEGER CHECK (
       notes_history_retention_days IS NULL
       OR notes_history_retention_days IN (0, 7, 30, 90, 180, 365)
-  ), image_path TEXT
-  CHECK (image_path IS NULL OR substr(image_path, 1, 14) = 'project-icons/'), image_byte_size INTEGER
-  CHECK (
-    (image_path IS NULL) = (image_byte_size IS NULL)
-    AND (image_byte_size IS NULL OR image_byte_size BETWEEN 1 AND 3145728)
-  ), image_center_x INTEGER NOT NULL DEFAULT 5000
-  CHECK (image_center_x BETWEEN 0 AND 10000), image_center_y INTEGER NOT NULL DEFAULT 5000
-  CHECK (image_center_y BETWEEN 0 AND 10000), image_zoom INTEGER NOT NULL DEFAULT 10000
-  CHECK (image_zoom BETWEEN 10000 AND 40000), image_enabled INTEGER NOT NULL DEFAULT 1
-  CHECK (image_enabled IN (0, 1)), icon_name TEXT, icon_enabled INTEGER NOT NULL DEFAULT 0
-  CHECK (icon_enabled IN (0, 1)),
+  ),
+  image_path TEXT
+    CHECK (image_path IS NULL OR substr(image_path, 1, 14) = 'project-icons/'),
+  image_byte_size INTEGER
+    CHECK (
+      (image_path IS NULL) = (image_byte_size IS NULL)
+      AND (image_byte_size IS NULL OR image_byte_size BETWEEN 1 AND 3145728)
+    ),
+  image_center_x INTEGER NOT NULL DEFAULT 5000
+    CHECK (image_center_x BETWEEN 0 AND 10000),
+  image_center_y INTEGER NOT NULL DEFAULT 5000
+    CHECK (image_center_y BETWEEN 0 AND 10000),
+  image_zoom INTEGER NOT NULL DEFAULT 10000
+    CHECK (image_zoom BETWEEN 10000 AND 40000),
+  image_enabled INTEGER NOT NULL DEFAULT 1
+    CHECK (image_enabled IN (0, 1)),
+  icon_name TEXT,
+  icon_enabled INTEGER NOT NULL DEFAULT 0
+    CHECK (icon_enabled IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   CHECK (
       (
           default_pomodoro_mode = 'none'
@@ -854,12 +860,12 @@ CREATE TABLE project_agents (
     OR (length(agent_id) = 74 AND substr(agent_id, 1, 9) = 'agent-of:'
       AND substr(agent_id, 42, 1) = ':' AND substr(agent_id, 43) NOT GLOB '*[^0-9a-f]*')
   ),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   added_by_person_id TEXT CHECK (
     added_by_person_id IS NULL
     OR (length(added_by_person_id) = 39 AND substr(added_by_person_id, 1, 7) = 'person:')
   ),
   added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(added_at) <> ''),
-  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (project_id, agent_id)
 );
 CREATE INDEX idx_project_agents_agent ON project_agents(agent_id, project_id);
@@ -872,9 +878,9 @@ CREATE TABLE project_sections (
   collapsed INTEGER NOT NULL DEFAULT 0 CHECK (collapsed IN (0, 1)),
   hidden_at TEXT,
   archived_at TEXT,
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   CHECK (hidden_at IS NULL OR archived_at IS NULL)
 );
 CREATE INDEX idx_project_sections_project_order ON project_sections(project_id, order_key, id);
@@ -885,11 +891,11 @@ CREATE TABLE project_statuses (
   name TEXT NOT NULL CHECK (trim(name) <> ''),
   category TEXT NOT NULL CHECK (category IN ('not_started', 'active', 'blocked', 'done')),
   terminal INTEGER NOT NULL DEFAULT 0 CHECK (terminal IN (0, 1)),
+  color INTEGER NOT NULL DEFAULT 30 CHECK (color >= 0 AND color < 32),
+  deleted_at TEXT CHECK (deleted_at IS NULL OR trim(deleted_at) <> ''),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  color INTEGER NOT NULL DEFAULT 30 CHECK (color >= 0 AND color < 32),
-  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
-  deleted_at TEXT CHECK (deleted_at IS NULL OR trim(deleted_at) <> ''),
   CHECK (terminal = (category = 'done'))
 );
 CREATE INDEX idx_project_statuses_project_order ON project_statuses(project_id, order_key, id);
@@ -912,8 +918,6 @@ CREATE TABLE project_tasks (
   archived_at TEXT,
   blocker_reason TEXT,
   milestone INTEGER NOT NULL DEFAULT 0 CHECK (milestone IN (0, 1)),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   start_time TEXT CHECK (
       start_time IS NULL OR (
           start_date IS NOT NULL
@@ -934,8 +938,6 @@ CREATE TABLE project_tasks (
           AND substr(due_time, 4, 2) BETWEEN '00' AND '59'
       )
   ),
-  revision INTEGER NOT NULL DEFAULT 0
-      CHECK (revision >= 0 AND revision <= 9007199254740991),
   start_reminder_minutes INTEGER
         CHECK (start_reminder_minutes IS NULL OR (start_date IS NOT NULL AND start_reminder_minutes BETWEEN 0 AND 40320)),
   due_reminder_minutes INTEGER
@@ -944,6 +946,10 @@ CREATE TABLE project_tasks (
     CHECK (section_order_key <> '' AND length(section_order_key) <= 128),
   status_order_key TEXT NOT NULL
     CHECK (status_order_key <> '' AND length(status_order_key) <= 128),
+  revision INTEGER NOT NULL DEFAULT 0
+      CHECK (revision >= 0 AND revision <= 9007199254740991),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   CHECK (parent_task_id IS NULL OR parent_task_id <> id),
   CHECK (start_date IS NULL OR target_end_date IS NULL OR start_date <= target_end_date)
 );
@@ -951,25 +957,28 @@ CREATE INDEX idx_project_tasks_archived ON project_tasks(project_id, archived_at
 CREATE INDEX idx_project_tasks_due ON project_tasks(project_id, due_date);
 CREATE INDEX idx_project_tasks_parent ON project_tasks(parent_task_id, section_order_key, id);
 CREATE INDEX idx_project_tasks_project_section
-    ON project_tasks(project_id, section_id, section_order_key, id);
-CREATE INDEX idx_project_tasks_project_status ON project_tasks(project_id, status_id, status_order_key, id);
+  ON project_tasks(project_id, section_id, section_order_key, id);
+CREATE INDEX idx_project_tasks_project_status
+  ON project_tasks(project_id, status_id, status_order_key, id);
 
 -- Task reminders are read after most Projects writes. The two partial indexes over the tasks that
 -- carry a reminder let that read seek by date instead of walking every task.
 CREATE INDEX idx_project_tasks_start_reminders
-    ON project_tasks(start_date) WHERE start_reminder_minutes IS NOT NULL;
+  ON project_tasks(start_date)
+  WHERE start_reminder_minutes IS NOT NULL;
 CREATE INDEX idx_project_tasks_due_reminders
-    ON project_tasks(due_date) WHERE due_reminder_minutes IS NOT NULL;
+  ON project_tasks(due_date)
+  WHERE due_reminder_minutes IS NOT NULL;
 
 CREATE TABLE project_checklist_items (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
   task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
   title TEXT NOT NULL CHECK (trim(title) <> ''),
   completed_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   order_key TEXT NOT NULL
-    CHECK (order_key <> '' AND length(order_key) <= 128)
+    CHECK (order_key <> '' AND length(order_key) <= 128),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 );
 CREATE INDEX idx_project_checklist_items_task ON project_checklist_items(task_id, order_key, id);
 
@@ -983,11 +992,11 @@ CREATE TABLE project_custom_emojis (
       AND instr(asset_path, '..') = 0
       AND instr(asset_path, '\') = 0
   ),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
+  asset_byte_size INTEGER NOT NULL CHECK (asset_byte_size BETWEEN 1 AND 3145728),
   order_key TEXT NOT NULL
     CHECK (order_key <> '' AND length(order_key) <= 128),
-  asset_byte_size INTEGER NOT NULL CHECK (asset_byte_size BETWEEN 1 AND 3145728)
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 );
 CREATE INDEX idx_project_custom_emojis_order ON project_custom_emojis(order_key, id);
 
@@ -1011,30 +1020,31 @@ CREATE TABLE project_custom_fields (
           'email'
       )
   ),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  revision INTEGER NOT NULL DEFAULT 0
-      CHECK (revision BETWEEN 0 AND 9007199254740991),
   icon TEXT CHECK (icon IS NULL OR icon GLOB 'lucide:?*'),
   order_key TEXT NOT NULL
-    CHECK (order_key <> '' AND length(order_key) <= 128)
+    CHECK (order_key <> '' AND length(order_key) <= 128),
+  revision INTEGER NOT NULL DEFAULT 0
+      CHECK (revision BETWEEN 0 AND 9007199254740991),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 );
-CREATE INDEX idx_project_custom_fields_project_order ON project_custom_fields(project_id, order_key, id);
+CREATE INDEX idx_project_custom_fields_project_order
+  ON project_custom_fields(project_id, order_key, id);
 
 CREATE TABLE project_custom_field_options (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
   field_id TEXT NOT NULL REFERENCES project_custom_fields(id) ON DELETE CASCADE,
   name TEXT NOT NULL CHECK (trim(name) <> ''),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  revision INTEGER NOT NULL DEFAULT 0
-      CHECK (revision BETWEEN 0 AND 9007199254740991),
   order_key TEXT NOT NULL
     CHECK (order_key <> '' AND length(order_key) <= 128),
+  revision INTEGER NOT NULL DEFAULT 0
+      CHECK (revision BETWEEN 0 AND 9007199254740991),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   UNIQUE (field_id, id)
 );
 CREATE INDEX idx_project_custom_field_options_field_order
-    ON project_custom_field_options(field_id, order_key, id);
+  ON project_custom_field_options(field_id, order_key, id);
 
 CREATE TABLE project_custom_field_values (
   task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
@@ -1051,9 +1061,10 @@ CREATE TABLE project_custom_field_values (
           <= 1
   )
 );
-CREATE INDEX idx_project_custom_field_values_date ON project_custom_field_values(field_id, date_value);
-CREATE INDEX idx_project_custom_field_values_field ON project_custom_field_values(field_id);
-CREATE INDEX idx_project_custom_field_values_number ON project_custom_field_values(field_id, number_value);
+CREATE INDEX idx_project_custom_field_values_date
+  ON project_custom_field_values(field_id, date_value);
+CREATE INDEX idx_project_custom_field_values_number
+  ON project_custom_field_values(field_id, number_value);
 
 CREATE TABLE project_custom_field_option_values (
   value_key TEXT NOT NULL REFERENCES project_custom_field_values(sync_key) ON UPDATE CASCADE ON DELETE CASCADE,
@@ -1061,13 +1072,15 @@ CREATE TABLE project_custom_field_option_values (
   option_id TEXT NOT NULL REFERENCES project_custom_field_options(id) ON DELETE CASCADE,
   PRIMARY KEY (value_key, ordinal)
 );
-CREATE INDEX idx_project_custom_field_option_values_option ON project_custom_field_option_values(option_id);
+CREATE INDEX idx_project_custom_field_option_values_option
+  ON project_custom_field_option_values(option_id);
 
 CREATE TABLE project_custom_field_person_values (
   value_key TEXT NOT NULL REFERENCES project_custom_field_values(sync_key) ON UPDATE CASCADE ON DELETE CASCADE,
   ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
   person_id TEXT,
-  name TEXT, agent_id TEXT,
+  name TEXT,
+  agent_id TEXT,
   PRIMARY KEY (value_key, ordinal)
 );
 
@@ -1079,30 +1092,39 @@ CREATE TABLE project_dependency_cascade_receipts (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX idx_project_dependency_cascade_receipts_project
-    ON project_dependency_cascade_receipts(project_id);
+  ON project_dependency_cascade_receipts(project_id);
 
 -- Receipt retention deletes the oldest rows first, so each pass seeks past its cutoff.
 CREATE INDEX idx_project_dependency_cascade_receipts_created
-    ON project_dependency_cascade_receipts(created_at);
+  ON project_dependency_cascade_receipts(created_at);
 
 CREATE TABLE project_groups (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
   name TEXT NOT NULL CHECK (trim(name) <> ''),
   color INTEGER CHECK (color IS NULL OR (color >= 0 AND color < 32)),
   collapsed INTEGER NOT NULL DEFAULT 0 CHECK (collapsed IN (0, 1)),
+  image_path TEXT
+    CHECK (image_path IS NULL OR substr(image_path, 1, 14) = 'project-icons/'),
+  image_byte_size INTEGER
+    CHECK (
+      (image_path IS NULL) = (image_byte_size IS NULL)
+      AND (image_byte_size IS NULL OR image_byte_size BETWEEN 1 AND 3145728)
+    ),
+  image_center_x INTEGER NOT NULL DEFAULT 5000
+    CHECK (image_center_x BETWEEN 0 AND 10000),
+  image_center_y INTEGER NOT NULL DEFAULT 5000
+    CHECK (image_center_y BETWEEN 0 AND 10000),
+  image_zoom INTEGER NOT NULL DEFAULT 10000
+    CHECK (image_zoom BETWEEN 10000 AND 40000),
+  image_enabled INTEGER NOT NULL DEFAULT 1
+    CHECK (image_enabled IN (0, 1)),
+  icon_name TEXT,
+  icon_enabled INTEGER NOT NULL DEFAULT 0
+    CHECK (icon_enabled IN (0, 1)),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128), image_path TEXT
-  CHECK (image_path IS NULL OR substr(image_path, 1, 14) = 'project-icons/'), image_byte_size INTEGER
-  CHECK (
-    (image_path IS NULL) = (image_byte_size IS NULL)
-    AND (image_byte_size IS NULL OR image_byte_size BETWEEN 1 AND 3145728)
-  ), image_center_x INTEGER NOT NULL DEFAULT 5000
-  CHECK (image_center_x BETWEEN 0 AND 10000), image_center_y INTEGER NOT NULL DEFAULT 5000
-  CHECK (image_center_y BETWEEN 0 AND 10000), image_zoom INTEGER NOT NULL DEFAULT 10000
-  CHECK (image_zoom BETWEEN 10000 AND 40000), image_enabled INTEGER NOT NULL DEFAULT 1
-  CHECK (image_enabled IN (0, 1)), icon_name TEXT, icon_enabled INTEGER NOT NULL DEFAULT 0
-  CHECK (icon_enabled IN (0, 1)));
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
+);
 CREATE INDEX idx_project_groups_order ON project_groups(order_key, id);
 
 CREATE TABLE project_working_folders (
@@ -1124,11 +1146,11 @@ CREATE TABLE project_working_folders (
   repository_identity TEXT CHECK (
       repository_identity IS NULL OR length(repository_identity) BETWEEN 1 AND 1024
   ),
+  archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
   sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   UNIQUE (id, project_id),
   CHECK (
       (kind = 'managed' AND managed_relative_path IS NOT NULL)
@@ -1140,7 +1162,7 @@ CREATE TABLE project_working_folders (
   )
 ) STRICT;
 CREATE INDEX idx_project_working_folders_project_active
-ON project_working_folders(project_id, archived_at, sort_order, display_name COLLATE NOCASE, id);
+  ON project_working_folders(project_id, archived_at, sort_order, display_name COLLATE NOCASE, id);
 
 -- Where this vault keeps each managed project folder. A managed working folder row replicates the
 -- folder name its creating device chose; every vault copy claims its own folder for the row here,
@@ -1172,13 +1194,13 @@ CREATE TABLE project_primary_working_folders (
 CREATE TABLE project_priorities (
   id TEXT NOT NULL CHECK (trim(id) <> ''),
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   name TEXT NOT NULL CHECK (trim(name) <> ''),
   color INTEGER NOT NULL CHECK (color >= 0 AND color < 32),
+  deleted_at TEXT CHECK (deleted_at IS NULL OR trim(deleted_at) <> ''),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
-  deleted_at TEXT CHECK (deleted_at IS NULL OR trim(deleted_at) <> ''),
-  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (project_id, id)
 );
 CREATE UNIQUE INDEX idx_project_priorities_sync_key ON project_priorities(sync_key);
@@ -1201,9 +1223,9 @@ CREATE TABLE project_tags (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   name TEXT NOT NULL CHECK (trim(name) <> ''),
   color INTEGER CHECK (color IS NULL OR (color >= 0 AND color < 32)),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128)
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 );
 CREATE INDEX idx_project_tags_project_order ON project_tags(project_id, order_key, id);
 
@@ -1240,18 +1262,20 @@ CREATE TABLE project_task_change_events (
   old_value TEXT,
   new_value TEXT,
   reason TEXT,
-  occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(occurred_at) <> '')
-, actor_person_id TEXT
-  CHECK (actor_person_id IS NULL OR (length(actor_person_id) = 39 AND substr(actor_person_id, 1, 7) = 'person:')));
-CREATE INDEX idx_project_task_change_events_task ON project_task_change_events(task_id, occurred_at);
+  occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(occurred_at) <> ''),
+  actor_person_id TEXT
+    CHECK (actor_person_id IS NULL OR (length(actor_person_id) = 39 AND substr(actor_person_id, 1, 7) = 'person:'))
+);
+CREATE INDEX idx_project_task_change_events_task
+  ON project_task_change_events(task_id, occurred_at);
 
 CREATE TABLE project_task_dependencies (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
+  sync_key TEXT NOT NULL CHECK (sync_key = id AND length(sync_key) <= 128),
   blocking_task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
   blocked_task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
   dependency_type TEXT NOT NULL DEFAULT 'blocks' CHECK (dependency_type IN ('blocks')),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  sync_key TEXT NOT NULL CHECK (sync_key = id AND length(sync_key) <= 128),
   UNIQUE (blocking_task_id, blocked_task_id),
   CHECK (blocking_task_id <> blocked_task_id)
 );
@@ -1272,8 +1296,8 @@ CREATE TABLE project_task_people (
     OR (length(participant_id) = 74 AND substr(participant_id, 1, 9) = 'agent-of:'
       AND substr(participant_id, 42, 1) = ':' AND substr(participant_id, 43) NOT GLOB '*[^0-9a-f]*')
   ),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   PRIMARY KEY (task_id, role, participant_id)
 );
 CREATE INDEX idx_project_task_people_participant ON project_task_people(participant_id, task_id);
@@ -1282,8 +1306,8 @@ CREATE UNIQUE INDEX idx_project_task_people_sync_key ON project_task_people(sync
 CREATE TABLE project_task_tag_links (
   task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
   tag_id TEXT NOT NULL REFERENCES project_tags(id) ON DELETE CASCADE,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   PRIMARY KEY (task_id, tag_id)
 );
 CREATE INDEX idx_project_task_tag_links_tag ON project_task_tag_links(tag_id);
@@ -1294,19 +1318,19 @@ CREATE TABLE project_views (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   view_type TEXT NOT NULL CHECK (trim(view_type) <> ''),
   name TEXT CHECK (name IS NULL OR trim(name) <> ''),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128)
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 );
 CREATE INDEX idx_project_views_project_order ON project_views(project_id, order_key, id);
 
 CREATE TABLE project_view_preferences (
   view_id TEXT NOT NULL REFERENCES project_views(id) ON DELETE CASCADE,
   preference_key TEXT NOT NULL CHECK (trim(preference_key) <> ''),
-  preference_value TEXT NOT NULL DEFAULT '',
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   sync_key TEXT NOT NULL
     CHECK (sync_key <> '' AND length(sync_key) <= 128),
+  preference_value TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   PRIMARY KEY (view_id, preference_key)
 );
 CREATE UNIQUE INDEX idx_project_view_preferences_sync_key ON project_view_preferences(sync_key);
@@ -3302,10 +3326,10 @@ CREATE TABLE icalendar_objects (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE INDEX idx_icalendar_objects_calendar ON icalendar_objects(calendar_id);
 CREATE INDEX idx_icalendar_objects_fingerprint ON icalendar_objects(source_fingerprint);
 CREATE INDEX idx_icalendar_objects_import ON icalendar_objects(import_id);
-CREATE INDEX idx_icalendar_objects_source ON icalendar_objects(calendar_id, source_kind, source_name);
+CREATE INDEX idx_icalendar_objects_source
+  ON icalendar_objects(calendar_id, source_kind, source_name);
 
 CREATE TABLE icalendar_components (
   id TEXT PRIMARY KEY,
@@ -3325,14 +3349,15 @@ CREATE TABLE icalendar_components (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE INDEX idx_icalendar_components_calendar_type ON icalendar_components(calendar_id, component_type);
+CREATE INDEX idx_icalendar_components_calendar_type
+  ON icalendar_components(calendar_id, component_type);
 CREATE INDEX idx_icalendar_components_object ON icalendar_components(object_id);
-CREATE INDEX idx_icalendar_components_parent
-ON icalendar_components(parent_component_id);
-CREATE INDEX idx_icalendar_components_projection ON icalendar_components(projected_kind, projected_id);
+CREATE INDEX idx_icalendar_components_parent ON icalendar_components(parent_component_id);
+CREATE INDEX idx_icalendar_components_projection
+  ON icalendar_components(projected_kind, projected_id);
 CREATE INDEX idx_icalendar_components_status ON icalendar_components(preservation_status);
-CREATE INDEX idx_icalendar_components_uid ON icalendar_components(calendar_id, uid);
-CREATE INDEX idx_icalendar_components_uid_recurrence ON icalendar_components(calendar_id, uid, recurrence_id);
+CREATE INDEX idx_icalendar_components_uid_recurrence
+  ON icalendar_components(calendar_id, uid, recurrence_id);
 
 CREATE TABLE calendar_events (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -3362,14 +3387,13 @@ CREATE TABLE calendar_events (
   guest_can_modify INTEGER NOT NULL DEFAULT 0 CHECK (guest_can_modify IN (0, 1)),
   guest_can_invite_others INTEGER NOT NULL DEFAULT 1 CHECK (guest_can_invite_others IN (0, 1)),
   guest_can_see_other_guests INTEGER NOT NULL DEFAULT 1 CHECK (guest_can_see_other_guests IN (0, 1)),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   icalendar_component_id TEXT REFERENCES icalendar_components(id) ON DELETE SET NULL,
   local_rsvp_status TEXT CHECK (local_rsvp_status IS NULL OR local_rsvp_status IN ('needs-action', 'accepted', 'declined', 'tentative', 'delegated')),
   meeting_enabled INTEGER NOT NULL DEFAULT 0 CHECK (meeting_enabled IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   CHECK ((geo_lat IS NULL) = (geo_lng IS NULL))
 );
-CREATE INDEX idx_calendar_events_calendar ON calendar_events(calendar_id);
 CREATE INDEX idx_calendar_events_end ON calendar_events(end_time);
 CREATE INDEX idx_calendar_events_icalendar_component ON calendar_events(icalendar_component_id);
 CREATE INDEX idx_calendar_events_project ON calendar_events(project_id, start_time);
@@ -3380,11 +3404,14 @@ CREATE INDEX idx_calendar_events_start ON calendar_events(start_time);
 -- costs what the window holds instead of every event of the vault. Recurring templates are found
 -- through a partial index of the ones with a rule, all-day events by the date of their end, and
 -- timed events by the end of their span on the julian day scale.
-CREATE INDEX idx_calendar_events_recurring ON calendar_events(id)
+CREATE INDEX idx_calendar_events_recurring
+  ON calendar_events(id)
   WHERE rrule IS NOT NULL AND rrule <> '';
-CREATE INDEX idx_calendar_events_all_day_end ON calendar_events(substr(end_time, 1, 10))
+CREATE INDEX idx_calendar_events_all_day_end
+  ON calendar_events(substr(end_time, 1, 10))
   WHERE all_day = 1;
-CREATE INDEX idx_calendar_events_timed_end ON calendar_events(julianday(end_time))
+CREATE INDEX idx_calendar_events_timed_end
+  ON calendar_events(julianday(end_time))
   WHERE all_day = 0;
 
 CREATE TABLE calendar_event_alarms (
@@ -3394,11 +3421,12 @@ CREATE TABLE calendar_event_alarms (
   trigger_type TEXT NOT NULL DEFAULT 'relative' CHECK (trigger_type IN ('relative', 'absolute')),
   trigger_value TEXT NOT NULL CHECK (trim(trigger_value) <> ''),
   description TEXT,
-  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   icalendar_component_id TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   PRIMARY KEY (event_id, id)
 );
-CREATE INDEX idx_calendar_event_alarms_icalendar_component ON calendar_event_alarms(icalendar_component_id);
+CREATE INDEX idx_calendar_event_alarms_icalendar_component
+  ON calendar_event_alarms(icalendar_component_id);
 
 CREATE TABLE calendar_event_archives (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -3430,18 +3458,19 @@ CREATE TABLE calendar_event_archives (
   guest_can_modify INTEGER NOT NULL DEFAULT 0 CHECK (guest_can_modify IN (0, 1)),
   guest_can_invite_others INTEGER NOT NULL DEFAULT 1 CHECK (guest_can_invite_others IN (0, 1)),
   guest_can_see_other_guests INTEGER NOT NULL DEFAULT 1 CHECK (guest_can_see_other_guests IN (0, 1)),
-  created_at TEXT NOT NULL CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL CHECK (trim(updated_at) <> ''),
   icalendar_component_id TEXT,
   local_rsvp_status TEXT CHECK (local_rsvp_status IS NULL OR local_rsvp_status IN ('needs-action', 'accepted', 'declined', 'tentative', 'delegated')),
   meeting_enabled INTEGER NOT NULL DEFAULT 0 CHECK (meeting_enabled IN (0, 1)),
   original_occurrence_id TEXT,
   recurrence_date TEXT
       CHECK (recurrence_date IS NULL OR length(recurrence_date) = 10),
+  created_at TEXT NOT NULL CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL CHECK (trim(updated_at) <> ''),
   CHECK ((geo_lat IS NULL) = (geo_lng IS NULL))
 );
 CREATE INDEX idx_calendar_event_archives_calendar ON calendar_event_archives(calendar_id);
-CREATE INDEX idx_calendar_event_archives_icalendar_component ON calendar_event_archives(icalendar_component_id);
+CREATE INDEX idx_calendar_event_archives_icalendar_component
+  ON calendar_event_archives(icalendar_component_id);
 CREATE INDEX idx_calendar_event_archives_source ON calendar_event_archives(source_event_id);
 
 CREATE TABLE calendar_event_archive_alarms (
@@ -3452,11 +3481,12 @@ CREATE TABLE calendar_event_archive_alarms (
   trigger_type TEXT NOT NULL DEFAULT 'relative' CHECK (trigger_type IN ('relative', 'absolute')),
   trigger_value TEXT NOT NULL CHECK (trim(trigger_value) <> ''),
   description TEXT,
-  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   icalendar_component_id TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   PRIMARY KEY (archive_event_id, id)
 );
-CREATE INDEX idx_calendar_event_archive_alarms_icalendar_component ON calendar_event_archive_alarms(icalendar_component_id);
+CREATE INDEX idx_calendar_event_archive_alarms_icalendar_component
+  ON calendar_event_archive_alarms(icalendar_component_id);
 
 CREATE TABLE calendar_event_archive_attendees (
   archive_event_id TEXT NOT NULL REFERENCES calendar_event_archives(id) ON DELETE CASCADE,
@@ -3467,12 +3497,13 @@ CREATE TABLE calendar_event_archive_attendees (
   role TEXT NOT NULL DEFAULT 'req-participant' CHECK (role IN ('chair', 'req-participant', 'opt-participant', 'non-participant')),
   status TEXT NOT NULL DEFAULT 'needs-action' CHECK (status IN ('needs-action', 'accepted', 'declined', 'tentative', 'delegated')),
   rsvp INTEGER NOT NULL DEFAULT 0 CHECK (rsvp IN (0, 1)),
-  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   icalendar_component_id TEXT,
   icalendar_property_index INTEGER CHECK (icalendar_property_index IS NULL OR icalendar_property_index >= 0),
+  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   PRIMARY KEY (archive_event_id, id)
 );
-CREATE INDEX idx_calendar_event_archive_attendees_icalendar_component ON calendar_event_archive_attendees(icalendar_component_id);
+CREATE INDEX idx_calendar_event_archive_attendees_icalendar_component
+  ON calendar_event_archive_attendees(icalendar_component_id);
 
 CREATE TABLE calendar_event_archive_categories (
   archive_event_id TEXT NOT NULL REFERENCES calendar_event_archives(id) ON DELETE CASCADE,
@@ -3506,9 +3537,9 @@ CREATE TABLE calendar_event_archive_import_objects (
   PRIMARY KEY (archive_event_id, object_id)
 );
 CREATE INDEX idx_calendar_event_archive_import_objects_object
-    ON calendar_event_archive_import_objects(object_id);
+  ON calendar_event_archive_import_objects(object_id);
 CREATE UNIQUE INDEX idx_calendar_event_archive_import_objects_sync_key
-    ON calendar_event_archive_import_objects(sync_key);
+  ON calendar_event_archive_import_objects(sync_key);
 
 CREATE TABLE calendar_event_archive_music_assignments (
   archive_event_id TEXT NOT NULL REFERENCES calendar_event_archives(id) ON DELETE CASCADE,
@@ -3520,12 +3551,12 @@ CREATE TABLE calendar_event_archive_music_assignments (
   playlist_id TEXT,
   provenance_kind TEXT NOT NULL CHECK (provenance_kind IN ('explicit', 'copied-project', 'work-environment')),
   provenance_id TEXT,
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL CHECK (version > 0),
   soundscape_behavior TEXT NOT NULL CHECK (soundscape_behavior IN (
           'inherit', 'play-selected', 'pause-soundscape', 'keep-current-soundscape'
       )),
   soundscape_preset_id TEXT CHECK (soundscape_preset_id IS NULL OR trim(soundscape_preset_id) <> ''),
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   PRIMARY KEY (archive_event_id, owner_kind, phase)
 );
 
@@ -3569,15 +3600,16 @@ CREATE TABLE calendar_event_archive_overrides (
   status TEXT CHECK (status IS NULL OR status IN ('confirmed', 'tentative', 'cancelled')),
   transparency TEXT CHECK (transparency IS NULL OR transparency IN ('opaque', 'transparent')),
   visibility TEXT CHECK (visibility IS NULL OR visibility IN ('public', 'private')),
-  created_at TEXT NOT NULL CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL CHECK (trim(updated_at) <> ''),
   icalendar_component_id TEXT,
   recurrence_range TEXT CHECK (recurrence_range IS NULL OR recurrence_range = 'this-and-future'),
+  created_at TEXT NOT NULL CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL CHECK (trim(updated_at) <> ''),
   PRIMARY KEY (archive_event_id, source_override_id)
 );
-CREATE INDEX idx_calendar_event_archive_overrides_icalendar_component ON calendar_event_archive_overrides(icalendar_component_id);
+CREATE INDEX idx_calendar_event_archive_overrides_icalendar_component
+  ON calendar_event_archive_overrides(icalendar_component_id);
 CREATE INDEX idx_calendar_event_archive_overrides_source
-    ON calendar_event_archive_overrides(source_override_id);
+  ON calendar_event_archive_overrides(source_override_id);
 
 CREATE TABLE calendar_event_archive_pomodoro_config_count_rhythms (
   archive_event_id TEXT NOT NULL REFERENCES calendar_event_archives(id) ON DELETE CASCADE,
@@ -3636,12 +3668,13 @@ CREATE TABLE calendar_event_attendees (
   role TEXT NOT NULL DEFAULT 'req-participant' CHECK (role IN ('chair', 'req-participant', 'opt-participant', 'non-participant')),
   status TEXT NOT NULL DEFAULT 'needs-action' CHECK (status IN ('needs-action', 'accepted', 'declined', 'tentative', 'delegated')),
   rsvp INTEGER NOT NULL DEFAULT 0 CHECK (rsvp IN (0, 1)),
-  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   icalendar_component_id TEXT,
   icalendar_property_index INTEGER CHECK (icalendar_property_index IS NULL OR icalendar_property_index >= 0),
+  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   PRIMARY KEY (event_id, id)
 );
-CREATE INDEX idx_calendar_event_attendees_icalendar_component ON calendar_event_attendees(icalendar_component_id);
+CREATE INDEX idx_calendar_event_attendees_icalendar_component
+  ON calendar_event_attendees(icalendar_component_id);
 
 CREATE TABLE calendar_event_categories (
   event_id TEXT NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
@@ -3676,7 +3709,7 @@ CREATE TABLE calendar_event_notifications (
   PRIMARY KEY (event_id, id)
 );
 CREATE INDEX idx_calendar_event_notifications_event
-    ON calendar_event_notifications(event_id, sort_order);
+  ON calendar_event_notifications(event_id, sort_order);
 
 CREATE TABLE calendar_event_organizers (
   event_id TEXT NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
@@ -3696,7 +3729,7 @@ CREATE TABLE calendar_event_override_extended_properties (
   PRIMARY KEY (event_id, override_id, property_key)
 );
 CREATE INDEX idx_calendar_event_override_extended_properties_override
-    ON calendar_event_override_extended_properties(override_id);
+  ON calendar_event_override_extended_properties(override_id);
 
 CREATE TABLE calendar_event_overrides (
   parent_event_id TEXT NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
@@ -3712,13 +3745,14 @@ CREATE TABLE calendar_event_overrides (
   status TEXT CHECK (status IS NULL OR status IN ('confirmed', 'tentative', 'cancelled')),
   transparency TEXT CHECK (transparency IS NULL OR transparency IN ('opaque', 'transparent')),
   visibility TEXT CHECK (visibility IS NULL OR visibility IN ('public', 'private')),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   icalendar_component_id TEXT,
   recurrence_range TEXT CHECK (recurrence_range IS NULL OR recurrence_range = 'this-and-future'),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   PRIMARY KEY (parent_event_id, recurrence_id)
 );
-CREATE INDEX idx_calendar_event_overrides_icalendar_component ON calendar_event_overrides(icalendar_component_id);
+CREATE INDEX idx_calendar_event_overrides_icalendar_component
+  ON calendar_event_overrides(icalendar_component_id);
 CREATE INDEX idx_calendar_event_overrides_id ON calendar_event_overrides(id);
 
 CREATE TABLE calendar_event_pomodoro_config_count_rhythms (
@@ -3769,7 +3803,7 @@ CREATE TABLE icalendar_component_projection_warnings (
   PRIMARY KEY (component_id, id)
 );
 CREATE INDEX idx_icalendar_component_projection_warnings_component
-    ON icalendar_component_projection_warnings(component_id, sort_order);
+  ON icalendar_component_projection_warnings(component_id, sort_order);
 
 CREATE TABLE icalendar_component_properties (
   component_id TEXT NOT NULL REFERENCES icalendar_components(id) ON DELETE CASCADE,
@@ -3780,7 +3814,7 @@ CREATE TABLE icalendar_component_properties (
   PRIMARY KEY (component_id, id)
 );
 CREATE INDEX idx_icalendar_component_properties_component
-    ON icalendar_component_properties(component_id, sort_order);
+  ON icalendar_component_properties(component_id, sort_order);
 
 CREATE TABLE icalendar_object_diagnostics (
   object_id TEXT NOT NULL REFERENCES icalendar_objects(id) ON DELETE CASCADE,
@@ -3790,7 +3824,7 @@ CREATE TABLE icalendar_object_diagnostics (
   PRIMARY KEY (object_id, id)
 );
 CREATE INDEX idx_icalendar_object_diagnostics_object
-    ON icalendar_object_diagnostics(object_id, sort_order);
+  ON icalendar_object_diagnostics(object_id, sort_order);
 
 CREATE TABLE icalendar_property_parameters (
   component_id TEXT NOT NULL REFERENCES icalendar_components(id) ON DELETE CASCADE,
@@ -3800,7 +3834,8 @@ CREATE TABLE icalendar_property_parameters (
   sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   PRIMARY KEY (component_id, id)
 );
-CREATE INDEX idx_icalendar_property_parameters_property ON icalendar_property_parameters(property_id, sort_order);
+CREATE INDEX idx_icalendar_property_parameters_property
+  ON icalendar_property_parameters(property_id, sort_order);
 
 CREATE TABLE icalendar_value_nodes (
   component_id TEXT NOT NULL REFERENCES icalendar_components(id) ON DELETE CASCADE,
@@ -3808,25 +3843,27 @@ CREATE TABLE icalendar_value_nodes (
   property_id TEXT NOT NULL CHECK (trim(property_id) <> ''),
   parameter_id TEXT,
   parent_node_id TEXT,
-  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   value_kind TEXT NOT NULL CHECK (value_kind IN ('array', 'object', 'text', 'number', 'boolean', 'null')),
   object_key TEXT,
   text_value TEXT,
   number_value TEXT,
   boolean_value INTEGER,
+  sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
   PRIMARY KEY (component_id, id)
 );
-CREATE INDEX idx_icalendar_value_nodes_property ON icalendar_value_nodes(property_id, parent_node_id, sort_order);
-CREATE INDEX idx_icalendar_value_nodes_parameter ON icalendar_value_nodes(parameter_id, parent_node_id, sort_order);
+CREATE INDEX idx_icalendar_value_nodes_property
+  ON icalendar_value_nodes(property_id, parent_node_id, sort_order);
+CREATE INDEX idx_icalendar_value_nodes_parameter
+  ON icalendar_value_nodes(parameter_id, parent_node_id, sort_order);
 CREATE INDEX idx_icalendar_value_nodes_parent ON icalendar_value_nodes(parent_node_id, sort_order);
 
 CREATE TABLE project_task_event_links (
   task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
   event_id TEXT NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
-  link_kind TEXT NOT NULL DEFAULT 'scheduled' CHECK (link_kind IN ('scheduled', 'reference')),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   sync_key TEXT NOT NULL
     CHECK (sync_key <> '' AND length(sync_key) <= 128),
+  link_kind TEXT NOT NULL DEFAULT 'scheduled' CHECK (link_kind IN ('scheduled', 'reference')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   PRIMARY KEY (task_id, event_id)
 );
 CREATE INDEX idx_project_task_event_links_event ON project_task_event_links(event_id);
@@ -5520,7 +5557,6 @@ CREATE TABLE pomodoro_runs (
   inherited_rhythm_position INTEGER NOT NULL DEFAULT 1,
   inherited_from_run_id TEXT,
   start_trigger TEXT NOT NULL DEFAULT 'manual' CHECK (start_trigger IN ('manual', 'block_auto', 'block_transition', 'reconfigure', 'crash_recovery')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
   inherited_focus_milliseconds INTEGER
       CHECK (inherited_focus_milliseconds IS NULL OR inherited_focus_milliseconds >= 0),
   inherited_phase_milliseconds INTEGER
@@ -5531,12 +5567,13 @@ CREATE TABLE pomodoro_runs (
       CHECK (current_event_date IS NULL OR trim(current_event_date) <> ''),
   current_event_title TEXT,
   calendar_archive_id TEXT
-      REFERENCES calendar_event_archives(id) ON DELETE SET NULL
+      REFERENCES calendar_event_archives(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_pomodoro_runs_calendar_archive ON pomodoro_runs(calendar_archive_id);
 CREATE INDEX idx_pomodoro_runs_current_occurrence
-ON pomodoro_runs(current_occurrence_id)
-WHERE current_occurrence_id IS NOT NULL;
+  ON pomodoro_runs(current_occurrence_id)
+  WHERE current_occurrence_id IS NOT NULL;
 CREATE INDEX idx_pomodoro_runs_event_date ON pomodoro_runs(event_id, event_date);
 CREATE INDEX idx_pomodoro_runs_open ON pomodoro_runs(ended_at);
 CREATE INDEX idx_pomodoro_runs_original_event ON pomodoro_runs(original_event_id);
@@ -5554,18 +5591,18 @@ CREATE TABLE pomodoro_segments (
   actual_end TEXT,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'interrupted')),
   end_reason TEXT CHECK (end_reason IS NULL OR end_reason IN ('completed', 'stopped', 'skipped_by_user', 'event_expired', 'focus_failed', 'reconfigured', 'block_transition', 'crash_recovery')),
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
   chosen_duration_ms INTEGER
-      CHECK (chosen_duration_ms IS NULL OR chosen_duration_ms > 0)
+      CHECK (chosen_duration_ms IS NULL OR chosen_duration_ms > 0),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_pomodoro_segments_event ON pomodoro_segments(event_id, event_date);
-CREATE INDEX idx_pomodoro_segments_run ON pomodoro_segments(run_id);
 CREATE INDEX idx_pomodoro_segments_run_actual ON pomodoro_segments(run_id, actual_start);
 CREATE INDEX idx_pomodoro_segments_active ON pomodoro_segments(status) WHERE status = 'active';
 
 -- The adaptive Focus history reads walk from the newest entry back to their limit, so a phase
 -- transition reads the recent history it uses instead of sorting all of it.
-CREATE INDEX idx_pomodoro_segments_finished_planned_start ON pomodoro_segments(planned_start)
+CREATE INDEX idx_pomodoro_segments_finished_planned_start
+  ON pomodoro_segments(planned_start)
   WHERE status IN ('completed', 'interrupted');
 
 CREATE TABLE pomodoro_adaptive_context_snapshots (
@@ -5582,7 +5619,7 @@ CREATE TABLE pomodoro_adaptive_context_snapshots (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_pomodoro_adaptive_context_snapshots_run
-ON pomodoro_adaptive_context_snapshots(run_id, created_at);
+  ON pomodoro_adaptive_context_snapshots(run_id, created_at);
 
 CREATE TABLE pomodoro_adaptive_policies (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -5596,8 +5633,8 @@ CREATE TABLE pomodoro_adaptive_policies (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE UNIQUE INDEX idx_pomodoro_adaptive_policies_single_active
-ON pomodoro_adaptive_policies((1))
-WHERE status = 'active';
+  ON pomodoro_adaptive_policies((1))
+  WHERE status = 'active';
 
 CREATE TABLE pomodoro_adaptive_experiments (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -5618,8 +5655,7 @@ CREATE TABLE pomodoro_adaptive_experiments (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   CHECK (ended_at IS NULL OR started_at IS NOT NULL)
 );
-CREATE INDEX idx_pomodoro_adaptive_experiments_policy
-ON pomodoro_adaptive_experiments(policy_id);
+CREATE INDEX idx_pomodoro_adaptive_experiments_policy ON pomodoro_adaptive_experiments(policy_id);
 
 CREATE TABLE pomodoro_adaptive_experiment_variants (
   experiment_id TEXT NOT NULL REFERENCES pomodoro_adaptive_experiments(id) ON DELETE CASCADE,
@@ -5629,8 +5665,8 @@ CREATE TABLE pomodoro_adaptive_experiment_variants (
   PRIMARY KEY (experiment_id, variant_key)
 );
 CREATE UNIQUE INDEX idx_pomodoro_adaptive_experiment_variants_one_control
-ON pomodoro_adaptive_experiment_variants(experiment_id)
-WHERE is_control = 1;
+  ON pomodoro_adaptive_experiment_variants(experiment_id)
+  WHERE is_control = 1;
 
 CREATE TABLE pomodoro_adaptive_assignments (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -5646,7 +5682,7 @@ CREATE TABLE pomodoro_adaptive_assignments (
       ON DELETE CASCADE
 );
 CREATE INDEX idx_pomodoro_adaptive_assignments_experiment
-ON pomodoro_adaptive_assignments(experiment_id, assigned_at);
+  ON pomodoro_adaptive_assignments(experiment_id, assigned_at);
 
 CREATE TABLE pomodoro_adaptive_context_snapshot_features (
   snapshot_id TEXT NOT NULL REFERENCES pomodoro_adaptive_context_snapshots(id) ON DELETE CASCADE,
@@ -5681,7 +5717,7 @@ CREATE TABLE pomodoro_adaptive_context_state_history (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_pomodoro_adaptive_context_state_history_policy
-ON pomodoro_adaptive_context_state_history(policy_id, context_key, observed_at);
+  ON pomodoro_adaptive_context_state_history(policy_id, context_key, observed_at);
 
 CREATE TABLE pomodoro_adaptive_context_states (
   policy_id TEXT NOT NULL REFERENCES pomodoro_adaptive_policies(id) ON DELETE CASCADE,
@@ -5739,9 +5775,9 @@ CREATE TABLE pomodoro_adaptive_decisions (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_pomodoro_adaptive_decisions_policy
-ON pomodoro_adaptive_decisions(policy_id, occurred_at);
+  ON pomodoro_adaptive_decisions(policy_id, occurred_at);
 CREATE INDEX idx_pomodoro_adaptive_decisions_run
-ON pomodoro_adaptive_decisions(run_id, occurred_at);
+  ON pomodoro_adaptive_decisions(run_id, occurred_at);
 
 CREATE TABLE pomodoro_adaptive_decision_reasons (
   decision_id TEXT NOT NULL REFERENCES pomodoro_adaptive_decisions(id) ON DELETE CASCADE,
@@ -5814,9 +5850,9 @@ CREATE TABLE pomodoro_adaptive_outcomes (
   )
 );
 CREATE INDEX idx_pomodoro_adaptive_outcomes_assignment
-ON pomodoro_adaptive_outcomes(assignment_id, measured_at);
+  ON pomodoro_adaptive_outcomes(assignment_id, measured_at);
 CREATE INDEX idx_pomodoro_adaptive_outcomes_decision
-ON pomodoro_adaptive_outcomes(decision_id, measured_at);
+  ON pomodoro_adaptive_outcomes(decision_id, measured_at);
 
 CREATE TABLE pomodoro_adaptive_planned_blocks (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -5831,10 +5867,8 @@ CREATE TABLE pomodoro_adaptive_planned_blocks (
   ),
   captured_at TEXT NOT NULL CHECK (trim(captured_at) <> '')
 );
-CREATE INDEX idx_pomodoro_adaptive_planned_blocks_date
-ON pomodoro_adaptive_planned_blocks(event_date);
 CREATE UNIQUE INDEX idx_pomodoro_adaptive_planned_blocks_unique
-ON pomodoro_adaptive_planned_blocks(event_date, original_event_id, planned_start);
+  ON pomodoro_adaptive_planned_blocks(event_date, original_event_id, planned_start);
 
 CREATE TABLE pomodoro_adaptive_policy_bounds (
   policy_id TEXT NOT NULL REFERENCES pomodoro_adaptive_policies(id) ON DELETE CASCADE,
@@ -5874,21 +5908,21 @@ CREATE TABLE pomodoro_execution_receipts (
       json_valid(result_json) AND json_type(result_json) = 'object'
       AND length(CAST(result_json AS BLOB)) <= 262144
   ),
-  revision INTEGER NOT NULL CHECK (revision >= 0),
-  committed_at_ms INTEGER NOT NULL CHECK (committed_at_ms >= 0)
+  committed_at_ms INTEGER NOT NULL CHECK (committed_at_ms >= 0),
+  revision INTEGER NOT NULL CHECK (revision >= 0)
 );
 
 -- Receipt retention deletes the oldest rows first, so each pass seeks past its cutoff.
 CREATE INDEX idx_pomodoro_execution_receipts_committed
-    ON pomodoro_execution_receipts(committed_at_ms);
+  ON pomodoro_execution_receipts(committed_at_ms);
 
 CREATE TABLE pomodoro_execution_state (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
   state_json TEXT NOT NULL CHECK (
       json_valid(state_json) AND json_type(state_json) = 'object'
       AND length(CAST(state_json AS BLOB)) <= 65536
   ),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
   updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
 );
 
@@ -6679,6 +6713,7 @@ CREATE TABLE music_context_assignments (
       )),
   owner_id TEXT NOT NULL CHECK (trim(owner_id) <> ''),
   phase TEXT NOT NULL CHECK (phase IN ('focus', 'short-break', 'long-break')),
+  sync_key TEXT NOT NULL UNIQUE,
   behavior TEXT NOT NULL CHECK (behavior IN (
           'inherit',
           'play-automatically',
@@ -6693,7 +6728,6 @@ CREATE TABLE music_context_assignments (
           'work-environment'
       )),
   provenance_id TEXT,
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   soundscape_behavior TEXT NOT NULL DEFAULT 'inherit'
       CHECK (soundscape_behavior IN (
@@ -6703,16 +6737,14 @@ CREATE TABLE music_context_assignments (
           'keep-current-soundscape'
       )),
   soundscape_preset_id TEXT,
-  sync_key TEXT NOT NULL UNIQUE,
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   PRIMARY KEY (owner_kind, owner_id, phase),
   CHECK (playlist_id IS NULL OR trim(playlist_id) <> ''),
   CHECK (soundscape_preset_id IS NULL OR trim(soundscape_preset_id) <> ''),
   CHECK (provenance_id IS NULL OR trim(provenance_id) <> '')
 );
-CREATE INDEX idx_music_context_assignments_owner
-    ON music_context_assignments(owner_kind, owner_id, phase);
 CREATE INDEX idx_music_context_assignments_playlist
-    ON music_context_assignments(playlist_id, owner_kind, owner_id);
+  ON music_context_assignments(playlist_id, owner_kind, owner_id);
 
 CREATE TABLE music_library_items (
   id TEXT PRIMARY KEY,
@@ -6734,7 +6766,6 @@ CREATE TABLE music_library_items (
       CHECK (review_state IN ('unreviewed', 'reviewed', 'deferred', 'ignored')),
   review_changed_at_ms INTEGER,
   discovered_at_ms INTEGER NOT NULL CHECK (discovered_at_ms > 0),
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   original_track_number INTEGER
       CHECK (original_track_number IS NULL OR original_track_number > 0),
@@ -6759,36 +6790,37 @@ CREATE TABLE music_library_items (
         )
     ),
   metadata_resolved INTEGER NOT NULL DEFAULT 1 CHECK (metadata_resolved IN (0, 1)),
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   CHECK (
       (source_kind = 'local-file' AND youtube_video_id IS NULL)
       OR (source_kind = 'youtube-video' AND youtube_video_id IS NOT NULL AND trim(youtube_video_id) <> '')
   )
 );
 CREATE INDEX idx_music_library_items_availability
-    ON music_library_items(availability, source_kind, id);
+  ON music_library_items(availability, source_kind, id);
 CREATE INDEX idx_music_library_items_review
-    ON music_library_items(review_state, discovered_at_ms, id);
+  ON music_library_items(review_state, discovered_at_ms, id);
 CREATE INDEX idx_music_library_items_review_deferred_until
-ON music_library_items(review_state, review_deferred_until_ms, discovered_at_ms, id);
+  ON music_library_items(review_state, review_deferred_until_ms, discovered_at_ms, id);
 
 CREATE TABLE music_item_signals (
   item_id TEXT NOT NULL REFERENCES music_library_items(id) ON DELETE CASCADE,
   signal TEXT NOT NULL
       CHECK (signal IN ('lyrics', 'sudden-changes', 'high-intensity', 'calm', 'repetitive', 'energizing')),
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
   sync_key TEXT NOT NULL UNIQUE,
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
   PRIMARY KEY (item_id, signal)
 );
 
 CREATE TABLE music_listening_statistics (
   device_id TEXT NOT NULL CHECK (trim(device_id) <> ''),
   item_id TEXT NOT NULL REFERENCES music_library_items(id) ON DELETE CASCADE,
+  sync_key TEXT NOT NULL UNIQUE,
   last_played_at_ms INTEGER,
   play_count INTEGER NOT NULL DEFAULT 0 CHECK (play_count >= 0),
   completion_count INTEGER NOT NULL DEFAULT 0 CHECK (completion_count >= 0),
   skip_count INTEGER NOT NULL DEFAULT 0 CHECK (skip_count >= 0),
   updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
-  sync_key TEXT NOT NULL UNIQUE,
   PRIMARY KEY (device_id, item_id)
 );
 CREATE INDEX idx_music_listening_statistics_item ON music_listening_statistics(item_id);
@@ -6796,9 +6828,9 @@ CREATE INDEX idx_music_listening_statistics_item ON music_listening_statistics(i
 CREATE TABLE music_local_roots (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL CHECK (trim(name) <> ''),
+  version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
-  version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0)
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0)
 );
 
 CREATE TABLE music_local_locations (
@@ -6818,22 +6850,21 @@ CREATE TABLE music_local_locations (
   UNIQUE (root_id, relative_path),
   UNIQUE (root_id, item_id, relative_path)
 );
-CREATE INDEX idx_music_local_locations_item
-    ON music_local_locations(item_id, availability);
+CREATE INDEX idx_music_local_locations_item ON music_local_locations(item_id, availability);
 CREATE INDEX idx_music_local_locations_root_availability
-    ON music_local_locations(root_id, availability, relative_path);
+  ON music_local_locations(root_id, availability, relative_path);
 
 CREATE TABLE music_playlists (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL,
   icon TEXT NOT NULL DEFAULT 'lucide:list-music',
   shuffle_enabled INTEGER NOT NULL DEFAULT 0 CHECK (shuffle_enabled IN (0, 1)),
   repeat_mode TEXT NOT NULL DEFAULT 'all' CHECK (repeat_mode IN ('off', 'all', 'one')),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   mix_enabled INTEGER NOT NULL DEFAULT 0 CHECK (mix_enabled IN (0, 1)),
-  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128)
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
 );
 CREATE INDEX idx_music_playlists_order ON music_playlists(order_key, id);
 
@@ -6846,11 +6877,7 @@ CREATE TABLE music_playlist_memberships (
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   start_ms INTEGER CHECK (start_ms IS NULL OR start_ms >= 0),
   end_ms INTEGER CHECK (end_ms IS NULL OR end_ms >= 0),
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
-  order_key TEXT NOT NULL
-    CHECK (order_key <> '' AND length(order_key) <= 128),
   volume_milli INTEGER
     CHECK (volume_milli IS NULL OR volume_milli BETWEEN 0 AND 1000),
   rate_milli INTEGER
@@ -6866,17 +6893,22 @@ CREATE TABLE music_playlist_memberships (
     CHECK (break_volume_milli IS NULL OR break_volume_milli BETWEEN 0 AND 1000),
   break_rate_milli INTEGER
     CHECK (break_rate_milli IS NULL OR break_rate_milli BETWEEN 250 AND 2000),
+  order_key TEXT NOT NULL
+    CHECK (order_key <> '' AND length(order_key) <= 128),
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   UNIQUE (playlist_id, item_id),
   CHECK (start_ms IS NULL OR end_ms IS NULL OR end_ms >= start_ms)
 );
 CREATE INDEX idx_music_playlist_memberships_eligibility
-    ON music_playlist_memberships(playlist_id, enabled, weight, order_key);
+  ON music_playlist_memberships(playlist_id, enabled, weight, order_key);
 CREATE INDEX idx_music_playlist_memberships_item
-    ON music_playlist_memberships(item_id, playlist_id);
+  ON music_playlist_memberships(item_id, playlist_id);
 CREATE INDEX idx_music_playlist_memberships_order
-    ON music_playlist_memberships(playlist_id, order_key, id);
+  ON music_playlist_memberships(playlist_id, order_key, id);
 CREATE INDEX idx_music_playlist_memberships_break_item
-    ON music_playlist_memberships(break_item_id) WHERE break_item_id IS NOT NULL;
+  ON music_playlist_memberships(break_item_id)
+  WHERE break_item_id IS NOT NULL;
 
 CREATE TABLE music_membership_skip_ranges (
   membership_id TEXT NOT NULL REFERENCES music_playlist_memberships(id) ON DELETE CASCADE,
@@ -6894,9 +6926,9 @@ CREATE TABLE music_recent_selections (
   selected_at_ms INTEGER NOT NULL CHECK (selected_at_ms > 0)
 );
 CREATE INDEX idx_music_recent_selections_item
-    ON music_recent_selections(item_id, selected_at_ms DESC, id DESC);
+  ON music_recent_selections(item_id, selected_at_ms DESC, id DESC);
 CREATE INDEX idx_music_recent_selections_playlist
-    ON music_recent_selections(playlist_id, selected_at_ms DESC, id DESC);
+  ON music_recent_selections(playlist_id, selected_at_ms DESC, id DESC);
 
 CREATE TABLE music_source_collections (
   id TEXT PRIMARY KEY,
@@ -6910,13 +6942,13 @@ CREATE TABLE music_source_collections (
   last_successful_refresh_at_ms INTEGER,
   last_refresh_error_code TEXT,
   snapshot_generation INTEGER NOT NULL DEFAULT 0 CHECK (snapshot_generation >= 0),
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   discovery_enabled INTEGER NOT NULL DEFAULT 1
       CHECK (discovery_enabled IN (0, 1)),
   removed_at_ms INTEGER,
   previous_successful_refresh_at_ms INTEGER,
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   CHECK (
       (
           kind = 'local-root'
@@ -6934,7 +6966,7 @@ CREATE TABLE music_source_collections (
   )
 );
 CREATE INDEX idx_music_source_collections_kind_state
-    ON music_source_collections(kind, refresh_state, updated_at_ms);
+  ON music_source_collections(kind, refresh_state, updated_at_ms);
 
 CREATE TABLE music_refresh_jobs (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -6962,7 +6994,7 @@ CREATE TABLE music_refresh_jobs (
   )
 );
 CREATE INDEX idx_music_refresh_jobs_source_state
-    ON music_refresh_jobs(source_collection_id, state, generation DESC);
+  ON music_refresh_jobs(source_collection_id, state, generation DESC);
 
 CREATE TABLE music_refresh_job_entries (
   job_id TEXT NOT NULL REFERENCES music_refresh_jobs(id) ON DELETE CASCADE,
@@ -6972,7 +7004,7 @@ CREATE TABLE music_refresh_job_entries (
   PRIMARY KEY (job_id, relative_path)
 );
 CREATE INDEX idx_music_refresh_job_entries_pending
-    ON music_refresh_job_entries(job_id, entry_kind, state, relative_path);
+  ON music_refresh_job_entries(job_id, entry_kind, state, relative_path);
 
 CREATE TABLE music_refresh_job_issues (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -6984,7 +7016,7 @@ CREATE TABLE music_refresh_job_issues (
   created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0)
 );
 CREATE INDEX idx_music_refresh_job_issues_job
-    ON music_refresh_job_issues(job_id, created_at_ms, id);
+  ON music_refresh_job_issues(job_id, created_at_ms, id);
 
 CREATE TABLE music_relink_plans (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -7014,7 +7046,7 @@ CREATE TABLE music_relink_plan_entries (
   created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0)
 );
 CREATE INDEX idx_music_relink_plan_entries_window
-    ON music_relink_plan_entries(plan_id, match_kind, candidate_relative_path, id);
+  ON music_relink_plan_entries(plan_id, match_kind, candidate_relative_path, id);
 
 -- Which devices link a folder to each Music root, so every device can list local sources under
 -- the device whose folder they come from. The folder path stays in device-local app state; only
@@ -7056,8 +7088,8 @@ CREATE TABLE music_search_rows (
 CREATE TABLE music_session_checkpoints (
   device_id TEXT PRIMARY KEY NOT NULL,
   session_id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
   checkpoint_json TEXT NOT NULL,
+  revision INTEGER NOT NULL,
   updated_at_ms INTEGER NOT NULL
 );
 
@@ -7087,20 +7119,18 @@ CREATE TABLE music_snoozes (
       OR (scope = 'all-playlists' AND playlist_id IS NULL)
   )
 );
-CREATE INDEX idx_music_snoozes_active_item
-    ON music_snoozes(item_id, ends_at_ms, starts_at_ms);
-CREATE INDEX idx_music_snoozes_playlist
-    ON music_snoozes(playlist_id, item_id, ends_at_ms);
+CREATE INDEX idx_music_snoozes_active_item ON music_snoozes(item_id, ends_at_ms, starts_at_ms);
+CREATE INDEX idx_music_snoozes_playlist ON music_snoozes(playlist_id, item_id, ends_at_ms);
 
 CREATE TABLE music_soundscape_presets (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
   name TEXT NOT NULL CHECK (trim(name) <> ''),
   icon TEXT NOT NULL CHECK (trim(icon) <> ''),
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   level_milli INTEGER NOT NULL DEFAULT 500
-    CHECK (level_milli BETWEEN 0 AND 2000)
+    CHECK (level_milli BETWEEN 0 AND 2000),
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0)
 );
 
 CREATE TABLE music_soundscapes (
@@ -7115,9 +7145,9 @@ CREATE TABLE music_soundscapes (
   name TEXT NOT NULL CHECK (trim(name) <> ''),
   icon TEXT NOT NULL DEFAULT 'lucide:audio-lines' CHECK (trim(icon) <> ''),
   availability TEXT NOT NULL CHECK (availability IN ('available', 'missing', 'unsupported')),
+  version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
   updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
-  version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   CHECK (
       (source_kind = 'generated-noise' AND generated_kind IS NOT NULL AND bundled_identity IS NULL)
       OR (source_kind = 'local-loop' AND generated_kind IS NULL AND bundled_identity IS NULL)
@@ -7128,38 +7158,38 @@ CREATE TABLE music_soundscapes (
 CREATE TABLE music_soundscape_preset_sounds (
   preset_id TEXT NOT NULL REFERENCES music_soundscape_presets(id) ON DELETE CASCADE,
   soundscape_id TEXT NOT NULL REFERENCES music_soundscapes(id) ON DELETE CASCADE,
-  order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
-  level_milli INTEGER NOT NULL DEFAULT 1000 CHECK (level_milli BETWEEN 0 AND 1000),
   sync_key TEXT NOT NULL UNIQUE,
+  level_milli INTEGER NOT NULL DEFAULT 1000 CHECK (level_milli BETWEEN 0 AND 1000),
+  order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
   PRIMARY KEY (preset_id, soundscape_id)
 );
 CREATE INDEX idx_music_soundscape_preset_sounds_sound
-    ON music_soundscape_preset_sounds(soundscape_id);
+  ON music_soundscape_preset_sounds(soundscape_id);
 
 CREATE TABLE music_soundscape_state (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   active_preset_id TEXT REFERENCES music_soundscape_presets(id) ON DELETE SET NULL,
   desired_playing INTEGER NOT NULL DEFAULT 0 CHECK (desired_playing IN (0, 1)),
-  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
-  automatic_intent INTEGER NOT NULL DEFAULT 0 CHECK (automatic_intent IN (0, 1))
+  automatic_intent INTEGER NOT NULL DEFAULT 0 CHECK (automatic_intent IN (0, 1)),
+  updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0)
 );
 
 CREATE TABLE music_source_collection_items (
   collection_id TEXT NOT NULL REFERENCES music_source_collections(id) ON DELETE CASCADE,
   item_id TEXT NOT NULL REFERENCES music_library_items(id) ON DELETE CASCADE,
+  sync_key TEXT NOT NULL UNIQUE,
   source_position INTEGER CHECK (source_position IS NULL OR source_position >= 0),
   first_discovered_at_ms INTEGER NOT NULL CHECK (first_discovered_at_ms > 0),
   last_seen_generation INTEGER NOT NULL DEFAULT 0 CHECK (last_seen_generation >= 0),
   missing_from_latest_snapshot INTEGER NOT NULL DEFAULT 0
       CHECK (missing_from_latest_snapshot IN (0, 1)),
-  sync_key TEXT NOT NULL UNIQUE,
   PRIMARY KEY (collection_id, item_id)
 );
 CREATE INDEX idx_music_source_collection_items_item
-    ON music_source_collection_items(item_id, collection_id);
+  ON music_source_collection_items(item_id, collection_id);
 CREATE INDEX idx_music_source_collection_items_order
-    ON music_source_collection_items(collection_id, source_position, item_id);
+  ON music_source_collection_items(collection_id, source_position, item_id);
 
 CREATE TABLE music_transfer_receipts (
   action_id TEXT PRIMARY KEY NOT NULL,
@@ -8638,9 +8668,9 @@ CREATE TABLE notes_data_source_templates (
   last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX idx_notes_data_source_templates_source
-    ON notes_data_source_templates(data_source_id, last_edited_time DESC, name);
+  ON notes_data_source_templates(data_source_id, last_edited_time DESC, name);
 CREATE INDEX idx_notes_data_source_templates_source_page
-    ON notes_data_source_templates(source_page_id);
+  ON notes_data_source_templates(source_page_id);
 
 CREATE TABLE notes_databases (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -8665,12 +8695,15 @@ CREATE TABLE notes_databases (
   created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> '')
 );
-CREATE INDEX idx_notes_databases_parent ON notes_databases(parent_type, parent_page_id, parent_block_id);
-CREATE INDEX idx_notes_databases_source ON notes_databases(source_provider, source_workspace_id, source_object_id);
+CREATE INDEX idx_notes_databases_parent
+  ON notes_databases(parent_type, parent_page_id, parent_block_id);
+CREATE INDEX idx_notes_databases_source
+  ON notes_databases(source_provider, source_workspace_id, source_object_id);
 
 -- The lookup of the databases nested in one block, like `idx_notes_pages_parent_block`.
 CREATE INDEX idx_notes_databases_parent_block
-    ON notes_databases(parent_block_id) WHERE parent_block_id IS NOT NULL;
+  ON notes_databases(parent_block_id)
+  WHERE parent_block_id IS NOT NULL;
 
 CREATE TABLE notes_data_sources (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -8684,15 +8717,15 @@ CREATE TABLE notes_data_sources (
   source_object_id TEXT,
   source_workspace_id TEXT,
   source_last_edited_time TEXT,
-  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
-  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
   default_template_id TEXT
-    REFERENCES notes_data_source_templates(id) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED
+    REFERENCES notes_data_source_templates(id) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED,
+  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
+  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> '')
 );
 CREATE INDEX idx_notes_data_sources_database ON notes_data_sources(database_id, in_trash, title);
-CREATE INDEX idx_notes_data_sources_source ON notes_data_sources(source_provider, source_workspace_id, source_object_id);
-CREATE INDEX idx_notes_data_sources_default_template
-    ON notes_data_sources(default_template_id);
+CREATE INDEX idx_notes_data_sources_source
+  ON notes_data_sources(source_provider, source_workspace_id, source_object_id);
+CREATE INDEX idx_notes_data_sources_default_template ON notes_data_sources(default_template_id);
 
 CREATE TABLE notes_folders (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -8707,7 +8740,7 @@ CREATE TABLE notes_folders (
   CHECK (parent_folder_id IS NULL OR parent_folder_id <> id)
 );
 CREATE INDEX idx_notes_folders_project_parent
-    ON notes_folders(project_id, parent_folder_id, name COLLATE NOCASE, id);
+  ON notes_folders(project_id, parent_folder_id, name COLLATE NOCASE, id);
 
 CREATE TABLE notes_pages (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -8731,12 +8764,12 @@ CREATE TABLE notes_pages (
   source_last_edited_time TEXT,
   url TEXT,
   public_url TEXT,
-  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
-  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
   trashed_time TEXT CHECK (trashed_time IS NULL OR trim(trashed_time) <> ''),
   folder_id TEXT REFERENCES notes_folders(id) ON DELETE SET NULL,
   parent_row_page_id TEXT REFERENCES notes_pages(id) ON DELETE SET NULL
       CHECK (parent_row_page_id IS NULL OR parent_row_page_id <> id),
+  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
+  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
   CHECK (child_block_id IS NULL OR parent_data_source_id IS NULL),
   CHECK (folder_id IS NULL OR (child_block_id IS NULL AND parent_data_source_id IS NULL)),
   CHECK (
@@ -8745,31 +8778,29 @@ CREATE TABLE notes_pages (
   )
 );
 CREATE INDEX idx_notes_pages_active
-    ON notes_pages(in_trash, archived, last_edited_time DESC, title);
+  ON notes_pages(in_trash, archived, last_edited_time DESC, title);
 CREATE INDEX idx_notes_pages_child_block ON notes_pages(child_block_id);
 CREATE INDEX idx_notes_pages_data_source
-    ON notes_pages(parent_data_source_id, in_trash, archived, last_edited_time DESC, title);
+  ON notes_pages(parent_data_source_id, in_trash, archived, last_edited_time DESC, title);
 CREATE INDEX idx_notes_pages_folder
-    ON notes_pages(folder_id, in_trash, archived, last_edited_time DESC, title);
+  ON notes_pages(folder_id, in_trash, archived, last_edited_time DESC, title);
 CREATE INDEX idx_notes_pages_parent
-    ON notes_pages(parent_type, parent_page_id, parent_block_id, parent_data_source_id);
+  ON notes_pages(parent_type, parent_page_id, parent_block_id, parent_data_source_id);
 CREATE INDEX idx_notes_pages_parent_row
-    ON notes_pages(parent_row_page_id)
-    WHERE parent_row_page_id IS NOT NULL;
-CREATE INDEX idx_notes_pages_project
-    ON notes_pages(project_id, in_trash, archived);
+  ON notes_pages(parent_row_page_id)
+  WHERE parent_row_page_id IS NOT NULL;
+CREATE INDEX idx_notes_pages_project ON notes_pages(project_id, in_trash, archived);
 CREATE INDEX idx_notes_pages_source
-    ON notes_pages(source_provider, source_workspace_id, source_object_id);
-CREATE INDEX idx_notes_pages_trash_retention
-    ON notes_pages(in_trash, trashed_time);
-CREATE INDEX idx_notes_pages_visible
-    ON notes_pages(in_trash, last_edited_time DESC, title);
+  ON notes_pages(source_provider, source_workspace_id, source_object_id);
+CREATE INDEX idx_notes_pages_trash_retention ON notes_pages(in_trash, trashed_time);
+CREATE INDEX idx_notes_pages_visible ON notes_pages(in_trash, last_edited_time DESC, title);
 
 -- Version history resolves a project by following the blocks of its pages to the pages and
 -- databases nested in them. The parent indexes lead with the parent type and page, so a lookup by
 -- block alone needs its own index.
 CREATE INDEX idx_notes_pages_parent_block
-    ON notes_pages(parent_block_id) WHERE parent_block_id IS NOT NULL;
+  ON notes_pages(parent_block_id)
+  WHERE parent_block_id IS NOT NULL;
 
 CREATE TABLE notes_blocks (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -8823,16 +8854,17 @@ CREATE TABLE notes_blocks (
   attrs TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attrs) AND json_type(attrs) = 'object'),
   text TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(text) AND json_type(text) = 'object'),
   plain_text TEXT NOT NULL DEFAULT '',
-  order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
   source_provider TEXT,
   source_object_id TEXT,
   source_last_edited_time TEXT,
+  order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
   created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
   CHECK ((parent_page_id IS NULL) <> (parent_block_id IS NULL))
 );
 CREATE INDEX idx_notes_blocks_page ON notes_blocks(page_id, in_trash, order_key, id);
-CREATE INDEX idx_notes_blocks_parent_block ON notes_blocks(parent_block_id, in_trash, order_key, id);
+CREATE INDEX idx_notes_blocks_parent_block
+  ON notes_blocks(parent_block_id, in_trash, order_key, id);
 CREATE INDEX idx_notes_blocks_parent_page ON notes_blocks(parent_page_id, in_trash, order_key, id);
 CREATE INDEX idx_notes_blocks_source ON notes_blocks(source_provider, source_object_id);
 
@@ -8845,12 +8877,12 @@ CREATE TABLE notes_comment_threads (
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
   resolved_at TEXT,
   resolved_by TEXT,
-  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
-  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
   source_provider TEXT,
   source_object_id TEXT,
   source_workspace_id TEXT,
   source_last_edited_time TEXT,
+  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
+  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
   CHECK (
       (
           parent_type = 'page_id'
@@ -8876,10 +8908,12 @@ CREATE TABLE notes_comment_threads (
       )
   )
 );
-CREATE INDEX idx_notes_comment_threads_page ON notes_comment_threads(page_id, status, created_time, id);
-CREATE INDEX idx_notes_comment_threads_parent_block ON notes_comment_threads(parent_block_id, status, created_time, id);
+CREATE INDEX idx_notes_comment_threads_page
+  ON notes_comment_threads(page_id, status, created_time, id);
+CREATE INDEX idx_notes_comment_threads_parent_block
+  ON notes_comment_threads(parent_block_id, status, created_time, id);
 CREATE INDEX idx_notes_comment_threads_source
-    ON notes_comment_threads(source_provider, source_workspace_id, source_object_id);
+  ON notes_comment_threads(source_provider, source_workspace_id, source_object_id);
 
 CREATE TABLE notes_comments (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -8890,15 +8924,15 @@ CREATE TABLE notes_comments (
   display_name TEXT CHECK (display_name IS NULL OR json_valid(display_name)),
   attachments TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(attachments)),
   deleted_at TEXT,
-  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
-  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
   source_provider TEXT,
   source_object_id TEXT,
   source_workspace_id TEXT,
-  source_last_edited_time TEXT
+  source_last_edited_time TEXT,
+  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
+  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> '')
 );
 CREATE INDEX idx_notes_comments_source
-    ON notes_comments(source_provider, source_workspace_id, source_object_id);
+  ON notes_comments(source_provider, source_workspace_id, source_object_id);
 CREATE INDEX idx_notes_comments_thread ON notes_comments(thread_id, deleted_at, created_time, id);
 
 CREATE TABLE notes_asset_references (
@@ -8907,11 +8941,6 @@ CREATE TABLE notes_asset_references (
       owner_type IN ('page', 'block', 'data_source_property', 'comment', 'import')
   ),
   owner_id TEXT NOT NULL CHECK (trim(owner_id) <> ''),
-  page_id TEXT REFERENCES notes_pages(id) ON DELETE CASCADE,
-  block_id TEXT REFERENCES notes_blocks(id) ON DELETE CASCADE,
-  data_source_id TEXT REFERENCES notes_data_sources(id) ON DELETE CASCADE,
-  comment_id TEXT REFERENCES notes_comments(id) ON DELETE CASCADE,
-  property_id TEXT,
   role TEXT NOT NULL CHECK (
       role IN (
           'page_icon',
@@ -8923,6 +8952,11 @@ CREATE TABLE notes_asset_references (
           'import_source'
       )
   ),
+  page_id TEXT REFERENCES notes_pages(id) ON DELETE CASCADE,
+  block_id TEXT REFERENCES notes_blocks(id) ON DELETE CASCADE,
+  data_source_id TEXT REFERENCES notes_data_sources(id) ON DELETE CASCADE,
+  comment_id TEXT REFERENCES notes_comments(id) ON DELETE CASCADE,
+  property_id TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   PRIMARY KEY (asset_id, owner_type, owner_id, role),
@@ -8976,19 +9010,19 @@ CREATE TABLE notes_asset_references (
   )
 );
 CREATE INDEX idx_notes_asset_references_block
-    ON notes_asset_references(block_id, role, asset_id)
-    WHERE block_id IS NOT NULL;
+  ON notes_asset_references(block_id, role, asset_id)
+  WHERE block_id IS NOT NULL;
 CREATE INDEX idx_notes_asset_references_comment
-    ON notes_asset_references(comment_id, asset_id)
-    WHERE comment_id IS NOT NULL;
+  ON notes_asset_references(comment_id, asset_id)
+  WHERE comment_id IS NOT NULL;
 CREATE INDEX idx_notes_asset_references_data_source
-    ON notes_asset_references(data_source_id, property_id, asset_id)
-    WHERE data_source_id IS NOT NULL;
+  ON notes_asset_references(data_source_id, property_id, asset_id)
+  WHERE data_source_id IS NOT NULL;
 CREATE INDEX idx_notes_asset_references_owner
-    ON notes_asset_references(owner_type, owner_id, role, asset_id);
+  ON notes_asset_references(owner_type, owner_id, role, asset_id);
 CREATE INDEX idx_notes_asset_references_page
-    ON notes_asset_references(page_id, role, asset_id)
-    WHERE page_id IS NOT NULL;
+  ON notes_asset_references(page_id, role, asset_id)
+  WHERE page_id IS NOT NULL;
 
 CREATE TABLE notes_backlink_index (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -9058,15 +9092,15 @@ CREATE TABLE notes_backlink_index (
   )
 );
 CREATE INDEX idx_notes_backlink_index_source_block
-    ON notes_backlink_index(source_block_id, reference_type, id)
-    WHERE source_block_id IS NOT NULL;
+  ON notes_backlink_index(source_block_id, reference_type, id)
+  WHERE source_block_id IS NOT NULL;
 CREATE INDEX idx_notes_backlink_index_source_comment
-    ON notes_backlink_index(source_comment_id, reference_type, id)
-    WHERE source_comment_id IS NOT NULL;
+  ON notes_backlink_index(source_comment_id, reference_type, id)
+  WHERE source_comment_id IS NOT NULL;
 CREATE INDEX idx_notes_backlink_index_source_page
-    ON notes_backlink_index(source_page_id, source_type, last_edited_time DESC, id);
+  ON notes_backlink_index(source_page_id, source_type, last_edited_time DESC, id);
 CREATE INDEX idx_notes_backlink_index_target
-    ON notes_backlink_index(target_type, target_id, last_edited_time DESC, id);
+  ON notes_backlink_index(target_type, target_id, last_edited_time DESC, id);
 
 CREATE TABLE notes_backlink_index_state (
   key TEXT PRIMARY KEY CHECK (trim(key) <> ''),
@@ -9084,9 +9118,9 @@ CREATE TABLE notes_block_view_state (
 CREATE TABLE notes_comment_reactions (
   comment_id TEXT NOT NULL REFERENCES notes_comments(id) ON DELETE CASCADE,
   created_by TEXT NOT NULL CHECK (trim(created_by) <> ''),
-  display_name TEXT CHECK (display_name IS NULL OR json_valid(display_name)),
   emoji TEXT NOT NULL CHECK (trim(emoji) <> '' AND length(emoji) <= 16),
   sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
+  display_name TEXT CHECK (display_name IS NULL OR json_valid(display_name)),
   created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
       CHECK (trim(created_time) <> ''),
   PRIMARY KEY (comment_id, created_by, emoji)
@@ -9111,9 +9145,9 @@ CREATE TABLE notes_comment_thread_anchors (
   CHECK (length(suffix_text) <= 120)
 );
 CREATE INDEX idx_notes_comment_thread_anchors_block
-    ON notes_comment_thread_anchors(block_id, start_offset, end_offset);
+  ON notes_comment_thread_anchors(block_id, start_offset, end_offset);
 CREATE INDEX idx_notes_comment_thread_anchors_page
-    ON notes_comment_thread_anchors(page_id, block_id);
+  ON notes_comment_thread_anchors(page_id, block_id);
 
 CREATE TABLE notes_comment_thread_mutes (
   thread_id TEXT NOT NULL REFERENCES notes_comment_threads(id) ON DELETE CASCADE,
@@ -9123,7 +9157,7 @@ CREATE TABLE notes_comment_thread_mutes (
   PRIMARY KEY (thread_id, person_id)
 );
 CREATE INDEX idx_notes_comment_thread_mutes_person
-    ON notes_comment_thread_mutes(person_id, thread_id);
+  ON notes_comment_thread_mutes(person_id, thread_id);
 
 CREATE TABLE notes_comment_thread_reads (
   thread_id TEXT NOT NULL REFERENCES notes_comment_threads(id) ON DELETE CASCADE,
@@ -9132,7 +9166,7 @@ CREATE TABLE notes_comment_thread_reads (
   PRIMARY KEY (thread_id, person_id)
 );
 CREATE INDEX idx_notes_comment_thread_reads_person
-    ON notes_comment_thread_reads(person_id, read_at DESC, thread_id);
+  ON notes_comment_thread_reads(person_id, read_at DESC, thread_id);
 
 CREATE TABLE notes_data_source_properties (
   data_source_id TEXT NOT NULL REFERENCES notes_data_sources(id) ON DELETE CASCADE,
@@ -9145,9 +9179,9 @@ CREATE TABLE notes_data_source_properties (
   PRIMARY KEY (data_source_id, property_id)
 );
 CREATE UNIQUE INDEX idx_notes_data_source_properties_sync_key
-    ON notes_data_source_properties(sync_key);
+  ON notes_data_source_properties(sync_key);
 CREATE INDEX idx_notes_data_source_properties_order
-    ON notes_data_source_properties(data_source_id, order_key, property_id);
+  ON notes_data_source_properties(data_source_id, order_key, property_id);
 
 CREATE TABLE notes_data_source_property_options (
   data_source_id TEXT NOT NULL,
@@ -9163,14 +9197,14 @@ CREATE TABLE notes_data_source_property_options (
   PRIMARY KEY (data_source_id, property_id, option_id)
 );
 CREATE UNIQUE INDEX idx_notes_data_source_property_options_sync_key
-    ON notes_data_source_property_options(sync_key);
+  ON notes_data_source_property_options(sync_key);
 CREATE INDEX idx_notes_data_source_property_options_property
-    ON notes_data_source_property_options(property_key);
+  ON notes_data_source_property_options(property_key);
 
 CREATE TABLE notes_data_source_rollup_cache (
   source_page_id TEXT NOT NULL REFERENCES notes_pages(id) ON DELETE CASCADE,
-  source_data_source_id TEXT NOT NULL REFERENCES notes_data_sources(id) ON DELETE CASCADE,
   source_property_id TEXT NOT NULL,
+  source_data_source_id TEXT NOT NULL REFERENCES notes_data_sources(id) ON DELETE CASCADE,
   source_property_name TEXT NOT NULL,
   relation_property_id TEXT NOT NULL,
   rollup_property_id TEXT NOT NULL,
@@ -9180,9 +9214,9 @@ CREATE TABLE notes_data_source_rollup_cache (
   PRIMARY KEY (source_page_id, source_property_id)
 );
 CREATE INDEX idx_notes_data_source_rollup_cache_source_data_source
-    ON notes_data_source_rollup_cache(source_data_source_id);
+  ON notes_data_source_rollup_cache(source_data_source_id);
 CREATE INDEX idx_notes_data_source_rollup_cache_target_data_source
-    ON notes_data_source_rollup_cache(target_data_source_id);
+  ON notes_data_source_rollup_cache(target_data_source_id);
 
 CREATE TABLE notes_data_source_template_blocks (
   template_id TEXT NOT NULL REFERENCES notes_data_source_templates(id) ON DELETE CASCADE
@@ -9200,7 +9234,7 @@ CREATE TABLE notes_data_source_template_blocks (
   PRIMARY KEY (template_id, ordinal)
 );
 CREATE INDEX idx_notes_data_source_template_blocks_parent
-    ON notes_data_source_template_blocks(template_id, parent_block_id, ordinal);
+  ON notes_data_source_template_blocks(template_id, parent_block_id, ordinal);
 
 CREATE TABLE notes_database_views (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -9224,18 +9258,20 @@ CREATE TABLE notes_database_views (
   filter TEXT CHECK (filter IS NULL OR json_valid(filter)),
   sorts TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(sorts)),
   configuration TEXT CHECK (configuration IS NULL OR json_valid(configuration)),
-  order_key TEXT NOT NULL DEFAULT 'a0' CHECK (trim(order_key) <> ''),
   source_provider TEXT,
   source_object_id TEXT,
   source_workspace_id TEXT,
   source_last_edited_time TEXT,
   url TEXT,
+  order_key TEXT NOT NULL DEFAULT 'a0' CHECK (trim(order_key) <> ''),
   created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> '')
 );
-CREATE INDEX idx_notes_database_views_data_source ON notes_database_views(data_source_id, order_key, id);
+CREATE INDEX idx_notes_database_views_data_source
+  ON notes_database_views(data_source_id, order_key, id);
 CREATE INDEX idx_notes_database_views_database ON notes_database_views(database_id, order_key, id);
-CREATE INDEX idx_notes_database_views_source ON notes_database_views(source_provider, source_workspace_id, source_object_id);
+CREATE INDEX idx_notes_database_views_source
+  ON notes_database_views(source_provider, source_workspace_id, source_object_id);
 
 CREATE TABLE notes_edit_receipts (
   operation_id TEXT PRIMARY KEY NOT NULL,
@@ -9272,8 +9308,7 @@ CREATE TABLE notes_history_bundles (
       CHECK (trim(created_at) <> ''),
   CHECK (length(payload) = stored_bytes)
 );
-CREATE INDEX idx_notes_history_bundles_created
-    ON notes_history_bundles(created_at, hash);
+CREATE INDEX idx_notes_history_bundles_created ON notes_history_bundles(created_at, hash);
 
 CREATE TABLE notes_history_bundle_chunks (
   parent_hash TEXT NOT NULL REFERENCES notes_history_bundles(hash) ON DELETE CASCADE,
@@ -9283,7 +9318,7 @@ CREATE TABLE notes_history_bundle_chunks (
   UNIQUE (parent_hash, chunk_hash)
 );
 CREATE INDEX idx_notes_history_bundle_chunks_chunk
-    ON notes_history_bundle_chunks(chunk_hash, parent_hash);
+  ON notes_history_bundle_chunks(chunk_hash, parent_hash);
 
 CREATE TABLE notes_history_maintenance_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -9415,33 +9450,33 @@ CREATE TABLE notes_link_facts (
   )
 );
 CREATE INDEX idx_notes_link_facts_source
-    ON notes_link_facts(source_object_type, source_object_id, link_type, id);
+  ON notes_link_facts(source_object_type, source_object_id, link_type, id);
 CREATE INDEX idx_notes_link_facts_source_block
-    ON notes_link_facts(source_block_id, link_type, target_object_type, id)
-    WHERE source_block_id IS NOT NULL;
+  ON notes_link_facts(source_block_id, link_type, target_object_type, id)
+  WHERE source_block_id IS NOT NULL;
 CREATE INDEX idx_notes_link_facts_source_comment
-    ON notes_link_facts(source_comment_id, link_type, target_object_type, id)
-    WHERE source_comment_id IS NOT NULL;
+  ON notes_link_facts(source_comment_id, link_type, target_object_type, id)
+  WHERE source_comment_id IS NOT NULL;
 CREATE INDEX idx_notes_link_facts_source_page
-    ON notes_link_facts(source_page_id, link_type, target_object_type, id)
-    WHERE source_page_id IS NOT NULL;
+  ON notes_link_facts(source_page_id, link_type, target_object_type, id)
+  WHERE source_page_id IS NOT NULL;
 CREATE INDEX idx_notes_link_facts_source_property
-    ON notes_link_facts(source_data_source_id, source_property_id, target_object_type, id)
-    WHERE source_data_source_id IS NOT NULL;
+  ON notes_link_facts(source_data_source_id, source_property_id, target_object_type, id)
+  WHERE source_data_source_id IS NOT NULL;
 CREATE INDEX idx_notes_link_facts_target
-    ON notes_link_facts(target_object_type, target_object_id, link_type, id);
+  ON notes_link_facts(target_object_type, target_object_id, link_type, id);
 CREATE INDEX idx_notes_link_facts_target_asset
-    ON notes_link_facts(target_asset_id, source_object_type, link_type, id)
-    WHERE target_asset_id IS NOT NULL;
+  ON notes_link_facts(target_asset_id, source_object_type, link_type, id)
+  WHERE target_asset_id IS NOT NULL;
 CREATE INDEX idx_notes_link_facts_target_block
-    ON notes_link_facts(target_block_id, source_object_type, link_type, id)
-    WHERE target_block_id IS NOT NULL;
+  ON notes_link_facts(target_block_id, source_object_type, link_type, id)
+  WHERE target_block_id IS NOT NULL;
 CREATE INDEX idx_notes_link_facts_target_page
-    ON notes_link_facts(target_page_id, source_object_type, link_type, id)
-    WHERE target_page_id IS NOT NULL;
+  ON notes_link_facts(target_page_id, source_object_type, link_type, id)
+  WHERE target_page_id IS NOT NULL;
 CREATE INDEX idx_notes_link_facts_target_url
-    ON notes_link_facts(target_url, source_object_type, id)
-    WHERE target_url IS NOT NULL;
+  ON notes_link_facts(target_url, source_object_type, id)
+  WHERE target_url IS NOT NULL;
 
 CREATE TABLE notes_link_facts_state (
   key TEXT PRIMARY KEY CHECK (trim(key) <> ''),
@@ -9465,13 +9500,13 @@ CREATE TABLE notes_mention_notifications (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'dismissed')),
   delivered_at TEXT,
   fingerprint TEXT NOT NULL CHECK (trim(fingerprint) <> ''),
-  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   suppressed_by_history_restore INTEGER NOT NULL DEFAULT 0 CHECK (
       suppressed_by_history_restore IN (0, 1)
   ),
   remind_minutes_before INTEGER NOT NULL DEFAULT 0
       CHECK (remind_minutes_before BETWEEN 0 AND 40320),
+  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   CHECK (
       (source_type = 'block' AND block_id = source_id AND comment_id IS NULL)
       OR (source_type = 'comment' AND comment_id = source_id)
@@ -9492,11 +9527,9 @@ CREATE TABLE notes_mention_notifications (
   UNIQUE (source_type, source_id, fingerprint)
 );
 CREATE INDEX idx_notes_mention_notifications_page
-    ON notes_mention_notifications(page_id, status, created_time, id);
-CREATE INDEX idx_notes_mention_notifications_source
-    ON notes_mention_notifications(source_type, source_id);
+  ON notes_mention_notifications(page_id, status, created_time, id);
 CREATE INDEX idx_notes_mention_notifications_status
-    ON notes_mention_notifications(status, kind, trigger_at, created_time, id);
+  ON notes_mention_notifications(status, kind, trigger_at, created_time, id);
 
 CREATE TABLE notes_page_aliases (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -9506,10 +9539,8 @@ CREATE TABLE notes_page_aliases (
   created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> '')
 );
-CREATE INDEX idx_notes_page_aliases_page
-    ON notes_page_aliases(page_id, alias COLLATE NOCASE, id);
-CREATE INDEX idx_notes_page_aliases_normalized
-    ON notes_page_aliases(normalized_alias);
+CREATE INDEX idx_notes_page_aliases_page ON notes_page_aliases(page_id, alias COLLATE NOCASE, id);
+CREATE INDEX idx_notes_page_aliases_normalized ON notes_page_aliases(normalized_alias);
 
 CREATE TABLE notes_page_history_pending (
   page_id TEXT PRIMARY KEY REFERENCES notes_pages(id) ON DELETE CASCADE,
@@ -9543,12 +9574,12 @@ CREATE TABLE notes_page_history_snapshots (
   block_count INTEGER NOT NULL DEFAULT 0 CHECK (block_count >= 0),
   reason TEXT NOT NULL CHECK (trim(reason) <> ''),
   created_by TEXT NOT NULL CHECK (trim(created_by) <> ''),
-  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   page_created_time TEXT NOT NULL CHECK (trim(page_created_time) <> ''),
   page_last_edited_time TEXT NOT NULL CHECK (trim(page_last_edited_time) <> ''),
   block_bundle_hash TEXT REFERENCES notes_history_bundles(hash) ON DELETE NO ACTION,
   folder_id TEXT,
   asset_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(asset_ids)),
+  created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   CHECK (
       (
           parent_type = 'workspace'
@@ -9577,14 +9608,13 @@ CREATE TABLE notes_page_history_snapshots (
   )
 );
 CREATE INDEX idx_notes_page_history_snapshots_bundle
-    ON notes_page_history_snapshots(block_bundle_hash)
-    WHERE block_bundle_hash IS NOT NULL;
-CREATE INDEX idx_notes_page_history_snapshots_created
-    ON notes_page_history_snapshots(created_time);
+  ON notes_page_history_snapshots(block_bundle_hash)
+  WHERE block_bundle_hash IS NOT NULL;
+CREATE INDEX idx_notes_page_history_snapshots_created ON notes_page_history_snapshots(created_time);
 CREATE INDEX idx_notes_page_history_snapshots_created_by
-    ON notes_page_history_snapshots(created_by, created_time DESC, id);
+  ON notes_page_history_snapshots(created_by, created_time DESC, id);
 CREATE INDEX idx_notes_page_history_snapshots_page
-    ON notes_page_history_snapshots(page_id, created_time DESC, id);
+  ON notes_page_history_snapshots(page_id, created_time DESC, id);
 
 CREATE TABLE notes_page_notification_settings (
   page_id TEXT NOT NULL REFERENCES notes_pages(id) ON DELETE CASCADE,
@@ -9603,10 +9633,9 @@ CREATE TABLE notes_page_property_values (
   value TEXT NOT NULL CHECK (json_valid(value)),
   PRIMARY KEY (page_id, property_id)
 );
-CREATE UNIQUE INDEX idx_notes_page_property_values_sync_key
-    ON notes_page_property_values(sync_key);
+CREATE UNIQUE INDEX idx_notes_page_property_values_sync_key ON notes_page_property_values(sync_key);
 CREATE INDEX idx_notes_page_property_values_property
-    ON notes_page_property_values(property_id, page_id);
+  ON notes_page_property_values(property_id, page_id);
 
 CREATE TABLE notes_page_templates (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -9618,7 +9647,8 @@ CREATE TABLE notes_page_templates (
   created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> '')
 );
-CREATE INDEX idx_notes_page_templates_recent ON notes_page_templates(last_edited_time DESC, name, id);
+CREATE INDEX idx_notes_page_templates_recent
+  ON notes_page_templates(last_edited_time DESC, name, id);
 CREATE INDEX idx_notes_page_templates_source ON notes_page_templates(source_page_id);
 
 CREATE TABLE notes_page_template_blocks (
@@ -9631,13 +9661,13 @@ CREATE TABLE notes_page_template_blocks (
   has_children INTEGER NOT NULL DEFAULT 0 CHECK (has_children IN (0, 1)),
   payload TEXT NOT NULL,
   plain_text TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL DEFAULT 'paragraph',
   created_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_time) <> ''),
   last_edited_time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(last_edited_time) <> ''),
-  type TEXT NOT NULL DEFAULT 'paragraph',
   PRIMARY KEY (template_id, ordinal)
 );
 CREATE INDEX idx_notes_page_template_blocks_parent
-    ON notes_page_template_blocks(template_id, parent_block_id, ordinal);
+  ON notes_page_template_blocks(template_id, parent_block_id, ordinal);
 
 CREATE TABLE notes_project_history_versions (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -9657,7 +9687,7 @@ CREATE TABLE notes_project_history_versions (
       CHECK (trim(created_time) <> '')
 );
 CREATE INDEX idx_notes_project_history_versions_project
-    ON notes_project_history_versions(project_id, created_time DESC, id DESC);
+  ON notes_project_history_versions(project_id, created_time DESC, id DESC);
 
 CREATE TABLE notes_project_history_asset_pins (
   version_id TEXT NOT NULL REFERENCES notes_project_history_versions(id) ON DELETE CASCADE,
@@ -9665,7 +9695,7 @@ CREATE TABLE notes_project_history_asset_pins (
   PRIMARY KEY (version_id, asset_id)
 );
 CREATE INDEX idx_notes_project_history_asset_pins_asset
-    ON notes_project_history_asset_pins(asset_id, version_id);
+  ON notes_project_history_asset_pins(asset_id, version_id);
 
 CREATE TABLE notes_project_history_bundle_references (
   version_id TEXT NOT NULL REFERENCES notes_project_history_versions(id) ON DELETE CASCADE,
@@ -9673,7 +9703,7 @@ CREATE TABLE notes_project_history_bundle_references (
   PRIMARY KEY (version_id, bundle_hash)
 );
 CREATE INDEX idx_notes_project_history_bundle_references_hash
-    ON notes_project_history_bundle_references(bundle_hash, version_id);
+  ON notes_project_history_bundle_references(bundle_hash, version_id);
 
 CREATE TABLE notes_project_history_dirty (
   project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -9685,9 +9715,9 @@ CREATE TABLE notes_project_history_dirty (
   force_checkpoint INTEGER NOT NULL DEFAULT 0 CHECK (force_checkpoint IN (0, 1))
 );
 CREATE INDEX idx_notes_project_history_dirty_deadlines
-    ON notes_project_history_dirty(force_checkpoint, first_dirty_at, last_dirty_at, project_id);
+  ON notes_project_history_dirty(force_checkpoint, first_dirty_at, last_dirty_at, project_id);
 CREATE INDEX idx_notes_project_history_dirty_due
-    ON notes_project_history_dirty(force_checkpoint DESC, last_dirty_at, first_dirty_at, project_id);
+  ON notes_project_history_dirty(force_checkpoint DESC, last_dirty_at, first_dirty_at, project_id);
 
 CREATE TABLE notes_relation_edges (
   source_page_id TEXT NOT NULL REFERENCES notes_pages(id) ON DELETE CASCADE,
@@ -9699,7 +9729,7 @@ CREATE TABLE notes_relation_edges (
 );
 CREATE UNIQUE INDEX idx_notes_relation_edges_sync_key ON notes_relation_edges(sync_key);
 CREATE INDEX idx_notes_relation_edges_target
-    ON notes_relation_edges(target_page_id, source_property_id, source_page_id);
+  ON notes_relation_edges(target_page_id, source_property_id, source_page_id);
 
 CREATE TABLE notes_search_dirty (
   kind TEXT NOT NULL CHECK (
@@ -9737,11 +9767,11 @@ CREATE TABLE notes_search_index (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 );
 CREATE INDEX idx_notes_search_index_block
-    ON notes_search_index(block_id, source_last_edited_time DESC, id);
+  ON notes_search_index(block_id, source_last_edited_time DESC, id);
 CREATE INDEX idx_notes_search_index_comment
-    ON notes_search_index(comment_id, source_last_edited_time DESC, id);
+  ON notes_search_index(comment_id, source_last_edited_time DESC, id);
 CREATE INDEX idx_notes_search_index_page
-    ON notes_search_index(page_id, source_type, source_last_edited_time DESC, id);
+  ON notes_search_index(page_id, source_type, source_last_edited_time DESC, id);
 
 CREATE TABLE notes_search_index_state (
   key TEXT PRIMARY KEY CHECK (trim(key) <> ''),
@@ -9791,9 +9821,8 @@ CREATE TABLE notes_suggestions (
   )
 );
 CREATE INDEX idx_notes_suggestions_block_range
-    ON notes_suggestions(block_id, range_start, range_end, status);
-CREATE INDEX idx_notes_suggestions_page
-    ON notes_suggestions(page_id, status, created_time, id);
+  ON notes_suggestions(block_id, range_start, range_end, status);
+CREATE INDEX idx_notes_suggestions_page ON notes_suggestions(page_id, status, created_time, id);
 
 CREATE TABLE notes_sync_repair_pending (
   kind TEXT NOT NULL CHECK (kind IN ('page', 'block')),
@@ -9807,7 +9836,7 @@ CREATE TABLE notes_undo_state (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX idx_notes_undo_state_budget
-    ON notes_undo_state(updated_at, page_id, octet_length(state_payload));
+  ON notes_undo_state(updated_at, page_id, octet_length(state_payload));
 
 CREATE TABLE notes_unresolved_link_index (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -9836,15 +9865,15 @@ CREATE TABLE notes_unresolved_link_index (
   )
 );
 CREATE INDEX idx_notes_unresolved_link_index_block
-    ON notes_unresolved_link_index(source_block_id, id)
-    WHERE source_block_id IS NOT NULL;
+  ON notes_unresolved_link_index(source_block_id, id)
+  WHERE source_block_id IS NOT NULL;
 CREATE INDEX idx_notes_unresolved_link_index_comment
-    ON notes_unresolved_link_index(source_comment_id, id)
-    WHERE source_comment_id IS NOT NULL;
+  ON notes_unresolved_link_index(source_comment_id, id)
+  WHERE source_comment_id IS NOT NULL;
 CREATE INDEX idx_notes_unresolved_link_index_page
-    ON notes_unresolved_link_index(source_page_id, last_edited_time DESC, id);
+  ON notes_unresolved_link_index(source_page_id, last_edited_time DESC, id);
 CREATE INDEX idx_notes_unresolved_link_index_target
-    ON notes_unresolved_link_index(normalized_target, source_page_id, id);
+  ON notes_unresolved_link_index(normalized_target, source_page_id, id);
 
 CREATE TABLE notes_unresolved_link_index_state (
   key TEXT PRIMARY KEY CHECK (trim(key) <> ''),
@@ -12097,11 +12126,12 @@ END;
 CREATE TABLE quick_note_tags (
   id TEXT PRIMARY KEY NOT NULL CHECK (trim(id) <> ''),
   name TEXT NOT NULL COLLATE NOCASE CHECK (length(trim(name)) BETWEEN 1 AND 40),
+  color INTEGER NOT NULL DEFAULT 30 CHECK (color >= 0 AND color < 32),
+  background TEXT
+    CHECK (background IS NULL OR (length(background) BETWEEN 1 AND 32)),
   order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  color INTEGER NOT NULL DEFAULT 30 CHECK (color >= 0 AND color < 32), background TEXT
-  CHECK (background IS NULL OR (length(background) BETWEEN 1 AND 32)),
   UNIQUE (name)
 );
 
@@ -12114,25 +12144,24 @@ CREATE TABLE quick_notes (
   pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
   archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
   trashed_at TEXT CHECK (trashed_at IS NULL OR trim(trashed_at) <> ''),
+  background TEXT
+    CHECK (background IS NULL OR (length(background) BETWEEN 1 AND 32)),
+  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128), background TEXT
-  CHECK (background IS NULL OR (length(background) BETWEEN 1 AND 32)),
   CHECK (pinned = 0 OR (archived = 0 AND trashed_at IS NULL))
 );
 CREATE INDEX idx_quick_notes_archive
-    ON quick_notes(updated_at DESC, id)
-    WHERE archived = 1 AND trashed_at IS NULL;
-CREATE INDEX idx_quick_notes_trash
-    ON quick_notes(trashed_at DESC, id)
-    WHERE trashed_at IS NOT NULL;
+  ON quick_notes(updated_at DESC, id)
+  WHERE archived = 1 AND trashed_at IS NULL;
+CREATE INDEX idx_quick_notes_trash ON quick_notes(trashed_at DESC, id) WHERE trashed_at IS NOT NULL;
 CREATE INDEX idx_quick_notes_active
-    ON quick_notes(pinned DESC, order_key ASC, id ASC)
-    WHERE archived = 0 AND trashed_at IS NULL;
+  ON quick_notes(pinned DESC, order_key ASC, id ASC)
+  WHERE archived = 0 AND trashed_at IS NULL;
 CREATE INDEX idx_quick_notes_tag_active
-    ON quick_notes(tag_id, pinned DESC, order_key ASC, id ASC)
-    WHERE archived = 0 AND trashed_at IS NULL;
+  ON quick_notes(tag_id, pinned DESC, order_key ASC, id ASC)
+  WHERE archived = 0 AND trashed_at IS NULL;
 
 CREATE TABLE quick_note_checklist_items (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -12185,10 +12214,10 @@ CREATE TABLE quick_note_text_runs (
   content TEXT NOT NULL CHECK (content <> ''),
   bold INTEGER NOT NULL DEFAULT 0 CHECK (bold IN (0, 1)),
   italic INTEGER NOT NULL DEFAULT 0 CHECK (italic IN (0, 1)),
-  underline INTEGER NOT NULL DEFAULT 0 CHECK (underline IN (0, 1)), heading INTEGER NOT NULL DEFAULT 0 CHECK (heading IN (0, 1, 2)),
+  underline INTEGER NOT NULL DEFAULT 0 CHECK (underline IN (0, 1)),
+  heading INTEGER NOT NULL DEFAULT 0 CHECK (heading IN (0, 1, 2)),
   PRIMARY KEY (note_id, sort_order)
 );
-CREATE INDEX idx_quick_note_text_runs_note ON quick_note_text_runs(note_id, sort_order);
 
 CREATE VIRTUAL TABLE quick_notes_search_fts USING fts5(
     note_id UNINDEXED,
@@ -12757,10 +12786,9 @@ CREATE TABLE distractions_block_events (
   category_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX idx_distractions_block_events_run
-ON distractions_block_events(run_id, occurred_at);
+CREATE INDEX idx_distractions_block_events_run ON distractions_block_events(run_id, occurred_at);
 CREATE INDEX idx_distractions_block_events_source
-ON distractions_block_events(source_type, source_key, occurred_at);
+  ON distractions_block_events(source_type, source_key, occurred_at);
 
 -- The adaptive Focus history reads walk block events from the newest entry back to their limit.
 CREATE INDEX idx_distractions_block_events_occurred ON distractions_block_events(occurred_at);
@@ -12783,9 +12811,9 @@ CREATE TABLE distractions_category_rules (
 
 CREATE TABLE distractions_custom_categories (
   id TEXT PRIMARY KEY,
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 60),
-  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0)
 );
 
 CREATE TABLE distractions_host_rules (
@@ -12822,11 +12850,11 @@ CREATE TABLE distractions_settings (
 
 CREATE TABLE distractions_usage_limits (
   id TEXT PRIMARY KEY,
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 80),
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
   minutes_per_day INTEGER CHECK (minutes_per_day IS NULL OR minutes_per_day BETWEEN 1 AND 1440),
-  minutes_per_week INTEGER CHECK (minutes_per_week IS NULL OR minutes_per_week BETWEEN 1 AND 10080)
+  minutes_per_week INTEGER CHECK (minutes_per_week IS NULL OR minutes_per_week BETWEEN 1 AND 10080),
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0)
 );
 
 CREATE TABLE distractions_usage_limit_entries (
@@ -12857,7 +12885,8 @@ CREATE TABLE distractions_usage_samples (
   ),
   created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)
 );
-CREATE INDEX idx_distractions_usage_samples_date_source ON distractions_usage_samples(local_date, source_type, source_key);
+CREATE INDEX idx_distractions_usage_samples_date_source
+  ON distractions_usage_samples(local_date, source_type, source_key);
 CREATE INDEX idx_distractions_usage_samples_started ON distractions_usage_samples(started_at_ms);
 
 CREATE TABLE distractions_usage_totals (
@@ -12873,7 +12902,8 @@ CREATE TABLE distractions_usage_totals (
   elapsed_seconds INTEGER NOT NULL CHECK (elapsed_seconds > 0 AND elapsed_seconds <= 90000),
   display_name TEXT
 );
-CREATE INDEX idx_distractions_usage_totals_date_device ON distractions_usage_totals(local_date, device_id);
+CREATE INDEX idx_distractions_usage_totals_date_device
+  ON distractions_usage_totals(local_date, device_id);
 
 -- Distractions seed rows.
 
@@ -13638,13 +13668,14 @@ CREATE TABLE chat_participants (
       length(avatar_data) <= 16384
       AND json_valid(avatar_data) AND json_type(avatar_data) = 'object'
   ),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
+  hidden_at TEXT CHECK (
+      hidden_at IS NULL OR (length(hidden_at) >= 20 AND archived_at IS NOT NULL)
+  ),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
-, hidden_at TEXT CHECK (
-      hidden_at IS NULL OR (length(hidden_at) >= 20 AND archived_at IS NOT NULL)
-  )) STRICT;
+) STRICT;
 
 CREATE TABLE chat_agents (
   participant_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_participants(id)
@@ -13664,9 +13695,9 @@ CREATE TABLE chat_conversations (
   conversation_kind TEXT NOT NULL CHECK (
       conversation_kind IN ('channel', 'direct_message', 'task_discussion')
   ),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   last_activity_at TEXT NOT NULL CHECK (length(last_activity_at) >= 20),
   archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   UNIQUE (id, project_id)
@@ -13683,21 +13714,21 @@ CREATE TABLE chat_reply_threads (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_reply_threads_conversation
-ON chat_reply_threads(conversation_id, last_activity_at DESC, id);
+  ON chat_reply_threads(conversation_id, last_activity_at DESC, id);
 
 CREATE TABLE chat_scratch_scopes (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
   reply_thread_id TEXT NOT NULL REFERENCES chat_reply_threads(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
-  agent_id TEXT NOT NULL REFERENCES "chat_agents"(participant_id)
+  agent_id TEXT NOT NULL REFERENCES chat_agents(participant_id)
       ON UPDATE CASCADE ON DELETE CASCADE,
   lifecycle_state TEXT NOT NULL DEFAULT 'active' CHECK (
       lifecycle_state IN ('active', 'archived', 'cleanup_pending', 'cleanup_failed', 'removed')
   ),
+  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
   UNIQUE (reply_thread_id, agent_id)
 ) STRICT;
 
@@ -13711,14 +13742,14 @@ CREATE TABLE chat_scratch_generations (
   ),
   byte_size INTEGER NOT NULL DEFAULT 0 CHECK (byte_size >= 0),
   provenance_digest TEXT CHECK (provenance_digest IS NULL OR length(provenance_digest) = 64),
+  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
   UNIQUE (scratch_scope_id, generation)
 ) STRICT;
 CREATE UNIQUE INDEX idx_chat_scratch_generations_active
-ON chat_scratch_generations(scratch_scope_id)
-WHERE lifecycle_state = 'active';
+  ON chat_scratch_generations(scratch_scope_id)
+  WHERE lifecycle_state = 'active';
 
 CREATE TABLE chat_execution_environments (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 2048),
@@ -13737,9 +13768,9 @@ CREATE TABLE chat_execution_environments (
           'cleanup_pending', 'cleanup_failed', 'removed'
       )
   ),
+  archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
   CHECK (
       (
           kind IN ('current_folder', 'worktree')
@@ -13754,11 +13785,11 @@ CREATE TABLE chat_execution_environments (
   )
 ) STRICT;
 CREATE UNIQUE INDEX idx_chat_execution_environments_current_folder
-ON chat_execution_environments(working_folder_id)
-WHERE kind = 'current_folder' AND archived_at IS NULL;
+  ON chat_execution_environments(working_folder_id)
+  WHERE kind = 'current_folder' AND archived_at IS NULL;
 CREATE UNIQUE INDEX idx_chat_execution_environments_scratch
-ON chat_execution_environments(scratch_generation_id)
-WHERE kind = 'scratch' AND archived_at IS NULL;
+  ON chat_execution_environments(scratch_generation_id)
+  WHERE kind = 'scratch' AND archived_at IS NULL;
 
 CREATE TABLE chat_conversation_items (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -13773,18 +13804,18 @@ CREATE TABLE chat_conversation_items (
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_conversation_items_order
-ON chat_conversation_items(conversation_id, reply_thread_id, order_key, id);
+  ON chat_conversation_items(conversation_id, reply_thread_id, order_key, id);
 
 -- The replies of one thread in display order: reply pages, thread summaries, and whether a person
 -- took part in a thread.
 CREATE INDEX idx_chat_conversation_items_reply_thread
-ON chat_conversation_items(reply_thread_id, order_key, id)
-WHERE reply_thread_id IS NOT NULL;
+  ON chat_conversation_items(reply_thread_id, order_key, id)
+  WHERE reply_thread_id IS NOT NULL;
 
 -- Recent messages across conversations, newest first, for the personal notices window.
 CREATE INDEX idx_chat_conversation_items_message_created
-ON chat_conversation_items(created_at, id)
-WHERE item_kind = 'message';
+  ON chat_conversation_items(created_at, id)
+  WHERE item_kind = 'message';
 
 CREATE TABLE chat_communication_messages (
   item_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_conversation_items(id)
@@ -13796,10 +13827,10 @@ CREATE TABLE chat_communication_messages (
   ),
   edited_at TEXT CHECK (edited_at IS NULL OR length(edited_at) >= 20),
   deleted_at TEXT CHECK (deleted_at IS NULL OR length(deleted_at) >= 20),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   author_label_snapshot TEXT NOT NULL DEFAULT 'Unknown participant' CHECK (
       length(trim(author_label_snapshot)) BETWEEN 1 AND 160
-  )
+  ),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 
 CREATE TABLE chat_work_assignments (
@@ -13836,10 +13867,7 @@ CREATE TABLE chat_work_assignments (
       )
   ),
   state_reason TEXT CHECK (state_reason IS NULL OR length(state_reason) <= 4000),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   settled_at TEXT CHECK (settled_at IS NULL OR length(settled_at) >= 20),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   -- The outcome of a review of ready-for-review work, beside the completion it judges. The
   -- reviewer has no foreign key, since a participant row may arrive through sync after the
   -- review, and takes the participant id bounds: at most 128 bytes and no control characters.
@@ -13878,6 +13906,9 @@ CREATE TABLE chat_work_assignments (
           json_valid(delegation_folder_ceiling) AND json_type(delegation_folder_ceiling) = 'array'
       )
   ),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   CHECK (
       (review_outcome IS NULL AND reviewed_at IS NULL AND reviewed_by_participant_id IS NULL)
       OR (
@@ -13887,37 +13918,35 @@ CREATE TABLE chat_work_assignments (
   )
 ) STRICT;
 CREATE INDEX idx_chat_work_assignments_thread
-ON chat_work_assignments(reply_thread_id, state, created_at, id);
-CREATE INDEX idx_chat_work_assignments_trigger
-ON chat_work_assignments(triggering_message_item_id);
+  ON chat_work_assignments(reply_thread_id, state, created_at, id);
+CREATE INDEX idx_chat_work_assignments_trigger ON chat_work_assignments(triggering_message_item_id);
 CREATE INDEX idx_chat_work_assignments_parent
-ON chat_work_assignments(parent_assignment_id)
-WHERE parent_assignment_id IS NOT NULL;
+  ON chat_work_assignments(parent_assignment_id)
+  WHERE parent_assignment_id IS NOT NULL;
 
 -- The review queue and the channel attention aggregate read open assignments by state across
 -- every reply thread, newest first, and skip assignments a later one continues. This partial
 -- index covers the states that wait for the person, and `idx_chat_work_assignments_previous`
 -- answers the probe for a later assignment naming this one.
 CREATE INDEX idx_chat_work_assignments_attention
-ON chat_work_assignments(state, updated_at DESC, id)
-WHERE state IN ('waiting_for_answer', 'waiting_for_approval', 'ready_for_review', 'failed');
+  ON chat_work_assignments(state, updated_at DESC, id)
+  WHERE state IN ('waiting_for_answer', 'waiting_for_approval', 'ready_for_review', 'failed');
 CREATE INDEX idx_chat_work_assignments_previous
-ON chat_work_assignments(previous_assignment_id)
-WHERE previous_assignment_id IS NOT NULL;
+  ON chat_work_assignments(previous_assignment_id)
+  WHERE previous_assignment_id IS NOT NULL;
 CREATE INDEX idx_chat_work_assignments_agent
-ON chat_work_assignments(agent_id, state, updated_at DESC, id);
+  ON chat_work_assignments(agent_id, state, updated_at DESC, id);
 
 -- The work that is still open, which marks the channels that ask for attention. Settled work leaves
 -- it, so it stays small.
 CREATE INDEX idx_chat_work_assignments_open
-ON chat_work_assignments(state, reply_thread_id)
-WHERE state IN ('queued', 'working', 'waiting_for_answer', 'waiting_for_approval', 'ready_for_review');
+  ON chat_work_assignments(state, reply_thread_id)
+  WHERE state IN ('queued', 'working', 'waiting_for_answer', 'waiting_for_approval', 'ready_for_review');
 
 CREATE TABLE chat_assignment_authorization_revisions (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
   assignment_id TEXT NOT NULL REFERENCES chat_work_assignments(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
-  revision INTEGER NOT NULL CHECK (revision >= 1),
   requester_participant_id TEXT NOT NULL REFERENCES chat_participants(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
   destination_conversation_id TEXT NOT NULL REFERENCES chat_conversations(id)
@@ -13934,8 +13963,9 @@ CREATE TABLE chat_assignment_authorization_revisions (
   scope_digest TEXT NOT NULL CHECK (length(scope_digest) = 64),
   decision_state TEXT NOT NULL CHECK (decision_state IN ('allowed', 'blocked', 'revoked')),
   reason TEXT NOT NULL DEFAULT '' CHECK (length(reason) <= 4000),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   revoked_at TEXT CHECK (revoked_at IS NULL OR length(revoked_at) >= 20),
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   UNIQUE (assignment_id, revision),
   CHECK (
       (execution_environment_id IS NULL AND working_folder_id IS NULL)
@@ -13943,11 +13973,11 @@ CREATE TABLE chat_assignment_authorization_revisions (
   )
 ) STRICT;
 CREATE INDEX idx_chat_assignment_authorization_revisions_active
-ON chat_assignment_authorization_revisions(assignment_id, decision_state, revision DESC);
+  ON chat_assignment_authorization_revisions(assignment_id, decision_state, revision DESC);
 
 CREATE TABLE chat_access_revocation_jobs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
-  agent_id TEXT NOT NULL REFERENCES "chat_agents"(participant_id)
+  agent_id TEXT NOT NULL REFERENCES chat_agents(participant_id)
       ON UPDATE CASCADE ON DELETE CASCADE,
   conversation_id TEXT REFERENCES chat_conversations(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
@@ -13966,7 +13996,7 @@ CREATE TABLE chat_access_revocation_jobs (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_access_revocation_jobs_ready
-ON chat_access_revocation_jobs(state, available_at, created_at, id);
+  ON chat_access_revocation_jobs(state, available_at, created_at, id);
 
 CREATE TABLE chat_threads (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14020,7 +14050,6 @@ CREATE TABLE chat_threads (
       )
   ),
   message_count INTEGER NOT NULL DEFAULT 0 CHECK (message_count >= 0),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   last_event_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_event_sequence >= 0),
   last_projected_sequence INTEGER NOT NULL DEFAULT 0 CHECK (
       last_projected_sequence >= 0 AND last_projected_sequence <= last_event_sequence
@@ -14029,6 +14058,7 @@ CREATE TABLE chat_threads (
   unread_at TEXT CHECK (unread_at IS NULL OR length(unread_at) >= 20),
   last_activity_at TEXT NOT NULL CHECK (length(last_activity_at) >= 20),
   archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   FOREIGN KEY (working_folder_id, project_id)
@@ -14047,22 +14077,21 @@ CREATE TABLE chat_threads (
   )
 ) STRICT;
 CREATE INDEX idx_chat_threads_active_project
-ON chat_threads(project_id, last_activity_at DESC, id)
-WHERE archived_at IS NULL AND state != 'closed';
+  ON chat_threads(project_id, last_activity_at DESC, id)
+  WHERE archived_at IS NULL AND state != 'closed';
 CREATE INDEX idx_chat_threads_active_working_folder
-ON chat_threads(working_folder_id, last_activity_at DESC, id)
-WHERE working_folder_id IS NOT NULL AND archived_at IS NULL AND state != 'closed';
+  ON chat_threads(working_folder_id, last_activity_at DESC, id)
+  WHERE working_folder_id IS NOT NULL AND archived_at IS NULL AND state != 'closed';
 CREATE INDEX idx_chat_threads_archived
-ON chat_threads(archived_at DESC, id)
-WHERE archived_at IS NOT NULL;
+  ON chat_threads(archived_at DESC, id)
+  WHERE archived_at IS NOT NULL;
 CREATE INDEX idx_chat_threads_execution_environment
-ON chat_threads(execution_environment_id, last_activity_at DESC, id)
-WHERE execution_environment_id IS NOT NULL;
+  ON chat_threads(execution_environment_id, last_activity_at DESC, id)
+  WHERE execution_environment_id IS NOT NULL;
 CREATE INDEX idx_chat_threads_scratch_generation
-ON chat_threads(scratch_generation_id, last_activity_at DESC, id)
-WHERE scratch_generation_id IS NOT NULL;
-CREATE INDEX idx_chat_threads_title_search
-ON chat_threads(title_search, last_activity_at DESC, id);
+  ON chat_threads(scratch_generation_id, last_activity_at DESC, id)
+  WHERE scratch_generation_id IS NOT NULL;
+CREATE INDEX idx_chat_threads_title_search ON chat_threads(title_search, last_activity_at DESC, id);
 
 CREATE TABLE chat_checkpoints (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14079,7 +14108,6 @@ CREATE TABLE chat_checkpoints (
   changed_files_data TEXT NOT NULL DEFAULT '[]' CHECK (
       json_valid(changed_files_data) AND json_type(changed_files_data) = 'array'
   ),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   cleanup_state TEXT NOT NULL DEFAULT 'retained' CHECK (
       cleanup_state IN ('retained', 'queued', 'cleaned', 'failed')
   ),
@@ -14103,10 +14131,10 @@ CREATE TABLE chat_checkpoints (
       CHECK (invalidated_at IS NULL OR length(invalidated_at) >= 20),
   invalidated_by_checkpoint_id TEXT
       REFERENCES chat_checkpoints(id) ON UPDATE CASCADE ON DELETE SET NULL,
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   UNIQUE (thread_id, turn_count)
 ) STRICT;
-CREATE INDEX idx_chat_checkpoints_thread_turn
-ON chat_checkpoints(thread_id, turn_count DESC, id);
+CREATE INDEX idx_chat_checkpoints_thread_turn ON chat_checkpoints(thread_id, turn_count DESC, id);
 
 CREATE TABLE chat_turns (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14140,13 +14168,13 @@ CREATE TABLE chat_turns (
   changed_file_summary_data TEXT CHECK (
       changed_file_summary_data IS NULL OR json_valid(changed_file_summary_data)
   ),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   invalidated_at TEXT
       CHECK (invalidated_at IS NULL OR length(invalidated_at) >= 20),
   invalidation_reason TEXT
       CHECK (invalidation_reason IS NULL OR length(invalidation_reason) BETWEEN 1 AND 1000),
   change_sequence INTEGER NOT NULL DEFAULT 0 CHECK (change_sequence >= 0),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   UNIQUE (thread_id, ordinal),
   CHECK (
       (error_schema_version IS NULL AND error_data IS NULL)
@@ -14157,8 +14185,7 @@ CREATE TABLE chat_turns (
       OR (usage_schema_version IS NOT NULL AND usage_data IS NOT NULL)
   )
 ) STRICT;
-CREATE INDEX idx_chat_turns_thread_ordinal
-ON chat_turns(thread_id, ordinal DESC, id);
+CREATE INDEX idx_chat_turns_thread_ordinal ON chat_turns(thread_id, ordinal DESC, id);
 CREATE INDEX idx_chat_turns_thread_change ON chat_turns(thread_id, change_sequence);
 
 CREATE TABLE chat_activities (
@@ -14181,14 +14208,12 @@ CREATE TABLE chat_activities (
   output_artifact_reference TEXT CHECK (
       output_artifact_reference IS NULL OR length(output_artifact_reference) BETWEEN 1 AND 1024
   ),
+  change_sequence INTEGER NOT NULL DEFAULT 0 CHECK (change_sequence >= 0),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  change_sequence INTEGER NOT NULL DEFAULT 0 CHECK (change_sequence >= 0)
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
-CREATE INDEX idx_chat_activities_thread_sequence
-ON chat_activities(thread_id, sequence_anchor, id);
-CREATE INDEX idx_chat_activities_turn
-ON chat_activities(turn_id, sequence_anchor, id);
+CREATE INDEX idx_chat_activities_thread_sequence ON chat_activities(thread_id, sequence_anchor, id);
+CREATE INDEX idx_chat_activities_turn ON chat_activities(turn_id, sequence_anchor, id);
 CREATE INDEX idx_chat_activities_thread_change ON chat_activities(thread_id, change_sequence);
 
 CREATE TABLE chat_agent_app_settings (
@@ -14217,14 +14242,14 @@ CREATE TABLE chat_agent_channel_memberships (
           AND json_type(model_selection_data) = 'object'
       )
   ),
+  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
   PRIMARY KEY (conversation_id, agent_id),
   CHECK ((model_selection_schema_version IS NULL) = (model_selection_data IS NULL))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_chat_agent_channel_memberships_agent
-ON chat_agent_channel_memberships(agent_id, conversation_id);
+  ON chat_agent_channel_memberships(agent_id, conversation_id);
 
 CREATE TABLE chat_agent_policy_revisions (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14248,7 +14273,7 @@ CREATE TABLE chat_agent_policy_revisions (
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_agent_policy_revisions_agent
-ON chat_agent_policy_revisions(agent_id, created_at, id);
+  ON chat_agent_policy_revisions(agent_id, created_at, id);
 
 CREATE TABLE chat_agent_runs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14274,8 +14299,6 @@ CREATE TABLE chat_agent_runs (
   run_ordinal INTEGER NOT NULL CHECK (run_ordinal >= 1),
   started_at TEXT CHECK (started_at IS NULL OR length(started_at) >= 20),
   settled_at TEXT CHECK (settled_at IS NULL OR length(settled_at) >= 20),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   -- Why the run started and what context it delivered, so a later run in the same reply thread
   -- can decide whether to continue the native session and which sources it still has to send.
   attempt_reason TEXT NOT NULL DEFAULT 'fresh' CHECK (
@@ -14297,6 +14320,8 @@ CREATE TABLE chat_agent_runs (
   delivered_context_bytes INTEGER NOT NULL DEFAULT 0 CHECK (
       delivered_context_bytes BETWEEN 0 AND 131072
   ),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   FOREIGN KEY (working_folder_id, project_id)
       REFERENCES project_working_folders(id, project_id)
       ON UPDATE CASCADE ON DELETE CASCADE,
@@ -14311,9 +14336,9 @@ CREATE TABLE chat_agent_runs (
   )
 ) STRICT;
 CREATE INDEX idx_chat_agent_runs_authorization
-ON chat_agent_runs(authorization_revision_id, state, id);
+  ON chat_agent_runs(authorization_revision_id, state, id);
 CREATE INDEX idx_chat_agent_runs_provider_thread
-ON chat_agent_runs(provider_thread_id, assignment_id);
+  ON chat_agent_runs(provider_thread_id, assignment_id);
 
 -- Context sources a run delivered to its native session, keyed by content so an edited source
 -- counts as undelivered. Rows exist only for runs whose launch reached the provider.
@@ -14363,7 +14388,6 @@ CREATE TABLE chat_agent_run_usage (
   working_seconds INTEGER NOT NULL DEFAULT 0 CHECK (working_seconds >= 0),
   working_since TEXT CHECK (working_since IS NULL OR length(working_since) >= 20),
   scope_unknown_logged INTEGER NOT NULL DEFAULT 0 CHECK (scope_unknown_logged IN (0, 1)),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   -- What this device already added to its daily summaries from each run, so a flush adds only the
   -- usage since the last one and counts each run once.
   summarized_counted_tokens INTEGER NOT NULL DEFAULT 0
@@ -14371,6 +14395,7 @@ CREATE TABLE chat_agent_run_usage (
   summarized_working_seconds INTEGER NOT NULL DEFAULT 0
       CHECK (summarized_working_seconds >= 0),
   summarized_run INTEGER NOT NULL DEFAULT 0 CHECK (summarized_run IN (0, 1)),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   CHECK ((cost_amount IS NULL) = (cost_currency IS NULL)),
   CHECK (
       (thread_input_tokens_last IS NULL) = (thread_cached_input_tokens_last IS NULL)
@@ -14385,7 +14410,7 @@ CREATE TABLE chat_agent_run_usage (
 CREATE TABLE chat_agent_usage_daily (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 128),
   device_id TEXT NOT NULL CHECK (length(trim(device_id)) BETWEEN 1 AND 160),
-  agent_id TEXT NOT NULL REFERENCES "chat_agents"(participant_id)
+  agent_id TEXT NOT NULL REFERENCES chat_agents(participant_id)
       ON UPDATE CASCADE ON DELETE CASCADE,
   local_date TEXT NOT NULL CHECK (
       length(local_date) = 10
@@ -14396,8 +14421,7 @@ CREATE TABLE chat_agent_usage_daily (
   working_seconds INTEGER NOT NULL CHECK (working_seconds BETWEEN 0 AND 8640000),
   run_count INTEGER NOT NULL CHECK (run_count BETWEEN 0 AND 100000)
 ) STRICT;
-CREATE INDEX idx_chat_agent_usage_daily_agent_date
-ON chat_agent_usage_daily(agent_id, local_date);
+CREATE INDEX idx_chat_agent_usage_daily_agent_date ON chat_agent_usage_daily(agent_id, local_date);
 
 CREATE TABLE chat_communication_message_revisions (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14417,7 +14441,7 @@ CREATE TABLE chat_communication_message_revisions (
 
 -- The revisions of one message in creation order, which number the revision a message shows.
 CREATE INDEX idx_chat_communication_message_revisions_message
-ON chat_communication_message_revisions(message_item_id, created_at, id);
+  ON chat_communication_message_revisions(message_item_id, created_at, id);
 
 CREATE TABLE chat_message_references (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14437,15 +14461,15 @@ CREATE TABLE chat_message_references (
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_message_references_revision
-ON chat_message_references(message_revision_id, ordinal, id);
+  ON chat_message_references(message_revision_id, ordinal, id);
 
 CREATE TABLE chat_assignment_authorized_channel_sources (
   authorization_revision_id TEXT NOT NULL REFERENCES chat_assignment_authorization_revisions(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL REFERENCES chat_conversations(id)
+      ON UPDATE CASCADE ON DELETE CASCADE,
   source_handle TEXT NOT NULL UNIQUE CHECK (length(source_handle) BETWEEN 32 AND 1024),
   message_reference_id TEXT NOT NULL REFERENCES chat_message_references(id)
-      ON UPDATE CASCADE ON DELETE CASCADE,
-  conversation_id TEXT NOT NULL REFERENCES chat_conversations(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
   label_snapshot TEXT NOT NULL CHECK (length(label_snapshot) BETWEEN 1 AND 4096),
   lower_order_key TEXT NOT NULL CHECK (length(lower_order_key) BETWEEN 1 AND 128),
@@ -14462,30 +14486,29 @@ CREATE TABLE chat_assignment_authorized_channel_sources (
 CREATE TABLE chat_assignment_authorized_folder_sources (
   authorization_revision_id TEXT NOT NULL REFERENCES chat_assignment_authorization_revisions(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
-  root_handle TEXT NOT NULL UNIQUE CHECK (length(root_handle) BETWEEN 32 AND 1024),
   working_folder_id TEXT NOT NULL REFERENCES project_working_folders(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
+  root_handle TEXT NOT NULL UNIQUE CHECK (length(root_handle) BETWEEN 32 AND 1024),
   capability TEXT NOT NULL CHECK (
       capability IN ('read', 'edit', 'execute', 'publish')
   ),
   is_execution_target INTEGER NOT NULL DEFAULT 0 CHECK (is_execution_target IN (0, 1)),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   resolved_runtime_approval_policy TEXT CHECK (
       resolved_runtime_approval_policy IS NULL OR resolved_runtime_approval_policy IN (
           'ask', 'auto_approve', 'unattended', 'provider_custom'
       )
   ),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   PRIMARY KEY (authorization_revision_id, working_folder_id)
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX idx_chat_assignment_authorized_folder_sources_execution_target
-ON chat_assignment_authorized_folder_sources(authorization_revision_id)
-WHERE is_execution_target = 1;
+  ON chat_assignment_authorized_folder_sources(authorization_revision_id)
+  WHERE is_execution_target = 1;
 
 CREATE TABLE chat_assignment_context_packages (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
   assignment_id TEXT NOT NULL REFERENCES chat_work_assignments(id)
       ON UPDATE CASCADE ON DELETE CASCADE,
-  revision INTEGER NOT NULL CHECK (revision >= 1),
   triggering_message_item_id TEXT NOT NULL REFERENCES chat_communication_messages(item_id)
       ON UPDATE CASCADE ON DELETE CASCADE,
   serialized_text TEXT NOT NULL CHECK (length(serialized_text) <= 131072),
@@ -14493,10 +14516,11 @@ CREATE TABLE chat_assignment_context_packages (
   excluded_thread_reply_count INTEGER NOT NULL DEFAULT 0 CHECK (excluded_thread_reply_count >= 0),
   excluded_channel_message_count INTEGER NOT NULL DEFAULT 0 CHECK (excluded_channel_message_count >= 0),
   sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   -- The live channel notes of the channel that did not fit the notes budget.
   excluded_channel_note_count INTEGER NOT NULL DEFAULT 0
       CHECK (excluded_channel_note_count >= 0),
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   UNIQUE (assignment_id, revision)
 ) STRICT;
 
@@ -14530,9 +14554,10 @@ CREATE TABLE chat_assignment_dispatch_jobs (
   claim_token TEXT CHECK (claim_token IS NULL OR length(claim_token) BETWEEN 1 AND 1024),
   last_error TEXT CHECK (last_error IS NULL OR length(last_error) <= 4000),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)) STRICT;
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
+) STRICT;
 CREATE INDEX idx_chat_assignment_dispatch_jobs_ready
-ON chat_assignment_dispatch_jobs(state, available_at, created_at, id);
+  ON chat_assignment_dispatch_jobs(state, available_at, created_at, id);
 
 CREATE TABLE chat_attachments (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14551,21 +14576,18 @@ CREATE TABLE chat_attachments (
       AND managed_relative_path NOT LIKE '%\\%'
   ),
   signature_kind TEXT NOT NULL CHECK (length(signature_kind) BETWEEN 1 AND 128),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   deletion_state TEXT NOT NULL DEFAULT 'active' CHECK (
       deletion_state IN ('active', 'pending_delete', 'deleted', 'cleanup_failed')
   ),
   unreferenced_at TEXT CHECK (unreferenced_at IS NULL OR length(unreferenced_at) >= 20),
   deleted_at TEXT CHECK (deleted_at IS NULL OR length(deleted_at) >= 20),
   origin TEXT NOT NULL DEFAULT 'imported'
-    CHECK (origin IN ('imported', 'replicated'))
+    CHECK (origin IN ('imported', 'replicated')),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
-CREATE INDEX idx_chat_attachments_cleanup
-ON chat_attachments(deletion_state, unreferenced_at, id);
-CREATE INDEX idx_chat_attachments_hash
-ON chat_attachments(sha256, byte_size, id);
-CREATE INDEX idx_chat_attachments_path
-ON chat_attachments(managed_relative_path);
+CREATE INDEX idx_chat_attachments_cleanup ON chat_attachments(deletion_state, unreferenced_at, id);
+CREATE INDEX idx_chat_attachments_hash ON chat_attachments(sha256, byte_size, id);
+CREATE INDEX idx_chat_attachments_path ON chat_attachments(managed_relative_path);
 
 CREATE TABLE chat_drafts (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14591,19 +14613,17 @@ CREATE TABLE chat_drafts (
       sent_snapshot_schema_version IS NULL OR sent_snapshot_schema_version >= 1
   ),
   sent_snapshot_data TEXT CHECK (sent_snapshot_data IS NULL OR json_valid(sent_snapshot_data)),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   rich_content_schema_version INTEGER
       CHECK (rich_content_schema_version IS NULL OR rich_content_schema_version >= 1),
   rich_content_data TEXT
       CHECK (rich_content_data IS NULL OR json_valid(rich_content_data)),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   CHECK (
       (model_selection_schema_version IS NULL AND model_selection_data IS NULL)
       OR (model_selection_schema_version IS NOT NULL AND model_selection_data IS NOT NULL)
   )
 ) STRICT;
-CREATE UNIQUE INDEX idx_chat_drafts_thread
-ON chat_drafts(thread_id)
-WHERE thread_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_chat_drafts_thread ON chat_drafts(thread_id) WHERE thread_id IS NOT NULL;
 
 CREATE TABLE chat_messages (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14618,14 +14638,12 @@ CREATE TABLE chat_messages (
   content_metadata_data TEXT NOT NULL DEFAULT '{}' CHECK (
       json_valid(content_metadata_data) AND json_type(content_metadata_data) = 'object'
   ),
+  change_sequence INTEGER NOT NULL DEFAULT 0 CHECK (change_sequence >= 0),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  change_sequence INTEGER NOT NULL DEFAULT 0 CHECK (change_sequence >= 0)
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
-CREATE INDEX idx_chat_messages_thread_sequence
-ON chat_messages(thread_id, sequence_anchor, id);
-CREATE INDEX idx_chat_messages_turn
-ON chat_messages(turn_id, sequence_anchor, id);
+CREATE INDEX idx_chat_messages_thread_sequence ON chat_messages(thread_id, sequence_anchor, id);
+CREATE INDEX idx_chat_messages_turn ON chat_messages(turn_id, sequence_anchor, id);
 CREATE INDEX idx_chat_messages_thread_change ON chat_messages(thread_id, change_sequence);
 
 CREATE TABLE chat_attachment_references (
@@ -14637,15 +14655,15 @@ CREATE TABLE chat_attachment_references (
   CHECK ((message_id IS NOT NULL) != (draft_id IS NOT NULL))
 ) STRICT;
 CREATE INDEX idx_chat_attachment_references_draft
-ON chat_attachment_references(draft_id, attachment_id);
+  ON chat_attachment_references(draft_id, attachment_id);
 CREATE INDEX idx_chat_attachment_references_message
-ON chat_attachment_references(message_id, attachment_id);
+  ON chat_attachment_references(message_id, attachment_id);
 CREATE UNIQUE INDEX idx_chat_attachment_references_unique_draft
-ON chat_attachment_references(attachment_id, draft_id)
-WHERE draft_id IS NOT NULL;
+  ON chat_attachment_references(attachment_id, draft_id)
+  WHERE draft_id IS NOT NULL;
 CREATE UNIQUE INDEX idx_chat_attachment_references_unique_message
-ON chat_attachment_references(attachment_id, message_id)
-WHERE message_id IS NOT NULL;
+  ON chat_attachment_references(attachment_id, message_id)
+  WHERE message_id IS NOT NULL;
 
 CREATE TABLE chat_preview_tabs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14687,13 +14705,12 @@ CREATE TABLE chat_resources (
   integrity_state TEXT NOT NULL DEFAULT 'verified' CHECK (
       integrity_state IN ('verified', 'missing', 'hash_mismatch', 'unsafe_path', 'deleted')
   ),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  deleted_at TEXT CHECK (deleted_at IS NULL OR length(deleted_at) >= 20)
+  deleted_at TEXT CHECK (deleted_at IS NULL OR length(deleted_at) >= 20),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_resources_workspace_kind
-ON chat_resources(working_folder_id, resource_kind, created_at DESC, id);
-CREATE INDEX idx_chat_resources_path
-ON chat_resources(managed_relative_path);
+  ON chat_resources(working_folder_id, resource_kind, created_at DESC, id);
+CREATE INDEX idx_chat_resources_path ON chat_resources(managed_relative_path);
 
 CREATE TABLE chat_browser_artifacts (
   resource_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_resources(id) ON UPDATE CASCADE ON DELETE CASCADE,
@@ -14708,7 +14725,7 @@ CREATE TABLE chat_browser_artifacts (
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_browser_artifacts_thread
-ON chat_browser_artifacts(thread_id, created_at DESC, resource_id);
+  ON chat_browser_artifacts(thread_id, created_at DESC, resource_id);
 
 CREATE TABLE chat_channels (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14718,21 +14735,19 @@ CREATE TABLE chat_channels (
   name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
   topic TEXT NOT NULL DEFAULT '' CHECK (length(topic) <= 250),
   is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   archived_at TEXT CHECK (archived_at IS NULL OR length(archived_at) >= 20),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   agent_access TEXT CHECK (
       agent_access IS NULL OR agent_access IN ('talk', 'read', 'ask', 'own')
   ),
-  agent_instructions TEXT NOT NULL DEFAULT '' CHECK (length(agent_instructions) <= 16384)
+  agent_instructions TEXT NOT NULL DEFAULT '' CHECK (length(agent_instructions) <= 16384),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_channels_active_project
-ON chat_channels(project_id, archived_at, updated_at DESC, id);
-CREATE INDEX idx_chat_channels_conversation
-ON chat_channels(conversation_id, id);
-CREATE INDEX idx_chat_channels_project_default
-ON chat_channels(project_id, is_default, id);
+  ON chat_channels(project_id, archived_at, updated_at DESC, id);
+CREATE INDEX idx_chat_channels_conversation ON chat_channels(conversation_id, id);
+CREATE INDEX idx_chat_channels_project_default ON chat_channels(project_id, is_default, id);
 
 -- Channel notes: short facts and preferences people save for a channel's agents. A note is
 -- written by a person or accepted by one from an agent proposal; the local triggers refuse a
@@ -14748,19 +14763,16 @@ CREATE TABLE chat_channel_notes (
   body TEXT NOT NULL CHECK (length(trim(body)) BETWEEN 1 AND 1000),
   edited_by_participant_id TEXT REFERENCES chat_participants(id)
       ON UPDATE CASCADE ON DELETE SET NULL,
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   deleted_at TEXT CHECK (deleted_at IS NULL OR length(deleted_at) >= 20),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_channel_notes_channel
-ON chat_channel_notes(channel_id, deleted_at, updated_at);
-CREATE INDEX idx_chat_channel_notes_source_item
-ON chat_channel_notes(source_item_id);
-CREATE INDEX idx_chat_channel_notes_proposed_by
-ON chat_channel_notes(proposed_by_participant_id);
-CREATE INDEX idx_chat_channel_notes_edited_by
-ON chat_channel_notes(edited_by_participant_id);
+  ON chat_channel_notes(channel_id, deleted_at, updated_at);
+CREATE INDEX idx_chat_channel_notes_source_item ON chat_channel_notes(source_item_id);
+CREATE INDEX idx_chat_channel_notes_proposed_by ON chat_channel_notes(proposed_by_participant_id);
+CREATE INDEX idx_chat_channel_notes_edited_by ON chat_channel_notes(edited_by_participant_id);
 
 CREATE TABLE chat_channel_reference_targets (
   reference_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_message_references(id)
@@ -14803,7 +14815,7 @@ CREATE TABLE chat_checkpoint_failures (
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_checkpoint_failures_thread
-ON chat_checkpoint_failures(thread_id, created_at DESC, id);
+  ON chat_checkpoint_failures(thread_id, created_at DESC, id);
 
 CREATE TABLE chat_cleanup_jobs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -14829,8 +14841,7 @@ CREATE TABLE chat_cleanup_jobs (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   UNIQUE (cleanup_kind, exact_target)
 ) STRICT;
-CREATE INDEX idx_chat_cleanup_jobs_due
-ON chat_cleanup_jobs(state, available_at, id);
+CREATE INDEX idx_chat_cleanup_jobs_due ON chat_cleanup_jobs(state, available_at, id);
 
 CREATE TABLE chat_command_receipts (
   client_command_id TEXT PRIMARY KEY NOT NULL CHECK (length(client_command_id) BETWEEN 1 AND 1024),
@@ -14847,7 +14858,7 @@ CREATE TABLE chat_command_receipts (
   CHECK (result_data IS NULL OR error_data IS NULL)
 ) STRICT;
 CREATE INDEX idx_chat_command_receipts_thread
-ON chat_command_receipts(thread_id, created_at DESC, client_command_id);
+  ON chat_command_receipts(thread_id, created_at DESC, client_command_id);
 
 CREATE TABLE chat_communication_attachment_references (
   message_revision_id TEXT NOT NULL REFERENCES chat_communication_message_revisions(id)
@@ -14865,9 +14876,9 @@ CREATE TABLE chat_communication_attachment_references (
   PRIMARY KEY (message_revision_id, ordinal)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_chat_communication_attachment_references_attachment
-ON chat_communication_attachment_references(attachment_id);
+  ON chat_communication_attachment_references(attachment_id);
 CREATE INDEX idx_chat_communication_attachment_references_digest
-ON chat_communication_attachment_references(sha256);
+  ON chat_communication_attachment_references(sha256);
 
 CREATE VIRTUAL TABLE chat_communication_search_fts USING fts5(
     message_item_id UNINDEXED,
@@ -14900,14 +14911,14 @@ CREATE TABLE chat_conversation_memberships (
   membership_role TEXT NOT NULL DEFAULT 'member' CHECK (
       membership_role IN ('owner', 'member')
   ),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   PRIMARY KEY (conversation_id, participant_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_chat_conversation_memberships_participant
-ON chat_conversation_memberships(participant_id, removed_at, conversation_id);
+  ON chat_conversation_memberships(participant_id, removed_at, conversation_id);
 
 CREATE TABLE chat_conversation_read_cursors (
   conversation_id TEXT NOT NULL REFERENCES chat_conversations(id)
@@ -14923,8 +14934,9 @@ CREATE TABLE chat_conversation_read_cursors (
 
 -- What deleted agent runs leave on this device: the provider thread a run used in a working folder,
 -- which no conversation row owns, and the private scratch directory of a deleted generation. The
--- deletes arrive by cascade, locally or from another device, so the triggers record them also while
--- remote operations apply, and cleanup checks again that nothing uses the target before removing it.
+-- deletes arrive by cascade, locally or from another device, so the triggers record them also
+-- while remote operations apply, and cleanup checks again that nothing uses the target before
+-- removing it.
 CREATE TABLE chat_deleted_run_cleanup_jobs (
   target_kind TEXT NOT NULL CHECK (target_kind IN ('thread', 'scratch_generation')),
   target_id TEXT NOT NULL CHECK (length(target_id) BETWEEN 1 AND 1024),
@@ -14953,7 +14965,6 @@ CREATE TABLE chat_events (
   provider_reference_data TEXT CHECK (
       provider_reference_data IS NULL OR json_valid(provider_reference_data)
   ),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   ingested_at TEXT NOT NULL CHECK (length(ingested_at) >= 20),
   redacted_diagnostic_schema_version INTEGER CHECK (
       redacted_diagnostic_schema_version IS NULL OR redacted_diagnostic_schema_version >= 1
@@ -14968,6 +14979,7 @@ CREATE TABLE chat_events (
       CHECK (invalidated_at IS NULL OR length(invalidated_at) >= 20),
   invalidation_reason TEXT
       CHECK (invalidation_reason IS NULL OR length(invalidation_reason) BETWEEN 1 AND 1000),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   UNIQUE (thread_id, sequence),
   CHECK (
       (provider_reference_schema_version IS NULL AND provider_reference_data IS NULL)
@@ -14979,15 +14991,13 @@ CREATE TABLE chat_events (
   )
 ) STRICT;
 CREATE INDEX idx_chat_events_diagnostic_expiry
-ON chat_events(diagnostic_expires_at, id)
-WHERE diagnostic_expires_at IS NOT NULL;
-CREATE INDEX idx_chat_events_thread_sequence
-ON chat_events(thread_id, sequence, id);
-CREATE INDEX idx_chat_events_turn_sequence
-ON chat_events(turn_id, sequence, id);
+  ON chat_events(diagnostic_expires_at, id)
+  WHERE diagnostic_expires_at IS NOT NULL;
+CREATE INDEX idx_chat_events_thread_sequence ON chat_events(thread_id, sequence, id);
+CREATE INDEX idx_chat_events_turn_sequence ON chat_events(turn_id, sequence, id);
 CREATE INDEX idx_chat_events_valid_thread_sequence
-ON chat_events(thread_id, sequence, id)
-WHERE invalidated_at IS NULL;
+  ON chat_events(thread_id, sequence, id)
+  WHERE invalidated_at IS NULL;
 
 CREATE TABLE chat_execution_environment_reference_targets (
   reference_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_message_references(id)
@@ -15009,15 +15019,15 @@ CREATE TABLE chat_host_tool_invocations (
   ),
   response_bytes INTEGER NOT NULL DEFAULT 0 CHECK (response_bytes >= 0),
   truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0, 1)),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   -- The class of the internal host-tool call, so call limits are counted per class and a
   -- agent that spent its reads can still ask or report.
   tool_class TEXT NOT NULL DEFAULT 'read' CHECK (
       tool_class IN ('read', 'edit', 'destructive', 'delegate', 'ask', 'report', 'secret', 'schedule')
-  )
+  ),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_host_tool_invocations_authorization
-ON chat_host_tool_invocations(authorization_revision_id, created_at, id);
+  ON chat_host_tool_invocations(authorization_revision_id, created_at, id);
 
 CREATE TABLE chat_host_tool_returned_message_revisions (
   invocation_id TEXT NOT NULL REFERENCES chat_host_tool_invocations(id)
@@ -15098,10 +15108,10 @@ CREATE TABLE chat_pending_requests (
   )
 ) STRICT;
 CREATE INDEX idx_chat_pending_requests_thread
-ON chat_pending_requests(thread_id, opened_sequence, id);
+  ON chat_pending_requests(thread_id, opened_sequence, id);
 CREATE UNIQUE INDEX idx_chat_pending_requests_unresolved
-ON chat_pending_requests(thread_id, provider_request_id)
-WHERE resolution_state = 'open';
+  ON chat_pending_requests(thread_id, provider_request_id)
+  WHERE resolution_state = 'open';
 
 CREATE TABLE chat_plans (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -15115,12 +15125,11 @@ CREATE TABLE chat_plans (
   ),
   state TEXT NOT NULL CHECK (state IN ('proposed', 'accepted', 'dismissed', 'implemented')),
   implementation_turn_id TEXT,
+  change_sequence INTEGER NOT NULL DEFAULT 0 CHECK (change_sequence >= 0),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  change_sequence INTEGER NOT NULL DEFAULT 0 CHECK (change_sequence >= 0)
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
-CREATE INDEX idx_chat_plans_thread_sequence
-ON chat_plans(thread_id, sequence_anchor, id);
+CREATE INDEX idx_chat_plans_thread_sequence ON chat_plans(thread_id, sequence_anchor, id);
 CREATE INDEX idx_chat_plans_thread_change ON chat_plans(thread_id, change_sequence);
 
 CREATE TABLE chat_preview_tool_invocations (
@@ -15133,7 +15142,7 @@ CREATE TABLE chat_preview_tool_invocations (
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_preview_tool_invocations_turn
-ON chat_preview_tool_invocations(turn_id, created_at, id);
+  ON chat_preview_tool_invocations(turn_id, created_at, id);
 
 CREATE TABLE chat_project_agent_settings (
   project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(id)
@@ -15161,12 +15170,12 @@ CREATE TABLE chat_provider_cleanup_jobs (
   last_error_code TEXT CHECK (last_error_code IS NULL OR length(last_error_code) BETWEEN 1 AND 128),
   last_error_detail TEXT CHECK (last_error_detail IS NULL OR length(last_error_detail) <= 2000),
   retry_after TEXT CHECK (retry_after IS NULL OR length(retry_after) >= 20),
+  completed_at TEXT CHECK (completed_at IS NULL OR length(completed_at) >= 20),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  completed_at TEXT CHECK (completed_at IS NULL OR length(completed_at) >= 20)
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_provider_cleanup_jobs_retry
-ON chat_provider_cleanup_jobs(state, retry_after, created_at, id);
+  ON chat_provider_cleanup_jobs(state, retry_after, created_at, id);
 
 -- Each desktop shares, per provider family, whether it can run that family, the model names and
 -- option labels of its catalog, and the plan limits it last saw, so a linked device that runs no
@@ -15222,12 +15231,9 @@ CREATE TABLE chat_push_approvals (
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   PRIMARY KEY (conversation_id, agent_id, working_folder_id, push_url, destination_branch)
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX idx_chat_push_approvals_folder
-ON chat_push_approvals(working_folder_id);
-CREATE INDEX idx_chat_push_approvals_approved_by
-ON chat_push_approvals(approved_by_participant_id);
-CREATE INDEX idx_chat_push_approvals_agent
-ON chat_push_approvals(agent_id, conversation_id);
+CREATE INDEX idx_chat_push_approvals_folder ON chat_push_approvals(working_folder_id);
+CREATE INDEX idx_chat_push_approvals_approved_by ON chat_push_approvals(approved_by_participant_id);
+CREATE INDEX idx_chat_push_approvals_agent ON chat_push_approvals(agent_id, conversation_id);
 
 -- Device-local claims that let one push of a push request run at a time. A confirmation or a
 -- standing push claims the request before any Git work by inserting or taking over this row,
@@ -15272,19 +15278,19 @@ CREATE TABLE chat_queued_followups (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE UNIQUE INDEX idx_chat_queued_followups_active
-ON chat_queued_followups(thread_id)
-WHERE state = 'queued';
+  ON chat_queued_followups(thread_id)
+  WHERE state = 'queued';
 CREATE INDEX idx_chat_queued_followups_thread
-ON chat_queued_followups(thread_id, updated_at DESC, id);
+  ON chat_queued_followups(thread_id, updated_at DESC, id);
 
 CREATE TABLE chat_queued_attachment_references (
   queued_followup_id TEXT NOT NULL REFERENCES chat_queued_followups(id) ON UPDATE CASCADE ON DELETE CASCADE,
   attachment_id TEXT NOT NULL REFERENCES chat_attachments(id) ON UPDATE CASCADE ON DELETE CASCADE,
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   PRIMARY KEY (queued_followup_id, attachment_id)
-) WITHOUT ROWID, STRICT;
+) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_chat_queued_attachment_references_attachment
-ON chat_queued_attachment_references(attachment_id, queued_followup_id);
+  ON chat_queued_attachment_references(attachment_id, queued_followup_id);
 
 -- A remembered approval lets one agent repeat one kind of request in one channel without asking:
 -- pages of one web origin, one exact command, or every call of one tool. It holds while the
@@ -15306,9 +15312,9 @@ CREATE TABLE chat_remembered_approvals (
   PRIMARY KEY (conversation_id, agent_id, subject_kind, subject_key)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_chat_remembered_approvals_approved_by
-ON chat_remembered_approvals(approved_by_participant_id);
+  ON chat_remembered_approvals(approved_by_participant_id);
 CREATE INDEX idx_chat_remembered_approvals_agent
-ON chat_remembered_approvals(agent_id, conversation_id);
+  ON chat_remembered_approvals(agent_id, conversation_id);
 
 CREATE TABLE chat_reply_thread_read_cursors (
   reply_thread_id TEXT NOT NULL REFERENCES chat_reply_threads(id)
@@ -15350,7 +15356,7 @@ CREATE TABLE chat_restore_previews (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_restore_previews_thread
-ON chat_restore_previews(thread_id, created_at DESC, id);
+  ON chat_restore_previews(thread_id, created_at DESC, id);
 
 CREATE TABLE chat_restore_operations (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -15370,7 +15376,7 @@ CREATE TABLE chat_restore_operations (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_restore_operations_thread
-ON chat_restore_operations(thread_id, created_at DESC, id);
+  ON chat_restore_operations(thread_id, created_at DESC, id);
 
 CREATE TABLE chat_review_comments (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -15391,8 +15397,6 @@ CREATE TABLE chat_review_comments (
   selected_text TEXT NOT NULL DEFAULT '' CHECK (length(selected_text) <= 1048576),
   comment_text TEXT NOT NULL CHECK (length(trim(comment_text)) BETWEEN 1 AND 65536),
   state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved')),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   resolved_at TEXT CHECK (resolved_at IS NULL OR length(resolved_at) >= 20),
   source_kind TEXT NOT NULL DEFAULT 'file'
       CHECK (source_kind IN (
@@ -15424,12 +15428,14 @@ CREATE TABLE chat_review_comments (
       CHECK (applicability IN ('current', 'outdated', 'source_unavailable')),
   queued_for_send INTEGER NOT NULL DEFAULT 0
       CHECK (queued_for_send IN (0, 1)),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   CHECK ((state = 'open' AND resolved_at IS NULL) OR state = 'resolved')
 ) STRICT;
 CREATE INDEX idx_chat_review_comments_thread_path
-ON chat_review_comments(thread_id, relative_path, state, created_at, id);
+  ON chat_review_comments(thread_id, relative_path, state, created_at, id);
 CREATE INDEX idx_chat_review_comments_thread_queue
-ON chat_review_comments(thread_id, queued_for_send, state, created_at, id);
+  ON chat_review_comments(thread_id, queued_for_send, state, created_at, id);
 
 CREATE TABLE chat_scheduled_messages (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -15459,11 +15465,11 @@ CREATE TABLE chat_scheduled_messages (
   )
 ) STRICT;
 CREATE INDEX idx_chat_scheduled_messages_destination
-ON chat_scheduled_messages(channel_id, reply_thread_id, scheduled_for, id);
+  ON chat_scheduled_messages(channel_id, reply_thread_id, scheduled_for, id);
 CREATE INDEX idx_chat_scheduled_messages_direct_destination
-ON chat_scheduled_messages(direct_conversation_id, scheduled_for, id);
+  ON chat_scheduled_messages(direct_conversation_id, scheduled_for, id);
 CREATE INDEX idx_chat_scheduled_messages_device
-ON chat_scheduled_messages(executing_device_id, scheduled_for, id);
+  ON chat_scheduled_messages(executing_device_id, scheduled_for, id);
 
 CREATE TABLE chat_scheduled_message_attachment_references (
   scheduled_message_id TEXT NOT NULL REFERENCES chat_scheduled_messages(id)
@@ -15481,9 +15487,9 @@ CREATE TABLE chat_scheduled_message_attachment_references (
   PRIMARY KEY (scheduled_message_id, ordinal)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_chat_scheduled_message_attachment_references_attachment
-ON chat_scheduled_message_attachment_references(attachment_id, scheduled_message_id);
+  ON chat_scheduled_message_attachment_references(attachment_id, scheduled_message_id);
 CREATE INDEX idx_chat_scheduled_message_attachment_references_digest
-ON chat_scheduled_message_attachment_references(sha256);
+  ON chat_scheduled_message_attachment_references(sha256);
 
 CREATE TABLE chat_scheduled_message_dispatch (
   scheduled_message_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_scheduled_messages(id)
@@ -15492,15 +15498,15 @@ CREATE TABLE chat_scheduled_message_dispatch (
   available_at TEXT NOT NULL CHECK (length(available_at) >= 20),
   claimed_at TEXT CHECK (claimed_at IS NULL OR length(claimed_at) >= 20),
   claim_token TEXT CHECK (claim_token IS NULL OR length(claim_token) BETWEEN 1 AND 1024),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   -- Skipped occurrences of a repeating message, and the end of a quiet period an occurrence
   -- waits for.
   skipped_occurrences INTEGER NOT NULL DEFAULT 0 CHECK (skipped_occurrences >= 0),
   deferred_until TEXT CHECK (deferred_until IS NULL OR length(deferred_until) >= 20),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   CHECK ((claimed_at IS NULL) = (claim_token IS NULL))
 ) STRICT;
 CREATE INDEX idx_chat_scheduled_message_dispatch_ready
-ON chat_scheduled_message_dispatch(claimed_at, available_at, scheduled_message_id);
+  ON chat_scheduled_message_dispatch(claimed_at, available_at, scheduled_message_id);
 
 -- Repeating scheduled messages. A recurrence row holds the rule of one scheduled message and
 -- the progress its executing device advances after each occurrence; it replicates under an id
@@ -15525,9 +15531,9 @@ CREATE TABLE chat_scheduled_message_recurrences (
   CHECK ((rule_kind = 'fixed_time') = (local_minute IS NOT NULL AND weekdays_mask IS NOT NULL))
 ) STRICT;
 CREATE INDEX idx_chat_scheduled_message_recurrences_message
-ON chat_scheduled_message_recurrences(scheduled_message_id);
+  ON chat_scheduled_message_recurrences(scheduled_message_id);
 CREATE INDEX idx_chat_scheduled_message_recurrences_next
-ON chat_scheduled_message_recurrences(next_occurrence_at, scheduled_message_id);
+  ON chat_scheduled_message_recurrences(next_occurrence_at, scheduled_message_id);
 
 CREATE TABLE chat_scheduled_message_references (
   scheduled_message_id TEXT NOT NULL REFERENCES chat_scheduled_messages(id)
@@ -15558,11 +15564,14 @@ CREATE TABLE chat_scheduled_message_references (
   ),
   execution_environment_id TEXT CHECK (
       execution_environment_id IS NULL OR length(execution_environment_id) <= 2048
-  ), task_id TEXT CHECK (task_id IS NULL OR length(task_id) BETWEEN 1 AND 1024), page_id TEXT CHECK (page_id IS NULL OR length(page_id) BETWEEN 1 AND 1024), person_id TEXT CHECK (person_id IS NULL OR length(person_id) BETWEEN 1 AND 1024),
+  ),
+  task_id TEXT CHECK (task_id IS NULL OR length(task_id) BETWEEN 1 AND 1024),
+  page_id TEXT CHECK (page_id IS NULL OR length(page_id) BETWEEN 1 AND 1024),
+  person_id TEXT CHECK (person_id IS NULL OR length(person_id) BETWEEN 1 AND 1024),
   PRIMARY KEY (scheduled_message_id, ordinal)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_chat_scheduled_message_references_folder
-ON chat_scheduled_message_references(working_folder_id);
+  ON chat_scheduled_message_references(working_folder_id);
 
 CREATE TABLE chat_scratch_cleanup_jobs (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
@@ -15581,12 +15590,12 @@ CREATE TABLE chat_scratch_cleanup_jobs (
   ),
   confirmed_at TEXT NOT NULL CHECK (length(confirmed_at) >= 20),
   available_at TEXT NOT NULL CHECK (length(available_at) >= 20),
+  completed_at TEXT CHECK (completed_at IS NULL OR length(completed_at) >= 20),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  completed_at TEXT CHECK (completed_at IS NULL OR length(completed_at) >= 20)
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_scratch_cleanup_jobs_ready
-ON chat_scratch_cleanup_jobs(state, available_at, created_at, id);
+  ON chat_scratch_cleanup_jobs(state, available_at, created_at, id);
 
 CREATE TABLE chat_scratch_generation_sources (
   scratch_generation_id TEXT NOT NULL REFERENCES chat_scratch_generations(id)
@@ -15648,9 +15657,9 @@ CREATE TABLE chat_scratch_promotions (
   last_error_code TEXT CHECK (
       last_error_code IS NULL OR length(last_error_code) BETWEEN 1 AND 128
   ),
+  completed_at TEXT CHECK (completed_at IS NULL OR length(completed_at) >= 20),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  completed_at TEXT CHECK (completed_at IS NULL OR length(completed_at) >= 20),
   CHECK (
       (destination_kind = 'working_folder'
           AND destination_working_folder_id IS NOT NULL
@@ -15663,9 +15672,9 @@ CREATE TABLE chat_scratch_promotions (
   )
 ) STRICT;
 CREATE INDEX idx_chat_scratch_promotions_destination
-ON chat_scratch_promotions(destination_channel_id, created_at DESC, id);
+  ON chat_scratch_promotions(destination_channel_id, created_at DESC, id);
 CREATE INDEX idx_chat_scratch_promotions_generation
-ON chat_scratch_promotions(scratch_generation_id, created_at DESC, id);
+  ON chat_scratch_promotions(scratch_generation_id, created_at DESC, id);
 
 -- Secret requests a running agent opens so a person can hand it a value through a private
 -- file. The row never holds the value. Runs are device-local, so the requests of a run stay on
@@ -15678,14 +15687,12 @@ CREATE TABLE chat_secret_requests (
   label TEXT NOT NULL CHECK (length(trim(label)) BETWEEN 1 AND 120),
   purpose TEXT NOT NULL CHECK (length(trim(purpose)) BETWEEN 1 AND 500),
   state TEXT NOT NULL CHECK (state IN ('pending', 'provided', 'declined', 'expired')),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   expires_at TEXT NOT NULL CHECK (length(expires_at) >= 20),
-  resolved_at TEXT CHECK (resolved_at IS NULL OR length(resolved_at) >= 20)
+  resolved_at TEXT CHECK (resolved_at IS NULL OR length(resolved_at) >= 20),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
-CREATE INDEX idx_chat_secret_requests_run
-  ON chat_secret_requests(run_id, state);
-CREATE INDEX idx_chat_secret_requests_assignment
-  ON chat_secret_requests(assignment_id);
+CREATE INDEX idx_chat_secret_requests_run ON chat_secret_requests(run_id, state);
+CREATE INDEX idx_chat_secret_requests_assignment ON chat_secret_requests(assignment_id);
 
 CREATE TABLE chat_task_reference_targets (
   reference_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_message_references(id)
@@ -15717,8 +15724,7 @@ CREATE TABLE chat_terminal_layouts (
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
   PRIMARY KEY (channel_id, working_folder_id)
 ) STRICT;
-CREATE INDEX idx_chat_terminal_layouts_working_folder
-  ON chat_terminal_layouts(working_folder_id);
+CREATE INDEX idx_chat_terminal_layouts_working_folder ON chat_terminal_layouts(working_folder_id);
 
 CREATE TABLE chat_thread_relations (
   child_thread_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_threads(id) ON UPDATE CASCADE ON DELETE CASCADE,
@@ -15729,7 +15735,7 @@ CREATE TABLE chat_thread_relations (
   CHECK (child_thread_id != parent_thread_id)
 ) STRICT;
 CREATE INDEX idx_chat_thread_relations_parent
-ON chat_thread_relations(parent_thread_id, created_at DESC, child_thread_id);
+  ON chat_thread_relations(parent_thread_id, created_at DESC, child_thread_id);
 
 -- Device-local change clock per provider thread, so the timeline can reread only the rows that
 -- changed. Every insert, update, and delete of a timeline row advances the thread's clock and
@@ -15778,19 +15784,20 @@ CREATE TABLE chat_work_assignment_inputs (
   delivery_state TEXT NOT NULL DEFAULT 'pending' CHECK (
       delivery_state IN ('pending', 'delivered', 'failed', 'ignored')
   ),
-  created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   delivered_at TEXT CHECK (delivered_at IS NULL OR length(delivered_at) >= 20),
   -- The revision of the input message that reached the run. It has no foreign key, like the
   -- message's current revision, since a revision row may arrive through sync after the delivery
   -- that names it.
   delivered_revision_id TEXT CHECK (
       delivered_revision_id IS NULL OR length(delivered_revision_id) BETWEEN 1 AND 1024
-  )
-, held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))) STRICT;
+  ),
+  held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+  created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
+) STRICT;
 CREATE INDEX idx_chat_work_assignment_inputs_assignment
-ON chat_work_assignment_inputs(assignment_id, ordinal, id);
+  ON chat_work_assignment_inputs(assignment_id, ordinal, id);
 CREATE INDEX idx_chat_work_assignment_inputs_message
-ON chat_work_assignment_inputs(message_item_id);
+  ON chat_work_assignment_inputs(message_item_id);
 
 CREATE TABLE chat_work_semantic_updates (
   item_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_conversation_items(id)
@@ -15807,8 +15814,7 @@ CREATE TABLE chat_work_semantic_updates (
   payload_data TEXT NOT NULL CHECK (json_valid(payload_data) AND json_type(payload_data) = 'object'),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20)
 ) STRICT;
-CREATE INDEX idx_chat_work_semantic_updates_assignment
-ON chat_work_semantic_updates(assignment_id);
+CREATE INDEX idx_chat_work_semantic_updates_assignment ON chat_work_semantic_updates(assignment_id);
 
 CREATE TABLE chat_working_folder_reference_targets (
   reference_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_message_references(id)
@@ -15854,12 +15860,12 @@ CREATE TABLE chat_worktrees (
   cleanup_error_detail TEXT CHECK (
       cleanup_error_detail IS NULL OR length(cleanup_error_detail) <= 2000
   ),
+  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
-  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20),
-  removed_at TEXT CHECK (removed_at IS NULL OR length(removed_at) >= 20)
+  updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
 ) STRICT;
 CREATE INDEX idx_chat_worktrees_cleanup
-ON chat_worktrees(cleanup_state, updated_at, execution_environment_id);
+  ON chat_worktrees(cleanup_state, updated_at, execution_environment_id);
 
 -- Chat seed rows.
 
@@ -20019,7 +20025,7 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
--- 12. Sync: Sync clocks, operations, authorization, spaces, conflicts, recovery, and seeded row tracking.
+-- 12. Sync: Sync clocks, operations, authorization, spaces, conflicts, recovery, and seeded rows.
 
 CREATE TABLE device_enrollments (
   key TEXT PRIMARY KEY NOT NULL CHECK (length(key) = 64),
@@ -20038,7 +20044,6 @@ CREATE TABLE sync_spaces (
             AND parent_space_id <> space_id)),
   membership TEXT NOT NULL DEFAULT 'explicit' CHECK (membership IN ('explicit', 'inherit')),
   state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'closed')),
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
   charter BLOB CHECK (charter IS NULL OR length(charter) >= 1),
   reachable_revision INTEGER NOT NULL DEFAULT 0
     CHECK (reachable_revision >= 0),
@@ -20046,6 +20051,7 @@ CREATE TABLE sync_spaces (
     CHECK (anchor_device_id IS NULL OR length(CAST(anchor_device_id AS BLOB)) BETWEEN 1 AND 160),
   local_device_id TEXT
     CHECK (local_device_id IS NULL OR length(CAST(local_device_id AS BLOB)) BETWEEN 1 AND 160),
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
   CHECK ((kind = 'personal') = (parent_space_id IS NULL)),
   CHECK (kind = 'shared' OR (membership = 'explicit' AND state = 'active'))
 ) STRICT;
@@ -20086,12 +20092,12 @@ CREATE TABLE sync_auth_envelopes (
   CHECK ((role = 'certificate') = (device_id IS NOT NULL AND device_key IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_sync_auth_envelopes_writer ON sync_auth_envelopes(space_id, writer_id, seq);
-CREATE INDEX idx_sync_auth_envelopes_entry ON sync_auth_envelopes(space_id, entry_hash)
-    WHERE entry_hash IS NOT NULL;
+CREATE INDEX idx_sync_auth_envelopes_entry
+  ON sync_auth_envelopes(space_id, entry_hash)
+  WHERE entry_hash IS NOT NULL;
 CREATE INDEX idx_sync_auth_envelopes_hash ON sync_auth_envelopes(space_id, envelope_hash);
 CREATE UNIQUE INDEX idx_sync_auth_envelopes_order ON sync_auth_envelopes(space_id, stored_order);
-CREATE INDEX idx_sync_auth_envelopes_unwalked ON sync_auth_envelopes(space_id)
-    WHERE walked = 0;
+CREATE INDEX idx_sync_auth_envelopes_unwalked ON sync_auth_envelopes(space_id) WHERE walked = 0;
 
 CREATE TABLE sync_auth_refetch (
   space_id BLOB NOT NULL REFERENCES sync_spaces(space_id) ON DELETE CASCADE,
@@ -20156,11 +20162,15 @@ CREATE TABLE sync_binds (
   -- Charter hash a child space entry names; null for a scope bind.
   charter_digest BLOB CHECK (charter_digest IS NULL
       OR (typeof(charter_digest) = 'blob' AND length(charter_digest) = 32)),
-  outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending', 'applied', 'void')), fresh INTEGER NOT NULL DEFAULT 0 CHECK (fresh IN (0, 1)), founder_person_key BLOB
-  CHECK (founder_person_key IS NULL
-      OR (typeof(founder_person_key) = 'blob' AND length(founder_person_key) = 32)), founder_device_id TEXT
-  CHECK (founder_device_id IS NULL OR length(CAST(founder_device_id AS BLOB)) BETWEEN 1 AND 128), anchor_device_id TEXT
-  CHECK (anchor_device_id IS NULL OR length(CAST(anchor_device_id AS BLOB)) BETWEEN 1 AND 128),
+  outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending', 'applied', 'void')),
+  fresh INTEGER NOT NULL DEFAULT 0 CHECK (fresh IN (0, 1)),
+  founder_person_key BLOB
+    CHECK (founder_person_key IS NULL
+        OR (typeof(founder_person_key) = 'blob' AND length(founder_person_key) = 32)),
+  founder_device_id TEXT
+    CHECK (founder_device_id IS NULL OR length(CAST(founder_device_id AS BLOB)) BETWEEN 1 AND 128),
+  anchor_device_id TEXT
+    CHECK (anchor_device_id IS NULL OR length(CAST(anchor_device_id AS BLOB)) BETWEEN 1 AND 128),
   PRIMARY KEY (space_id, revision)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_sync_binds_child ON sync_binds(child_space_id);
@@ -20175,23 +20185,24 @@ CREATE TABLE sync_bind_cutoffs (
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE sync_capture (
-    table_id INTEGER NOT NULL CHECK (table_id BETWEEN 1 AND 65535),
-    row_key TEXT NOT NULL CHECK (length(CAST(row_key AS BLOB)) BETWEEN 1 AND 128),
-    mask INTEGER NOT NULL,
-    forced_mask INTEGER NOT NULL DEFAULT 0,
-    created INTEGER NOT NULL CHECK (created IN (0, 1)),
-    deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
-    replaced_by TEXT CHECK (replaced_by IS NULL OR length(CAST(replaced_by AS BLOB)) BETWEEN 1 AND 128),
-    captured_at_ms INTEGER NOT NULL CHECK (captured_at_ms >= 0),
-    -- A local delete or insert held for Undo until this Unix millisecond time. Sealing skips it
-    -- until then, unless a remote change touches the row first.
-    held_until_ms INTEGER CHECK (held_until_ms IS NULL OR held_until_ms >= 0),
-    PRIMARY KEY (table_id, row_key)
+  table_id INTEGER NOT NULL CHECK (table_id BETWEEN 1 AND 65535),
+  row_key TEXT NOT NULL CHECK (length(CAST(row_key AS BLOB)) BETWEEN 1 AND 128),
+  mask INTEGER NOT NULL,
+  forced_mask INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL CHECK (created IN (0, 1)),
+  deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+  replaced_by TEXT CHECK (replaced_by IS NULL OR length(CAST(replaced_by AS BLOB)) BETWEEN 1 AND 128),
+  captured_at_ms INTEGER NOT NULL CHECK (captured_at_ms >= 0),
+  -- A local delete or insert held for Undo until this Unix millisecond time. Sealing skips it
+  -- until then, unless a remote change touches the row first.
+  held_until_ms INTEGER CHECK (held_until_ms IS NULL OR held_until_ms >= 0),
+  PRIMARY KEY (table_id, row_key)
 ) STRICT, WITHOUT ROWID;
 
 -- The captures a seal plans whatever the size of the backlog: everything but plain inserts.
-CREATE INDEX idx_sync_capture_edits ON sync_capture(table_id, row_key)
-WHERE created = 0 OR deleted = 1 OR held_until_ms IS NOT NULL;
+CREATE INDEX idx_sync_capture_edits
+  ON sync_capture(table_id, row_key)
+  WHERE created = 0 OR deleted = 1 OR held_until_ms IS NOT NULL;
 
 -- The space key a checkpoint brought to the device it was sealed to, as an envelope to that
 -- device's encryption key. It opens relay records only until the device holds an envelope of its
@@ -20233,9 +20244,11 @@ CREATE TABLE sync_devices (
   admin_key BLOB CHECK (admin_key IS NULL OR length(admin_key) = 32),
   enrolled_revision INTEGER NOT NULL CHECK (enrolled_revision >= 0),
   removed_revision INTEGER CHECK (removed_revision IS NULL OR removed_revision > enrolled_revision),
-  held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)), person_key BLOB
-  CHECK (person_key IS NULL OR (typeof(person_key) = 'blob' AND length(person_key) = 32)), floor_revision INTEGER NOT NULL DEFAULT 0
-  CHECK (floor_revision >= 0),
+  held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+  person_key BLOB
+    CHECK (person_key IS NULL OR (typeof(person_key) = 'blob' AND length(person_key) = 32)),
+  floor_revision INTEGER NOT NULL DEFAULT 0
+    CHECK (floor_revision >= 0),
   PRIMARY KEY (space_id, device_id),
   CHECK ((role = 'admin') = (admin_key IS NOT NULL)),
   CHECK (role = 'member' OR kind IN ('desktop', 'server'))
@@ -20246,16 +20259,16 @@ CREATE TABLE sync_displaced_versions (
   row_key TEXT NOT NULL CHECK (length(CAST(row_key AS BLOB)) BETWEEN 1 AND 128),
   group_id INTEGER NOT NULL CHECK (group_id BETWEEN 0 AND 63),
   writer_id BLOB NOT NULL CHECK (length(writer_id) = 16),
+  displaced_by_writer BLOB NOT NULL CHECK (length(displaced_by_writer) = 16),
+  displaced_by_seq INTEGER NOT NULL CHECK (displaced_by_seq >= 1),
   seq INTEGER NOT NULL CHECK (seq >= 1),
   clock INTEGER NOT NULL CHECK (clock >= 0),
   value_hash BLOB NOT NULL CHECK (length(value_hash) = 32),
   value BLOB NOT NULL,
-  displaced_by_writer BLOB NOT NULL CHECK (length(displaced_by_writer) = 16),
-  displaced_by_seq INTEGER NOT NULL CHECK (displaced_by_seq >= 1),
   PRIMARY KEY (table_id, row_key, group_id, writer_id, displaced_by_writer, displaced_by_seq)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_sync_displaced_versions_displacer
-    ON sync_displaced_versions(displaced_by_writer, displaced_by_seq);
+  ON sync_displaced_versions(displaced_by_writer, displaced_by_seq);
 
 CREATE TABLE sync_fork_evidence (
   space_id BLOB NOT NULL REFERENCES sync_spaces(space_id) ON DELETE CASCADE,
@@ -20369,8 +20382,7 @@ CREATE TABLE sync_merge_bases (
   UNIQUE (table_id, row_key, group_id, writer_id, seq),
   FOREIGN KEY (table_id, row_key) REFERENCES sync_rows(table_id, row_key) ON DELETE CASCADE
 ) STRICT;
-CREATE INDEX idx_sync_merge_bases_space
-    ON sync_merge_bases(space_id, retained_order, value_bytes);
+CREATE INDEX idx_sync_merge_bases_space ON sync_merge_bases(space_id, retained_order, value_bytes);
 CREATE INDEX idx_sync_merge_bases_writer ON sync_merge_bases(writer_id, seq);
 
 -- What the first narrowing that named a writer fixed for it: operations past cutoff_seq are
@@ -20381,9 +20393,9 @@ CREATE TABLE sync_narrowing_cutoffs (
     CHECK (typeof(space_id) = 'blob' AND length(space_id) = 16),
   device_id TEXT NOT NULL CHECK (length(CAST(device_id AS BLOB)) BETWEEN 1 AND 160),
   writer_id BLOB NOT NULL CHECK (typeof(writer_id) = 'blob' AND length(writer_id) = 16),
-  revision INTEGER NOT NULL CHECK (revision >= 1),
   cutoff_seq INTEGER NOT NULL CHECK (cutoff_seq >= 1),
   floor_revision INTEGER NOT NULL CHECK (floor_revision >= 0 AND floor_revision < revision),
+  revision INTEGER NOT NULL CHECK (revision >= 1),
   PRIMARY KEY (space_id, device_id, writer_id)
 ) STRICT, WITHOUT ROWID;
 
@@ -20400,11 +20412,12 @@ CREATE TABLE sync_writers (
   applied_seq INTEGER NOT NULL CHECK (applied_seq >= 0 AND applied_seq <= stored_seq),
   head_hash BLOB NOT NULL CHECK (length(head_hash) = 32),
   head_clock INTEGER NOT NULL CHECK (head_clock >= 0),
-  created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
   compacted_seq INTEGER NOT NULL DEFAULT 0 CHECK (compacted_seq >= 0),
   removal_cutoff_seq INTEGER
-    CHECK (removal_cutoff_seq IS NULL OR removal_cutoff_seq >= 0), removal_revision INTEGER
-  CHECK (removal_revision IS NULL OR removal_revision >= 1),
+    CHECK (removal_cutoff_seq IS NULL OR removal_cutoff_seq >= 0),
+  removal_revision INTEGER
+    CHECK (removal_revision IS NULL OR removal_revision >= 1),
+  created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
   PRIMARY KEY (space_id, writer_id),
   CHECK (
     (state = 'active' AND cutoff_seq IS NULL AND removal_cutoff_seq IS NULL)
@@ -20435,19 +20448,23 @@ CREATE TABLE sync_ops (
   group_continues INTEGER NOT NULL DEFAULT 0
     CHECK (group_continues IN (0, 1)),
   stored_order INTEGER NOT NULL DEFAULT 0
-    CHECK (stored_order >= 0), follows_deletion INTEGER NOT NULL DEFAULT 0
-  CHECK (follows_deletion IN (0, 1)),
+    CHECK (stored_order >= 0),
+  follows_deletion INTEGER NOT NULL DEFAULT 0
+    CHECK (follows_deletion IN (0, 1)),
   PRIMARY KEY (space_id, writer_id, seq),
   FOREIGN KEY (space_id, writer_id) REFERENCES sync_writers(space_id, writer_id) ON DELETE CASCADE,
   CHECK ((state = 'held') = (hold_reason IS NOT NULL)),
   CHECK (excluded_revision IS NULL OR (state = 'held' AND hold_reason = 'invalid'))
 ) STRICT;
-CREATE INDEX idx_sync_ops_pending ON sync_ops(state, space_id, writer_id, seq)
-    WHERE state <> 'applied';
-CREATE INDEX idx_sync_ops_excluded ON sync_ops(space_id, excluded_revision, writer_id, seq)
-    WHERE excluded_revision IS NOT NULL;
-CREATE INDEX idx_sync_ops_chain_ends ON sync_ops(space_id, writer_id, seq)
-    WHERE group_continues = 0;
+CREATE INDEX idx_sync_ops_pending
+  ON sync_ops(state, space_id, writer_id, seq)
+  WHERE state <> 'applied';
+CREATE INDEX idx_sync_ops_excluded
+  ON sync_ops(space_id, excluded_revision, writer_id, seq)
+  WHERE excluded_revision IS NOT NULL;
+CREATE INDEX idx_sync_ops_chain_ends
+  ON sync_ops(space_id, writer_id, seq)
+  WHERE group_continues = 0;
 CREATE INDEX idx_sync_ops_stored_order ON sync_ops(space_id, stored_order);
 
 -- The people of a space's selected authorization chain. Sync rewrites this table and
@@ -20484,8 +20501,9 @@ CREATE TABLE sync_person_access (
   space_id BLOB NOT NULL,
   person_key BLOB NOT NULL,
   revision INTEGER NOT NULL CHECK (revision >= 1),
-  capabilities INTEGER NOT NULL CHECK (capabilities BETWEEN 0 AND 4294967295), member INTEGER NOT NULL DEFAULT 1
-  CHECK (member IN (0, 1)),
+  capabilities INTEGER NOT NULL CHECK (capabilities BETWEEN 0 AND 4294967295),
+  member INTEGER NOT NULL DEFAULT 1
+    CHECK (member IN (0, 1)),
   PRIMARY KEY (space_id, person_key, revision),
   FOREIGN KEY (space_id, person_key) REFERENCES sync_people(space_id, person_key)
     ON DELETE CASCADE
@@ -20584,11 +20602,13 @@ CREATE TABLE sync_space_closures (
 CREATE TABLE sync_space_joins (
   space_id BLOB PRIMARY KEY NOT NULL REFERENCES sync_spaces(space_id) ON DELETE CASCADE
     CHECK (typeof(space_id) = 'blob' AND length(space_id) = 16),
-  revision INTEGER NOT NULL CHECK (revision >= 1),
-  entry_hash BLOB NOT NULL CHECK (typeof(entry_hash) = 'blob' AND length(entry_hash) = 32)
-, head_nonce BLOB
-  CHECK (head_nonce IS NULL OR (typeof(head_nonce) = 'blob' AND length(head_nonce) = 32)), head_nonce_at_ms INTEGER
-  CHECK ((head_nonce IS NULL) = (head_nonce_at_ms IS NULL))) STRICT, WITHOUT ROWID;
+  entry_hash BLOB NOT NULL CHECK (typeof(entry_hash) = 'blob' AND length(entry_hash) = 32),
+  head_nonce BLOB
+    CHECK (head_nonce IS NULL OR (typeof(head_nonce) = 'blob' AND length(head_nonce) = 32)),
+  head_nonce_at_ms INTEGER
+    CHECK ((head_nonce IS NULL) = (head_nonce_at_ms IS NULL)),
+  revision INTEGER NOT NULL CHECK (revision >= 1)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE sync_space_keys (
   space_id BLOB NOT NULL REFERENCES sync_spaces(space_id) ON DELETE CASCADE,
@@ -20656,10 +20676,12 @@ CREATE TABLE sync_tombstones (
   PRIMARY KEY (table_id, row_key, writer_id, seq),
   FOREIGN KEY (table_id, row_key) REFERENCES sync_rows(table_id, row_key) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX idx_sync_tombstones_redirect ON sync_tombstones(table_id, replaced_by)
-    WHERE replaced_by IS NOT NULL;
-CREATE INDEX idx_sync_tombstones_cause ON sync_tombstones(cause_table, cause_row)
-    WHERE cause_table IS NOT NULL;
+CREATE INDEX idx_sync_tombstones_redirect
+  ON sync_tombstones(table_id, replaced_by)
+  WHERE replaced_by IS NOT NULL;
+CREATE INDEX idx_sync_tombstones_cause
+  ON sync_tombstones(cause_table, cause_row)
+  WHERE cause_table IS NOT NULL;
 
 CREATE TABLE sync_unique_class_rules (
   singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
@@ -20786,7 +20808,7 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
--- 13. Collaboration: Shared space members and agents, invitations, acceptances, and the person mailbox.
+-- 13. Collaboration: Shared space members and agents, invitations, acceptances, and the mailbox.
 
 CREATE TABLE collaboration_agent_grants (
   space_id TEXT NOT NULL CHECK (length(space_id) = 32 AND space_id NOT GLOB '*[^0-9a-f]*'),
@@ -20805,40 +20827,43 @@ CREATE TABLE collaboration_agent_grants (
           OR (length(grantee) = 39 AND substr(grantee, 1, 7) = 'person:')
       )
   ),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   ceiling TEXT NOT NULL CHECK (ceiling IN ('talk', 'read', 'ask')),
   revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
-  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, person_id, agent_id, grantee)
 ) STRICT;
 CREATE UNIQUE INDEX idx_collaboration_agent_grants_sync_key ON collaboration_agent_grants(sync_key);
 
--- Each person's own arrangement of a project or shared root in their sidebar. The key is the root's id and no
--- reference ties it to the root, so the row of a root of any kind fits.
+-- Each person's own arrangement of a project or shared root in their sidebar. The key is the
+-- root's id and no reference ties it to the root, so the row of a root of any kind fits.
 CREATE TABLE collaboration_placements (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
   group_id TEXT REFERENCES project_groups(id) ON DELETE SET NULL,
-  order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
   hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
   pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 ) STRICT;
-CREATE INDEX idx_collaboration_placements_group_order ON collaboration_placements(group_id, order_key, id);
+CREATE INDEX idx_collaboration_placements_group_order
+  ON collaboration_placements(group_id, order_key, id);
 
 CREATE TABLE collaboration_scope_context (
   space_id TEXT NOT NULL CHECK (length(space_id) = 32 AND space_id NOT GLOB '*[^0-9a-f]*'),
   position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 3),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   kind TEXT NOT NULL CHECK (kind IN ('project', 'notes_folder')),
   title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
   icon TEXT CHECK (icon IS NULL OR length(icon) <= 128),
   color INTEGER CHECK (color IS NULL OR color BETWEEN 0 AND 31),
-  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, position)
 ) STRICT;
-CREATE UNIQUE INDEX idx_collaboration_scope_context_sync_key ON collaboration_scope_context(sync_key);
+CREATE UNIQUE INDEX idx_collaboration_scope_context_sync_key
+  ON collaboration_scope_context(sync_key);
 
--- Device-only places in the tree for shared roots whose project or folder this person cannot see. Never sealed, never
--- sent: each device derives its own from the space context that members publish.
+-- Device-only places in the tree for shared roots whose project or folder this person cannot see.
+-- Never sealed, never sent: each device derives its own from the space context that members
+-- publish.
 CREATE TABLE collaboration_shells (
   root_id TEXT PRIMARY KEY CHECK (trim(root_id) <> '' AND length(root_id) <= 128),
   root_kind TEXT NOT NULL CHECK (root_kind IN ('notes_folder', 'notes_page', 'chat_channel')),
@@ -20861,10 +20886,10 @@ CREATE TABLE collaboration_space_agents (
       AND substr(agent_id, 42, 1) = ':'
       AND substr(agent_id, 43) NOT GLOB '*[^0-9a-f]*'
   ),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 40),
   hue INTEGER NOT NULL CHECK (hue BETWEEN 0 AND 359),
   provider_label TEXT NOT NULL CHECK (length(trim(provider_label)) BETWEEN 1 AND 40),
-  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, person_id, agent_id)
 ) STRICT;
 CREATE UNIQUE INDEX idx_collaboration_space_agents_sync_key ON collaboration_space_agents(sync_key);
@@ -20872,14 +20897,17 @@ CREATE UNIQUE INDEX idx_collaboration_space_agents_sync_key ON collaboration_spa
 CREATE TABLE collaboration_space_members (
   space_id TEXT NOT NULL CHECK (length(space_id) = 32 AND space_id NOT GLOB '*[^0-9a-f]*'),
   person_id TEXT NOT NULL CHECK (length(person_id) = 39 AND substr(person_id, 1, 7) = 'person:'),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 40),
   hue INTEGER NOT NULL CHECK (hue BETWEEN 0 AND 359),
-  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128), full_name TEXT NOT NULL DEFAULT ''
-  CHECK (length(full_name) <= 50), card TEXT NOT NULL DEFAULT ''
-  CHECK (length(card) <= 944),
+  full_name TEXT NOT NULL DEFAULT ''
+    CHECK (length(full_name) <= 50),
+  card TEXT NOT NULL DEFAULT ''
+    CHECK (length(card) <= 944),
   PRIMARY KEY (space_id, person_id)
 ) STRICT;
-CREATE UNIQUE INDEX idx_collaboration_space_members_sync_key ON collaboration_space_members(sync_key);
+CREATE UNIQUE INDEX idx_collaboration_space_members_sync_key
+  ON collaboration_space_members(sync_key);
 
 CREATE TABLE collaboration_acceptances (
   invitation_id BLOB PRIMARY KEY NOT NULL
@@ -20898,9 +20926,11 @@ CREATE TABLE collaboration_code_offers (
   title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 160),
   capabilities INTEGER NOT NULL CHECK (capabilities BETWEEN 0 AND 4294967295),
   access_end_ms INTEGER,
-  lapses_at_ms INTEGER NOT NULL
-, invitation_id BLOB
-  CHECK (invitation_id IS NULL OR (typeof(invitation_id) = 'blob' AND length(invitation_id) = 16)), expires_at_ms INTEGER NOT NULL DEFAULT 0) STRICT, WITHOUT ROWID;
+  lapses_at_ms INTEGER NOT NULL,
+  invitation_id BLOB
+    CHECK (invitation_id IS NULL OR (typeof(invitation_id) = 'blob' AND length(invitation_id) = 16)),
+  expires_at_ms INTEGER NOT NULL DEFAULT 0
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE collaboration_declined_transfer_offers (
   space_id BLOB PRIMARY KEY NOT NULL CHECK (typeof(space_id) = 'blob' AND length(space_id) = 16),
@@ -20913,10 +20943,11 @@ CREATE TABLE collaboration_mailbox (
   relay_address TEXT NOT NULL CHECK (length(relay_address) BETWEEN 1 AND 64),
   relay_pin BLOB NOT NULL CHECK (typeof(relay_pin) = 'blob' AND length(relay_pin) = 32),
   mailbox_id BLOB NOT NULL CHECK (typeof(mailbox_id) = 'blob' AND length(mailbox_id) = 16),
-  read_through INTEGER NOT NULL CHECK (read_through >= 0)
-, seen BLOB NOT NULL DEFAULT x'' CHECK (
-  typeof(seen) = 'blob' AND length(seen) <= 98304 AND length(seen) % 24 = 0
-)) STRICT;
+  read_through INTEGER NOT NULL CHECK (read_through >= 0),
+  seen BLOB NOT NULL DEFAULT x'' CHECK (
+    typeof(seen) = 'blob' AND length(seen) <= 98304 AND length(seen) % 24 = 0
+  )
+) STRICT;
 
 CREATE TABLE collaboration_mailbox_deferred (
   message_id BLOB PRIMARY KEY NOT NULL CHECK (typeof(message_id) = 'blob' AND length(message_id) = 16),
@@ -20936,7 +20967,7 @@ CREATE TABLE collaboration_private_admissions (
   PRIMARY KEY (conversation_id, person_key)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_collaboration_private_admissions_person
-ON collaboration_private_admissions(person_key, conversation_id);
+  ON collaboration_private_admissions(person_key, conversation_id);
 
 CREATE TABLE collaboration_records (
   key TEXT PRIMARY KEY NOT NULL CHECK (length(key) <= 41),
@@ -20962,7 +20993,8 @@ CREATE TABLE collaboration_transfer_offers (
   expires_at_ms INTEGER NOT NULL CHECK (expires_at_ms > offered_at_ms),
   state TEXT NOT NULL CHECK (state IN ('open', 'accepted')),
   taking_device_id TEXT CHECK (taking_device_id IS NULL OR length(CAST(taking_device_id AS BLOB)) BETWEEN 1 AND 160),
-  taking_admin_key BLOB CHECK (taking_admin_key IS NULL OR (typeof(taking_admin_key) = 'blob' AND length(taking_admin_key) = 32)), taking_endpoints TEXT CHECK (taking_endpoints IS NULL OR (json_valid(taking_endpoints) AND json_type(taking_endpoints) = 'array')),
+  taking_admin_key BLOB CHECK (taking_admin_key IS NULL OR (typeof(taking_admin_key) = 'blob' AND length(taking_admin_key) = 32)),
+  taking_endpoints TEXT CHECK (taking_endpoints IS NULL OR (json_valid(taking_endpoints) AND json_type(taking_endpoints) = 'array')),
   CHECK ((state = 'accepted') = (taking_device_id IS NOT NULL AND taking_admin_key IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_collaboration_transfer_offers_space ON collaboration_transfer_offers (space_id);

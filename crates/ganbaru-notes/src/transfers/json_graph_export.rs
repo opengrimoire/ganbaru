@@ -323,13 +323,7 @@ fn should_skip_table(name: &str) -> bool {
     name.starts_with("notes_search_fts")
         || name.starts_with("notes_history_")
         || name.starts_with("notes_project_history_")
-        || matches!(
-            name,
-            "notes_search_dirty"
-                | "notes_blocks_next"
-                | "notes_pages_next"
-                | "notes_page_history_snapshots_next"
-        )
+        || name == "notes_search_dirty"
 }
 
 fn table_family(name: &str) -> TableFamily {

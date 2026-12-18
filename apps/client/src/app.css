@@ -231,6 +231,8 @@
   --visual-viewport-width: 100vw;
   --visual-viewport-height: 100vh;
   --visual-viewport-full-height: 100vh;
+  /* What the keyboard takes from a lifted surface. A surface drawing its color this far below itself stays solid while the keyboard hides, which Android before 11 reports only once it has gone. */
+  --keyboard-skirt-height: calc(var(--visual-viewport-full-height) - var(--keyboard-surface-height));
   --visual-viewport-offset-top: 0px;
   --visual-viewport-offset-left: 0px;
   --mobile-topbar-h: 48px;

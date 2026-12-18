@@ -317,9 +317,10 @@
   const overlayStyle = $derived(mobileLayout
     ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);"
     : "");
-  // On phones the note color runs under the status and navigation bars, so the dialog takes the safe area as padding.
+  // On phones the note color runs under the status and navigation bars, so the dialog takes the safe area as padding. The
+  // shadow continues the color under the keyboard, so a hiding keyboard shows the note and not what is behind it.
   const dialogStyle = $derived(mobileLayout
-    ? `${modalStyle} width: 100%; height: 100%; padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);`
+    ? `${modalStyle} width: 100%; height: 100%; padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left); box-shadow: 0 var(--keyboard-skirt-height) 0 0 var(--quick-editor-bg);`
     : `${modalStyle} height: min(560px, calc(100dvh - 1rem));`);
   const editedAt = $derived(persisted?.updatedAt ?? null);
 

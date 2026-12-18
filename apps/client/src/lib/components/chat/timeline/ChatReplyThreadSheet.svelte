@@ -77,12 +77,12 @@
   .thread-sheet-frame { position:fixed; z-index:50; top:var(--visual-viewport-offset-top); left:var(--visual-viewport-offset-left); width:var(--visual-viewport-width); height:calc(var(--visual-viewport-full-height) - var(--safe-area-bottom)); overflow:clip; pointer-events:none; }
   .thread-sheet-backdrop { position:absolute; inset:0; pointer-events:auto; }
   /* The area the sheet may fill, ending above the keyboard; the sheet rests on its bottom edge. */
-  .thread-sheet-track { position:absolute; top:calc(var(--safe-area-top) + 0.5rem); right:var(--safe-area-right); bottom:calc(var(--visual-viewport-full-height) - var(--keyboard-surface-height)); left:var(--safe-area-left); pointer-events:none; }
+  .thread-sheet-track { position:absolute; top:calc(var(--safe-area-top) + 0.5rem); right:var(--safe-area-right); bottom:var(--keyboard-skirt-height); left:var(--safe-area-left); pointer-events:none; }
   /*
    * The sheet's color continued under the keyboard. Android before 11 reports the keyboard only after it has gone and
    * then slides the composer down on its own, so this keeps the sheet solid there instead of showing the channel.
    */
-  .thread-sheet-skirt { position:absolute; top:100%; right:0; left:0; height:calc(var(--visual-viewport-full-height) - var(--keyboard-surface-height)); background:var(--cal-bg); pointer-events:none; }
+  .thread-sheet-skirt { position:absolute; top:100%; right:0; left:0; height:var(--keyboard-skirt-height); background:var(--cal-bg); pointer-events:none; }
   /*
    * The sheet keeps its own compositor layer: without it, Android WebView drops the sheet's paint for a frame when a
    * settle ends over a scrollable thread, showing the channel through it. Opacity, unlike a transform, keeps fixed

@@ -647,7 +647,7 @@
    * Android before 11 reports the keyboard only after it has gone, so this keeps the open sheet solid while it catches
    * up instead of showing the calendar.
    */
-  const SHEET_SKIRT_SHADOW = "0 calc(var(--visual-viewport-full-height) - var(--keyboard-surface-height)) 0 0 var(--panel-bg)";
+  const SHEET_SKIRT_SHADOW = "0 var(--keyboard-skirt-height) 0 0 var(--panel-bg)";
   const panelPositionReady = $derived(geometry.positionReady && (!mobileLayout || sheet.ready));
 
 

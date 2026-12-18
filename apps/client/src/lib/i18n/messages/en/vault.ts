@@ -173,7 +173,7 @@ export const vaultSetup = {
     disconnected: "The extension connected before, so open your browser to reconnect it.",
     checkAgain: "Check again",
     sceneDescription:
-      "A short animation of a browser, where a new tab is opened, the extensions page is reached from the menu, developer mode is turned on, the extension folder is loaded, and Ganbaru is turned on in the list of extensions.",
+      "A short animation of a browser, where the extensions page is reached from the menu in a new tab, developer mode is turned on, the extension folder is loaded, and Ganbaru is turned on in the list of extensions.",
     scene: {
       title: "Extensions",
       newTab: "New tab",

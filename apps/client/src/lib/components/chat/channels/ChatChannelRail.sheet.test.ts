@@ -103,7 +103,7 @@ describe("ChatChannelRail on phones", () => {
     expect(document.querySelector('.section-context-menu[role="menu"]')?.getAttribute("aria-label")).toBe("Channels");
   });
 
-  it("opens channel actions as a touch hold lifts the row, keeps them on a still release, and drags once the finger moves", async () => {
+  it("opens channel actions when a touch hold ends without moving, and drags instead once the finger moves", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     component = mount(ChatChannelRail, {
       target,
@@ -121,8 +121,6 @@ describe("ChatChannelRail on phones", () => {
 
     touch(general, "pointerdown", 10);
     vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS);
-    await tick();
-    expect(document.querySelector('.channel-context-menu[role="menu"]')?.getAttribute("aria-label")).toBe("general");
     touch(window, "pointermove", 14);
     touch(window, "pointerup", 14);
     await tick();
@@ -139,18 +137,14 @@ describe("ChatChannelRail on phones", () => {
 
     touch(general, "pointerdown", 10);
     vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS);
-    await tick();
-    expect(document.querySelector(".channel-context-menu")).not.toBeNull();
     touch(window, "pointermove", 60);
-    await tick();
-    expect(document.querySelector(".channel-context-menu")).toBeNull();
     touch(window, "pointerup", 60);
     await tick();
     expect(document.querySelector(".channel-context-menu")).toBeNull();
     expect(readChatSidebarSections("project-1")[0]?.channelIds).toEqual(["channel-design", "channel-general"]);
   });
 
-  it("opens section actions as a touch hold lifts a section heading in the custom order", async () => {
+  it("opens section actions when a touch hold on a section heading ends without moving in the custom order", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     saveChatSidebarSections("project-1", [
       { id: "section-design", name: "Design", collapsed: false, channelIds: ["channel-design"] },
@@ -172,8 +166,6 @@ describe("ChatChannelRail on phones", () => {
 
       touch(design, "pointerdown", 10);
       vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS);
-      await tick();
-      expect(document.querySelector('.section-context-menu[role="menu"]')?.getAttribute("aria-label")).toBe("Design");
       touch(window, "pointermove", 13);
       touch(window, "pointerup", 13);
       await tick();

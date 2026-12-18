@@ -47,7 +47,6 @@
     type NotesNavigationPoint,
     type NotesNavigationRect,
   } from "$lib/notes/navigation/drag-motion";
-  import type { NotesRowActionsRequest } from "$lib/notes/navigation/row-actions";
   import {
     notesNavigationReorderBand,
     notesNavigationReorderedKeys,
@@ -169,7 +168,7 @@
     sourceElement: HTMLElement;
     /** A touch lifts the row only after a stationary hold, so earlier movement keeps scrolling the list. */
     hold: boolean;
-    /** Whether that hold has opened the row actions; moving on from it closes them and drags the row. */
+    /** Whether that hold lifted the row and the finger still rests on it; a release then opens the row actions. */
     held: boolean;
   }
 
@@ -638,7 +637,7 @@
         return;
       }
       pending.held = true;
-      requestNavigationRowActions(pending.item, true);
+      beginNavigationPointerDrag(pending);
     });
   }
 
@@ -647,15 +646,15 @@
     if (!pending || pending.pointerId !== event.pointerId) return;
     const position = { x: event.clientX, y: event.clientY };
     if (!draggingNavigationItem) {
-      if (pending.hold) {
-        // Before the hold, movement scrolls the list; after it, moving past the slop drags the row.
-        if (!pending.held || !touchMovedBeyondSlop(event.clientX - pending.startX, event.clientY - pending.startY)) return;
-        requestNavigationRowActions(pending.item, false);
-      } else {
-        const distance = Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY);
-        if (distance < navigationPointerDragThresholdPx) return;
-      }
+      // Before its hold lifts the row, a touch scrolls the list.
+      if (pending.hold) return;
+      const distance = Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY);
+      if (distance < navigationPointerDragThresholdPx) return;
       beginNavigationPointerDrag(pending);
+    }
+    if (pending.held) {
+      if (!touchMovedBeyondSlop(event.clientX - pending.startX, event.clientY - pending.startY)) return;
+      pending.held = false;
     }
     event.preventDefault();
     navigationPointerPosition = position;
@@ -689,15 +688,15 @@
     if (!pending || pending.pointerId !== event.pointerId) return;
     const source = draggingNavigationItem;
     pendingNavigationPointerDrag = null;
-    if (!source) {
-      // A still hold opened the row actions, which stay open after the release.
-      if (pending.held) {
-        stopNavigationPointerTracking();
-        suppressClickAfterPointerUp();
-      }
+    if (!source) return;
+    event.preventDefault();
+    if (pending.held) {
+      stopNavigationPointerTracking();
+      suppressClickAfterPointerUp();
+      returnNavigationDragCard();
+      requestNavigationRowActions(source);
       return;
     }
-    event.preventDefault();
     const reorder = explorerReorderAtPoint(event.clientX, event.clientY);
     if (reorder) {
       stopNavigationPointerTracking();
@@ -806,19 +805,20 @@
   let navigationDropResolution = $state<NotesNavigationDropResolution | null>(null);
   let navigationReorder = $state.raw<NavigationReorder | null>(null);
   let navigationFolderOpenTimer: number | null = null;
-  /** The latest request to open or close the actions of a row, which a touch hold on the row makes. */
-  let navigationRowActions = $state.raw<{ item: NotesNavigationDragItem; request: NotesRowActionsRequest } | null>(null);
+  /** The row whose actions a still touch hold asked to open, numbered so each request applies once. */
+  let navigationRowActions = $state.raw<{ item: NotesNavigationDragItem; sequence: number } | null>(null);
   let navigationRowActionsSequence = 0;
 
-  function requestNavigationRowActions(item: NotesNavigationDragItem, open: boolean): void {
+  function requestNavigationRowActions(item: NotesNavigationDragItem): void {
     navigationRowActionsSequence += 1;
-    navigationRowActions = { item, request: { open, sequence: navigationRowActionsSequence } };
+    navigationRowActions = { item, sequence: navigationRowActionsSequence };
   }
 
-  function navigationRowActionsFor(item: NotesNavigationDragItem): NotesRowActionsRequest | null {
+  function navigationRowActionsFor(item: NotesNavigationDragItem): number {
     const actions = navigationRowActions;
-    return actions?.item.kind === item.kind && actions.item.id === item.id ? actions.request : null;
+    return actions?.item.kind === item.kind && actions.item.id === item.id ? actions.sequence : 0;
   }
+
   let navigationAutoScrollFrame: number | null = null;
   let navigationDragCard = $state<NavigationDragCardState | null>(null);
   let navigationDragCardSequence = 0;

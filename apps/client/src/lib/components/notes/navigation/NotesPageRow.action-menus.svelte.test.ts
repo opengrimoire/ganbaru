@@ -3,7 +3,6 @@
 import { mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRichText } from "$lib/notes/blocks/factory";
-import type { NotesRowActionsRequest } from "$lib/notes/navigation/row-actions";
 import type { NotesFolder, NotesPage } from "$lib/notes/types";
 import NotesFolderRow from "./NotesFolderRow.svelte";
 import NotesPageRow from "./NotesPageRow.svelte";
@@ -114,7 +113,7 @@ describe("Notes row action menus", () => {
     await expectToggle();
   });
 
-  it("opens and closes the page and folder menus on requests from the explorer, applying each request once", async () => {
+  it("opens the page and folder menus on requests from the explorer, applying each request once", async () => {
     target = document.createElement("div");
     document.body.append(target);
     const pageProps = $state({
@@ -135,28 +134,26 @@ describe("Notes row action menus", () => {
       onMove: vi.fn(),
       onArchive: vi.fn(),
       onTrash: vi.fn(),
-      actionsRequest: null as NotesRowActionsRequest | null,
+      actionsRequest: 0,
     });
     component = mount(NotesPageRow, { target, props: pageProps });
     await tick();
     expect(target.querySelector('[role="menu"]')).toBeNull();
 
-    pageProps.actionsRequest = { open: true, sequence: 1 };
+    pageProps.actionsRequest = 1;
     await tick();
     expect(target.querySelector('[role="menu"]')).not.toBeNull();
 
     target.querySelector<HTMLButtonElement>(".explorer-row-action")?.click();
     await tick();
     expect(target.querySelector('[role="menu"]')).toBeNull();
-    pageProps.actionsRequest = { ...pageProps.actionsRequest };
-    await tick();
-    expect(target.querySelector('[role="menu"]')).toBeNull();
 
-    pageProps.actionsRequest = { open: true, sequence: 2 };
+    pageProps.actionsRequest = 2;
     await tick();
-    pageProps.actionsRequest = { open: false, sequence: 3 };
+    expect(target.querySelector('[role="menu"]')).not.toBeNull();
+    pageProps.actionsRequest = 0;
     await tick();
-    expect(target.querySelector('[role="menu"]')).toBeNull();
+    expect(target.querySelector('[role="menu"]')).not.toBeNull();
 
     await unmount(component);
     const folderProps = $state({
@@ -172,13 +169,13 @@ describe("Notes row action menus", () => {
       onRename: vi.fn(),
       onMove: vi.fn(),
       onDelete: vi.fn(),
-      actionsRequest: { open: true, sequence: 3 } as NotesRowActionsRequest | null,
+      actionsRequest: 3,
     });
     component = mount(NotesFolderRow, { target, props: folderProps });
     await tick();
     // A request older than the row belongs to an earlier copy of it.
     expect(target.querySelector('[role="menu"]')).toBeNull();
-    folderProps.actionsRequest = { open: true, sequence: 4 };
+    folderProps.actionsRequest = 4;
     await tick();
     expect(target.querySelector('[role="menu"]')).not.toBeNull();
   });

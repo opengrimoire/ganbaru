@@ -13,18 +13,14 @@ let commits: [string, number][];
 let cleanups: (() => void)[];
 
 /** Render one evenly spaced item per id along `axis`, each pressed directly, and return the drag. */
-function mountList(
-  ids: string[],
-  axis: SortableAxis,
-  hold: { onHold?: (id: string) => void; onHoldMove?: (id: string) => void } = {},
-) {
+function mountList(ids: string[], axis: SortableAxis, onHoldRelease?: (id: string) => void) {
   const drag = createSortableDrag({
     getIds: () => ids,
     commit: (id, targetIndex) => {
       commits.push([id, targetIndex]);
     },
     touchHold: true,
-    ...hold,
+    onHoldRelease,
     axis,
   });
   for (const id of ids) {
@@ -134,22 +130,18 @@ describe("sortable drag along a row", () => {
   });
 });
 
-describe("sortable drag touch hold", () => {
-  it("reports the hold as it lifts, drops nothing on a still release, and reports moving on before a drag", async () => {
-    const events: string[] = [];
-    mountList(["a", "b", "c"], "y", {
-      onHold: (id) => events.push(`hold ${id}`),
-      onHoldMove: (id) => events.push(`move ${id}`),
-    });
+describe("sortable drag touch hold release", () => {
+  it("hands a still hold back as a release instead of a drop, while a moving hold still drags", async () => {
+    const released: string[] = [];
+    mountList(["a", "b", "c"], "y", (id) => released.push(id));
 
     pointer(item("b"), "pointerdown", 20, 80, "touch");
     await vi.advanceTimersByTimeAsync(TOUCH_LONG_PRESS_MS);
-    expect(events).toEqual(["hold b"]);
     pointer(window, "pointermove", 22, 84, "touch");
     pointer(window, "pointerup", 22, 84, "touch");
     await settle();
 
-    expect(events).toEqual(["hold b"]);
+    expect(released).toEqual(["b"]);
     expect(commits).toEqual([]);
 
     pointer(item("b"), "pointerdown", 20, 80, "touch");
@@ -158,7 +150,7 @@ describe("sortable drag touch hold", () => {
     pointer(window, "pointerup", 20, 20, "touch");
     await settle();
 
-    expect(events).toEqual(["hold b", "hold b", "move b"]);
+    expect(released).toEqual(["b"]);
     expect(commits).toEqual([["b", 0]]);
   });
 });

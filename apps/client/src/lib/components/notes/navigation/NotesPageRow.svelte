@@ -26,7 +26,6 @@
     recordInlineRenameValue,
     stepInlineRenameHistory,
   } from "$lib/notes/history/inline-rename-history";
-  import type { NotesRowActionsRequest } from "$lib/notes/navigation/row-actions";
   import type { NotesDestinationPickerTarget } from "$lib/notes/pages/destination-picker";
   import {
     notesRowContextMenuGeometry,
@@ -96,7 +95,7 @@
     showDisclosure = true,
     highlightRequestId = 0,
     navigationDragging = false,
-    actionsRequest = null,
+    actionsRequest = 0,
     navigationDropState = "none",
     onNavigationDragStart = undefined,
     onNavigationDragEnd = undefined,
@@ -142,8 +141,8 @@
     showDisclosure?: boolean;
     highlightRequestId?: number;
     navigationDragging?: boolean;
-    /** Opens or closes the row actions from the explorer, as a touch hold on the row does. */
-    actionsRequest?: NotesRowActionsRequest | null;
+    /** Opens the row actions each time this changes to a new number, as a still touch hold does on release; 0 asks for nothing. */
+    actionsRequest?: number;
     navigationDropState?: "none" | "valid" | "invalid";
     onNavigationDragStart?: (event: DragEvent) => void;
     onNavigationDragEnd?: (event: DragEvent) => void;
@@ -368,12 +367,12 @@
   }
 
   // A request made before the row mounted belongs to an earlier copy of it.
-  let appliedActionsRequest = untrack(() => actionsRequest?.sequence ?? 0);
+  let appliedActionsRequest = untrack(() => actionsRequest);
   $effect(() => {
     const request = actionsRequest;
-    if (!request || request.sequence === appliedActionsRequest) return;
-    appliedActionsRequest = request.sequence;
-    untrack(() => (request.open ? openMenuAtRow() : closeMenu()));
+    if (request === appliedActionsRequest) return;
+    appliedActionsRequest = request;
+    if (request !== 0) untrack(openMenuAtRow);
   });
 
   /** Open the row actions below the row, as a touch hold does. */

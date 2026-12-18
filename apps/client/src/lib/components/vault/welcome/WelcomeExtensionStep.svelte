@@ -65,7 +65,14 @@
           onRetry={checkAgain}
         />
       {:else if view === "connected"}
-        <Notice icon={CircleCheck} role="status" copy={false} message={t("vaultSetup.extension.installed")} />
+        <Notice
+          icon={CircleCheck}
+          role="status"
+          copy={false}
+          message={t("vaultSetup.extension.installed")}
+          onRetry={checkAgain}
+          retryLabel={t("vaultSetup.extension.checkAgain")}
+        />
       {:else}
         <Notice
           icon={CircleDashed}

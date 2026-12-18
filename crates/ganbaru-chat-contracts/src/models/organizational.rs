@@ -831,6 +831,12 @@ mod tests {
                 "kind": "review",
                 "projectId": "project:alpha",
                 "projectName": "Alpha",
+                "projectPicture": {
+                    "color": 4,
+                    "iconName": "sprout",
+                    "iconShown": true,
+                    "image": null
+                },
                 "channelId": "channel:general",
                 "channelName": "general",
                 "replyThreadId": "reply-thread:review",

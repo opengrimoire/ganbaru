@@ -84,6 +84,15 @@ html[data-shell="mobile"] {
 }
 
 /*
+ * Continues the color of a phone surface that fills the screen under the soft keyboard. Android before 11 reports the
+ * keyboard only once it has gone, so without this a hiding keyboard shows what is behind the surface until the surface
+ * has slid down. Place it on the element that paints the color; a shadow is not clipped by the element's own overflow.
+ */
+@utility keyboard-skirt {
+  box-shadow: 0 var(--keyboard-skirt-height) 0 0 var(--keyboard-skirt-color, var(--background));
+}
+
+/*
  * Square corners for a floating surface and its rows, used only by the title bar's right-click menus. Both radii are
  * set because the row radius resolves at the root, so overriding the surface radius alone would leave rows rounded.
  */

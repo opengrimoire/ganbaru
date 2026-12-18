@@ -397,7 +397,7 @@
     aria-modal="true"
     aria-label={t("settings.title")}
     tabindex="-1"
-    class="fixed inset-0 z-80 flex flex-col bg-background text-foreground outline-none"
+    class="keyboard-skirt fixed inset-0 z-80 flex flex-col bg-background text-foreground outline-none"
     style="padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
   >
     {#if mobileSectionOpen}

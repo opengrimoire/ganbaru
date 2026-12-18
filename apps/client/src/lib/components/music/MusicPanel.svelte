@@ -1232,7 +1232,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     hidden={!visible || !builderOpen}
-    class={cn("fixed z-70", mobilePresentation ? "bg-background" : "inset-0 flex items-center justify-center p-2")}
+    class={cn("fixed z-70", mobilePresentation ? "keyboard-skirt bg-background" : "inset-0 flex items-center justify-center p-2")}
     style={mobilePresentation ? mobileBuilderPanelStyle : undefined}
     onpointerdown={builderBackdropPress.start}
     onclick={(event) => { if (!mobilePresentation && event.target === event.currentTarget && builderBackdropPress.isClick(event)) closePlaylistBuilder(); }}

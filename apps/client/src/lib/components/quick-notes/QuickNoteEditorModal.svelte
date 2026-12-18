@@ -318,9 +318,9 @@
     ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);"
     : "");
   // On phones the note color runs under the status and navigation bars, so the dialog takes the safe area as padding. The
-  // shadow continues the color under the keyboard, so a hiding keyboard shows the note and not what is behind it.
+  // skirt continues the color under the keyboard, so a hiding keyboard shows the note and not what is behind it.
   const dialogStyle = $derived(mobileLayout
-    ? `${modalStyle} width: 100%; height: 100%; padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left); box-shadow: 0 var(--keyboard-skirt-height) 0 0 var(--quick-editor-bg);`
+    ? `${modalStyle} width: 100%; height: 100%; padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left); --keyboard-skirt-color: var(--quick-editor-bg);`
     : `${modalStyle} height: min(560px, calc(100dvh - 1rem));`);
   const editedAt = $derived(persisted?.updatedAt ?? null);
 
@@ -1423,7 +1423,7 @@
 >
   <div
     bind:this={dialog}
-    class={mobileLayout ? "quick-note-editor relative isolate flex min-h-0 flex-col overflow-hidden outline-none" : "quick-note-editor surface-dialog relative isolate flex min-h-0 w-[min(540px,calc(100vw-1rem))] flex-col overflow-hidden outline-none"}
+    class={mobileLayout ? "quick-note-editor keyboard-skirt relative isolate flex min-h-0 flex-col overflow-hidden outline-none" : "quick-note-editor surface-dialog relative isolate flex min-h-0 w-[min(540px,calc(100vw-1rem))] flex-col overflow-hidden outline-none"}
     style={dialogStyle}
     role="dialog"
     aria-modal="true"

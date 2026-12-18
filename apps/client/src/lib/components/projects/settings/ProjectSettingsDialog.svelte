@@ -120,7 +120,7 @@
   <div
     bind:this={dialog}
     class={mobileLayout
-      ? "project-settings-dialog relative z-10 flex size-full flex-col bg-card pt-(--safe-area-top) pr-(--safe-area-right) pb-(--safe-area-bottom) pl-(--safe-area-left) outline-none"
+      ? "project-settings-dialog keyboard-skirt relative z-10 flex size-full flex-col bg-card [--keyboard-skirt-color:var(--card)] pt-(--safe-area-top) pr-(--safe-area-right) pb-(--safe-area-bottom) pl-(--safe-area-left) outline-none"
       : "project-settings-dialog surface-dialog relative z-10 flex h-[min(46rem,100%)] w-full max-w-xl flex-col overflow-hidden outline-none max-sm:size-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0"}
     role="dialog"
     aria-modal="true"

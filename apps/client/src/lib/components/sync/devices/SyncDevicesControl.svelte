@@ -353,7 +353,7 @@
 
   {#if mobileAddDevice}
     <div
-      class="fixed inset-0 z-80 bg-background text-foreground"
+      class="keyboard-skirt fixed inset-0 z-80 bg-background text-foreground"
       role="dialog"
       aria-modal="true"
       aria-label={t("syncDevices.androidOnboardingTitle")}

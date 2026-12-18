@@ -66,10 +66,13 @@
   /** The widths of the other extensions' names, as fractions of their room. */
   const NAME_WIDTHS = [0.55, 0.4, 0.7, 0.5, 0.62];
   /** The widths of the text lines of the site the browser starts on, and of the folder dialog's places. */
-  const SITE_LINES = [1, 0.92, 0.97, 0.6, 0.95, 0.88, 0.4];
+  const SITE_LINES = [1, 0.92, 0.97, 0.6, 0.4];
   const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65, 0.45];
   /** How many shortcuts the new tab page shows. */
   const NEW_TAB_SHORTCUTS = 4;
+  /** The widths of the browser's menu and its submenu, which fit side by side on the narrowest canvas. */
+  const MENU_W = { narrow: 140, wide: 190 };
+  const SUBMENU_W = { narrow: 176, wide: 190 };
   /** The folder dialog's widest size, in pixels. */
   const DIALOG_MAX_W = 420;
   /** Apple's windows keep their controls on the left; other systems keep them on the right. */
@@ -88,9 +91,8 @@
   const frame = $derived(extensionSceneFrame(elapsed));
   const hovered = (target: string) => welcomeCursorOn(EXTENSION_CURSOR, elapsed, target);
   const pageTitle = $derived(frame.page === "extensions" ? t("vaultSetup.extension.scene.title") : t("vaultSetup.extension.scene.newTab"));
-  /** The menu and its submenu fit side by side on the narrowest canvas. */
-  const menuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? 190 : 148);
-  const SUBMENU_W = 168;
+  const menuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? MENU_W.wide : MENU_W.narrow);
+  const submenuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? SUBMENU_W.wide : SUBMENU_W.narrow);
   const dialogW = $derived(Math.min(DIALOG_MAX_W, canvasW - 24));
   const newTabCaret = $derived(frame.menu === 0 && filmCaretOn(elapsed, EXTENSION_BEATS.newTabTap));
 </script>
@@ -158,7 +160,7 @@
         <!-- The site the browser was on, whose tab stays behind the new one. -->
         <span
           class={[
-            "flex h-6 max-w-32 min-w-0 flex-1 items-center gap-1.5 rounded-t-md px-2",
+            "flex h-6 w-32 min-w-0 items-center gap-1.5 rounded-t-md px-2",
             frame.page === "site" ? "bg-background" : "text-muted-foreground",
           ]}
         >
@@ -168,7 +170,7 @@
         </span>
         {#if frame.page !== "site"}
           {@const TabIcon = frame.page === "extensions" ? Puzzle : Globe}
-          <span class="flex h-6 max-w-32 min-w-0 flex-1 items-center gap-1.5 rounded-t-md bg-background px-2 text-[10px]">
+          <span class="flex h-6 w-32 min-w-0 items-center gap-1.5 rounded-t-md bg-background px-2 text-[10px]">
             <TabIcon size={11} strokeWidth={1.8} class="shrink-0" />
             <span class="min-w-0 flex-1 truncate">{pageTitle}</span>
             <X size={10} strokeWidth={1.8} class="shrink-0 opacity-60" />
@@ -294,9 +296,9 @@
         </div>
 
         {#if frame.page === "site"}
-          <div class="absolute inset-0 flex justify-center bg-background p-6">
+          <div class="absolute inset-0 flex justify-center overflow-hidden bg-background p-6">
             <div class="flex w-full max-w-96 flex-col gap-3">
-              <span class="h-4 w-3/5 rounded-full bg-foreground/20"></span>
+              <span class="h-4 w-3/5 shrink-0 rounded-full bg-foreground/20"></span>
               <span class="h-24 shrink-0 rounded-lg bg-foreground/8"></span>
               {#each SITE_LINES as lineWidth, index (index)}
                 <span class="h-2 shrink-0 rounded-full bg-foreground/10" style:width={`${lineWidth * 100}%`}></span>
@@ -343,7 +345,7 @@
           )}
           <div
             class="absolute -top-1 right-full rounded-lg border border-border bg-background py-1 shadow-lg"
-            style:width={`${SUBMENU_W}px`}
+            style:width={`${submenuW}px`}
             style:opacity={frame.submenu}
           >
             <div data-cursor={EXTENSION_CURSOR_TARGETS.manage}>

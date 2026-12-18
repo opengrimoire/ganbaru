@@ -7,9 +7,9 @@ const B = EXTENSION_BEATS;
 const T = EXTENSION_CURSOR_TARGETS;
 
 describe("welcome extension scene", () => {
-  it("starts on a site, before any step of the setup", () => {
+  it("starts on an empty new tab, before any step of the setup", () => {
     expect(extensionSceneFrame(0)).toEqual({
-      page: "site", menu: 0, submenu: 0, developer: 0, actions: 0, dialog: 0, picked: false, card: 0, enabled: 0, loadPress: 0, selectPress: 0,
+      page: "newTab", menu: 0, submenu: 0, developer: 0, actions: 0, dialog: 0, picked: false, card: 0, enabled: 0, loadPress: 0, selectPress: 0,
     });
   });
 
@@ -19,8 +19,7 @@ describe("welcome extension scene", () => {
     });
   });
 
-  it("goes from a new tab through the menu to the extensions page", () => {
-    expect(extensionSceneFrame(B.newTabTap).page).toBe("newTab");
+  it("goes from the new tab through the menu to the extensions page", () => {
     expect(extensionSceneFrame(B.manageTap - 1)).toMatchObject({ page: "newTab", menu: 1, submenu: 1 });
     expect(extensionSceneFrame(B.manageTap).page).toBe("extensions");
   });
@@ -28,7 +27,6 @@ describe("welcome extension scene", () => {
   it("rests the pointer on the control of each step as it happens", () => {
     expect(welcomeCursorScriptOrdered(EXTENSION_CURSOR)).toBe(true);
     const steps: [number, string][] = [
-      [B.newTabTap, T.newTab],
       [B.menuTap, T.menu],
       [B.submenuHover, T.submenu],
       [B.manageTap, T.manage],

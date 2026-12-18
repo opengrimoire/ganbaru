@@ -1,23 +1,22 @@
 /**
- * Timing for the welcome scene about the browser extension, which plays the whole setup: the pointer opens a new tab,
- * reaches the extensions page through the browser's menu, turns on developer mode, loads the extension's folder, and
- * turns Ganbaru on in the list. Every moment is derived from the milliseconds elapsed since the scene started, so a
- * frame is a pure function of time and the reduced-motion still is simply the last frame.
+ * Timing for the welcome scene about the browser extension, which plays the whole setup: from an empty new tab, the
+ * pointer reaches the extensions page through the browser's menu, turns on developer mode, loads the extension's
+ * folder, and turns Ganbaru on in the list. Every moment is derived from the milliseconds elapsed since the scene
+ * started, so a frame is a pure function of time and the reduced-motion still is simply the last frame.
  */
 
 import { cursorClick, cursorRest, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, FILM_TAP_MS, filmPress, filmSpan } from "./welcome-film";
 
 /** When each click lands, and when the pointer reaches the menu's row that opens its submenu on hover. */
-const NEW_TAB_TAP = 1300;
-const MENU_TAP = 2700;
-const SUBMENU_HOVER = 3600;
-const MANAGE_TAP = 4700;
-const DEVELOPER_TAP = 6200;
-const LOAD_TAP = 7600;
-const PICK_TAP = 9000;
-const SELECT_TAP = 10200;
-const ENABLE_TAP = 12000;
+const MENU_TAP = 1300;
+const SUBMENU_HOVER = 2200;
+const MANAGE_TAP = 3300;
+const DEVELOPER_TAP = 4800;
+const LOAD_TAP = 6200;
+const PICK_TAP = 7600;
+const SELECT_TAP = 8800;
+const ENABLE_TAP = 10600;
 /** How long a switch, a menu, the revealed buttons, the folder dialog, and the new card take to change. */
 const SWITCH_MS = 160;
 const MENU_MS = 120;
@@ -30,7 +29,6 @@ const END_REST_MS = 700;
 
 /** Moments of the scene, in milliseconds from its start. */
 export const EXTENSION_BEATS = {
-  newTabTap: NEW_TAB_TAP,
   menuTap: MENU_TAP,
   submenuHover: SUBMENU_HOVER,
   manageTap: MANAGE_TAP,
@@ -46,7 +44,6 @@ export const EXTENSION_BEATS = {
 /** The `data-cursor` names of the places the pointer goes. */
 export const EXTENSION_CURSOR_TARGETS = {
   page: "extension-page",
-  newTab: "extension-new-tab",
   menu: "extension-menu",
   submenu: "extension-submenu",
   manage: "extension-manage",
@@ -60,7 +57,6 @@ export const EXTENSION_CURSOR_TARGETS = {
 /** The mouse pointer, drawn on every build since the browser is a desktop one. */
 export const EXTENSION_CURSOR: WelcomeCursorScript = [
   cursorRest(EXTENSION_CURSOR_TARGETS.page, 0, { stays: true }),
-  cursorClick(EXTENSION_CURSOR_TARGETS.newTab, NEW_TAB_TAP, { stays: true }),
   cursorClick(EXTENSION_CURSOR_TARGETS.menu, MENU_TAP, { stays: true }),
   cursorRest(EXTENSION_CURSOR_TARGETS.submenu, SUBMENU_HOVER, { stays: true, after: MENU_TAP + MENU_MS }),
   cursorClick(EXTENSION_CURSOR_TARGETS.manage, MANAGE_TAP, { stays: true, after: SUBMENU_HOVER + MENU_MS }),
@@ -71,8 +67,8 @@ export const EXTENSION_CURSOR: WelcomeCursorScript = [
   cursorClick(EXTENSION_CURSOR_TARGETS.enable, ENABLE_TAP, { glyph: "pointer", stays: true, after: ADDED + CARD_MS }),
 ];
 
-/** What the browser shows: the site it was on, an empty new tab, or the extensions page in that tab. */
-export type ExtensionScenePage = "site" | "newTab" | "extensions";
+/** What the browser shows: an empty new tab, or the extensions page in that tab. */
+export type ExtensionScenePage = "newTab" | "extensions";
 
 /** One frame of the scene, each number from 0 to 1. */
 export interface ExtensionSceneFrame {
@@ -101,7 +97,7 @@ export function extensionSceneFrame(elapsed: number): ExtensionSceneFrame {
   const eased = (start: number, length: number) => easeInOutCubic(filmSpan(elapsed, start, start + length));
   const menuOpen = 1 - eased(MANAGE_TAP, MENU_MS);
   return {
-    page: elapsed >= MANAGE_TAP ? "extensions" : elapsed >= NEW_TAB_TAP ? "newTab" : "site",
+    page: elapsed >= MANAGE_TAP ? "extensions" : "newTab",
     menu: eased(MENU_TAP, MENU_MS) * menuOpen,
     submenu: eased(SUBMENU_HOVER, MENU_MS) * menuOpen,
     developer: eased(DEVELOPER_TAP, SWITCH_MS),

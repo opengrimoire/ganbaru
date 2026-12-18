@@ -30,7 +30,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
   import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn } from "$lib/vault/welcome-cursor";
-  import { EXTENSION_BEATS, EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
+  import { EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
   import { filmCaretOn, filmPressTransform } from "$lib/vault/welcome-film";
   import WelcomeCursor from "./WelcomeCursor.svelte";
 
@@ -65,11 +65,8 @@
   const CARD_RISE = 8;
   /** The widths of the other extensions' names, as fractions of their room. */
   const NAME_WIDTHS = [0.55, 0.4, 0.7, 0.5, 0.62];
-  /** The widths of the text lines of the site the browser starts on, and of the folder dialog's places. */
-  const SITE_LINES = [1, 0.92, 0.97, 0.6, 0.4];
+  /** The widths of the folder dialog's places, as fractions of their room. */
   const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65, 0.45];
-  /** How many shortcuts the new tab page shows. */
-  const NEW_TAB_SHORTCUTS = 4;
   /** The widths of the browser's menu and its submenu, which fit side by side on the narrowest canvas. */
   const MENU_W = { narrow: 140, wide: 190 };
   const SUBMENU_W = { narrow: 176, wide: 190 };
@@ -90,11 +87,12 @@
   const listH = $derived(canvasH - TABS_H - ADDRESS_H - TITLE_H - ACTIONS_H);
   const frame = $derived(extensionSceneFrame(elapsed));
   const hovered = (target: string) => welcomeCursorOn(EXTENSION_CURSOR, elapsed, target);
+  const TabIcon = $derived(frame.page === "extensions" ? Puzzle : Globe);
   const pageTitle = $derived(frame.page === "extensions" ? t("vaultSetup.extension.scene.title") : t("vaultSetup.extension.scene.newTab"));
   const menuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? MENU_W.wide : MENU_W.narrow);
   const submenuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? SUBMENU_W.wide : SUBMENU_W.narrow);
   const dialogW = $derived(Math.min(DIALOG_MAX_W, canvasW - 24));
-  const newTabCaret = $derived(frame.menu === 0 && filmCaretOn(elapsed, EXTENSION_BEATS.newTabTap));
+  const newTabCaret = $derived(frame.menu === 0 && filmCaretOn(elapsed, 0));
 </script>
 
 {#snippet controls()}
@@ -157,34 +155,12 @@
     >
       <div class="flex shrink-0 items-end gap-1 bg-foreground/5 px-1.5" style:height={`${TABS_H}px`}>
         {#if CONTROLS_LEADING}{@render controls()}{/if}
-        <!-- The site the browser was on, whose tab stays behind the new one. -->
-        <span
-          class={[
-            "flex h-6 w-32 min-w-0 items-center gap-1.5 rounded-t-md px-2",
-            frame.page === "site" ? "bg-background" : "text-muted-foreground",
-          ]}
-        >
-          <Globe size={11} strokeWidth={1.8} class="shrink-0" />
-          <span class="flex min-w-0 flex-1"><span class="h-1.5 w-4/5 rounded-full bg-foreground/20"></span></span>
+        <span class="flex h-6 w-32 min-w-0 items-center gap-1.5 rounded-t-md bg-background px-2 text-[10px]">
+          <TabIcon size={11} strokeWidth={1.8} class="shrink-0" />
+          <span class="min-w-0 flex-1 truncate">{pageTitle}</span>
           <X size={10} strokeWidth={1.8} class="shrink-0 opacity-60" />
         </span>
-        {#if frame.page !== "site"}
-          {@const TabIcon = frame.page === "extensions" ? Puzzle : Globe}
-          <span class="flex h-6 w-32 min-w-0 items-center gap-1.5 rounded-t-md bg-background px-2 text-[10px]">
-            <TabIcon size={11} strokeWidth={1.8} class="shrink-0" />
-            <span class="min-w-0 flex-1 truncate">{pageTitle}</span>
-            <X size={10} strokeWidth={1.8} class="shrink-0 opacity-60" />
-          </span>
-        {/if}
-        <span
-          class={[
-            "mb-0.5 grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground",
-            frame.page === "site" && hovered(EXTENSION_CURSOR_TARGETS.newTab) && "bg-foreground/10",
-          ]}
-          data-cursor={EXTENSION_CURSOR_TARGETS.newTab}
-        >
-          <Plus size={12} strokeWidth={1.8} />
-        </span>
+        <span class="mb-1 grid size-5 shrink-0 place-items-center text-muted-foreground"><Plus size={12} strokeWidth={1.8} /></span>
         <span class="flex-1"></span>
         {#if !CONTROLS_LEADING}{@render controls()}{/if}
       </div>
@@ -196,19 +172,12 @@
         <ArrowLeft size={12} strokeWidth={1.8} class={["shrink-0", frame.page === "newTab" && "opacity-50"]} />
         <ArrowRight size={12} strokeWidth={1.8} class="shrink-0 opacity-50" />
         <RotateCw size={11} strokeWidth={1.8} class="shrink-0" />
-        <!-- A new tab opens with the address bar focused, which a browser outlines. -->
-        <span
-          class={[
-            "flex h-5 min-w-0 flex-1 items-center rounded-full px-2.5 text-[10px] text-foreground",
-            frame.page === "newTab" ? "bg-background ring-1 ring-primary" : "bg-foreground/6",
-          ]}
-        >
+        <!-- A new tab opens with a caret in the empty address bar. -->
+        <span class="flex h-5 min-w-0 flex-1 items-center rounded-full bg-foreground/6 px-2.5 text-[10px] text-foreground">
           {#if frame.page === "extensions"}
             <span class="truncate">{BROWSER_EXTENSIONS_PAGE}</span>
-          {:else if frame.page === "newTab"}
-            <span class="h-3 w-px bg-foreground" style:opacity={newTabCaret ? 1 : 0}></span>
           {:else}
-            <span class="h-1.5 w-24 rounded-full bg-foreground/20"></span>
+            <span class="h-3 w-px bg-foreground" style:opacity={newTabCaret ? 1 : 0}></span>
           {/if}
         </span>
         <Puzzle size={12} strokeWidth={1.8} class="shrink-0" />
@@ -223,7 +192,7 @@
         </span>
       </div>
 
-      <!-- The extensions page stays in the layout under the pages before it, so the pointer can find its controls. -->
+      <!-- The extensions page stays in the layout under the new tab, so the pointer can find its controls. -->
       <div class="relative flex min-h-0 flex-1 flex-col" data-cursor={EXTENSION_CURSOR_TARGETS.page}>
         <div class="flex shrink-0 items-center justify-between gap-4 px-4" style:height={`${TITLE_H}px`}>
           <span class="truncate text-[14px] font-semibold">{t("vaultSetup.extension.scene.title")}</span>
@@ -295,32 +264,7 @@
           </div>
         </div>
 
-        {#if frame.page === "site"}
-          <div class="absolute inset-0 flex justify-center overflow-hidden bg-background p-6">
-            <div class="flex w-full max-w-96 flex-col gap-3">
-              <span class="h-4 w-3/5 shrink-0 rounded-full bg-foreground/20"></span>
-              <span class="h-24 shrink-0 rounded-lg bg-foreground/8"></span>
-              {#each SITE_LINES as lineWidth, index (index)}
-                <span class="h-2 shrink-0 rounded-full bg-foreground/10" style:width={`${lineWidth * 100}%`}></span>
-              {/each}
-            </div>
-          </div>
-        {:else if frame.page === "newTab"}
-          <div class="absolute inset-0 flex flex-col items-center gap-6 bg-background px-6 pt-16">
-            <span class="flex h-8 w-full max-w-72 items-center gap-2 rounded-full bg-foreground/6 px-3 text-muted-foreground">
-              <Search size={12} strokeWidth={1.8} class="shrink-0" />
-              <span class="h-1.5 w-24 rounded-full bg-foreground/12"></span>
-            </span>
-            <span class="flex gap-5">
-              {#each { length: NEW_TAB_SHORTCUTS }, index (index)}
-                <span class="flex flex-col items-center gap-2">
-                  <span class="size-9 rounded-full bg-foreground/8"></span>
-                  <span class="h-1.5 w-8 rounded-full bg-foreground/12"></span>
-                </span>
-              {/each}
-            </span>
-          </div>
-        {/if}
+        {#if frame.page === "newTab"}<div class="absolute inset-0 bg-background"></div>{/if}
       </div>
 
       <!-- The browser's menu, kept in the layout while hidden like the folder dialog, so the pointer can find its rows. -->

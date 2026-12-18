@@ -84,7 +84,7 @@
 
 <nav
   aria-label={t("mobile.primaryNavigation")}
-  class={cn("mobile-primary-navigation h-(--mobile-bottom-nav-h) shrink-0 items-center justify-evenly border-t border-sidebar-border text-foreground", visible ? "flex" : "hidden")}
+  class={cn("mobile-primary-navigation h-(--mobile-bottom-nav-h) shrink-0 items-center justify-evenly border-t border-transparent text-foreground", visible ? "flex" : "hidden")}
   style="background-color: var(--cal-bg);"
 >
   {@render destination("calendar", t("titleBar.tab.calendar"), CalendarIcon)}

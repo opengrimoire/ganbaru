@@ -18,9 +18,9 @@ describe("welcome steps", () => {
     expect(welcomeStepAt("setup", WELCOME_DATA_STEP)).toBe("data");
   });
 
-  it("tours the features from the Calendar, sets up the browser extension and the coding agents on desktop, then sets up the person, and ends on the app's credentials", () => {
+  it("tours the features from the Calendar, checks the coding agents after Chat on desktop, then sets up the person and the desktop browser extension, and ends on the app's credentials", () => {
     expect(welcomeTourSteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "extension", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "about",
+      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "extension", "about",
     ]);
     expect(welcomeTourSteps(platformProfileFor("windows"))).toContain("agents");
   });
@@ -33,12 +33,12 @@ describe("welcome steps", () => {
 
   it("leaves the browser extension screen out where browsers take no extension", () => {
     expect(welcomeTourSteps(android)).not.toContain("extension");
-    expect(welcomeTourSteps(android).slice(0, 4)).toEqual(["calendar", "blocking", "limits", "music"]);
+    expect(welcomeTourSteps(desktop).slice(-2)).toEqual(["extension", "about"]);
   });
 
   it("replays every tour screen in order without the coding agents or setup screens", () => {
     expect(welcomeReplaySteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "extension", "music", "projects", "tasks", "notes", "quickNotes", "chat", "profile", "ownProjects", "about",
+      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "profile", "ownProjects", "extension", "about",
     ]);
     expect(welcomeReplaySteps(android)).toEqual(welcomeTourSteps(android));
     for (const profile of [desktop, android]) {

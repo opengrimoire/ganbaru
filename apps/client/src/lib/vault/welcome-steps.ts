@@ -4,12 +4,12 @@ import { BUILD_PLATFORM_PROFILE, platformHasCapability, type PlatformProfile } f
 export const WELCOME_SETUP_STEPS = ["language", "data"] as const;
 
 /**
- * Every welcome screen a tour can show once the vault is open, in order: one per feature, the browser extension that blocks
- * websites right after the blocking and limits scenes, the coding agents this device can
- * run right after Chat, the person's own profile and projects, then the app's own credentials.
+ * Every welcome screen a tour can show once the vault is open, in order: one per feature, the coding agents this device can
+ * run right after Chat, the person's own profile and projects, the browser extension that blocks websites, then the app's
+ * own credentials.
  * {@link welcomeTourSteps} drops the screens a platform does not offer.
  */
-const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "extension", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "about"] as const;
+const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "extension", "about"] as const;
 
 /** One welcome screen before the vault exists. */
 export type WelcomeSetupStep = (typeof WELCOME_SETUP_STEPS)[number];
@@ -25,8 +25,8 @@ export type WelcomeStage = "setup" | "tour";
 
 /**
  * The tour screens `profile` shows, in order. The extension screen needs a device whose browsers take the extension, and
- * the agents screen needs a device that runs coding agents itself, since
- * it checks which ones are installed and signed in there.
+ * the agents screen needs a device that runs coding agents itself, since it checks which ones are installed and signed in
+ * there.
  */
 export function welcomeTourSteps(profile: PlatformProfile): readonly WelcomeTourStep[] {
   const runsAgents = platformHasCapability(profile, "chat.local-execution");

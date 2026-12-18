@@ -12,7 +12,7 @@
   import WelcomeSceneStep from "./WelcomeSceneStep.svelte";
 
   /**
-   * The desktop welcome screen after the blocking and limits scenes: whether the browser extension that blocks websites
+   * The desktop welcome screen before the closing about screen: whether the browser extension that blocks websites
    * is connected, and the steps that add it otherwise. An extension that connected before only needs its browser open,
    * so its steps wait behind an action. Nothing here holds the tour back.
    */

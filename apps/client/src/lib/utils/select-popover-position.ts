@@ -14,10 +14,13 @@ export interface SelectPopoverGeometry {
   minWidth: number;
   maxWidth: number;
   maxHeight: number;
-  placement: "above" | "below";
+  placement: PopoverSide;
 }
 
 export type SelectPopoverHorizontalAlign = "start" | "end";
+
+/** The side of its trigger a popover opens on while it fits there. */
+export type PopoverSide = "above" | "below";
 
 interface SelectPopoverGeometryInput {
   triggerRect: SelectPopoverRect;
@@ -25,6 +28,8 @@ interface SelectPopoverGeometryInput {
   contentHeight: number;
   contentWidth?: number;
   horizontalAlign?: SelectPopoverHorizontalAlign;
+  /** The side tried first; the popover takes the roomier side when its content does not fit there. */
+  preferredSide?: PopoverSide;
   gap?: number;
   inset?: number;
 }
@@ -49,6 +54,34 @@ export function pickRoomierHorizontalAlign(
   return roomGrowingLeft > roomGrowingRight ? "end" : "start";
 }
 
+/**
+ * Picks the top of a fixed popover that keeps its full height: on the preferred side when it fits there, on the other
+ * side when only that one fits, and otherwise above its trigger, pushed down to stay on screen.
+ *
+ * @param trigger The trigger's vertical extent in viewport pixels.
+ * @param height The popover's rendered height.
+ * @param viewportHeight The height of the area the popover may occupy.
+ * @param preferredSide The side tried first.
+ * @param gap Space between the popover and its trigger.
+ * @param inset Space kept between the popover and the viewport edges.
+ * @returns The popover's top in viewport pixels.
+ */
+export function pickFixedPopoverTop(
+  trigger: Pick<SelectPopoverRect, "top" | "bottom">,
+  height: number,
+  viewportHeight: number,
+  preferredSide: PopoverSide,
+  gap = 4,
+  inset = 8,
+): number {
+  const aboveTop = trigger.top - height - gap;
+  const belowTop = trigger.bottom + gap;
+  const fitsAbove = aboveTop >= inset;
+  const fitsBelow = belowTop + height + inset <= viewportHeight;
+  if (fitsBelow && (preferredSide === "below" || !fitsAbove)) return belowTop;
+  return Math.max(inset, aboveTop);
+}
+
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return min;
   return Math.min(Math.max(value, min), max);
@@ -64,6 +97,7 @@ export function pickSelectPopoverGeometry({
   contentHeight,
   contentWidth,
   horizontalAlign = "start",
+  preferredSide = "below",
   gap = 6,
   inset = 8,
 }: SelectPopoverGeometryInput): SelectPopoverGeometry {
@@ -79,9 +113,10 @@ export function pickSelectPopoverGeometry({
   const belowSpace = finiteOrZero(bottomBound - belowTop);
   const aboveSpace = finiteOrZero(aboveBottom - topBound);
   const desiredHeight = finiteOrZero(contentHeight);
-  const placement = belowSpace >= desiredHeight || belowSpace >= aboveSpace
-    ? "below"
-    : "above";
+  const preferredSpace = preferredSide === "below" ? belowSpace : aboveSpace;
+  const otherSpace = preferredSide === "below" ? aboveSpace : belowSpace;
+  const otherSide = preferredSide === "below" ? "above" : "below";
+  const placement = preferredSpace >= desiredHeight || preferredSpace >= otherSpace ? preferredSide : otherSide;
   const availableHeight = placement === "below" ? belowSpace : aboveSpace;
   const maxHeight = finiteOrZero(availableHeight);
   const renderedHeight = Math.min(desiredHeight, maxHeight);

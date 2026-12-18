@@ -16,7 +16,9 @@
   import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import { pickFixedPopoverTop, type PopoverSide } from "$lib/utils/select-popover-position";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
+  import { setSheetSurface } from "$lib/components/ui/sheet-surface";
   import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
   import QuickNoteTagCreateDialog from "./QuickNoteTagCreateDialog.svelte";
@@ -30,6 +32,7 @@
     onCreate,
     buttonClass = "",
     mobileLayout = false,
+    side = "below",
   }: {
     tagId: string | null;
     tags: readonly QuickNoteTag[];
@@ -41,9 +44,13 @@
     onCreate: (name: string, color: EventColor, background: QuickNoteBackground | null) => Promise<QuickNoteTag>;
     buttonClass?: string;
     mobileLayout?: boolean;
+    /** The side of the button the floating panel opens on while it fits there. */
+    side?: PopoverSide;
   } = $props();
 
   const { t } = getLocalization();
+  // The sheet takes the Quick notes panel color, even when a note editor opened it, so tag colors read against a neutral surface.
+  setSheetSurface(() => ({ background: "var(--cal-bg)" }));
   let open = $state(false);
   let button = $state<HTMLButtonElement | null>(null);
   let firstOption = $state<HTMLButtonElement | null>(null);
@@ -65,14 +72,12 @@
   let pickerSession = 0;
   const canCreate = $derived(tags.length < QUICK_NOTE_TAG_LIMIT);
 
-  /** Places the picker against its button, above it when the rendered height does not fit below. */
+  /** Places the picker against its button, on the other side when the rendered height does not fit on the given one. */
   function place(): void {
     if (!anchor || !picker || mobileLayout) return;
     const height = picker.getBoundingClientRect().height;
     left = Math.min(Math.max(8, anchor.left), Math.max(8, window.innerWidth - FLOATING_WIDTH.sm - 8));
-    top = anchor.bottom + height + 8 <= window.innerHeight
-      ? anchor.bottom + 4
-      : Math.max(8, anchor.top - height - 4);
+    top = pickFixedPopoverTop(anchor, height, window.innerHeight, side);
   }
 
   async function openPicker(): Promise<void> {

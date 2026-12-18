@@ -13,6 +13,7 @@
   import type { QuickNoteBackground } from "$lib/quick-notes/types";
   import { resolveCalendarTokens, type Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
+  import { pickFixedPopoverTop, type PopoverSide } from "$lib/utils/select-popover-position";
   import QuickNoteBackgroundGrid from "./QuickNoteBackgroundGrid.svelte";
 
   /** Padding of the pointer palette surface in rem, matching its `p-2` class. */
@@ -30,6 +31,7 @@
     label,
     buttonClass = "",
     mobileLayout = false,
+    side = "below",
     open = $bindable(false),
     trigger,
     onClosed,
@@ -45,6 +47,8 @@
     label?: string;
     buttonClass?: string;
     mobileLayout?: boolean;
+    /** The side of the button the floating panel opens on while it fits there. */
+    side?: PopoverSide;
     /** Whether the palette is showing, bindable so a host can tell focus moving into it from focus leaving. */
     open?: boolean;
     /** Button content in place of the palette icon. */
@@ -104,11 +108,7 @@
       Math.max(PALETTE_EDGE_PX, rect.right - width + offset),
       maxLeft,
     );
-    const belowTop = rect.bottom + offset;
-    const aboveTop = rect.top - height - offset;
-    const top = belowTop + height + PALETTE_EDGE_PX <= window.innerHeight
-      ? belowTop
-      : Math.max(PALETTE_EDGE_PX, aboveTop);
+    const top = pickFixedPopoverTop(rect, height, window.innerHeight, side, offset, PALETTE_EDGE_PX);
     palettePosition = { left, top };
   }
 

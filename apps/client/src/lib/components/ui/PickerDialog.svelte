@@ -6,16 +6,19 @@
   import { portal } from "$lib/utils/portal";
 
   /**
-   * A centered modal that holds a touch date or time picker. The backdrop, Android Back, and Escape close it.
+   * A centered modal that holds a touch date or time picker, or another short touch form. The backdrop, Android Back, and Escape close it.
    * Pickers opened from inside one stack above it.
    */
   let {
     label,
+    surface = "var(--card)",
     onClose,
     children,
   }: {
     /** Accessible name of the dialog. */
     label: string;
+    /** Background color of the dialog, the theme dialog color by default. */
+    surface?: string;
     onClose: () => void;
     children: Snippet;
   } = $props();
@@ -63,7 +66,8 @@
   <div
     bind:this={element}
     class="surface-dialog relative z-10 max-h-full w-full max-w-96 overflow-y-auto p-4 outline-none"
-    style="--foreground: var(--card-foreground);"
+    style:--foreground="var(--card-foreground)"
+    style:background-color={surface}
     role="dialog"
     aria-modal="true"
     aria-label={label}

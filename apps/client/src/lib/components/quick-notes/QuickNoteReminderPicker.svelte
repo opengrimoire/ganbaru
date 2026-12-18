@@ -8,6 +8,7 @@
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import DateTimeEditor from "$lib/components/ui/DateTimeEditor.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
+  import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus } from "$lib/modal-focus";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
@@ -27,11 +28,12 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { portal } from "$lib/utils/portal";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import { pickFixedPopoverTop, type PopoverSide } from "$lib/utils/select-popover-position";
 
   /**
    * The bell beside a Quick note's tag button: a panel of reminder times that stays open so several can be set, with
    * this evening, tomorrow morning, and next Monday morning as quick choices and a date and time picker for any other
-   * time. Each choice toggles at once; the owner saves the change.
+   * time, which replaces the choices in the floating panel and opens as a dialog over the phone sheet. Each choice toggles at once; the owner saves the change.
    */
   let {
     reminders,
@@ -39,6 +41,7 @@
     onRemove,
     buttonClass = "",
     mobileLayout = false,
+    side = "below",
   }: {
     /** The note's reminder times as Unix milliseconds. */
     reminders: readonly number[];
@@ -46,6 +49,8 @@
     onRemove: (remindAtMs: number) => void;
     buttonClass?: string;
     mobileLayout?: boolean;
+    /** The side of the button the floating panel opens on while it fits there. */
+    side?: PopoverSide;
   } = $props();
 
   const localization = getLocalization();
@@ -115,14 +120,12 @@
     return preset.kind === "nextWeek" ? `${quickNoteReminderDateLabel(preset.atMs, labelContext)}, ${time}` : time;
   }
 
-  /** Places the picker against its button, above it when the rendered height does not fit below. */
+  /** Places the picker against its button, on the other side when the rendered height does not fit on the given one. */
   function place(): void {
     if (!anchor || !picker || mobileLayout) return;
     const height = picker.getBoundingClientRect().height;
     left = Math.min(Math.max(8, anchor.left), Math.max(8, window.innerWidth - FLOATING_WIDTH.lg - 8));
-    top = anchor.bottom + height + 8 <= window.innerHeight
-      ? anchor.bottom + 4
-      : Math.max(8, anchor.top - height - 4);
+    top = pickFixedPopoverTop(anchor, height, window.innerHeight, side);
   }
 
   async function openPicker(): Promise<void> {
@@ -194,12 +197,6 @@
     void showList();
   }
 
-  function handleEscape(): boolean {
-    if (!custom) return false;
-    void showList();
-    return true;
-  }
-
   function handlePickerKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape") return;
     // The time list inside the custom view closes itself first.
@@ -207,7 +204,8 @@
     if (dialog && dialog !== picker && picker?.contains(dialog)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!handleEscape()) closePicker();
+    if (custom) void showList();
+    else closePicker();
   }
 
   const pickerStyle = $derived(`left: ${left}px; top: ${top}px;`);
@@ -241,8 +239,22 @@
   <BellPlus class="size-4" strokeWidth={1.5} aria-hidden="true" />
 </button>
 
+{#snippet customEditor()}
+  <DateTimeEditor
+    selectedDate={draft.date}
+    time={draft.time}
+    timeLabel={t("quickNotes.reminder.time")}
+    minDate={earliestPickableDate(nowMs, timeZone)}
+    error={problem}
+    timeZClass="z-110"
+    onPickDay={(date) => pickDraft({ ...draft, date })}
+    onPickTime={(time) => pickDraft({ ...draft, time })}
+    onCancel={() => void showList()}
+  />
+{/snippet}
+
 {#snippet content()}
-  {#if custom}
+  {#if custom && !mobileLayout}
     <div class="surface-floating-body flex shrink-0 items-center gap-1 border-b border-border">
       <button bind:this={backButton} type="button" class="menu-item min-w-0 flex-1" onclick={() => void showList()}>
         <ChevronLeft class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
@@ -250,17 +262,7 @@
       </button>
     </div>
     <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto overscroll-contain">
-      <DateTimeEditor
-        selectedDate={draft.date}
-        time={draft.time}
-        timeLabel={t("quickNotes.reminder.time")}
-        minDate={earliestPickableDate(nowMs, timeZone)}
-        error={problem}
-        timeZClass="z-110"
-        onPickDay={(date) => pickDraft({ ...draft, date })}
-        onPickTime={(time) => pickDraft({ ...draft, time })}
-        onCancel={() => void showList()}
-      />
+      {@render customEditor()}
     </div>
     <div class="surface-floating-body flex shrink-0 justify-end border-t border-border">
       <button type="button" class="row-text-action row-text-action-primary" disabled={draft.date === "" || draft.time === ""} onclick={addCustom}>
@@ -297,9 +299,18 @@
 {/snippet}
 
 {#if open && mobileLayout}
-  <BottomSheet label={t("quickNotes.reminder.add")} onClose={closePicker} onEscape={handleEscape} rootAttributes={{ "data-floating-root": true }}>
+  <BottomSheet label={t("quickNotes.reminder.add")} onClose={closePicker} rootAttributes={{ "data-floating-root": true }}>
     <div class="flex min-h-0 flex-col">{@render content()}</div>
   </BottomSheet>
+  {#if custom}
+    <PickerDialog label={t("quickNotes.reminder.custom")} onClose={() => void showList()}>
+      <div data-app-shortcuts="ignore">{@render customEditor()}</div>
+      <div class="mt-3 flex items-center justify-end gap-1">
+        <button type="button" class="min-h-12 rounded-full px-4 text-[0.933333rem] font-medium text-muted-foreground active:bg-accent" onclick={() => void showList()}>{t("common.cancel")}</button>
+        <button type="button" class="min-h-12 rounded-full px-4 text-[0.933333rem] font-medium text-foreground active:bg-accent disabled:opacity-45" disabled={draft.date === "" || draft.time === ""} onclick={addCustom}>{t("quickNotes.reminder.save")}</button>
+      </div>
+    </PickerDialog>
+  {/if}
 {:else if open}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->

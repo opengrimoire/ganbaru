@@ -1,7 +1,8 @@
 <!--
   @component
   The phone dialog that names a new Quick notes tag and picks its color and background. A centered dialog keeps the
-  name field above the keyboard, which an inline field in a sheet or the tag row cannot.
+  name field above the keyboard, which an inline field in a sheet or the tag row cannot. It takes the Quick notes panel
+  color, like the tag picker sheet it opens over.
 -->
 <script lang="ts">
   import { tick } from "svelte";
@@ -83,7 +84,7 @@
   }
 </script>
 
-<PickerDialog label={t("quickNotes.tag.new")} onClose={close}>
+<PickerDialog label={t("quickNotes.tag.new")} surface="var(--cal-bg)" onClose={close}>
   <form class="flex flex-col gap-3" onsubmit={(event) => { event.preventDefault(); void submit(); }}>
     <h2 class="text-base font-semibold">{t("quickNotes.tag.new")}</h2>
     <label class="field flex min-h-12 min-w-0 items-center gap-2 text-base" data-invalid={error ? "" : undefined}>
@@ -121,7 +122,7 @@
     <div class="flex items-center justify-end gap-2 pt-1">
       <button
         type="button"
-        class="min-h-12 rounded-md border border-border bg-card px-3.5 py-2 text-sm font-medium text-foreground transition-colors active:bg-accent"
+        class="min-h-12 rounded-md border border-border px-3.5 py-2 text-sm font-medium text-foreground transition-colors active:bg-accent"
         disabled={busy}
         onclick={close}
       >{t("common.cancel")}</button>

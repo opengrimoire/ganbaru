@@ -483,17 +483,17 @@
     if (dayIsSelected(day)) return activeDayStyle();
     if (dayIsInSelectedRange(day)) {
       return past
-        ? `background-color: color-mix(in srgb, var(--accent) 50%, transparent); color: color-mix(in srgb, var(--foreground) 62%, var(--background)); ${todayWeight}`
+        ? `background-color: color-mix(in srgb, var(--accent) 50%, transparent); color: color-mix(in srgb, var(--foreground) 62%, transparent); ${todayWeight}`
         : `background-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--foreground); ${todayWeight}`;
     }
     if (belowMin) {
-      return `color: color-mix(in srgb, var(--foreground) 20%, var(--background)); ${todayWeight}`;
+      return `color: color-mix(in srgb, var(--foreground) 20%, transparent); ${todayWeight}`;
     }
     if (!day.currentMonth) {
-      return `color: color-mix(in srgb, var(--foreground) 25%, var(--background)); ${todayWeight}`;
+      return `color: color-mix(in srgb, var(--foreground) 25%, transparent); ${todayWeight}`;
     }
     if (past) {
-      return `color: color-mix(in srgb, var(--foreground) 45%, var(--background)); ${todayWeight}`;
+      return `color: color-mix(in srgb, var(--foreground) 45%, transparent); ${todayWeight}`;
     }
     return `color: var(--foreground); ${todayWeight}`;
   }

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   measureNaturalWidth,
+  pickFixedPopoverTop,
   pickRoomierHorizontalAlign,
   pickSelectPopoverGeometry,
   type SelectPopoverRect,
@@ -29,7 +30,37 @@ function trigger(overrides: Partial<SelectPopoverRect> = {}): SelectPopoverRect 
   };
 }
 
+describe("pickFixedPopoverTop", () => {
+  const middle = { top: 400, bottom: 430 };
+
+  it("opens on the preferred side when both sides fit", () => {
+    expect(pickFixedPopoverTop(middle, 200, 800, "above")).toBe(196);
+    expect(pickFixedPopoverTop(middle, 200, 800, "below")).toBe(434);
+  });
+
+  it("opens on the other side when only that one fits", () => {
+    expect(pickFixedPopoverTop({ top: 100, bottom: 130 }, 200, 800, "above")).toBe(134);
+    expect(pickFixedPopoverTop({ top: 700, bottom: 730 }, 200, 800, "below")).toBe(496);
+  });
+
+  it("stays on screen when neither side fits", () => {
+    expect(pickFixedPopoverTop(middle, 600, 800, "above")).toBe(8);
+    expect(pickFixedPopoverTop(middle, 600, 800, "below")).toBe(8);
+  });
+});
+
 describe("pickSelectPopoverGeometry", () => {
+  it("opens on a preferred upper side while it fits and below when only that side does", () => {
+    const geometry = (top: number) => pickSelectPopoverGeometry({
+      triggerRect: trigger({ top, bottom: top + 28 }),
+      boundaryRect: boundary,
+      contentHeight: 120,
+      preferredSide: "above",
+    });
+    expect(geometry(280)).toMatchObject({ placement: "above", top: 154 });
+    expect(geometry(130)).toMatchObject({ placement: "below", top: 164 });
+  });
+
   it("places the dropdown below the trigger when it fits", () => {
     expect(
       pickSelectPopoverGeometry({

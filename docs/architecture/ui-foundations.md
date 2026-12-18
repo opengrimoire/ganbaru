@@ -113,7 +113,7 @@ Panels were restyled one at a time, so radii, shadows, text sizes, input styles,
 - The Calendar event panel family (event panel, recurrence, notifications, and description editor surfaces) keeps its own shape, color, and shadow.
 - A lifted sortable row takes the popover color and a stronger shadow while it follows the pointer, so it reads as picked up above its list.
 - Tooltips use an inverted palette so they read as transient hints rather than panels.
-- Calendar-colored pickers (icon picker, event and quick note color pickers) keep the Calendar background so they match the surface that opens them, while sharing the radius and shadow.
+- Calendar-colored pickers (icon picker, event and quick note color pickers) keep the Calendar background so they match the surface that opens them, while sharing the radius and shadow. The phone tag sheet and new tag dialog of Quick notes do the same, since tag colors need the neutral surface the notes sit on.
 - The settings panels opened from the Projects, Notes, and Chat toolbars keep their own section order and layout inside shared chrome.
 - Quick notes tags are created and renamed in place: the input takes the chip's shape and grows with its name instead of using a bordered `field`, so the tag row keeps its height.
 - Phone sidebar explorers (Notes, Chat) use dense 2.5rem pill rows below the touch row height, like a phone file tree, so a long list fits on screen; a row's actions open from a long press in a bottom sheet instead of a row button.

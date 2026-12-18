@@ -1,5 +1,5 @@
 import { safeViewportRect } from "./keep-in-viewport";
-import { pickSelectPopoverGeometry, type SelectPopoverHorizontalAlign } from "./select-popover-position";
+import { pickSelectPopoverGeometry, type PopoverSide, type SelectPopoverHorizontalAlign } from "./select-popover-position";
 
 /** Options for {@link anchoredPopover}. */
 export interface AnchoredPopoverOptions {
@@ -10,10 +10,12 @@ export interface AnchoredPopoverOptions {
   /** Called on a pointer press outside the popover, its anchor, and `inside`. */
   onOutside: () => void;
   horizontalAlign?: SelectPopoverHorizontalAlign;
+  /** The side of the anchor tried first, below by default. */
+  preferredSide?: PopoverSide;
 }
 
 /**
- * Keep a fixed popover beside its anchor, below it or above it when there is more room, while the page scrolls,
+ * Keep a fixed popover beside its anchor, on its preferred side or the other one when there is more room, while the page scrolls,
  * the viewport resizes, or its content changes; and report pointer presses outside it.
  *
  * Pair it with `use:portal` and `position: fixed`. The popover stays hidden until it is first placed.
@@ -33,6 +35,7 @@ export function anchoredPopover(node: HTMLElement, options: AnchoredPopoverOptio
       contentHeight: node.scrollHeight,
       contentWidth: node.getBoundingClientRect().width,
       horizontalAlign: current.horizontalAlign ?? "start",
+      preferredSide: current.preferredSide,
     });
     node.style.left = `${geometry.left}px`;
     node.style.top = `${geometry.top}px`;

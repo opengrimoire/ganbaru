@@ -1,6 +1,6 @@
 <!--
   @component
-  The Quick notes editor's more actions: a bottom sheet on phones and a menu beside its button elsewhere. It names when
+  The Quick notes editor's more actions: a bottom sheet on phones and a menu above its button elsewhere. It names when
   the note was last edited above its actions, which are making a copy and moving the note to Trash.
 -->
 <script lang="ts">
@@ -118,7 +118,7 @@
   <div
     bind:this={menu}
     use:portal
-    use:anchoredPopover={{ anchor: button ?? undefined, onOutside: () => closeMenu(), horizontalAlign: "end" }}
+    use:anchoredPopover={{ anchor: button ?? undefined, onOutside: () => closeMenu(), horizontalAlign: "end", preferredSide: "above" }}
     class="surface-floating fixed z-90 flex w-floating-sm flex-col overflow-hidden"
     role="menu"
     aria-label={label}

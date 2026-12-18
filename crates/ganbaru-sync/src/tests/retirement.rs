@@ -15,7 +15,6 @@ use super::replica::{Replica, converge, forge_changes};
 use crate::domains::{vault_adapters, vault_hooks};
 use crate::manifest::scopes::TableScope;
 use crate::manifest::vault::music::{INTENDED_USES_RETIREMENT, PLAYLISTS_TABLE};
-use crate::manifest::vault::projects::PROJECT_ICON_RETIREMENT;
 use crate::manifest::vault::quick_notes::{self, ITEMS_TABLE, TAGS_TABLE, tag_group};
 use crate::manifest::vault::{
     VAULT_MANIFEST, VAULT_MANIFEST_VERSION, VAULT_MINIMUM_MANIFEST_VERSION,
@@ -266,28 +265,40 @@ fn an_older_operation_applies_without_the_changes_of_a_retired_table() {
     });
 }
 
-/// The migration that drops Music playlist intended uses, whose bookkeeping deletes every
-/// retirement of a table repeats.
-const DROP_INTENDED_USES: &str = include_str!(
-    "../../../ganbaru-db/migrations/20261209202354_drop_music_playlist_intended_uses.sql"
-);
+/// The sync bookkeeping tables a migration clears of a table it drops, since the engine treats
+/// rows of a table it does not know as corrupt. `sync_rows` goes last.
+const TABLE_BOOKKEEPING: [&str; 20] = [
+    "sync_baseline_verdicts",
+    "sync_capture",
+    "sync_contested_classes",
+    "sync_denied_edits",
+    "sync_displaced_versions",
+    "sync_key_collisions",
+    "sync_late_changes",
+    "sync_merge_base_frontier",
+    "sync_merge_bases",
+    "sync_refused_rows",
+    "sync_register_versions",
+    "sync_restated_groups",
+    "sync_row_creations",
+    "sync_stale_rows",
+    "sync_tombstones",
+    "sync_unique_classes",
+    "sync_version_assets",
+    "sync_version_refs",
+    "sync_seeded_tables",
+    "sync_rows",
+];
 
 /// Updates `replica` to [`RETIRED_ITEMS`] as a migration that drops checklist items would: the
 /// rows go away with the sync bookkeeping of table 3, while the stored operations stay.
 async fn drop_items(replica: &mut Replica) {
     replica.exec("DELETE FROM quick_note_checklist_items").await;
-    let retired = INTENDED_USES_RETIREMENT.table.0;
-    let bookkeeping: String = DROP_INTENDED_USES
-        .lines()
-        .filter(|line| line.starts_with("DELETE FROM sync_"))
-        .map(|line| {
-            line.replace(
-                &format!("table_id = {retired};"),
-                &format!("table_id = {};", ITEMS_TABLE.0),
-            )
-        })
+    let table = ITEMS_TABLE.0;
+    let bookkeeping: String = TABLE_BOOKKEEPING
+        .iter()
+        .map(|name| format!("DELETE FROM {name} WHERE table_id = {table};\n"))
         .collect();
-    assert!(bookkeeping.contains("sync_rows"), "{bookkeeping}");
     replica.exec(&bookkeeping).await;
     replica.engine = test_engine_of(&RETIRED_ITEMS);
 }
@@ -787,28 +798,29 @@ fn a_retired_id_is_never_used_again() {
     );
 }
 
-/// The migration that retires the icon groups of project groups and projects, whose bookkeeping
-/// cleanup every retirement of a group repeats.
-const RETIRE_PROJECT_ICONS: &str =
-    include_str!("../../../ganbaru-db/migrations/20261212230500_retire_project_icon_versions.sql");
-
 /// Updates `replica` to [`RETIRED_COLOR`] as a migration that drops the tag color would: what the
 /// engine keeps about the group goes away, while the rows and the stored operations stay.
 async fn drop_color(replica: &mut Replica) {
     let table = TAGS_TABLE.0;
     let group = tag_group::COLOR.get();
     let bit = 1_u64 << group;
-    let retired = PROJECT_ICON_RETIREMENT.table.0;
-    let cleanup = RETIRE_PROJECT_ICONS
-        .replace(&format!("({retired}, 3)"), &format!("({table}, {group})"))
-        .replace(&format!("IN (96, {retired})"), &format!("IN (96, {table})"))
-        .replace(
-            &format!("table_id = {retired}"),
-            &format!("table_id = {table}"),
-        )
-        .replace("& 8", &format!("& {bit}"))
-        .replace("~8", &format!("~{bit}"));
-    assert!(!cleanup.contains(&format!("{retired},")), "{cleanup}");
+    // The engine refuses stored versions and pending captures of a group the manifest does not
+    // name. A late change carries every value it wrote in one sealed blob, so one that names the
+    // group goes whole.
+    let cleanup = format!(
+        "DELETE FROM sync_register_versions WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_displaced_versions WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_restated_groups WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_merge_bases WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_merge_base_frontier WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_late_changes WHERE table_id = {table} AND mask & {bit};
+         UPDATE sync_rows SET conflict_mask = conflict_mask & ~{bit}
+         WHERE table_id = {table} AND conflict_mask & {bit};
+         UPDATE sync_capture SET mask = mask & ~{bit}, forced_mask = forced_mask & ~{bit}
+         WHERE table_id = {table};
+         DELETE FROM sync_capture
+         WHERE table_id = {table} AND mask = 0 AND forced_mask = 0 AND created = 0 AND deleted = 0;"
+    );
     replica.exec(&cleanup).await;
     replica.engine = test_engine_of(&RETIRED_COLOR);
 }

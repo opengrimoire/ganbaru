@@ -306,9 +306,6 @@ mod tests {
     };
     use super::*;
 
-    /// The last migration of the older installs these tests upgrade. Every migration after it runs
-    /// on seeded rows here.
-    const OLDER_VERSION: i64 = 20261213230300;
     /// A file planted in an entry. An upgrade copies it, and a build never writes it.
     const ORIGIN_FILE: &str = "origin";
 
@@ -365,17 +362,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_entry_of_an_older_migration_set_is_migrated_instead_of_seeded() {
+    async fn an_entry_with_a_usable_history_is_migrated_instead_of_seeded() {
         let cache = unique_temp_dir("seeded-cache").unwrap();
         let older = entry_folder(&cache, tiny(), "older");
         let database = older.join(DATABASE_FILE);
-        ganbaru_db::test_support::write_database_migrated_to(&database, OLDER_VERSION)
+        ganbaru_db::test_support::write_migrated_database(&database)
             .await
             .unwrap();
         let pool = seeding_pool(&database).await.unwrap();
         seed_all(&pool, None, tiny()).await.unwrap();
         finish_seeding_pool(&pool).await.unwrap();
-        assert!(ganbaru_db::validate_current_schema(&pool).await.is_err());
         pool.close().await;
 
         let entry = current_entry(&cache, tiny()).await.unwrap().unwrap();
@@ -481,7 +477,7 @@ mod tests {
         assert_eq!(files.len(), 2);
         std::fs::create_dir_all(files[1].parent().unwrap()).unwrap();
         for file in &files {
-            ganbaru_db::test_support::write_database_migrated_to(file, OLDER_VERSION)
+            ganbaru_db::test_support::write_migrated_database(file)
                 .await
                 .unwrap();
         }
@@ -494,12 +490,9 @@ mod tests {
 
         std::fs::remove_dir_all(&entry).unwrap();
         let incomplete = entry_folder(&cache, options, "incomplete");
-        ganbaru_db::test_support::write_database_migrated_to(
-            incomplete.join(DATABASE_FILE),
-            OLDER_VERSION,
-        )
-        .await
-        .unwrap();
+        ganbaru_db::test_support::write_migrated_database(incomplete.join(DATABASE_FILE))
+            .await
+            .unwrap();
         assert_eq!(current_entry(&cache, options).await.unwrap(), None);
         assert!(entry_names(&cache).is_empty());
         std::fs::remove_dir_all(&cache).unwrap();
@@ -509,7 +502,7 @@ mod tests {
     async fn entries_with_another_history_or_build_are_removed_and_built_again() {
         let cache = unique_temp_dir("seeded-cache").unwrap();
         let template = cache.join("template.sqlite");
-        ganbaru_db::test_support::write_database_migrated_to(&template, OLDER_VERSION)
+        ganbaru_db::test_support::write_migrated_database(&template)
             .await
             .unwrap();
 
@@ -526,7 +519,7 @@ mod tests {
         execute(
             &missing,
             "DELETE FROM _sqlx_migrations
-             WHERE version = (SELECT version FROM _sqlx_migrations ORDER BY version LIMIT 1 OFFSET 1)",
+             WHERE version = (SELECT MIN(version) FROM _sqlx_migrations)",
         )
         .await;
         std::fs::write(
@@ -535,7 +528,7 @@ mod tests {
         )
         .unwrap();
         entry_folder(&cache, tiny(), "without-a-database");
-        // The same older history under another seeder version and another seed.
+        // The same history under another seeder version and another seed.
         let other_seeder = cache.join("tiny-standalone-v0-20261130-0000000000000001-older");
         std::fs::create_dir(&other_seeder).unwrap();
         copy_file(&template, &other_seeder.join(DATABASE_FILE)).unwrap();

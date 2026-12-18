@@ -3,9 +3,6 @@
 use super::helpers::migrated_memory_pool;
 use sqlx::SqlitePool;
 
-/// Version of the migration that gives spaces a kind and rows a home space.
-const SPACES_MIGRATION: i64 = 20261123164100;
-
 /// A 16-byte blob literal of `byte`.
 fn id(byte: u8) -> String {
     format!("X'{}'", format!("{byte:02x}").repeat(16))
@@ -41,110 +38,6 @@ fn shared(space: u8, parent: u8, membership: &str, state: &str) -> String {
         id(space),
         id(parent)
     )
-}
-
-#[test]
-fn existing_rows_move_into_the_personal_space_with_their_merge_state() {
-    super::block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        crate::MIGRATOR
-            .run_to(SPACES_MIGRATION - 1, &pool)
-            .await
-            .unwrap();
-        let space = id(1);
-        ok(
-            &pool,
-            &format!(
-                "INSERT INTO sync_spaces (space_id, vault_id, created_at_ms, reachable_revision)
-                 VALUES ({space}, 'vault', 5, 3);
-                 INSERT INTO sync_rows (table_id, row_key, state, conflict_mask)
-                 VALUES (1, 'row-a', 'live', 4), (2, 'row-b', 'tombstoned', 0);
-                 INSERT INTO sync_register_versions
-                     (table_id, row_key, group_id, writer_id, seq, clock, value_hash, value)
-                 VALUES (1, 'row-a', 2, zeroblob(16), 3, 7, zeroblob(32), x'01');
-                 INSERT INTO sync_writers
-                     (space_id, writer_id, public_key, device_id, certificate, state, stored_seq,
-                      applied_seq, head_hash, head_clock, created_at_ms)
-                 VALUES ({space}, zeroblob(16), zeroblob(32), 'device-a', x'00', 'active', 4, 4,
-                         zeroblob(32), 9, 1);"
-            ),
-        )
-        .await;
-
-        crate::run_migrations(&pool).await.unwrap();
-
-        assert_eq!(
-            count(
-                &pool,
-                &format!(
-                    "SELECT COUNT(*) FROM sync_spaces
-                     WHERE space_id = {space} AND kind = 'personal' AND parent_space_id IS NULL
-                       AND membership = 'explicit' AND state = 'active'
-                       AND reachable_revision = 3 AND created_at_ms = 5"
-                )
-            )
-            .await,
-            1
-        );
-        assert_eq!(
-            count(
-                &pool,
-                &format!(
-                    "SELECT COUNT(*) FROM sync_rows
-                     WHERE space_id = {space}
-                       AND ((row_key = 'row-a' AND state = 'live' AND conflict_mask = 4)
-                         OR (row_key = 'row-b' AND state = 'tombstoned'))"
-                )
-            )
-            .await,
-            2
-        );
-        assert_eq!(
-            count(&pool, "SELECT COUNT(*) FROM sync_register_versions").await,
-            1
-        );
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM sync_writers").await, 1);
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM sync_scopes").await, 0);
-        assert_eq!(
-            count(&pool, "SELECT COUNT(*) FROM pragma_foreign_key_check").await,
-            0
-        );
-    });
-}
-
-#[test]
-fn rows_without_a_space_lose_their_merge_state() {
-    super::block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        crate::MIGRATOR
-            .run_to(SPACES_MIGRATION - 1, &pool)
-            .await
-            .unwrap();
-        ok(
-            &pool,
-            "INSERT INTO sync_rows (table_id, row_key, state) VALUES (1, 'row-a', 'live');
-             INSERT INTO sync_register_versions
-                 (table_id, row_key, group_id, writer_id, seq, clock, value_hash, value)
-             VALUES (1, 'row-a', 2, zeroblob(16), 3, 7, zeroblob(32), x'01');",
-        )
-        .await;
-
-        crate::run_migrations(&pool).await.unwrap();
-
-        assert_eq!(count(&pool, "SELECT COUNT(*) FROM sync_rows").await, 0);
-        assert_eq!(
-            count(&pool, "SELECT COUNT(*) FROM sync_register_versions").await,
-            0
-        );
-    });
 }
 
 #[test]

@@ -20,12 +20,9 @@ async fn pool() -> SqlitePool {
         .connect("sqlite::memory:")
         .await
         .expect("pool");
-    sqlx::raw_sql(include_str!(
-        "../../../../ganbaru-db/migrations/20261125195644_collaboration_resends.sql"
-    ))
-    .execute(&pool)
-    .await
-    .expect("resend tables");
+    ganbaru_db::test_support::apply_migrated_template(&pool)
+        .await
+        .expect("migrated schema");
     pool
 }
 

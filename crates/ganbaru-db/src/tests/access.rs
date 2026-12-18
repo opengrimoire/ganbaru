@@ -1,7 +1,7 @@
 //! Pool access modes and per-connection hooks.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use sqlx::SqlitePool;
 
@@ -224,27 +224,20 @@ fn migrated_hook_runs_after_migrations_on_read_write_opens_only() {
     });
 }
 
-/// A vault database migrated through every embedded migration but the last.
-async fn outdated_vault(directory: &Path) -> PathBuf {
-    let path = directory.join("ganbaru.sqlite");
-    let migrations: Vec<i64> = crate::up_migrations()
-        .map(|migration| migration.version)
-        .collect();
-    let before_last = migrations[migrations.len() - 2];
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&path)
-                .create_if_missing(true)
-                .foreign_keys(true),
-        )
-        .await
-        .unwrap();
-    crate::MIGRATOR.run_to(before_last, &pool).await.unwrap();
-    pool.close().await;
-    path
-}
+/// The embedded migrations and one after them. A database of the embedded chain is outdated to a
+/// registry that applies this chain.
+static LATER_CHAIN: LazyLock<sqlx::migrate::Migrator> = LazyLock::new(|| {
+    let mut migrations: Vec<_> = crate::up_migrations().cloned().collect();
+    let version = migrations.last().unwrap().version + 1;
+    migrations.push(sqlx::migrate::Migration::new(
+        version,
+        "later".into(),
+        sqlx::migrate::MigrationType::Simple,
+        sqlx::SqlSafeStr::into_sql_str("CREATE TABLE later (id INTEGER PRIMARY KEY) STRICT"),
+        false,
+    ));
+    sqlx::migrate::Migrator::with_migrations(migrations)
+});
 
 /// A hook that records how many migrations each database it saw had applied.
 fn recording_pending_hook(seen: Arc<Mutex<Vec<(i64, PathBuf)>>>) -> PendingMigrationsHook {
@@ -264,11 +257,11 @@ fn recording_pending_hook(seen: Arc<Mutex<Vec<(i64, PathBuf)>>>) -> PendingMigra
 #[test]
 fn pending_migrations_hook_runs_before_migrations_on_an_outdated_database_only() {
     block_on(async {
-        let total = crate::up_migrations().count() as i64;
+        let total = LATER_CHAIN.iter().count() as i64;
         let directory = registry_test_directory("pending-hook");
-        let outdated = outdated_vault(&directory).await;
+        let outdated = seeded_vault(&directory).await;
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let registry = DatabasePoolRegistry::default();
+        let registry = DatabasePoolRegistry::with_chain(&LATER_CHAIN);
         registry.set_pending_migrations_hook(Some(recording_pending_hook(seen.clone())));
 
         registry.connect_path(&outdated).await.unwrap();
@@ -289,10 +282,10 @@ fn pending_migrations_hook_runs_before_migrations_on_an_outdated_database_only()
 #[test]
 fn a_failed_pending_migrations_hook_refuses_the_open_before_any_migration() {
     block_on(async {
-        let total = crate::up_migrations().count() as i64;
+        let total = LATER_CHAIN.iter().count() as i64;
         let directory = registry_test_directory("pending-hook-fails");
-        let outdated = outdated_vault(&directory).await;
-        let registry = DatabasePoolRegistry::default();
+        let outdated = seeded_vault(&directory).await;
+        let registry = DatabasePoolRegistry::with_chain(&LATER_CHAIN);
         registry.set_pending_migrations_hook(Some(Arc::new(|_, _| {
             Box::pin(async { Err("keep copy failed".to_string()) })
         })));

@@ -26,6 +26,11 @@ const backend = vi.hoisted(() => ({
   selectView: vi.fn(),
 }));
 
+vi.mock("$lib/build-info", () => ({
+  BUILD_REF: "0.0.0+test",
+  GITHUB_REPOSITORY: "opengrimoire/ganbaru",
+}));
+
 vi.mock("$lib/api/notes/compound-edits", () => ({
   applyNotesCompoundEdit: async (request: NotesCompoundEdit): Promise<NotesCompoundEditResult> => {
     const before = Object.keys(request.expected_blocks).map((id) => {

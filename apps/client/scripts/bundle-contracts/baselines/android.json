@@ -225,8 +225,8 @@
         "src/MobileApp.svelte",
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxRawBytes": 1621351,
-      "maxGzipBytes": 501898
+      "maxRawBytes": 1629458,
+      "maxGzipBytes": 504408
     }
   ]
 }

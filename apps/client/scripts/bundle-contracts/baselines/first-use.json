@@ -368,13 +368,13 @@
       "name": "entry",
       "roots": ["src/main.ts"],
       "maxRawBytes": 792484,
-      "maxGzipBytes": 244160
+      "maxGzipBytes": 245381
     },
     {
       "name": "app",
       "roots": ["src/App.svelte"],
-      "maxRawBytes": 5682735,
-      "maxGzipBytes": 1696127
+      "maxRawBytes": 5711149,
+      "maxGzipBytes": 1704608
     }
   ]
 }

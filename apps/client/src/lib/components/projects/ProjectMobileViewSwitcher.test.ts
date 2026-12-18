@@ -131,26 +131,26 @@ describe("ProjectMobileViewSwitcher", () => {
     expect(switcher().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("expands the view types from the Add view row at the end of the same menu", () => {
+  it("turns the menu into the view types from its last row and goes back to the list", () => {
     render();
     switcher().click();
     flushSync();
-    const menu = openMenu();
-    expect(menu?.querySelector(".contents")?.lastElementChild).toBe(addViewRow());
-    expect(menu?.querySelector("[data-project-add-view]")).toBeNull();
+    expect(openMenu()?.querySelector(".contents")?.lastElementChild).toBe(addViewRow());
+    expect(openMenu()?.querySelector("[data-project-add-view]")).toBeNull();
 
     addViewRow().click();
     flushSync();
-    expect(addViewRow().getAttribute("aria-expanded")).toBe("true");
-    expect(menu?.querySelector('[data-project-add-view="list"]')).not.toBeNull();
+    expect(openMenu()?.getAttribute("aria-label")).toBe("Add view");
+    expect(openMenu()?.querySelector('[data-project-add-view="list"]')).not.toBeNull();
+    expect(openMenu()?.querySelector('[role="menuitemradio"]')).toBeNull();
 
-    addViewRow().click();
+    document.body.querySelector<HTMLButtonElement>("[data-action-sheet-back]")?.click();
     flushSync();
-    expect(menu?.querySelector("[data-project-add-view]")).toBeNull();
-    expect(openMenu()).toBe(menu);
+    expect(openMenu()?.querySelector("[data-project-add-view]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
   });
 
-  it("collapses the view types again when the menu reopens", () => {
+  it("starts from the view list again when the menu reopens", () => {
     render();
     switcher().click();
     flushSync();
@@ -160,7 +160,8 @@ describe("ProjectMobileViewSwitcher", () => {
     flushSync();
     switcher().click();
     flushSync();
-    expect(addViewRow().getAttribute("aria-expanded")).toBe("false");
+    expect(openMenu()?.querySelector("[data-project-add-view]")).toBeNull();
+    expect(openMenu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
   });
 
   it("leaves out content views the project already has and opens a newly added view", async () => {

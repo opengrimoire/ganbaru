@@ -8,7 +8,10 @@
     resolveLazyComponentLoad,
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
+  import { TOUCH_MENUS } from "$lib/components/ui/picker-presentation";
+  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { dismissOnOutside } from "$lib/utils/dismiss-on-outside";
+  import { holdStepHeight } from "$lib/utils/step-height.svelte";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import {
     NOTES_BACKGROUND_COLORS,
@@ -31,6 +34,8 @@
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Check from "@lucide/svelte/icons/check";
+  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Copy from "@lucide/svelte/icons/copy";
   import FolderInput from "@lucide/svelte/icons/folder-input";
   import LinkIcon from "@lucide/svelte/icons/link";
@@ -98,6 +103,9 @@
   const { t } = getLocalization();
   let menuOpen = $state(false);
   let moveMenuOpen = $state(false);
+  let menuElement = $state<HTMLDivElement>();
+  const mobileBackStack = getMobileBackStack();
+  const stepHeight = holdStepHeight(() => (TOUCH_MENUS ? menuElement : undefined), () => moveMenuOpen);
   let actionMenuTriggerRect = $state<NotesBlockInsertMenuRect | null>(null);
   let copyLinkStatus = $state<"idle" | "copied" | "failed">("idle");
   let copyLinkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -162,6 +170,15 @@
   function toggleMoveMenu(): void {
     applyMenuState(notesBlockHandleMenuStateAfterMoveToggle(currentMenuState()));
   }
+
+  function closeMoveMenu(): void {
+    moveMenuOpen = false;
+  }
+
+  $effect(() => {
+    if (!TOUCH_MENUS || !anyMenuOpen) return;
+    return mobileBackStack.activate({ handle: () => (moveMenuOpen ? closeMoveMenu : closeMenus)() });
+  });
 
   function moveToPage(pageId: string): void {
     runAction("move_to_page", () => onMoveToPage(pageId));
@@ -296,7 +313,9 @@
   {#if menuOpen}
     <div
       class="surface-floating z-50 flex flex-col overflow-hidden"
+      bind:this={menuElement}
       style={actionMenuStyle}
+      style:min-height={stepHeight.held !== null ? `min(${stepHeight.held}px, calc(100dvh - 1rem))` : undefined}
       role="menu"
       tabindex="-1"
       data-app-floating-surface
@@ -305,6 +324,15 @@
         if (!(target instanceof HTMLInputElement)) event.preventDefault();
       }}
     >
+      {#if moveMenuOpen && TOUCH_MENUS}
+      <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <button class="menu-item shrink-0 font-semibold" type="button" aria-label={`${t("common.back")}: ${t("notes.moveBlockToPage")}`} data-notes-block-move-back onclick={closeMoveMenu}>
+          <ChevronLeft class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span class="min-w-0 truncate">{t("notes.moveBlockToPage")}</span>
+        </button>
+        {@render moveDestinations()}
+      </div>
+      {:else}
       <div class="surface-floating-body min-h-0 flex-1 overflow-auto" use:scrollEdgeFadeAction>
       {#if editable && canTurnInto}
       <button
@@ -446,34 +474,16 @@
         class="menu-item"
         type="button"
         role="menuitem"
-        aria-expanded={moveMenuOpen}
+        aria-expanded={TOUCH_MENUS ? undefined : moveMenuOpen}
         onclick={toggleMoveMenu}
       >
         <FolderInput class="size-4 shrink-0" />
-        <span class="min-w-0 truncate">{t("notes.moveBlockToPage")}</span>
+        <span class="min-w-0 flex-1 truncate">{t("notes.moveBlockToPage")}</span>
+        {#if TOUCH_MENUS}<ChevronRight class="size-4 shrink-0" aria-hidden="true" />{/if}
       </button>
       {#if moveMenuOpen}
         <div class="border-y border-border bg-muted/25 py-1" role="group" aria-label={t("notes.moveBlockToPage")}>
-          {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
-            {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
-            <NotesDestinationPickerList
-              targets={moveTargets}
-              searchLabel={t("notes.moveDestinationSearch")}
-              searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
-              recentLabel={t("notes.recentDestinations")}
-              pagesLabel={t("notes.allPages")}
-              emptyLabel={t("notes.noMoveTargets")}
-              optionLabel={(target) => t("notes.moveBlockToPageTarget", target.title)}
-              onSelect={moveToPageTarget}
-              onClose={() => {
-                moveMenuOpen = false;
-              }}
-            />
-          {:else if destinationPickerLoadState?.status === "failed"}
-            <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.moveBlockToPage"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
-          {:else}
-            <Loading layout="rows" rows={3} />
-          {/if}
+          {@render moveDestinations()}
         </div>
       {/if}
       <button
@@ -487,9 +497,32 @@
       </button>
       {/if}
       </div>
+      {/if}
     </div>
   {/if}
 </div>
+
+{#snippet moveDestinations()}
+  {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
+    {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
+    <NotesDestinationPickerList
+      fill={TOUCH_MENUS}
+      targets={moveTargets}
+      searchLabel={t("notes.moveDestinationSearch")}
+      searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
+      recentLabel={t("notes.recentDestinations")}
+      pagesLabel={t("notes.allPages")}
+      emptyLabel={t("notes.noMoveTargets")}
+      optionLabel={(target) => t("notes.moveBlockToPageTarget", target.title)}
+      onSelect={moveToPageTarget}
+      onClose={closeMoveMenu}
+    />
+  {:else if destinationPickerLoadState?.status === "failed"}
+    <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.moveBlockToPage"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
+  {:else}
+    <Loading layout="rows" rows={3} />
+  {/if}
+{/snippet}
 
 <style>
   .notes-block-handle {

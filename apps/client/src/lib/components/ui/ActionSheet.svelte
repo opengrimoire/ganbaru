@@ -1,8 +1,9 @@
 <!--
   @component
   The phone form of a row or context menu: a bottom sheet titled with the item it acts on, holding `menu-item` rows.
-  The backdrop, Back, and Escape close it; an inline step such as a destination list expands inside it. With `onBack`,
-  the title becomes a back button and Back or Escape return through it, for a sheet that shows a nested step.
+  The backdrop, Back, and Escape close it. A nested choice such as a destination list replaces the rows instead of
+  expanding between them: pass the step as the children, its name as the title, and `onBack`. The title then becomes a
+  back button, Back and Escape return through it, and the sheet never gets shorter between steps.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -31,10 +32,18 @@
   } = $props();
 
   const { t } = getLocalization();
+  let body = $state<HTMLDivElement>();
+  const nested = $derived(onBack !== undefined);
+
+  // Each step starts at its top, not where the one it replaced was scrolled to.
+  $effect(() => {
+    void nested;
+    if (body) body.scrollTop = 0;
+  });
 </script>
 
 <BottomSheet label={title} {onClose} {onBack} {onEscape}>
-  <div class="flex min-h-0 flex-col">
+  <div class="flex min-h-0 grow flex-col">
     {#if onBack}
       <button type="button" class="flex min-w-0 items-center gap-2 px-3 pb-1 pt-1 text-left font-semibold" aria-label={`${t("common.back")}: ${title}`} data-action-sheet-back onclick={onBack}>
         <ChevronLeft class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -43,7 +52,7 @@
     {:else}
       <h2 class="truncate px-4 pb-1 pt-1 font-semibold">{title}</h2>
     {/if}
-    <div class={`surface-floating-body flex min-h-0 flex-col overflow-y-auto overscroll-contain ${className}`} role="menu" aria-label={title}>
+    <div bind:this={body} class={`surface-floating-body flex min-h-0 grow flex-col overflow-y-auto overscroll-contain ${className}`} role="menu" aria-label={title}>
       {@render children()}
     </div>
   </div>

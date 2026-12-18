@@ -1166,7 +1166,9 @@
 {/if}
 
 {#if channelContextMenu && TOUCH_MENUS}
-  <ActionSheet title={channelContextMenu.channel.name} onClose={closeChannelContextMenu} class="channel-context-menu">{@render channelMenuRows(channelContextMenu.channel)}</ActionSheet>
+  <ActionSheet title={moveMenuOpen ? t("chat.channels.moveTo") : channelContextMenu.channel.name} onClose={closeChannelContextMenu} onBack={moveMenuOpen ? hideMoveMenu : undefined} class="channel-context-menu">
+    {#if moveMenuOpen}{@render moveTargetRows()}{:else}{@render channelMenuRows(channelContextMenu.channel)}{/if}
+  </ActionSheet>
 {:else if channelContextMenu}
   <div
     bind:this={channelContextMenuElement}
@@ -1244,12 +1246,7 @@
     {#if canOpenChannelTabs}<button type="button" role="menuitem" class="menu-item" onclick={openChannelInNewTabFromContextMenu}><AppWindow class="size-4" /><span>{t("titleBar.tab.openInNewTab")}</span></button>{/if}
     <button type="button" role="menuitem" class="menu-item" onclick={editChannelFromContextMenu}><Pencil class="size-4" /><span>{t("chat.channels.edit")}</span></button>
     {#if listsAmongProjectChannels(channel) && TOUCH_MENUS}
-      <button type="button" role="menuitem" aria-expanded={moveMenuOpen} class="menu-item" onclick={() => { moveMenuOpen = !moveMenuOpen; }}><FolderInput class="size-4" /><span class="min-w-0 flex-1 truncate">{t("chat.channels.moveTo")}</span>{#if moveMenuOpen}<ChevronDown class="size-4" />{:else}<ChevronRight class="size-4" />{/if}</button>
-      {#if moveMenuOpen}
-        <div class="channel-move-menu flex flex-col border-y border-border bg-muted/25 py-1" role="group" aria-label={t("chat.channels.moveTo")}>
-          {@render moveTargetRows()}
-        </div>
-      {/if}
+      <button type="button" role="menuitem" class="menu-item" onclick={() => { moveMenuOpen = true; }}><FolderInput class="size-4" /><span class="min-w-0 flex-1 truncate">{t("chat.channels.moveTo")}</span><ChevronRight class="size-4" /></button>
     {:else if listsAmongProjectChannels(channel)}
     <div
       role="group"

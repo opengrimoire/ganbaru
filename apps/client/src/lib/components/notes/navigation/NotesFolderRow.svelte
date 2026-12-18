@@ -8,6 +8,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import FilePlus2 from "@lucide/svelte/icons/file-plus-corner";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderInput from "@lucide/svelte/icons/folder-input";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
@@ -238,6 +239,10 @@
 
   function closeMenu(): void {
     menuOpen = false;
+    moveMenuOpen = false;
+  }
+
+  function closeMoveMenu(): void {
     moveMenuOpen = false;
   }
 
@@ -473,36 +478,18 @@
           <button
             class="menu-item"
             type="button"
-            aria-expanded={moveMenuOpen}
+            aria-expanded={TOUCH_MENUS ? undefined : moveMenuOpen}
             onclick={() => {
               moveMenuOpen = !moveMenuOpen;
             }}
           >
             <FolderInput />
-            <span>{t("notes.moveFolderTo")}</span>
+            <span class="min-w-0 flex-1 truncate">{t("notes.moveFolderTo")}</span>
+            {#if TOUCH_MENUS}<ChevronRight aria-hidden="true" />{/if}
           </button>
-          {#if moveMenuOpen}
+          {#if moveMenuOpen && !TOUCH_MENUS}
             <div class="notes-folder-move-menu border-y border-border bg-muted/25 py-1" use:scrollEdgeFadeAction>
-              {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
-                {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
-                <NotesDestinationPickerList
-                  targets={moveTargets}
-                  searchLabel={t("notes.moveDestinationSearch")}
-                  searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
-                  recentLabel={t("notes.recentDestinations")}
-                  pagesLabel={t("notes.folders")}
-                  emptyLabel={t("notes.noFolderMoveTargets")}
-                  optionLabel={(target) => t("notes.moveFolderToTarget", target.title)}
-                  onSelect={moveToTarget}
-                  onClose={() => {
-                    moveMenuOpen = false;
-                  }}
-                />
-              {:else if destinationPickerLoadState?.status === "failed"}
-                <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.moveFolderTo"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
-              {:else}
-                <Loading layout="rows" rows={3} label={t("notes.moveFolderTo")} />
-              {/if}
+              {@render moveDestinations()}
             </div>
           {/if}
         {/if}
@@ -522,8 +509,32 @@
         </button>
   {/snippet}
 
+  {#snippet moveDestinations()}
+    {#if destinationPickerLoadState?.status === "ready" && destinationPickerLoadState.component.kind === "destination-picker"}
+      {@const NotesDestinationPickerList = destinationPickerLoadState.component.component}
+      <NotesDestinationPickerList
+        fill={TOUCH_MENUS}
+        targets={moveTargets}
+        searchLabel={t("notes.moveDestinationSearch")}
+        searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
+        recentLabel={t("notes.recentDestinations")}
+        pagesLabel={t("notes.folders")}
+        emptyLabel={t("notes.noFolderMoveTargets")}
+        optionLabel={(target) => t("notes.moveFolderToTarget", target.title)}
+        onSelect={moveToTarget}
+        onClose={closeMoveMenu}
+      />
+    {:else if destinationPickerLoadState?.status === "failed"}
+      <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.moveFolderTo"))} copy={false} onRetry={() => requestDestinationPicker(true)} />
+    {:else}
+      <Loading layout="rows" rows={3} label={t("notes.moveFolderTo")} />
+    {/if}
+  {/snippet}
+
   {#if menuOpen && TOUCH_MENUS}
-    <ActionSheet title={visibleName} onClose={closeMenu} class="notes-folder-action-menu">{@render menuRows()}</ActionSheet>
+    <ActionSheet title={moveMenuOpen ? t("notes.moveFolderTo") : visibleName} onClose={closeMenu} onBack={moveMenuOpen ? closeMoveMenu : undefined} class="notes-folder-action-menu">
+      {#if moveMenuOpen}{@render moveDestinations()}{:else}{@render menuRows()}{/if}
+    </ActionSheet>
   {:else if menuOpen}
     <div
       class="notes-folder-action-menu surface-floating fixed z-50 flex min-w-40 flex-col overflow-hidden"

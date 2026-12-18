@@ -11,6 +11,7 @@
   import { activateIsolatingKeyboardLayer, activateModalFocus } from "$lib/modal-focus";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { createBackdropPress } from "$lib/utils/backdrop-press";
+  import { holdStepHeight } from "$lib/utils/step-height.svelte";
   import { portal } from "$lib/utils/portal";
   import { DismissibleSheetController, DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
@@ -63,6 +64,15 @@
   const sheetDismiss = new DismissibleSheetController({
     sheet: () => (draggable ? undefined : element),
     onClose: () => onClose(),
+  });
+
+  const nested = $derived(onBack !== undefined);
+  const stepHeight = holdStepHeight(() => (draggable ? undefined : element), () => nested);
+
+  // A step change removes the row that was focused, so focus returns to the sheet instead of the page behind it.
+  $effect(() => {
+    void nested;
+    if (stepHeight.held !== null && document.activeElement === document.body) element?.focus({ preventScroll: true });
   });
 
   /** Shortest exit of a sheet the finger already pulled most of the way down. */
@@ -158,6 +168,7 @@
     class:bottom-sheet-draggable={draggable}
     class:bottom-sheet-settling={draggable ? sheetDrag.animated : !sheetDismiss.dragging}
     style={surfaceStyle}
+    style:min-height={stepHeight.held !== null ? `min(${stepHeight.held}px, 100%)` : undefined}
     style:transform={draggable ? `translate3d(0, ${sheetDrag.offset}, 0)` : sheetDismiss.offset > 0 ? `translate3d(0, ${sheetDismiss.offset}px, 0)` : undefined}
     in:slide|global={{ duration: 320, easing: quintOut }}
     out:slide|global={{ duration: 220, easing: cubicIn }}

@@ -3,7 +3,6 @@
   import ArrowDown from "@lucide/svelte/icons/arrow-down";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Check from "@lucide/svelte/icons/check";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import LayoutGrid from "@lucide/svelte/icons/layout-grid";
@@ -23,8 +22,9 @@
 
   /**
    * Phone toolbar switcher for the selected project's views: it shows the open view's icon, and its menu names
-   * the views in a bottom sheet and ends with an Add view row that expands the view types in place, so a new view is created and opened
-   * from the same menu. Each view's trailing button turns the sheet into that view's actions to rename, move, star, or remove it, with the sheet title as the way back.
+   * the views in a bottom sheet and ends with an Add view row, so a new view is created and opened from the same menu.
+   * That row and each view's trailing button turn the sheet into a step, with the sheet title as the way back: the view
+   * types to add, or that view's actions to rename, move, star, or remove it.
    */
   let {
     projectId,
@@ -35,10 +35,11 @@
     onSelectView: (view: ProjectView) => void;
   } = $props();
 
-  /** The menu is closed, lists the views with the view types expanded or not, or shows one view's actions. */
+  /** The menu is closed, lists the views, lists the view types to add, or shows one view's actions. */
   type MenuState =
     | { page: "closed" }
-    | { page: "list"; addOpen: boolean }
+    | { page: "list" }
+    | { page: "add" }
     | { page: "view"; viewId: string; renaming: boolean };
 
   const projects = useProjects();
@@ -48,7 +49,6 @@
   let menu = $state.raw<MenuState>({ page: "closed" });
   let nameDraft = $state("");
   let menuElement = $state<HTMLDivElement | null>(null);
-  let addGroup = $state<HTMLDivElement | null>(null);
   let renameInput = $state<HTMLInputElement | null>(null);
 
   const views = $derived(actions.views);
@@ -59,6 +59,10 @@
   const menuView = $derived.by(() => {
     const current = menu;
     return current.page === "view" ? views.find((view) => view.id === current.viewId) ?? null : null;
+  });
+  const sheetTitle = $derived.by(() => {
+    if (menu.page === "add") return t("projects.sidebar.addView");
+    return menuView ? actions.viewName(menuView) : t("projects.toolbar.views");
   });
   /**
    * Types a view can still be added for. Every view of the project counts, including content views this window hides, and
@@ -73,17 +77,17 @@
   );
 
   $effect(() => {
-    if (menu.page === "view" && !menuView) menu = { page: "list", addOpen: false };
+    if (menu.page === "view" && !menuView) menu = { page: "list" };
   });
 
   function closeMenu(): void {
     menu = { page: "closed" };
   }
 
-  /** Returns from a view's actions to the list, or closes the list. */
+  /** Returns from a nested step to the list, or closes the list. */
   function goBack(): void {
-    if (menu.page === "view") {
-      menu = { page: "list", addOpen: false };
+    if (menu.page === "view" || menu.page === "add") {
+      menu = { page: "list" };
       focusFirstMenuItem();
     } else {
       closeMenu();
@@ -92,20 +96,16 @@
 
   function toggleMenu(): void {
     if (menuOpen) closeMenu();
-    else menu = { page: "list", addOpen: false };
+    else menu = { page: "list" };
   }
 
   function focusFirstMenuItem(): void {
     void tick().then(() => menuElement?.querySelector<HTMLElement>("button:not([aria-disabled])")?.focus({ preventScroll: true }));
   }
 
-  /** Expands or collapses the view types, keeping them in sight when the menu scrolls. */
-  function toggleAdd(): void {
-    if (menu.page !== "list") return;
-    const addOpen = !menu.addOpen;
-    menu = { page: "list", addOpen };
-    if (!addOpen) return;
-    void tick().then(() => addGroup?.scrollIntoView?.({ block: "nearest" }));
+  function showAddView(): void {
+    menu = { page: "add" };
+    focusFirstMenuItem();
   }
 
   function selectView(view: ProjectView): void {
@@ -188,9 +188,9 @@
 
 {#if menu.page !== "closed"}
   <ActionSheet
-    title={menuView ? actions.viewName(menuView) : t("projects.toolbar.views")}
+    title={sheetTitle}
     onClose={closeMenu}
-    onBack={menu.page === "view" ? goBack : undefined}
+    onBack={menu.page === "view" || menu.page === "add" ? goBack : undefined}
     onEscape={cancelRenameOnEscape}
   >
   {#if menu.page === "list"}
@@ -231,37 +231,24 @@
           type="button"
           role="menuitem"
           class="menu-item"
-          aria-expanded={menu.addOpen}
           data-project-mobile-add-view
-          onclick={toggleAdd}
+          onclick={showAddView}
         >
           <Plus class="text-muted-foreground" />
           <span class="min-w-0 flex-1 truncate">{t("projects.sidebar.addView")}</span>
-          {#if menu.addOpen}<ChevronDown aria-hidden="true" />{:else}<ChevronRight aria-hidden="true" />{/if}
+          <ChevronRight aria-hidden="true" />
         </button>
-        {#if menu.addOpen}
-          <div
-            bind:this={addGroup}
-            class="flex flex-col border-y border-border bg-muted/25 py-1"
-            role="group"
-            aria-label={t("projects.sidebar.addView")}
-          >
-            {#each addableViewTypes as viewType (viewType)}
-              {@const Icon = PROJECT_VIEW_TYPE_ICONS[viewType]}
-              <button
-                type="button"
-                role="menuitem"
-                class="menu-item"
-                data-project-add-view={viewType}
-                onclick={() => void addView(viewType)}
-              >
-                <Icon class="text-muted-foreground" />
-                <span class="min-w-0 flex-1 truncate">{projectViewTypeLabel(t, viewType)}</span>
-              </button>
-            {/each}
-          </div>
-        {/if}
       {/if}
+    </div>
+  {:else if menu.page === "add"}
+    <div bind:this={menuElement} class="contents">
+      {#each addableViewTypes as viewType (viewType)}
+        {@const Icon = PROJECT_VIEW_TYPE_ICONS[viewType]}
+        <button type="button" role="menuitem" class="menu-item" data-project-add-view={viewType} onclick={() => void addView(viewType)}>
+          <Icon class="text-muted-foreground" />
+          <span class="min-w-0 flex-1 truncate">{projectViewTypeLabel(t, viewType)}</span>
+        </button>
+      {/each}
     </div>
   {:else if menu.page === "view" && menuView}
   {@const view = menuView}

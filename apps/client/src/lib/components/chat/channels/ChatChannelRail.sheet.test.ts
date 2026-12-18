@@ -52,7 +52,7 @@ describe("ChatChannelRail on phones", () => {
     setActiveVaultIdentity(null);
   });
 
-  it("opens channel actions in a titled sheet and moves the channel from an inline destination list", async () => {
+  it("opens channel actions in a titled sheet and gives the whole sheet to the move destinations", async () => {
     component = mount(ChatChannelRail, {
       target,
       props: { expanded: true, showCollapsedStrip: true, onExpand: vi.fn(), onCollapse: vi.fn() },
@@ -71,12 +71,18 @@ describe("ChatChannelRail on phones", () => {
     moveTrigger?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     moveTrigger?.click();
     await tick();
-    expect(moveTrigger?.getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector(".channel-context-menu")).not.toBeNull();
+    const openMenu = () => document.querySelector<HTMLElement>('[role="menu"]');
+    const rows = () => [...(openMenu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+    expect(openMenu()?.getAttribute("aria-label")).toBe("Move to");
+    expect(rows().map((button) => button.textContent?.trim())).toEqual(["Channels", "Design"]);
 
-    const destinations = [...document.querySelectorAll<HTMLButtonElement>('.channel-move-menu [role="menuitem"]')];
-    expect(destinations.map((button) => button.textContent?.trim())).toEqual(["Channels", "Design"]);
-    destinations[1]?.click();
+    document.querySelector<HTMLButtonElement>("[data-action-sheet-back]")?.click();
+    await tick();
+    expect(openMenu()?.getAttribute("aria-label")).toBe("general");
+    rows().find((item) => item.textContent?.trim() === "Move to")?.click();
+    await tick();
+
+    rows()[1]?.click();
     await tick();
     expect(document.querySelector(".channel-context-menu")).toBeNull();
     expect(readChatSidebarSections("project-1")[0]?.channelIds).toContain("channel-general");

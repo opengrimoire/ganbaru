@@ -25,9 +25,12 @@
 
   let {
     size = "compact",
+    phase = $bindable("preparing"),
   }: {
     /** The text size: `compact` inside Settings, `large` on a screen of its own. */
     size?: "compact" | "large";
+    /** Where the setup is, for a host that lays out the steps and their failure differently. */
+    phase?: InstallRequest["kind"];
   } = $props();
 
   const large = $derived(size === "large");
@@ -58,6 +61,8 @@
       request = { kind: "ready", install: await installBrowserExtension() };
     } catch (error: unknown) {
       request = { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+    } finally {
+      phase = request.kind;
     }
   }
 

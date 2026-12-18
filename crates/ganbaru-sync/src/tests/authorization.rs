@@ -226,7 +226,7 @@ async fn assert_devices_replay_the_selected_chain(replica: &mut Replica) {
             .unwrap()
             .content
         else {
-            panic!("a selected entry is not a kind 4 operation");
+            panic!("a selected entry is not an authorization operation");
         };
         match record.proposal.proposal.entry {
             Entry::Enroll(enroll) => {

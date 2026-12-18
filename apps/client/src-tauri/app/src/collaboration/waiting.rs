@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
 
 /// Version of the stored shape. A stored entry of another version is replaced.
-const WAITING_VERSION: u64 = 2;
+const WAITING_VERSION: u64 = 1;
 /// Most waiting codes kept. Recording one more drops the one that lapses first.
 const MAX_WAITING: usize = 64;
 /// Most invitation ids remembered per code as already listed when it was redeemed.
@@ -456,18 +456,19 @@ mod tests {
             .collect();
         for value in [
             json!(null),
-            json!({ "version": 1, "codes": {} }),
-            json!({ "version": 2, "codes": {}, "extra": true }),
-            json!({ "version": 2, "codes": { "xyz": good } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": "nope", "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": "x".repeat(MAX_DISPLAY_NAME_BYTES + 1), "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": ["ABC"], "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": oversized_known, "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": "5", "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting", "extra": 1 } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "extra": 1 } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "declined" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": 1 } } }),
+            json!({ "version": 0, "codes": { code_id('1'): good } }),
+            json!({ "version": WAITING_VERSION + 1, "codes": { code_id('1'): good } }),
+            json!({ "version": WAITING_VERSION, "codes": {}, "extra": true }),
+            json!({ "version": WAITING_VERSION, "codes": { "xyz": good } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": "nope", "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": "x".repeat(MAX_DISPLAY_NAME_BYTES + 1), "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": ["ABC"], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": oversized_known, "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": "5", "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting", "extra": 1 } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "extra": 1 } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "declined" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": 1 } } }),
         ] {
             assert_eq!(
                 WaitingLedger::parse(Some(&value)),
@@ -478,9 +479,9 @@ mod tests {
         let many: Map<String, Value> = (0..=MAX_WAITING)
             .map(|index| (format!("{index:032x}"), good.clone()))
             .collect();
-        let value = json!({ "version": 2, "codes": many });
+        let value = json!({ "version": WAITING_VERSION, "codes": many });
         assert_eq!(WaitingLedger::parse(Some(&value)), WaitingLedger::default());
-        let valid = json!({ "version": 2, "codes": { code_id('1'): good } });
+        let valid = json!({ "version": WAITING_VERSION, "codes": { code_id('1'): good } });
         assert_eq!(WaitingLedger::parse(Some(&valid)).codes.len(), 1);
     }
 }

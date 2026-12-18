@@ -127,7 +127,6 @@ pub(super) async fn restore_version(
 ) -> Result<NotesProjectHistoryVersionDto, String> {
     let project_id = validate_project_id(project_id)?;
     let (_, mut historical) = restore_plan(pool, &project_id, version_id).await?;
-    diff::refuse_outdated_bundle(&historical)?;
     create_checkpoint(
         pool,
         &project_id,

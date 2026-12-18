@@ -1,4 +1,4 @@
-//! Golden vectors freeze the operation encodings of every format version, and the charter,
+//! Golden vectors freeze the operation encodings of the current format version, and the charter,
 //! certificate, proposal, and recovery encodings beside them. Changing any byte breaks every stored
 //! log, so a mismatch means the format changed by accident. Set `GANBARU_SYNC_BLESS_VECTORS=1`
 //! only when introducing a new format version deliberately.
@@ -9,10 +9,7 @@ use super::fixtures::{
 use crate::bounds::{MAX_GROUP_BYTES, MAX_OPERATIONS_PER_GROUP};
 use crate::codec::{CodecError, Reader, Writer};
 use crate::ids::hex;
-use crate::op::{
-    BASE_FORMAT_VERSION, CAUSE_FORMAT_VERSION, ENVELOPE_OVERHEAD, FORMAT_VERSION,
-    GROUP_FORMAT_VERSION, OPERATION_MAGIC, RETIRED_OPERATION_KINDS,
-};
+use crate::op::{ENVELOPE_OVERHEAD, FORMAT_VERSION, OPERATION_MAGIC, RETIRED_OPERATION_KINDS};
 use crate::signing::WriterPublicKey;
 use crate::{
     Cause, ChangeAction, Content, Envelope, Field, GroupId, GroupValue, Operation, OperationError,
@@ -21,11 +18,11 @@ use crate::{
 use std::path::PathBuf;
 
 const VECTOR_NAMES: [&str; 3] = ["genesis", "changes", "acknowledgement"];
-/// The version 2 vector: a tombstone naming its cause.
+/// A tombstone naming its cause.
 const CAUSE_VECTOR: &str = "changes-cause";
-/// The version 4 vector: the cause operation marked as continuing its apply group.
+/// The cause operation marked as continuing its apply group.
 const GROUP_VECTOR: &str = "changes-group";
-/// Header offset of the version 4 flags byte: clock, manifest version, revision, key epoch.
+/// Header offset of the flags byte: clock, manifest version, revision, key epoch.
 const FLAGS_OFFSET: usize = 8 + 4 + 8 + 4;
 const BLESS_VARIABLE: &str = "GANBARU_SYNC_BLESS_VECTORS";
 
@@ -171,7 +168,12 @@ fn unsigned_body_damage_is_reported_apart_from_header_errors() {
         );
     }
 
-    let header_damage = signed_envelope(1, 0, &envelope.header[..envelope.header.len() - 1], b"");
+    let header_damage = signed_envelope(
+        FORMAT_VERSION,
+        OperationKind::Changes.as_u8(),
+        &envelope.header[..envelope.header.len() - 1],
+        b"",
+    );
     assert!(matches!(
         Envelope::decode(&header_damage).unwrap().operation(),
         Err(PayloadError::Invalid(OperationError::Codec(_)))
@@ -179,29 +181,29 @@ fn unsigned_body_damage_is_reported_apart_from_header_errors() {
 }
 
 #[test]
-fn an_acknowledgement_carries_no_changes_and_seals_at_the_base_format() {
+fn an_acknowledgement_carries_no_changes() {
     let chain = golden_chain();
     let (operation, bytes) = &chain[2];
     assert_eq!(operation.kind(), OperationKind::Acknowledgement);
-    assert_eq!(operation.format_version(), BASE_FORMAT_VERSION);
     let envelope = Envelope::decode(bytes).unwrap();
-    assert_eq!(envelope.kind, 3);
+    assert_eq!(envelope.format_version, FORMAT_VERSION);
+    assert_eq!(envelope.kind, 2);
     assert!(envelope.body.is_empty());
 
-    // A changes payload after the dependencies is trailing header data for kind 3.
+    // A changes payload after the dependencies is trailing header data for an acknowledgement.
     let mut header = envelope.header.to_vec();
     header.extend_from_slice(&0u16.to_be_bytes());
-    let with_changes = signed_envelope(BASE_FORMAT_VERSION, 3, &header, b"");
+    let with_changes = signed_envelope(FORMAT_VERSION, envelope.kind, &header, b"");
     assert!(matches!(
         Envelope::decode(&with_changes).unwrap().operation(),
         Err(PayloadError::Invalid(OperationError::Codec(_)))
     ));
-    let with_body = signed_envelope(BASE_FORMAT_VERSION, 3, envelope.header, &[1]);
+    let with_body = signed_envelope(FORMAT_VERSION, envelope.kind, envelope.header, &[1]);
     assert_eq!(
         Envelope::decode(&with_body).unwrap().operation(),
         Err(PayloadError::Body(CodecError::Malformed("body")))
     );
-    let plain = signed_envelope(BASE_FORMAT_VERSION, 3, envelope.header, b"");
+    let plain = signed_envelope(FORMAT_VERSION, envelope.kind, envelope.header, b"");
     let decoded = Envelope::decode(&plain).unwrap().operation().unwrap();
     assert_eq!(decoded.content, Content::Acknowledgement);
     assert_eq!(decoded.header, operation.header);
@@ -243,36 +245,28 @@ fn newer_formats_and_unknown_kinds_verify_but_are_held() {
 }
 
 #[test]
-fn retired_kinds_decode_as_unknown_in_every_format() {
-    for &kind in RETIRED_OPERATION_KINDS {
+fn retired_and_unassigned_kinds_decode_as_unknown() {
+    let first_unassigned = (0..=u8::MAX)
+        .find(|value| OperationKind::from_u8(*value).is_none())
+        .unwrap();
+    assert!(!RETIRED_OPERATION_KINDS.contains(&first_unassigned));
+    for &kind in RETIRED_OPERATION_KINDS.iter().chain([&first_unassigned]) {
         assert_eq!(OperationKind::from_u8(kind), None);
-        for format_version in BASE_FORMAT_VERSION..=FORMAT_VERSION {
-            let bytes = signed_envelope(format_version, kind, b"retired", b"");
-            let envelope = Envelope::decode(&bytes).unwrap();
-            assert!(envelope.verify(&writer_key().public_key()));
-            assert_eq!(envelope.operation(), Err(PayloadError::UnknownKind));
-        }
-    }
-    for value in 0..=u8::MAX {
-        if let Some(kind) = OperationKind::from_u8(value) {
-            assert!(!RETIRED_OPERATION_KINDS.contains(&kind.as_u8()), "{kind:?}");
-        }
-    }
-}
-
-#[test]
-fn a_kind_is_unknown_in_formats_older_than_the_one_that_defines_it() {
-    let kind = OperationKind::Authorization;
-    for format_version in BASE_FORMAT_VERSION..kind.minimum_format_version() {
-        let envelope = signed_envelope(format_version, kind.as_u8(), b"authorization", b"");
-        let envelope = Envelope::decode(&envelope).unwrap();
+        let bytes = signed_envelope(FORMAT_VERSION, kind, b"retired", b"");
+        let envelope = Envelope::decode(&bytes).unwrap();
         assert!(envelope.verify(&writer_key().public_key()));
         assert_eq!(envelope.operation(), Err(PayloadError::UnknownKind));
     }
+    for value in 0..=u8::MAX {
+        if let Some(kind) = OperationKind::from_u8(value) {
+            assert_eq!(kind.as_u8(), value, "{kind:?}");
+            assert!(!RETIRED_OPERATION_KINDS.contains(&value), "{kind:?}");
+        }
+    }
 }
 
 #[test]
-fn a_cause_tombstone_seals_at_version_2_and_reencodes_byte_identically() {
+fn a_cause_tombstone_reencodes_byte_identically() {
     let (operation, bytes) = golden_cause();
     let actual = hex(&bytes);
     if std::env::var_os(BLESS_VARIABLE).is_some() {
@@ -285,7 +279,7 @@ fn a_cause_tombstone_seals_at_version_2_and_reencodes_byte_identically() {
         );
     }
     let envelope = Envelope::decode(&bytes).unwrap();
-    assert_eq!(envelope.format_version, CAUSE_FORMAT_VERSION);
+    assert_eq!(envelope.format_version, FORMAT_VERSION);
     assert!(envelope.verify(&writer_key().public_key()));
     let decoded = envelope.operation().unwrap();
     assert_eq!(decoded, operation);
@@ -297,33 +291,9 @@ fn a_cause_tombstone_seals_at_version_2_and_reencodes_byte_identically() {
     for (_, bytes) in golden_chain() {
         assert_eq!(
             Envelope::decode(&bytes).unwrap().format_version,
-            BASE_FORMAT_VERSION
+            FORMAT_VERSION
         );
     }
-}
-
-#[test]
-fn the_cause_successor_is_rejected_in_a_version_1_envelope() {
-    let (_, bytes) = golden_cause();
-    let envelope = Envelope::decode(&bytes).unwrap();
-    let downgraded = signed_envelope(BASE_FORMAT_VERSION, 0, envelope.header, envelope.body);
-    let downgraded = Envelope::decode(&downgraded).unwrap();
-    assert!(downgraded.verify(&writer_key().public_key()));
-    assert_eq!(
-        downgraded.operation(),
-        Err(PayloadError::Invalid(OperationError::Codec(
-            CodecError::Malformed("tombstone successor")
-        )))
-    );
-}
-
-#[test]
-fn version_2_readers_accept_version_1_successors_in_either_format() {
-    let chain = golden_chain();
-    let envelope = Envelope::decode(&chain[1].1).unwrap();
-    let upgraded = signed_envelope(CAUSE_FORMAT_VERSION, 0, envelope.header, envelope.body);
-    let upgraded = Envelope::decode(&upgraded).unwrap().operation().unwrap();
-    assert_eq!(upgraded.content, chain[1].0.content);
 }
 
 #[test]
@@ -374,11 +344,11 @@ fn envelope_rejects_format_zero_wrong_magic_and_sequence_zero() {
 }
 
 #[test]
-fn a_continuing_group_seals_at_version_4_and_reencodes_byte_identically() {
+fn a_continuing_group_reencodes_byte_identically() {
     let (operation, bytes) = golden_group();
     assert_vector(GROUP_VECTOR, &hex(&bytes));
     let envelope = Envelope::decode(&bytes).unwrap();
-    assert_eq!(envelope.format_version, GROUP_FORMAT_VERSION);
+    assert_eq!(envelope.format_version, FORMAT_VERSION);
     assert!(envelope.verify(&writer_key().public_key()));
     // The flags byte follows the key epoch.
     assert_eq!(envelope.header[FLAGS_OFFSET], 1);
@@ -390,20 +360,23 @@ fn a_continuing_group_seals_at_version_4_and_reencodes_byte_identically() {
         bytes.as_slice()
     );
 
+    // The same operation ending its group differs only in the flags byte.
     let (_, cause) = golden_cause();
-    assert_eq!(
-        Envelope::decode(&cause).unwrap().format_version,
-        CAUSE_FORMAT_VERSION
-    );
+    let cause = Envelope::decode(&cause).unwrap();
+    assert_eq!(cause.header[FLAGS_OFFSET], 0);
+    let mut flagged = cause.header.to_vec();
+    flagged[FLAGS_OFFSET] = 1;
+    assert_eq!(flagged, envelope.header);
 }
 
 #[test]
-fn header_flags_reject_unknown_bits_and_older_formats_lack_them() {
+fn header_flags_reject_unknown_bits_and_a_missing_flags_byte() {
+    let changes = OperationKind::Changes.as_u8();
     let (_, bytes) = golden_group();
     let envelope = Envelope::decode(&bytes).unwrap();
     let mut unknown = envelope.header.to_vec();
     unknown[FLAGS_OFFSET] = 0b10;
-    let unknown = signed_envelope(GROUP_FORMAT_VERSION, 0, &unknown, envelope.body);
+    let unknown = signed_envelope(FORMAT_VERSION, changes, &unknown, envelope.body);
     assert_eq!(
         Envelope::decode(&unknown).unwrap().operation(),
         Err(PayloadError::Invalid(OperationError::Codec(
@@ -411,14 +384,16 @@ fn header_flags_reject_unknown_bits_and_older_formats_lack_them() {
         )))
     );
 
-    // An older reader of the same header reads the flags byte as part of the dependency count.
-    let downgraded = signed_envelope(CAUSE_FORMAT_VERSION, 0, envelope.header, envelope.body);
-    assert!(Envelope::decode(&downgraded).unwrap().operation().is_err());
+    // Without the flags byte, the dependency count shifts and the header fails to decode.
+    let mut missing = envelope.header.to_vec();
+    missing.remove(FLAGS_OFFSET);
+    let missing = signed_envelope(FORMAT_VERSION, changes, &missing, envelope.body);
+    assert!(Envelope::decode(&missing).unwrap().operation().is_err());
 
-    // A clear flags byte at version 4 decodes as an operation that ends its group.
+    // A clear flags byte decodes as an operation that ends its group.
     let mut clear = envelope.header.to_vec();
     clear[FLAGS_OFFSET] = 0;
-    let clear = signed_envelope(GROUP_FORMAT_VERSION, 0, &clear, envelope.body);
+    let clear = signed_envelope(FORMAT_VERSION, changes, &clear, envelope.body);
     let decoded = Envelope::decode(&clear).unwrap().operation().unwrap();
     assert!(!decoded.header.group_continues);
 }

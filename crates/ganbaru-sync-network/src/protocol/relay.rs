@@ -52,7 +52,7 @@ pub use proposal::{
 };
 
 /// Version of the relay exchange this build speaks.
-pub const RELAY_PROTOCOL_VERSION: u16 = 6;
+pub const RELAY_PROTOCOL_VERSION: u16 = 1;
 /// Versions of the relay exchange this build reads; a relay refuses any other version and names
 /// its own window in the refusal.
 pub const RELAY_PROTOCOL: VersionWindow = VersionWindow::exact(RELAY_PROTOCOL_VERSION);
@@ -1252,7 +1252,7 @@ pub enum RelayResponse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next_counter: Option<u64>,
         /// For [`RelayRefusalCode::Version`], the versions the relay reads, so the device can tell
-        /// which side needs an update.
+        /// which side needs an update. A version refusal without it is malformed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         supported: Option<RelayVersions>,
     },
@@ -1281,11 +1281,11 @@ pub fn check_relay_version(version: u16) -> Result<(), VersionGap> {
 }
 
 /// Which side needs an update when a relay that reads `relay` refused this build's version.
-/// A relay that names no window predates the field, so it is the older side.
-pub fn relay_refusal_side(relay: Option<RelayVersions>) -> OlderSide {
-    match relay {
-        Some(relay) if RELAY_PROTOCOL.current < relay.minimum => OlderSide::Local,
-        _ => OlderSide::Remote,
+pub fn relay_refusal_side(relay: RelayVersions) -> OlderSide {
+    if RELAY_PROTOCOL.current < relay.minimum {
+        OlderSide::Local
+    } else {
+        OlderSide::Remote
     }
 }
 
@@ -1469,9 +1469,17 @@ impl Frame for RelayResponse {
             Self::AssetChunk { chunk } => {
                 check_bounded_text("relay asset chunk", chunk, MAX_CHUNK_TEXT_BYTES)
             }
-            Self::Refused { message, .. } => {
+            Self::Refused {
+                code,
+                message,
+                supported,
+                ..
+            } => {
                 if message.len() > MAX_RELAY_REFUSAL_MESSAGE_BYTES {
                     return Err("relay refusal message is too long".to_string());
+                }
+                if *code == RelayRefusalCode::Version && supported.is_none() {
+                    return Err("relay version refusal names no version window".to_string());
                 }
                 Ok(())
             }

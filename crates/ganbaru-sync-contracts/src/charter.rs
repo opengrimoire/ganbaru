@@ -32,7 +32,7 @@ use crate::space::SpaceKind;
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, SIGNATURE_BYTES, verify};
 use std::fmt;
 
-const CHARTER_VERSION: u8 = 2;
+const CHARTER_VERSION: u8 = 1;
 
 /// A charter that cannot be signed, decoded, or verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

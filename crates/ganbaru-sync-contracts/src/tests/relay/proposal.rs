@@ -184,10 +184,10 @@ fn proposal_record_bounds_and_versions_are_typed_rejections() {
         bound
     );
     let mut newer = bytes.clone();
-    newer[4] = 3;
+    newer[4] = 2;
     assert!(matches!(
         RelayProposalRecord::decode(&newer).unwrap_err(),
-        RelayError::Version(gap) if gap.remote == 3 && gap.older() == OlderSide::Local
+        RelayError::Version(gap) if gap.remote == 2 && gap.older() == OlderSide::Local
     ));
     let mut no_epoch = bytes.clone();
     no_epoch[RELAY_PROPOSAL_HEADER_BYTES - 4..RELAY_PROPOSAL_HEADER_BYTES].fill(0);

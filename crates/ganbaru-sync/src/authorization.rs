@@ -1,4 +1,4 @@
-//! The authorization log: the space charter, kind 4 entries in the anchor's writer chain, chain
+//! The authorization log: the space charter, authorization entries in the anchor's writer chain, chain
 //! selection, and the device and writer state derived from the selected chain.
 //!
 //! Every authorization record envelope, writer certificate, and fork evidence envelope that
@@ -2483,7 +2483,7 @@ pub(crate) fn verify_child_anchor_claim<'a>(
     Ok(anchor)
 }
 
-/// The record of a kind 4 envelope.
+/// The record of an authorization envelope.
 pub(crate) fn record_of(bytes: &[u8]) -> Option<AuthorizationRecord> {
     let operation = Envelope::decode(bytes).ok()?.operation().ok()?;
     match operation.content {

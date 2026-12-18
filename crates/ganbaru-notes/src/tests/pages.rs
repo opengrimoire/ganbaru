@@ -564,7 +564,7 @@ fn page_history_snapshots_restore_copy_and_retention_settings() {
 }
 
 #[test]
-fn page_history_snapshots_in_an_older_notes_format_stay_listed_but_refuse_to_open_or_restore() {
+fn page_history_snapshots_of_another_block_shape_stay_listed_but_refuse_to_open_or_restore() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
         create_page(&pool, PAGE_A, BLOCK_A).await;
@@ -582,7 +582,7 @@ fn page_history_snapshots_in_an_older_notes_format_stay_listed_but_refuse_to_ope
             .as_str()
             .unwrap()
             .to_string();
-        let older_blocks = serde_json::json!([{
+        let other_blocks = serde_json::json!([{
             "id": BLOCK_A,
             "page_id": PAGE_A,
             "type": "paragraph",
@@ -594,7 +594,7 @@ fn page_history_snapshots_in_an_older_notes_format_stay_listed_but_refuse_to_ope
              SET blocks = ?, block_bundle_hash = NULL
              WHERE id = ?",
         )
-        .bind(older_blocks.to_string())
+        .bind(other_blocks.to_string())
         .bind(&snapshot_id)
         .execute(&pool)
         .await
@@ -607,17 +607,20 @@ fn page_history_snapshots_in_an_older_notes_format_stay_listed_but_refuse_to_ope
         let Err(open_error) =
             page_history::load_page_history_snapshot(&pool, PAGE_A, &snapshot_id).await
         else {
-            panic!("an older format snapshot opened");
+            panic!("a snapshot of another block shape opened");
         };
-        assert_eq!(open_error, crate::project_history::OLDER_NOTES_FORMAT_ERROR);
+        assert!(
+            open_error.starts_with("parse notes page history snapshot blocks: "),
+            "{open_error}"
+        );
         let Err(restore_error) =
             page_history::restore_page_history_snapshot(&pool, PAGE_A, &snapshot_id).await
         else {
-            panic!("an older format snapshot restored");
+            panic!("a snapshot of another block shape restored");
         };
-        assert_eq!(
-            restore_error,
-            crate::project_history::OLDER_NOTES_FORMAT_ERROR
+        assert!(
+            restore_error.starts_with("parse notes page history snapshot blocks: "),
+            "{restore_error}"
         );
     });
 }

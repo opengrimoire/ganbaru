@@ -86,7 +86,7 @@ export type CalendarColorDefaultMode =
  * a stored theme's stamp and this constant to render an opt-in "rebake"
  * banner so non-pinned colors do not silently drift across app updates.
  */
-export const DERIVATION_ENGINE_VERSION = 7;
+export const DERIVATION_ENGINE_VERSION = 1;
 
 /**
  * A built-in theme ships with the app, never persists to SQLite, and paints

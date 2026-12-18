@@ -112,25 +112,6 @@ enum Removal {
     Park,
 }
 
-/// Refuses bundles recorded before the current Notes storage format, which split block content
-/// into `text` and `attrs` and nested pages through `child_block_id`.
-pub(super) fn refuse_outdated_bundle(rows: &BTreeMap<String, Vec<Value>>) -> Result<(), String> {
-    let outdated_block = rows
-        .get("notes_blocks")
-        .into_iter()
-        .flatten()
-        .any(|row| row.get("attrs").is_none() || row.get("payload").is_some());
-    let outdated_page = rows
-        .get("notes_pages")
-        .into_iter()
-        .flatten()
-        .any(|row| row.get("child_block_id").is_none());
-    if outdated_block || outdated_page {
-        return Err(crate::project_history::OLDER_NOTES_FORMAT_ERROR.to_string());
-    }
-    Ok(())
-}
-
 /// Trashes or deletes the current rows the bundle omits. Rows whose id is a key of `copied_ids`
 /// stay as they are: the bundle restores them as copies and the originals live on elsewhere.
 pub(super) async fn remove_omitted_rows_tx(
@@ -582,35 +563,8 @@ fn quoted_identifier(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_bundle_block_bounds, refuse_outdated_bundle};
+    use super::check_bundle_block_bounds;
     use serde_json::json;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn bundles_from_before_split_block_storage_are_refused() {
-        let mut rows = BTreeMap::new();
-        rows.insert(
-            "notes_blocks".to_string(),
-            vec![json!({ "id": "block", "payload": "{}", "sort_order": 0 })],
-        );
-        assert!(refuse_outdated_bundle(&rows).is_err());
-
-        rows.insert(
-            "notes_blocks".to_string(),
-            vec![json!({ "id": "block", "attrs": "{}", "text": "{}" })],
-        );
-        rows.insert(
-            "notes_pages".to_string(),
-            vec![json!({ "id": "page", "parent_type": "workspace" })],
-        );
-        assert!(refuse_outdated_bundle(&rows).is_err());
-
-        rows.insert(
-            "notes_pages".to_string(),
-            vec![json!({ "id": "page", "child_block_id": null })],
-        );
-        assert!(refuse_outdated_bundle(&rows).is_ok());
-    }
 
     #[test]
     fn bundle_blocks_above_the_stored_bounds_are_refused() {

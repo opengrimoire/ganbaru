@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 const PAIRING_STATE_FILE: &str = "sync-pairing.json";
-const PAIRING_STATE_SCHEMA_VERSION: u32 = 3;
+const PAIRING_STATE_SCHEMA_VERSION: u32 = 1;
 const STAGING_DIRECTORY: &str = "sync-snapshot-staging";
 #[cfg(desktop)]
 const INVITATION_LIFETIME_MS: i64 = 3 * 60 * 1_000;

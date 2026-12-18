@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
-const RECORD_SCHEMA_VERSION: u32 = 2;
+const RECORD_SCHEMA_VERSION: u32 = 1;
 /// Sequences one reservation write makes durable ahead of sealing.
 pub(super) const RESERVATION_BLOCK: u64 = 256;
 

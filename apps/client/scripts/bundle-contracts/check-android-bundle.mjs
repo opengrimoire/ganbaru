@@ -73,7 +73,7 @@ function requireUniqueStrings(values, label) {
 /** Validate the committed Android bundle limits and exclusions. */
 function readBaseline(value) {
   const root = requireObject(value, "Android bundle baseline");
-  if (root.schemaVersion !== 2 || !Array.isArray(root.destinations)) {
+  if (root.schemaVersion !== 1 || !Array.isArray(root.destinations)) {
     throw new Error("Android bundle baseline has an unsupported schema");
   }
 

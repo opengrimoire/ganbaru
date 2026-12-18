@@ -968,10 +968,14 @@ fn saved_state_of_another_schema_version_is_refused() {
     assert_eq!(restored.scopes, stored.scopes);
     assert_eq!(restored.pending, stored.pending);
 
-    let earlier = r#"{"schemaVersion":2,"scopes":[{"firewall":"ufw","interface":"wlp2s0","localAddress":"192.168.1.66","sourceNetwork":"192.168.1.0/24","port":43821,"networks":[]}],"pending":[]}"#;
-    fs::write(state_path(&folder), earlier).unwrap();
-    let error = read_state(&folder).expect_err("schema version 2");
-    assert!(error.contains("unsupported"), "{error}");
+    for other in [0, STATE_SCHEMA_VERSION + 1] {
+        let text = format!(
+            r#"{{"schemaVersion":{other},"scopes":[{{"firewall":"ufw","interface":"wlp2s0","localAddress":"192.168.1.66","sourceNetwork":"192.168.1.0/24","port":43821,"networks":[]}}],"pending":[]}}"#
+        );
+        fs::write(state_path(&folder), text).unwrap();
+        let error = read_state(&folder).expect_err("another schema version");
+        assert!(error.contains("unsupported"), "{other}: {error}");
+    }
 
     let broad = serde_json::to_string(&StoredNetworkAccess {
         schema_version: STATE_SCHEMA_VERSION,

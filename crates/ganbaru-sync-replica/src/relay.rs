@@ -241,11 +241,12 @@ pub enum RelayProblem {
 }
 
 impl RelayProblem {
-    /// The problem a relay refusal reports. A version refusal that names no window is read as
-    /// one from a relay older than the window field, see [`relay_refusal_side`].
+    /// The problem a relay refusal reports. A version refusal carries the relay's window and
+    /// maps through [`Self::of_version_refusal`]; its bare code says nothing about which side
+    /// needs an update.
     fn of_refusal(code: RelayRefusalCode) -> Self {
         match code {
-            RelayRefusalCode::Version => Self::of_version_refusal(None),
+            RelayRefusalCode::Version => Self::Refused,
             RelayRefusalCode::UnknownSpace | RelayRefusalCode::UnknownMailbox => Self::NotClaimed,
             RelayRefusalCode::SpaceExists | RelayRefusalCode::MailboxExists => Self::AlreadyClaimed,
             RelayRefusalCode::Token => Self::SetupCodeRefused,
@@ -272,7 +273,7 @@ impl RelayProblem {
     }
 
     /// The problem of a version refusal from a relay that reads `supported`.
-    pub fn of_version_refusal(supported: Option<RelayVersions>) -> Self {
+    pub fn of_version_refusal(supported: RelayVersions) -> Self {
         match relay_refusal_side(supported) {
             OlderSide::Local => Self::DeviceNeedsUpdate,
             OlderSide::Remote => Self::RelayNeedsUpdate,
@@ -1271,7 +1272,7 @@ fn unexpected(expected: &str, response: &RelayResponse) -> RelayError {
         RelayResponse::Refused {
             code: RelayRefusalCode::Version,
             message,
-            supported,
+            supported: Some(supported),
             ..
         } => RelayError::new(
             RelayProblem::of_version_refusal(*supported),
@@ -1375,16 +1376,12 @@ mod unit_tests {
 
     #[test]
     fn relay_refusals_map_to_problems_and_count_as_contact() {
-        assert_eq!(
-            RelayProblem::of_refusal(RelayRefusalCode::Version),
-            RelayProblem::RelayNeedsUpdate
-        );
         let newer_relay = RelayVersions {
             minimum: RELAY_PROTOCOL_VERSION + 1,
             current: RELAY_PROTOCOL_VERSION + 1,
         };
         assert_eq!(
-            RelayProblem::of_version_refusal(Some(newer_relay)),
+            RelayProblem::of_version_refusal(newer_relay),
             RelayProblem::DeviceNeedsUpdate
         );
         let older_relay = RelayVersions {
@@ -1392,7 +1389,7 @@ mod unit_tests {
             current: RELAY_PROTOCOL_VERSION - 1,
         };
         assert_eq!(
-            RelayProblem::of_version_refusal(Some(older_relay)),
+            RelayProblem::of_version_refusal(older_relay),
             RelayProblem::RelayNeedsUpdate
         );
         assert_eq!(

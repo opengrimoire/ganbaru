@@ -1,7 +1,7 @@
 //! Authorization log entries, admin-signed proposals, and anchor rejection reasons.
 //!
 //! The authorization log of a space starts at the charter (revision 0, epoch 0). Each later
-//! revision is one kind 4 operation sealed by the anchor's writer; its body is an authorization
+//! revision is one authorization operation sealed by the anchor's writer; its body is an authorization
 //! record:
 //!
 //! epoch (4) | revision (8) | previous entry hash (32) | anchor device id length (1) and device
@@ -110,7 +110,8 @@ use crate::vector::VersionVector;
 use ganbaru_contacts::{PersonPublicKey, is_small_order_public_key, validate_display_text};
 use std::fmt;
 
-const PROPOSAL_VERSION: u8 = 2;
+/// Encoding version of a signed proposal.
+pub(crate) const PROPOSAL_VERSION: u8 = 1;
 
 const ENTRY_ENROLL: u8 = 0;
 const ENTRY_REMOVE: u8 = 1;
@@ -1940,7 +1941,7 @@ fn validate_cutoffs(
     Ok(())
 }
 
-/// One revision of the authorization log, as a kind 4 operation body carries it.
+/// One revision of the authorization log, as an authorization operation body carries it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthorizationRecord {
     /// Anchor epoch; a handover opens the next one.
@@ -1980,7 +1981,7 @@ impl AuthorizationRecord {
         Ok(())
     }
 
-    /// Canonical encoding, the kind 4 operation body.
+    /// Canonical encoding, the authorization operation body.
     pub fn encode(&self) -> Vec<u8> {
         let mut writer = Writer::default();
         writer.u32(self.epoch);

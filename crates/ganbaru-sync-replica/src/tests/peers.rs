@@ -791,19 +791,19 @@ fn peer_book_refuses_corrupt_oversized_or_unbounded_files() {
 
     std::fs::write(&path, b"{not json").expect("write corrupt");
     assert!(PeerBook::load(&path).is_err());
-    std::fs::write(&path, br#"{"schemaVersion":3,"endpoints":[]}"#).expect("write newer");
+    std::fs::write(&path, br#"{"schemaVersion":2,"endpoints":[]}"#).expect("write newer");
     assert!(PeerBook::load(&path).is_err());
-    std::fs::write(&path, br#"{"schemaVersion":2,"endpoints":[],"extra":true}"#)
+    std::fs::write(&path, br#"{"schemaVersion":1,"endpoints":[],"extra":true}"#)
         .expect("write unknown field");
     assert!(PeerBook::load(&path).is_err());
     std::fs::write(
         &path,
-        br#"{"schemaVersion":2,"endpoints":[{"deviceId":"book-2","endpoint":"8.8.8.8:43821","observedMs":1,"firstHand":true}]}"#,
+        br#"{"schemaVersion":1,"endpoints":[{"deviceId":"book-2","endpoint":"8.8.8.8:43821","observedMs":1,"firstHand":true}]}"#,
     )
     .expect("write public endpoint");
     assert!(PeerBook::load(&path).is_err());
     let repeated = format!(
-        r#"{{"schemaVersion":2,"endpoints":[{entry},{entry}]}}"#,
+        r#"{{"schemaVersion":1,"endpoints":[{entry},{entry}]}}"#,
         entry = r#"{"deviceId":"book-2","endpoint":"192.168.1.20:43821","observedMs":1,"firstHand":true}"#
     );
     std::fs::write(&path, repeated).expect("write repeated");
@@ -818,7 +818,7 @@ fn peer_book_refuses_corrupt_oversized_or_unbounded_files() {
     std::fs::write(
         &path,
         format!(
-            r#"{{"schemaVersion":2,"endpoints":[{}]}}"#,
+            r#"{{"schemaVersion":1,"endpoints":[{}]}}"#,
             crowded.join(",")
         ),
     )

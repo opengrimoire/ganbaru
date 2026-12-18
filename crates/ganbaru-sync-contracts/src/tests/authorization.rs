@@ -4,11 +4,11 @@ use super::fixtures::{
     writer_id_for_index, writer_key,
 };
 use super::golden::assert_vector;
-use crate::authorization::entry_hash;
+use crate::authorization::{PROPOSAL_VERSION, entry_hash};
 use crate::bounds::MAX_WRITERS_PER_SPACE;
 use crate::codec::{CodecError, Writer};
 use crate::ids::hex;
-use crate::op::{AUTHORIZATION_FORMAT_VERSION, FORMAT_VERSION, OPERATION_MAGIC};
+use crate::op::{FORMAT_VERSION, OPERATION_MAGIC};
 use crate::signing::PROPOSAL_DOMAIN;
 use crate::{
     AdminKeyPair, AuthorizationError, AuthorizationRecord, ChildAnchor, ChildAnchorClaim,
@@ -78,10 +78,7 @@ fn authorization_operations_decode_reencode_and_chain_from_the_charter() {
     let mut epoch = 0;
     for (name, operation, bytes, key) in golden_authorization_log() {
         let envelope = Envelope::decode(&bytes).unwrap();
-        assert_eq!(
-            envelope.format_version, AUTHORIZATION_FORMAT_VERSION,
-            "{name}"
-        );
+        assert_eq!(envelope.format_version, FORMAT_VERSION, "{name}");
         assert_eq!(envelope.kind, OperationKind::Authorization.as_u8());
         assert!(envelope.verify(&key), "{name}");
         let decoded = envelope.operation().unwrap();
@@ -401,12 +398,19 @@ fn proposals_are_idempotent_by_hash_and_signed_by_their_author() {
         SignedProposal::decode(&forged.encode()),
         Err(AuthorizationError::Signature)
     );
-    let mut version = first.encode();
-    version[0] = 1;
-    assert_eq!(
-        SignedProposal::decode(&version),
-        Err(AuthorizationError::Version)
-    );
+    assert!(!SignedProposal::encoding_is_newer(&first.encode()));
+    for other in [0, PROPOSAL_VERSION + 1] {
+        let mut version = first.encode();
+        version[0] = other;
+        assert_eq!(
+            SignedProposal::decode(&version),
+            Err(AuthorizationError::Version)
+        );
+        assert_eq!(
+            SignedProposal::encoding_is_newer(&version),
+            other > PROPOSAL_VERSION
+        );
+    }
 }
 
 #[test]
@@ -570,7 +574,7 @@ pub(super) fn bind_entries() -> Vec<(&'static str, Entry, Sequencing)> {
 /// A proposal of entry `kind` with entry bytes `entry`, signed by the golden admin key.
 fn resigned(kind: u8, entry: &[u8]) -> Result<SignedProposal, AuthorizationError> {
     let mut writer = Writer::default();
-    writer.u8(2);
+    writer.u8(PROPOSAL_VERSION);
     writer.raw(space().as_bytes());
     writer.raw(&golden_charter().hash());
     writer.raw(admin_key().public_key().as_bytes());
@@ -874,7 +878,7 @@ fn a_child_anchor_claim_carries_its_proposal_and_never_enters_a_record() {
     writer.bytes_u32(&golden_charter().encode());
     writer.u16(0);
     let mut nested = Writer::default();
-    nested.u8(2);
+    nested.u8(PROPOSAL_VERSION);
     nested.raw(space().as_bytes());
     nested.raw(&golden_charter().hash());
     nested.raw(super::fixtures::device_key().public_key().as_bytes());

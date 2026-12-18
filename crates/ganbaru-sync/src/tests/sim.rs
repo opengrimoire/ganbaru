@@ -27,8 +27,8 @@ mod text;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, Entry, Envelope, Field, LateResolution, LateRow, ResolveLate,
-    RowKey, TableId, Value, VersionVector, WriterId,
+    Change, ChangeAction, Content, Entry, Envelope, Field, LateResolution, LateRow, OperationKind,
+    ResolveLate, RowKey, TableId, Value, VersionVector, WriterId,
 };
 
 use super::authorization::{seal_after, view};
@@ -2035,8 +2035,9 @@ impl Sim {
             let sql = format!(
                 "SELECT hex(o.writer_id) || ' ' || o.stored_at_ms FROM sync_ops o
                  JOIN sync_writers w ON w.space_id = o.space_id AND w.writer_id = o.writer_id
-                 WHERE w.device_id = {} AND o.kind = 3 ORDER BY o.writer_id, o.seq",
-                quoted(&device_id(replica.index))
+                 WHERE w.device_id = {} AND o.kind = {} ORDER BY o.writer_id, o.seq",
+                quoted(&device_id(replica.index)),
+                OperationKind::Acknowledgement.as_u8()
             );
             let rows = ids(replica, &sql).await;
             let mut previous: Option<(String, u64)> = None;
@@ -2059,7 +2060,10 @@ impl Sim {
         }
         let hub_acknowledgements = ids(
             &mut self.hub,
-            "SELECT CAST(seq AS TEXT) FROM sync_ops WHERE kind = 3",
+            &format!(
+                "SELECT CAST(seq AS TEXT) FROM sync_ops WHERE kind = {}",
+                OperationKind::Acknowledgement.as_u8()
+            ),
         )
         .await;
         assert!(!hub_acknowledgements.is_empty(), "nobody acknowledged");

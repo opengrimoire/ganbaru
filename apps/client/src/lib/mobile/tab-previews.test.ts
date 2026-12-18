@@ -321,19 +321,19 @@ describe("parseMobileTabPreview", () => {
 });
 
 describe("upgradePreviewDatabase", () => {
-  it.each([
-    ["a new database", [], ["create previews"]],
-    ["previews stored as data URLs", ["previews"], ["delete previews", "create previews"]],
-  ])("starts an empty store over %s", (_name, stores, expected) => {
+  it("creates the preview store keyed by tab with a copy time index", () => {
     const changes: string[] = [];
     upgradePreviewDatabase({
-      objectStoreNames: { contains: (name: string) => stores.includes(name) } as unknown as DOMStringList,
-      deleteObjectStore: (name) => { changes.push(`delete ${name}`); },
-      createObjectStore: (name) => {
-        changes.push(`create ${name}`);
-        return { createIndex: () => undefined } as unknown as IDBObjectStore;
+      createObjectStore: (name, options) => {
+        changes.push(`create ${name} by ${String(options?.keyPath)}`);
+        return {
+          createIndex: (index: string) => {
+            changes.push(`index ${index}`);
+            return {} as IDBIndex;
+          },
+        } as unknown as IDBObjectStore;
       },
     });
-    expect(changes).toEqual(expected);
+    expect(changes).toEqual(["create previews by tabId", "index capturedAtMs"]);
   });
 });

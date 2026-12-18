@@ -22,7 +22,7 @@ use std::fmt;
 /// Magic bytes that open every relay proposal record.
 pub const RELAY_PROPOSAL_MAGIC: &[u8; 4] = b"GBSP";
 /// Relay proposal record format version.
-pub const RELAY_PROPOSAL_VERSION: u8 = 2;
+pub const RELAY_PROPOSAL_VERSION: u8 = 1;
 /// AAD domain of relay proposal records, followed by a zero byte and the clear header.
 pub const RELAY_PROPOSAL_DOMAIN: &[u8] = b"ganbaru-sync/relay-proposal/v1";
 /// Length of a relay proposal record id.

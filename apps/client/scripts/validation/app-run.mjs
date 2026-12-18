@@ -106,7 +106,7 @@ export const REPORT_FILE = "benchmark-app-run-report.json";
 
 /** Vault marker fields of `ganbaru-sync-replica`; a test keeps them equal. */
 export const VAULT_APP_MARKER = "ganbaru";
-export const VAULT_SCHEMA_VERSION = 2;
+export const VAULT_SCHEMA_VERSION = 1;
 
 /** A refused bind in `strace` output. */
 const PORT_IN_USE = /= -1 EADDRINUSE\b/;

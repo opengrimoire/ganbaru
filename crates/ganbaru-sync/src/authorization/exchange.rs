@@ -75,7 +75,7 @@ impl RecordClass {
 /// What a stored envelope is to the record store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordRole {
-    /// A kind 4 authorization record.
+    /// An authorization record.
     Record,
     /// A genesis envelope, which carries a writer certificate.
     Certificate,

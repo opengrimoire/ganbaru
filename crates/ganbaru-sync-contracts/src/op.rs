@@ -1,4 +1,4 @@
-//! The signed operation format, versions 1 to 4.
+//! The signed operation format, version 1.
 //!
 //! Envelope, big endian and stable across format versions: magic `GBSO` (4) | format version (1)
 //! | kind (1) | space id (16) | writer id (16) | sequence (8) | previous operation hash (32) |
@@ -9,14 +9,13 @@
 //! excluded so a later compaction can drop superseded values; each value stays bound to the
 //! signature through its hash in the header.
 //!
-//! Header: clock (8) | manifest version (4) | authorization revision (8) | key epoch (4) | from
-//! version 4 a flags byte (1) | dependency count (2) and `(writer id, sequence)` pairs | kind
+//! Header: clock (8) | manifest version (4) | authorization revision (8) | key epoch (4) | flags
+//! (1) | dependency count (2) and `(writer id, sequence)` pairs | kind
 //! payload. A changes payload is a change count (2) and, per change, table id (2) | row key
 //! length (1) and key | action (1) | group mask (8) | one value hash (32) per set group in
 //! ascending order | for tombstones a successor byte (1): `0` none, `1` followed by the redirect
 //! row key, or `2` followed by the cause's table id (2) and row key. A genesis payload is a
-//! certificate length (2) and the writer certificate. Wire kind 2 is unassigned and decodes as
-//! an unknown kind. An acknowledgement has no payload. An authorization payload is the entry hash
+//! certificate length (2) and the writer certificate. An acknowledgement has no payload. An authorization payload is the entry hash
 //! (32) of the record the body carries.
 //!
 //! Body: for changes, per change and set group, a presence byte (1) and the value: field count
@@ -25,12 +24,9 @@
 //! outgrow a header when a handover carries a large stored vector; the signed entry hash binds
 //! it. Every other kind has an empty body.
 //!
-//! Version 2 adds the cause successor and is otherwise version 1. Version 3 adds kind 4,
-//! authorization, and is otherwise version 2. Version 4 adds the header flags byte, whose bit 0
-//! says the writer's next operation belongs to the same apply group (see [`ends_group`]); every
-//! other bit is zero, and only a changes operation sets it. Each operation seals at the lowest
-//! version that can express it, so older builds keep reading everything else and hold the rest
-//! as a newer format.
+//! Bit 0 of the header flags says the writer's next operation belongs to the same apply group
+//! (see [`ends_group`]); every other bit is zero, and only a changes operation sets it. A build
+//! holds an operation of a newer format version, or of a kind it does not know, until an update.
 //!
 //! An authorization operation creating revision R carries header authorization revision R − 1:
 //! the revision it was ordered against.
@@ -56,21 +52,10 @@ use std::fmt;
 
 /// Leading bytes of every operation.
 pub const OPERATION_MAGIC: &[u8; 4] = b"GBSO";
-/// Newest operation format this build encodes and fully decodes.
-pub const FORMAT_VERSION: u8 = 4;
-/// Format of operations whose tombstones name no cause.
-pub const BASE_FORMAT_VERSION: u8 = 1;
-/// First format whose tombstones may name a cause.
-pub const CAUSE_FORMAT_VERSION: u8 = 2;
-/// First format with authorization operations.
-pub const AUTHORIZATION_FORMAT_VERSION: u8 = 3;
-/// First format with header flags, which mark an operation whose apply group continues.
-pub const GROUP_FORMAT_VERSION: u8 = 4;
-/// The operation formats this build reads, from [`BASE_FORMAT_VERSION`] to [`FORMAT_VERSION`].
-pub const OPERATION_FORMAT: VersionWindow = VersionWindow {
-    minimum: BASE_FORMAT_VERSION as u16,
-    current: FORMAT_VERSION as u16,
-};
+/// Operation format this build encodes and decodes.
+pub const FORMAT_VERSION: u8 = 1;
+/// The operation formats this build reads: only [`FORMAT_VERSION`].
+pub const OPERATION_FORMAT: VersionWindow = VersionWindow::exact(FORMAT_VERSION as u16);
 /// Previous hash of a writer genesis.
 pub const GENESIS_PREVIOUS_HASH: Digest32 = [0u8; DIGEST_BYTES];
 
@@ -101,8 +86,7 @@ pub enum OperationKind {
 
 /// Wire values of operation kinds that were removed. A retired value is never assigned again,
 /// so a stored operation of that kind stays unknown instead of being read with a new meaning.
-/// Value 2 was the hub revocation.
-pub const RETIRED_OPERATION_KINDS: &[u8] = &[2];
+pub const RETIRED_OPERATION_KINDS: &[u8] = &[];
 
 impl OperationKind {
     /// Wire value.
@@ -110,8 +94,8 @@ impl OperationKind {
         match self {
             Self::Changes => 0,
             Self::Genesis => 1,
-            Self::Acknowledgement => 3,
-            Self::Authorization => 4,
+            Self::Acknowledgement => 2,
+            Self::Authorization => 3,
         }
     }
 
@@ -121,17 +105,9 @@ impl OperationKind {
         match value {
             0 => Some(Self::Changes),
             1 => Some(Self::Genesis),
-            3 => Some(Self::Acknowledgement),
-            4 => Some(Self::Authorization),
+            2 => Some(Self::Acknowledgement),
+            3 => Some(Self::Authorization),
             _ => None,
-        }
-    }
-
-    /// Lowest format version that defines the kind.
-    pub const fn minimum_format_version(self) -> u8 {
-        match self {
-            Self::Authorization => AUTHORIZATION_FORMAT_VERSION,
-            _ => BASE_FORMAT_VERSION,
         }
     }
 }
@@ -561,23 +537,6 @@ impl Operation {
         }
     }
 
-    /// Format version the operation seals at: [`GROUP_FORMAT_VERSION`] when its apply group
-    /// continues, [`AUTHORIZATION_FORMAT_VERSION`] for an authorization,
-    /// [`CAUSE_FORMAT_VERSION`] when a tombstone names a cause, [`BASE_FORMAT_VERSION`]
-    /// otherwise.
-    pub fn format_version(&self) -> u8 {
-        if self.header.group_continues {
-            return GROUP_FORMAT_VERSION;
-        }
-        match &self.content {
-            Content::Authorization(_) => AUTHORIZATION_FORMAT_VERSION,
-            Content::Changes(changes) if changes.iter().any(|change| change.cause.is_some()) => {
-                CAUSE_FORMAT_VERSION
-            }
-            _ => BASE_FORMAT_VERSION,
-        }
-    }
-
     /// Checks every rule of the format that does not depend on the manifest.
     pub fn validate(&self) -> Result<(), OperationError> {
         validate_frame(
@@ -625,13 +584,11 @@ impl Operation {
         writer.u32(self.header.manifest_version);
         writer.u64(self.header.authorization_revision);
         writer.u32(self.header.key_epoch);
-        if self.format_version() >= GROUP_FORMAT_VERSION {
-            writer.u8(if self.header.group_continues {
-                FLAG_GROUP_CONTINUES
-            } else {
-                0
-            });
-        }
+        writer.u8(if self.header.group_continues {
+            FLAG_GROUP_CONTINUES
+        } else {
+            0
+        });
         writer.u16(self.header.dependencies.len() as u16);
         for (dependency, seq) in &self.header.dependencies {
             writer.raw(dependency.as_bytes());
@@ -709,7 +666,7 @@ impl Operation {
         }
         let mut writer = Writer::with_capacity(total);
         writer.raw(OPERATION_MAGIC);
-        writer.u8(self.format_version());
+        writer.u8(FORMAT_VERSION);
         writer.u8(self.kind().as_u8());
         writer.raw(self.space.as_bytes());
         writer.raw(self.writer.as_bytes());
@@ -987,19 +944,13 @@ impl<'a> Envelope<'a> {
         {
             return Err(PayloadError::NewerFormat);
         }
-        let kind = OperationKind::from_u8(self.kind)
-            .filter(|kind| kind.minimum_format_version() <= self.format_version)
-            .ok_or(PayloadError::UnknownKind)?;
+        let kind = OperationKind::from_u8(self.kind).ok_or(PayloadError::UnknownKind)?;
         let mut header = Reader::new(self.header);
         let clock = Hlc::from_u64(header.u64()?);
         let manifest_version = header.u32()?;
         let authorization_revision = header.u64()?;
         let key_epoch = header.u32()?;
-        let flags = if self.format_version >= GROUP_FORMAT_VERSION {
-            header.u8()?
-        } else {
-            0
-        };
+        let flags = header.u8()?;
         if flags & !FLAG_GROUP_CONTINUES != 0 {
             return Err(CodecError::Malformed("header flags").into());
         }
@@ -1010,9 +961,7 @@ impl<'a> Envelope<'a> {
             dependencies.push((writer, header.u64()?));
         }
         let payload = match kind {
-            OperationKind::Changes => {
-                HeaderPayload::Changes(decode_change_headers(&mut header, self.format_version)?)
-            }
+            OperationKind::Changes => HeaderPayload::Changes(decode_change_headers(&mut header)?),
             OperationKind::Genesis => {
                 let length = usize::from(header.u16()?);
                 let certificate = SignedCertificate::decode(header.take(length)?)?;
@@ -1081,12 +1030,8 @@ fn read_row_key(reader: &mut Reader<'_>) -> Result<RowKey, CodecError> {
     RowKey::new(text).map_err(|_| CodecError::Malformed("row key"))
 }
 
-/// Decodes the change headers of an envelope of `format_version`, which decides whether a
-/// tombstone may name a cause.
-fn decode_change_headers(
-    header: &mut Reader<'_>,
-    format_version: u8,
-) -> Result<Vec<ChangeHeader>, CodecError> {
+/// Decodes the change headers of an envelope.
+fn decode_change_headers(header: &mut Reader<'_>) -> Result<Vec<ChangeHeader>, CodecError> {
     let count = usize::from(header.u16()?);
     if count > MAX_CHANGES_PER_OPERATION {
         return Err(CodecError::Bounds("changes"));
@@ -1106,7 +1051,7 @@ fn decode_change_headers(
             match header.u8()? {
                 SUCCESSOR_NONE => (None, None),
                 SUCCESSOR_REDIRECT => (Some(read_row_key(header)?), None),
-                SUCCESSOR_CAUSE if format_version >= CAUSE_FORMAT_VERSION => {
+                SUCCESSOR_CAUSE => {
                     let table = TableId(header.u16()?);
                     let row = read_row_key(header)?;
                     (None, Some(Cause { table, row }))

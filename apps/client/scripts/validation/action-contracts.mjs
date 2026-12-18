@@ -28,7 +28,7 @@ const DEFAULT_LABEL = "latest";
 const ENTRY_TEST =
   "scale_guards::action_contracts::write_action_contract_report_from_the_environment";
 const CARGO_JOBS = { standard: 4, "low-memory": 1 };
-const REPORT_FORMAT_VERSION = 2;
+const REPORT_FORMAT_VERSION = 1;
 
 /** The cost columns of a report that do not depend on the speed of the machine. */
 export const COUNT_COLUMNS = [

@@ -22,7 +22,7 @@ pub(super) fn request(conflict: MusicImportPlaylistConflict) -> MusicInterchange
     MusicInterchangeImportRequest {
         document: MusicInterchangeDocument {
             format: "ganbaru/music-playlists".to_string(),
-            version: 2,
+            version: 1,
             exported_at: 1_700_000_000_000,
             roots: vec![MusicInterchangeRoot {
                 id: "root-1".to_string(),

@@ -192,7 +192,7 @@ async fn check(
 
 fn record(last_committed_seq: u64, reserved_through: u64) -> WriterRecord {
     WriterRecord {
-        schema_version: 2,
+        schema_version: 1,
         writer_id: "00".repeat(16),
         certificate: String::new(),
         reserved_through,

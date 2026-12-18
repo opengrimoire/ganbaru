@@ -11,7 +11,7 @@ use std::time::Instant;
 use ganbaru_sync_contracts::bounds::{
     MAX_GROUP_BYTES, MAX_HEADER_BYTES, MAX_OPERATIONS_PER_CHAIN, MAX_OPERATIONS_PER_GROUP,
 };
-use ganbaru_sync_contracts::{Change, Content, Envelope, Operation, WriterId, ends_group};
+use ganbaru_sync_contracts::{Content, Envelope, Operation, WriterId, ends_group};
 
 use super::block_on;
 use super::calendar::{calendar_sql, event_sql};
@@ -811,13 +811,14 @@ fn a_planned_row_brings_every_row_nested_under_it() {
 const BOUNDARY_ID_BYTES: usize = 115;
 /// Header bytes of one task move: its table, key, action, mask, and one group hash.
 const MOVE_BYTES: usize = 2 + 1 + BOUNDARY_ID_BYTES + 1 + 8 + 32;
-/// Moves that fill a header without dependencies and without the flags byte to its last byte.
+/// Moves whose header without dependencies passes the bound by one byte, so that one shorter
+/// task id makes them fill it to its last byte.
 const FILLING_MOVES: usize = 412;
 /// Nests every boundary task under the parent, as changes that only hold together.
 const MOVE_ALL_SQL: &str =
     "UPDATE project_tasks SET parent_task_id = 'task-p' WHERE id LIKE 'task-0%';";
 
-const _: () = assert!(28 + FILLING_MOVES * MOVE_BYTES == MAX_HEADER_BYTES);
+const _: () = assert!(29 + FILLING_MOVES * MOVE_BYTES == MAX_HEADER_BYTES + 1);
 
 /// An author whose sealed operations need no dependencies, holding `tasks` boundary root tasks,
 /// and a reader with the same rows. The first `short` tasks have an id one byte shorter.
@@ -861,39 +862,41 @@ fn header_shapes(ops: &[Vec<u8>]) -> Vec<(usize, usize, bool)> {
 
 #[test]
 fn a_group_that_fills_headers_to_the_bound_seals_and_applies_whole() {
-    let flagged = |changes: usize| 29 + changes * MOVE_BYTES;
-    let last = |changes: usize| 28 + changes * MOVE_BYTES;
+    let header = |changes: usize| 29 + changes * MOVE_BYTES;
     // Tasks, tasks with a shorter id, and the operations their move seals as.
     let cases = [
-        // The moves that fit without the flags byte leave one more for the next operation.
+        // Moves one byte past the bound leave the last one for the next operation.
         (
             FILLING_MOVES + 1,
             0,
             vec![
-                (flagged(FILLING_MOVES - 1), FILLING_MOVES - 1, true),
-                (last(2), 2, false),
+                (header(FILLING_MOVES - 1), FILLING_MOVES - 1, true),
+                (header(2), 2, false),
             ],
         ),
         // A continuing operation whose header takes every byte of the bound.
         (
             FILLING_MOVES + 1,
             1,
-            vec![(MAX_HEADER_BYTES, FILLING_MOVES, true), (last(1), 1, false)],
+            vec![
+                (MAX_HEADER_BYTES, FILLING_MOVES, true),
+                (header(1), 1, false),
+            ],
         ),
-        // A last operation that fits only without the flags byte splits as well.
+        // A last operation one byte past the bound splits as well.
         (
             FILLING_MOVES,
             0,
             vec![
-                (flagged(FILLING_MOVES - 1), FILLING_MOVES - 1, true),
-                (last(1), 1, false),
+                (header(FILLING_MOVES - 1), FILLING_MOVES - 1, true),
+                (header(1), 1, false),
             ],
         ),
         // The fullest last operation.
         (
             FILLING_MOVES,
             1,
-            vec![(MAX_HEADER_BYTES - 1, FILLING_MOVES, false)],
+            vec![(MAX_HEADER_BYTES, FILLING_MOVES, false)],
         ),
     ];
     block_on(async {
@@ -917,96 +920,5 @@ fn a_group_that_fills_headers_to_the_bound_seals_and_applies_whole() {
             assert_eq!(task_parents(&mut reader).await, parents);
             reader.check_invariants().await;
         }
-    });
-}
-
-#[test]
-fn a_replayed_operation_that_fills_its_header_without_flags_splits_into_one_group() {
-    block_on(async {
-        let (mut author, mut reader) = boundary_tasks(FILLING_MOVES, 0).await;
-        let mut witness = author.clone_installation(4).await;
-        let mut clone = author.clone_installation(3).await;
-        let old = author.writer();
-        let keep_through = author.stored_vector().await.get(&old);
-        let known = author.stored_vector().await;
-        let previous = author.own_ops().await.pop().unwrap();
-
-        // Every move in one signed operation, as a seal that left the flags byte out of its
-        // estimate fills it.
-        let mut source = author.clone_installation(2).await;
-        source.exec(MOVE_ALL_SQL).await;
-        source.seal().await.unwrap();
-        let split = new_ops(&mut source, &known).await;
-        let moves: Vec<Change> = split
-            .iter()
-            .flat_map(|bytes| {
-                match Envelope::decode(bytes)
-                    .unwrap()
-                    .operation()
-                    .unwrap()
-                    .content
-                {
-                    Content::Changes(changes) => changes,
-                    _ => Vec::new(),
-                }
-            })
-            .collect();
-        let full = reseal_chain(&source, &previous, &split[..1], &[false], |_, operation| {
-            operation.content = Content::Changes(moves.clone())
-        });
-        assert_eq!(
-            header_shapes(&full),
-            [(MAX_HEADER_BYTES, FILLING_MOVES, false)]
-        );
-        assert_eq!(take(&mut clone, &full).await, 1);
-        assert_eq!(take(&mut witness, &full).await, 1);
-
-        // The original installation seals another operation at the same sequence.
-        author
-            .exec("UPDATE project_tasks SET title = 'Kept' WHERE id = 'task-p';")
-            .await;
-        author.seal().await.unwrap();
-        reader.pull(&mut author).await;
-        clone.rotate();
-        let report = clone
-            .engine
-            .reseal_fork(
-                &mut clone.conn,
-                &clone.ctx,
-                old,
-                keep_through,
-                &mut clone.identity.local(),
-                clone.now_ms,
-            )
-            .await
-            .unwrap();
-        assert_eq!((report.replaced_ops, report.seal.sealed_ops), (1, 2));
-        let replacements: Vec<Vec<u8>> = clone
-            .own_ops()
-            .await
-            .into_iter()
-            .filter(|bytes| {
-                let operation = Envelope::decode(bytes).unwrap().operation().unwrap();
-                matches!(operation.content, Content::Changes(_))
-            })
-            .collect();
-        let shapes: Vec<(usize, bool)> = header_shapes(&replacements)
-            .into_iter()
-            .map(|(_, changes, continues)| (changes, continues))
-            .collect();
-        assert_eq!(shapes, [(FILLING_MOVES - 1, true), (1, false)]);
-
-        reader.pull(&mut clone).await;
-        assert_eq!(
-            task_parents(&mut reader).await,
-            task_parents(&mut witness).await
-        );
-        assert_eq!(
-            reader
-                .count("SELECT count(*) FROM project_tasks WHERE parent_task_id = 'task-p'")
-                .await,
-            i64::try_from(FILLING_MOVES).unwrap()
-        );
-        reader.check_invariants().await;
     });
 }

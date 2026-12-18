@@ -16,7 +16,7 @@ use ganbaru_sync::{SpaceContext, local};
 use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKeyPair, DeviceKind, RecoverySeed, SignedCharter,
 };
-use ganbaru_sync_contracts::{DevicePublicKey, SpaceId, VersionVector};
+use ganbaru_sync_contracts::{DevicePublicKey, OperationKind, SpaceId, VersionVector};
 use ganbaru_sync_replica::assets::AssetStore;
 use ganbaru_sync_replica::assets::ContentAddressedStore;
 use ganbaru_sync_replica::authority::Enrollment;
@@ -452,7 +452,8 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
             .await
             .expect("count phone writers");
     assert_eq!(phone_writers, 1, "the pass pushed the phone writer");
-    let acknowledgements: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE kind = 3")
+    let acknowledgements: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE kind = ?")
+        .bind(i64::from(OperationKind::Acknowledgement.as_u8()))
         .fetch_one(&phone_pool)
         .await
         .expect("count phone acknowledgements");
@@ -473,12 +474,14 @@ async fn headless_pass_converges_with_the_hub_and_runs_hooks() {
     .expect("follow-up headless pass");
     assert!(!pass.more, "pushing the acknowledgement settles the pass");
     let phone_acknowledgements: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE kind = 3")
+        sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE kind = ?")
+            .bind(i64::from(OperationKind::Acknowledgement.as_u8()))
             .fetch_one(&phone_pool)
             .await
             .expect("recount phone acknowledgements");
     assert_eq!(phone_acknowledgements, 1, "an idle pass seals nothing");
-    let pushed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE kind = 3")
+    let pushed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE kind = ?")
+        .bind(i64::from(OperationKind::Acknowledgement.as_u8()))
         .fetch_one(&hub_pool)
         .await
         .expect("count hub acknowledgements");

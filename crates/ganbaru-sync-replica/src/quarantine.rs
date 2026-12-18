@@ -15,7 +15,7 @@ use ganbaru_atomic_files::{
 use ganbaru_sync_contracts::{Seq, VersionVector, WriterId, is_derived_device_id};
 use serde::{Deserialize, Serialize};
 
-const QUARANTINE_SCHEMA_VERSION: u32 = 2;
+const QUARANTINE_SCHEMA_VERSION: u32 = 1;
 
 /// Most devices one installation can quarantine, the most a space enrolls besides itself.
 pub const MAX_QUARANTINED_DEVICES: usize = 256;

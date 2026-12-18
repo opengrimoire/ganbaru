@@ -130,9 +130,9 @@ export interface TabDragEnd extends TabDragOutcome {
   tabId: string;
 }
 
-const STORAGE_PREFIX = "ganbaru.workspace-tabs.v2";
+const STORAGE_PREFIX = "ganbaru.workspace-tabs.v1";
 /** Reopen history of a vault, shared by every window so a tab closed in one can be reopened in any. */
-const CLOSED_STORAGE_PREFIX = "ganbaru.workspace-tabs-closed.v2";
+const CLOSED_STORAGE_PREFIX = "ganbaru.workspace-tabs-closed.v1";
 /**
  * How long a tab dropped outside its window waits before it opens a window of its own. A drop on another
  * window asks for the tab within this time, and that move wins.

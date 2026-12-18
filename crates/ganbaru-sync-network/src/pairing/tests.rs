@@ -928,8 +928,8 @@ fn stored_limit_revokes_the_oldest_membership_of_another_vault_first() {
 }
 
 #[test]
-fn obsolete_pairing_schema_is_rejected_without_rewriting_state() {
-    let temporary = TestDirectory::new("schema-one-migration");
+fn another_pairing_schema_is_rejected_without_rewriting_state() {
+    let temporary = TestDirectory::new("schema-other-version");
     let manager = PairingManager::default();
     manager
         .initialize(temporary.path().to_path_buf())
@@ -941,7 +941,10 @@ fn obsolete_pairing_schema_is_rejected_without_rewriting_state() {
         serde_json::from_slice(&fs::read(&state_path).expect("read current pairing state"))
             .expect("decode current pairing state");
     let object = value.as_object_mut().expect("pairing state object");
-    object.insert("schemaVersion".to_string(), serde_json::json!(1));
+    object.insert(
+        "schemaVersion".to_string(),
+        serde_json::json!(PAIRING_STATE_SCHEMA_VERSION + 1),
+    );
     fs::write(
         &state_path,
         serde_json::to_vec_pretty(&value).expect("encode unsupported state"),
@@ -952,7 +955,7 @@ fn obsolete_pairing_schema_is_rejected_without_rewriting_state() {
     let manager = PairingManager::default();
     let error = manager
         .initialize(temporary.path().to_path_buf())
-        .expect_err("reject obsolete pairing schema");
+        .expect_err("reject another pairing schema");
     assert_eq!(error, "pairing state schema version is unsupported");
     assert_eq!(
         fs::read(state_path).expect("read unchanged state"),

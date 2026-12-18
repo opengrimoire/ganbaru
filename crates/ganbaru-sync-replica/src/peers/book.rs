@@ -17,7 +17,7 @@ use ganbaru_sync_network::protocol::{
 };
 use serde::{Deserialize, Serialize};
 
-const PEER_BOOK_SCHEMA_VERSION: u32 = 2;
+const PEER_BOOK_SCHEMA_VERSION: u32 = 1;
 
 /// Most endpoints the book keeps across all members, the most a sync state reports.
 pub const MAX_PEER_ENDPOINTS: usize = MAX_MEMBER_ENDPOINTS;

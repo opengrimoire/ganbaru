@@ -8,7 +8,7 @@ use std::io::Write;
 
 pub(super) const FORMAT: &str = "ganbaru/music-playlists";
 /// Interchange document version: memberships follow array order and carry thousandths.
-pub(super) const VERSION: i64 = 2;
+pub(super) const VERSION: i64 = 1;
 pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
 pub(super) const MAX_MEMBERSHIPS: usize = 10_000;
 pub(super) const MAX_PLAYLISTS: usize = 500;

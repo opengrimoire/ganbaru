@@ -44,7 +44,7 @@ fn charters_decode_before_the_person_key_and_verify_against_it() {
         domain_digest(CHARTER_HASH_DOMAIN, &[&charter.encode()])
     );
     assert_eq!(charter.charter.anchor_device_key, device_key().public_key());
-    for version in [0, 1, 3, u8::MAX] {
+    for version in [0, 2, u8::MAX] {
         let mut bytes = charter.encode();
         bytes[0] = version;
         assert_eq!(decode(&bytes), Err(CharterError::Version));

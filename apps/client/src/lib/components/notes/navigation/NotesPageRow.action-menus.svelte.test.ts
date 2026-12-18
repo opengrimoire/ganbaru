@@ -3,6 +3,7 @@
 import { mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRichText } from "$lib/notes/blocks/factory";
+import type { NotesRowActionsRequest } from "$lib/notes/navigation/row-actions";
 import type { NotesFolder, NotesPage } from "$lib/notes/types";
 import NotesFolderRow from "./NotesFolderRow.svelte";
 import NotesPageRow from "./NotesPageRow.svelte";
@@ -111,6 +112,71 @@ describe("Notes row action menus", () => {
     await tick();
     expectOverflowTooltip();
     await expectToggle();
+  });
+
+  it("opens and closes the page and folder menus on requests from the explorer, applying each request once", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    const pageProps = $state({
+      page,
+      depth: 0,
+      hasChildren: false,
+      collapsed: false,
+      parentStatus: null,
+      favorited: false,
+      selected: false,
+      onSelect: vi.fn(),
+      onRename: vi.fn(),
+      onToggleCollapsed: vi.fn(),
+      onToggleFavorite: vi.fn(),
+      onCreateChild: vi.fn(),
+      onDuplicate: vi.fn(),
+      moveTargets: [],
+      onMove: vi.fn(),
+      onArchive: vi.fn(),
+      onTrash: vi.fn(),
+      actionsRequest: null as NotesRowActionsRequest | null,
+    });
+    component = mount(NotesPageRow, { target, props: pageProps });
+    await tick();
+    expect(target.querySelector('[role="menu"]')).toBeNull();
+
+    pageProps.actionsRequest = { open: true, sequence: 1 };
+    await tick();
+    expect(target.querySelector('[role="menu"]')).not.toBeNull();
+
+    target.querySelector<HTMLButtonElement>(".explorer-row-action")?.click();
+    await tick();
+    expect(target.querySelector('[role="menu"]')).toBeNull();
+    pageProps.actionsRequest = { ...pageProps.actionsRequest };
+    await tick();
+    expect(target.querySelector('[role="menu"]')).toBeNull();
+
+    pageProps.actionsRequest = { open: true, sequence: 2 };
+    await tick();
+    pageProps.actionsRequest = { open: false, sequence: 3 };
+    await tick();
+    expect(target.querySelector('[role="menu"]')).toBeNull();
+
+    await unmount(component);
+    const folderProps = $state({
+      folder,
+      depth: 0,
+      collapsed: false,
+      moveTargets: [],
+      onActivate: vi.fn(),
+      onToggleCollapsed: vi.fn(),
+      onToggleFavorite: vi.fn(),
+      onCreatePage: vi.fn(),
+      onCreateFolder: vi.fn(),
+      onRename: vi.fn(),
+      onMove: vi.fn(),
+      onDelete: vi.fn(),
+      actionsRequest: { open: true, sequence: 1 } as NotesRowActionsRequest | null,
+    });
+    component = mount(NotesFolderRow, { target, props: folderProps });
+    await tick();
+    expect(target.querySelector('[role="menu"]')).not.toBeNull();
   });
 
   it("toggles the folder menu and shows its name only when clipped", async () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     beginLazyComponentLoad,
     rejectLazyComponentLoad,
@@ -28,6 +28,7 @@
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
   } from "$lib/icon-sizing";
+  import type { NotesRowActionsRequest } from "$lib/notes/navigation/row-actions";
   import type { NotesDestinationPickerTarget } from "$lib/notes/pages/destination-picker";
   import {
     createInlineRenameHistory,
@@ -75,6 +76,7 @@
     canMoveUp = false,
     canMoveDown = false,
     navigationDragging = false,
+    actionsRequest = null,
     navigationDropState = "none",
     onNavigationDragStart = undefined,
     onNavigationDragEnd = undefined,
@@ -103,6 +105,8 @@
     canMoveUp?: boolean;
     canMoveDown?: boolean;
     navigationDragging?: boolean;
+    /** Opens or closes the row actions from the explorer, as a touch hold on the row does. */
+    actionsRequest?: NotesRowActionsRequest | null;
     navigationDropState?: "none" | "valid" | "invalid";
     onNavigationDragStart?: (event: DragEvent) => void;
     onNavigationDragEnd?: (event: DragEvent) => void;
@@ -209,6 +213,27 @@
       console.error("load Notes folder destination picker failed", error);
       if (retry) throw error;
     });
+  }
+
+  let appliedActionsRequest = 0;
+  $effect(() => {
+    const request = actionsRequest;
+    if (!request || request.sequence === appliedActionsRequest) return;
+    appliedActionsRequest = request.sequence;
+    untrack(() => (request.open ? openMenuAtRow() : closeMenu()));
+  });
+
+  /** Open the row actions below the row, as a touch hold does. */
+  function openMenuAtRow(): void {
+    if (editing || !rowElement) return;
+    const rect = rowElement.getBoundingClientRect();
+    menuStyle = notesRowContextMenuStyle(notesRowContextMenuGeometry({
+      clientX: rect.left,
+      clientY: rect.bottom,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    }));
+    menuOpen = true;
   }
 
   function closeMenu(): void {

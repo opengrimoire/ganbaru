@@ -29,8 +29,10 @@ export interface SortableDragOptions {
    * it, a touch drags as soon as it moves, which suits a handle with `touch-action: none`.
    */
   touchHold?: boolean;
-  /** Called instead of a drop when a touch hold ends before the finger moves, such as to open the item's actions. */
-  onHoldRelease?: (id: string, event: PointerEvent) => void;
+  /** Called when a touch hold lifts `id`, such as to open its actions; releasing it before moving then drops nothing. */
+  onHold?: (id: string) => void;
+  /** Called when the finger moves on from such a hold and starts dragging `id`, such as to close those actions. */
+  onHoldMove?: (id: string) => void;
   /** Direction the items run in: `y` for a column, the default, or `x` for a row. A getter may change it between drags. */
   axis?: SortableAxis;
 }
@@ -183,7 +185,10 @@ export function createSortableDrag(options: SortableDragOptions) {
     addPressListeners();
     if (!hold) return;
     touchHold.begin(event, () => {
-      if (pending === press && !active) lift(along(press.x, press.y), press);
+      if (pending !== press || active) return;
+      lift(along(press.x, press.y), press);
+      // A lift that found no list leaves the press ended, with no hold to report.
+      if (draggedId === press.id) options.onHold?.(press.id);
     });
   }
 
@@ -240,7 +245,10 @@ export function createSortableDrag(options: SortableDragOptions) {
     if (active) {
       if (event.pointerId !== active.pointerId || phase !== "lifted") return;
       const still = active.heldStill;
-      if (still && touchMovedBeyondSlop(event.clientX - still.x, event.clientY - still.y)) active.heldStill = null;
+      if (still && touchMovedBeyondSlop(event.clientX - still.x, event.clientY - still.y)) {
+        active.heldStill = null;
+        options.onHoldMove?.(active.id);
+      }
       follow(along(event.clientX, event.clientY));
       return;
     }
@@ -255,10 +263,8 @@ export function createSortableDrag(options: SortableDragOptions) {
     if (active) {
       if (event.pointerId === active.pointerId) {
         suppressClickAfterRelease();
-        if (active.heldStill && options.onHoldRelease) {
-          const id = active.id;
+        if (active.heldStill && options.onHold) {
           settle(active, active.source);
-          options.onHoldRelease(id, event);
           return;
         }
         settle(active, target);

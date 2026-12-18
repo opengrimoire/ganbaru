@@ -84,10 +84,9 @@
     placement: SidebarDropPlacement;
     orderedIds: string[];
   }
-  /** A touch press on a channel row that lifts the channel once the touch holds still. */
   /**
-   * One touch on a channel row: `pending` until the hold activates, `held` while the finger rests on the lifted row,
-   * and `dragging` once it moves past the slop. A release while `held` opens the row actions instead of dropping.
+   * One touch on a channel row: `pending` until the hold activates, `held` while the finger rests on the lifted row with
+   * its actions open, and `dragging` once it moves past the slop, which closes the actions and moves the channel.
    */
   interface ChannelTouchPress {
     pointerId: number;
@@ -215,7 +214,8 @@
     isStarred: (sectionId) => sections.some((section) => section.id === sectionId && section.starred === true),
     save: async (orderedIds) => persist(reorderChatSidebarSections(sections, orderedIds)),
     description: "chat sidebar sections",
-    onHoldRelease: (sectionId) => {
+    onHoldMove: () => closeSectionContextMenu(),
+    onHold: (sectionId) => {
       const section = sections.find((candidate) => candidate.id === sectionId);
       const sectionElement = [...railElement?.querySelectorAll<HTMLElement>("[data-chat-section-drop]") ?? []]
         .find((element) => element.dataset.chatSectionDrop === sectionId);
@@ -551,8 +551,8 @@
 
   /**
    * A touch on a channel row lifts the channel after a stationary hold, while a swipe keeps scrolling the rail. Moving
-   * the lifted channel follows the same drops as a mouse drag, a reorder among its siblings or a move into a section,
-   * and releasing it without moving opens its actions.
+   * the lifted channel follows the same drops as a mouse drag, a reorder among its siblings or a move into a section.
+   * The hold opens the channel actions, and moving on from it closes them again.
    */
   function handleChannelPointerDown(event: PointerEvent, channelId: string): void {
     if (event.pointerType !== "touch" || event.button !== 0 || !event.isPrimary || channelTouchPress) return;
@@ -566,6 +566,9 @@
       if (channelTouchPress !== press) return;
       channelTouchPress = { ...press, phase: "held" };
       draggedChannelId = channelId;
+      const channel = chat.activeChannels.find((candidate) => candidate.id === channelId);
+      const at = new MouseEvent("contextmenu", { clientX: press.startX, clientY: press.startY });
+      if (channel) void openChannelContextMenu(at, channel);
     });
   }
 
@@ -575,6 +578,7 @@
     if (press.phase === "held") {
       if (!touchMovedBeyondSlop(event.clientX - press.startX, event.clientY - press.startY)) return;
       channelTouchPress = { ...press, phase: "dragging" };
+      closeChannelContextMenu();
     }
     updateChannelTouchTarget(event.clientX, event.clientY);
   }
@@ -610,11 +614,8 @@
     endChannelTouchDrag();
     if (!channelId) return;
     suppressClickAfterRelease();
-    if (press.phase === "held") {
-      const channel = chat.activeChannels.find((candidate) => candidate.id === channelId);
-      if (channel) void openChannelContextMenu(event, channel);
-      return;
-    }
+    // A still hold already opened the actions, which stay open after the release.
+    if (press.phase === "held") return;
     if (reorder && loadedProjectId) {
       chatSidebarOrder.setCustomSiblingOrder(loadedProjectId, reorder.orderedIds);
       return;

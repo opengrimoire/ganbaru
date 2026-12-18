@@ -1,7 +1,7 @@
 <script lang="ts">
   import AppWindow from "@lucide/svelte/icons/app-window";
   import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
     COMPACT_IDENTITY_EMOJI_SCALE,
@@ -26,6 +26,7 @@
     recordInlineRenameValue,
     stepInlineRenameHistory,
   } from "$lib/notes/history/inline-rename-history";
+  import type { NotesRowActionsRequest } from "$lib/notes/navigation/row-actions";
   import type { NotesDestinationPickerTarget } from "$lib/notes/pages/destination-picker";
   import {
     notesRowContextMenuGeometry,
@@ -95,6 +96,7 @@
     showDisclosure = true,
     highlightRequestId = 0,
     navigationDragging = false,
+    actionsRequest = null,
     navigationDropState = "none",
     onNavigationDragStart = undefined,
     onNavigationDragEnd = undefined,
@@ -140,6 +142,8 @@
     showDisclosure?: boolean;
     highlightRequestId?: number;
     navigationDragging?: boolean;
+    /** Opens or closes the row actions from the explorer, as a touch hold on the row does. */
+    actionsRequest?: NotesRowActionsRequest | null;
     navigationDropState?: "none" | "valid" | "invalid";
     onNavigationDragStart?: (event: DragEvent) => void;
     onNavigationDragEnd?: (event: DragEvent) => void;
@@ -361,6 +365,27 @@
     moveMenuOpen = false;
     folderMoveMenuOpen = false;
     onMoveToFolder(target.folderId);
+  }
+
+  let appliedActionsRequest = 0;
+  $effect(() => {
+    const request = actionsRequest;
+    if (!request || request.sequence === appliedActionsRequest) return;
+    appliedActionsRequest = request.sequence;
+    untrack(() => (request.open ? openMenuAtRow() : closeMenu()));
+  });
+
+  /** Open the row actions below the row, as a touch hold does. */
+  function openMenuAtRow(): void {
+    if (!hasMenu || editing || !rowElement) return;
+    const rect = rowElement.getBoundingClientRect();
+    menuStyle = notesRowContextMenuStyle(notesRowContextMenuGeometry({
+      clientX: rect.left,
+      clientY: rect.bottom,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    }));
+    menuOpen = true;
   }
 
   function closeMenu(): void {

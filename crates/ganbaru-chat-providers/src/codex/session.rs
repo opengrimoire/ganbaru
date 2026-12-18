@@ -1071,7 +1071,7 @@ pub(super) fn provider_request_id(
 ) -> ChatResult<ProviderRequestId> {
     let serialized = serde_json::to_vec(id).map_err(|_| protocol_error("request ID"))?;
     let mut digest = Sha256::new();
-    digest.update(b"ganbaru-codex-rpc-request-v2\0");
+    digest.update(b"ganbaru-codex-rpc-request-v1\0");
     digest.update(session_id.as_str().as_bytes());
     digest.update(b"\0");
     digest.update(serialized);

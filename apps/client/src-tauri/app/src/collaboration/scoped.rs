@@ -770,12 +770,13 @@ async fn member_rows(
     pool: &SqlitePool,
     space: &SpaceId,
 ) -> Result<BTreeMap<String, PersonEntry>, String> {
-    let rows =
-        sqlx::query("SELECT person_id, name, hue FROM collab_space_members WHERE space_id = ?")
-            .bind(space.to_hex())
-            .fetch_all(pool)
-            .await
-            .map_err(|error| format!("read the member directory: {error}"))?;
+    let rows = sqlx::query(
+        "SELECT person_id, name, hue FROM collaboration_space_members WHERE space_id = ?",
+    )
+    .bind(space.to_hex())
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read the member directory: {error}"))?;
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -892,7 +893,7 @@ pub(super) async fn publish_member_rows(
         let key = derived_key(MEMBER_KEY_PREFIX, &[&space_hex, &person_id])
             .map_err(|error| format!("derive the member row key: {error}"))?;
         let stored: Option<String> = sqlx::query_scalar(
-            "SELECT card FROM collab_space_members WHERE space_id = ? AND person_id = ?",
+            "SELECT card FROM collaboration_space_members WHERE space_id = ? AND person_id = ?",
         )
         .bind(&space_hex)
         .bind(&person_id)
@@ -901,7 +902,7 @@ pub(super) async fn publish_member_rows(
         .map_err(|error| format!("read the member row card: {error}"))?;
         let card_text = published_card_text(stored.as_deref().unwrap_or_default(), own, card);
         let written = sqlx::query(
-            "INSERT INTO collab_space_members
+            "INSERT INTO collaboration_space_members
                  (space_id, person_id, name, hue, full_name, card, sync_key)
              VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (space_id, person_id) DO UPDATE SET name = excluded.name,

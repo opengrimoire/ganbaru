@@ -167,7 +167,7 @@ fn repeated_resolve_and_reopen_keep_the_first_transition() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('comments-project', 'Comments'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('comments-project', 'comments', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('comments-project', 'Comments'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('comments-project', 'comments', 'a1')",
         )
         .execute(&pool)
         .await

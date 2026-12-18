@@ -191,7 +191,7 @@ async fn insert_large_channel(
         .map_err(|error| error.message)?;
     let channel_id = derived_id("channel-seeded", &[names::LARGE_CHANNEL_NAME])
         .map_err(|error| error.message)?;
-    let membership_key = ganbaru_chat::conversion::membership_key(&conversation_id, person_id)?;
+    let membership_key = ganbaru_chat::derived_keys::membership_key(&conversation_id, person_id)?;
     let at = stamp(project.created + Duration::minutes(1));
     sqlx::query(
         "INSERT INTO chat_conversations
@@ -441,7 +441,7 @@ async fn insert_reaction(
     message: &MessageRow<'_>,
     reaction: &str,
 ) -> Result<(), String> {
-    let sync_key = ganbaru_chat::conversion::reaction_key(&message.item_id, person_id, reaction)?;
+    let sync_key = ganbaru_chat::derived_keys::reaction_key(&message.item_id, person_id, reaction)?;
     sqlx::query(
         "INSERT INTO chat_message_reactions
             (message_item_id, person_id, emoji, sync_key, created_at)

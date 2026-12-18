@@ -220,11 +220,12 @@ fn deleting_a_group_ungroups_its_projects_and_keeps_their_rows() {
         {
             assert_eq!(remaining[*table], loaded[*table], "{table} keeps its rows");
         }
-        let group: Option<String> =
-            sqlx::query_scalar("SELECT group_id FROM collab_placements WHERE id = 'project-chat'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let group: Option<String> = sqlx::query_scalar(
+            "SELECT group_id FROM collaboration_placements WHERE id = 'project-chat'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(group, None, "the project stands outside every group");
         assert_eq!(foreign_key_violations(&pool).await, 0);
     });
@@ -237,7 +238,7 @@ fn ungrouping_a_project_captures_the_placement_change_for_sync() {
         load_project_chat_graph(&pool).await;
         sqlx::raw_sql(
             "DELETE FROM sync_capture;
-             UPDATE collab_placements SET group_id = NULL WHERE id = 'project-chat';",
+             UPDATE collaboration_placements SET group_id = NULL WHERE id = 'project-chat';",
         )
         .execute(&pool)
         .await

@@ -3,7 +3,7 @@
 
 use super::super::provider_agents::{CatalogAgent, FamilyCatalog, ensure_provider_agents};
 use super::*;
-use ganbaru_chat::conversion::catalog_agent_id;
+use ganbaru_chat::derived_keys::catalog_agent_id;
 use ganbaru_chat::project_defaults::{default_channel_ids, ensure_project_chat_defaults};
 
 const PROJECT_ID: &str = "project-targetless";

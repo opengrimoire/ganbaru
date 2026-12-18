@@ -62,7 +62,7 @@ async fn published_where_conversation_lives(
              ON (scope.scope_kind = ?1 AND scope.root_key = conversation.id)
              OR (scope.scope_kind = ?2 AND scope.root_key = channel.id)
              OR (scope.scope_kind = ?3 AND scope.root_key = conversation.project_id)
-           JOIN collab_space_agents agent
+           JOIN collaboration_space_agents agent
              ON agent.space_id = lower(hex(scope.space_id))
             AND agent.person_id = ?4 AND agent.agent_id = ?5 AND {within_cap}
            WHERE conversation.id = ?6

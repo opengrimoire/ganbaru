@@ -17,7 +17,7 @@ use ganbaru_sync_contracts::{Capabilities, ScopeKind, SpaceId};
 use sqlx::SqlitePool;
 
 /// The sync table that holds the scope context, as a pass reports it.
-const SCOPE_CONTEXT_TABLE: &str = "collab_scope_context";
+const SCOPE_CONTEXT_TABLE: &str = "collaboration_scope_context";
 
 /// Writes the scope context of `space` from the rows this device holds, and reports whether a
 /// row changed. A space without a bound scope, a root kind with no ancestor to show, and a

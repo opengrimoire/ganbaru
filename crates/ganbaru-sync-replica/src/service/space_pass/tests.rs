@@ -469,7 +469,7 @@ impl Device {
         sqlx::query(
             "INSERT INTO projects (id, name, created_at, updated_at)
              VALUES (?1, ?1, ?2, ?2);
-             INSERT INTO collab_placements (id, order_key, created_at, updated_at)
+             INSERT INTO collaboration_placements (id, order_key, created_at, updated_at)
              VALUES (?1, ?3, ?2, ?2)",
         )
         .bind(id)

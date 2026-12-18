@@ -1,7 +1,7 @@
 //! Growth registry: every device-local table and the bound that keeps it from growing with age.
 //!
 //! Device-local tables are the vault tables the sync manifest does not replicate (derived,
-//! local, engine, and unconverted tables) and the tables of device stores outside the vault,
+//! local, engine, and undeclared tables) and the tables of device stores outside the vault,
 //! such as the distraction spool. Replicated tables hold user content and are out of scope:
 //! their size is the user's data.
 //!
@@ -253,7 +253,7 @@ const GROWTH_REGISTRY: &[GrowthEntry] = &[
         FollowsContent("One worktree per execution environment."),
     ),
     vault(
-        "collab_shells",
+        "collaboration_shells",
         FollowsContent("One shell per shared root."),
     ),
     vault(

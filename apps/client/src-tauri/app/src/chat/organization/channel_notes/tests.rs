@@ -1,7 +1,7 @@
 use super::super::tests::{migrated_pool, seed_test_channel};
 use super::*;
 use crate::chat::organization::LOCAL_PARTICIPANT_ID;
-use ganbaru_chat::conversion::membership_key;
+use ganbaru_chat::derived_keys::membership_key;
 use ganbaru_chat_contracts::models::UtcTimestamp;
 
 const CHANNEL: &str = "channel:test";

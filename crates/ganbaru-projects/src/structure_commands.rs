@@ -164,7 +164,7 @@ pub async fn delete_group(
         .await
         .map_err(|e| format!("begin project group delete: {e}"))?;
     let project_ids: Vec<String> = sqlx::query_scalar(
-        "SELECT pl.id FROM collab_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id = ?",
+        "SELECT pl.id FROM collaboration_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id = ?",
     )
         .bind(group_id)
         .fetch_all(&mut *tx)
@@ -282,7 +282,7 @@ pub async fn reorder_group_projects(
     }
     materialize_missing(&mut tx).await?;
     let current: Vec<String> = sqlx::query_scalar(
-        "SELECT pl.id FROM collab_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id IS ?",
+        "SELECT pl.id FROM collaboration_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id IS ?",
     )
         .bind(group_id)
         .fetch_all(&mut *tx)

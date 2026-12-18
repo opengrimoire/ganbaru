@@ -130,7 +130,7 @@ pub fn test_project_sql(id: &str, name: &str) -> String {
     format!(
         "INSERT INTO projects (id, name, created_at, updated_at)
          VALUES ('{id}', '{name}', {at}, {at});
-         INSERT INTO collab_placements (id, group_id, order_key, created_at, updated_at)
+         INSERT INTO collaboration_placements (id, group_id, order_key, created_at, updated_at)
          VALUES ('{id}', NULL, 'c000', {at}, {at});
          INSERT INTO project_sections (id, project_id, name, order_key, created_at, updated_at)
          VALUES ('section-{id}', '{id}', 'General', 'c000', {at}, {at});

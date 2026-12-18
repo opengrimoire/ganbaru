@@ -398,7 +398,7 @@ table 115 project_task_people replicated key sync_key rule any
   group 2 register
   scope under task_id
   write edit_tasks mentions participant_id
-table 116 collab_placements replicated key id rule any
+table 116 collaboration_placements replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 reference 96 set_null group_id:optional_row_key
   group 2 position order_key:order_key
@@ -1044,21 +1044,21 @@ table 449 collaboration_records replicated key key rule max_chars(41)
   group 0 immutable kind:text(..=8) record:text(..=16332)
   group 1 coupled state:text(..=4096)
   scope personal
-table 450 collab_space_members replicated key sync_key rule any
+table 450 collaboration_space_members replicated key sync_key rule any
   derived key exists 2 inputs space_id,person_id prefix space-member
   group 0 immutable space_id:text(..=32) person_id:text(..=39)
   group 1 register name:trimmed_text(1..=40) hue:integer(0..=359) full_name:text(..=50) card:text(..=944)
   group 2 register
   scope in space space_id
   write member author person_id
-table 451 collab_scope_context replicated key sync_key rule any
+table 451 collaboration_scope_context replicated key sync_key rule any
   derived key exists 2 inputs space_id,position prefix scope-context
   group 0 immutable space_id:text(..=32) position:integer(0..=3)
   group 1 register kind:text(..=12) title:trimmed_text(1..=200) icon:optional_text(..=128) color:optional_integer(0..=31)
   group 2 register
   scope in space space_id
   write manage_space
-table 452 collab_space_agents replicated key sync_key rule any
+table 452 collaboration_space_agents replicated key sync_key rule any
   derived key exists 2 inputs space_id,person_id,agent_id prefix space-agent
   group 0 immutable space_id:text(..=32) person_id:text(..=39) agent_id:text(..=74)
   group 1 register name:trimmed_text(1..=40) hue:integer(0..=359) provider_label:trimmed_text(1..=40)
@@ -1066,7 +1066,7 @@ table 452 collab_space_agents replicated key sync_key rule any
   check agent_id,person_id within 0
   scope in space space_id
   write member author person_id
-table 453 collab_agent_grants replicated key sync_key rule any
+table 453 collaboration_agent_grants replicated key sync_key rule any
   derived key exists 2 inputs space_id,person_id,agent_id,grantee prefix agent-grant
   group 0 immutable space_id:text(..=32) person_id:text(..=39) agent_id:text(..=74) grantee:text(..=39)
   group 1 coupled ceiling:text(..=4) revoked:integer(0..=1)

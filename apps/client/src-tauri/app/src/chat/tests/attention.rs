@@ -65,7 +65,7 @@ pub(crate) async fn seed_project(pool: &sqlx::SqlitePool, id: &str, name: &str, 
         .unwrap();
     sqlx::query(
         "INSERT INTO projects (id, name) VALUES (?1, ?3);
-         INSERT INTO collab_placements (id, group_id, order_key) VALUES (?1, ?2, 'a1')",
+         INSERT INTO collaboration_placements (id, group_id, order_key) VALUES (?1, ?2, 'a1')",
     )
     .bind(id)
     .bind(format!("group:{id}"))

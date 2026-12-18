@@ -10,9 +10,9 @@ pub mod attachment_files;
 pub mod checkpoints;
 #[cfg(feature = "native-runtime")]
 pub mod composer;
-pub mod conversion;
 pub mod coordination;
 pub mod credentials;
+pub mod derived_keys;
 #[cfg(feature = "native-runtime")]
 pub mod driver_operations;
 #[cfg(feature = "native-runtime")]

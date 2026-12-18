@@ -426,7 +426,7 @@ async fn restore_placement(
     key: &str,
 ) -> Result<(), String> {
     let group_id: Option<String> = sqlx::query_scalar(
-        "SELECT pl.group_id FROM collab_placements pl
+        "SELECT pl.group_id FROM collaboration_placements pl
          JOIN project_groups g ON g.id = pl.group_id
          WHERE pl.id = ?",
     )
@@ -439,7 +439,7 @@ async fn restore_placement(
         .await?;
     crate::placement::insert_placement(conn, key, group_id.as_deref(), order_key.as_str()).await?;
     if old_key != key {
-        sqlx::query("DELETE FROM collab_placements WHERE id = ?")
+        sqlx::query("DELETE FROM collaboration_placements WHERE id = ?")
             .bind(old_key)
             .execute(&mut *conn)
             .await

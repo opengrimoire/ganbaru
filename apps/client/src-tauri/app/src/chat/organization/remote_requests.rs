@@ -127,7 +127,7 @@ pub(super) async fn published_agent_in_space(
     };
     let present: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(
-           SELECT 1 FROM collab_space_agents agent
+           SELECT 1 FROM collaboration_space_agents agent
            WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}
          )",
         published_agent_within_cap_sql("agent")
@@ -176,7 +176,7 @@ pub(super) async fn live_grant_ceiling(
         return Ok(None);
     };
     let row: Option<(String, i64)> = sqlx::query_as(
-        "SELECT ceiling, revoked FROM collab_agent_grants
+        "SELECT ceiling, revoked FROM collaboration_agent_grants
          WHERE space_id = ? AND person_id = ? AND agent_id = ? AND grantee IN (?, 'everyone')
          ORDER BY grantee = 'everyone' LIMIT 1",
     )
@@ -259,7 +259,7 @@ pub(super) async fn ensure_requester_participant(
     now: &str,
 ) -> ChatResult<()> {
     let name: Option<String> = sqlx::query_scalar(
-        "SELECT name FROM collab_space_members WHERE space_id = ? AND person_id = ?",
+        "SELECT name FROM collaboration_space_members WHERE space_id = ? AND person_id = ?",
     )
     .bind(space.to_hex())
     .bind(person_id)

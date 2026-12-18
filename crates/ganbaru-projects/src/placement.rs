@@ -1,7 +1,7 @@
 //! Personal placement of projects in the sidebar.
 //!
 //! A project row carries only what everyone shares. Where a person puts it (group, order, hidden, pinned) lives in
-//! that person's own `collab_placements` row, keyed by the project id, so arranging a shared project never reaches
+//! that person's own `collaboration_placements` row, keyed by the project id, so arranging a shared project never reaches
 //! another person. A project with no placement row sits outside every group, visible, unpinned, and after every
 //! placed sibling; the first arrangement writes the row.
 
@@ -25,7 +25,7 @@ pub(crate) const PROJECT_ROW_SELECT: &str = "SELECT p.id, pl.group_id AS group_i
     p.default_idle_pause_enabled, p.default_idle_threshold_minutes, p.focus_playlist_id, \
     p.break_playlist_id, p.work_environment_id, p.blocker_ruleset_id, p.notes_default_open_mode, \
     p.notes_history_retention_days, p.created_at, p.updated_at \
-    FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id";
+    FROM projects p LEFT JOIN collaboration_placements pl ON pl.id = p.id";
 
 /// Sorts projects by group (none first), then by order, with unplaced projects after the placed ones.
 pub(crate) const PROJECT_ROW_ORDER: &str =
@@ -34,7 +34,7 @@ pub(crate) const PROJECT_ROW_ORDER: &str =
 /// The sibling order of the placed roots in `group_id`, or of the placed roots outside every group, restricted to
 /// roots that are still projects.
 pub(crate) fn project_order(group_id: Option<&str>) -> OrderGroup<'_> {
-    OrderGroup::new("collab_placements", "order_key")
+    OrderGroup::new("collaboration_placements", "order_key")
         .filter("group_id", group_id)
         .alive_in("projects")
 }
@@ -44,7 +44,7 @@ pub(crate) fn project_order(group_id: Option<&str>) -> OrderGroup<'_> {
 pub(crate) async fn materialize_missing(conn: &mut SqliteConnection) -> Result<(), String> {
     let missing: Vec<String> = sqlx::query_scalar(
         "SELECT p.id FROM projects p
-         WHERE NOT EXISTS (SELECT 1 FROM collab_placements WHERE id = p.id)
+         WHERE NOT EXISTS (SELECT 1 FROM collaboration_placements WHERE id = p.id)
          ORDER BY p.id",
     )
     .fetch_all(&mut *conn)
@@ -67,7 +67,7 @@ pub(crate) async fn insert_placement(
     order_key: &str,
 ) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO collab_placements (id, group_id, order_key, created_at, updated_at)
+        "INSERT INTO collaboration_placements (id, group_id, order_key, created_at, updated_at)
          VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
          ON CONFLICT (id) DO UPDATE SET
              group_id = excluded.group_id,
@@ -88,7 +88,7 @@ pub(crate) async fn load_placement(
     conn: &mut SqliteConnection,
     id: &str,
 ) -> Result<Option<(Option<String>, String)>, String> {
-    sqlx::query_as("SELECT group_id, order_key FROM collab_placements WHERE id = ?")
+    sqlx::query_as("SELECT group_id, order_key FROM collaboration_placements WHERE id = ?")
         .bind(id)
         .fetch_optional(conn)
         .await
@@ -106,7 +106,7 @@ pub(crate) async fn set_hidden(
         materialize_missing(conn).await?;
     }
     sqlx::query(
-        "UPDATE collab_placements
+        "UPDATE collaboration_placements
          SET hidden = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ? AND hidden <> ?",
     )

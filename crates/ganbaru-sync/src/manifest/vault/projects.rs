@@ -79,7 +79,7 @@ pub const VIEW_PREFERENCES_TABLE: TableId = TableId(113);
 pub const EMOJIS_TABLE: TableId = TableId(114);
 /// `project_task_people`.
 pub const TASK_PEOPLE_TABLE: TableId = TableId(115);
-/// `collab_placements`.
+/// `collaboration_placements`.
 pub const PLACEMENTS_TABLE: TableId = TableId(116);
 /// `project_agents`.
 pub const AGENTS_TABLE: TableId = TableId(117);
@@ -1324,13 +1324,13 @@ pub const TAG_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `collab_placements`: where each person arranges a project or shared root in their own
+/// `collaboration_placements`: where each person arranges a project or shared root in their own
 /// sidebar. The key is the root's id and no reference ties it to the root, so the row of a root
 /// of any kind fits and a project's row is removed with the project by its command. A root with
 /// no row sits ungrouped, visible, and unpinned, last in order.
 pub const PLACEMENTS: TableSpec = TableSpec {
     id: PLACEMENTS_TABLE,
-    name: "collab_placements",
+    name: "collaboration_placements",
     groups: &[
         group(
             placement_group::CREATED,
@@ -1713,7 +1713,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("project_dependency_cascade_receipts"),
         device("project_reorder_receipts"),
         device("project_task_bulk_receipts"),
-        device("collab_shells"),
+        device("collaboration_shells"),
     ],
     engine: &[],
     assets: &[ICON_CLASS],

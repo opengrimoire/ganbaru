@@ -133,7 +133,7 @@ async fn restamp_project(seed: &Seed<'_>, project_id: &str, at: &str) -> Result<
     super::set_applying(&mut tx, true).await?;
     for statement in [
         "UPDATE projects SET created_at = ?1, updated_at = ?1 WHERE id = ?2",
-        "UPDATE collab_placements SET created_at = ?1, updated_at = ?1 WHERE id = ?2",
+        "UPDATE collaboration_placements SET created_at = ?1, updated_at = ?1 WHERE id = ?2",
         "UPDATE project_sections SET created_at = ?1, updated_at = ?1 WHERE project_id = ?2",
         "UPDATE project_statuses SET created_at = ?1, updated_at = ?1 WHERE project_id = ?2",
         "UPDATE project_priorities SET created_at = ?1, updated_at = ?1 WHERE project_id = ?2",

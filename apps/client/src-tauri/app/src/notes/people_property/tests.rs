@@ -97,7 +97,7 @@ async fn insert_shared_space(pool: &SqlitePool, kind: &str, root: &str) -> Space
     }
     for owner in [2, 3] {
         sqlx::query(
-            "INSERT INTO collab_space_agents
+            "INSERT INTO collaboration_space_agents
                (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
              VALUES (?, ?, ?, 'Helper', 120, 'Codex', ?)",
         )

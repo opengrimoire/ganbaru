@@ -318,7 +318,7 @@ Android background sync uses WorkManager only and never a foreground service; th
 | --- | --- | --- |
 | Focus correctness and contracts | Partial | Live companion status; each device owns its own runs, and remote Focus control is deferred |
 | Durable mutation and storage boundaries | Partial | Scoped preferences and capture coverage for the remaining domains |
-| Device enrollment and snapshot bootstrap, with every device writing every converted domain and no vault owner | Implemented | Physical multi-device acceptance; checkpoints from compacted history (anchor-signed) are planned |
+| Device enrollment and snapshot bootstrap, with every device writing every synced domain and no vault owner | Implemented | Physical multi-device acceptance; checkpoints from compacted history (anchor-signed) are planned |
 | Acknowledgements, stability, dormancy, operation body compaction, managed asset collection, and the vault lock | Implemented | Physical multi-device acceptance and release-profile budget measurements |
 | Concurrent replication of Quick notes | Implemented | Physical multi-device acceptance |
 | Concurrent replication of portable preferences and the profile picture | Implemented | Physical multi-device acceptance |

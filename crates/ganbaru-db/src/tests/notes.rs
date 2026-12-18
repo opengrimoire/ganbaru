@@ -147,7 +147,7 @@ fn schema_keeps_notes_page_project_and_trash_owner_in_columns() {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('folder-project-a', 'A'), ('folder-project-b', 'B'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('folder-project-a', 'folder-group', 'a0'), ('folder-project-b', 'folder-group', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('folder-project-a', 'A'), ('folder-project-b', 'B'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('folder-project-a', 'folder-group', 'a0'), ('folder-project-b', 'folder-group', 'a1')",
         )
         .execute(&pool)
         .await
@@ -225,7 +225,7 @@ fn schema_validates_project_notes_default_open_mode() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-notes-mode', 'Notes mode'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-notes-mode', 'group-notes-mode', 'a0')",
+            "INSERT INTO projects (id, name) VALUES ('project-notes-mode', 'Notes mode'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-notes-mode', 'group-notes-mode', 'a0')",
         )
         .execute(&pool)
         .await
@@ -538,7 +538,7 @@ fn schema_creates_strict_project_notes_history_storage() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-1', 'Learning'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
+            "INSERT INTO projects (id, name) VALUES ('project-1', 'Learning'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
         )
         .execute(&pool)
         .await
@@ -801,7 +801,7 @@ fn fresh_vault_nested_pages_follow_their_child_page_block() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'G', 'a0');
-             INSERT INTO projects (id, name) VALUES ('project', 'P'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project', 'P'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project', 'group', 'a0');
              INSERT INTO notes_folders (id, project_id, name) VALUES ('folder', 'project', 'F');
              INSERT INTO notes_pages (id, parent_type, title) VALUES ('parent', 'workspace', 'P');",
         )

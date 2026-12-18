@@ -1,6 +1,6 @@
 INSERT INTO project_groups (id, name, order_key)
 VALUES ('group-chat', 'Chat work', 'a0');
-INSERT INTO projects (id, name) VALUES ('project-chat', 'Chat project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-chat', 'group-chat', 'a0');
+INSERT INTO projects (id, name) VALUES ('project-chat', 'Chat project'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-chat', 'group-chat', 'a0');
 INSERT INTO project_working_folders
     (id, project_id, display_name, kind, managed_relative_path, created_at, updated_at)
 VALUES ('folder-managed', 'project-chat', 'Managed', 'managed', 'projects/project-chat',

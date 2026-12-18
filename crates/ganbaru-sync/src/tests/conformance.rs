@@ -630,12 +630,12 @@ fn foreign_keys_into_replicated_tables_cascade_or_clear() {
                     continue;
                 }
                 for (column, target, _, on_delete) in foreign_keys(&pool, &table).await {
-                    let converted = matches!(
+                    let synced = matches!(
                         manifest.classify(&target),
                         Classification::Replicated | Classification::OwnedChildren
                     );
                     assert!(
-                        !converted || on_delete == "CASCADE" || on_delete == "SET NULL",
+                        !synced || on_delete == "CASCADE" || on_delete == "SET NULL",
                         "{table}.{column} references {target} with ON DELETE {on_delete}"
                     );
                 }

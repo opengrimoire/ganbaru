@@ -80,7 +80,7 @@ pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: 
 pub(super) async fn add_project(pool: &SqlitePool, id: &str) {
     sqlx::query(
         "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?1, ?1, ?2, ?2);
-         INSERT INTO collab_placements (id, order_key, created_at, updated_at)
+         INSERT INTO collaboration_placements (id, order_key, created_at, updated_at)
          VALUES (?1, 'a0', ?2, ?2);
          INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
          VALUES (?1 || '-section', ?1, 'Section', ?2, ?2, 'a0');
@@ -1119,7 +1119,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
             .expect("read the roster");
     assert_eq!(roster, [(published.clone(), Some(own.contact_id()))]);
     let directory: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT agent_id, name, provider_label FROM collab_space_agents WHERE person_id = ?",
+        "SELECT agent_id, name, provider_label FROM collaboration_space_agents WHERE person_id = ?",
     )
     .bind(own.contact_id())
     .fetch_all(&pool)
@@ -1164,7 +1164,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
          JOIN sync_scopes scope ON scope.space_id = row.space_id
          WHERE scope.scope_kind = 'project' AND scope.root_key = 'shared'
            AND row.state = 'live'
-           AND row.row_key IN (SELECT sync_key FROM collab_space_agents
+           AND row.row_key IN (SELECT sync_key FROM collaboration_space_agents
                                UNION SELECT sync_key FROM project_task_people)",
     )
     .fetch_all(&pool)

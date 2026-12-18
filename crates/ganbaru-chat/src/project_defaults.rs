@@ -5,7 +5,7 @@
 //! rows. Chat creates these rows on demand where it is writable. The default conversation and
 //! channel ids derive from the project id, so every device that creates them agrees on the ids.
 
-use crate::conversion::membership_key;
+use crate::derived_keys::membership_key;
 use crate::local_participant::ensure_local_participant;
 use crate::models::{ChatError, ChatErrorCode, ChatResult, UtcTimestamp};
 use ganbaru_sync_contracts::derived_key;

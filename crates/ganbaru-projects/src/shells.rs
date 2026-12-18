@@ -1,8 +1,8 @@
 //! Shells: device-only places in the tree for shared roots whose project or folder a person cannot see.
 //!
 //! A person who holds a page, folder, or channel without the project above it still needs somewhere to open it
-//! from. The device keeps one shell row per such root in `collab_shells`: the root's id and kind, plus the name,
-//! icon, and color of the ancestor when the space owner chose to show it (see `collab_scope_context`). A shell is
+//! from. The device keeps one shell row per such root in `collaboration_shells`: the root's id and kind, plus the name,
+//! icon, and color of the ancestor when the space owner chose to show it (see `collaboration_scope_context`). A shell is
 //! never sealed or sent, so each device derives its own, and a snapshot copy resets the table.
 
 use ganbaru_sync_contracts::SpaceId;
@@ -125,7 +125,7 @@ impl ShellRow {
 pub async fn upsert_shell(conn: &mut SqliteConnection, shell: &Shell) -> Result<(), String> {
     let context = shell.context.as_ref();
     sqlx::query(
-        "INSERT INTO collab_shells
+        "INSERT INTO collaboration_shells
             (root_id, root_kind, context_kind, context_title, context_icon, context_color)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (root_id) DO UPDATE SET
@@ -150,7 +150,7 @@ pub async fn upsert_shell(conn: &mut SqliteConnection, shell: &Shell) -> Result<
 
 /// Removes the shell of a root, for instance once the person can see its real parent or leaves the space.
 pub async fn remove_shell(conn: &mut SqliteConnection, root_id: &str) -> Result<(), String> {
-    sqlx::query("DELETE FROM collab_shells WHERE root_id = ?")
+    sqlx::query("DELETE FROM collaboration_shells WHERE root_id = ?")
         .bind(root_id)
         .execute(conn)
         .await
@@ -162,7 +162,7 @@ pub async fn remove_shell(conn: &mut SqliteConnection, root_id: &str) -> Result<
 pub async fn shell_of(conn: &mut SqliteConnection, root_id: &str) -> Result<Option<Shell>, String> {
     sqlx::query_as::<_, ShellRow>(
         "SELECT root_id, root_kind, context_kind, context_title, context_icon, context_color
-         FROM collab_shells WHERE root_id = ?",
+         FROM collaboration_shells WHERE root_id = ?",
     )
     .bind(root_id)
     .fetch_optional(conn)
@@ -176,7 +176,7 @@ pub async fn shell_of(conn: &mut SqliteConnection, root_id: &str) -> Result<Opti
 pub async fn list_shells(conn: &mut SqliteConnection) -> Result<Vec<Shell>, String> {
     sqlx::query_as::<_, ShellRow>(
         "SELECT root_id, root_kind, context_kind, context_title, context_icon, context_color
-         FROM collab_shells
+         FROM collaboration_shells
          ORDER BY context_title IS NULL, context_title, root_id",
     )
     .fetch_all(conn)
@@ -197,7 +197,7 @@ pub async fn fill_shell_from_scope_context(
     space: &SpaceId,
 ) -> Result<Shell, String> {
     let nearest: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT kind, title, icon, color FROM collab_scope_context
+        "SELECT kind, title, icon, color FROM collaboration_scope_context
          WHERE space_id = ? AND position = 0",
     )
     .bind(space.to_hex())

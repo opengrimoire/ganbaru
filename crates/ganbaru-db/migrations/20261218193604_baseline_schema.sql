@@ -1258,7 +1258,7 @@ CREATE TABLE project_task_dependencies (
 CREATE INDEX idx_project_task_dependencies_blocked ON project_task_dependencies(blocked_task_id);
 CREATE UNIQUE INDEX idx_project_task_dependencies_sync_key ON project_task_dependencies(sync_key);
 
-CREATE TABLE "project_task_people" (
+CREATE TABLE project_task_people (
   task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
   role TEXT NOT NULL CHECK (role IN ('assignee', 'reviewer')),
   participant_id TEXT NOT NULL CHECK (
@@ -14382,7 +14382,7 @@ CREATE TABLE chat_agent_run_usage (
 -- Daily agent usage: what one device's runs of one agent used during one local day. Each
 -- device writes only its own rows, keyed by its owner tag, and the counts only grow, so devices
 -- converge on per-device rows that readers sum. Rows hold counts and dates only.
-CREATE TABLE "chat_agent_usage_daily" (
+CREATE TABLE chat_agent_usage_daily (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 128),
   device_id TEXT NOT NULL CHECK (length(trim(device_id)) BETWEEN 1 AND 160),
   agent_id TEXT NOT NULL REFERENCES "chat_agents"(participant_id)
@@ -20297,7 +20297,7 @@ CREATE TABLE sync_key_collisions (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX idx_sync_key_collisions_writer ON sync_key_collisions(writer_id, seq);
 
-CREATE TABLE "sync_late_changes" (
+CREATE TABLE sync_late_changes (
   removal_revision INTEGER NOT NULL CHECK (removal_revision >= 1),
   table_id INTEGER NOT NULL CHECK (table_id BETWEEN 1 AND 65535),
   row_key TEXT NOT NULL CHECK (length(CAST(row_key AS BLOB)) BETWEEN 1 AND 128),
@@ -20387,7 +20387,7 @@ CREATE TABLE sync_narrowing_cutoffs (
   PRIMARY KEY (space_id, device_id, writer_id)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE "sync_writers" (
+CREATE TABLE sync_writers (
   space_id BLOB NOT NULL REFERENCES sync_spaces(space_id) ON DELETE CASCADE,
   writer_id BLOB NOT NULL CHECK (length(writer_id) = 16),
   public_key BLOB NOT NULL UNIQUE CHECK (length(public_key) = 32),
@@ -20416,7 +20416,7 @@ CREATE TABLE "sync_writers" (
 -- An excluded operation is held as invalid: the engine stores the excluded state as
 -- `state = 'held'`, `hold_reason = 'invalid'`, and the removal revision, and no writer stores an
 -- exclusion revision on a waiting, applied, or differently held operation.
-CREATE TABLE "sync_ops" (
+CREATE TABLE sync_ops (
   space_id BLOB NOT NULL,
   writer_id BLOB NOT NULL,
   seq INTEGER NOT NULL CHECK (seq >= 1),
@@ -20788,7 +20788,7 @@ END;
 
 -- 13. Collaboration: Shared space members and agents, invitations, acceptances, and the person mailbox.
 
-CREATE TABLE collab_agent_grants (
+CREATE TABLE collaboration_agent_grants (
   space_id TEXT NOT NULL CHECK (length(space_id) = 32 AND space_id NOT GLOB '*[^0-9a-f]*'),
   person_id TEXT NOT NULL CHECK (length(person_id) = 39 AND substr(person_id, 1, 7) = 'person:'),
   agent_id TEXT NOT NULL CHECK (
@@ -20810,11 +20810,11 @@ CREATE TABLE collab_agent_grants (
   sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, person_id, agent_id, grantee)
 ) STRICT;
-CREATE UNIQUE INDEX idx_collab_agent_grants_sync_key ON collab_agent_grants(sync_key);
+CREATE UNIQUE INDEX idx_collaboration_agent_grants_sync_key ON collaboration_agent_grants(sync_key);
 
 -- Each person's own arrangement of a project or shared root in their sidebar. The key is the root's id and no
 -- reference ties it to the root, so the row of a root of any kind fits.
-CREATE TABLE collab_placements (
+CREATE TABLE collaboration_placements (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
   group_id TEXT REFERENCES project_groups(id) ON DELETE SET NULL,
   order_key TEXT NOT NULL CHECK (length(order_key) BETWEEN 1 AND 128),
@@ -20823,9 +20823,9 @@ CREATE TABLE collab_placements (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> '')
 ) STRICT;
-CREATE INDEX idx_collab_placements_group_order ON collab_placements(group_id, order_key, id);
+CREATE INDEX idx_collaboration_placements_group_order ON collaboration_placements(group_id, order_key, id);
 
-CREATE TABLE collab_scope_context (
+CREATE TABLE collaboration_scope_context (
   space_id TEXT NOT NULL CHECK (length(space_id) = 32 AND space_id NOT GLOB '*[^0-9a-f]*'),
   position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 3),
   kind TEXT NOT NULL CHECK (kind IN ('project', 'notes_folder')),
@@ -20835,11 +20835,11 @@ CREATE TABLE collab_scope_context (
   sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, position)
 ) STRICT;
-CREATE UNIQUE INDEX idx_collab_scope_context_sync_key ON collab_scope_context(sync_key);
+CREATE UNIQUE INDEX idx_collaboration_scope_context_sync_key ON collaboration_scope_context(sync_key);
 
 -- Device-only places in the tree for shared roots whose project or folder this person cannot see. Never sealed, never
 -- sent: each device derives its own from the space context that members publish.
-CREATE TABLE collab_shells (
+CREATE TABLE collaboration_shells (
   root_id TEXT PRIMARY KEY CHECK (trim(root_id) <> '' AND length(root_id) <= 128),
   root_kind TEXT NOT NULL CHECK (root_kind IN ('notes_folder', 'notes_page', 'chat_channel')),
   context_kind TEXT CHECK (context_kind IS NULL OR context_kind IN ('project', 'notes_folder')),
@@ -20851,7 +20851,7 @@ CREATE TABLE collab_shells (
   CHECK ((context_kind IS NULL) = (context_title IS NULL))
 ) STRICT;
 
-CREATE TABLE collab_space_agents (
+CREATE TABLE collaboration_space_agents (
   space_id TEXT NOT NULL CHECK (length(space_id) = 32 AND space_id NOT GLOB '*[^0-9a-f]*'),
   person_id TEXT NOT NULL CHECK (length(person_id) = 39 AND substr(person_id, 1, 7) = 'person:'),
   agent_id TEXT NOT NULL CHECK (
@@ -20867,9 +20867,9 @@ CREATE TABLE collab_space_agents (
   sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, person_id, agent_id)
 ) STRICT;
-CREATE UNIQUE INDEX idx_collab_space_agents_sync_key ON collab_space_agents(sync_key);
+CREATE UNIQUE INDEX idx_collaboration_space_agents_sync_key ON collaboration_space_agents(sync_key);
 
-CREATE TABLE collab_space_members (
+CREATE TABLE collaboration_space_members (
   space_id TEXT NOT NULL CHECK (length(space_id) = 32 AND space_id NOT GLOB '*[^0-9a-f]*'),
   person_id TEXT NOT NULL CHECK (length(person_id) = 39 AND substr(person_id, 1, 7) = 'person:'),
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 40),
@@ -20879,7 +20879,7 @@ CREATE TABLE collab_space_members (
   CHECK (length(card) <= 944),
   PRIMARY KEY (space_id, person_id)
 ) STRICT;
-CREATE UNIQUE INDEX idx_collab_space_members_sync_key ON collab_space_members(sync_key);
+CREATE UNIQUE INDEX idx_collaboration_space_members_sync_key ON collaboration_space_members(sync_key);
 
 CREATE TABLE collaboration_acceptances (
   invitation_id BLOB PRIMARY KEY NOT NULL
@@ -20925,7 +20925,7 @@ CREATE TABLE collaboration_mailbox_deferred (
   received_at_ms INTEGER NOT NULL,
   expires_at_ms INTEGER NOT NULL
 ) STRICT;
-CREATE INDEX collaboration_mailbox_deferred_by_expiry
+CREATE INDEX idx_collaboration_mailbox_deferred_expiry
   ON collaboration_mailbox_deferred (expires_at_ms);
 
 CREATE TABLE collaboration_private_admissions (
@@ -20938,7 +20938,7 @@ CREATE TABLE collaboration_private_admissions (
 CREATE INDEX idx_collaboration_private_admissions_person
 ON collaboration_private_admissions(person_key, conversation_id);
 
-CREATE TABLE "collaboration_records" (
+CREATE TABLE collaboration_records (
   key TEXT PRIMARY KEY NOT NULL CHECK (length(key) <= 41),
   kind TEXT NOT NULL CHECK (kind IN ('issued', 'code', 'received', 'join', 'start')),
   record TEXT NOT NULL CHECK (length(record) BETWEEN 2 AND 16332),
@@ -20965,12 +20965,12 @@ CREATE TABLE collaboration_transfer_offers (
   taking_admin_key BLOB CHECK (taking_admin_key IS NULL OR (typeof(taking_admin_key) = 'blob' AND length(taking_admin_key) = 32)), taking_endpoints TEXT CHECK (taking_endpoints IS NULL OR (json_valid(taking_endpoints) AND json_type(taking_endpoints) = 'array')),
   CHECK ((state = 'accepted') = (taking_device_id IS NOT NULL AND taking_admin_key IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
-CREATE INDEX collaboration_transfer_offers_space ON collaboration_transfer_offers (space_id);
+CREATE INDEX idx_collaboration_transfer_offers_space ON collaboration_transfer_offers (space_id);
 
 -- Collaboration triggers.
 
-CREATE TRIGGER sync_values_collab_agent_grants_insert
-BEFORE INSERT ON collab_agent_grants
+CREATE TRIGGER sync_values_collaboration_agent_grants_insert
+BEFORE INSERT ON collaboration_agent_grants
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
     AND (typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.person_id) = 'text' AND instr(CAST(NEW.person_id AS BLOB), x'00') = 0 AND length(NEW.person_id) <= 39 AND length(CAST(NEW.person_id AS BLOB)) <= 262144)
@@ -20982,8 +20982,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_values_collab_agent_grants_update
-BEFORE UPDATE OF space_id, person_id, agent_id, grantee, ceiling, revoked ON collab_agent_grants
+CREATE TRIGGER sync_values_collaboration_agent_grants_update
+BEFORE UPDATE OF space_id, person_id, agent_id, grantee, ceiling, revoked ON collaboration_agent_grants
 WHEN ((typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.person_id) = 'text' AND instr(CAST(NEW.person_id AS BLOB), x'00') = 0 AND length(NEW.person_id) <= 39 AND length(CAST(NEW.person_id AS BLOB)) <= 262144)
     AND (typeof(NEW.agent_id) = 'text' AND instr(CAST(NEW.agent_id AS BLOB), x'00') = 0 AND length(NEW.agent_id) <= 74 AND length(CAST(NEW.agent_id AS BLOB)) <= 262144)
@@ -20994,16 +20994,16 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_immutable_collab_agent_grants
-BEFORE UPDATE OF sync_key, space_id, person_id, agent_id, grantee ON collab_agent_grants
+CREATE TRIGGER sync_immutable_collaboration_agent_grants
+BEFORE UPDATE OF sync_key, space_id, person_id, agent_id, grantee ON collaboration_agent_grants
 WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.person_id IS NOT NEW.person_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY OR OLD.grantee IS NOT NEW.grantee COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
 END;
 
-CREATE TRIGGER sync_capture_collab_agent_grants_insert
-AFTER INSERT ON collab_agent_grants
+CREATE TRIGGER sync_capture_collaboration_agent_grants_insert
+AFTER INSERT ON collaboration_agent_grants
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21012,8 +21012,8 @@ BEGIN
         mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
-CREATE TRIGGER sync_capture_collab_agent_grants_update
-AFTER UPDATE ON collab_agent_grants
+CREATE TRIGGER sync_capture_collaboration_agent_grants_update
+AFTER UPDATE ON collaboration_agent_grants
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21028,8 +21028,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
 END;
 
-CREATE TRIGGER sync_capture_collab_agent_grants_delete
-AFTER DELETE ON collab_agent_grants
+CREATE TRIGGER sync_capture_collaboration_agent_grants_delete
+AFTER DELETE ON collaboration_agent_grants
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21037,8 +21037,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER sync_values_collab_placements_insert
-BEFORE INSERT ON collab_placements
+CREATE TRIGGER sync_values_collaboration_placements_insert
+BEFORE INSERT ON collaboration_placements
 WHEN ((typeof(NEW.id) = 'text' AND instr(CAST(NEW.id AS BLOB), x'00') = 0 AND trim(NEW.id) <> '' AND length(CAST(NEW.id AS BLOB)) <= 128)
     AND (typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
     AND (NEW.group_id IS NULL OR (typeof(NEW.group_id) = 'text' AND instr(CAST(NEW.group_id AS BLOB), x'00') = 0 AND trim(NEW.group_id) <> '' AND length(CAST(NEW.group_id AS BLOB)) <= 128))
@@ -21050,8 +21050,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_values_collab_placements_update
-BEFORE UPDATE OF created_at, group_id, order_key, hidden, pinned, updated_at ON collab_placements
+CREATE TRIGGER sync_values_collaboration_placements_update
+BEFORE UPDATE OF created_at, group_id, order_key, hidden, pinned, updated_at ON collaboration_placements
 WHEN ((typeof(NEW.created_at) = 'text' AND instr(CAST(NEW.created_at AS BLOB), x'00') = 0 AND trim(NEW.created_at) <> '' AND length(CAST(NEW.created_at AS BLOB)) <= 64)
     AND (NEW.group_id IS NULL OR (typeof(NEW.group_id) = 'text' AND instr(CAST(NEW.group_id AS BLOB), x'00') = 0 AND trim(NEW.group_id) <> '' AND length(CAST(NEW.group_id AS BLOB)) <= 128))
     AND (typeof(NEW.order_key) = 'text' AND instr(CAST(NEW.order_key AS BLOB), x'00') = 0 AND NEW.order_key NOT GLOB '*[^0-9A-Za-z]*' AND length(NEW.order_key) <= 128 AND (CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) <= length(NEW.order_key) AND ((CASE WHEN unicode(NEW.order_key) BETWEEN 97 AND 122 THEN unicode(NEW.order_key) - 95 WHEN unicode(NEW.order_key) BETWEEN 65 AND 90 THEN 92 - unicode(NEW.order_key) ELSE 129 END) = length(NEW.order_key) OR substr(NEW.order_key, -1) <> '0') AND NEW.order_key <> 'A00000000000000000000000000')
@@ -21062,25 +21062,25 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_immutable_collab_placements
-BEFORE UPDATE OF id, created_at ON collab_placements
+CREATE TRIGGER sync_immutable_collaboration_placements
+BEFORE UPDATE OF id, created_at ON collaboration_placements
 WHEN OLD.id IS NOT NEW.id COLLATE BINARY
     OR ((OLD.created_at IS NOT NEW.created_at COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
 END;
 
-CREATE TRIGGER sync_recreate_collab_placements
-BEFORE INSERT ON collab_placements
+CREATE TRIGGER sync_recreate_collaboration_placements
+BEFORE INSERT ON collaboration_placements
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
     AND EXISTS (SELECT 1 FROM sync_rows WHERE table_id = 116 AND row_key = NEW.id)
-    AND NOT EXISTS (SELECT 1 FROM collab_placements WHERE id = NEW.id)
+    AND NOT EXISTS (SELECT 1 FROM collaboration_placements WHERE id = NEW.id)
 BEGIN
     SELECT RAISE(ABORT, 'A published row key cannot be created again');
 END;
 
-CREATE TRIGGER sync_capture_collab_placements_insert
-AFTER INSERT ON collab_placements
+CREATE TRIGGER sync_capture_collaboration_placements_insert
+AFTER INSERT ON collaboration_placements
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21089,8 +21089,8 @@ BEGIN
         mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
-CREATE TRIGGER sync_capture_collab_placements_update
-AFTER UPDATE ON collab_placements
+CREATE TRIGGER sync_capture_collaboration_placements_update
+AFTER UPDATE ON collaboration_placements
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21114,8 +21114,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
 END;
 
-CREATE TRIGGER sync_capture_collab_placements_delete
-AFTER DELETE ON collab_placements
+CREATE TRIGGER sync_capture_collaboration_placements_delete
+AFTER DELETE ON collaboration_placements
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21123,8 +21123,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER sync_values_collab_scope_context_insert
-BEFORE INSERT ON collab_scope_context
+CREATE TRIGGER sync_values_collaboration_scope_context_insert
+BEFORE INSERT ON collaboration_scope_context
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
     AND (typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.position) = 'integer' AND NEW.position BETWEEN 0 AND 3)
@@ -21136,8 +21136,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_values_collab_scope_context_update
-BEFORE UPDATE OF space_id, position, kind, title, icon, color ON collab_scope_context
+CREATE TRIGGER sync_values_collaboration_scope_context_update
+BEFORE UPDATE OF space_id, position, kind, title, icon, color ON collaboration_scope_context
 WHEN ((typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.position) = 'integer' AND NEW.position BETWEEN 0 AND 3)
     AND (typeof(NEW.kind) = 'text' AND instr(CAST(NEW.kind AS BLOB), x'00') = 0 AND length(NEW.kind) <= 12 AND length(CAST(NEW.kind AS BLOB)) <= 262144)
@@ -21148,16 +21148,16 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_immutable_collab_scope_context
-BEFORE UPDATE OF sync_key, space_id, position ON collab_scope_context
+CREATE TRIGGER sync_immutable_collaboration_scope_context
+BEFORE UPDATE OF sync_key, space_id, position ON collaboration_scope_context
 WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.position IS NOT NEW.position) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
 END;
 
-CREATE TRIGGER sync_capture_collab_scope_context_insert
-AFTER INSERT ON collab_scope_context
+CREATE TRIGGER sync_capture_collaboration_scope_context_insert
+AFTER INSERT ON collaboration_scope_context
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21166,8 +21166,8 @@ BEGIN
         mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
-CREATE TRIGGER sync_capture_collab_scope_context_update
-AFTER UPDATE ON collab_scope_context
+CREATE TRIGGER sync_capture_collaboration_scope_context_update
+AFTER UPDATE ON collaboration_scope_context
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21182,8 +21182,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
 END;
 
-CREATE TRIGGER sync_capture_collab_scope_context_delete
-AFTER DELETE ON collab_scope_context
+CREATE TRIGGER sync_capture_collaboration_scope_context_delete
+AFTER DELETE ON collaboration_scope_context
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21191,8 +21191,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER sync_values_collab_space_agents_insert
-BEFORE INSERT ON collab_space_agents
+CREATE TRIGGER sync_values_collaboration_space_agents_insert
+BEFORE INSERT ON collaboration_space_agents
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
     AND (typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.person_id) = 'text' AND instr(CAST(NEW.person_id AS BLOB), x'00') = 0 AND length(NEW.person_id) <= 39 AND length(CAST(NEW.person_id AS BLOB)) <= 262144)
@@ -21204,8 +21204,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_values_collab_space_agents_update
-BEFORE UPDATE OF space_id, person_id, agent_id, name, hue, provider_label ON collab_space_agents
+CREATE TRIGGER sync_values_collaboration_space_agents_update
+BEFORE UPDATE OF space_id, person_id, agent_id, name, hue, provider_label ON collaboration_space_agents
 WHEN ((typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.person_id) = 'text' AND instr(CAST(NEW.person_id AS BLOB), x'00') = 0 AND length(NEW.person_id) <= 39 AND length(CAST(NEW.person_id AS BLOB)) <= 262144)
     AND (typeof(NEW.agent_id) = 'text' AND instr(CAST(NEW.agent_id AS BLOB), x'00') = 0 AND length(NEW.agent_id) <= 74 AND length(CAST(NEW.agent_id AS BLOB)) <= 262144)
@@ -21216,16 +21216,16 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_immutable_collab_space_agents
-BEFORE UPDATE OF sync_key, space_id, person_id, agent_id ON collab_space_agents
+CREATE TRIGGER sync_immutable_collaboration_space_agents
+BEFORE UPDATE OF sync_key, space_id, person_id, agent_id ON collaboration_space_agents
 WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.person_id IS NOT NEW.person_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
 END;
 
-CREATE TRIGGER sync_capture_collab_space_agents_insert
-AFTER INSERT ON collab_space_agents
+CREATE TRIGGER sync_capture_collaboration_space_agents_insert
+AFTER INSERT ON collaboration_space_agents
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21234,8 +21234,8 @@ BEGIN
         mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
-CREATE TRIGGER sync_capture_collab_space_agents_update
-AFTER UPDATE ON collab_space_agents
+CREATE TRIGGER sync_capture_collaboration_space_agents_update
+AFTER UPDATE ON collaboration_space_agents
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21250,8 +21250,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
 END;
 
-CREATE TRIGGER sync_capture_collab_space_agents_delete
-AFTER DELETE ON collab_space_agents
+CREATE TRIGGER sync_capture_collaboration_space_agents_delete
+AFTER DELETE ON collaboration_space_agents
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21259,16 +21259,16 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER sync_immutable_collab_space_members
-BEFORE UPDATE OF sync_key, space_id, person_id ON collab_space_members
+CREATE TRIGGER sync_immutable_collaboration_space_members
+BEFORE UPDATE OF sync_key, space_id, person_id ON collaboration_space_members
 WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.person_id IS NOT NEW.person_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
 END;
 
-CREATE TRIGGER sync_capture_collab_space_members_insert
-AFTER INSERT ON collab_space_members
+CREATE TRIGGER sync_capture_collaboration_space_members_insert
+AFTER INSERT ON collaboration_space_members
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21277,8 +21277,8 @@ BEGIN
         mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
-CREATE TRIGGER sync_capture_collab_space_members_delete
-AFTER DELETE ON collab_space_members
+CREATE TRIGGER sync_capture_collaboration_space_members_delete
+AFTER DELETE ON collaboration_space_members
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
@@ -21286,8 +21286,8 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER sync_values_collab_space_members_insert
-BEFORE INSERT ON collab_space_members
+CREATE TRIGGER sync_values_collaboration_space_members_insert
+BEFORE INSERT ON collaboration_space_members
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
     AND (typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.person_id) = 'text' AND instr(CAST(NEW.person_id AS BLOB), x'00') = 0 AND length(NEW.person_id) <= 39 AND length(CAST(NEW.person_id AS BLOB)) <= 262144)
@@ -21299,8 +21299,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_values_collab_space_members_update
-BEFORE UPDATE OF space_id, person_id, name, hue, full_name, card ON collab_space_members
+CREATE TRIGGER sync_values_collaboration_space_members_update
+BEFORE UPDATE OF space_id, person_id, name, hue, full_name, card ON collaboration_space_members
 WHEN ((typeof(NEW.space_id) = 'text' AND instr(CAST(NEW.space_id AS BLOB), x'00') = 0 AND length(NEW.space_id) <= 32 AND length(CAST(NEW.space_id AS BLOB)) <= 262144)
     AND (typeof(NEW.person_id) = 'text' AND instr(CAST(NEW.person_id AS BLOB), x'00') = 0 AND length(NEW.person_id) <= 39 AND length(CAST(NEW.person_id AS BLOB)) <= 262144)
     AND (typeof(NEW.name) = 'text' AND instr(CAST(NEW.name AS BLOB), x'00') = 0 AND length(trim(NEW.name)) BETWEEN 1 AND 40 AND length(CAST(NEW.name AS BLOB)) <= 262144)
@@ -21311,8 +21311,8 @@ BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
 END;
 
-CREATE TRIGGER sync_capture_collab_space_members_update
-AFTER UPDATE ON collab_space_members
+CREATE TRIGGER sync_capture_collaboration_space_members_update
+AFTER UPDATE ON collaboration_space_members
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
 BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)

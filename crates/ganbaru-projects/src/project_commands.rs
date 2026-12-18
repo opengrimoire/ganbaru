@@ -36,7 +36,7 @@ async fn require_free_project_name(
 ) -> Result<(), String> {
     let key = project_name_key(name);
     let names: Vec<String> = sqlx::query_scalar(
-        "SELECT p.name FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+        "SELECT p.name FROM projects p LEFT JOIN collaboration_placements pl ON pl.id = p.id
          WHERE pl.group_id IS ? AND p.id <> ?",
     )
     .bind(group_id)

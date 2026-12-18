@@ -7,12 +7,12 @@
 use super::super::provider_agents::{DeviceProviders, read_device_providers};
 use super::super::*;
 use crate::chat::revocation::drain_access_revocation_jobs;
-use ganbaru_chat::conversion::{channel_membership_key, membership_key};
 use ganbaru_chat::coordination::access::{APP_AGENT_SETTINGS_ID, resolve_agent_access};
 use ganbaru_chat::coordination::agent_settings::{
     agent_is_present, read_app_agent_settings, read_channel_agent_members,
     read_channel_agent_settings, read_channel_push_approvals, read_project_agent_settings,
 };
+use ganbaru_chat::derived_keys::{channel_membership_key, membership_key};
 use ganbaru_chat::sync_effects::{
     revoke_exceeding_authorizations, revoke_lapsed_push_approvals,
     revoke_lapsed_remembered_approvals,

@@ -50,7 +50,7 @@ fn task_tag_link_rejects_tags_from_another_project() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
+            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
         )
         .execute(&pool)
         .await
@@ -335,7 +335,7 @@ fn task_event_link_rejects_event_from_another_project() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
+            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
         )
         .execute(&pool)
         .await

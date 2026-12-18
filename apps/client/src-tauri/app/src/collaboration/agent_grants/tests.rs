@@ -108,7 +108,7 @@ async fn a_replicated_agent_row_past_the_cap_counts_as_unpublished_whatever_its_
     // A client that skips the publish command seals a ninth row, which arrives first here.
     for (index, (published, _)) in agents.iter().enumerate().rev() {
         sqlx::query(
-            "INSERT INTO collab_space_agents
+            "INSERT INTO collaboration_space_agents
                (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
              VALUES (?, ?, ?, 'Helper', 10, 'Codex', ?)",
         )
@@ -136,7 +136,7 @@ async fn a_replicated_agent_row_past_the_cap_counts_as_unpublished_whatever_its_
         "the row past the cap takes no grant"
     );
     let within: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT agent_id FROM collab_space_agents agent WHERE {} ORDER BY agent_id",
+        "SELECT agent_id FROM collaboration_space_agents agent WHERE {} ORDER BY agent_id",
         published_agent_within_cap_sql("agent")
     )))
     .fetch_all(&pool)
@@ -169,7 +169,7 @@ async fn an_agent_publishes_under_its_owners_id_and_its_name_follows_a_rename() 
         .await
         .unwrap();
     let rows: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT agent_id, name, sync_key FROM collab_space_agents")
+        sqlx::query_as("SELECT agent_id, name, sync_key FROM collaboration_space_agents")
             .fetch_all(&pool)
             .await
             .unwrap();
@@ -287,7 +287,7 @@ async fn a_grant_names_a_member_or_everyone_and_a_revoke_keeps_the_row() {
     .await
     .unwrap();
     let revoked: i64 =
-        sqlx::query_scalar("SELECT revoked FROM collab_agent_grants WHERE grantee = ?")
+        sqlx::query_scalar("SELECT revoked FROM collaboration_agent_grants WHERE grantee = ?")
             .bind(person(2).contact_id())
             .fetch_one(&pool)
             .await
@@ -390,7 +390,7 @@ async fn grants_of_own_to_the_owner_or_to_non_members_are_refused() {
         ),
         "refused"
     );
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM collab_agent_grants")
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM collaboration_agent_grants")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -510,7 +510,7 @@ async fn sharing_publishes_the_sharers_roster_agents_up_to_the_cap() {
         assert_eq!(published, chosen.len());
     }
     let mut rows: Vec<(String, String, i64, String, String)> = sqlx::query_as(
-        "SELECT agent_id, name, hue, provider_label, person_id FROM collab_space_agents",
+        "SELECT agent_id, name, hue, provider_label, person_id FROM collaboration_space_agents",
     )
     .fetch_all(&pool)
     .await
@@ -530,7 +530,7 @@ async fn sharing_publishes_the_sharers_roster_agents_up_to_the_cap() {
         .collect();
     expected.sort();
     assert_eq!(rows, expected, "publishing again changes nothing");
-    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM collab_agent_grants")
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM collaboration_agent_grants")
         .fetch_one(&pool)
         .await
         .unwrap();

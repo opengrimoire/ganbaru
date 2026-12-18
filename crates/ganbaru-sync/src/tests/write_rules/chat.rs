@@ -102,7 +102,7 @@ fn mention_sql(item: &str, author: &str, target: &str) -> String {
 fn agent_row_sql(space: &str, person: &str, agent: &str) -> String {
     let key = derived_key(AGENT_KEY_PREFIX, &[space, person, agent]).unwrap();
     format!(
-        "INSERT INTO collab_space_agents
+        "INSERT INTO collaboration_space_agents
             (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES ({space}, {person}, {agent}, 'Helper', 200, 'Codex', {key});",
         space = quoted(space),
@@ -116,7 +116,7 @@ fn agent_row_sql(space: &str, person: &str, agent: &str) -> String {
 fn grant_row_sql(space: &str, person: &str, agent: &str, grantee: &str) -> String {
     let key = derived_key(GRANT_KEY_PREFIX, &[space, person, agent, grantee]).unwrap();
     format!(
-        "INSERT INTO collab_agent_grants
+        "INSERT INTO collaboration_agent_grants
             (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
          VALUES ({space}, {person}, {agent}, {grantee}, 'read', 0, {key});",
         space = quoted(space),
@@ -127,14 +127,14 @@ fn grant_row_sql(space: &str, person: &str, agent: &str, grantee: &str) -> Strin
     )
 }
 
-const GRANTS: &str = "SELECT agent_id || ' ' || grantee FROM collab_agent_grants
+const GRANTS: &str = "SELECT agent_id || ' ' || grantee FROM collaboration_agent_grants
      ORDER BY agent_id, grantee";
 
 const MEMBERS: &str = "SELECT participant_id FROM chat_conversation_memberships
      ORDER BY participant_id";
 const MENTIONS: &str = "SELECT participant_id FROM chat_participant_reference_targets
      ORDER BY participant_id";
-const PUBLISHED: &str = "SELECT agent_id FROM collab_space_agents ORDER BY agent_id";
+const PUBLISHED: &str = "SELECT agent_id FROM collaboration_space_agents ORDER BY agent_id";
 
 #[test]
 fn a_chat_message_speaks_for_its_writer_or_their_published_agent() {
@@ -1044,11 +1044,11 @@ fn a_grantee_raises_no_ceiling_on_the_owners_grant() {
 
         // Only the agent's owner writes its grants, so the grantee cannot widen the ceiling.
         let widen = format!(
-            "UPDATE collab_agent_grants SET ceiling = 'ask' WHERE agent_id = {}",
+            "UPDATE collaboration_agent_grants SET ceiling = 'ask' WHERE agent_id = {}",
             quoted(&agent_of(&owner))
         );
         refused_everywhere(&mut anchor, &mut grantee_device, &widen, 10).await;
-        let ceilings = "SELECT grantee || ' ' || ceiling FROM collab_agent_grants";
+        let ceilings = "SELECT grantee || ' ' || ceiling FROM collaboration_agent_grants";
         assert_eq!(
             texts(&mut anchor, ceilings).await,
             vec![format!("{grantee} read")]

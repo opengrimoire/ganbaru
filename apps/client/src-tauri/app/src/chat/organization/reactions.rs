@@ -7,7 +7,7 @@ use super::{
     chat_pool, local_participant_id, now_timestamp, persistence_error, read_message, space_guard,
     this_device_id,
 };
-use ganbaru_chat::conversion::reaction_key;
+use ganbaru_chat::derived_keys::reaction_key;
 use ganbaru_chat_contracts::models::*;
 use ganbaru_sync::domains::chat::is_reaction_value;
 use ganbaru_sync::manifest::scopes::Capability;

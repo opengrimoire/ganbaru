@@ -15,7 +15,7 @@
 use super::rng::stamp;
 use super::{Seed, names};
 use chrono::{DateTime, Duration, Utc};
-use ganbaru_chat::conversion::{
+use ganbaru_chat::derived_keys::{
     channel_membership_key, conversation_cursor_key, line_agent_id, membership_key,
     reply_cursor_key,
 };

@@ -137,7 +137,7 @@ fn delete_status_rejects_last_project_status() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-empty', 'Project Empty'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project-empty', 'Project Empty'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
         )
         .execute(&pool)
         .await
@@ -360,7 +360,7 @@ fn reordering_group_projects_covers_inactive_projects_of_that_group_only() {
             sqlx::query(
                 "INSERT INTO projects (id, name, status, updated_at)
                  VALUES (?1, ?1, ?2, '2026-01-01T00:00:00.000Z');
-                 INSERT INTO collab_placements (id, group_id, order_key, hidden)
+                 INSERT INTO collaboration_placements (id, group_id, order_key, hidden)
                  VALUES (?1, 'group-a', 'a1', ?3)",
             )
             .bind(id)
@@ -431,7 +431,7 @@ fn reordering_ungrouped_projects_leaves_grouped_ones_alone() {
         for (id, order_key) in [("loose-a", "a1"), ("loose-b", "a2")] {
             sqlx::query(
                 "INSERT INTO projects (id, name) VALUES (?1, ?1);
-                 INSERT INTO collab_placements (id, group_id, order_key) VALUES (?1, NULL, ?2)",
+                 INSERT INTO collaboration_placements (id, group_id, order_key) VALUES (?1, NULL, ?2)",
             )
             .bind(id)
             .bind(order_key)
@@ -439,11 +439,12 @@ fn reordering_ungrouped_projects_leaves_grouped_ones_alone() {
             .await
             .unwrap();
         }
-        let grouped_key: String =
-            sqlx::query_scalar("SELECT order_key FROM collab_placements WHERE id = 'project-a'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let grouped_key: String = sqlx::query_scalar(
+            "SELECT order_key FROM collaboration_placements WHERE id = 'project-a'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
         let mutation = reorder_group_projects(
             &pool,
@@ -461,11 +462,12 @@ fn reordering_ungrouped_projects_leaves_grouped_ones_alone() {
             .map(|project| (project.id.as_str(), project.group_id.as_deref()))
             .collect();
         assert_eq!(returned, [("loose-b", None), ("loose-a", None)]);
-        let grouped_key_after: String =
-            sqlx::query_scalar("SELECT order_key FROM collab_placements WHERE id = 'project-a'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let grouped_key_after: String = sqlx::query_scalar(
+            "SELECT order_key FROM collaboration_placements WHERE id = 'project-a'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(grouped_key_after, grouped_key);
     });
 }

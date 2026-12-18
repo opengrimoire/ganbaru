@@ -51,7 +51,7 @@ fn a_project_without_a_placement_reads_ungrouped_visible_and_after_placed_ones()
         let pool = migrated_memory_pool().await;
         insert_project(&pool, "placed").await;
         insert_project(&pool, "loose").await;
-        sqlx::query("INSERT INTO collab_placements (id, order_key) VALUES ('placed', 'a1')")
+        sqlx::query("INSERT INTO collaboration_placements (id, order_key) VALUES ('placed', 'a1')")
             .execute(&pool)
             .await
             .unwrap();
@@ -79,7 +79,7 @@ fn materializing_gives_each_unplaced_project_a_distinct_last_key() {
         drop(conn);
 
         let keys: Vec<String> = sqlx::query_scalar(
-            "SELECT order_key FROM collab_placements WHERE id IN ('a', 'b') ORDER BY order_key",
+            "SELECT order_key FROM collaboration_placements WHERE id IN ('a', 'b') ORDER BY order_key",
         )
         .fetch_all(&pool)
         .await
@@ -147,7 +147,7 @@ fn a_placement_row_with_no_project_does_not_appear_in_reads() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project(&pool, "p").await;
-        sqlx::query("INSERT INTO collab_placements (id, order_key) VALUES ('ghost', 'a0')")
+        sqlx::query("INSERT INTO collaboration_placements (id, order_key) VALUES ('ghost', 'a0')")
             .execute(&pool)
             .await
             .unwrap();
@@ -250,7 +250,7 @@ fn a_shell_fills_from_the_nearest_published_ancestor_of_its_space() {
             )
             .unwrap();
             sqlx::query(
-                "INSERT INTO collab_scope_context
+                "INSERT INTO collaboration_scope_context
                     (space_id, position, kind, title, icon, color, sync_key)
                  VALUES (?, ?, 'notes_folder', ?, 'lucide:folder', 5, ?)",
             )
@@ -307,13 +307,13 @@ fn a_shell_refuses_an_unknown_root_kind_and_a_blank_context_title() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         let unknown = sqlx::query(
-            "INSERT INTO collab_shells (root_id, root_kind) VALUES ('r', 'calendar_event')",
+            "INSERT INTO collaboration_shells (root_id, root_kind) VALUES ('r', 'calendar_event')",
         )
         .execute(&pool)
         .await;
         assert!(unknown.is_err());
         let blank = sqlx::query(
-            "INSERT INTO collab_shells (root_id, root_kind, context_title) VALUES ('r', 'notes_page', ' ')",
+            "INSERT INTO collaboration_shells (root_id, root_kind, context_title) VALUES ('r', 'notes_page', ' ')",
         )
         .execute(&pool)
         .await;
@@ -340,7 +340,7 @@ fn a_shell_bounds_its_text_and_sets_the_context_kind_and_title_together() {
                 values.push(value);
             }
             let sql = format!(
-                "INSERT INTO collab_shells ({}) VALUES ({})",
+                "INSERT INTO collaboration_shells ({}) VALUES ({})",
                 columns.join(", "),
                 vec!["?"; columns.len()].join(", ")
             );
@@ -351,13 +351,13 @@ fn a_shell_bounds_its_text_and_sets_the_context_kind_and_title_together() {
             assert!(query.execute(&pool).await.is_err(), "{column} is capped");
         }
         let kind_only = sqlx::query(
-            "INSERT INTO collab_shells (root_id, root_kind, context_kind) VALUES ('r', 'notes_page', 'project')",
+            "INSERT INTO collaboration_shells (root_id, root_kind, context_kind) VALUES ('r', 'notes_page', 'project')",
         )
         .execute(&pool)
         .await;
         assert!(kind_only.is_err());
         let title_only = sqlx::query(
-            "INSERT INTO collab_shells (root_id, root_kind, context_title) VALUES ('r', 'notes_page', 'T')",
+            "INSERT INTO collaboration_shells (root_id, root_kind, context_title) VALUES ('r', 'notes_page', 'T')",
         )
         .execute(&pool)
         .await;
@@ -383,20 +383,22 @@ fn hiding_an_archived_project_keeps_it_archived_for_everyone() {
             .await
             .unwrap();
         assert_eq!(shared, "archived");
-        let hidden: i64 = sqlx::query_scalar("SELECT hidden FROM collab_placements WHERE id = 'p'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let hidden: i64 =
+            sqlx::query_scalar("SELECT hidden FROM collaboration_placements WHERE id = 'p'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(hidden, 1);
 
         assert_eq!(
             lifecycle(&pool, "p", Lifecycle::Archived, Lifecycle::Active).await,
             "active"
         );
-        let hidden: i64 = sqlx::query_scalar("SELECT hidden FROM collab_placements WHERE id = 'p'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let hidden: i64 =
+            sqlx::query_scalar("SELECT hidden FROM collaboration_placements WHERE id = 'p'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(hidden, 0, "unarchiving clears the personal hidden flag");
     });
 }
@@ -407,10 +409,12 @@ fn an_unplaced_project_is_flagged_and_never_the_default_over_a_placed_one() {
         let pool = migrated_memory_pool().await;
         insert_project(&pool, "a-loose").await;
         insert_project(&pool, "z-placed").await;
-        sqlx::query("INSERT INTO collab_placements (id, order_key) VALUES ('z-placed', 'a1')")
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO collaboration_placements (id, order_key) VALUES ('z-placed', 'a1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let flags: Vec<(String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT id, placed FROM ({PROJECT_ROW_SELECT} {PROJECT_ROW_ORDER})"
         )))

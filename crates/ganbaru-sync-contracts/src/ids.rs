@@ -271,7 +271,7 @@ impl fmt::Display for RowKey {
     }
 }
 
-/// Prefix of `collab_scope_context` keys, derived over the space id and the ancestor position.
+/// Prefix of `collaboration_scope_context` keys, derived over the space id and the ancestor position.
 pub const SCOPE_CONTEXT_KEY_PREFIX: &str = "scope-context";
 /// Longest prefix [`derived_key`] accepts.
 pub const MAX_DERIVED_KEY_PREFIX_BYTES: usize = 32;

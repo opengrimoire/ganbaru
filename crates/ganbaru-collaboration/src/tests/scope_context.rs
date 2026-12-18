@@ -84,7 +84,7 @@ async fn a_written_context_reads_back_nearest_first_per_space() {
     );
 
     let keys: Vec<String> = sqlx::query_scalar(
-        "SELECT sync_key FROM collab_scope_context WHERE space_id = ? ORDER BY position",
+        "SELECT sync_key FROM collaboration_scope_context WHERE space_id = ? ORDER BY position",
     )
     .bind(space(1).to_hex())
     .fetch_all(&pool)

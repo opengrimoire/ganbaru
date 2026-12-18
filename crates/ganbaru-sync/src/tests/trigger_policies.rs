@@ -1,9 +1,9 @@
 //! Domain trigger policies against the triggers installed in each manifest's database.
 //!
-//! Every non-engine trigger on a converted, `Local`, or domain engine table is declared with a
+//! Every non-engine trigger on a synced, `Local`, or domain engine table is declared with a
 //! [`TriggerPolicy`], and its SQL is scanned for what the policy allows, including the tables an
-//! `ApplierVisible` trigger reads for the dependency order. Triggers on unconverted
-//! tables that write converted tables must stay quiet while the engine applies.
+//! `ApplierVisible` trigger reads for the dependency order. Triggers on undeclared
+//! tables that write synced tables must stay quiet while the engine applies.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -347,19 +347,19 @@ async fn assert_policies(manifest: &Manifest, pool: &SqlitePool) {
     let declared = declared_triggers(manifest);
     let mut seen = BTreeSet::new();
     for (name, table, sql) in installed_triggers(pool).await {
-        if manifest.classify(&table) == Classification::Unconverted {
+        if manifest.classify(&table) == Classification::Undeclared {
             let Some(shape) = shape(&sql) else {
                 panic!("{name}: trigger SQL does not parse");
             };
-            let writes_converted = writes(&shape.body).iter().any(|write| {
+            let writes_synced = writes(&shape.body).iter().any(|write| {
                 matches!(
                     manifest.classify(&write.table),
                     Classification::Replicated | Classification::OwnedChildren
                 )
             });
             assert!(
-                !writes_converted || is_gated(&shape.when),
-                "{name}: an unconverted trigger that writes converted tables must be gated"
+                !writes_synced || is_gated(&shape.when),
+                "{name}: a trigger on an undeclared table that writes synced tables must be gated"
             );
             continue;
         }

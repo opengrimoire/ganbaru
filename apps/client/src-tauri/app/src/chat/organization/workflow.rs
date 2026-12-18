@@ -106,8 +106,8 @@ async fn resolve_published_mention(
     }
     let owner = published_agent_owner(published.as_str()).unwrap_or_default();
     let listed: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT member.name FROM collab_space_agents agent
-         LEFT JOIN collab_space_members member
+        "SELECT member.name FROM collaboration_space_agents agent
+         LEFT JOIN collaboration_space_members member
            ON member.space_id = agent.space_id AND member.person_id = agent.person_id
          WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}",
         published_agent_within_cap_sql("agent")

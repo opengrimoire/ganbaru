@@ -393,7 +393,7 @@ impl SharedAuthors {
             .await
             .map_err(read_error)?;
         let rows = sqlx::query(
-            "SELECT person_id, name, hue, full_name FROM collab_space_members WHERE space_id = ?",
+            "SELECT person_id, name, hue, full_name FROM collaboration_space_members WHERE space_id = ?",
         )
         .bind(space.to_hex())
         .fetch_all(pool)
@@ -440,7 +440,7 @@ impl SharedAuthors {
             return Ok(agent.clone());
         }
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT name, hue FROM collab_space_agents agent
+            "SELECT name, hue FROM collaboration_space_agents agent
              WHERE agent.space_id = ? AND agent.agent_id = ? AND {}",
             ganbaru_sync_contracts::chat_agents::published_agent_within_cap_sql("agent")
         )))

@@ -55,7 +55,7 @@ pub(super) async fn insert_project_graph_fixture(pool: &SqlitePool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, name) VALUES ('project-a', 'Project A'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
+        "INSERT INTO projects (id, name) VALUES ('project-a', 'Project A'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
     )
     .execute(pool)
     .await

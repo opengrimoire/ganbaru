@@ -902,7 +902,7 @@ async fn restamp_build_time_rows(seed: &Seed<'_>) -> Result<(), String> {
             "UPDATE project_groups SET created_at = ?1, updated_at = ?1
              WHERE id LIKE 'benchmark-music-%'",
             "UPDATE projects SET created_at = ?1, updated_at = ?1 WHERE id LIKE 'benchmark-music-%'",
-            "UPDATE collab_placements SET created_at = ?1, updated_at = ?1
+            "UPDATE collaboration_placements SET created_at = ?1, updated_at = ?1
              WHERE id LIKE 'benchmark-music-%'",
             "UPDATE calendar_events SET created_at = ?1, updated_at = ?1
              WHERE id LIKE 'benchmark-music-%'",

@@ -285,7 +285,7 @@ async fn published_by(
 ) -> Result<bool, String> {
     sqlx::query_scalar(
         "SELECT EXISTS(
-           SELECT 1 FROM collab_space_agents
+           SELECT 1 FROM collaboration_space_agents
            WHERE space_id = ? AND person_id = ? AND agent_id = ?
          )",
     )

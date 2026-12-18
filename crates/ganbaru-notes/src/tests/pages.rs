@@ -106,7 +106,7 @@ fn page_rename_preserves_project_and_drops_properties_outside_data_sources() {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO projects (id, name) VALUES ('project-a', 'Project A'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'rename-group', 'a1')")
+        sqlx::query("INSERT INTO projects (id, name) VALUES ('project-a', 'Project A'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'rename-group', 'a1')")
             .execute(&pool)
             .await
             .unwrap();

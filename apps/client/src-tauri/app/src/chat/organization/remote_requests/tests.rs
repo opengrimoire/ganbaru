@@ -32,7 +32,7 @@ async fn seed_agent(conn: &mut SqliteConnection) {
 
 async fn publish(conn: &mut SqliteConnection, owner: &str, published: &str) {
     sqlx::query(
-        "INSERT INTO collab_space_agents
+        "INSERT INTO collaboration_space_agents
             (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES (?, ?, ?, 'Helper', 200, 'Codex', ?)",
     )
@@ -54,7 +54,7 @@ async fn grant(
     revoked: bool,
 ) {
     sqlx::query(
-        "INSERT INTO collab_agent_grants
+        "INSERT INTO collaboration_agent_grants
             (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
@@ -198,7 +198,7 @@ async fn a_revoked_grant_withholds_the_everyone_grant_from_its_person() {
             .unwrap(),
         None
     );
-    sqlx::query("UPDATE collab_agent_grants SET revoked = 1 WHERE grantee = 'everyone'")
+    sqlx::query("UPDATE collaboration_agent_grants SET revoked = 1 WHERE grantee = 'everyone'")
         .execute(&mut *conn)
         .await
         .unwrap();

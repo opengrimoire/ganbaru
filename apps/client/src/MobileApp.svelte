@@ -30,6 +30,7 @@
   } from "$lib/module-load-recovery";
   import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
   import { provideSideDrawers } from "$lib/mobile/side-drawers.svelte";
+  import { watchPageActivity } from "$lib/mobile/page-activity";
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
   import { listenForMemoryTrims, MemoryTrim, runAtIdle } from "$lib/mobile/memory-trim.svelte";
   import { createDeferredWorkspaceLocationAdapter } from "$lib/mobile/workspace-location.svelte";
@@ -99,7 +100,11 @@
 
   /** Longest the tab switcher waits for the copy of the page it covers. */
   const TAB_PREVIEW_TIMEOUT_MS = 250;
-  /** How long a page stays on one place before it is copied, so it has loaded and stopped moving. */
+  /** Longest a copy of a page at rest may take, which nothing waits for, so a slow phone still keeps it. */
+  const TAB_PREVIEW_REST_TIMEOUT_MS = 2000;
+  /** How long a page rests after it opens or the person touches it before it is copied, so a swipe to the tabs finds it current. */
+  const TAB_PREVIEW_REST_MS = 300;
+  /** How long a page stays on one place before it is copied again, so content that loads slowly is on it. */
   const TAB_PREVIEW_SETTLE_MS = 1200;
 
   perfMark("boot.mobile-shell-script");
@@ -199,7 +204,7 @@
   let quickNotesTrashPurgeLoad: Promise<void> | null = null;
   /**
    * The tab switcher, the end side drawer. Its button keeps it closed while the page it covers is copied; a swipe opens
-   * it at once, since the page was copied when it settled.
+   * it at once, since the page was copied each time it came to rest.
    */
   let tabSwitcher = $state<"closed" | "opening" | "open">("closed");
   const sideDrawers = provideSideDrawers();
@@ -358,9 +363,9 @@
 
   /**
    * Keeps an image of the active tab's page for the tab switcher while the page is on screen. With `unlessFresh` a
-   * page copied moments ago, as opening the switcher does, is not copied again.
+   * page copied moments ago, as opening the switcher does, is not copied again. A copy slower than `timeoutMs` is dropped.
    */
-  async function captureTabPreview({ unlessFresh = false } = {}): Promise<void> {
+  async function captureTabPreview({ unlessFresh = false, timeoutMs = TAB_PREVIEW_REST_TIMEOUT_MS } = {}): Promise<void> {
     const { activeTab } = workspaceTabs;
     if (BUILD_PLATFORM !== "android" || !activeTab?.location || !sectionElement || !shellElement || !tabPageShown()) return;
     const { id: tabId, location } = activeTab;
@@ -371,7 +376,7 @@
       subject,
       () => takeViewSnapshot(region),
       () => workspaceTabs.activeTabId === tabId && sameTabLocation(workspaceTabs.activeTab.location, location) && tabPageShown(),
-      TAB_PREVIEW_TIMEOUT_MS,
+      timeoutMs,
     );
   }
 
@@ -386,7 +391,7 @@
     try {
       const [surface] = await Promise.all([
         TabSwitcherSurface ?? import("$lib/components/mobile/MobileTabSwitcher.svelte").then((module) => module.default),
-        captureTabPreview(),
+        captureTabPreview({ timeoutMs: TAB_PREVIEW_TIMEOUT_MS }),
       ]);
       if (mobileAppDisposed) return;
       TabSwitcherSurface = surface;
@@ -426,13 +431,22 @@
     return sideDrawers.attachPage(page);
   });
 
-  // The page is copied again each time it settles on a place, since a tab can be left without opening the switcher.
+  // The page is copied each time it comes to rest, since a swipe opens the switcher with no time to copy it and a tab can
+  // be left without opening the switcher.
   $effect(() => {
-    if (!tabPagePresented || tabSwitcher !== "closed" || sideDrawers.shown !== null) return;
+    const page = drawerPageElement;
+    if (!page || !tabPagePresented || tabSwitcher !== "closed" || sideDrawers.shown !== null) return;
     void workspaceTabs.activeTab.location;
     void theme.id;
-    const timer = window.setTimeout(() => void captureTabPreview({ unlessFresh: true }), TAB_PREVIEW_SETTLE_MS);
-    return () => window.clearTimeout(timer);
+    const copy = (): void => void captureTabPreview();
+    const opened = window.setTimeout(() => void captureTabPreview({ unlessFresh: true }), TAB_PREVIEW_REST_MS);
+    const loaded = window.setTimeout(copy, TAB_PREVIEW_SETTLE_MS);
+    const stopWatching = watchPageActivity(page, TAB_PREVIEW_REST_MS, copy);
+    return () => {
+      window.clearTimeout(opened);
+      window.clearTimeout(loaded);
+      stopWatching();
+    };
   });
 
   $effect(() => {

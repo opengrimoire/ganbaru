@@ -1,15 +1,5 @@
-manifest 32
-minimum 24
-addition table 1 group 5 since 25 defaults null
-addition table 96 group 6 since 31 defaults null,null,int(5000),int(5000),int(10000),int(1)
-addition table 96 group 7 since 32 defaults null,int(0)
-addition table 97 group 16 since 31 defaults null,null,int(5000),int(5000),int(10000),int(1)
-addition table 97 group 17 since 32 defaults null,int(0)
-retirement table 56 since 26 rule any
-  retired group 0 fields row_key,text(..=32)
-  retired group 1 fields existence
-retirement table 96 group 2 since 31 fields trimmed_text(1..=500),optional_integer(1..=3145728)
-retirement table 97 group 3 since 31 fields trimmed_text(1..=500),optional_integer(1..=3145728)
+manifest 1
+minimum 1
 table 1 quick_note_tags replicated key id rule any redirects
   group 0 immutable created_at:timestamp
   group 1 register name:trimmed_text(1..=40)
@@ -397,7 +387,7 @@ table 113 project_view_preferences replicated key sync_key rule any
 table 114 project_custom_emojis replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 register name:trimmed_text(1..=1000)
-  group 2 register asset_path:trimmed_text(1..=500) asset_byte_size:optional_integer(1..=3145728)
+  group 2 register asset_path:trimmed_text(1..=500) asset_byte_size:integer(1..=3145728)
   group 3 position order_key:order_key
   group 4 max updated_at:timestamp
   scope personal

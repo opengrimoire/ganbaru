@@ -5,7 +5,7 @@
 //! five tables with a composite primary key are keyed by `sync_key`. Device observations
 //! (availability, file size and mtime, refresh state, generations) are `Local` columns, and
 //! folder paths, sessions, receipts, refresh jobs, and relink plans stay on the device. Id 56 is
-//! retired (see [`INTENDED_USES_RETIREMENT`]), and ids 64 to 95 are reserved.
+//! unused, and ids 64 to 95 are reserved.
 
 use ganbaru_sync_contracts::music_root_links::ROOT_LINK_OWNER_PREFIX;
 use ganbaru_sync_contracts::{GroupId, TableId};
@@ -21,9 +21,8 @@ use crate::domains::music::{
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
     DomainTrigger, GroupSpec, GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound,
-    OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn, Resolution, Retired, RetiredField,
-    RetiredGroup, Retirement, RowKeyRule, RowOwner, SYNC_KEY_COLUMN, TableIdRange, TableSpec,
-    TriggerPolicy, group_id,
+    OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn, Resolution, RowKeyRule, RowOwner,
+    SYNC_KEY_COLUMN, TableIdRange, TableSpec, TriggerPolicy, group_id,
 };
 
 /// Domain name for Music.
@@ -966,32 +965,6 @@ pub const PLAYLISTS: TableSpec = TableSpec {
     ],
     local_columns: &[VERSION],
     ..BASE
-};
-
-/// `music_playlist_intended_uses`, retired in manifest version 26: operations sealed before it
-/// may carry the playlist and intended use identity and the existence register, which every
-/// replica ignores.
-pub const INTENDED_USES_RETIREMENT: Retirement = Retirement {
-    table: TableId(56),
-    retired: Retired::Table {
-        key_rule: RowKeyRule::Any,
-        groups: &[
-            RetiredGroup {
-                id: group_id(0),
-                fields: &[
-                    RetiredField::Column(ColumnType::RowKey),
-                    RetiredField::Column(ColumnType::Text {
-                        max_chars: MAX_ENUM_CHARS,
-                    }),
-                ],
-            },
-            RetiredGroup {
-                id: group_id(1),
-                fields: &[RetiredField::Existence],
-            },
-        ],
-    },
-    since: 26,
 };
 
 /// Membership range columns, `prefix` empty for the item and `break_` for the break item.

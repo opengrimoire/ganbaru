@@ -1,7 +1,7 @@
 //! Chat: table ids 352 to 447.
 //!
 //! The identity and policy tables replicate: participants, AI agents, and agent policy revisions
-//! (tables 352 to 354; 355 and 356 are retired). An agent is a provider: it names its provider
+//! (tables 352 to 354; 355 and 356 are unused). An agent is a provider: it names its provider
 //! family and points at its default model revision through a plain register. Revisions are
 //! immutable rows; display numbers come from `(created_at, id)` order.
 //!
@@ -10,7 +10,7 @@
 //! access level and instructions, and concurrent access edits keep the narrower level.
 //!
 //! Conversations, their memberships, AI channel memberships, and channels replicate too (tables
-//! 360 to 362 and 364; 363 is retired). The two membership tables use a `sync_key` derived from
+//! 360 to 362 and 364; 363 is unused). The two membership tables use a `sync_key` derived from
 //! their key columns. Concurrent edits of one membership keep the removal, and an AI channel
 //! membership carries only its presence and an optional model for the channel.
 //!

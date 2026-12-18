@@ -21,11 +21,10 @@ use crate::domains::projects::{
 };
 use crate::manifest::AcyclicSpec;
 use crate::manifest::{
-    ColumnSpec, ColumnType, DefaultField, Deletion, DerivedKey, DeviceTable, DomainManifest,
-    DomainTrigger, GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MergeKind, OnDelete,
-    OwnedBound, OwnedCodec, OwnedOrder, OwnedReference, OwnedTable, ReferenceColumn, Resolution,
-    Retired, RetiredField, RetiredGroup, Retirement, RowKeyRule, RowRetention, SYNC_KEY_COLUMN,
-    TableIdRange, TableSpec, TreeSpec, TriggerPolicy, group_id,
+    ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
+    GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MergeKind, OnDelete, OwnedBound,
+    OwnedCodec, OwnedOrder, OwnedReference, OwnedTable, ReferenceColumn, Resolution, RowKeyRule,
+    RowRetention, SYNC_KEY_COLUMN, TableIdRange, TableSpec, TreeSpec, TriggerPolicy, group_id,
 };
 
 /// Domain name for Projects.
@@ -127,8 +126,8 @@ pub mod group_group {
     pub const ORDER: GroupId = group_id(4);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(5);
-    /// The image shown instead of the name on a color, with its crop and switch. Id 2 is retired
-    /// (see [`GROUP_ICON_RETIREMENT`](super::GROUP_ICON_RETIREMENT)).
+    /// The image shown instead of the name on a color, with its crop and switch. Id 2 is
+    /// unused.
     pub const IMAGE: GroupId = group_id(6);
     /// The icon shown instead of the name on a color, with its switch.
     pub const ICON: GroupId = group_id(7);
@@ -164,8 +163,8 @@ pub mod project_group {
     pub const NOTES_SETTINGS: GroupId = group_id(14);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(15);
-    /// The image shown instead of the name on a color, with its crop and switch. Id 3 is retired
-    /// (see [`PROJECT_ICON_RETIREMENT`](super::PROJECT_ICON_RETIREMENT)).
+    /// The image shown instead of the name on a color, with its crop and switch. Ids 1, 3,
+    /// and 5 are unused.
     pub const IMAGE: GroupId = group_id(16);
     /// The icon shown instead of the name on a color, with its switch.
     pub const ICON: GroupId = group_id(17);
@@ -755,60 +754,12 @@ const IMAGE_COLUMNS: &[ColumnSpec] = &[
     flag("image_enabled"),
 ];
 
-/// Values of [`IMAGE_COLUMNS`] in rows written before projects and groups had images.
-pub const IMAGE_DEFAULTS: &[DefaultField] = &[
-    DefaultField::Null,
-    DefaultField::Null,
-    DefaultField::Integer(IMAGE_UNIT / 2),
-    DefaultField::Integer(IMAGE_UNIT / 2),
-    DefaultField::Integer(IMAGE_UNIT),
-    DefaultField::Integer(1),
-];
-
 /// The name of the chosen Lucide icon, and whether it shows instead of the name on the color. The
 /// icon stays chosen when it is switched off.
 const ICON_COLUMNS: &[ColumnSpec] = &[
     optional_text("icon_name", MAX_ICON_NAME_CHARS),
     flag("icon_enabled"),
 ];
-
-/// Values of [`ICON_COLUMNS`] in rows written before projects and groups could show an icon.
-pub const ICON_DEFAULTS: &[DefaultField] = &[DefaultField::Null, DefaultField::Integer(0)];
-
-/// The icon of a project or group, an icon name, emoji, or managed file reference, and the size
-/// of the file it names.
-const RETIRED_ICON_FIELDS: &[RetiredField] = &[
-    RetiredField::Column(ColumnType::TrimmedText {
-        min_chars: 1,
-        max_chars: MAX_ICON_CHARS,
-    }),
-    RetiredField::Column(ColumnType::OptionalInteger {
-        min: 1,
-        max: MAX_ICON_BYTES,
-    }),
-];
-
-/// `icon` and `icon_byte_size` of `project_groups`, retired in manifest version 31: groups show
-/// their name on their color or an image.
-pub const GROUP_ICON_RETIREMENT: Retirement = Retirement {
-    table: GROUPS_TABLE,
-    retired: Retired::Group(RetiredGroup {
-        id: group_id(2),
-        fields: RETIRED_ICON_FIELDS,
-    }),
-    since: 31,
-};
-
-/// `icon` and `icon_byte_size` of `projects`, retired in manifest version 31: projects show
-/// their name on their color or an image.
-pub const PROJECT_ICON_RETIREMENT: Retirement = Retirement {
-    table: PROJECTS_TABLE,
-    retired: Retired::Group(RetiredGroup {
-        id: group_id(3),
-        fields: RETIRED_ICON_FIELDS,
-    }),
-    since: 31,
-};
 
 /// `project_groups`.
 pub const GROUPS: TableSpec = TableSpec {
@@ -1706,7 +1657,7 @@ pub const EMOJIS: TableSpec = TableSpec {
             "asset",
             &[
                 trimmed("asset_path", MAX_ICON_CHARS),
-                optional_integer("asset_byte_size", 1, MAX_ICON_BYTES),
+                integer("asset_byte_size", 1, MAX_ICON_BYTES),
             ],
         ),
         order(emoji_group::ORDER),

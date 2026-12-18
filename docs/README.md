@@ -44,6 +44,25 @@ A feature's main document states its current status in one sentence near the beg
 - `operations/` contains contributor and maintainer procedures.
 - `development/` contains small contributor-facing implementation references.
 
+## Writing style
+
+Docs use simplified technical English, based on the writing rules of ASD-STE100. The word dictionary of that specification does not apply. The rules cover hand-written markdown: this folder, `README.md`, and `CONTRIBUTING.md`. They do not cover code comments, generated files, recorded benchmark rows, or dated decision records.
+
+- **Summary first:** a document starts with at most five sentences that say what it covers and what the reader must know.
+- **Short sentences:** one idea per sentence. An instruction has at most 20 words. A description has at most 25 words.
+- **Short paragraphs:** one topic per paragraph, and at most six sentences.
+- **Active voice:** name who or what acts. Write "the anchor signs the entry", not "the entry is signed".
+- **Present tense:** describe what the app does now. Use a clearly named section for planned behavior.
+- **Instructions:** write each one as a command, with one action per sentence.
+- **Lists:** use a list for steps, conditions, and four or more parallel items. Use a table to compare things.
+- **One term per meaning:** use the same word each time, and the domain vocabulary. Define a term where it first appears.
+- **Common words:** write "use" and "start", not "utilize" and "initiate".
+- **Noun chains:** do not put more than three nouns in a row.
+- **Parentheses:** when the content matters, give it its own sentence. When it does not matter, delete it.
+- **Rule before reason:** state the rule first, then add one short reason when the rule is not obvious.
+
+Code, commands, identifiers, quoted UI text, and terms of external standards keep their exact form. Apply these rules to the text you add or edit, and correct nearby violations in the same file.
+
 ## Maintenance rules
 
 Docs record intent, not a transcript of development. Write down the intended behavior, the boundaries and invariants that future changes must preserve, and the rationale for decisions that would otherwise prompt "why do we do it this way?". Source code, manifests, migrations, and generated platform projects own exact implementation shape.

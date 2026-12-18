@@ -108,6 +108,7 @@
       <ColorSwatchGrid
         selected={color}
         {theme}
+        resolveColor={getQuickNoteColor}
         label={t("quickNotes.tag.color")}
         swatchLabel={(_entry, index) => `${t("quickNotes.tag.color")} ${index + 1}`}
         touch

@@ -181,6 +181,7 @@
   <ColorSwatchGrid
     selected={color}
     {theme}
+    resolveColor={getQuickNoteColor}
     label={colorLabel}
     swatchLabel={(_entry, index) => `${colorLabel} ${index + 1}`}
     touch={mobileLayout}

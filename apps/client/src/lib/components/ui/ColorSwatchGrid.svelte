@@ -2,7 +2,7 @@
   import Check from "@lucide/svelte/icons/check";
   import type { EventColor } from "$lib/calendar/types";
   import { moveRovingIndex } from "$lib/calendar/event-panel-utils";
-  import { EVENT_COLOR_OPTIONS, getEventColor } from "$lib/calendar/utils";
+  import { EVENT_COLOR_OPTIONS, getEventColor, type ColorEntry } from "$lib/calendar/utils";
   import {
     SWATCH_GRID_POINTER,
     SWATCH_GRID_TOUCH,
@@ -27,6 +27,7 @@
     onSelect,
     onEscape,
     colors = EVENT_COLOR_OPTIONS,
+    resolveColor = getEventColor,
     touch = false,
     fill = false,
     inMenu = false,
@@ -45,6 +46,8 @@
     /** Runs on Escape from a swatch; without it, Escape reaches the host. */
     onEscape?: () => void;
     colors?: readonly EventColor[];
+    /** Resolves the paint of a swatch; a surface that shows its colors muted passes its own, so a swatch matches the result. */
+    resolveColor?: (color: EventColor, theme: Theme) => ColorEntry;
     /** Uses swatches sized for touch. */
     touch?: boolean;
     /** Grows the swatches to fill the host width, up to a cap, instead of keeping their preferred size. */
@@ -138,7 +141,7 @@
   aria-label={label}
 >
   {#each colors as color, index (color)}
-    {@const entry = getEventColor(color, theme)}
+    {@const entry = resolveColor(color, theme)}
     {@const picked = color === selected}
     <button
       type="button"

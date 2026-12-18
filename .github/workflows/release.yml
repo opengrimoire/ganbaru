@@ -91,6 +91,9 @@ jobs:
         if: matrix.runner == 'ubuntu-22.04'
         run: cargo build --release --locked -p ganbaru-sync-firewall -p ganbaru-sandbox -p ganbaru-package-update
 
+      - name: build browser extension host
+        run: cargo build --release --locked -p ganbaru-native-messaging
+
       - name: build release bundle
         run: pnpm --dir apps/client tauri build --config src-tauri/tauri.release.conf.json -- --locked
 

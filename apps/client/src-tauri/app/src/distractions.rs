@@ -29,7 +29,7 @@ mod authorization;
 #[cfg(desktop)]
 pub(crate) mod catalog;
 #[cfg(desktop)]
-pub(crate) mod commands;
+pub(crate) mod extension_install;
 pub(crate) mod focus_pause;
 #[cfg(desktop)]
 mod foreground;
@@ -176,9 +176,6 @@ const EXTENSION_CONNECTION_STALE_SECONDS: i64 = 60;
 const ACTIVE_STATE_STALE_SECONDS: i64 = 45;
 #[cfg(desktop)]
 static DESKTOP_APP_LIST_GENERATION: AtomicU64 = AtomicU64::new(0);
-#[cfg(desktop)]
-const EXTENSION_INSTALL_README_URL: &str =
-    "https://github.com/opengrimoire/ganbaru/blob/dev/extensions/chromium/README.md";
 
 #[cfg(desktop)]
 fn now_utc() -> DateTime<Utc> {

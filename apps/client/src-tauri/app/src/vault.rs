@@ -973,7 +973,7 @@ fn pick_mobile_vault(app: &tauri::AppHandle) -> Result<Option<VaultInfo>, String
 #[tauri::command]
 pub fn vault_reveal_active(app: tauri::AppHandle) -> Result<(), String> {
     let path = active_vault_path(&app)?;
-    reveal_vault_folder(&path)
+    reveal_folder(&path)
 }
 
 pub fn active_vault_path<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
@@ -1192,25 +1192,25 @@ fn write_text_file_atomically(
 
 #[cfg(target_os = "linux")]
 #[cfg(desktop)]
-fn reveal_vault_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(path: &Path) -> Result<(), String> {
     spawn_file_manager_command("xdg-open", [path.as_os_str()])
 }
 
 #[cfg(target_os = "macos")]
 #[cfg(desktop)]
-fn reveal_vault_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(path: &Path) -> Result<(), String> {
     spawn_file_manager_command("open", [path.as_os_str()])
 }
 
 #[cfg(windows)]
 #[cfg(desktop)]
-fn reveal_vault_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(path: &Path) -> Result<(), String> {
     spawn_file_manager_command("explorer.exe", [path.as_os_str()])
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 #[cfg(desktop)]
-fn reveal_vault_folder(_path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(_path: &Path) -> Result<(), String> {
     Err("opening Ganbaru folders is not implemented for this platform".to_string())
 }
 

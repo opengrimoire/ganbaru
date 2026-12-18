@@ -16,6 +16,7 @@ const ANDROID_JAVA_HOME_ENV = "GANBARU_ANDROID_JAVA_HOME";
 const ANDROID_JAVA_MAJOR = 21;
 const FIREWALL_HELPER_PACKAGE = "ganbaru-sync-firewall";
 const SANDBOX_HELPER_PACKAGE = "ganbaru-sandbox";
+const NATIVE_HOST_PACKAGE = "ganbaru-native-messaging";
 
 /**
  * Finds the boundary between Tauri CLI options and application arguments.
@@ -186,16 +187,17 @@ function tauriChildEnvironment(args, environment) {
 }
 
 /**
- * Builds a Linux helper binary next to the development app. A failed build only warns, since
+ * Builds a helper binary next to the development app. A failed build only warns, since
  * the app then keeps working without the helper.
  *
  * @param {string[]} args CLI arguments.
  * @param {NodeJS.ProcessEnv} environment Environment for Cargo.
  * @param {string} packageName Cargo package of the helper.
  * @param {string} fallback What the app does without the helper, for the warning.
+ * @param {boolean} everyPlatform Whether the helper runs outside Linux too.
  */
-function buildDevelopmentHelper(args, environment, packageName, fallback) {
-  if (args[0] !== "dev" || process.platform !== "linux") return;
+function buildDevelopmentHelper(args, environment, packageName, fallback, everyPlatform = false) {
+  if (args[0] !== "dev" || (!everyPlatform && process.platform !== "linux")) return;
   const result = spawnSync("cargo", ["build", "-p", packageName], {
     cwd: CLIENT_ROOT,
     env: environment,
@@ -220,6 +222,8 @@ try {
 buildDevelopmentHelper(args, childEnv, FIREWALL_HELPER_PACKAGE, "phone pairing asks for the password once per rule");
 // The sandbox helper confines the commands of Chat agents whose provider cannot.
 buildDevelopmentHelper(args, childEnv, SANDBOX_HELPER_PACKAGE, "Chat agents that need it are refused folder and command access");
+// The app registers this host with the installed browsers when the extension is set up.
+buildDevelopmentHelper(args, childEnv, NATIVE_HOST_PACKAGE, "the browser extension cannot be set up from the app", true);
 
 const child = spawn(process.execPath, [TAURI_CLI_ENTRY, ...withDevConfig(args)], {
   cwd: CLIENT_ROOT,

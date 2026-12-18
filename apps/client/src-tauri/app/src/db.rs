@@ -145,6 +145,7 @@ impl DatabaseTarget {
     }
 
     /// The connection string the webviews pass for this target.
+    #[cfg(any(desktop, test))]
     pub(crate) fn url(self) -> String {
         match self {
             Self::Vault => format!("sqlite:{}", vault::APP_SQLITE_FILE),

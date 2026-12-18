@@ -481,7 +481,7 @@ for (const permission of androidCapabilityConfig.permissions) {
 }
 
 const launcherIconSha256 = createHash("sha256").update(launcherIcon).digest("hex");
-if (launcherIconSha256 !== "e2434bba3b315f7ff93427cd55eb0d0919ced24e87b5f8e889afe81f6e7ea654") {
+if (launcherIconSha256 !== "a9f088ecdeb4251c8b85a9a99105bb24e8b02ed60bd11349b2a4bf65646992ec") {
   failures.push("xxxhdpi launcher icon must be regenerated from the Ganbaru icon manifest");
 }
 

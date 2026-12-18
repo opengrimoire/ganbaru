@@ -965,10 +965,6 @@ pub const PLAYLISTS: TableSpec = TableSpec {
         ),
     ],
     local_columns: &[VERSION],
-    triggers: &[
-        applier_visible("music_playlists_order_key_insert"),
-        applier_visible("music_playlists_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1120,10 +1116,6 @@ pub const MEMBERSHIPS: TableSpec = TableSpec {
             columns: &["break_start_ms", "break_end_ms"],
             group: membership_group::BREAK_RANGE,
         },
-    ],
-    triggers: &[
-        applier_visible("music_playlist_memberships_order_key_insert"),
-        applier_visible("music_playlist_memberships_order_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: membership_group::EXISTS,
@@ -1480,6 +1472,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("music_transfer_receipts"),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[ARTWORK_CLASS],
 };

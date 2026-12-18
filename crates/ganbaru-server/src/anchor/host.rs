@@ -159,11 +159,6 @@ impl SyncHost for AnchorHost {
         Ok(false)
     }
 
-    /// A snapshot comes from a converted vault, and an anchor writes no domain rows of its own.
-    async fn assert_converted(&self, _pool: &SqlitePool) -> Result<(), String> {
-        Ok(())
-    }
-
     /// Structure repair is derived state, which a device rebuilds from a stale snapshot.
     async fn repair_notes(&self, _pool: &SqlitePool) -> Result<Vec<String>, String> {
         Ok(Vec::new())

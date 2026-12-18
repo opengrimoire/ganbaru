@@ -29,7 +29,8 @@ use super::selection::{
 use super::{
     AuthState, AuthorizationView, ChannelAdmins, ContestEntry, EpochKeys, HandoverPoint,
     OWNER_CAPABILITIES, PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
-    names_derived_anchor, rederive, refuse_legacy, select, stored_space_keys, write_space_keys,
+    names_derived_anchor, rederive, refuse_unreadable_writers, select, stored_space_keys,
+    write_space_keys,
 };
 
 /// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
@@ -228,7 +229,7 @@ pub(crate) async fn record_charter(
         .bind(space.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?;
-    refuse_legacy(conn, space).await?;
+    refuse_unreadable_writers(conn, space).await?;
     rederive(conn, space).await?;
     Ok(())
 }
@@ -420,15 +421,15 @@ impl Engine {
         selected_proposal_position(conn, ctx.space, proposal_hash).await
     }
 
-    /// Fails with [`SyncError::ResetRequired`] when the space holds sync state from before the
-    /// authorization log, which this build does not read.
-    pub async fn refuse_legacy_state(
+    /// Fails with [`SyncError::ResetRequired`] when the space holds a writer certificate in a
+    /// format this build cannot read.
+    pub async fn refuse_unreadable_writers(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
     ) -> SyncResult<()> {
         log::ensure_space(conn, ctx.space).await?;
-        refuse_legacy(conn, ctx.space).await
+        refuse_unreadable_writers(conn, ctx.space).await
     }
 
     /// Orders an admin-signed proposal as the next revision and seals it in the local writer's

@@ -273,22 +273,21 @@ fn select_values_own_their_options_through_the_value_sync_key() {
              INSERT INTO project_custom_field_options (id, field_id, name, order_key)
              VALUES ('option-a', 'field-select', 'A', 'a0'), ('option-b', 'field-select', 'B', 'a1');
              INSERT INTO project_custom_field_values (task_id, field_id, sync_key)
-             VALUES ('task-1', 'field-select', 'pending:1');
+             VALUES ('task-1', 'field-select', 'value:final');
              INSERT INTO project_custom_field_option_values (value_key, ordinal, option_id)
-             VALUES ('pending:1', 0, 'option-b'), ('pending:1', 1, 'option-a');
-             UPDATE project_custom_field_values SET sync_key = 'value:final' WHERE sync_key = 'pending:1';",
+             VALUES ('value:final', 0, 'option-b'), ('value:final', 1, 'option-a');",
         )
         .execute(&pool)
         .await
         .unwrap();
-        let carried: Vec<(String, i64, String)> = sqlx::query_as(
+        let options: Vec<(String, i64, String)> = sqlx::query_as(
             "SELECT value_key, ordinal, option_id FROM project_custom_field_option_values ORDER BY ordinal",
         )
         .fetch_all(&pool)
         .await
         .unwrap();
         assert_eq!(
-            carried,
+            options,
             vec![
                 ("value:final".to_string(), 0, "option-b".to_string()),
                 ("value:final".to_string(), 1, "option-a".to_string()),
@@ -338,15 +337,14 @@ fn person_values_own_their_entries_through_the_value_sync_key() {
             "INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key)
              VALUES ('field-person', 'project-1', 'Owner', 'person', 'a0');
              INSERT INTO project_custom_field_values (task_id, field_id, sync_key)
-             VALUES ('task-1', 'field-person', 'pending:1');
+             VALUES ('task-1', 'field-person', 'value:final');
              INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id, name)
-             VALUES ('pending:1', 0, NULL, 'Dana'), ('pending:1', 1, 'person:x', NULL);
-             UPDATE project_custom_field_values SET sync_key = 'value:final' WHERE sync_key = 'pending:1';",
+             VALUES ('value:final', 0, NULL, 'Dana'), ('value:final', 1, 'person:x', NULL);",
         )
         .execute(&pool)
         .await
         .unwrap();
-        let carried: Vec<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
+        let entries: Vec<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT value_key, ordinal, person_id, name FROM project_custom_field_person_values
              ORDER BY ordinal",
         )
@@ -354,7 +352,7 @@ fn person_values_own_their_entries_through_the_value_sync_key() {
         .await
         .unwrap();
         assert_eq!(
-            carried,
+            entries,
             vec![
                 ("value:final".to_string(), 0, None, Some("Dana".to_string())),
                 (

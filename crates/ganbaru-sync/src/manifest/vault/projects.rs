@@ -837,10 +837,6 @@ pub const GROUPS: TableSpec = TableSpec {
         &["image_path", "image_byte_size"],
         group_group::IMAGE,
     )],
-    triggers: &[
-        applier_visible("project_groups_order_key_insert"),
-        applier_visible("project_groups_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1078,10 +1074,6 @@ pub const SECTIONS: TableSpec = TableSpec {
         &["hidden_at", "archived_at"],
         section_group::LIFECYCLE,
     )],
-    triggers: &[
-        applier_visible("project_sections_order_key_insert"),
-        applier_visible("project_sections_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1118,10 +1110,6 @@ pub const STATUSES: TableSpec = TableSpec {
         updated(status_group::UPDATED),
     ],
     resolutions: &[within(&["terminal", "category"], status_group::KIND)],
-    triggers: &[
-        applier_visible("project_statuses_order_key_insert"),
-        applier_visible("project_statuses_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1153,10 +1141,6 @@ pub const PRIORITIES: TableSpec = TableSpec {
         ),
         updated(priority_group::UPDATED),
     ],
-    triggers: &[
-        applier_visible("project_priorities_order_key_insert"),
-        applier_visible("project_priorities_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1175,10 +1159,6 @@ pub const TAGS: TableSpec = TableSpec {
         register(tag_group::COLOR, "color", &[optional_color("color")]),
         order(tag_group::ORDER),
         updated(tag_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_tags_order_key_insert"),
-        applier_visible("project_tags_order_key_update"),
     ],
     ..BASE
 };
@@ -1285,10 +1265,6 @@ pub const TASKS: TableSpec = TableSpec {
         within(&["due_reminder_minutes", "due_date"], task_group::SCHEDULE),
         within(&["start_date", "target_end_date"], task_group::SCHEDULE),
     ],
-    triggers: &[
-        applier_visible("project_tasks_order_key_insert"),
-        applier_visible("project_tasks_order_key_update"),
-    ],
     tree: Some(TreeSpec {
         parent_group: task_group::PARENT,
         position_group: None,
@@ -1323,10 +1299,6 @@ pub const CHECKLIST: TableSpec = TableSpec {
         ),
         order(checklist_group::ORDER),
         updated(checklist_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_checklist_items_order_key_insert"),
-        applier_visible("project_checklist_items_order_key_update"),
     ],
     ..BASE
 };
@@ -1393,10 +1365,6 @@ pub const TAG_LINKS: TableSpec = TableSpec {
         register(tag_link_group::CREATED, "created", &[CREATED_AT]),
         exists(tag_link_group::EXISTS),
     ],
-    triggers: &[
-        applier_visible("project_task_tag_links_sync_key_insert"),
-        applier_visible("project_task_tag_links_sync_key_update"),
-    ],
     derived_key: Some(DerivedKey {
         exists_group: tag_link_group::EXISTS,
         prefix: Some(TASK_TAG_KEY_PREFIX),
@@ -1431,10 +1399,6 @@ pub const PLACEMENTS: TableSpec = TableSpec {
         register(placement_group::PIN, "pin", &[flag("pinned")]),
         updated(placement_group::UPDATED),
     ],
-    triggers: &[
-        applier_visible("collab_placements_order_key_insert"),
-        applier_visible("collab_placements_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1458,10 +1422,6 @@ pub const TASK_PEOPLE: TableSpec = TableSpec {
         ),
         register(task_person_group::CREATED, "created", &[CREATED_AT]),
         exists(task_person_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_task_people_sync_key_insert"),
-        applier_visible("project_task_people_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: task_person_group::EXISTS,
@@ -1492,10 +1452,6 @@ pub const AGENTS: TableSpec = TableSpec {
             ],
         ),
         exists(project_agent_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_agents_sync_key_insert"),
-        applier_visible("project_agents_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: project_agent_group::EXISTS,
@@ -1535,10 +1491,6 @@ pub const FIELDS: TableSpec = TableSpec {
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
-    triggers: &[
-        applier_visible("project_custom_fields_order_key_insert"),
-        applier_visible("project_custom_fields_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1563,10 +1515,6 @@ pub const OPTIONS: TableSpec = TableSpec {
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
-    triggers: &[
-        applier_visible("project_custom_field_options_order_key_insert"),
-        applier_visible("project_custom_field_options_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1703,10 +1651,6 @@ pub const VIEWS: TableSpec = TableSpec {
         order(view_group::ORDER),
         updated(view_group::UPDATED),
     ],
-    triggers: &[
-        applier_visible("project_views_order_key_insert"),
-        applier_visible("project_views_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1732,10 +1676,6 @@ pub const VIEW_PREFERENCES: TableSpec = TableSpec {
         ),
         updated(view_preference_group::UPDATED),
         exists(view_preference_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_view_preferences_sync_key_insert"),
-        applier_visible("project_view_preferences_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: view_preference_group::EXISTS,
@@ -1771,12 +1711,6 @@ pub const EMOJIS: TableSpec = TableSpec {
         ),
         order(emoji_group::ORDER),
         updated(emoji_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_custom_emojis_asset_size_insert"),
-        applier_visible("project_custom_emojis_asset_size_update"),
-        applier_visible("project_custom_emojis_order_key_insert"),
-        applier_visible("project_custom_emojis_order_key_update"),
     ],
     ..BASE
 };
@@ -1831,6 +1765,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("collab_shells"),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[ICON_CLASS],
 };

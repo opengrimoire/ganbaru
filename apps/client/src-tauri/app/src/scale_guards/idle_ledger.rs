@@ -882,9 +882,6 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
             .connect_path(&database)
             .await
             .expect("open seeded vault");
-        crate::db::convert_sync_keys(&pool, &database)
-            .await
-            .expect("convert sync keys");
         let vault = HourVault {
             pool: pool.clone(),
             device_id: names::SEEDED_DEVICE_ID.to_string(),

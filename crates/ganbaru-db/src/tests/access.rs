@@ -210,14 +210,14 @@ fn migrated_hook_runs_after_migrations_on_read_write_opens_only() {
 
         registry.close_all().await.unwrap();
         registry.set_migrated_hook(Some(Arc::new(|_| {
-            Box::pin(async { Err("conversion failed".to_string()) })
+            Box::pin(async { Err("settling failed".to_string()) })
         })));
         assert!(
             registry
                 .connect_path(&path)
                 .await
                 .unwrap_err()
-                .contains("conversion failed")
+                .contains("settling failed")
         );
         assert_eq!(registry.access(&path).await, None);
         std::fs::remove_dir_all(directory).unwrap();

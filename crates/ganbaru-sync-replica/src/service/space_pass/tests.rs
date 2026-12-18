@@ -289,10 +289,6 @@ impl SyncHost for TestHost {
         Ok(false)
     }
 
-    async fn assert_converted(&self, _pool: &SqlitePool) -> Result<(), String> {
-        Ok(())
-    }
-
     async fn repair_notes(&self, _pool: &SqlitePool) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }

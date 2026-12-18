@@ -11,7 +11,7 @@ use sqlx::Connection;
 use super::block_on;
 use super::fixture::{
     CYCLE_A_TABLE, CYCLE_B_TABLE, DRAFT_NOTES_TABLE, DRAFT_PARTS_TABLE, DRAFTS_TABLE,
-    FIXTURE_TABLE_IDS, ITEMS_TABLE, MEMBERSHIPS_TABLE, MEMOS_TABLE, draft_group, membership_key,
+    FIXTURE_TABLE_IDS, MEMBERSHIPS_TABLE, MEMOS_TABLE, draft_group, membership_key,
 };
 use super::recovery::pull_without_writer;
 use super::replica::{Replica, converge, forge_changes, pair, sealed_change};
@@ -22,7 +22,7 @@ use crate::seal::{SealReport, SealSlot};
 use crate::visibility::{
     CascadeWalk, DeriveScope, Root, RootKind, Roots, RowRef, Visibility, WalkValue,
 };
-use crate::{StoreOutcome, SyncError, log, recovery, repair, seed, sql};
+use crate::{StoreOutcome, log, recovery, repair, sql};
 
 async fn replicas(count: usize) -> Vec<Replica> {
     let mut replicas = Vec::with_capacity(count);
@@ -163,10 +163,6 @@ fn seeding_captures_published_rows_once_per_table() {
         for table in ["fixture_items", "fixture_drafts", "fixture_draft_parts"] {
             assert!(seeded.contains(&table), "{table} should be seeded");
         }
-        assert!(
-            !seeded.contains(&"quick_notes"),
-            "the baseline records tables replicated from the start"
-        );
         assert_eq!(
             captures(seeder).await,
             vec![
@@ -229,57 +225,6 @@ fn seeding_captures_published_rows_once_per_table() {
         assert_eq!(
             ids(reader, "SELECT id FROM fixture_memos").await,
             vec!["memo-1"]
-        );
-    });
-}
-
-#[test]
-fn seeding_refuses_a_pending_key_and_records_nothing() {
-    block_on(async {
-        let mut replica = Replica::new(0, 3).await;
-        replica
-            .exec(&format!(
-                "INSERT INTO fixture_items (id, created_at, label, label_edits)
-                     VALUES ('pending:item', '2027-01-01T00:00:00.000Z', 'Pending', 0);
-                 DELETE FROM sync_seeded_tables WHERE table_id >= {}",
-                ITEMS_TABLE.0
-            ))
-            .await;
-        let now = replica.now_ms;
-        let refused = replica.engine.seed_captures(&mut replica.conn, now).await;
-        assert!(
-            matches!(refused, Err(SyncError::PendingKey("fixture_items"))),
-            "{refused:?}"
-        );
-        assert_eq!(
-            replica
-                .count(&format!(
-                    "SELECT count(*) FROM sync_seeded_tables WHERE table_id >= {}",
-                    ITEMS_TABLE.0
-                ))
-                .await,
-            0,
-            "a refused seeding records no table"
-        );
-
-        // A conversion pass replaces the placeholder and seeds in its own transaction.
-        let manifest = replica.engine.manifest();
-        let mut tx = replica.conn.begin().await.unwrap();
-        sqlx::raw_sql(
-            "DELETE FROM fixture_items WHERE id = 'pending:item';
-             INSERT INTO fixture_items (id, created_at, label, label_edits)
-                 VALUES ('item-1', '2027-01-01T00:00:00.000Z', 'Pending', 0);",
-        )
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-        let seeded = seed::seed_captures(&mut tx, manifest, now).await.unwrap();
-        tx.commit().await.unwrap();
-        assert!(seeded.contains(&"fixture_items"));
-        assert!(
-            captures(&mut replica)
-                .await
-                .contains(&format!("{} item-1 1 3", ITEMS_TABLE.0))
         );
     });
 }

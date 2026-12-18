@@ -942,7 +942,7 @@ fn a_rebind_after_reset_rehomes_the_personal_copy_and_the_space_applies_again() 
             .unwrap();
         anchor
             .engine
-            .refuse_legacy_state(&mut anchor.conn, &personal)
+            .refuse_unreadable_writers(&mut anchor.conn, &personal)
             .await
             .unwrap();
         anchor

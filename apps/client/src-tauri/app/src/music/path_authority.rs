@@ -531,18 +531,6 @@ mod tests {
     }
 
     #[test]
-    fn app_state_without_grants_still_parses() {
-        let mut value = serde_json::to_value(crate::vault::VaultAppState::default()).unwrap();
-        value
-            .as_object_mut()
-            .unwrap()
-            .remove("musicPathGrants")
-            .unwrap();
-        let state: crate::vault::VaultAppState = serde_json::from_value(value).unwrap();
-        assert_eq!(state.music_path_grants, MusicPathGrantState::default());
-    }
-
-    #[test]
     fn confirmation_lists_a_bounded_number_of_paths_and_counts_the_rest() {
         let prompt = MusicLocalSourcePrompt {
             title: "Play local files?".into(),

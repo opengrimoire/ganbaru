@@ -213,7 +213,6 @@ struct StoredRetention {
     flagged: bool,
     dismissed: bool,
     full: bool,
-    #[serde(default)]
     other_vault: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vault: Option<String>,
@@ -1473,7 +1472,7 @@ mod tests {
                 let oldest = rollback_root(&vault).join(rollback_id(at(0)));
                 fs::write(
                     oldest.join(RETENTION_FILE),
-                    br#"{"origin":"reset","flagged":true,"dismissed":false,"full":false}"#,
+                    br#"{"origin":"reset","flagged":true,"dismissed":false,"full":false,"otherVault":false}"#,
                 )
                 .unwrap();
             }

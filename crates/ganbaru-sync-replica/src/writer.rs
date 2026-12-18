@@ -57,7 +57,6 @@ pub struct SequencedEntry {
     /// Hash of the charter the log starts from, base64url without padding.
     pub charter: String,
     /// Epoch of the entry; a handover the anchor seals opens the next one.
-    #[serde(default)]
     pub epoch: u32,
     /// Revision of the entry.
     pub revision: u64,

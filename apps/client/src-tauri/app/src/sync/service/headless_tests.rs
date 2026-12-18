@@ -202,21 +202,6 @@ async fn hub_vault(
         .connect_path(directory.join("ganbaru.sqlite"))
         .await
         .expect("migrate hub vault");
-    ganbaru_projects::conversion::convert(&pool, directory)
-        .await
-        .expect("convert hub projects");
-    ganbaru_calendar::conversion::convert(&pool)
-        .await
-        .expect("convert hub calendar");
-    ganbaru_notes::sync_keys::convert(&pool)
-        .await
-        .expect("convert hub notes");
-    ganbaru_chat::conversion::convert(&pool)
-        .await
-        .expect("convert hub chat");
-    ganbaru_chat::attachment_files::convert(&pool, directory)
-        .await
-        .expect("convert hub chat attachments");
     insert_identity(&pool, person).await;
     let now = now_ms().expect("clock");
     let mut conn = pool.acquire().await.expect("hub connection");
@@ -342,21 +327,6 @@ async fn phone_vault(
         .connect_path(&database)
         .await
         .expect("migrate phone vault");
-    ganbaru_projects::conversion::convert(&pool, database.parent().expect("phone vault folder"))
-        .await
-        .expect("convert phone projects");
-    ganbaru_calendar::conversion::convert(&pool)
-        .await
-        .expect("convert phone calendar");
-    ganbaru_notes::sync_keys::convert(&pool)
-        .await
-        .expect("convert phone notes");
-    ganbaru_chat::conversion::convert(&pool)
-        .await
-        .expect("convert phone chat");
-    ganbaru_chat::attachment_files::convert(&pool, database.parent().expect("phone vault folder"))
-        .await
-        .expect("convert phone chat attachments");
     insert_identity(&pool, person).await;
     insert_note(&pool, "note-phone").await;
     let engine = Engine::vault();

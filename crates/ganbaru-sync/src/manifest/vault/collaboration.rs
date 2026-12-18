@@ -24,9 +24,9 @@ use crate::domains::collaboration::{
     MAX_SPACE_ID_CHARS, MAX_STATE_CHARS,
 };
 use crate::manifest::{
-    ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
-    GroupSpec, GroupStorage, MergeKind, Resolution, RowKeyRule, SYNC_KEY_COLUMN, TableIdRange,
-    TableSpec, TriggerPolicy, group_id,
+    ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, GroupSpec,
+    GroupStorage, MergeKind, Resolution, RowKeyRule, SYNC_KEY_COLUMN, TableIdRange, TableSpec,
+    group_id,
 };
 
 /// Domain name for collaboration records.
@@ -242,16 +242,6 @@ pub const MEMBERS: TableSpec = TableSpec {
         ),
         group(member_group::EXISTS, "exists", MergeKind::Register, &[]),
     ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_space_members_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_space_members_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-    ],
     derived_key: Some(DerivedKey {
         exists_group: member_group::EXISTS,
         prefix: Some(MEMBER_KEY_PREFIX),
@@ -314,16 +304,6 @@ pub const SCOPE_CONTEXT: TableSpec = TableSpec {
         ),
         group(context_group::EXISTS, "exists", MergeKind::Register, &[]),
     ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_scope_context_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_scope_context_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-    ],
     derived_key: Some(DerivedKey {
         exists_group: context_group::EXISTS,
         prefix: Some(SCOPE_CONTEXT_KEY_PREFIX),
@@ -378,16 +358,6 @@ pub const AGENTS: TableSpec = TableSpec {
         ),
         group(agent_group::EXISTS, "exists", MergeKind::Register, &[]),
     ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_space_agents_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_space_agents_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-    ],
     derived_key: Some(DerivedKey {
         exists_group: agent_group::EXISTS,
         prefix: Some(AGENT_KEY_PREFIX),
@@ -435,16 +405,6 @@ pub const GRANTS: TableSpec = TableSpec {
             ],
         ),
         group(grant_group::EXISTS, "exists", MergeKind::Register, &[]),
-    ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_agent_grants_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_agent_grants_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
     ],
     derived_key: Some(DerivedKey {
         exists_group: grant_group::EXISTS,
@@ -496,6 +456,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("collaboration_private_admissions"),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[],
 };

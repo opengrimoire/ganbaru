@@ -271,13 +271,6 @@ impl fmt::Display for RowKey {
     }
 }
 
-/// Prefix of the placeholder keys a converting migration writes before the domain's conversion
-/// pass derives the real ones; no published key starts with it.
-pub const PENDING_KEY_PREFIX: &str = "pending:";
-/// First text after every key with [`PENDING_KEY_PREFIX`] in byte order, so
-/// `key >= PENDING_KEY_PREFIX AND key < PENDING_KEY_END` matches exactly the placeholders and can
-/// use a key index.
-pub const PENDING_KEY_END: &str = "pending;";
 /// Prefix of `collab_scope_context` keys, derived over the space id and the ancestor position.
 pub const SCOPE_CONTEXT_KEY_PREFIX: &str = "scope-context";
 /// Longest prefix [`derived_key`] accepts.
@@ -289,7 +282,7 @@ pub const DERIVED_KEY_DIGITS: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DerivedKeyError {
     /// The prefix is empty, longer than [`MAX_DERIVED_KEY_PREFIX_BYTES`], not made of lowercase
-    /// ASCII letters, digits, `_`, or `-`, or is the reserved placeholder prefix.
+    /// ASCII letters, digits, `_`, or `-`.
     Prefix,
     /// No parts were given.
     NoParts,
@@ -319,8 +312,7 @@ pub fn derived_key(prefix: &str, parts: &[&str]) -> Result<RowKey, DerivedKeyErr
         && prefix.len() <= MAX_DERIVED_KEY_PREFIX_BYTES
         && prefix.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
-        })
-        && PENDING_KEY_PREFIX.strip_suffix(':') != Some(prefix);
+        });
     if !valid_prefix {
         return Err(DerivedKeyError::Prefix);
     }

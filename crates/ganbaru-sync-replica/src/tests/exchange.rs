@@ -2370,7 +2370,7 @@ fn reset_sync_state_founds_a_new_space_that_republishes_every_row() {
             .await
             .expect("initialize space");
         hub.engine
-            .refuse_legacy_state(&mut conn, &hub.ctx)
+            .refuse_unreadable_writers(&mut conn, &hub.ctx)
             .await
             .expect("the reset space is current");
         hub.engine
@@ -2523,7 +2523,7 @@ fn a_reset_interrupted_after_the_database_is_cleared_is_repaired_on_the_next_sta
                 .await
                 .expect("initialize space");
             hub.engine
-                .refuse_legacy_state(&mut conn, &hub.ctx)
+                .refuse_unreadable_writers(&mut conn, &hub.ctx)
                 .await
                 .expect("the reset space is current");
             hub.engine

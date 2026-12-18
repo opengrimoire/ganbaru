@@ -56,22 +56,6 @@ pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: 
         .connect_path(&database)
         .await
         .expect("migrate the vault");
-    let folder = database.parent().expect("vault folder");
-    ganbaru_projects::conversion::convert(&pool, folder)
-        .await
-        .expect("convert projects");
-    ganbaru_calendar::conversion::convert(&pool)
-        .await
-        .expect("convert calendar");
-    ganbaru_notes::sync_keys::convert(&pool)
-        .await
-        .expect("convert notes");
-    ganbaru_chat::conversion::convert(&pool)
-        .await
-        .expect("convert chat");
-    ganbaru_chat::attachment_files::convert(&pool, folder)
-        .await
-        .expect("convert chat attachments");
     sqlx::query(
         "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
          VALUES (1, ?, '2026-01-01T00:00:00Z')",

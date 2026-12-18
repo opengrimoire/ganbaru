@@ -355,30 +355,6 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
             }));
         }
 
-        let channel_columns = sqlx::query("SELECT name FROM pragma_table_info('chat_channels')")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| row.get::<String, _>("name"))
-            .collect::<Vec<_>>();
-        for removed in [
-            "working_folder_id",
-            "provider_instance_id",
-            "model_selection_data",
-        ] {
-            assert!(
-                !channel_columns.iter().any(|column| column == removed),
-                "chat_channels.{removed} should not exist"
-            );
-        }
-        let legacy_sessions: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE name = 'chat_channel_sessions'")
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-        assert_eq!(legacy_sessions, None);
-
         let promotion_columns = sqlx::query(
             "SELECT name, \"notnull\" AS required
              FROM pragma_table_info('chat_scratch_promotions')",
@@ -400,7 +376,7 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
 }
 
 #[test]
-fn fresh_vaults_seed_no_chat_conversations_or_pending_keys() {
+fn fresh_vaults_seed_no_chat_conversations() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         // Default channels are created on demand with derived ids, so a fresh vault holds no
@@ -417,22 +393,6 @@ fn fresh_vaults_seed_no_chat_conversations_or_pending_keys() {
                     .await
                     .unwrap();
             assert_eq!(rows, 0, "{table}");
-        }
-        for table in [
-            "chat_conversation_memberships",
-            "chat_agent_channel_memberships",
-            "chat_push_approvals",
-            "chat_remembered_approvals",
-            "chat_conversation_read_cursors",
-            "chat_reply_thread_read_cursors",
-        ] {
-            let pending: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
-                "SELECT count(*) FROM {table} WHERE sync_key GLOB 'pending:*'"
-            )))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(pending, 0, "{table}");
         }
     });
 }
@@ -543,24 +503,6 @@ fn standalone_agent_identity_is_inert_until_a_channel_adds_it() {
 fn organizational_access_schema_has_one_authority_path_and_optional_native_targets() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let legacy_authorization: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema
-             WHERE type = 'table' AND name = 'chat_assignment_authorization_decisions'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        let legacy_reference_tables: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM sqlite_schema
-             WHERE type = 'table' AND name IN (
-               'chat_participant_mentions',
-               'chat_communication_resource_references',
-               'chat_scheduled_message_resource_references'
-             )",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
         let membership_columns =
             sqlx::query("SELECT name FROM pragma_table_info('chat_conversation_memberships')")
                 .fetch_all(&pool)
@@ -582,8 +524,6 @@ fn organizational_access_schema_has_one_authority_path_and_optional_native_targe
         .await
         .unwrap();
 
-        assert_eq!(legacy_authorization, None);
-        assert_eq!(legacy_reference_tables, 0);
         assert!(
             !membership_columns
                 .iter()
@@ -1238,21 +1178,16 @@ fn chat_permission_columns_accept_only_current_modes() {
             .fetch_one(&pool)
             .await
             .unwrap();
-            for mode in [
-                "ask_for_approval",
-                "approve_for_me",
-                "full_access",
-                "custom",
-            ] {
-                assert!(sql.contains(mode), "{table} should accept {mode}");
-            }
-            assert!(
-                !sql.contains("supervised"),
-                "{table} should reject legacy modes"
+            assert_eq!(
+                sql.matches("safety_mode IN (").count(),
+                1,
+                "{table} should check its mode against one list"
             );
             assert!(
-                !sql.contains("auto_accept_edits"),
-                "{table} should reject legacy modes"
+                sql.contains(
+                    "safety_mode IN ('ask_for_approval', 'approve_for_me', 'full_access', 'custom')"
+                ),
+                "{table} should accept exactly the current modes"
             );
         }
     });
@@ -2386,7 +2321,7 @@ fn app_agent_settings_are_one_seeded_row_working_on_their_own_with_empty_instruc
         assert_eq!(row[0].get::<String, _>("id"), "vault");
         assert_eq!(row[0].get::<String, _>("agent_access"), "own");
         assert_eq!(row[0].get::<String, _>("agent_instructions"), "");
-        assert_eq!(row[0].get::<i64, _>("revision"), 2);
+        assert_eq!(row[0].get::<i64, _>("revision"), 1);
 
         assert!(
             sqlx::query(

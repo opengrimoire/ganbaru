@@ -1,7 +1,7 @@
 //! Hot query plan guard: the plans of the statements hot backend actions run.
 //!
-//! The test opens the `tiny` seeded vault through the product's pool registry, runs the sync key
-//! conversion and initializes its sync space as a vault open does, then runs each named action
+//! The test opens the `tiny` seeded vault through the product's pool registry, initializes its
+//! sync space as a vault open does, then runs each named action
 //! with the statement trace on. Every traced statement is explained against the same database
 //! and checked with [`plan_guard::growing_scans`]. Each full scan of a growing table must match
 //! an entry of [`HOT_QUERY_SCANS`], and each entry must still match a scan.
@@ -84,17 +84,6 @@ const WORKSPACE_REASON: &str = "The Projects workspace reads every project, grou
 
 /// Every full scan of a growing table that the hot actions run today.
 const HOT_QUERY_SCANS: &[RegisteredScan] = &[
-    // Vault open.
-    accepted(
-        "chat_attachments",
-        "FROM chat_attachments WHERE managed_relative_path <>",
-        "The partial index holds only attachments that still need conversion.",
-    ),
-    accepted(
-        "project_custom_emojis",
-        "FROM project_custom_emojis WHERE asset_byte_size IS NULL",
-        "The partial index holds only emojis that still need a size.",
-    ),
     // CA1: Calendar window reads.
     accepted("calendar_events", CA1_WINDOW, CA1_RECURRING_REASON),
     accepted("calendar_event_overrides", CA1_WINDOW, CA1_RECURRING_REASON),
@@ -811,13 +800,6 @@ fn hot_queries_scan_growing_tables_only_where_registered() {
             pool: &pool,
             actions: Vec::new(),
         };
-
-        let trace = recorder.start().await;
-        let result = crate::db::convert_sync_keys(&pool, &seeded.path).await;
-        recorder
-            .record(trace, "RT2 sync key conversion at open", "project")
-            .await;
-        done("sync key conversion", result);
 
         let engine = ganbaru_sync::Engine::vault();
         let mut connection = done("acquire", pool.acquire().await);

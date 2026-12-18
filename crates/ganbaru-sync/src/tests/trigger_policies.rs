@@ -426,10 +426,6 @@ impl TriggerClass {
     }
 }
 
-const ORDER_KEY: TriggerClass = TriggerClass::Stateless("the order key grammar refuses empty text");
-const SYNC_KEY: TriggerClass = TriggerClass::Stateless("the row key grammar refuses empty text");
-const EMOJI_SIZE: TriggerClass =
-    TriggerClass::Stateless("the custom emoji asset group requires its size");
 const FOLDER_PATH: TriggerClass =
     TriggerClass::Stateless("a managed folder path must stay contained");
 const DESCRIPTION: TriggerClass =
@@ -459,24 +455,6 @@ const CLASSIFIED_ENGINE_TRIGGERS: &[(&str, TriggerClass)] = &[
 /// Triggers gated on the apply state are left out, and so are triggers on device local tables,
 /// because apply never writes those tables.
 const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
-    (
-        "calendar_event_archive_import_objects_sync_key_insert",
-        SYNC_KEY,
-    ),
-    (
-        "calendar_event_archive_import_objects_sync_key_update",
-        SYNC_KEY,
-    ),
-    ("collab_placements_order_key_insert", ORDER_KEY),
-    ("collab_placements_order_key_update", ORDER_KEY),
-    ("collab_space_members_sync_key_insert", SYNC_KEY),
-    ("collab_space_members_sync_key_update", SYNC_KEY),
-    ("collab_space_agents_sync_key_insert", SYNC_KEY),
-    ("collab_space_agents_sync_key_update", SYNC_KEY),
-    ("collab_agent_grants_sync_key_insert", SYNC_KEY),
-    ("collab_agent_grants_sync_key_update", SYNC_KEY),
-    ("collab_scope_context_sync_key_insert", SYNC_KEY),
-    ("collab_scope_context_sync_key_update", SYNC_KEY),
     ("chat_channels_conversation_kind_insert", CROSS_ROW),
     (
         "chat_scheduled_messages_direct_conversation_insert",
@@ -510,44 +488,6 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ),
     ("music_library_items_description_limits_insert", DESCRIPTION),
     ("music_library_items_description_limits_update", DESCRIPTION),
-    ("music_playlist_memberships_order_key_insert", ORDER_KEY),
-    ("music_playlist_memberships_order_key_update", ORDER_KEY),
-    ("music_playlists_order_key_insert", ORDER_KEY),
-    ("music_playlists_order_key_update", ORDER_KEY),
-    ("project_agents_sync_key_insert", SYNC_KEY),
-    ("project_agents_sync_key_update", SYNC_KEY),
-    ("project_checklist_items_order_key_insert", ORDER_KEY),
-    ("project_checklist_items_order_key_update", ORDER_KEY),
-    ("project_custom_emojis_asset_size_insert", EMOJI_SIZE),
-    ("project_custom_emojis_asset_size_update", EMOJI_SIZE),
-    ("project_custom_emojis_order_key_insert", ORDER_KEY),
-    ("project_custom_emojis_order_key_update", ORDER_KEY),
-    ("project_custom_field_options_order_key_insert", ORDER_KEY),
-    ("project_custom_field_options_order_key_update", ORDER_KEY),
-    ("project_custom_fields_order_key_insert", ORDER_KEY),
-    ("project_custom_fields_order_key_update", ORDER_KEY),
-    ("project_groups_order_key_insert", ORDER_KEY),
-    ("project_groups_order_key_update", ORDER_KEY),
-    ("project_priorities_order_key_insert", ORDER_KEY),
-    ("project_priorities_order_key_update", ORDER_KEY),
-    ("project_sections_order_key_insert", ORDER_KEY),
-    ("project_sections_order_key_update", ORDER_KEY),
-    ("project_statuses_order_key_insert", ORDER_KEY),
-    ("project_statuses_order_key_update", ORDER_KEY),
-    ("project_tags_order_key_insert", ORDER_KEY),
-    ("project_tags_order_key_update", ORDER_KEY),
-    ("project_task_event_links_sync_key_insert", SYNC_KEY),
-    ("project_task_event_links_sync_key_update", SYNC_KEY),
-    ("project_task_people_sync_key_insert", SYNC_KEY),
-    ("project_task_people_sync_key_update", SYNC_KEY),
-    ("project_task_tag_links_sync_key_insert", SYNC_KEY),
-    ("project_task_tag_links_sync_key_update", SYNC_KEY),
-    ("project_tasks_order_key_insert", ORDER_KEY),
-    ("project_tasks_order_key_update", ORDER_KEY),
-    ("project_view_preferences_sync_key_insert", SYNC_KEY),
-    ("project_view_preferences_sync_key_update", SYNC_KEY),
-    ("project_views_order_key_insert", ORDER_KEY),
-    ("project_views_order_key_update", ORDER_KEY),
     (
         "project_working_folders_managed_relative_path_shape_insert",
         FOLDER_PATH,

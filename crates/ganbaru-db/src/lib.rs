@@ -71,12 +71,12 @@ where
 /// Future returned by a [`MigratedHook`].
 pub type MigratedHookFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 
-/// Data conversion that runs on every read-write pool after its migrations, before the pool
-/// is returned to any writer.
+/// Settling work that runs on every read-write pool after its migrations, before the pool is
+/// returned to any writer.
 ///
-/// Conversions that SQL migrations cannot express, such as keys computed in Rust, belong here.
-/// The hook runs on every read-write open, so it must be idempotent and cheap when there is
-/// nothing to convert.
+/// Work that SQL migrations cannot express, such as settling state a previous process left
+/// behind, belongs here. The hook runs on every read-write open, so it must be idempotent and
+/// cheap when there is nothing to settle. An error refuses the open.
 pub type MigratedHook = Arc<dyn Fn(SqlitePool) -> MigratedHookFuture + Send + Sync>;
 
 /// Setup that runs on a read-write open of an existing database whose migration history is a

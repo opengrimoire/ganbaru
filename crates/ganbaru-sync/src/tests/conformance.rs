@@ -1677,7 +1677,7 @@ fn key_rule_probes(rule: RowKeyRule) -> Vec<String> {
                         "a b",
                         "a\n",
                         "é",
-                        "pending:theme",
+                        "a:b",
                     ])
                     .map(str::to_owned),
             );
@@ -2303,7 +2303,6 @@ fn validation_refuses_overlapping_ranges_misplaced_ids_and_bad_literals() {
         derived: &[],
         local: &[],
         engine: &[],
-        unconverted: &[],
         assets: &[],
     };
     const MISPLACED: DomainManifest = DomainManifest {

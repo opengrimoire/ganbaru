@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 async fn founded(seeded: &SeededDatabase, engine: &Engine, device_dir: &Path) -> (Device, u64) {
     let pool = open(&seeded.path).await;
     let seed = Seed::new(&pool, SeedOptions::standalone(SeedProfile::Tiny)).unwrap();
-    convert_for_sync(&pool, device_dir).await.unwrap();
     let now = millis_u64(seed.history_start()).unwrap();
     let founded = found_space(&seed, engine, pool.clone(), device_dir, now)
         .await

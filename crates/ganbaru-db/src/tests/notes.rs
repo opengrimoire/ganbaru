@@ -255,24 +255,9 @@ fn schema_validates_project_notes_default_open_mode() {
 }
 
 #[test]
-fn schema_authors_notes_by_person_id_without_a_local_user_table() {
+fn notes_history_snapshots_record_their_author() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let local_users: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'notes_local_users'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(local_users, None);
-        let dangling: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE sql LIKE '%notes_local_users%'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(dangling, 0, "nothing may reference the retired table");
-
         let created_by_column: Option<i64> = sqlx::query_scalar(
             "SELECT 1
              FROM pragma_table_info('notes_page_history_snapshots')
@@ -748,9 +733,6 @@ fn fresh_vault_notes_blocks_store_split_content_and_order_keys() {
                 .unwrap();
         for present in ["attrs", "text", "order_key", "trash_owner"] {
             assert!(columns.iter().any(|column| column == present), "{present}");
-        }
-        for absent in ["payload", "sort_order", "has_children"] {
-            assert!(!columns.iter().any(|column| column == absent), "{absent}");
         }
         let page_columns: Vec<String> =
             sqlx::query_scalar("SELECT name FROM pragma_table_info('notes_pages')")

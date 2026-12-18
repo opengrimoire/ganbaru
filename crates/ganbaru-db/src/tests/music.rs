@@ -61,8 +61,6 @@ fn canonical_music_schema_keeps_device_paths_out_of_logical_roots() {
             "idx_music_playlist_memberships_break_item",
             "idx_music_playlists_order",
             "idx_music_listening_statistics_item",
-            "music_playlists_order_key_insert",
-            "music_playlist_memberships_order_key_insert",
             "idx_music_snoozes_active_item",
             "idx_music_recent_selections_playlist",
             "idx_music_library_items_review_deferred_until",
@@ -286,16 +284,6 @@ fn fresh_vaults_seed_one_rain_preset_per_generated_sound() {
         ] {
             assert!(sqlx::query(sql).execute(&pool).await.is_err(), "{sql}");
         }
-        let pending_preset_sounds: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM music_soundscape_preset_sounds WHERE sync_key GLOB 'pending:*'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            pending_preset_sounds, 0,
-            "seeded preset sounds carry their derived keys"
-        );
     });
 }
 

@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(doc)]
 use ganbaru_sync_contracts::op::ends_group;
 use ganbaru_sync_contracts::{
-    Cause, Change, ChangeAction, Digest32, Field, GroupId, GroupMask, GroupValue,
-    PENDING_KEY_PREFIX, RowKey, TableId, Value,
+    Cause, Change, ChangeAction, Digest32, Field, GroupId, GroupMask, GroupValue, RowKey, TableId,
+    Value,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{AssertSqlSafe, Row, SqliteConnection};
@@ -654,11 +654,6 @@ pub(super) async fn plan_captures(
                 report
                     .invalid_rows
                     .push(invalid("tombstoned row is present"));
-                continue;
-            }
-            // A placeholder key is never published; the row stays captured until it is rekeyed.
-            (_, DomainRow::Present(_)) if key.as_str().starts_with(PENDING_KEY_PREFIX) => {
-                report.invalid_rows.push(invalid("pending key"));
                 continue;
             }
             (None | Some(RowState::Tombstoned), DomainRow::Absent) => None,

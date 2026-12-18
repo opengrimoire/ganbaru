@@ -859,7 +859,7 @@ CREATE TABLE project_agents (
     OR (length(added_by_person_id) = 39 AND substr(added_by_person_id, 1, 7) = 'person:')
   ),
   added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(added_at) <> ''),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (project_id, agent_id)
 );
 CREATE INDEX idx_project_agents_agent ON project_agents(agent_id, project_id);
@@ -874,7 +874,7 @@ CREATE TABLE project_sections (
   archived_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   CHECK (hidden_at IS NULL OR archived_at IS NULL)
 );
 CREATE INDEX idx_project_sections_project_order ON project_sections(project_id, order_key, id);
@@ -888,7 +888,7 @@ CREATE TABLE project_statuses (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   color INTEGER NOT NULL DEFAULT 30 CHECK (color >= 0 AND color < 32),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   deleted_at TEXT CHECK (deleted_at IS NULL OR trim(deleted_at) <> ''),
   CHECK (terminal = (category = 'done'))
 );
@@ -940,10 +940,10 @@ CREATE TABLE project_tasks (
         CHECK (start_reminder_minutes IS NULL OR (start_date IS NOT NULL AND start_reminder_minutes BETWEEN 0 AND 40320)),
   due_reminder_minutes INTEGER
         CHECK (due_reminder_minutes IS NULL OR (due_date IS NOT NULL AND due_reminder_minutes BETWEEN 0 AND 40320)),
-  section_order_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(section_order_key) <= 128),
-  status_order_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(status_order_key) <= 128),
+  section_order_key TEXT NOT NULL
+    CHECK (section_order_key <> '' AND length(section_order_key) <= 128),
+  status_order_key TEXT NOT NULL
+    CHECK (status_order_key <> '' AND length(status_order_key) <= 128),
   CHECK (parent_task_id IS NULL OR parent_task_id <> id),
   CHECK (start_date IS NULL OR target_end_date IS NULL OR start_date <= target_end_date)
 );
@@ -968,8 +968,8 @@ CREATE TABLE project_checklist_items (
   completed_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(order_key) <= 128)
+  order_key TEXT NOT NULL
+    CHECK (order_key <> '' AND length(order_key) <= 128)
 );
 CREATE INDEX idx_project_checklist_items_task ON project_checklist_items(task_id, order_key, id);
 
@@ -985,17 +985,11 @@ CREATE TABLE project_custom_emojis (
   ),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(order_key) <= 128),
-  asset_byte_size INTEGER CHECK (
-    asset_byte_size IS NULL OR asset_byte_size BETWEEN 1 AND 3145728
-)
+  order_key TEXT NOT NULL
+    CHECK (order_key <> '' AND length(order_key) <= 128),
+  asset_byte_size INTEGER NOT NULL CHECK (asset_byte_size BETWEEN 1 AND 3145728)
 );
 CREATE INDEX idx_project_custom_emojis_order ON project_custom_emojis(order_key, id);
-
--- Custom emojis whose asset size is not recorded yet. The sizing pass runs at every vault open and
--- reads only this index, which is empty once every emoji has a size.
-CREATE INDEX idx_project_custom_emojis_unsized ON project_custom_emojis(id) WHERE asset_byte_size IS NULL;
 
 CREATE TABLE project_custom_fields (
   id TEXT PRIMARY KEY CHECK (trim(id) <> ''),
@@ -1022,8 +1016,8 @@ CREATE TABLE project_custom_fields (
   revision INTEGER NOT NULL DEFAULT 0
       CHECK (revision BETWEEN 0 AND 9007199254740991),
   icon TEXT CHECK (icon IS NULL OR icon GLOB 'lucide:?*'),
-  order_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(order_key) <= 128)
+  order_key TEXT NOT NULL
+    CHECK (order_key <> '' AND length(order_key) <= 128)
 );
 CREATE INDEX idx_project_custom_fields_project_order ON project_custom_fields(project_id, order_key, id);
 
@@ -1035,8 +1029,8 @@ CREATE TABLE project_custom_field_options (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
   revision INTEGER NOT NULL DEFAULT 0
       CHECK (revision BETWEEN 0 AND 9007199254740991),
-  order_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(order_key) <= 128),
+  order_key TEXT NOT NULL
+    CHECK (order_key <> '' AND length(order_key) <= 128),
   UNIQUE (field_id, id)
 );
 CREATE INDEX idx_project_custom_field_options_field_order
@@ -1098,7 +1092,7 @@ CREATE TABLE project_groups (
   collapsed INTEGER NOT NULL DEFAULT 0 CHECK (collapsed IN (0, 1)),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128), image_path TEXT
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128), image_path TEXT
   CHECK (image_path IS NULL OR substr(image_path, 1, 14) = 'project-icons/'), image_byte_size INTEGER
   CHECK (
     (image_path IS NULL) = (image_byte_size IS NULL)
@@ -1182,9 +1176,9 @@ CREATE TABLE project_priorities (
   color INTEGER NOT NULL CHECK (color >= 0 AND color < 32),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128),
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128),
   deleted_at TEXT CHECK (deleted_at IS NULL OR trim(deleted_at) <> ''),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (project_id, id)
 );
 CREATE UNIQUE INDEX idx_project_priorities_sync_key ON project_priorities(sync_key);
@@ -1209,7 +1203,7 @@ CREATE TABLE project_tags (
   color INTEGER CHECK (color IS NULL OR (color >= 0 AND color < 32)),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128)
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128)
 );
 CREATE INDEX idx_project_tags_project_order ON project_tags(project_id, order_key, id);
 
@@ -1279,7 +1273,7 @@ CREATE TABLE "project_task_people" (
       AND substr(participant_id, 42, 1) = ':' AND substr(participant_id, 43) NOT GLOB '*[^0-9a-f]*')
   ),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (task_id, role, participant_id)
 );
 CREATE INDEX idx_project_task_people_participant ON project_task_people(participant_id, task_id);
@@ -1289,7 +1283,7 @@ CREATE TABLE project_task_tag_links (
   task_id TEXT NOT NULL REFERENCES project_tasks(id) ON DELETE CASCADE,
   tag_id TEXT NOT NULL REFERENCES project_tags(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (task_id, tag_id)
 );
 CREATE INDEX idx_project_task_tag_links_tag ON project_task_tag_links(tag_id);
@@ -1302,7 +1296,7 @@ CREATE TABLE project_views (
   name TEXT CHECK (name IS NULL OR trim(name) <> ''),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128)
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128)
 );
 CREATE INDEX idx_project_views_project_order ON project_views(project_id, order_key, id);
 
@@ -1311,8 +1305,8 @@ CREATE TABLE project_view_preferences (
   preference_key TEXT NOT NULL CHECK (trim(preference_key) <> ''),
   preference_value TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(updated_at) <> ''),
-  sync_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL
+    CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (view_id, preference_key)
 );
 CREATE UNIQUE INDEX idx_project_view_preferences_sync_key ON project_view_preferences(sync_key);
@@ -1472,20 +1466,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
 END;
 
-CREATE TRIGGER project_agents_sync_key_insert
-BEFORE INSERT ON project_agents
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project agent sync key is required');
-END;
-
-CREATE TRIGGER project_agents_sync_key_update
-BEFORE UPDATE OF sync_key ON project_agents
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project agent sync key is required');
-END;
-
 CREATE TRIGGER sync_values_project_agents_insert
 BEFORE INSERT ON project_agents
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -1509,8 +1489,7 @@ END;
 
 CREATE TRIGGER sync_immutable_project_agents
 BEFORE UPDATE OF sync_key, project_id, agent_id ON project_agents
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.project_id IS NOT NEW.project_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -1540,11 +1519,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 117, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_project_agents_delete
@@ -1554,20 +1528,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (117, OLD.sync_key, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER project_sections_order_key_insert
-BEFORE INSERT ON project_sections
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project section order key is required');
-END;
-
-CREATE TRIGGER project_sections_order_key_update
-BEFORE UPDATE OF order_key ON project_sections
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project section order key is required');
 END;
 
 CREATE TRIGGER sync_capture_project_sections_delete
@@ -1653,20 +1613,6 @@ WHEN ((NEW.project_id IS NULL OR (typeof(NEW.project_id) = 'text' AND instr(CAST
     AND (typeof(NEW.updated_at) = 'text' AND instr(CAST(NEW.updated_at AS BLOB), x'00') = 0 AND trim(NEW.updated_at) <> '' AND length(CAST(NEW.updated_at AS BLOB)) <= 64)) IS NOT 1
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
-END;
-
-CREATE TRIGGER project_statuses_order_key_insert
-BEFORE INSERT ON project_statuses
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project status order key is required');
-END;
-
-CREATE TRIGGER project_statuses_order_key_update
-BEFORE UPDATE OF order_key ON project_statuses
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project status order key is required');
 END;
 
 CREATE TRIGGER sync_immutable_project_statuses
@@ -1760,20 +1706,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (101, OLD.id, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER project_tasks_order_key_insert
-BEFORE INSERT ON project_tasks
-WHEN NEW.section_order_key = '' OR NEW.status_order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project task order keys are required');
-END;
-
-CREATE TRIGGER project_tasks_order_key_update
-BEFORE UPDATE OF section_order_key, status_order_key ON project_tasks
-WHEN NEW.section_order_key = '' OR NEW.status_order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project task order keys are required');
 END;
 
 CREATE TRIGGER sync_values_project_tasks_insert
@@ -1914,20 +1846,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER project_checklist_items_order_key_insert
-BEFORE INSERT ON project_checklist_items
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project checklist item order key is required');
-END;
-
-CREATE TRIGGER project_checklist_items_order_key_update
-BEFORE UPDATE OF order_key ON project_checklist_items
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project checklist item order key is required');
-END;
-
 CREATE TRIGGER sync_values_project_checklist_items_insert
 BEFORE INSERT ON project_checklist_items
 WHEN ((typeof(NEW.id) = 'text' AND instr(CAST(NEW.id AS BLOB), x'00') = 0 AND trim(NEW.id) <> '' AND length(CAST(NEW.id AS BLOB)) <= 128)
@@ -2009,34 +1927,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (105, OLD.id, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER project_custom_emojis_asset_size_insert
-BEFORE INSERT ON project_custom_emojis
-WHEN NEW.asset_byte_size IS NULL
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom emoji size is required');
-END;
-
-CREATE TRIGGER project_custom_emojis_asset_size_update
-BEFORE UPDATE OF asset_path, asset_byte_size ON project_custom_emojis
-WHEN NEW.asset_byte_size IS NULL
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom emoji size is required');
-END;
-
-CREATE TRIGGER project_custom_emojis_order_key_insert
-BEFORE INSERT ON project_custom_emojis
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom emoji order key is required');
-END;
-
-CREATE TRIGGER project_custom_emojis_order_key_update
-BEFORE UPDATE OF order_key ON project_custom_emojis
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom emoji order key is required');
 END;
 
 CREATE TRIGGER sync_values_project_custom_emojis_insert
@@ -2122,20 +2012,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER project_custom_fields_order_key_insert
-BEFORE INSERT ON project_custom_fields
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom field order key is required');
-END;
-
-CREATE TRIGGER project_custom_fields_order_key_update
-BEFORE UPDATE OF order_key ON project_custom_fields
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom field order key is required');
-END;
-
 CREATE TRIGGER sync_values_project_custom_fields_insert
 BEFORE INSERT ON project_custom_fields
 WHEN ((typeof(NEW.id) = 'text' AND instr(CAST(NEW.id AS BLOB), x'00') = 0 AND trim(NEW.id) <> '' AND length(CAST(NEW.id AS BLOB)) <= 128)
@@ -2219,20 +2095,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (108, OLD.id, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER project_custom_field_options_order_key_insert
-BEFORE INSERT ON project_custom_field_options
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom field option order key is required');
-END;
-
-CREATE TRIGGER project_custom_field_options_order_key_update
-BEFORE UPDATE OF order_key ON project_custom_field_options
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project custom field option order key is required');
 END;
 
 CREATE TRIGGER sync_values_project_custom_field_options_insert
@@ -2343,8 +2205,7 @@ END;
 
 CREATE TRIGGER sync_immutable_project_custom_field_values
 BEFORE UPDATE OF sync_key, task_id, field_id ON project_custom_field_values
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.task_id IS NOT NEW.task_id COLLATE BINARY OR OLD.field_id IS NOT NEW.field_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -2376,11 +2237,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 110, NEW.sync_key, 15, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_project_custom_field_values_delete
@@ -2481,20 +2337,6 @@ WHEN ((NEW.person_id IS NULL OR (typeof(NEW.person_id) = 'text' AND instr(CAST(N
     AND (NEW.name IS NULL OR (typeof(NEW.name) = 'text' AND instr(CAST(NEW.name AS BLOB), x'00') = 0 AND length(NEW.name) <= 200 AND length(CAST(NEW.name AS BLOB)) <= 262144))) IS NOT 1
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row values are invalid');
-END;
-
-CREATE TRIGGER project_groups_order_key_insert
-BEFORE INSERT ON project_groups
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project group order key is required');
-END;
-
-CREATE TRIGGER project_groups_order_key_update
-BEFORE UPDATE OF order_key ON project_groups
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project group order key is required');
 END;
 
 CREATE TRIGGER sync_immutable_project_groups
@@ -2810,20 +2652,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER project_priorities_order_key_insert
-BEFORE INSERT ON project_priorities
-WHEN NEW.order_key = '' OR NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project priority order key and sync key are required');
-END;
-
-CREATE TRIGGER project_priorities_order_key_update
-BEFORE UPDATE OF order_key, sync_key ON project_priorities
-WHEN NEW.order_key = '' OR NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project priority order key and sync key are required');
-END;
-
 CREATE TRIGGER sync_values_project_priorities_insert
 BEFORE INSERT ON project_priorities
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -2855,8 +2683,7 @@ END;
 
 CREATE TRIGGER sync_immutable_project_priorities
 BEFORE UPDATE OF sync_key, project_id, id ON project_priorities
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.project_id IS NOT NEW.project_id COLLATE BINARY OR OLD.id IS NOT NEW.id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -2865,7 +2692,6 @@ END;
 CREATE TRIGGER sync_recreate_project_priorities
 BEFORE INSERT ON project_priorities
 WHEN (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0
-    AND NEW.sync_key NOT GLOB 'pending:*'
     AND EXISTS (SELECT 1 FROM sync_rows WHERE table_id = 102 AND row_key = NEW.sync_key)
     AND NOT EXISTS (SELECT 1 FROM project_priorities WHERE sync_key = NEW.sync_key)
 BEGIN
@@ -2906,11 +2732,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 102, NEW.sync_key, 127, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_project_priorities_delete
@@ -2920,20 +2741,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (102, OLD.sync_key, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER project_tags_order_key_insert
-BEFORE INSERT ON project_tags
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project tag order key is required');
-END;
-
-CREATE TRIGGER project_tags_order_key_update
-BEFORE UPDATE OF order_key ON project_tags
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project tag order key is required');
 END;
 
 CREATE TRIGGER sync_values_project_tags_insert
@@ -3183,20 +2990,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER project_task_people_sync_key_insert
-BEFORE INSERT ON project_task_people
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project task person sync key is required');
-END;
-
-CREATE TRIGGER project_task_people_sync_key_update
-BEFORE UPDATE OF sync_key ON project_task_people
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project task person sync key is required');
-END;
-
 CREATE TRIGGER sync_values_project_task_people_insert
 BEFORE INSERT ON project_task_people
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -3220,8 +3013,7 @@ END;
 
 CREATE TRIGGER sync_immutable_project_task_people
 BEFORE UPDATE OF sync_key, task_id, role, participant_id ON project_task_people
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.task_id IS NOT NEW.task_id COLLATE BINARY OR OLD.role IS NOT NEW.role COLLATE BINARY OR OLD.participant_id IS NOT NEW.participant_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -3251,11 +3043,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 115, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_project_task_people_delete
@@ -3265,20 +3052,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (115, OLD.sync_key, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER project_task_tag_links_sync_key_insert
-BEFORE INSERT ON project_task_tag_links
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project tag link sync key is required');
-END;
-
-CREATE TRIGGER project_task_tag_links_sync_key_update
-BEFORE UPDATE OF sync_key ON project_task_tag_links
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project tag link sync key is required');
 END;
 
 CREATE TRIGGER sync_values_project_task_tag_links_insert
@@ -3302,8 +3075,7 @@ END;
 
 CREATE TRIGGER sync_immutable_project_task_tag_links
 BEFORE UPDATE OF sync_key, task_id, tag_id ON project_task_tag_links
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.task_id IS NOT NEW.task_id COLLATE BINARY OR OLD.tag_id IS NOT NEW.tag_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -3333,11 +3105,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 107, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_project_task_tag_links_delete
@@ -3347,20 +3114,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (107, OLD.sync_key, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER project_views_order_key_insert
-BEFORE INSERT ON project_views
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project view order key is required');
-END;
-
-CREATE TRIGGER project_views_order_key_update
-BEFORE UPDATE OF order_key ON project_views
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project view order key is required');
 END;
 
 CREATE TRIGGER sync_values_project_views_insert
@@ -3444,20 +3197,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER project_view_preferences_sync_key_insert
-BEFORE INSERT ON project_view_preferences
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project view preference sync key is required');
-END;
-
-CREATE TRIGGER project_view_preferences_sync_key_update
-BEFORE UPDATE OF sync_key ON project_view_preferences
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project view preference sync key is required');
-END;
-
 CREATE TRIGGER sync_values_project_view_preferences_insert
 BEFORE INSERT ON project_view_preferences
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -3481,8 +3220,7 @@ END;
 
 CREATE TRIGGER sync_immutable_project_view_preferences
 BEFORE UPDATE OF sync_key, view_id, preference_key ON project_view_preferences
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.view_id IS NOT NEW.view_id COLLATE BINARY OR OLD.preference_key IS NOT NEW.preference_key COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -3514,11 +3252,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 113, NEW.sync_key, 15, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_project_view_preferences_delete
@@ -3769,7 +3502,7 @@ CREATE TABLE calendar_event_archive_extended_properties (
 CREATE TABLE calendar_event_archive_import_objects (
   archive_event_id TEXT NOT NULL REFERENCES calendar_event_archives(id) ON DELETE CASCADE,
   object_id TEXT NOT NULL REFERENCES icalendar_objects(id) ON DELETE CASCADE,
-  sync_key TEXT NOT NULL CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (archive_event_id, object_id)
 );
 CREATE INDEX idx_calendar_event_archive_import_objects_object
@@ -4092,8 +3825,8 @@ CREATE TABLE project_task_event_links (
   event_id TEXT NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
   link_kind TEXT NOT NULL DEFAULT 'scheduled' CHECK (link_kind IN ('scheduled', 'reference')),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) CHECK (trim(created_at) <> ''),
-  sync_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL
+    CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (task_id, event_id)
 );
 CREATE INDEX idx_project_task_event_links_event ON project_task_event_links(event_id);
@@ -4853,20 +4586,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
 END;
 
-CREATE TRIGGER calendar_event_archive_import_objects_sync_key_insert
-BEFORE INSERT ON calendar_event_archive_import_objects
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Calendar archive import object sync key is required');
-END;
-
-CREATE TRIGGER calendar_event_archive_import_objects_sync_key_update
-BEFORE UPDATE OF sync_key ON calendar_event_archive_import_objects
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Calendar archive import object sync key is required');
-END;
-
 CREATE TRIGGER sync_values_calendar_event_archive_import_objects_insert
 BEFORE INSERT ON calendar_event_archive_import_objects
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -4886,8 +4605,7 @@ END;
 
 CREATE TRIGGER sync_immutable_calendar_event_archive_import_objects
 BEFORE UPDATE OF sync_key, archive_event_id, object_id ON calendar_event_archive_import_objects
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.archive_event_id IS NOT NEW.archive_event_id COLLATE BINARY OR OLD.object_id IS NOT NEW.object_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -4917,11 +4635,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 165, NEW.sync_key, 3, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_calendar_event_archive_import_objects_delete
@@ -5716,20 +5429,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
 END;
 
-CREATE TRIGGER project_task_event_links_sync_key_insert
-BEFORE INSERT ON project_task_event_links
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project task event link sync key is required');
-END;
-
-CREATE TRIGGER project_task_event_links_sync_key_update
-BEFORE UPDATE OF sync_key ON project_task_event_links
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Project task event link sync key is required');
-END;
-
 CREATE TRIGGER sync_values_project_task_event_links_insert
 BEFORE INSERT ON project_task_event_links
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -5753,8 +5452,7 @@ END;
 
 CREATE TRIGGER sync_immutable_project_task_event_links
 BEFORE UPDATE OF sync_key, task_id, event_id ON project_task_event_links
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.task_id IS NOT NEW.task_id COLLATE BINARY OR OLD.event_id IS NOT NEW.event_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -5787,11 +5485,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 166, NEW.sync_key, 15, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_project_task_event_links_delete
@@ -7140,7 +6833,7 @@ CREATE TABLE music_playlists (
   repeat_mode TEXT NOT NULL DEFAULT 'all' CHECK (repeat_mode IN ('off', 'all', 'one')),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   mix_enabled INTEGER NOT NULL DEFAULT 0 CHECK (mix_enabled IN (0, 1)),
-  order_key TEXT NOT NULL DEFAULT '' CHECK (length(order_key) <= 128)
+  order_key TEXT NOT NULL CHECK (order_key <> '' AND length(order_key) <= 128)
 );
 CREATE INDEX idx_music_playlists_order ON music_playlists(order_key, id);
 
@@ -7156,8 +6849,8 @@ CREATE TABLE music_playlist_memberships (
   created_at_ms INTEGER NOT NULL CHECK (created_at_ms > 0),
   updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms > 0),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
-  order_key TEXT NOT NULL DEFAULT ''
-    CHECK (length(order_key) <= 128),
+  order_key TEXT NOT NULL
+    CHECK (order_key <> '' AND length(order_key) <= 128),
   volume_milli INTEGER
     CHECK (volume_milli IS NULL OR volume_milli BETWEEN 0 AND 1000),
   rate_milli INTEGER
@@ -7535,8 +7228,7 @@ END;
 
 CREATE TRIGGER sync_immutable_music_context_assignments
 BEFORE UPDATE OF sync_key, owner_kind, owner_id, phase ON music_context_assignments
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.owner_kind IS NOT NEW.owner_kind COLLATE BINARY OR OLD.owner_id IS NOT NEW.owner_id COLLATE BINARY OR OLD.phase IS NOT NEW.phase COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -7576,11 +7268,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 62, NEW.sync_key, 255, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_music_context_assignments_delete
@@ -7754,8 +7441,7 @@ END;
 
 CREATE TRIGGER sync_immutable_music_item_signals
 BEFORE UPDATE OF sync_key, item_id, signal ON music_item_signals
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.item_id IS NOT NEW.item_id COLLATE BINARY OR OLD.signal IS NOT NEW.signal COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -7785,11 +7471,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 50, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_music_item_signals_delete
@@ -7830,8 +7511,7 @@ END;
 
 CREATE TRIGGER sync_immutable_music_listening_statistics
 BEFORE UPDATE OF sync_key, device_id, item_id ON music_listening_statistics
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.device_id IS NOT NEW.device_id COLLATE BINARY OR OLD.item_id IS NOT NEW.item_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -7869,11 +7549,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 51, NEW.sync_key, 127, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_music_listening_statistics_delete
@@ -8044,20 +7719,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER music_playlists_order_key_insert
-BEFORE INSERT ON music_playlists
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Music playlist order key is required');
-END;
-
-CREATE TRIGGER music_playlists_order_key_update
-BEFORE UPDATE OF order_key ON music_playlists
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Music playlist order key is required');
-END;
-
 CREATE TRIGGER sync_values_music_playlists_insert
 BEFORE INSERT ON music_playlists
 WHEN ((typeof(NEW.id) = 'text' AND instr(CAST(NEW.id AS BLOB), x'00') = 0 AND trim(NEW.id) <> '' AND length(CAST(NEW.id AS BLOB)) <= 128)
@@ -8145,20 +7806,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (55, OLD.id, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER music_playlist_memberships_order_key_insert
-BEFORE INSERT ON music_playlist_memberships
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Music membership order key is required');
-END;
-
-CREATE TRIGGER music_playlist_memberships_order_key_update
-BEFORE UPDATE OF order_key ON music_playlist_memberships
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Music membership order key is required');
 END;
 
 CREATE TRIGGER sync_values_music_playlist_memberships_insert
@@ -8793,8 +8440,7 @@ END;
 
 CREATE TRIGGER sync_immutable_music_soundscape_preset_sounds
 BEFORE UPDATE OF sync_key, preset_id, soundscape_id ON music_soundscape_preset_sounds
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.preset_id IS NOT NEW.preset_id COLLATE BINARY OR OLD.soundscape_id IS NOT NEW.soundscape_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -8826,11 +8472,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 61, NEW.sync_key, 15, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_music_soundscape_preset_sounds_delete
@@ -8865,8 +8506,7 @@ END;
 
 CREATE TRIGGER sync_immutable_music_source_collection_items
 BEFORE UPDATE OF sync_key, collection_id, item_id ON music_source_collection_items
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.collection_id IS NOT NEW.collection_id COLLATE BINARY OR OLD.item_id IS NOT NEW.item_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -8898,11 +8538,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 54, NEW.sync_key, 15, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_music_source_collection_items_delete
@@ -11449,8 +11084,7 @@ END;
 
 CREATE TRIGGER sync_immutable_notes_comment_reactions
 BEFORE UPDATE OF sync_key, comment_id, created_by, emoji ON notes_comment_reactions
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.comment_id IS NOT NEW.comment_id COLLATE BINARY OR OLD.created_by IS NOT NEW.created_by COLLATE BINARY OR OLD.emoji IS NOT NEW.emoji COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -11480,11 +11114,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 309, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_notes_comment_reactions_delete
@@ -11609,8 +11238,7 @@ END;
 
 CREATE TRIGGER sync_immutable_notes_data_source_properties
 BEFORE UPDATE OF sync_key, data_source_id, property_id ON notes_data_source_properties
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.data_source_id IS NOT NEW.data_source_id COLLATE BINARY OR OLD.property_id IS NOT NEW.property_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -11644,11 +11272,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 295, NEW.sync_key, 31, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_notes_data_source_properties_delete
@@ -11709,8 +11332,7 @@ END;
 
 CREATE TRIGGER sync_immutable_notes_data_source_property_options
 BEFORE UPDATE OF sync_key, data_source_id, property_id, option_id ON notes_data_source_property_options
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.data_source_id IS NOT NEW.data_source_id COLLATE BINARY OR OLD.property_id IS NOT NEW.property_id COLLATE BINARY OR OLD.option_id IS NOT NEW.option_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -11749,11 +11371,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 296, NEW.sync_key, 127, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_notes_data_source_property_options_delete
@@ -12081,8 +11698,7 @@ END;
 
 CREATE TRIGGER sync_immutable_notes_page_property_values
 BEFORE UPDATE OF sync_key, page_id, property_id ON notes_page_property_values
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.page_id IS NOT NEW.page_id COLLATE BINARY OR OLD.property_id IS NOT NEW.property_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -12112,11 +11728,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 297, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_notes_page_property_values_delete
@@ -12314,8 +11925,7 @@ END;
 
 CREATE TRIGGER sync_immutable_notes_relation_edges
 BEFORE UPDATE OF sync_key, source_page_id, source_property_id, target_page_id ON notes_relation_edges
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.source_page_id IS NOT NEW.source_page_id COLLATE BINARY OR OLD.source_property_id IS NOT NEW.source_property_id COLLATE BINARY OR OLD.target_page_id IS NOT NEW.target_page_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -12345,11 +11955,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 298, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_notes_relation_edges_delete
@@ -12662,11 +12267,16 @@ BEGIN
     SELECT 1, NEW.id, changed.mask, 0, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
     FROM (
         SELECT
-            (CASE WHEN OLD.name IS NOT NEW.name COLLATE BINARY THEN 2 ELSE 0 END)
-            | (CASE WHEN OLD.order_key IS NOT NEW.order_key COLLATE BINARY THEN 4 ELSE 0 END)
-            | (CASE WHEN OLD.updated_at IS NOT NEW.updated_at COLLATE BINARY THEN 8 ELSE 0 END)
-            | (CASE WHEN OLD.color IS NOT NEW.color THEN 16 ELSE 0 END)
-            | (CASE WHEN OLD.background IS NOT NEW.background COLLATE BINARY THEN 32 ELSE 0 END)
+            (CASE WHEN OLD.name IS NOT NEW.name COLLATE BINARY
+                THEN 2 ELSE 0 END)
+            | (CASE WHEN OLD.order_key IS NOT NEW.order_key COLLATE BINARY
+                THEN 4 ELSE 0 END)
+            | (CASE WHEN OLD.updated_at IS NOT NEW.updated_at COLLATE BINARY
+                THEN 8 ELSE 0 END)
+            | (CASE WHEN OLD.color IS NOT NEW.color
+                THEN 16 ELSE 0 END)
+            | (CASE WHEN OLD.background IS NOT NEW.background COLLATE BINARY
+                THEN 32 ELSE 0 END)
             AS mask
     ) AS changed
     WHERE changed.mask <> 0
@@ -14583,7 +14193,7 @@ CREATE INDEX idx_chat_activities_thread_change ON chat_activities(thread_id, cha
 
 CREATE TABLE chat_agent_app_settings (
   id TEXT PRIMARY KEY NOT NULL CHECK (id = 'vault'),
-  agent_access TEXT NOT NULL DEFAULT 'ask' CHECK (agent_access IN ('talk', 'read', 'ask', 'own')),
+  agent_access TEXT NOT NULL DEFAULT 'own' CHECK (agent_access IN ('talk', 'read', 'ask', 'own')),
   agent_instructions TEXT NOT NULL DEFAULT '' CHECK (length(agent_instructions) <= 16384),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   updated_at TEXT NOT NULL CHECK (length(updated_at) >= 20)
@@ -14769,7 +14379,7 @@ CREATE TABLE chat_agent_run_usage (
   )
 ) STRICT;
 
--- Daily teammate usage: what one device's runs of one teammate used during one local day. Each
+-- Daily agent usage: what one device's runs of one agent used during one local day. Each
 -- device writes only its own rows, keyed by its owner tag, and the counts only grow, so devices
 -- converge on per-device rows that readers sum. Rows hold counts and dates only.
 CREATE TABLE "chat_agent_usage_daily" (
@@ -14957,18 +14567,6 @@ ON chat_attachments(sha256, byte_size, id);
 CREATE INDEX idx_chat_attachments_path
 ON chat_attachments(managed_relative_path);
 
--- Attachments whose file name is not their digest name. The extensions match the Chat attachment
--- naming, which a Chat test compares with this condition.
-CREATE INDEX idx_chat_attachments_unconverted ON chat_attachments(id)
-WHERE managed_relative_path <> 'assets/chat/attachments/' || sha256 || '.' || CASE mime_type
-    WHEN 'image/png' THEN 'png'
-    WHEN 'image/jpeg' THEN 'jpg'
-    WHEN 'image/webp' THEN 'webp'
-    WHEN 'image/gif' THEN 'gif'
-    WHEN 'text/plain' THEN 'txt'
-    ELSE 'bin'
-END;
-
 CREATE TABLE chat_drafts (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 1024),
   working_folder_id TEXT NOT NULL REFERENCES project_working_folders(id) ON UPDATE CASCADE ON DELETE CASCADE,
@@ -15136,8 +14734,8 @@ ON chat_channels(conversation_id, id);
 CREATE INDEX idx_chat_channels_project_default
 ON chat_channels(project_id, is_default, id);
 
--- Channel notes: short facts and preferences people save for a channel's teammates. A note is
--- written by a person or accepted by one from a teammate proposal; the local triggers refuse a
+-- Channel notes: short facts and preferences people save for a channel's agents. A note is
+-- written by a person or accepted by one from an agent proposal; the local triggers refuse a
 -- note whose current wording names no person, and removing a person keeps their notes with a
 -- null editor. A deleted note keeps its row so a concurrent edit on another device stays deleted.
 CREATE TABLE chat_channel_notes (
@@ -15413,7 +15011,7 @@ CREATE TABLE chat_host_tool_invocations (
   truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0, 1)),
   created_at TEXT NOT NULL CHECK (length(created_at) >= 20),
   -- The class of the internal host-tool call, so call limits are counted per class and a
-  -- teammate that spent its reads can still ask or report.
+  -- agent that spent its reads can still ask or report.
   tool_class TEXT NOT NULL DEFAULT 'read' CHECK (
       tool_class IN ('read', 'edit', 'destructive', 'delegate', 'ask', 'report', 'secret', 'schedule')
   )
@@ -16069,7 +15667,7 @@ ON chat_scratch_promotions(destination_channel_id, created_at DESC, id);
 CREATE INDEX idx_chat_scratch_promotions_generation
 ON chat_scratch_promotions(scratch_generation_id, created_at DESC, id);
 
--- Secret requests a running teammate opens so a person can hand it a value through a private
+-- Secret requests a running agent opens so a person can hand it a value through a private
 -- file. The row never holds the value. Runs are device-local, so the requests of a run stay on
 -- the device that executes it.
 CREATE TABLE chat_secret_requests (
@@ -16266,7 +15864,7 @@ ON chat_worktrees(cleanup_state, updated_at, execution_environment_id);
 -- Chat seed rows.
 
 INSERT INTO chat_agent_app_settings (id, agent_access, agent_instructions, revision, updated_at) VALUES
-  ('vault', 'own', '', 2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+  ('vault', 'own', '', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
 -- Chat views.
 
@@ -17593,8 +17191,7 @@ END;
 
 CREATE TRIGGER sync_immutable_chat_agent_channel_memberships
 BEFORE UPDATE OF sync_key, conversation_id, agent_id ON chat_agent_channel_memberships
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.conversation_id IS NOT NEW.conversation_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -17630,11 +17227,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 362, NEW.sync_key, 63, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_chat_agent_channel_memberships_delete
@@ -18776,8 +18368,7 @@ END;
 
 CREATE TRIGGER sync_immutable_chat_conversation_memberships
 BEFORE UPDATE OF sync_key, conversation_id, participant_id ON chat_conversation_memberships
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.conversation_id IS NOT NEW.conversation_id COLLATE BINARY OR OLD.participant_id IS NOT NEW.participant_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -18811,11 +18402,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 361, NEW.sync_key, 31, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_chat_conversation_memberships_delete
@@ -18852,8 +18438,7 @@ END;
 
 CREATE TRIGGER sync_immutable_chat_conversation_read_cursors
 BEFORE UPDATE OF sync_key, conversation_id, participant_id ON chat_conversation_read_cursors
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.conversation_id IS NOT NEW.conversation_id COLLATE BINARY OR OLD.participant_id IS NOT NEW.participant_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -18885,11 +18470,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 380, NEW.sync_key, 15, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_chat_conversation_read_cursors_delete
@@ -19000,8 +18580,7 @@ END;
 
 CREATE TRIGGER sync_immutable_chat_message_reactions
 BEFORE UPDATE OF sync_key, message_item_id, person_id, emoji ON chat_message_reactions
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.message_item_id IS NOT NEW.message_item_id COLLATE BINARY OR OLD.person_id IS NOT NEW.person_id COLLATE BINARY OR OLD.emoji IS NOT NEW.emoji COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -19031,11 +18610,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 384, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_chat_message_reactions_delete
@@ -19445,8 +19019,7 @@ END;
 
 CREATE TRIGGER sync_immutable_chat_push_approvals
 BEFORE UPDATE OF sync_key, conversation_id, agent_id, working_folder_id, push_url, destination_branch ON chat_push_approvals
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.conversation_id IS NOT NEW.conversation_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY OR OLD.working_folder_id IS NOT NEW.working_folder_id COLLATE BINARY OR OLD.push_url IS NOT NEW.push_url COLLATE BINARY OR OLD.destination_branch IS NOT NEW.destination_branch COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -19477,11 +19050,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 365, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_chat_push_approvals_delete
@@ -19554,8 +19122,7 @@ END;
 
 CREATE TRIGGER sync_immutable_chat_remembered_approvals
 BEFORE UPDATE OF sync_key, conversation_id, agent_id, subject_kind, subject_key ON chat_remembered_approvals
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.conversation_id IS NOT NEW.conversation_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY OR OLD.subject_kind IS NOT NEW.subject_kind COLLATE BINARY OR OLD.subject_key IS NOT NEW.subject_key COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -19586,11 +19153,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 366, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_chat_remembered_approvals_delete
@@ -19627,8 +19189,7 @@ END;
 
 CREATE TRIGGER sync_immutable_chat_reply_thread_read_cursors
 BEFORE UPDATE OF sync_key, reply_thread_id, participant_id ON chat_reply_thread_read_cursors
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.reply_thread_id IS NOT NEW.reply_thread_id COLLATE BINARY OR OLD.participant_id IS NOT NEW.participant_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -19660,11 +19221,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 381, NEW.sync_key, 15, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_chat_reply_thread_read_cursors_delete
@@ -21165,10 +20721,6 @@ CREATE INDEX idx_sync_version_refs_key ON sync_version_refs(ref_key);
 INSERT INTO sync_apply_state (singleton, applying) VALUES
   (1, 0);
 
-INSERT INTO sync_seeded_tables (table_id) VALUES
-  (1),
-  (2);
-
 -- Sync triggers.
 
 CREATE TRIGGER sync_values_device_enrollments_insert
@@ -21255,7 +20807,7 @@ CREATE TABLE collab_agent_grants (
   ),
   ceiling TEXT NOT NULL CHECK (ceiling IN ('talk', 'read', 'ask')),
   revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, person_id, agent_id, grantee)
 ) STRICT;
 CREATE UNIQUE INDEX idx_collab_agent_grants_sync_key ON collab_agent_grants(sync_key);
@@ -21280,7 +20832,7 @@ CREATE TABLE collab_scope_context (
   title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
   icon TEXT CHECK (icon IS NULL OR length(icon) <= 128),
   color INTEGER CHECK (color IS NULL OR color BETWEEN 0 AND 31),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, position)
 ) STRICT;
 CREATE UNIQUE INDEX idx_collab_scope_context_sync_key ON collab_scope_context(sync_key);
@@ -21312,7 +20864,7 @@ CREATE TABLE collab_space_agents (
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 40),
   hue INTEGER NOT NULL CHECK (hue BETWEEN 0 AND 359),
   provider_label TEXT NOT NULL CHECK (length(trim(provider_label)) BETWEEN 1 AND 40),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128),
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128),
   PRIMARY KEY (space_id, person_id, agent_id)
 ) STRICT;
 CREATE UNIQUE INDEX idx_collab_space_agents_sync_key ON collab_space_agents(sync_key);
@@ -21322,7 +20874,7 @@ CREATE TABLE collab_space_members (
   person_id TEXT NOT NULL CHECK (length(person_id) = 39 AND substr(person_id, 1, 7) = 'person:'),
   name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 40),
   hue INTEGER NOT NULL CHECK (hue BETWEEN 0 AND 359),
-  sync_key TEXT NOT NULL DEFAULT '' CHECK (length(sync_key) <= 128), full_name TEXT NOT NULL DEFAULT ''
+  sync_key TEXT NOT NULL CHECK (sync_key <> '' AND length(sync_key) <= 128), full_name TEXT NOT NULL DEFAULT ''
   CHECK (length(full_name) <= 50), card TEXT NOT NULL DEFAULT ''
   CHECK (length(card) <= 944),
   PRIMARY KEY (space_id, person_id)
@@ -21417,20 +20969,6 @@ CREATE INDEX collaboration_transfer_offers_space ON collaboration_transfer_offer
 
 -- Collaboration triggers.
 
-CREATE TRIGGER collab_agent_grants_sync_key_insert
-BEFORE INSERT ON collab_agent_grants
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Agent grant sync key is required');
-END;
-
-CREATE TRIGGER collab_agent_grants_sync_key_update
-BEFORE UPDATE OF sync_key ON collab_agent_grants
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Agent grant sync key is required');
-END;
-
 CREATE TRIGGER sync_values_collab_agent_grants_insert
 BEFORE INSERT ON collab_agent_grants
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -21458,8 +20996,7 @@ END;
 
 CREATE TRIGGER sync_immutable_collab_agent_grants
 BEFORE UPDATE OF sync_key, space_id, person_id, agent_id, grantee ON collab_agent_grants
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.person_id IS NOT NEW.person_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY OR OLD.grantee IS NOT NEW.grantee COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -21489,11 +21026,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 453, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_collab_agent_grants_delete
@@ -21503,20 +21035,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (453, OLD.sync_key, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER collab_placements_order_key_insert
-BEFORE INSERT ON collab_placements
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Placement order key is required');
-END;
-
-CREATE TRIGGER collab_placements_order_key_update
-BEFORE UPDATE OF order_key ON collab_placements
-WHEN NEW.order_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Placement order key is required');
 END;
 
 CREATE TRIGGER sync_values_collab_placements_insert
@@ -21605,20 +21123,6 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER collab_scope_context_sync_key_insert
-BEFORE INSERT ON collab_scope_context
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Scope context sync key is required');
-END;
-
-CREATE TRIGGER collab_scope_context_sync_key_update
-BEFORE UPDATE OF sync_key ON collab_scope_context
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Scope context sync key is required');
-END;
-
 CREATE TRIGGER sync_values_collab_scope_context_insert
 BEFORE INSERT ON collab_scope_context
 WHEN ((typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128)
@@ -21646,8 +21150,7 @@ END;
 
 CREATE TRIGGER sync_immutable_collab_scope_context
 BEFORE UPDATE OF sync_key, space_id, position ON collab_scope_context
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.position IS NOT NEW.position) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -21677,11 +21180,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 451, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_collab_scope_context_delete
@@ -21691,20 +21189,6 @@ BEGIN
     INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
     VALUES (451, OLD.sync_key, 0, 0, 1, CAST(unixepoch('subsec') * 1000 AS INTEGER))
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
-END;
-
-CREATE TRIGGER collab_space_agents_sync_key_insert
-BEFORE INSERT ON collab_space_agents
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Published agent sync key is required');
-END;
-
-CREATE TRIGGER collab_space_agents_sync_key_update
-BEFORE UPDATE OF sync_key ON collab_space_agents
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Published agent sync key is required');
 END;
 
 CREATE TRIGGER sync_values_collab_space_agents_insert
@@ -21734,8 +21218,7 @@ END;
 
 CREATE TRIGGER sync_immutable_collab_space_agents
 BEFORE UPDATE OF sync_key, space_id, person_id, agent_id ON collab_space_agents
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.person_id IS NOT NEW.person_id COLLATE BINARY OR OLD.agent_id IS NOT NEW.agent_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -21765,11 +21248,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 452, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_capture_collab_space_agents_delete
@@ -21781,24 +21259,9 @@ BEGIN
     ON CONFLICT (table_id, row_key) DO UPDATE SET deleted = 1;
 END;
 
-CREATE TRIGGER collab_space_members_sync_key_insert
-BEFORE INSERT ON collab_space_members
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Space member sync key is required');
-END;
-
-CREATE TRIGGER collab_space_members_sync_key_update
-BEFORE UPDATE OF sync_key ON collab_space_members
-WHEN NEW.sync_key = ''
-BEGIN
-    SELECT RAISE(ABORT, 'Space member sync key is required');
-END;
-
 CREATE TRIGGER sync_immutable_collab_space_members
 BEFORE UPDATE OF sync_key, space_id, person_id ON collab_space_members
-WHEN (OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-        AND (OLD.sync_key NOT GLOB 'pending:*' OR (typeof(NEW.sync_key) = 'text' AND instr(CAST(NEW.sync_key AS BLOB), x'00') = 0 AND trim(NEW.sync_key) <> '' AND length(CAST(NEW.sync_key AS BLOB)) <= 128) IS NOT 1 OR NEW.sync_key GLOB 'pending:*'))
+WHEN OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
     OR ((OLD.space_id IS NOT NEW.space_id COLLATE BINARY OR OLD.person_id IS NOT NEW.person_id COLLATE BINARY) AND (SELECT applying FROM sync_apply_state WHERE singleton = 1) = 0)
 BEGIN
     SELECT RAISE(ABORT, 'Replicated row keys and creation times cannot change');
@@ -21862,11 +21325,6 @@ BEGIN
     ) AS changed
     WHERE changed.mask <> 0
     ON CONFLICT (table_id, row_key) DO UPDATE SET mask = mask | excluded.mask;
-    INSERT INTO sync_capture (table_id, row_key, mask, created, deleted, captured_at_ms)
-    SELECT 450, NEW.sync_key, 7, 1, 0, CAST(unixepoch('subsec') * 1000 AS INTEGER)
-    WHERE OLD.sync_key IS NOT NEW.sync_key COLLATE BINARY
-    ON CONFLICT (table_id, row_key) DO UPDATE SET
-        mask = mask | excluded.mask, created = 1, deleted = 0;
 END;
 
 CREATE TRIGGER sync_values_collaboration_records_insert

@@ -102,49 +102,6 @@ fn fresh_database_applies_clean_baseline() {
                     .unwrap();
             assert_eq!(exists, Some(1), "{object} should exist");
         }
-        for obsolete in [
-            "chat_workspaces",
-            "idx_chat_drafts_new_working_folder",
-            "project_labels",
-            "project_task_label_links",
-            "project_view_preferences_new",
-            "project_view_preferences_rebuild",
-            "notes_blocks_next",
-            "notes_pages_next",
-            "notes_row_hierarchy_detach_moved_page",
-            "notes_folders_validate_parent_insert",
-            "notes_pages_validate_folder_update",
-            "notes_page_history_settings_next",
-            "music_playlist_tracks",
-            "music_track_skip_ranges",
-            "music_track_break_sources",
-            "music_library_repair_issues",
-            "chat_organizational_drafts",
-            "idx_chat_organizational_drafts_destination",
-            "chat_source_control_state",
-            "music_soundscape_active_selections",
-            "music_soundscape_locations",
-            "idx_music_soundscape_locations_device",
-            "music_membership_break_items",
-            "idx_music_membership_break_items_item",
-            "idx_music_playlists_sort",
-            "idx_music_listening_statistics_last_played",
-        ] {
-            let exists: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE name = ?")
-                    .bind(obsolete)
-                    .fetch_optional(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(exists, None, "{obsolete} should not exist");
-        }
-        let removed_idle_column: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM pragma_table_info('projects') WHERE name = 'default_idle_timeout_minutes'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(removed_idle_column, None);
         assert!(!BASELINE_SCHEMA.contains("ALTER TABLE"));
         assert!(!BASELINE_SCHEMA.contains("DROP TABLE"));
         assert!(!BASELINE_SCHEMA.contains("legacy"));

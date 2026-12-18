@@ -44,7 +44,6 @@ static PINS_DOMAIN: DomainManifest = DomainManifest {
         }],
     }],
     engine: &[],
-    unconverted: &[],
     assets: &[PINS_CLASS],
 };
 

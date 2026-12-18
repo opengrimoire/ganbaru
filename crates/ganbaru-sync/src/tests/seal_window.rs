@@ -36,16 +36,19 @@ fn events_sql(prefix: &str, count: u32) -> String {
         .collect()
 }
 
-/// A vault's worth of unsealed rows: a calendar no seal may publish yet with an event on it, a
+/// A vault's worth of unsealed rows: a calendar no seal may publish with an event on it, a
 /// closed Focus run, a project whose first tasks nest under its last, and the large events.
+///
+/// Without its value guard, the domain stores a calendar name no device would accept.
 fn backlog_sql() -> String {
     let mut sql = calendar_sql();
     sql.push_str(
-        "INSERT INTO calendars (id, name, source) VALUES ('pending:held', 'Held', 'local');",
+        "DROP TRIGGER sync_values_calendars_insert;
+         INSERT INTO calendars (id, name, source) VALUES ('held', 'Held' || char(0), 'local');",
     );
     sql.push_str(&event_sql("event-a", "uid-a", "Deep work"));
     sql.push_str(&event_sql("event-0", "uid-0", "Held"));
-    sql.push_str("UPDATE calendar_events SET calendar_id = 'pending:held' WHERE id = 'event-0';");
+    sql.push_str("UPDATE calendar_events SET calendar_id = 'held' WHERE id = 'event-0';");
     sql.push_str(&project_sql());
     for task in 0..TASKS {
         sql.push_str(&task_sql(&format!("task-{task:04}"), "Write", task));
@@ -163,7 +166,7 @@ fn an_interrupted_first_seal_continues_the_same_at_every_window() {
                  DELETE FROM calendar_events WHERE id = 'large-00004';
                  INSERT INTO fixture_memos (id, label) VALUES ('memo-1', 'One');
                  DELETE FROM calendar_events WHERE id = 'event-0';
-                 DELETE FROM calendars WHERE id = 'pending:held';
+                 DELETE FROM calendars WHERE id = 'held';
                  {}",
                 TASKS - 1,
                 events_sql("another", EVENTS / 2),

@@ -2550,6 +2550,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("chat_deleted_run_cleanup_jobs", &[]),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[ATTACHMENTS_CLASS],
 };

@@ -1836,6 +1836,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         },
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[PAGE_ICONS_CLASS, PAGE_COVERS_CLASS, FILES_CLASS],
 };

@@ -1,9 +1,7 @@
 use super::fixtures::{other_writer_key, writer_key};
 use crate::bounds::MAX_ROW_KEY_BYTES;
 use crate::ids::{MAX_DERIVED_KEY_PREFIX_BYTES, hex, parse_hex};
-use crate::{
-    DerivedKeyError, GroupId, GroupMask, PENDING_KEY_PREFIX, RowKey, SpaceId, WriterId, derived_key,
-};
+use crate::{DerivedKeyError, GroupId, GroupMask, RowKey, SpaceId, WriterId, derived_key};
 
 #[test]
 fn personal_space_ids_are_deterministic_per_vault() {
@@ -100,7 +98,7 @@ fn derived_key_parts_are_separated_and_ordered() {
 #[test]
 fn derived_key_refuses_bad_prefixes_and_parts() {
     let long = "p".repeat(MAX_DERIVED_KEY_PREFIX_BYTES + 1);
-    for prefix in ["", "Upper", "with space", "a:b", "pending", long.as_str()] {
+    for prefix in ["", "Upper", "with space", "a:b", long.as_str()] {
         assert_eq!(
             derived_key(prefix, &["a"]),
             Err(DerivedKeyError::Prefix),
@@ -110,7 +108,6 @@ fn derived_key_refuses_bad_prefixes_and_parts() {
     let longest = "p".repeat(MAX_DERIVED_KEY_PREFIX_BYTES);
     let key = derived_key(&longest, &["a"]).unwrap();
     assert!(key.as_str().len() <= MAX_ROW_KEY_BYTES);
-    assert!(!key.as_str().starts_with(PENDING_KEY_PREFIX));
     assert_eq!(derived_key("k", &[]), Err(DerivedKeyError::NoParts));
     assert_eq!(derived_key("k", &["a\0b"]), Err(DerivedKeyError::Part));
 }

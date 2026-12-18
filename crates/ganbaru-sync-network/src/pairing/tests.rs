@@ -555,35 +555,6 @@ fn pin_of(manager: &PairingManager) -> CoordinatorPin {
 }
 
 #[test]
-fn a_pin_without_contact_fields_loads_as_a_pin_before_its_first_exchange() {
-    let (phone_root, phone, invitation, _) = enrolled_phone("pin-without-contact");
-    drop(phone);
-    let state_path = phone_root.path().join(PAIRING_STATE_FILE);
-    let mut stored: serde_json::Value =
-        serde_json::from_slice(&fs::read(&state_path).expect("read state")).expect("decode state");
-    let coordinator = stored["coordinator"]
-        .as_object_mut()
-        .expect("stored coordinator");
-    for field in ["lastEndpoint", "reportedEndpoints"] {
-        assert!(coordinator.remove(field).is_some(), "{field}");
-    }
-    fs::write(
-        &state_path,
-        serde_json::to_vec(&stored).expect("encode state"),
-    )
-    .expect("write state");
-
-    let restarted = PairingManager::default();
-    restarted
-        .initialize(phone_root.path().to_path_buf())
-        .expect("load a pin without contact fields");
-    let pin = pin_of(&restarted);
-    assert_eq!(pin.last_endpoint, None);
-    assert!(pin.reported_endpoints.is_empty());
-    assert_eq!(pin.current_endpoint(), invitation.endpoint);
-}
-
-#[test]
 fn coordinator_contact_writes_only_on_change_and_only_for_the_current_pin() {
     let (phone_root, phone, invitation, _) = enrolled_phone("coordinator-contact");
     let state_path = phone_root.path().join(PAIRING_STATE_FILE);
@@ -963,7 +934,7 @@ fn obsolete_pairing_schema_is_rejected_without_rewriting_state() {
     manager
         .initialize(temporary.path().to_path_buf())
         .expect("initialize");
-    let phone = enroll_device(&manager, "Phone", 100);
+    enroll_device(&manager, "Phone", 100);
 
     let state_path = temporary.path().join(PAIRING_STATE_FILE);
     let mut value: serde_json::Value =
@@ -971,21 +942,11 @@ fn obsolete_pairing_schema_is_rejected_without_rewriting_state() {
             .expect("decode current pairing state");
     let object = value.as_object_mut().expect("pairing state object");
     object.insert("schemaVersion".to_string(), serde_json::json!(1));
-    let peers = object
-        .remove("enrolledPeers")
-        .expect("current enrolled peers")
-        .as_object()
-        .expect("enrolled peer map")
-        .clone();
-    object.insert(
-        "enrolledPeer".to_string(),
-        peers.get(&phone).expect("phone peer").clone(),
-    );
     fs::write(
         &state_path,
-        serde_json::to_vec_pretty(&value).expect("encode legacy state"),
+        serde_json::to_vec_pretty(&value).expect("encode unsupported state"),
     )
-    .expect("write legacy state");
+    .expect("write unsupported state");
 
     let original = fs::read(&state_path).expect("read unsupported state");
     let manager = PairingManager::default();

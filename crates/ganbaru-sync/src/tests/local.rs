@@ -774,7 +774,7 @@ fn reset_sync_state_clears_engine_tables_and_the_next_open_republishes_every_row
         );
         replica
             .engine
-            .refuse_legacy_state(&mut replica.conn, &ctx)
+            .refuse_unreadable_writers(&mut replica.conn, &ctx)
             .await
             .unwrap();
         let seeded = replica

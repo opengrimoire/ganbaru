@@ -67,9 +67,6 @@ pub enum SyncError {
     /// A share would move rows into a shared space that its baseline may not restate, each
     /// named with its reason, see [`crate::Engine::check_shareable`].
     Unrestatable(Vec<crate::seal::baseline::UnrestatableRow>),
-    /// A replicated row of the named table still holds a `pending:` placeholder key, which a
-    /// domain must replace with its final key before the transaction that inserted it commits.
-    PendingKey(&'static str),
     /// A seal reached a change whose row does not live in the sealed space by its recorded
     /// home and scope roots, so nothing was sealed.
     SealFirewall {
@@ -166,10 +163,6 @@ impl fmt::Display for SyncError {
                 formatter,
                 "a seal reached row {row_key} of table {} outside the sealed space",
                 table.0
-            ),
-            Self::PendingKey(table) => write!(
-                formatter,
-                "a replicated row of {table} still holds a pending placeholder key"
             ),
             Self::Compacted { writer, seq } => write!(
                 formatter,

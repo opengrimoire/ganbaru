@@ -278,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn quiet_preferences_persist_in_the_device_scope_and_default_to_none() {
+    fn quiet_preferences_persist_in_the_device_scope() {
         let mut scope = crate::chat::device_state::ChatDeviceScope {
             quiet_periods: night(),
             ..Default::default()
@@ -290,10 +290,5 @@ mod tests {
         );
         scope = serde_json::from_value(stored).unwrap();
         assert_eq!(scope.quiet_periods, night());
-        let mut without = serde_json::to_value(&scope).unwrap();
-        without.as_object_mut().unwrap().remove("quietPeriods");
-        let restored: crate::chat::device_state::ChatDeviceScope =
-            serde_json::from_value(without).unwrap();
-        assert_eq!(restored.quiet_periods, QuietPeriodPreferences::default());
     }
 }

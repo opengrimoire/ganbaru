@@ -179,7 +179,7 @@ fn every_state_round_trips_through_the_file_format() {
 
 #[test]
 fn rejects_malformed_state_files() {
-    let mutations: [StateFileMutation; 16] = [
+    let mutations: [StateFileMutation; 15] = [
         ("unknown status", |file| {
             file["authority"]["status"] = json!("running")
         }),
@@ -229,19 +229,6 @@ fn rejects_malformed_state_files() {
         ("empty update time", |file| file["updatedAt"] = json!("")),
         ("unknown top-level field", |file| {
             file["active"] = json!(true)
-        }),
-        ("flat legacy shape", |file| {
-            *file = json!({
-                "active": true,
-                "paused": false,
-                "pauseReason": null,
-                "phase": "focus",
-                "activeRunId": "run-1",
-                "activeOccurrenceId": null,
-                "remainingSeconds": 60,
-                "updatedAt": "2026-05-26T00:00:00.000Z",
-                "validUntilMs": 1_000
-            })
         }),
     ];
     for (label, mutate) in mutations {

@@ -215,7 +215,8 @@
     });
   }
 
-  let appliedActionsRequest = 0;
+  // A request made before the row mounted belongs to an earlier copy of it.
+  let appliedActionsRequest = untrack(() => actionsRequest?.sequence ?? 0);
   $effect(() => {
     const request = actionsRequest;
     if (!request || request.sequence === appliedActionsRequest) return;

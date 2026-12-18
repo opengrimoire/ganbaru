@@ -292,6 +292,7 @@
   /** Stop following the pointer. The lifted card stays until it settles. */
   function stopNavigationPointerTracking(): void {
     clearNavigationAutoScrollFrame();
+    navigationRowActions = null;
     clearNavigationDropTarget();
     navigationReorder = null;
     pendingNavigationPointerDrag = null;

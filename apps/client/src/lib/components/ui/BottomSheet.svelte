@@ -15,7 +15,7 @@
   import { DismissibleSheetController, DraggableSheetController } from "$lib/mobile/draggable-sheet.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
   import type { TransitionConfig } from "svelte/transition";
-  import { cubicIn, quintOut } from "svelte/easing";
+  import { cubicIn, linear, quintOut } from "svelte/easing";
   import { getSheetSurface, sheetSurfaceStyle } from "./sheet-surface";
 
   let {
@@ -65,6 +65,18 @@
     onClose: () => onClose(),
   });
 
+  /** Shortest exit of a sheet the finger already pulled most of the way down. */
+  const MIN_PULLED_EXIT_MS = 90;
+  let frame = $state<HTMLDivElement>();
+
+  /**
+   * Lets the finger that closed the sheet reach what lies below while the sheet is still drawn. Written to the element
+   * because Svelte pauses the effects of a leaving component.
+   */
+  function releasePointer(): void {
+    if (frame) frame.style.pointerEvents = "none";
+  }
+
   const surface = getSheetSurface();
   const surfaceStyle = $derived.by(() => {
     const colors = surface?.();
@@ -83,8 +95,14 @@
    */
   function slide(node: Element, { duration, easing }: { duration: number; easing: (t: number) => number }): TransitionConfig {
     if (draggable || !motionAllowed(node)) return { duration: 0 };
-    // A sheet pulled down and let go leaves from where the finger left it.
+    // A sheet pulled down and let go leaves from where the finger left it, at speed and only for the distance left.
     const from = sheetDismiss.offset;
+    if (from > 0) {
+      const height = node.getBoundingClientRect().height;
+      const remaining = height > 0 ? Math.max(0, 1 - from / height) : 1;
+      duration = Math.max(MIN_PULLED_EXIT_MS, Math.round(duration * remaining));
+      easing = linear;
+    }
     return { duration, easing, css: (_t, u) => `transform: translate3d(0, calc(${from * (1 - u)}px + ${u * 100}%), 0);` };
   }
 
@@ -120,6 +138,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
+  bind:this={frame}
   use:portal={root}
   data-app-floating-surface
   class="bottom-sheet-frame fixed z-80 flex flex-col justify-end"
@@ -142,6 +161,7 @@
     style:transform={draggable ? `translate3d(0, ${sheetDrag.offset}, 0)` : sheetDismiss.offset > 0 ? `translate3d(0, ${sheetDismiss.offset}px, 0)` : undefined}
     in:slide|global={{ duration: 320, easing: quintOut }}
     out:slide|global={{ duration: 220, easing: cubicIn }}
+    onoutrostart={releasePointer}
     role="dialog"
     aria-modal="true"
     aria-label={label}

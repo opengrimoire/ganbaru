@@ -172,9 +172,13 @@ describe("Notes row action menus", () => {
       onRename: vi.fn(),
       onMove: vi.fn(),
       onDelete: vi.fn(),
-      actionsRequest: { open: true, sequence: 1 } as NotesRowActionsRequest | null,
+      actionsRequest: { open: true, sequence: 3 } as NotesRowActionsRequest | null,
     });
     component = mount(NotesFolderRow, { target, props: folderProps });
+    await tick();
+    // A request older than the row belongs to an earlier copy of it.
+    expect(target.querySelector('[role="menu"]')).toBeNull();
+    folderProps.actionsRequest = { open: true, sequence: 4 };
     await tick();
     expect(target.querySelector('[role="menu"]')).not.toBeNull();
   });

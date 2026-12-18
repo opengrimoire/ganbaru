@@ -64,6 +64,35 @@ describe("BottomSheet pull to close", () => {
     expect(sheet.style.transform).toBe("translate3d(0, 220px, 0)");
   });
 
+  it("lets touches through to the page while it slides away", async () => {
+    // Svelte runs a zero-length animation before the exit itself, which never finishes here and so keeps the sheet drawn.
+    const delays: Array<{ onfinish: (() => void) | null }> = [];
+    const animate = (_keyframes: Keyframe[], options: KeyframeAnimationOptions) => {
+      const animation = { cancel: () => undefined, currentTime: 0, onfinish: null, effect: null };
+      if (options.duration === 0) delays.push(animation);
+      return animation;
+    };
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    try {
+      const sheet = await openSheet(vi.fn());
+      const frame = sheet.closest<HTMLElement>(".bottom-sheet-frame");
+      if (!component || !frame) throw new Error("missing sheet frame");
+      expect(frame.style.pointerEvents).toBe("");
+
+      delays.length = 0;
+      void unmount(component, { outro: true });
+      component = undefined;
+      await tick();
+      for (const delay of delays) delay.onfinish?.();
+
+      expect(frame.isConnected).toBe(true);
+      expect(frame.style.pointerEvents).toBe("none");
+    } finally {
+      document.querySelector(".bottom-sheet-frame")?.remove();
+      Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
   it("slides back up after a short slow pull", async () => {
     const onClose = vi.fn();
     const sheet = await openSheet(onClose);

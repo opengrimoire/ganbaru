@@ -2,7 +2,6 @@
   import { onMount, type Snippet } from "svelte";
   import CheckCheck from "@lucide/svelte/icons/check-check";
   import RotateCcwClock from "@lucide/svelte/icons/rotate-ccw-clock";
-  import Settings from "@lucide/svelte/icons/settings";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import NotificationAvatar from "./NotificationAvatar.svelte";
@@ -12,7 +11,6 @@
   import { formatNotificationTime } from "$lib/notifications/time";
   import { getNotifications } from "$lib/stores/notifications.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
-  import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
 
@@ -39,7 +37,6 @@
   const { t } = localization;
   const preferences = getPreferences();
   const notifications = getNotifications();
-  const settingsLauncher = getSettingsLauncher();
   let now = $state(Date.now());
 
   onMount(() => {
@@ -86,17 +83,6 @@
         </svg>
       {/if}
     </span>
-  </button>
-  <button
-    type="button"
-    class={buttonClass}
-    title={t("notifications.settings")}
-    onclick={() => {
-      onClose();
-      settingsLauncher.open("notifications");
-    }}
-  >
-    <Settings size={iconSize} strokeWidth={mobileLayout ? 1.7 : 2} aria-hidden="true" />
   </button>
 {/snippet}
 

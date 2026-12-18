@@ -7,7 +7,6 @@ export const notifications = {
   readAll: "Marcar todo como leído",
   showRead: "Mostrar notificaciones leídas",
   hideRead: "Ocultar notificaciones leídas",
-  settings: "Ajustes de notificaciones",
   empty: "Sin notificaciones",
   emptyUnread: "No hay notificaciones sin leer",
   loadFailed: "Algunas notificaciones no se pudieron cargar",

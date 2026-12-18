@@ -4,7 +4,6 @@ export const notifications = {
   readAll: "Mark all as read",
   showRead: "Show read notifications",
   hideRead: "Hide read notifications",
-  settings: "Notification settings",
   empty: "No notifications",
   emptyUnread: "No unread notifications",
   loadFailed: "Some notifications couldn't load",

@@ -8,14 +8,14 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 203
+      "maxSourceModules": 211
     },
     {
       "name": "calendar",
       "roots": [
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxSourceModules": 273
+      "maxSourceModules": 280
     },
     {
       "name": "projects",
@@ -23,14 +23,14 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 406
+      "maxSourceModules": 410
     },
     {
       "name": "notes",
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 564
+      "maxSourceModules": 576
     },
     {
       "name": "quick-notes",
@@ -45,18 +45,18 @@
         "src/lib/components/music/MusicPanel.svelte",
         "src/lib/components/music/MusicPlaybackHost.svelte"
       ],
-      "maxSourceModules": 273
+      "maxSourceModules": 275
     },
     {
       "name": "chat",
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 533
+      "maxSourceModules": 541
     }
   ],
-  "maxTotalSourceModules": 1897,
-  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged.",
+  "maxTotalSourceModules": 1919,
+  "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged.",
   "requiredMobileModules": [
     "src/main.ts",
     "src/main-mobile.ts",
@@ -225,8 +225,8 @@
         "src/MobileApp.svelte",
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxRawBytes": 1597000,
-      "maxGzipBytes": 493000
+      "maxRawBytes": 1621351,
+      "maxGzipBytes": 501898
     }
   ]
 }

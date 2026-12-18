@@ -58,7 +58,7 @@ export const distractions = {
     openPage: "Abre esta dirección en tu navegador",
     openPageIn: (browsers: string) => `Abre esta dirección en ${browsers}`,
     developerMode: "Activa el modo de desarrollador",
-    loadFolder: "Haz clic en Cargar descomprimida (Load unpacked) y pega esta ruta, o arrastra la carpeta a la página",
+    loadFolder: "Haz clic en Cargar descomprimida (Load unpacked) y pega esta ruta, o arrastra la carpeta extension a la página",
     showFolder: "Mostrar carpeta",
     showFolderFailed: "Ganbaru no pudo abrir la carpeta.",
     copy: "Copiar",

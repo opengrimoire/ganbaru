@@ -180,7 +180,7 @@ export async function installBrowserExtension(): Promise<BrowserExtensionInstall
   return parseBrowserExtensionInstall(await invoke<unknown>("distractions_install_browser_extension"));
 }
 
-/** Shows the browser extension folder in the file manager. */
+/** Opens the folder that holds the browser extension folder in the file manager. */
 export async function revealBrowserExtension(): Promise<void> {
   await invoke("distractions_reveal_browser_extension");
 }

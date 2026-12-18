@@ -29,11 +29,11 @@ cpSync(extensionDir, devExtensionDir, { recursive: true });
 
 const devManifestPath = join(devExtensionDir, "manifest.json");
 const devManifest = JSON.parse(readFileSync(devManifestPath, "utf8"));
-devManifest.name = "Ganbaru dev";
+devManifest.name = "Ganbaru Dev";
 devManifest.description = "Development build of the Ganbaru anti-distraction extension.";
 devManifest.action = {
   ...devManifest.action,
-  default_title: "Ganbaru dev",
+  default_title: "Ganbaru Dev",
 };
 writeFileSync(devManifestPath, `${JSON.stringify(devManifest, null, 2)}\n`);
 
@@ -68,5 +68,5 @@ console.log("");
 console.log("After the Ganbaru card appears, copy its extension id and run:");
 console.log("node apps/client/scripts/browser-extension/install-native-host.mjs <extension-id> <chrome|chromium|brave|edge> app");
 console.log("");
-console.log("After the Ganbaru dev card appears, copy its extension id and run:");
+console.log("After the Ganbaru Dev card appears, copy its extension id and run:");
 console.log("node apps/client/scripts/browser-extension/install-native-host.mjs <extension-id> <chrome|chromium|brave|edge> dev");

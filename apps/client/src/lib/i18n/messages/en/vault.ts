@@ -168,10 +168,12 @@ export const vaultSetup = {
   },
   extension: {
     headline: "Install the extension to block websites",
-    connectedHeadline: "Your browser extension is connected",
-    openBrowser: "Open your browser if the extension is already installed.",
+    installed: "The extension is installed and connected.",
+    notDetected: "The extension has not been detected yet.",
+    disconnected: "The extension connected before, so open your browser to reconnect it.",
+    checkAgain: "Check again",
     sceneDescription:
-      "A short animation of a browser's extensions page, where developer mode is turned on, Load unpacked is clicked, the extension folder is opened, and Ganbaru joins the list of extensions.",
+      "A short animation of a browser's extensions page, where developer mode is turned on, Load unpacked is clicked, the extension folder is picked and opened, and Ganbaru joins the list of extensions.",
     scene: { title: "Extensions", developerMode: "Developer mode", loadUnpacked: "Load unpacked", open: "Open" },
   },
   agents: {

@@ -59,7 +59,7 @@ fn each_build_pins_its_own_extension_id() {
     assert_eq!(target_for("org.opengrimoire.ganbaru").name, "Ganbaru");
     assert_eq!(
         target_for("org.opengrimoire.ganbaru.dev").name,
-        "Ganbaru dev"
+        "Ganbaru Dev"
     );
 }
 
@@ -70,7 +70,7 @@ fn the_written_extension_carries_its_key_and_host() {
 
     let manifest = read_json(&folder.join("manifest.json"));
     assert_eq!(manifest["key"], DEVELOPMENT_TARGET.public_key);
-    assert_eq!(manifest["name"], "Ganbaru dev");
+    assert_eq!(manifest["name"], "Ganbaru Dev");
     assert_eq!(manifest["background"]["service_worker"], "background.js");
     assert_eq!(
         std::fs::read_to_string(folder.join("host-config.js")).unwrap(),

@@ -22,3 +22,6 @@ export function extensionSetupView(
   if (status.connected) return "connected";
   return status.lastSeenAt === null ? "install" : "returning";
 }
+
+/** The extension's name in the browser, where a development app installs its own copy beside the released one. */
+export const BROWSER_EXTENSION_NAME = import.meta.env.DEV ? "Ganbaru Dev" : "Ganbaru";

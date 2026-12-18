@@ -88,7 +88,7 @@ pub(super) const APP_TARGET: ExtensionTarget = ExtensionTarget {
 };
 
 pub(super) const DEVELOPMENT_TARGET: ExtensionTarget = ExtensionTarget {
-    name: "Ganbaru dev",
+    name: "Ganbaru Dev",
     host_name: "org.opengrimoire.ganbaru.distractions_dev",
     public_key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2UN5q36Ri98JR5up1rA1YhQHJ4w20AuZvi2NwjTFnXKvDIGVezwnR3Yjq4+wD6KhtZmTM39mIqj6wEw5Ng/jSj5gS8HQMaiBnpzEurbrxaNgRo2jZYqbqrFGupFM/TQ25YkfHdcky2GDNE8quDO898qtilnkqnvBqM9bp1oyTakNvgy0mQzBMlBNaAdeGKGFEZxkY2Rgi3R9jVxTkYq2w1CZi5VFjzsZnT420VEZCS1VhkfqxCJ4dYkvxFMC2UhJ+PldxuvTi2bI+nN48EUYM0qpuxOkF3EUlwopDysv6Lf3TWw9kcl5oa87d0FBDPQfbpKXculadkjVM1tAnkKyGQIDAQAB",
 };

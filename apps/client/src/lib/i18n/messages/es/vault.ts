@@ -176,10 +176,12 @@ export const vaultSetup = {
   },
   extension: {
     headline: "Instala la extensión para bloquear sitios web",
-    connectedHeadline: "Tu extensión del navegador está conectada",
-    openBrowser: "Abre tu navegador si la extensión ya está instalada.",
+    installed: "La extensión está instalada y conectada.",
+    notDetected: "La extensión aún no se ha detectado.",
+    disconnected: "La extensión ya se había conectado, así que abre tu navegador para reconectarla.",
+    checkAgain: "Revisar de nuevo",
     sceneDescription:
-      "Una animación corta de la página de extensiones de un navegador, donde se activa el modo de desarrollador, se hace clic en Cargar descomprimida, se abre la carpeta extension y Ganbaru se suma a la lista de extensiones.",
+      "Una animación corta de la página de extensiones de un navegador, donde se activa el modo de desarrollador, se hace clic en Cargar descomprimida, se elige y abre la carpeta extension y Ganbaru se suma a la lista de extensiones.",
     scene: { title: "Extensiones", developerMode: "Modo de desarrollador", loadUnpacked: "Cargar descomprimida", open: "Abrir" },
   },
   agents: {

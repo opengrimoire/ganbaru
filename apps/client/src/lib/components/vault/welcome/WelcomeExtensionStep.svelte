@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { onMount, type ComponentProps } from "svelte";
+  import CircleCheck from "@lucide/svelte/icons/circle-check";
+  import CircleDashed from "@lucide/svelte/icons/circle-dashed";
+  import { onMount } from "svelte";
   import BrowserExtensionSteps from "$lib/components/settings/distractions/BrowserExtensionSteps.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -7,7 +9,6 @@
   import { extensionSetupView } from "$lib/distractions/extension-install";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getDistractionsExtensionConnection } from "$lib/stores/distractions-extension-status.svelte";
-  import { cn } from "$lib/utils";
   import { EXTENSION_BEATS } from "$lib/vault/welcome-extension-scene";
   import WelcomeExtensionScene, {
     EXTENSION_SCENE_MAX_HEIGHT,
@@ -19,23 +20,19 @@
   import WelcomeSceneStep from "./WelcomeSceneStep.svelte";
 
   /**
-   * The desktop welcome screen before the closing about screen: the steps that add the browser extension beside a scene
-   * that plays them on a browser's extensions page. Once the extension connects, the title says so and the scene rests
-   * on Ganbaru in the list. Nothing here holds the tour back.
+   * The desktop welcome screen before the closing about screen: whether the browser extension is connected, the steps
+   * that add it while it is not, and a scene that plays them on a browser's extensions page. Nothing here holds the
+   * tour back.
    */
   const { t } = getLocalization();
   const connection = getDistractionsExtensionConnection();
 
   const view = $derived(extensionSetupView(connection.status, connection.error !== null));
-  const connected = $derived(view === "connected");
 
-  let phase = $state<ComponentProps<typeof BrowserExtensionSteps>["phase"]>("preparing");
-  /** Whether the steps sit beside the scene; a failed setup has no steps, so its notice goes under the title instead. */
-  const beside = $derived(!connected && phase !== "failed");
-
-  async function retryStatus(): Promise<boolean> {
+  /** Reads the status again and reports whether the extension is connected now. */
+  async function checkAgain(): Promise<boolean> {
     await connection.refresh();
-    return connection.error === null;
+    return connection.error === null && connection.status?.connected === true;
   }
 
   onMount(() => {
@@ -56,47 +53,45 @@
 
 <TooltipHost />
 
-<p class="sr-only" role="status">{connected ? t("settings.distractions.extension.connected") : ""}</p>
+<WelcomeSceneStep headline={t("vaultSetup.extension.headline")}>
+  {#snippet details()}
+    <div class="flex text-sm @min-[560px]:text-base">
+      {#if view === "checking"}
+        <Loading layout="inline" showLabel label={t("settings.distractions.extension.checking")} />
+      {:else if connection.error}
+        <Notice
+          message={t("settings.distractions.extension.unavailable")}
+          copy={`${t("settings.distractions.extension.unavailable")}: ${connection.error}`}
+          onRetry={checkAgain}
+        />
+      {:else if view === "connected"}
+        <Notice icon={CircleCheck} role="status" copy={false} message={t("vaultSetup.extension.installed")} />
+      {:else}
+        <Notice
+          icon={CircleDashed}
+          role="status"
+          copy={false}
+          message={view === "returning" ? t("vaultSetup.extension.disconnected") : t("vaultSetup.extension.notDetected")}
+          onRetry={checkAgain}
+          retryLabel={t("vaultSetup.extension.checkAgain")}
+        />
+      {/if}
+    </div>
+  {/snippet}
 
-<WelcomeSceneStep headline={connected ? t("vaultSetup.extension.connectedHeadline") : t("vaultSetup.extension.headline")}>
-  <div class={cn("flex min-h-0 flex-1 flex-col gap-6", beside && "@min-[760px]:flex-row @min-[760px]:gap-10")}>
-    {#if !connected}
-      <!-- Auto margins center the steps beside the scene, and give way when the steps are taller than the room. -->
-      <div class={cn("flex shrink-0 flex-col gap-5", beside && "@min-[760px]:my-auto @min-[760px]:w-2/5")}>
-        {#if view === "checking"}
-          <Loading layout="inline" showLabel label={t("settings.distractions.extension.checking")} />
-        {:else}
-          <BrowserExtensionSteps size="large" bind:phase />
-          {#if phase === "ready"}
-            {#if connection.error}
-              <Notice
-                message={t("settings.distractions.extension.unavailable")}
-                copy={`${t("settings.distractions.extension.unavailable")}: ${connection.error}`}
-                onRetry={retryStatus}
-              />
-            {:else if view === "returning"}
-              <p class="text-sm text-muted-foreground">{t("vaultSetup.extension.openBrowser")}</p>
-            {:else}
-              <Loading layout="inline" showLabel label={t("settings.distractions.extension.waiting")} />
-            {/if}
-          {/if}
-        {/if}
-      </div>
-    {/if}
-    <WelcomeScene
-      class="min-w-0 flex-1"
-      minWidth={EXTENSION_SCENE_MIN_WIDTH}
-      maxWidth={EXTENSION_SCENE_MAX_WIDTH}
-      minHeight={EXTENSION_SCENE_MIN_HEIGHT}
-      maxHeight={EXTENSION_SCENE_MAX_HEIGHT}
-      duration={EXTENSION_BEATS.end}
-      loop={!connected}
-      ownZoom
-      description={t("vaultSetup.extension.sceneDescription")}
-    >
-      {#snippet frame(elapsed, width, height)}
-        <WelcomeExtensionScene elapsed={connected ? EXTENSION_BEATS.end : elapsed} {width} {height} />
-      {/snippet}
-    </WelcomeScene>
-  </div>
+  {#if view === "install" || view === "returning"}
+    <div class="shrink-0 pb-4"><BrowserExtensionSteps layout="row" /></div>
+  {/if}
+  <WelcomeScene
+    class="flex-1"
+    minWidth={EXTENSION_SCENE_MIN_WIDTH}
+    maxWidth={EXTENSION_SCENE_MAX_WIDTH}
+    minHeight={EXTENSION_SCENE_MIN_HEIGHT}
+    maxHeight={EXTENSION_SCENE_MAX_HEIGHT}
+    duration={EXTENSION_BEATS.end}
+    ownZoom
+    description={t("vaultSetup.extension.sceneDescription")}
+  >
+    {#snippet frame(elapsed, width, height)}<WelcomeExtensionScene {elapsed} {width} {height} />{/snippet}
+  </WelcomeScene>
 </WelcomeSceneStep>

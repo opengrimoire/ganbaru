@@ -77,7 +77,7 @@
   let TagOverflow = $state<TagOverflowComponent | null>(null);
   let overflowLoad: Promise<void> | null = null;
 
-  const visibleTags = $derived(tags.slice(0, visibleCount));
+  const visibleTags = $derived(mobileLayout ? tags : tags.slice(0, visibleCount));
   const hiddenCount = $derived(tags.length - visibleTags.length);
   const selectedHidden = $derived(selectedTagId !== null && !visibleTags.some((tag) => tag.id === selectedTagId));
   const selectedTag = $derived(tags.find((tag) => tag.id === selectedTagId) ?? null);
@@ -221,10 +221,10 @@
 {/snippet}
 
 {#if mobileLayout}
-  <!-- The row reaches both screen edges, so a chip cut off at one shows that more lie beyond it. -->
+  <!-- The row reaches both screen edges, so a chip cut off at one shows that more lie beyond it. Its vertical padding leaves room for the shadow of a lifted chip. -->
   <div
     bind:this={row}
-    class="-mx-3 scroll-px-10 overflow-x-auto overflow-y-hidden overscroll-x-contain"
+    class="hide-scrollbar -mx-3 -mt-1 -mb-2 scroll-px-10 overflow-x-auto overflow-y-hidden overscroll-x-contain pt-1 pb-2"
     role="group"
     aria-label={t("quickNotes.title")}
     {@attach touchHoldScrollGuard}

@@ -33,8 +33,9 @@ Also run the distraction blocker cases in [Android acceptance](android.md#distra
 
 ## Browser extension
 
-Load the unpacked Chromium extension from `extensions/chromium/`, which requests no host access. Record the browser and version.
+Add the extension with the steps in Settings or the welcome tour, or load `extensions/chromium/` from a source checkout; it requests no host access. Record the browser and version.
 
+- With no extension connected, the steps name the browsers on the computer, and loading the shown folder turns the same screen to connected without restarting the app or the browser.
 - Opening, reloading, and navigating to a blocked site redirects the tab to the block page, which shows the site's favicon.
 - Starting a focus phase redirects already-open matching tabs; ending it restores tabs on the block page to their original addresses.
 - The block page's close action closes its tab, and an exhausted website limit blocks with the limit reason.

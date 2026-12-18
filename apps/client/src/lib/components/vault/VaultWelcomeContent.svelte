@@ -3,6 +3,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
+  import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
   import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
   import { clampWelcomeStep, welcomeProgress, welcomeReplaySteps, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
@@ -82,6 +83,7 @@
 
   // Some screens load their own module, so the screen before each starts the load and Continue shows it at once.
   $effect(() => {
+    if (nearing("extension")) preload(loadWelcomeExtensionStep());
     if (nearing("agents")) preload(loadWelcomeAgentsStep());
     if (nearing("ownProjects")) preload(loadWelcomeOwnProjectsStep());
   });
@@ -122,6 +124,10 @@
         <WelcomeBlockingStep />
       {:else if current === "limits"}
         <WelcomeLimitsStep />
+      {:else if current === "extension"}
+        {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}
+          <WelcomeExtensionStep />
+        {/await}
       {:else if current === "music"}
         <WelcomeMusicStep />
       {:else if current === "projects"}

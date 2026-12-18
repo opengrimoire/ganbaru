@@ -2,6 +2,8 @@
 
 This is the Chromium-based anti-distraction extension.
 
+The desktop app installs it for people who use Ganbaru: Settings and the welcome tour write the extension to a local folder, register the native messaging host, and show how to load the folder. The rest of this page covers loading it from a source checkout with the scripts.
+
 During development it runs as an unpacked extension and talks to a local native messaging host. Chromium native messaging host names allow only lowercase letters, digits, underscores, and dots, so the dev host uses the `_dev` suffix rather than a hyphen.
 
 ## What gets installed

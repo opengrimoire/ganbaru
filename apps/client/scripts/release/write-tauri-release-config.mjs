@@ -30,6 +30,13 @@ const PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE =
   "../../../target/release/ganbaru-package-update";
 const PACKAGE_UPDATE_HELPER_INSTALL_PATH =
   "/usr/lib/ganbaru/ganbaru-package-update";
+const NATIVE_HOST_BUNDLE_SOURCE =
+  "../../../target/release/ganbaru-native-messaging";
+const NATIVE_HOST_INSTALL_PATH =
+  "/usr/lib/ganbaru/ganbaru-native-messaging";
+// The subfolder keeps the resource copy of a Windows build from landing on its own source in target/release.
+const WINDOWS_NATIVE_HOST_RESOURCE_PATH =
+  "native-host/ganbaru-native-messaging.exe";
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 /**
@@ -64,7 +71,17 @@ const config = {
   $schema: "https://schema.tauri.app/config/2",
   bundle: {
     createUpdaterArtifacts: false,
+    ...(process.platform === "win32" && {
+      resources: {
+        [`${NATIVE_HOST_BUNDLE_SOURCE}.exe`]: WINDOWS_NATIVE_HOST_RESOURCE_PATH,
+      },
+    }),
     linux: {
+      appimage: {
+        files: {
+          [NATIVE_HOST_INSTALL_PATH]: NATIVE_HOST_BUNDLE_SOURCE,
+        },
+      },
       deb: {
         files: {
           [PACKAGE_REPO_PUBLIC_KEY_INSTALL_PATH]: PACKAGE_REPO_PUBLIC_KEY_BUNDLE_SOURCE,
@@ -72,6 +89,7 @@ const config = {
           [SYNC_FIREWALL_HELPER_INSTALL_PATH]: SYNC_FIREWALL_HELPER_BUNDLE_SOURCE,
           [SANDBOX_HELPER_INSTALL_PATH]: SANDBOX_HELPER_BUNDLE_SOURCE,
           [PACKAGE_UPDATE_HELPER_INSTALL_PATH]: PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE,
+          [NATIVE_HOST_INSTALL_PATH]: NATIVE_HOST_BUNDLE_SOURCE,
         },
         postInstallScript: "packaging/deb/postinst",
         preRemoveScript: "packaging/deb/prerm",
@@ -84,6 +102,7 @@ const config = {
           [SYNC_FIREWALL_HELPER_INSTALL_PATH]: SYNC_FIREWALL_HELPER_BUNDLE_SOURCE,
           [SANDBOX_HELPER_INSTALL_PATH]: SANDBOX_HELPER_BUNDLE_SOURCE,
           [PACKAGE_UPDATE_HELPER_INSTALL_PATH]: PACKAGE_UPDATE_HELPER_BUNDLE_SOURCE,
+          [NATIVE_HOST_INSTALL_PATH]: NATIVE_HOST_BUNDLE_SOURCE,
         },
         postInstallScript: "packaging/rpm/postinstall.sh",
         preRemoveScript: "packaging/rpm/preremove.sh",

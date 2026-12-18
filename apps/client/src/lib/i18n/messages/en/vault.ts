@@ -166,6 +166,12 @@ export const vaultSetup = {
     reply:
       "In chapter 2, Llain sees Unnde leave the station with the letter, but he never tells Dr. Moore. That silence could set up their argument in chapter 3.",
   },
+  extension: {
+    headline: "Block websites in your browser",
+    body: "The browser extension blocks distracting sites while you work and counts the time you spend on them.",
+    openBrowser: "Open your browser to connect its extension.",
+    showSteps: "Show the install steps",
+  },
   agents: {
     headline: "Use the AI agents you already have",
     listLabel: "AI agents on this computer",

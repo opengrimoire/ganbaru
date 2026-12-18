@@ -1185,7 +1185,8 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             distractions::state_files::distractions_extension_status,
             distractions::limits_read::distractions_load_usage_projection,
             distractions::catalog::distractions_list_desktop_apps,
-            distractions::commands::distractions_open_extension_install_docs,
+            distractions::extension_install::distractions_install_browser_extension,
+            distractions::extension_install::distractions_reveal_browser_extension,
             distractions::rule_commands::distractions_rules_load,
             distractions::rule_commands::distractions_rules_set_mode,
             distractions::rule_commands::distractions_rules_set_enabled,
@@ -1243,6 +1244,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             music::setup_youtube_host(app.handle())?;
             music::session::setup(app.handle());
             distractions::runtime::setup(app.handle());
+            distractions::extension_install::refresh_installed(app.handle());
             music::media_controls::setup_media_controls(app.handle())?;
             if let Err(err) = pomodoro::overlay::shortcuts::restore_stale_shortcuts(app.handle()) {
                 eprintln!("failed to restore stale Linux shortcuts: {err}");

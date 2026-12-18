@@ -1,5 +1,8 @@
 import type { DistractionsExtensionStatus } from "$lib/api/distractions";
 
+/** Every supported browser opens its extensions page from this address. */
+export const BROWSER_EXTENSIONS_PAGE = "chrome://extensions";
+
 /**
  * What the browser extension setup shows:
  *

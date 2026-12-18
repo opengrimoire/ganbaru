@@ -10,8 +10,10 @@
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import NumberedStep from "$lib/components/ui/NumberedStep.svelte";
+  import { BROWSER_EXTENSIONS_PAGE } from "$lib/distractions/extension-install";
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { cn } from "$lib/utils";
 
   /**
    * The steps that add the browser extension. Ganbaru places the extension and connects it to the installed browsers
@@ -19,9 +21,18 @@
    * outside their stores. Coming back to the window looks again for a browser when none was found.
    */
 
-  /** Every supported browser opens its extensions page from this address. */
-  const EXTENSIONS_PAGE = "chrome://extensions";
   const STEP_COUNT = 3;
+
+  let {
+    size = "compact",
+  }: {
+    /** The text size: `compact` inside Settings, `large` on a screen of its own. */
+    size?: "compact" | "large";
+  } = $props();
+
+  const large = $derived(size === "large");
+  const textClass = $derived(large ? "pt-0" : "pt-0.5");
+  const gapClass = $derived(large ? "pb-6" : "pb-4");
 
   type InstallRequest =
     | { kind: "preparing" }
@@ -77,7 +88,7 @@
 
 {#snippet copyable(text: string)}
   <span class="flex min-w-0 flex-1 items-center gap-1 rounded-md bg-muted pe-1" dir="ltr">
-    <code class="min-w-0 flex-1 py-1.5 ps-3 font-mono text-[0.75rem] leading-5 break-all text-foreground">{text}</code>
+    <code class={cn("min-w-0 flex-1 py-1.5 ps-3 font-mono leading-5 break-all text-foreground", large ? "text-sm" : "text-[0.75rem]")}>{text}</code>
     <CopyButton
       {text}
       label={t("settings.distractions.extension.copy")}
@@ -97,26 +108,26 @@
   />
 {:else}
   {@const { browsers, extensionFolder } = request.install}
-  <div class="flex min-w-0 flex-col gap-3 text-[0.8rem] leading-5 text-foreground">
+  <div class={cn("flex min-w-0 flex-col gap-3 text-foreground", large ? "text-base leading-6" : "text-[0.8rem] leading-5")}>
     {#if browsers.length === 0}
       <Notice tone="warning" role="status" copy={false} message={t("settings.distractions.extension.noBrowser")} />
     {/if}
     <ol class="flex flex-col">
       <NumberedStep number={1} total={STEP_COUNT}>
-        <div class="min-w-0 flex-1 pt-0.5 pb-4">
+        <div class={cn("min-w-0 flex-1", textClass, gapClass)}>
           <p>
             {browsers.length === 0
               ? t("settings.distractions.extension.openPage")
               : t("settings.distractions.extension.openPageIn", formatList(localization.locale, browsers, { type: "disjunction" }))}
           </p>
-          <div class="mt-2 flex">{@render copyable(EXTENSIONS_PAGE)}</div>
+          <div class="mt-2 flex">{@render copyable(BROWSER_EXTENSIONS_PAGE)}</div>
         </div>
       </NumberedStep>
       <NumberedStep number={2} total={STEP_COUNT}>
-        <p class="min-w-0 flex-1 pt-0.5 pb-4">{t("settings.distractions.extension.developerMode")}</p>
+        <p class={cn("min-w-0 flex-1", textClass, gapClass)}>{t("settings.distractions.extension.developerMode")}</p>
       </NumberedStep>
       <NumberedStep number={3} total={STEP_COUNT}>
-        <div class="min-w-0 flex-1 pt-0.5">
+        <div class={cn("min-w-0 flex-1", textClass)}>
           <p>{t("settings.distractions.extension.loadFolder")}</p>
           <div class="mt-2 flex flex-wrap items-center gap-2">
             <div class="flex min-w-0 flex-[1_1_16rem]">{@render copyable(extensionFolder)}</div>

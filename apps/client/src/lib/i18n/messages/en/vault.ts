@@ -167,10 +167,12 @@ export const vaultSetup = {
       "In chapter 2, Llain sees Unnde leave the station with the letter, but he never tells Dr. Moore. That silence could set up their argument in chapter 3.",
   },
   extension: {
-    headline: "Block websites in your browser",
-    body: "The browser extension blocks distracting sites while you work and counts the time you spend on them.",
-    openBrowser: "Open your browser to connect its extension.",
-    showSteps: "Show the install steps",
+    headline: "Install the extension to block websites",
+    connectedHeadline: "Your browser extension is connected",
+    openBrowser: "Open your browser if the extension is already installed.",
+    sceneDescription:
+      "A short animation of a browser's extensions page, where developer mode is turned on, Load unpacked is clicked, the extension folder is opened, and Ganbaru joins the list of extensions.",
+    scene: { title: "Extensions", developerMode: "Developer mode", loadUnpacked: "Load unpacked", open: "Open" },
   },
   agents: {
     headline: "Use the AI agents you already have",

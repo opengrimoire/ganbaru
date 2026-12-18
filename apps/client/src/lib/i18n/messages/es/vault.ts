@@ -175,10 +175,12 @@ export const vaultSetup = {
       "En el capítulo 2, Llain ve a Unnde salir de la estación con la carta, pero nunca se lo cuenta al Dr. Moore. Ese silencio podría preparar su discusión en el capítulo 3.",
   },
   extension: {
-    headline: "Bloquea sitios web en tu navegador",
-    body: "La extensión del navegador bloquea los sitios que te distraen mientras trabajas y cuenta el tiempo que pasas en ellos.",
-    openBrowser: "Abre tu navegador para conectar su extensión.",
-    showSteps: "Mostrar los pasos de instalación",
+    headline: "Instala la extensión para bloquear sitios web",
+    connectedHeadline: "Tu extensión del navegador está conectada",
+    openBrowser: "Abre tu navegador si la extensión ya está instalada.",
+    sceneDescription:
+      "Una animación corta de la página de extensiones de un navegador, donde se activa el modo de desarrollador, se hace clic en Cargar descomprimida, se abre la carpeta extension y Ganbaru se suma a la lista de extensiones.",
+    scene: { title: "Extensiones", developerMode: "Modo de desarrollador", loadUnpacked: "Cargar descomprimida", open: "Abrir" },
   },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",

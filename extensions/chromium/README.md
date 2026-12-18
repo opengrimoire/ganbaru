@@ -22,7 +22,7 @@ The browser also needs a native host manifest for each loaded extension id. Thos
 Use two unpacked extensions when you want daily blocking and dev testing at the same time:
 
 - `extensions/chromium`: the normal Ganbaru extension. Register it with the `app` target for daily blocking.
-- `extensions/chromium-dev`: the generated Ganbaru dev extension. Register it with the `dev` target for `pnpm tauri dev` integration testing.
+- `extensions/chromium-dev`: the generated Ganbaru Dev extension. Register it with the `dev` target for `pnpm tauri dev` integration testing.
 
 The two extensions use different native host names, so both can be registered at the same time. If both app configs exist and no generated launcher target is used, the native host falls back to the normal app config.
 

@@ -54,7 +54,7 @@
 {/snippet}
 
 <div
-  class="flex shrink-0 items-center border-t border-sidebar-border bg-(--cal-bg) px-1 text-foreground"
+  class="flex shrink-0 items-center border-t-[0.5px] border-sidebar-border bg-(--cal-bg) px-1 text-foreground"
   style:height={`${WELCOME_PHONE_BOTTOM_BAR_H}px`}
 >
   {@render destination("calendar", CalendarIcon)}

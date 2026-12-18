@@ -347,12 +347,15 @@
     cardMeasure = { heights, pinnedHeading: pinnedHeadingSample.offsetHeight, othersHeading: othersHeadingSample.offsetHeight };
   });
 
-  /** Fit the leading tags beside All, leaving room for the count of the rest when some do not fit, as the tag bar does. */
+  /**
+   * Fit the leading tags beside All, leaving room for the count of the rest when some do not fit, as the tag bar does on
+   * desktop. A phone's row holds every tag and runs past the screen edge.
+   */
   $effect(() => {
     void layoutTick;
     void canvasW;
     void localization.locale;
-    if (!tagRow || !tagMeasurer) return;
+    if (mobileShell || !tagRow || !tagMeasurer) return;
     const gap = Number.parseFloat(getComputedStyle(tagRow).columnGap) || 0;
     const widths = Array.from(tagMeasurer.querySelectorAll<HTMLElement>("[data-measure-tag]"), (element) => element.offsetWidth);
     const moreWidth = tagMeasurer.querySelector<HTMLElement>("[data-measure-more]")?.offsetWidth ?? 0;
@@ -773,11 +776,11 @@
       style:visibility={panelShown ? undefined : "hidden"}
     >
       <div class={mobileShell ? "shrink-0 px-3 py-2" : "shrink-0 px-3 pt-3 pb-1.5"} style:padding-inline={!mobileShell && canvasW >= 640 ? "1rem" : undefined}>
-        <!-- The tag bar: All, the tags, and the count of those that do not fit. -->
+        <!-- The tag bar: All, the tags, and on desktop the count of those that do not fit. -->
         {#snippet tagBar()}
           <div
             bind:this={tagRow}
-            class={mobileShell ? "relative flex min-h-11 w-full min-w-0 items-center gap-1" : "relative flex min-w-0 flex-1 items-center gap-1"}
+            class={mobileShell ? "relative -mr-3 flex min-h-11 min-w-0 items-center gap-1 overflow-hidden" : "relative flex min-w-0 flex-1 items-center gap-1"}
           >
             <span
               bind:this={allChip}

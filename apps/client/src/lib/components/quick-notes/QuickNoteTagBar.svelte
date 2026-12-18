@@ -8,15 +8,18 @@
   import { quickNoteChipClass, quickNoteTagVisibleCount, quickNoteViewShortcut } from "$lib/quick-notes/tags";
   import type { QuickNoteBackground, QuickNoteTag } from "$lib/quick-notes/types";
   import type { Theme } from "$lib/themes";
+  import { prefersReducedMotion } from "$lib/utils/smooth-swap";
   import { createSortableDrag } from "$lib/utils/sortable-drag.svelte";
+  import { touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import QuickNoteTagChip from "./QuickNoteTagChip.svelte";
   import QuickNoteTagMenu from "./QuickNoteTagMenu.svelte";
 
   type TagOverflowComponent = typeof import("./QuickNoteTagOverflow.svelte").default;
 
   /**
-   * The Quick notes view row: All, then each tag in its color, then the control that adds a tag. Tags that do not fit
-   * collapse into a button that lists every tag, so the row never scrolls sideways. Chips drag along the row to reorder.
+   * The Quick notes view row: All, then each tag in its color, then the control that adds a tag. On desktop, tags that do
+   * not fit collapse into a button that lists every tag; on phones the row shows them all and scrolls sideways. Chips drag
+   * along the row to reorder.
    */
   let {
     tags,
@@ -89,6 +92,7 @@
     commit: (id, targetIndex) => onMove(id, targetIndex),
     touchHold: true,
     axis: "x",
+    scroller: () => (mobileLayout ? row : null),
   });
 
   function tagTitle(tag: QuickNoteTag, index: number): string {
@@ -151,8 +155,21 @@
 
   $effect(() => {
     void tags;
-    void mobileLayout;
     void tick().then(measure);
+  });
+
+  /** The view the row marks as selected: All, a tag, or none. */
+  const selectedView = $derived(allSelected ? "all" : selectedTag?.id ?? null);
+  let revealed = false;
+
+  // On phones the selected chip scrolls into view with its neighbor peeking out, such as a tag that was just created.
+  $effect(() => {
+    if (!mobileLayout || selectedView === null) return;
+    void tick().then(() => {
+      const behavior = revealed && !prefersReducedMotion() ? "smooth" : "instant";
+      revealed = true;
+      row?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ behavior, block: "nearest", inline: "nearest" });
+    });
   });
 
   $effect(() => {
@@ -162,12 +179,7 @@
   $effect(() => () => drag.reset());
 </script>
 
-<div
-  bind:this={row}
-  class={mobileLayout ? "relative flex min-h-11 w-full min-w-0 items-center gap-1" : "relative flex min-w-0 flex-1 items-center gap-1"}
-  role="group"
-  aria-label={t("quickNotes.title")}
->
+{#snippet chips()}
   <!-- Like a tag chip, a selected All opens its menu on click, here to choose the color new notes start with. -->
   <button
     bind:this={allChip}
@@ -206,36 +218,60 @@
       />
     </div>
   {/each}
-  {#if hiddenCount > 0}
-    <button
-      bind:this={moreButton}
-      type="button"
-      class="{quickNoteChipClass(mobileLayout, selectedHidden)} gap-1"
-      style="--tag-bg: {moreColors.bg}; --tag-fg: {moreColors.text};"
-      aria-label={t("quickNotes.tag.hiddenCount", hiddenCount)}
-      title={t("quickNotes.tag.hiddenCount", hiddenCount)}
-      aria-haspopup="dialog"
-      aria-expanded={overflowOpen}
-      onclick={() => void toggleOverflow()}
-    >
-      <span class="tabular-nums">{moreLabel(hiddenCount)}</span>
-      <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-    </button>
-  {/if}
+{/snippet}
 
-  <!-- Chips measured at their natural width decide how many fit; the clip keeps the copies out of the layout. -->
-  <div class="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true" inert>
-    <div bind:this={measurer} class="flex w-max gap-1">
-      {#each tags as tag (tag.id)}
-        <span class={quickNoteChipClass(mobileLayout, false)} data-measure-tag><span class="truncate">{tag.name}</span></span>
-      {/each}
-      <span class="{quickNoteChipClass(mobileLayout, false)} gap-1" data-measure-more>
-        <span class="tabular-nums">{moreLabel(tags.length)}</span>
-        <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
-      </span>
+{#if mobileLayout}
+  <!-- The row reaches both screen edges, so a chip cut off at one shows that more lie beyond it. -->
+  <div
+    bind:this={row}
+    class="-mx-3 scroll-px-10 overflow-x-auto overflow-y-hidden overscroll-x-contain"
+    role="group"
+    aria-label={t("quickNotes.title")}
+    {@attach touchHoldScrollGuard}
+  >
+    <div class="relative flex min-h-11 w-max items-center gap-1 px-3">
+      {@render chips()}
     </div>
   </div>
-</div>
+{:else}
+  <div
+    bind:this={row}
+    class="relative flex min-w-0 flex-1 items-center gap-1"
+    role="group"
+    aria-label={t("quickNotes.title")}
+  >
+    {@render chips()}
+    {#if hiddenCount > 0}
+      <button
+        bind:this={moreButton}
+        type="button"
+        class="{quickNoteChipClass(mobileLayout, selectedHidden)} gap-1"
+        style="--tag-bg: {moreColors.bg}; --tag-fg: {moreColors.text};"
+        aria-label={t("quickNotes.tag.hiddenCount", hiddenCount)}
+        title={t("quickNotes.tag.hiddenCount", hiddenCount)}
+        aria-haspopup="dialog"
+        aria-expanded={overflowOpen}
+        onclick={() => void toggleOverflow()}
+      >
+        <span class="tabular-nums">{moreLabel(hiddenCount)}</span>
+        <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    {/if}
+
+    <!-- Chips measured at their natural width decide how many fit; the clip keeps the copies out of the layout. -->
+    <div class="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true" inert>
+      <div bind:this={measurer} class="flex w-max gap-1">
+        {#each tags as tag (tag.id)}
+          <span class={quickNoteChipClass(mobileLayout, false)} data-measure-tag><span class="truncate">{tag.name}</span></span>
+        {/each}
+        <span class="{quickNoteChipClass(mobileLayout, false)} gap-1" data-measure-more>
+          <span class="tabular-nums">{moreLabel(tags.length)}</span>
+          <ChevronDown class="size-3.5 shrink-0" strokeWidth={1.5} />
+        </span>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if allMenuOpen}
   <QuickNoteTagMenu
@@ -259,7 +295,6 @@
     {tags}
     {selectedTagId}
     {theme}
-    {mobileLayout}
     canMove={!moving}
     onSelect={(tagId) => { closeOverflow(true); onSelect(tagId); }}
     {onRename}

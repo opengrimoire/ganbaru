@@ -4,6 +4,11 @@ export const SORTABLE_DRAG_THRESHOLD = 4;
 /** How long a dropped item takes to settle into its slot, and how long its siblings take to slide aside. */
 export const SORTABLE_DRAG_SETTLE_MS = 180;
 
+/** Distance from a scroller's edge, in CSS pixels, within which a drag scrolls it. */
+const AUTO_SCROLL_ZONE_PX = 48;
+/** How far a drag at the very edge scrolls in one animation frame, in CSS pixels. */
+const AUTO_SCROLL_MAX_STEP_PX = 10;
+
 /**
  * An item's place along its list's axis, in CSS pixels from the start of the list: its top and height in a vertical
  * list, its left edge and width in a horizontal one.
@@ -68,6 +73,19 @@ export function sortableDragShift(slots: readonly SortableSlot[], index: number,
   const step = own.size + sortableGap(slots, source);
   if (source < target && index > source && index <= target) return -step;
   if (target < source && index >= target && index < source) return step;
+  return 0;
+}
+
+/**
+ * Return how far one animation frame scrolls a scroller spanning `start` to `end` while the pointer is at `position`:
+ * nothing away from its edges, and faster the closer the pointer is to one, or past it.
+ */
+export function sortableDragScrollStep(position: number, start: number, end: number): number {
+  const zone = Math.min(AUTO_SCROLL_ZONE_PX, (end - start) / 2);
+  if (zone <= 0) return 0;
+  const step = (distance: number): number => Math.ceil(AUTO_SCROLL_MAX_STEP_PX * Math.min(1, 1 - distance / zone));
+  if (position - start < zone) return -step(position - start);
+  if (end - position < zone) return step(end - position);
   return 0;
 }
 

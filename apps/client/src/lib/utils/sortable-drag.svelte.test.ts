@@ -7,13 +7,14 @@ import { TOUCH_LONG_PRESS_MS } from "./touch-hold";
 
 const ITEM_SIZE = 60;
 const CROSS_SIZE = 40;
+const SCROLLER_SIZE = 150;
 
 let list: HTMLElement;
 let commits: [string, number][];
 let cleanups: (() => void)[];
 
 /** Render one evenly spaced item per id along `axis`, each pressed directly, and return the drag. */
-function mountList(ids: string[], axis: SortableAxis, onHoldRelease?: (id: string) => void) {
+function mountList(ids: string[], axis: SortableAxis, onHoldRelease?: (id: string) => void, scroller?: HTMLElement) {
   const drag = createSortableDrag({
     getIds: () => ids,
     commit: (id, targetIndex) => {
@@ -22,6 +23,7 @@ function mountList(ids: string[], axis: SortableAxis, onHoldRelease?: (id: strin
     touchHold: true,
     onHoldRelease,
     axis,
+    scroller: scroller && (() => scroller),
   });
   for (const id of ids) {
     const item = document.createElement("button");
@@ -34,8 +36,9 @@ function mountList(ids: string[], axis: SortableAxis, onHoldRelease?: (id: strin
   }
   flushSync();
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this === scroller) return DOMRect.fromRect({ x: 0, y: 0, width: SCROLLER_SIZE, height: CROSS_SIZE });
     const index = [...list.children].indexOf(this);
-    const start = index < 0 ? 0 : index * ITEM_SIZE;
+    const start = (index < 0 ? 0 : index * ITEM_SIZE) - (scroller?.scrollLeft ?? 0);
     const size = index < 0 ? ITEM_SIZE * ids.length : ITEM_SIZE;
     return axis === "x"
       ? DOMRect.fromRect({ x: start, y: 0, width: size, height: CROSS_SIZE })
@@ -127,6 +130,29 @@ describe("sortable drag along a row", () => {
     await settle();
 
     expect(commits).toEqual([["a", 1]]);
+  });
+});
+
+describe("sortable drag in a scrolling row", () => {
+  it("scrolls the row while the finger holds an item at its edge, so the item reaches slots out of view", async () => {
+    const scroller = document.createElement("div");
+    mountList(["a", "b", "c", "d", "e"], "x", undefined, scroller);
+
+    pointer(item("b"), "pointerdown", 110, 20, "touch");
+    await vi.advanceTimersByTimeAsync(TOUCH_LONG_PRESS_MS + 100);
+    expect(scroller.scrollLeft).toBe(0);
+
+    pointer(window, "pointermove", 148, 20, "touch");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(scroller.scrollLeft).toBeGreaterThan(ITEM_SIZE * 2);
+
+    pointer(window, "pointerup", 148, 20, "touch");
+    const released = scroller.scrollLeft;
+    await settle();
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(scroller.scrollLeft).toBe(released);
+    expect(commits).toEqual([["b", 4]]);
   });
 });
 

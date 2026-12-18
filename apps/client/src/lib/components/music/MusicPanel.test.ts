@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { mount, tick, unmount } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { localFileSourceFromPath } from "$lib/music/sources";
 import { emptyMusicSkipBreakdown } from "$lib/music/playlists/playback";
 import { getMusicPlayer } from "$lib/stores/music-player.svelte";
@@ -76,6 +76,11 @@ function matchMediaStub(query: string): MediaQueryList {
 }
 
 describe("MusicPanel", () => {
+  // The builder loads on demand, and transforming its modules for the first time can outlast a wait on a busy machine.
+  beforeAll(async () => {
+    await import("$lib/components/music/MusicPlaylistBuilderPage.svelte");
+  }, 60_000);
+
   let target: HTMLDivElement | undefined;
   let component: ReturnType<typeof mount> | undefined;
 

@@ -125,10 +125,10 @@ describe("Notes row actions on touch", { timeout: 20_000 }, () => {
     expect(row("Duplicate")).toBeDefined();
     expect(sheet()?.style.minHeight).toBe("");
 
-    row("Move to")?.click();
+    row("Move into note")?.click();
     await searchField();
     expect(row("Duplicate")).toBeUndefined();
-    expect(sheet()?.querySelector("[data-action-sheet-back]")?.textContent?.trim()).toBe("Move to");
+    expect(sheet()?.querySelector("[data-action-sheet-back]")?.textContent?.trim()).toBe("Move into note");
     expect(sheet()?.getAttribute("style")).toContain(`${MENU_HEIGHT}px`);
 
     sheet()?.querySelector<HTMLButtonElement>('[role="option"]')?.click();
@@ -139,7 +139,7 @@ describe("Notes row actions on touch", { timeout: 20_000 }, () => {
   it("goes back to the actions on Escape in the destination search, and closes on the next one", async () => {
     mountPage(vi.fn());
     await openActions();
-    row("Move to")?.click();
+    row("Move into note")?.click();
     const input = await searchField();
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await tick();

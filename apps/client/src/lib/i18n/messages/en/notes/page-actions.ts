@@ -3,7 +3,7 @@ export const pageActions = {
   renamePage: "Rename note",
   duplicatePage: "Duplicate",
   duplicatePageTitle: (title: string) => `Copy of ${title}`,
-  movePageTo: "Move to",
+  movePageTo: "Move into note",
   noPageMoveTargets: "No destinations",
   movePageToTarget: (title: string) => `Move note to ${title}`,
   movePageToFolder: "Move to folder",

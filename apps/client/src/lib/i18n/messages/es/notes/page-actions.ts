@@ -6,7 +6,7 @@ export const pageActions = {
   renamePage: "Renombrar nota",
   duplicatePage: "Duplicar",
   duplicatePageTitle: (title: string) => `Copia de ${title}`,
-  movePageTo: "Mover a",
+  movePageTo: "Mover dentro de una nota",
   noPageMoveTargets: "No hay destinos",
   movePageToTarget: (title: string) => `Mover nota a ${title}`,
   movePageToFolder: "Mover a carpeta",

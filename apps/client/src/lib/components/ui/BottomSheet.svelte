@@ -187,8 +187,8 @@
 <style>
   /* The visible viewport above the keyboard; the sheet rests on its bottom edge, clear of the system navigation. */
   .bottom-sheet-frame { left:var(--visual-viewport-offset-left); top:var(--visual-viewport-offset-top); width:var(--visual-viewport-width); height:var(--visual-viewport-height); padding:calc(var(--safe-area-top) + 2.5rem) var(--safe-area-right) 0 var(--safe-area-left); }
-  /* A sheet leaves most of the screen readable, so it dims less than a centered dialog. */
-  .bottom-sheet-backdrop { background-color:var(--sheet-backdrop); }
+  /* A sheet leaves most of the screen readable, so it dims less than a centered dialog. Its own compositor layer keeps the dimming even: without one, Android WebView rounds the blend differently across the page and shows a band one shade lighter. */
+  .bottom-sheet-backdrop { background-color:var(--sheet-backdrop); will-change:opacity; }
   /* The two solid shadows continue the sheet under a hiding keyboard, as keyboard-skirt does; the halfway one fills the gap below a sheet shorter than the keyboard. */
   /* A sheet spans the screen width, past the side margin of floating surfaces, and its rows take the note text size, a full touch height, and the note text side margin. */
   .bottom-sheet { max-width:none; max-height:100%; padding-bottom:var(--safe-area-bottom); border-inline:0; --panel-font-size:var(--paragraph-font-size); --panel-detail-font-size:calc(var(--paragraph-font-size) * 0.875); --panel-row-height:3rem; font-size:var(--panel-font-size); box-shadow:var(--floating-shadow), 0 calc(var(--keyboard-skirt-height) / 2) 0 0 var(--popover), 0 var(--keyboard-skirt-height) 0 0 var(--popover); }

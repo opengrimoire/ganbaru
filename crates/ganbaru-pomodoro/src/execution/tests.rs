@@ -28,6 +28,7 @@ fn phase_consumers_cannot_renew_past_accepted_deadlines() {
         phase_deadline_ms: Some(1500),
         event_deadline_ms: Some(2000),
         remaining_ms: 500,
+        phase_duration_ms: 1500,
         valid_until_ms: 16000,
     };
     assert_eq!(effect.effective_valid_until_ms(), 1500);

@@ -556,28 +556,28 @@ describe("evaluateDistractionsUrl", () => {
     },
   );
 
-  it("blocks porn category keyword matches in domains", () => {
+  it("blocks NSFW category keyword matches in domains", () => {
     const decision = evaluateDistractionsUrl("https://example-porn-site.test/watch", config({
       mode: "blacklist",
-      blockedCategories: categoryRulesWith("porn"),
+      blockedCategories: categoryRulesWith("nsfw"),
     }));
     expect(decision.blocked).toBe(true);
-    expect(decision.matchedRule).toBe("category: Porn");
+    expect(decision.matchedRule).toBe("category: NSFW");
   });
 
-  it("blocks porn category keyword matches in reddit subreddit names", () => {
+  it("blocks NSFW category keyword matches in reddit subreddit names", () => {
     const decision = evaluateDistractionsUrl("https://old.reddit.com/r/gwstories/comments/123/title", config({
       mode: "blacklist",
-      blockedCategories: categoryRulesWith("porn"),
+      blockedCategories: categoryRulesWith("nsfw"),
     }));
     expect(decision.blocked).toBe(true);
-    expect(decision.matchedRule).toBe("category: Porn");
+    expect(decision.matchedRule).toBe("category: NSFW");
   });
 
-  it("ignores reddit post titles for porn category keyword matching", () => {
+  it("ignores reddit post titles for NSFW category keyword matching", () => {
     const decision = evaluateDistractionsUrl("https://reddit.com/r/productivity/comments/123/nsfw_post_title", config({
       mode: "blacklist",
-      blockedCategories: categoryRulesWith("porn"),
+      blockedCategories: categoryRulesWith("nsfw"),
     }));
     expect(decision.blocked).toBe(false);
     expect(decision.matchedRule).toBeNull();

@@ -24,6 +24,10 @@ pub(super) fn committed_effect(
         phase_deadline_ms: snapshot.phase_deadline_ms,
         event_deadline_ms: snapshot.run.as_ref().map(|run| run.planned_end_ms),
         remaining_ms: snapshot.remaining_ms,
+        phase_duration_ms: snapshot
+            .segment
+            .as_ref()
+            .map_or(0, |segment| segment.chosen_duration_ms),
         valid_until_ms: now_ms.saturating_add(super::EFFECT_LEASE_MS).min(
             snapshot
                 .run

@@ -1,0 +1,219 @@
+:root {
+  color-scheme: light dark;
+  --background: #f4f4f7;
+  --card: #ffffff;
+  --foreground: #17171f;
+  --muted-foreground: #6f6f7a;
+  --track: rgb(23 23 31 / 12%);
+  --arc: rgb(23 23 31 / 72%);
+  --border: rgb(0 0 20 / 10%);
+  --button: #404048;
+  --button-foreground: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #27282a;
+    --card: #2e2f31;
+    --foreground: #ececf2;
+    --muted-foreground: #9c9ca8;
+    --track: rgb(255 255 255 / 14%);
+    --arc: rgb(255 255 255 / 80%);
+    --border: rgb(255 255 255 / 10%);
+    --button: #ececf2;
+    --button-foreground: #27282a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* The size never depends on the content, so the popup does not resize when an answer arrives. */
+html,
+body {
+  width: 272px;
+  height: 296px;
+  margin: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+
+body {
+  color: var(--foreground);
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px;
+}
+
+.session {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+}
+
+.session > * {
+  grid-area: 1 / 1;
+}
+
+.ring {
+  width: 144px;
+  height: 144px;
+  fill: none;
+  stroke-width: 6;
+}
+
+.ring-track {
+  stroke: var(--track);
+}
+
+.ring-arc {
+  stroke: var(--arc);
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+
+.session-text {
+  text-align: center;
+}
+
+.time {
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 36px;
+}
+
+.phase {
+  color: var(--muted-foreground);
+}
+
+.paused .ring-arc,
+.paused .time {
+  opacity: 0.5;
+}
+
+.site {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.site-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.site-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.site-text {
+  min-width: 0;
+}
+
+.site-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.site-status {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.site-status.blocked {
+  color: var(--foreground);
+}
+
+.limit {
+  margin-top: 10px;
+}
+
+.limit-track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--track);
+}
+
+.limit-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--arc);
+}
+
+.limit-text {
+  margin-top: 5px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+
+.notice {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.notice h1 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.notice p {
+  margin-top: 6px;
+  color: var(--muted-foreground);
+  text-wrap: balance;
+}
+
+.notice button {
+  height: 32px;
+  margin-top: 16px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--button);
+  color: var(--button-foreground);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+}
+
+.notice button:hover {
+  opacity: 0.9;
+}
+
+.notice button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

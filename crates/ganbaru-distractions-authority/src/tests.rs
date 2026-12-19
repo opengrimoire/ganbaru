@@ -11,6 +11,7 @@ fn active(phase: BlockingPhase, pause_reason: Option<PauseReason>) -> RuntimeAut
         run_id: "run-1".into(),
         occurrence_id: None,
         remaining_seconds: 60,
+        total_seconds: 1500,
     })
 }
 
@@ -45,7 +46,8 @@ fn valid_file() -> Value {
             "pauseReason": null,
             "runId": "run-1",
             "occurrenceId": null,
-            "remainingSeconds": 60
+            "remainingSeconds": 60,
+            "totalSeconds": 1500
         },
         "updatedAt": "2026-05-26T00:00:00.000Z",
         "validUntilMs": 1_000

@@ -76,7 +76,7 @@ fn fresh_vault_assembles_the_settings_defaults() {
             "streaming",
             "news",
             "sports",
-            "porn",
+            "nsfw",
             "gambling",
             "gaming",
             "shopping",

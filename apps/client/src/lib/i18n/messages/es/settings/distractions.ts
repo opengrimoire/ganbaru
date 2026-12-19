@@ -206,7 +206,7 @@ export const distractions = {
       streaming: "Streaming",
       news: "Noticias",
       sports: "Deportes",
-      porn: "Pornografía",
+      nsfw: "NSFW",
       gambling: "Apuestas",
       gaming: "Videojuegos",
       shopping: "Compras",

@@ -40,11 +40,11 @@ Phase and budget rules each follow their own freshness contract.
 - A phase snapshot expires at its accepted validity deadline, or when its published remaining time elapses, even if its heartbeat is fresh.
 - Budget snapshots come from native accounting. The host rejects an exhausted result whose limit configuration changed, whose local day ended, whose timestamp is in the future, or whose arithmetic is inconsistent.
 
-If the host is unavailable, the extension shows a disconnected state and stops enforcing at once. If the app stops publishing state, the host stops enforcing once the snapshot expires. The extension does not guess whether the browser, registration, app, or vault caused the failure.
+If the host is unavailable, the popup says that it cannot connect, and the extension stops enforcing at once. If the app stops publishing state, the host stops enforcing once the snapshot expires. The extension does not guess whether the browser, registration, app, or vault caused the failure.
 
 - Browser start triggers a fresh state request.
 - The extension polls every 30 seconds, so app start and phase changes arrive without a browser restart.
-- `Recheck now` flushes usage, refreshes state, and reevaluates tabs.
+- Opening the popup asks for fresh state. Open tabs are reevaluated when the phase or the rules changed.
 
 ## Block page
 
@@ -52,7 +52,14 @@ The block page is deliberately quiet. It shows the normalized host, the rule or 
 
 ## Popup
 
-The popup shows connection, active phase, remaining time, the most recent blocked host, and recheck or open-app actions. It is a status and recovery surface, not a second settings app.
+The popup answers two questions: how the session goes, and what happens with the current site. It is a status surface, not a second settings app.
+
+- A ring shows the phase and its remaining time. A paused session keeps its time, and an open app without a session shows an empty ring.
+- A card shows the site of the current tab, when the rules block it, and the usage limit with the least time left. Pages that are not websites have no card.
+- When the app is closed or the host does not answer, one message says what to do.
+- The session stays visible while website blocking is off.
+
+The popup reads this state through `get_page_state`. The host answers it without recording a block event. The popup follows the browser language (English or Spanish) and the browser light or dark preference.
 
 ## Safety allowlist
 

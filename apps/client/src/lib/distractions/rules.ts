@@ -8,7 +8,7 @@ export const DISTRACTIONS_CATEGORY_IDS = [
   "streaming",
   "news",
   "sports",
-  "porn",
+  "nsfw",
   "gambling",
   "gaming",
   "shopping",

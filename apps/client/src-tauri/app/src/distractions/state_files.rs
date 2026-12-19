@@ -147,6 +147,7 @@ fn accepted_phase(
         run_id: effect.run_id.clone()?,
         occurrence_id: effect.occurrence_id.clone(),
         remaining_seconds: effect.remaining_ms.max(0).saturating_add(999) / 1000,
+        total_seconds: effect.phase_duration_ms.max(0).saturating_add(999) / 1000,
     })
 }
 

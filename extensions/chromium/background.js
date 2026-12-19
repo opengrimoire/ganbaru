@@ -2,7 +2,6 @@ import { HOST_NAME } from "./host-config.js";
 import { createActiveUsageTracker } from "./active-usage.js";
 import { decisionUrl, hostFromUrl, isSupportedPageUrl } from "./page-url.js";
 
-const STATUS_STORAGE_KEY = "status";
 const BLOCKED_PAGE_STORAGE_PREFIX = "blockedPage:";
 const ACTIVE_USAGE_STORAGE_KEY = "activeUsage";
 const USAGE_IDLE_THRESHOLD_SECONDS = 60;
@@ -70,7 +69,12 @@ async function clearActiveUsage() {
   await activeUsageStore().remove(ACTIVE_USAGE_STORAGE_KEY);
 }
 
-async function updateStatus(status) {
+/**
+ * Rechecks the open tabs when the session or the rules changed since the last answer.
+ *
+ * @param {Record<string, unknown> | undefined} status Answer of the native host.
+ */
+function applyStatus(status) {
   const nextEnforcementStateKey = [
     status?.active === true ? "1" : "0",
     status?.paused === true ? "1" : "0",
@@ -82,21 +86,6 @@ async function updateStatus(status) {
     && (status?.connected === true || isActiveEnforcementPhase(status));
   lastEnforcementStateKey = nextEnforcementStateKey;
 
-  await chrome.storage.local.set({
-    [STATUS_STORAGE_KEY]: {
-      connected: status?.connected === true,
-      active: status?.active === true,
-      paused: status?.paused === true,
-      pauseReason: typeof status?.pauseReason === "string" ? status.pauseReason : null,
-      phase: typeof status?.phase === "string" ? status.phase : "inactive",
-      remainingSeconds: typeof status?.remainingSeconds === "number" ? status.remainingSeconds : null,
-      reason: typeof status?.reason === "string" ? status.reason : null,
-      rulesFingerprint: typeof status?.rulesFingerprint === "string" ? status.rulesFingerprint : null,
-      lastBlockedHost: typeof status?.lastBlockedHost === "string" ? status.lastBlockedHost : null,
-      matchedRuleName: typeof status?.matchedRuleName === "string" ? status.matchedRuleName : null,
-      updatedAt: new Date().toISOString(),
-    },
-  });
   if (shouldRecheckOpenTabs) {
     void recheckOpenTabs();
     void recheckBlockedPages();
@@ -106,7 +95,7 @@ async function updateStatus(status) {
 async function forceRecheckStatus() {
   await refreshActiveUsage({ forceFlush: true });
   const state = await sendNativeMessage({ type: "get_state" });
-  await updateStatus(state);
+  applyStatus(state);
   await Promise.all([
     recheckOpenTabs(),
     recheckBlockedPages(),
@@ -244,10 +233,7 @@ async function refreshBlockedPage(blockedPageId) {
     host,
     logEvent: false,
   });
-  await updateStatus({
-    ...decision,
-    lastBlockedHost: decision?.blocked ? host : null,
-  });
+  applyStatus(decision);
 
   const remainingSeconds = typeof decision?.remainingSeconds === "number"
     ? decision.remainingSeconds
@@ -320,10 +306,7 @@ async function decideAndRedirect(tabId, url) {
   if (typeof lastRedirectAtMs === "number" && Date.now() - lastRedirectAtMs < 3000) return;
 
   const decision = await sendNativeMessage({ type: "decide_url", url: decisionUrl(url), host });
-  await updateStatus({
-    ...decision,
-    lastBlockedHost: decision?.blocked ? host : null,
-  });
+  applyStatus(decision);
 
   if (!decision || decision.blocked !== true) return;
   recentRedirects.set(redirectKey, Date.now());
@@ -404,8 +387,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "get_status") {
     sendNativeMessage({ type: "get_state" })
-      .then(async (state) => {
-        await updateStatus(state);
+      .then((state) => {
+        applyStatus(state);
         sendResponse(state);
       });
     return true;
@@ -440,11 +423,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-void sendNativeMessage({ type: "get_state" }).then(updateStatus);
+void sendNativeMessage({ type: "get_state" }).then(applyStatus);
 void refreshActiveUsage();
 chrome.alarms.create("ganbaru-state-poll", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== "ganbaru-state-poll") return;
   void refreshActiveUsage({ forceFlush: true });
-  void sendNativeMessage({ type: "get_state" }).then(updateStatus);
+  void sendNativeMessage({ type: "get_state" }).then(applyStatus);
 });

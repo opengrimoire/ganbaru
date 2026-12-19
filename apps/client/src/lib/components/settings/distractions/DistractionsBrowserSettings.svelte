@@ -394,8 +394,8 @@
         return t("settings.distractions.browser.categoryLabel.news");
       case "sports":
         return t("settings.distractions.browser.categoryLabel.sports");
-      case "porn":
-        return t("settings.distractions.browser.categoryLabel.porn");
+      case "nsfw":
+        return t("settings.distractions.browser.categoryLabel.nsfw");
       case "gambling":
         return t("settings.distractions.browser.categoryLabel.gambling");
       case "gaming":

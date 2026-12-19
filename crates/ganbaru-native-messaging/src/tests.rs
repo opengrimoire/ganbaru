@@ -1323,6 +1323,12 @@ fn page_state_tells_a_closed_app_from_an_idle_one_and_a_phase_change() {
     let state = page_state_after(&ended, None, 2_000);
     assert_eq!(state.app, AppState::Changing);
     assert_eq!(state.session, None);
+
+    let mut expired_idle = page_snapshot(None);
+    if let Some(runtime) = expired_idle.runtime.as_mut() {
+        runtime.valid_until_ms = 0;
+    }
+    assert_eq!(page_state_after(&expired_idle, None, 0).app, AppState::Idle);
 }
 
 #[test]

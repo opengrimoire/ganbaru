@@ -95,7 +95,18 @@ pub(super) fn page_state_at(
     let app = match status.reason {
         None if session.is_some() => AppState::Session,
         None => AppState::Idle,
-        Some(InactiveReason::ValidityExpired) => AppState::Changing,
+        // An expired file that names no phase holds nothing to wait for.
+        Some(InactiveReason::ValidityExpired) => {
+            let ended_phase = snapshot
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.authority.active_phase());
+            if ended_phase.is_some() {
+                AppState::Changing
+            } else {
+                AppState::Idle
+            }
+        }
         Some(_) => AppState::Closed,
     };
     let site = host.map(|host| {

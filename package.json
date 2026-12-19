@@ -7,7 +7,6 @@
     "build": "turbo build",
     "clean:rust": "cargo clean",
     "build:native-host": "cargo build --bin ganbaru-native-messaging",
-    "setup:chromium-extension": "node apps/client/scripts/browser-extension/setup-dev-extension.mjs",
     "audit:deps": "pnpm audit --audit-level low",
     "audit:rust": "cargo audit",
     "audit": "pnpm -w run audit:deps && pnpm -w run audit:rust",

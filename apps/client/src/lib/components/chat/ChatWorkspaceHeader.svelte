@@ -207,7 +207,6 @@
   }
 
   function handleWindowPointerDown(event: PointerEvent): void {
-    if (mobilePresentation) return;
     const target = event.target;
     if (!(target instanceof Node)) return;
     if (navigatorOpen && !identityElement?.contains(target) && !navigatorPanelElement?.contains(target)) navigatorOpen = false;

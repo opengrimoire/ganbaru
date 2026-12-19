@@ -82,7 +82,6 @@
     mobileLayout = false,
     title = undefined,
     initialMobileAncestors = [],
-    onBack = undefined,
     onClose = undefined,
   }: {
     projectId: string | null;
@@ -102,7 +101,6 @@
     mobileLayout?: boolean;
     title?: string;
     initialMobileAncestors?: NotesMobileHierarchyLevel[];
-    onBack?: () => void;
     onClose?: () => void;
   } = $props();
 
@@ -368,10 +366,7 @@
       return;
     }
     const previous = mobileAncestors[mobileAncestors.length - 1];
-    if (!previous) {
-      onBack?.();
-      return;
-    }
+    if (!previous) return;
     mobileAncestors = mobileAncestors.slice(0, -1);
     mobileParent = previous.parent;
     mobileTitle = previous.title;
@@ -533,7 +528,7 @@
   $effect(() => {
     if (
       !mobileLayout
-      || (!onBack && mobileAncestors.length === 0 && !isCreatingFolder && !normalizedSearch)
+      || (mobileAncestors.length === 0 && !isCreatingFolder && !normalizedSearch)
     ) return;
     return activateNestedMobileBack?.(handleMobileBack);
   });
@@ -573,11 +568,11 @@
   <div class={cn("shrink-0", mobileLayout ? "border-b border-border/70 p-2" : "px-1.5 pt-1.5")}>
     {#if mobileLayout}
       <div class="flex min-h-14 items-center gap-1">
-        {#if onBack || mobileAncestors.length > 0}
+        {#if mobileAncestors.length > 0}
           <button
             type="button"
             class="flex min-h-12 min-w-12 items-center justify-center rounded-xl active:bg-accent"
-            aria-label={mobileAncestors.length > 0 ? t("notes.backToPages") : t("projects.navigator.backToProjects")}
+            aria-label={t("notes.backToPages")}
             onclick={handleMobileBack}
           >
             <ChevronLeft size={22} strokeWidth={iconStrokeWidth} aria-hidden="true" />

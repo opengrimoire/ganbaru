@@ -22,13 +22,13 @@ Startup shows one loading indicator until the database, Calendar, and Pomodoro r
 
 Projects, Notes, and Chat share one context model. On phones, the top bar starts with one round switcher that shows the picture of the current project, because a full group, project, and note path is not legible at phone width.
 
-- The switcher opens a full-height selector at the current level: sibling notes in Notes, the project channels in Chat, or the group projects otherwise.
-- The selector shows one hierarchy level at a time. Back moves toward the group root before it closes the selector.
+- The switcher opens a left sidebar that lists only projects, in groups. Selecting a project shows it in the current view.
+- Notes, channels, and direct messages are in the sidebar of their own view, not in the project sidebar.
 - The address pill names the open Chat channel, such as #general.
 
 The action row under the top bar holds only actions for the current view, and it collapses when it has none. Creation lives in the sidebars and views, not in this row. The exception is the Projects view switcher, because Projects has no sidebar list of views. Its bottom sheet lists the project views, ends with an Add view row, and lets the user rename, move, star, or remove each view. Project settings open from their own button in the row, and task settings from the view configuration button. A project's Notes and Chat views are the phone Notes and Chat workspaces scoped to that project, with the view switcher in their action row.
 
-Notes and Chat keep their sidebar as a side drawer beside the current view. The view and the drawer move together, as if they were one wide surface. The tab switcher moves the same way. The project switcher opens a sidebar of the same kind that lists only projects, in groups. Only the switcher opens it, because a swipe opens the sidebar of the view.
+Notes and Chat keep their sidebar as a side drawer beside the current view. The view and the drawer move together, as if they were one wide surface. The tab switcher moves the same way. The project sidebar moves the same way, but only the switcher opens it, because a swipe opens the sidebar of the view.
 
 - A swipe to the right on the view or the sidebar button opens the drawer, with search at the top.
 - A swipe to the left, a tap on the pushed view, or Back closes it.

@@ -719,7 +719,6 @@
             mobileLayout
             title={notesNavigatorTitle || selectedProject?.name}
             initialMobileAncestors={notesNavigatorAncestors}
-            onBack={() => { navigatorOpen = false; }}
             onClose={() => { navigatorOpen = false; }}
             onPageSelected={() => { navigatorOpen = false; }}
           />

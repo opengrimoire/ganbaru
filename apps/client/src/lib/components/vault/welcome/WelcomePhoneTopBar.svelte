@@ -34,14 +34,14 @@
 >
   <span class={BUTTON_CLASS}>
     <span class="grid place-items-center">
-      <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={MOBILE_CHROME_AVATAR_SIZE} />
+      <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={MOBILE_CHROME_AVATAR_SIZE} class="border-0!" />
     </span>
   </span>
   <span class="flex h-10 min-w-0 flex-1 items-center rounded-full bg-accent/55 px-3.5 font-medium">
     <span class="min-w-0 truncate">{place}</span>
   </span>
   <span class={BUTTON_CLASS}>
-    <span class="grid size-6 place-items-center rounded-[22%] border-[1.5px] border-current text-xs leading-none font-semibold tabular-nums">
+    <span class="grid size-6 place-items-center rounded-[22%] border-[1.25px] border-current text-xs leading-none font-semibold tabular-nums">
       {formatNumber(localization.locale, tabCount)}
     </span>
   </span>

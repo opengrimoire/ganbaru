@@ -122,7 +122,7 @@
     onclick={onOpenTabs}
     data-mobile-tabs-button
   >
-    <span class={cn("grid size-6 place-items-center rounded-[22%] border-[1.5px] border-current leading-none font-semibold tabular-nums transition-colors group-active:bg-accent/70", tabCount > MAX_COUNT_SHOWN ? "text-[0.533333rem]" : "text-xs")}>
+    <span class={cn("grid size-6 place-items-center rounded-[22%] border-[1.25px] border-current leading-none font-semibold tabular-nums transition-colors group-active:bg-accent/70", tabCount > MAX_COUNT_SHOWN ? "text-[0.533333rem]" : "text-xs")}>
       {tabCount > MAX_COUNT_SHOWN ? `${formatNumber(localization.locale, MAX_COUNT_SHOWN)}+` : formatNumber(localization.locale, tabCount)}
     </span>
   </button>

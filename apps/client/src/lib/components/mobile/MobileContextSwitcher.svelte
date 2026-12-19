@@ -32,5 +32,5 @@
   {onclick}
   class="group flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
 >
-  <span class="grid place-items-center transition-opacity group-active:opacity-70" aria-hidden="true">{@render icon()}</span>
+  <span class="grid place-items-center transition-opacity *:border-0! group-active:opacity-70" aria-hidden="true">{@render icon()}</span>
 </button>

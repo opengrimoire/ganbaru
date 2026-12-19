@@ -1,23 +1,34 @@
 # Notes clipboard interoperability
 
-Status: implemented with automated coverage. Acceptance in external applications remains pending.
+Status: implemented with automated coverage. Acceptance in external applications is pending.
+
+This document owns the clipboard contract of Notes: what copy writes, what paste accepts, and the known approximations and limits. It covers clipboard exchange only. SQLite stays authoritative. File import and export, managed assets, and working Markdown have separate workflows.
 
 ## Scope
 
-Notes writes readable Markdown in `text/plain` and semantic HTML in `text/html`, generated from the canonical model rather than editor CSS, for keyboard and menu copying, cross-block selections, whole blocks, and table-cell text. The receiving app chooses which representation to use. Native copy events provide both formats; menu copying falls back to Markdown alone when the webview lacks the rich asynchronous clipboard API. Failed writes leave cut content intact.
+Copy writes two representations, both generated from the canonical model, not from editor CSS:
 
-Text editors and document ranges accept sanitized HTML or Markdown. Table cells accept inline formatting and flatten block structure into text. Whole-block paste from a non-editable row is an internal graph operation; if another app replaces the system clipboard, that stale internal reference is discarded. Pasting a single web, email, or local Notes URL over selected prose links the existing words, while code and explicit plain-text paste stay literal.
+- Readable Markdown in `text/plain`
+- Semantic HTML in `text/html`
 
-This contract covers clipboard exchange only. SQLite remains authoritative, and file import and export, managed assets, and working Markdown have separate workflows.
+This applies to keyboard and menu copying, cross-block selections, whole blocks, and table-cell text. The receiving app chooses which representation to use. Native copy events provide both formats. When the webview lacks the rich asynchronous clipboard API, menu copying writes Markdown alone. A failed write leaves cut content intact.
+
+Paste rules:
+
+- Text editors and document ranges accept sanitized HTML or Markdown.
+- Table cells accept inline formatting and flatten block structure into text.
+- Whole-block paste from a non-editable row is an internal graph operation. When another app replaces the system clipboard, Notes discards that stale internal reference.
+- A single web, email, or local Notes URL pasted over selected prose links the existing words.
+- Code and explicit plain-text paste stay literal.
 
 ## References
 
-- [Obsidian basic syntax](https://obsidian.md/help/syntax) and [Obsidian Flavored Markdown](https://obsidian.md/help/obsidian-flavored-markdown): six heading levels, CommonMark and GFM, and no Markdown rendering inside HTML elements, which is why combined underline marks use nested semantic HTML.
+- [Obsidian basic syntax](https://obsidian.md/help/syntax) and [Obsidian Flavored Markdown](https://obsidian.md/help/obsidian-flavored-markdown): six heading levels, CommonMark and GFM, and no Markdown rendering inside HTML elements. For this reason, combined underline marks use nested semantic HTML.
 - [Obsidian callouts](https://obsidian.md/help/callouts) and [Obsidian HTML guidance](https://obsidian.md/help/html): foldable `+` and `-` callouts, and why `<details>` is not a reliable Markdown substitute.
-- [GFM](https://github.github.com/gfm/): table, task, and strikethrough syntax used for portable exchange.
+- [GFM](https://github.github.com/gfm/): table, task, and strikethrough syntax for portable exchange.
 - [Notion import](https://www.notion.com/help/import-data-into-notion), [keyboard shortcuts](https://www.notion.com/help/keyboard-shortcuts), and [content styling](https://www.notion.com/help/customize-and-style-your-content): supported structures, but no published clipboard format.
 
-Because Notion publishes no clipboard contract, toggle and heading handling were shaped by observed behavior: Notion copies toggles as nested bullets in plain text and drops the body of a closed `<details>` element on paste. Automated fixtures are synthetic semantic examples, not captured Notion or Obsidian payloads.
+Notion publishes no clipboard contract, so observed behavior shaped toggle and heading handling. Notion copies toggles as nested bullets in plain text. It drops the body of a closed `<details>` element on paste. Automated fixtures are synthetic semantic examples, not captured Notion or Obsidian payloads.
 
 ## Supported semantics
 
@@ -41,19 +52,21 @@ Because Notion publishes no clipboard contract, toggle and heading handling were
 | Cell text selections | Markdown and semantic inline HTML | Inline styles retained; multiple blocks flattened into the cell |
 | Partial/document selections | Selected UTF-16 ranges and hydrated offscreen content | Retained prefix/suffix, hierarchy, and undo/redo |
 
-Heading reconciliation applies only when the HTML and Markdown representations have equivalent text with the same heading count and corresponding heading text; it never shifts arbitrary website headings. When a foldable Markdown callout and styled HTML without a semantic `<details>` contain the same words, the Markdown structure wins.
+Heading reconciliation applies only when the HTML and Markdown representations have equivalent text, the same heading count, and matching heading text. It never shifts arbitrary website headings. When a foldable Markdown callout and styled HTML without a semantic `<details>` contain the same words, the Markdown structure wins.
 
-Pasting a toggle into the middle of text keeps the prefix and suffix in surrounding blocks, and a pasted closed toggle leaves focus on a visible block.
+A toggle pasted into the middle of text keeps the prefix and suffix in the surrounding blocks.
 
 ## Approximations and limits
 
-- Fonts, sizes, alignment, arbitrary CSS colors, and layout are not a cross-app fidelity guarantee. Notes emits and reads its own color metadata in HTML; external color palettes are not imported, and Markdown has no color syntax.
-- HTML preserves explicit blank blocks, repeated spaces, and tabs; Markdown consumers may collapse them.
-- Ordered lists use the Notes numbering model; HTML start values, reversed numbering, and custom task states are not kept.
-- GFM requires a header row, so a headerless table gains an empty header on Markdown export. Markdown cannot represent row-header flags or merged cells; merged HTML cells expand into a rectangle with content in the first cell. Nested and over-wide tables degrade to readable text.
-- There is no shared Markdown toggle syntax across Notion and Obsidian. Notes writes a nested bullet in plain text (Obsidian will read it as a list) and an open `<details>` in HTML so rich readers see the children, recording closed state in a Notes attribute that other apps may ignore. Plain-text callouts preserve only a leading emoji icon. Columns flatten into document order.
-- Relative paths have no shared vault base. Images keep their descriptions and source references as text; clipboard handling never downloads images, imports media bytes, or authorizes foreign paths.
-- Wikilinks, equations, highlights, footnotes, embeds, comments, relations, synced objects, foreign page identities, and plugin syntax have no general conversion; available text stays readable. Local note and database references resolve only in the same vault and fail visibly when the source is unavailable.
+- Fonts, sizes, alignment, arbitrary CSS colors, and layout have no cross-app fidelity guarantee. Notes emits and reads its own color metadata in HTML. It does not import external color palettes, and Markdown has no color syntax.
+- HTML preserves explicit blank blocks, repeated spaces, and tabs. Markdown consumers can collapse them.
+- Ordered lists use the Notes numbering model. Notes does not keep HTML start values, reversed numbering, or custom task states.
+- GFM requires a header row, so a headerless table gets an empty header on Markdown export. Markdown cannot represent row-header flags or merged cells. Merged HTML cells expand into a rectangle with the content in the first cell. Nested and over-wide tables degrade to readable text.
+- Notion and Obsidian share no Markdown toggle syntax. Notes writes a nested bullet in plain text, which Obsidian reads as a list. In HTML it writes an open `<details>`, so rich readers see the children. A Notes attribute records closed state, and other apps can ignore it.
+- Plain-text callouts preserve only a leading emoji icon. Columns flatten into document order.
+- Relative paths have no shared vault base. Images keep their descriptions and source references as text. Clipboard handling never downloads images, imports media bytes, or authorizes foreign paths.
+- Wikilinks, equations, highlights, footnotes, embeds, comments, relations, synced objects, foreign page identities, and plugin syntax have no general conversion. Their available text stays readable.
+- Local note and database references resolve only in the same vault. They fail visibly when the source is unavailable.
 - Rich HTML is sanitized and bounded to 128 KiB, plain text to 64 KiB, and structured paste to 101 blocks, with readable flattening where applicable.
 - Clipboard permissions, webview capabilities, the operating system, and receiving-app settings affect which formats are available.
 
@@ -61,4 +74,4 @@ Pasting a toggle into the middle of text keeps the prefix and suffix in surround
 
 Automated tests cover serialization and reparsing, heading reconciliation, links and unsafe markup, nested lists, toggles and foldable callouts, code fences, combined inline styles, tables, Unicode, whitespace, empty blocks, insertion boundaries, write failures, stale internal clipboard ownership, and undo/redo for toggle, table, and list paste.
 
-These tests establish behavior in Notes, not in every version of Notion or Obsidian. Use the [manual clipboard acceptance matrix](../testing/notes-editor.md#clipboard-export-interoperability), recording application versions, OS and webview, source and destination modes, clipboard formats, and observed differences, before claiming external-app acceptance.
+These tests establish behavior in Notes, not in every version of Notion or Obsidian. Before you claim external-app acceptance, run the [manual clipboard acceptance matrix](../testing/notes-editor.md#clipboard-export-interoperability). Record application versions, OS and webview, source and destination modes, clipboard formats, and observed differences.

@@ -1,10 +1,10 @@
 # Conformance
 
-Status: Reference. This audit tracks implementation coverage against the [iCalendar standards scope](../README.md#standards). It separates projection, preservation, export, editing, and test evidence. Compatibility means semantic preservation within documented parser limits, not byte-for-byte reproduction.
+Status: Reference. This audit tracks implementation coverage against the [iCalendar standards scope](../README.md#standards). It separates projection, preservation, export, editing, and test evidence.
 
 ## Status model
 
-Each entry considers:
+Each entry rates these aspects:
 
 - **Projected:** mapped into normalized calendar rows.
 - **Preserved:** retained in relational iCalendar storage.
@@ -18,18 +18,9 @@ Values: `yes` (implemented with direct test evidence), `partial` (implemented fo
 
 Audit date: 2026-08-30. Recurrence entries were rechecked against the native recurrence engine on 2026-10-04.
 
-Evidence:
+The audit covers the frontend parser, serializer, rule conversion, and import and export stores. It also covers native import, preservation, export snapshots, and the recurrence engine. The schema migrations and the fixtures in `apps/client/test-fixtures/ics/` complete the evidence.
 
-- Parser, serializer, types, and tests: `apps/client/src/lib/calendar/ics/`
-- Rule conversion: `apps/client/src/lib/calendar/rrule.ts`
-- Native recurrence engine: `crates/ganbaru-calendar/src/recurrence/`
-- Import and export stores: `apps/client/src/lib/stores/calendar/bulk-import.ts`, `import-export.ts`, `export-snapshot.ts`
-- Native import and preservation: `crates/ganbaru-calendar/src/import.rs`, `import/`
-- Native export snapshots: `crates/ganbaru-calendar/src/reads/`
-- Schema: `crates/ganbaru-db/migrations/`
-- Fixtures: `apps/client/test-fixtures/ics/`
-
-This is a source and test audit, not a claim that every legal RFC 5545 form has a fixture. The storage, import, and export behavior being audited is described in [preservation and export](../preservation-and-export.md).
+This is a source and test audit. It does not claim that every legal RFC 5545 form has a fixture. [Preservation and export](../preservation-and-export.md) describes the audited storage, import, and export behavior.
 
 ## Component summary
 
@@ -48,8 +39,8 @@ Details: [components and properties](./components-and-properties.md), and [seria
 
 ## Critical compatibility gaps
 
-- Sub-daily `FREQ` values and `BYSECOND`, `BYMINUTE`, and `BYHOUR` are narrowed silently on import and lost on export, because `RRULE` is regenerated from the projection. They survive only in preservation storage. This contradicts the preservation rule.
-- Object-level metadata beyond a single safe `METHOD` is not merged into export.
+- Import silently narrows sub-daily `FREQ` values and `BYSECOND`, `BYMINUTE`, and `BYHOUR`. Export loses them, because it regenerates `RRULE` from the projection. They survive only in preservation storage. This contradicts the preservation rule.
+- Export does not merge object-level metadata beyond a single safe `METHOD`.
 - Multiple or invalid object-level methods normalize to `METHOD:PUBLISH`.
 - Recurrence math does not evaluate custom `VTIMEZONE` transition rules.
 - `RDATE` and `EXDATE` value shapes are narrowed by projection; an `RDATE` with a different local time is preservation-only.

@@ -17,8 +17,8 @@
   /** A utility button's width and the gap between two, in pixels, as the title bar draws them. */
   const UTILITY_BUTTON_PX = 28;
   const UTILITY_GAP_PX = 2;
-  /** The utilities after the Focus ring: the sync devices control, Quick notes, Music, and Settings. */
-  const UTILITIES_AFTER_RING = 4;
+  /** The utilities after the Focus ring: the sync devices control, Quick notes, Music, notifications, and Settings. */
+  const UTILITIES_AFTER_RING = 5;
 
   /** The Focus ring's size and strokes in the title bar, for a scene that draws a running ring. */
   export const WELCOME_TITLE_RING_SIZE = ICON_SIZE + 0.5;
@@ -30,6 +30,7 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Bell from "@lucide/svelte/icons/bell";
   import Calendar from "@lucide/svelte/icons/calendar";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Plus from "@lucide/svelte/icons/plus";
@@ -46,8 +47,9 @@
 
   /**
    * A desktop welcome scene's title bar, drawn as the title bar draws it: the open tabs and the new tab button, then
-   * the Focus ring, the sync devices control, Quick notes, Music, and Settings. The theme switch is left out, since the welcome
-   * screens do not introduce it. A tab in the Novel project carries the project's icon beside the name of its place.
+   * the Focus ring, the sync devices control, Quick notes, Music, notifications, and Settings. The theme switch is left
+   * out, since the welcome screens do not introduce it. A tab in the Novel project carries the project's icon beside the
+   * name of its place.
    */
   let {
     height,
@@ -146,6 +148,7 @@
     <WelcomeTitleIcon icon={RefreshCw} />
     <WelcomeTitleIcon icon={StickyNote} open={quickNotesOpen} hovered={quickNotesHovered} cursor={quickNotesCursor} />
     <WelcomeTitleIcon icon={Music} open={musicOpen} hovered={musicHovered} cursor={musicCursor} />
+    <WelcomeTitleIcon icon={Bell} />
     <WelcomeTitleIcon icon={Settings} />
   </div>
 </div>

@@ -13,16 +13,23 @@ import {
   welcomeCursorHovered,
   welcomeCursorScriptOrdered,
   welcomeSwipeLength,
+  type WelcomeSwipeDrag,
 } from "./welcome-cursor";
 import { FILM_TAP_MS, filmPress } from "./welcome-film";
 import { PROJECTS_HOVER_LEAD_MS } from "./welcome-projects-scene";
+import { WELCOME_EXPLORER_EXPAND_TARGET, WELCOME_PHONE_AREA_TARGET, WELCOME_PHONE_PAGE_TARGET } from "./welcome-sidebar";
 import {
   NOTES_BEATS,
   NOTES_CAST,
   NOTES_CURSOR,
   NOTES_BOARD_TRACK_TARGET,
   NOTES_PAGE_CONTENT_TARGET,
-  NOTES_PHONE_NAVIGATOR_TARGET,
+  NOTES_EXPLORER_FOLDER_TARGET,
+  NOTES_SIDEBAR_CLOSE_SWIPE,
+  NOTES_SIDEBAR_OPEN_SWIPE,
+  notesExplorerExpanded,
+  notesSidebarFolderOpen,
+  notesSidebarShown,
   NOTES_SLASH_CALLOUT_TARGET,
   NOTES_SUBMENU_LIST_TARGET,
   NOTES_SUBMENU_TARGET,
@@ -56,7 +63,6 @@ import {
   notesNameCaretOn,
   notesNameDraft,
   notesNameFocused,
-  notesNavigatorFolderHighlighted,
   notesNavigatorFolderOpen,
   notesNavigatorOpen,
   notesNewRole,
@@ -368,6 +374,8 @@ describe("welcome notes scene", () => {
       ["notes-board-tab", B.boardTap],
       ["notes-quote-word", B.quoteMenuOpen],
       ["notes-context-quote", B.quotePick],
+      [WELCOME_EXPLORER_EXPAND_TARGET, B.explorerOpen],
+      [NOTES_EXPLORER_FOLDER_TARGET, B.explorerFolder],
     ]);
     for (const stop of clicks) {
       const press = stop.press;
@@ -413,18 +421,29 @@ describe("welcome notes scene", () => {
     expect(notesNavigatorOpen(B.navOpen)).toBe(true);
     expect(notesNavigatorFolderOpen(B.folderOpen - 1)).toBe(false);
     expect(notesNavigatorFolderOpen(B.folderOpen)).toBe(true);
-    expect(notesNavigatorOpen(B.end)).toBe(true);
-    expect(notesNavigatorFolderOpen(B.end)).toBe(true);
+    expect(notesNavigatorOpen(B.explorerOpen)).toBe(false);
     for (const elapsed of moments()) {
       if (notesNavigatorFolderOpen(elapsed)) expect(notesNavigatorOpen(elapsed)).toBe(true);
     }
   });
 
-  it("highlights the folder on a phone just before its tap, and taps the page's place and the folder on their beats", () => {
-    expect(notesNavigatorFolderHighlighted(B.folderOpen - PROJECTS_HOVER_LEAD_MS - 1)).toBe(false);
-    expect(notesNavigatorFolderHighlighted(B.folderOpen - PROJECTS_HOVER_LEAD_MS)).toBe(true);
-    expect(notesNavigatorFolderHighlighted(B.folderOpen)).toBe(false);
-    expect(notesTouches(B.navOpen - FILM_TAP_MS / 2).navigator).toBeGreaterThan(0);
+  it("opens the desktop explorer with a click on its rail, then unfolds the folder there", () => {
+    const clicks = NOTES_CURSOR.filter((stop) => stop.press).slice(-2);
+    expect(clicks.map((stop) => [stop.target, stop.press?.end])).toEqual([
+      [WELCOME_EXPLORER_EXPAND_TARGET, B.explorerOpen],
+      [NOTES_EXPLORER_FOLDER_TARGET, B.explorerFolder],
+    ]);
+    expect(notesExplorerExpanded(B.explorerOpen)).toBe(0);
+    expect(notesExplorerExpanded(clicks[1].depart)).toBe(1);
+    expect(notesSidebarFolderOpen(B.explorerFolder - 1, false)).toBe(false);
+    expect(notesSidebarFolderOpen(B.explorerFolder, false)).toBe(true);
+  });
+
+  it("uncovers the phone's sidebar for the folder's tap and covers it again before the scene ends", () => {
+    expect(notesSidebarShown(B.navOpen)).toBe(0);
+    expect(notesSidebarShown(B.folderOpen)).toBe(1);
+    expect(notesSidebarShown(B.end)).toBe(0);
+    expect(notesSidebarFolderOpen(B.folderOpen, true)).toBe(true);
     expect(notesTouches(B.folderOpen - FILM_TAP_MS / 2).folder).toBeGreaterThan(0);
   });
 
@@ -447,7 +466,8 @@ describe("welcome notes scene", () => {
     }
     expect(folder?.depart).toBeGreaterThanOrEqual(B.navOpen);
     expect(folder?.arrive).toBeLessThanOrEqual(B.folderOpen);
-    expect(welcomeCursorHovered(NOTES_CURSOR, B.end)).toBe("notes-nav-folder");
+    const rail = NOTES_CURSOR.find((stop) => stop.target === WELCOME_EXPLORER_EXPAND_TARGET);
+    expect(welcomeCursorHovered(NOTES_CURSOR, (rail?.depart ?? 0) - 10)).toBe("notes-nav-folder");
   });
 
   describe("phone touch", () => {
@@ -462,15 +482,16 @@ describe("welcome notes scene", () => {
       ["notes-quote-word", B.quotePress, B.quoteLift, B.scrollBackEnd],
       ["notes-context-paragraph", B.submenuOpen - FILM_TAP_MS, B.submenuOpen, B.quoteMenuOpen],
       ["notes-context-quote", B.quotePick - FILM_TAP_MS, B.quotePick, B.quoteScrollEnd],
-      [NOTES_PHONE_NAVIGATOR_TARGET, B.navOpen - FILM_TAP_MS, B.navOpen, B.navStart],
-      ["notes-nav-folder", B.folderOpen - FILM_TAP_MS, B.folderOpen, B.navOpen],
+      [NOTES_EXPLORER_FOLDER_TARGET, B.folderOpen - FILM_TAP_MS, B.folderOpen, NOTES_SIDEBAR_OPEN_SWIPE[0].move.end],
     ];
-    /** The page dragged down and back up, the board dragged sideways, and the submenu dragged up until Quote shows. */
+    /** The page dragged down and back up, the board dragged sideways, the submenu dragged up until Quote shows, and the page swiped off the sidebar and back. */
     const SWIPES: readonly WelcomeSwipeExpectation[] = [
       { content: NOTES_PAGE_CONTENT_TARGET, drags: NOTES_PAGE_DOWN_SCROLL.drags, scrolled: (elapsed) => (elapsed < B.scrollBackStart ? notesPageScroll(elapsed, true) : 1) },
       { content: NOTES_BOARD_TRACK_TARGET, drags: NOTES_BOARD_SCROLL.drags, scrolled: (elapsed) => notesBoardScroll(elapsed, true) },
       { content: NOTES_PAGE_CONTENT_TARGET, drags: NOTES_PAGE_BACK_SCROLL.drags, scrolled: (elapsed) => (elapsed < B.scrollBackStart ? 0 : 1 - notesPageScroll(elapsed, true)) },
       { content: NOTES_SUBMENU_LIST_TARGET, drags: NOTES_SUBMENU_SCROLL.drags, scrolled: (elapsed) => notesSubmenuScroll(elapsed, true) },
+      { content: WELCOME_PHONE_PAGE_TARGET, drags: NOTES_SIDEBAR_OPEN_SWIPE },
+      { content: WELCOME_PHONE_PAGE_TARGET, drags: NOTES_SIDEBAR_CLOSE_SWIPE },
     ];
 
     it("moves from place to place in order", () => {
@@ -496,7 +517,7 @@ describe("welcome notes scene", () => {
 
     it("swipes the page, the board, and the submenu where a person scrolls them, in place of the desktop pointer's wheel", () => {
       expectSwipes(NOTES_TOUCH, SWIPES);
-      expect(NOTES_TOUCH.filter((stop) => stop.holds).map((stop) => stop.target)).toEqual(["notes-page", "notes-board", "notes-page", NOTES_SUBMENU_TARGET]);
+      expect(NOTES_TOUCH.filter((stop) => stop.holds).map((stop) => stop.target)).toEqual(["notes-page", "notes-board", "notes-page", NOTES_SUBMENU_TARGET, WELCOME_PHONE_AREA_TARGET, WELCOME_PHONE_AREA_TARGET]);
     });
 
     it("presses exactly as the phone's taps, long press, and swipes show, with no two presses at once", () => {
@@ -520,10 +541,18 @@ describe("welcome notes scene", () => {
       const script = welcomeTimelineScript(timeline, NOTES_TOUCH);
       const slot = (key: NotesScrollKey) => welcomeTimelineSlot(timeline, key);
       const back = (elapsed: number) => elapsed >= (slot("pageBack")?.real.start ?? 0);
+      /** The sidebar's drags at the time the scrolls before them leave. */
+      const shifted = (drags: readonly WelcomeSwipeDrag[]): WelcomeSwipeDrag[] => {
+        const shift = timeline.end - B.end;
+        const move = (span: WelcomeSwipeDrag["press"]) => ({ start: span.start + shift, end: span.end + shift });
+        return drags.map((drag) => ({ press: move(drag.press), move: move(drag.move) }));
+      };
       const swipes: readonly WelcomeSwipeExpectation[] = [
         { content: NOTES_PAGE_CONTENT_TARGET, drags: slot("pageDown")?.drags ?? [], scrolled: (elapsed) => (back(elapsed) ? 1 : notesPageScroll(elapsed, true, timeline)) },
         { content: NOTES_BOARD_TRACK_TARGET, drags: slot("board")?.drags ?? [], scrolled: (elapsed) => notesBoardScroll(elapsed, true, timeline) },
         { content: NOTES_PAGE_CONTENT_TARGET, drags: slot("pageBack")?.drags ?? [], scrolled: (elapsed) => (back(elapsed) ? 1 - notesPageScroll(elapsed, true, timeline) : 0) },
+        { content: WELCOME_PHONE_PAGE_TARGET, drags: shifted(NOTES_SIDEBAR_OPEN_SWIPE) },
+        { content: WELCOME_PHONE_PAGE_TARGET, drags: shifted(NOTES_SIDEBAR_CLOSE_SWIPE) },
       ];
 
       it("splits each scroll into the drags its layout needs, and drops the submenu's when Quote already shows", () => {

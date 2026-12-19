@@ -1,0 +1,53 @@
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import { SIDE_DRAWER_PAGE_SHADE, SIDE_DRAWER_SIDEBAR_SHADE } from "$lib/mobile/side-drawer";
+  import { WELCOME_PHONE_AREA_TARGET, WELCOME_PHONE_PAGE_TARGET } from "$lib/vault/welcome-sidebar";
+  import { cn } from "$lib/utils";
+
+  /**
+   * A phone welcome scene's page with the drawers under it, drawn as the phone shell draws them: the page slides right
+   * to uncover the sidebar, or left to uncover the tabs, from the top of the screen down to the bottom bar.
+   */
+  let {
+    sidebar,
+    sidebarShown = 0,
+    tabs,
+    tabsShown = 0,
+    children,
+  }: {
+    sidebar: Snippet;
+    /** How far the sidebar is uncovered, from 0 to 1. */
+    sidebarShown?: number;
+    tabs?: Snippet;
+    /** How far the tabs are uncovered, from 0 to 1. */
+    tabsShown?: number;
+    children: Snippet;
+  } = $props();
+
+  /** The drawers' width, as the phone shell sizes them. */
+  const DRAWER_WIDTH = "min(85%, 22rem)";
+  const shown = $derived(Math.max(sidebarShown, tabsShown));
+  const shift = $derived(sidebarShown - tabsShown);
+</script>
+
+{#snippet drawer(content: Snippet, progress: number, end: boolean)}
+  <div class={cn("absolute inset-y-0 flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground", end ? "right-0" : "left-0", progress === 0 && "invisible")} style:width={DRAWER_WIDTH}>
+    {@render content()}
+    <span class="pointer-events-none absolute inset-0 bg-black will-change-[opacity]" style:opacity={SIDE_DRAWER_SIDEBAR_SHADE * (1 - progress)}></span>
+  </div>
+{/snippet}
+
+<div data-cursor={WELCOME_PHONE_AREA_TARGET} class="relative flex min-h-0 flex-1 overflow-hidden">
+  {@render drawer(sidebar, sidebarShown, false)}
+  {#if tabs}{@render drawer(tabs, tabsShown, true)}{/if}
+  <div
+    data-cursor={WELCOME_PHONE_PAGE_TARGET}
+    class="relative z-1 flex min-w-0 flex-1 flex-col bg-(--cal-bg)"
+    style:transform={shown > 0 ? `translateX(calc(${DRAWER_WIDTH} * ${shift}))` : undefined}
+  >
+    {@render children()}
+    {#if shown > 0}
+      <span class="pointer-events-none absolute inset-y-0 -inset-x-0.5 z-50 bg-black will-change-[opacity]" style:opacity={SIDE_DRAWER_PAGE_SHADE * shown}></span>
+    {/if}
+  </div>
+</div>

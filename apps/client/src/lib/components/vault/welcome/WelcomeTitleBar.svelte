@@ -9,6 +9,8 @@
     hovered?: boolean;
     /** The name the scene's pointer finds the tab by. */
     cursor?: string;
+    /** The tab group the tab is in: its name, empty while it has none, its colors, and whether the tab is its first. */
+    group?: { name: string; color: { bg: string; text: string }; start: boolean };
   }
 
   /** The tab strip's icon size and stroke, as the title bar draws them. */
@@ -110,7 +112,22 @@
                 : "text-sidebar-foreground/70",
           )}
         >
-          <span class="title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
+          {#if tab.group}
+            <span class="pointer-events-none absolute inset-x-1.5 bottom-0 h-0.5 rounded-full" style:background-color={tab.group.color.bg}></span>
+            {#if tab.group.start}
+              <span
+                class={cn(
+                  "ml-1.5 flex shrink-0 items-center justify-center",
+                  tab.group.name ? "h-4.5 max-w-24 rounded-sm px-1.5 text-xs font-semibold" : "size-2.5 rounded-full",
+                )}
+                style:background-color={tab.group.color.bg}
+                style:color={tab.group.color.text}
+              >
+                {#if tab.group.name}<span class="truncate">{tab.group.name}</span>{/if}
+              </span>
+            {/if}
+          {/if}
+          <span class={cn("title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1", tab.group?.start ? "pl-1.5" : "pl-3")}>
             {#if tab.place === null}
               <Calendar class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
             {:else}

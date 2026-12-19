@@ -164,8 +164,12 @@ export const vaultSetup = {
   chat: {
     headline: "Suma la IA solo cuando la quieras",
     sceneDescription:
-      "Una breve animación del chat en el proyecto Novela, donde se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain.",
+      "Una breve animación del chat en el proyecto Novela. La barra lateral se abre para mostrar los canales del proyecto y se vuelve a plegar. Luego se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde, y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain. Después, un clic derecho en la pestaña del canal la pone en un grupo de pestañas nuevo llamado Escritura, y la pestaña Personajes se une al grupo desde su propio menú.",
+    sceneDescriptionTouch:
+      "Una breve animación del chat en el proyecto Novela. Al deslizar la página a la derecha aparece la barra lateral con los canales del proyecto, y al tocar el canal general se vuelve a él. Luego se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde, y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain. Después, el hilo se cierra arrastrándolo hacia abajo, al deslizar la página a la izquierda aparecen las pestañas, y la pestaña Personajes se mantiene presionada y se suelta sobre la del canal para formar un grupo de pestañas llamado Escritura.",
     channel: "general",
+    channels: { research: "investigación", coverArt: "portada" },
+    tabGroup: "Escritura",
     roles: { claude: "Comentarios de la historia", codex: "Versiones del libro electrónico" },
     prompt: "lee el capítulo 2 y dime qué sabe Llain de Unnde.",
     searchQuery: "Llain",

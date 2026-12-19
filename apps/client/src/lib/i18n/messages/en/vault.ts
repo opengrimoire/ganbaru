@@ -156,8 +156,12 @@ export const vaultSetup = {
   chat: {
     headline: "Bring in AI only when you want it",
     sceneDescription:
-      "A short animation of Chat in the Novel project, where Opus is mentioned in a question about what Llain knows about Unnde and answers in the message's thread after reading chapter 2 and searching for Llain.",
+      "A short animation of Chat in the Novel project. The sidebar opens from its rail to show the project's channels, and folds back. Opus is then mentioned in a question about what Llain knows about Unnde, and answers in the message's thread after reading chapter 2 and searching for Llain. A right click on the channel's tab then puts it in a new tab group named Writing, and the Characters tab joins the group from its own menu.",
+    sceneDescriptionTouch:
+      "A short animation of Chat in the Novel project. Swiping the page to the right uncovers the sidebar with the project's channels, and tapping the general channel returns to it. Opus is then mentioned in a question about what Llain knows about Unnde, and answers in the message's thread after reading chapter 2 and searching for Llain. The thread is then dragged closed, swiping the page to the left uncovers the tabs, and the Characters tab is held and dropped onto the channel's to make a tab group named Writing.",
     channel: "general",
+    channels: { research: "research", coverArt: "cover-art" },
+    tabGroup: "Writing",
     roles: { claude: "Story feedback", codex: "Ebook builds" },
     prompt: "read chapter 2 and tell me what Llain knows about Unnde.",
     searchQuery: "Llain",

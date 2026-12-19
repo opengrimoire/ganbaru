@@ -759,8 +759,8 @@ mod tests {
         found.sort();
         assert!(plaintext.exists() && empty.exists());
         let mut removed = remove_unprotected_key_files(&directory).expect("scan");
-        assert_eq!(found, removed);
         removed.sort();
+        assert_eq!(found, removed);
         let mut expected = vec![empty.clone(), plaintext.clone()];
         expected.sort();
         assert_eq!(removed, expected);

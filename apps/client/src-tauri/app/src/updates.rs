@@ -168,8 +168,13 @@ enum UpdateInstallError {
     InstallInProgress,
     SignatureEncoding,
     MissingSignedFile,
-    VersionNotSigned { version: String, file: String },
+    VersionNotSigned {
+        version: String,
+        file: String,
+    },
     PackageUpdateUnavailable,
+    /// Only the Linux package update asks for administrator authentication.
+    #[cfg(target_os = "linux")]
     PackageAuthorizationNotStarted(String),
     PackageAuthorizationDismissed,
     PackageUpdateStopped(String),
@@ -195,6 +200,7 @@ impl std::fmt::Display for UpdateInstallError {
             Self::PackageUpdateUnavailable => {
                 formatter.write_str("this installation cannot update its package from the app")
             }
+            #[cfg(target_os = "linux")]
             Self::PackageAuthorizationNotStarted(error) => write!(
                 formatter,
                 "could not ask for administrator authentication: {error}"

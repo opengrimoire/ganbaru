@@ -88,7 +88,6 @@ export const vaultSetup = {
     },
     createGroup: "Create a group of projects",
     save: "Save projects",
-    newGroup: "New group",
     removeProject: (project: string) => project ? `Remove ${project}` : "Remove project",
     removeGroup: (group: string) => group ? `Remove group ${group}` : "Remove group",
     saveFailed: "Some projects could not be saved, so try again.",

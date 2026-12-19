@@ -99,11 +99,6 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     return row.projectId === null && !row.name.trim() && row.image === undefined && !row.icon?.shown;
   }
 
-  /** The groups a project can move to: the named ones, and its own even before it has a name. */
-  function groupChoices(project: OwnProjectRow): OwnGroupRow[] {
-    return groups.filter((group) => group.name.trim() !== "" || group.key === project.groupKey);
-  }
-
   /** Keeps exactly one empty row to type into at the end of every section. */
   function addTrailingRows(): void {
     for (const groupKey of [null, ...groups.map((group) => group.key)]) {
@@ -487,7 +482,6 @@ export function createOwnProjectsEditor(store: OwnProjectsStore, deleteImage: (p
     clearFocus(): void { focusKey = null; },
     load,
     rowsOf,
-    groupChoices,
     isBlank,
     projectRow,
     groupRow,

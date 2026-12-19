@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  import { tick, type Snippet } from "svelte";
+  import { tick } from "svelte";
   import Crop from "@lucide/svelte/icons/crop";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -44,7 +44,6 @@
     onUseImageChange,
     onColorChange,
     onClose,
-    children,
   }: {
     anchor: HTMLElement;
     /** Names the panel, such as whose picture it edits. */
@@ -64,8 +63,6 @@
     onUseImageChange: (useImage: boolean) => void;
     onColorChange: (color: EventColor) => void;
     onClose: () => void;
-    /** More choices about what the picture stands for, after the color. */
-    children?: Snippet;
   } = $props();
 
   const { t } = getLocalization();
@@ -221,6 +218,5 @@
         onSelect={(slot) => onColorChange(slot)}
       />
     </div>
-    {@render children?.()}
   </div>
 </div>

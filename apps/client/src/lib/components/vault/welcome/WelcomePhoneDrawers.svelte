@@ -26,12 +26,14 @@
 
   /** The drawers' width, as the phone shell sizes them. */
   const DRAWER_WIDTH = "min(85%, 22rem)";
+  /** How far a drawer reaches under the page, so a page edge between two device pixels never shows the canvas beside it. */
+  const DRAWER_TUCK = "2px";
   const shown = $derived(Math.max(sidebarShown, tabsShown));
   const shift = $derived(sidebarShown - tabsShown);
 </script>
 
 {#snippet drawer(content: Snippet, progress: number, end: boolean)}
-  <div class={cn("absolute inset-y-0 flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground", end ? "right-0" : "left-0", progress === 0 && "invisible")} style:width={DRAWER_WIDTH}>
+  <div class={cn("absolute inset-y-0 flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground", end ? "right-0" : "left-0", progress === 0 && "invisible")} style:width={`calc(${DRAWER_WIDTH} + ${DRAWER_TUCK})`} style:padding-left={end ? DRAWER_TUCK : undefined} style:padding-right={end ? undefined : DRAWER_TUCK}>
     {@render content()}
     <span class="pointer-events-none absolute inset-0 bg-black will-change-[opacity]" style:opacity={SIDE_DRAWER_SIDEBAR_SHADE * (1 - progress)}></span>
   </div>
@@ -42,12 +44,13 @@
   {#if tabs}{@render drawer(tabs, tabsShown, true)}{/if}
   <div
     data-cursor={WELCOME_PHONE_PAGE_TARGET}
-    class="relative z-1 flex min-w-0 flex-1 flex-col bg-(--cal-bg)"
+    class="relative z-1 flex min-w-0 flex-1 flex-col overflow-hidden bg-(--cal-bg)"
     style:transform={shown > 0 ? `translateX(calc(${DRAWER_WIDTH} * ${shift}))` : undefined}
   >
     {@render children()}
+    <!-- The page clips its own shade, painted in the same layer, so the shade ends exactly at the page and leaves no line on the drawer. -->
     {#if shown > 0}
-      <span class="pointer-events-none absolute inset-y-0 -inset-x-0.5 z-50 bg-black will-change-[opacity]" style:opacity={SIDE_DRAWER_PAGE_SHADE * shown}></span>
+      <span class="pointer-events-none absolute inset-y-0 -inset-x-0.5 z-50 bg-black" style:opacity={SIDE_DRAWER_PAGE_SHADE * shown}></span>
     {/if}
   </div>
 </div>

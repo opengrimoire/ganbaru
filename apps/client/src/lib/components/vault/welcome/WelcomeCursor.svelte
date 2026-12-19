@@ -16,7 +16,9 @@
    * inside the drawing, and glides between them, so it lands on a control wherever the drawing lays it out. Once it
    * lands it stays put while the drawing scrolls or changes under it, unless its place follows an element it drags.
    * Elements laid out but hidden are not places it can go, and it fades away while it rests idle for a while. A place
-   * below the drawing is straight under where it leaves from, past the bottom edge, where the layer clips it.
+   * below the drawing is straight under where it leaves from, past the bottom edge, where the layer clips it. A
+   * place outside the drawing is an element of the screen around it, which the pointer heads for past the drawing's edge,
+   * or straight up while that element is not drawn.
    *
    * As a mouse pointer, a held button shows as a ring under a slightly smaller pointer, and it keeps the system's black
    * arrow with a white edge in every theme, as the real one does. As a phone's touch, it is a fingertip's soft circle
@@ -94,6 +96,29 @@
     return { x: origin?.x ?? width / 2, y: layerRect.height * scale + size };
   }
 
+  /** The zoom between the layer and the nearest element that also holds `element`. */
+  function zoomWithin(element: Element): number {
+    let zoom = 1;
+    for (let node: Element | null | undefined = layer; node && !node.contains(element); node = node.parentElement) {
+      zoom *= Number.parseFloat(getComputedStyle(node).zoom) || 1;
+    }
+    return zoom;
+  }
+
+  /**
+   * Where `stop`'s element of the surrounding screen is from the drawing, or a point straight above it while it is not
+   * drawn. Some engines measure a zoomed element in its own zoomed units, so the outer element's box is brought to the
+   * units the layer was measured in.
+   */
+  function outside(stop: WelcomeCursorStop, layerRect: DOMRect, scale: number): Point {
+    const element = document.querySelector(`[data-cursor~="${CSS.escape(stop.target)}"]`);
+    const rect = element?.getBoundingClientRect();
+    if (!element || !rect || rect.width === 0) return { x: origin?.x ?? width / 2, y: -size };
+    const unit = layerRect.width / (width * zoomWithin(element));
+    const [x, y] = stop.anchor ?? [0.5, 0.5];
+    return { x: ((rect.left + rect.width * x) * unit - layerRect.left) * scale, y: ((rect.top + rect.height * y) * unit - layerRect.top) * scale };
+  }
+
   $effect(() => {
     const { to, progress, held } = frame;
     const root = layer?.parentElement;
@@ -121,7 +146,7 @@
       return;
     }
     grip = null;
-    const target = to.below ? below(layerRect, scale) : locate(to, root, layerRect, scale);
+    const target = to.below ? below(layerRect, scale) : to.outside ? outside(to, layerRect, scale) : locate(to, root, layerRect, scale);
     if (target === null) return;
     const moving = origin !== null && !to.follow && progress < 1;
     position = moving && origin ? { x: origin.x + (target.x - origin.x) * progress, y: origin.y + (target.y - origin.y) * progress } : target;

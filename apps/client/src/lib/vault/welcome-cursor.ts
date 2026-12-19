@@ -67,6 +67,17 @@ export interface WelcomeCursorStop {
    * nothing there, and it never fades there, so it glides back up into view for its next place.
    */
   below?: boolean;
+  /**
+   * Whether the place is an element of the screen around the drawing, such as a button of the steps above it, rather
+   * than one inside. The pointer heads for the real element, and as below the drawing, the drawing clips it on the way,
+   * it hovers nothing there, and it never fades there.
+   */
+  outside?: boolean;
+}
+
+/** Whether a place is out of the drawing's view, below it or on the screen around it. */
+function outOfView(stop: WelcomeCursorStop): boolean {
+  return stop.below === true || stop.outside === true;
 }
 
 /** The places a scene's pointer goes, in order. The first is where it rests as the scene starts. */
@@ -89,7 +100,7 @@ export interface WelcomeCursorFrame {
   pressed: number;
   /** How far the pointer shows, from 0 to 1: it fades out while it rests idle between uses. */
   shown: number;
-  /** Whether the pointer has hidden while resting idle, or has gone out of view below the drawing, so it hovers nothing. */
+  /** Whether the pointer has hidden while resting idle, or has gone out of the drawing's view, so it hovers nothing. */
   away: boolean;
   /** The `data-cursor` name of the content a phone's finger holds and moves with at this moment, or null. */
   held: string | null;
@@ -523,7 +534,7 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
     ? welcomeCursorPresent({ ...to, hides: true }, Infinity, elapsed)
     : welcomeCursorPresent(to, next?.depart ?? Infinity, elapsed);
   const held = to.holds !== undefined && to.press && elapsed >= to.press.start && elapsed < to.press.end ? to.holds : null;
-  return { from, to, progress, glyph, pressed, shown, away: shown === 0 || (to.below === true && progress >= GLYPH_EDGE), held };
+  return { from, to, progress, glyph, pressed, shown, away: shown === 0 || (outOfView(to) && progress >= GLYPH_EDGE), held };
 }
 
 /**
@@ -531,11 +542,10 @@ export function welcomeCursorFrame(script: WelcomeCursorScript, elapsed: number)
  * moves, clicks, and other uses is long enough, it fades out once it has rested idle and fades back in just before it
  * is next used. After its last use it stays, so it fades out with the rest of the scene as the scene starts over,
  * unless its place says it hides. Where its place says it stays, it never hides between uses. A place it waits on
- * unseen keeps it hidden until it fades in for its next use. Below the drawing it never fades, as it is out of view
- * there.
+ * unseen keeps it hidden until it fades in for its next use. Out of the drawing's view it never fades.
  */
 function welcomeCursorPresent(stop: WelcomeCursorStop, leave: number, elapsed: number): number {
-  if (stop.below) return 1;
+  if (outOfView(stop)) return 1;
   const uses: WelcomeCursorSpan[] = [{ start: stop.depart, end: stop.arrive }, ...(stop.press ? [stop.press] : []), ...(stop.busy ?? [])];
   const idleFrom = Math.max(...uses.filter((use) => use.start <= elapsed).map((use) => use.end));
   const nextUse = Math.min(leave, ...uses.filter((use) => use.start > elapsed).map((use) => use.start));
@@ -579,10 +589,10 @@ export function welcomeCursorScriptOrdered(script: WelcomeCursorScript): boolean
   });
 }
 
-/** The `data-cursor` name of the place the pointer rests on at `elapsed`, as a hover sees it, or null while it travels, has hidden, or is below the drawing. */
+/** The `data-cursor` name of the place the pointer rests on at `elapsed`, as a hover sees it, or null while it travels, has hidden, or is out of the drawing's view. */
 export function welcomeCursorHovered(script: WelcomeCursorScript, elapsed: number): string | null {
   const { from, to, progress, away } = welcomeCursorFrame(script, elapsed);
   if (away) return null;
   if (progress >= GLYPH_EDGE) return to.target;
-  return from !== null && !from.below && progress <= 1 - GLYPH_EDGE ? from.target : null;
+  return from !== null && !outOfView(from) && progress <= 1 - GLYPH_EDGE ? from.target : null;
 }

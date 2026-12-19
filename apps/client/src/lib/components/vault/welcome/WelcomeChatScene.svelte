@@ -476,6 +476,9 @@
     headerHeight={TOP_BAR_H}
     channel={channelName}
     note={noteName}
+    channelPage={workspace}
+    pageWidth={canvasW}
+    pageHeight={canvasH - TOP_BAR_H - BOTTOM_BAR_H}
     group={tabGroup.members > 0 ? { title: phoneGroupName, color: tabGroupColor.bg } : null}
   />
 {/snippet}

@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { mobileWorkspaceSurface } from "./project-content";
+import { mobileProjectsStartSettled, mobileWorkspaceSurface } from "./project-content";
+
+describe("mobileProjectsStartSettled", () => {
+  it("waits for the projects and for the tab's own place", () => {
+    expect(mobileProjectsStartSettled(null)).toBe(false);
+    expect(mobileProjectsStartSettled({ loaded: false, loadFailed: false, restoring: true })).toBe(false);
+    expect(mobileProjectsStartSettled({ loaded: false, loadFailed: false, restoring: false })).toBe(false);
+    expect(mobileProjectsStartSettled({ loaded: true, loadFailed: false, restoring: true })).toBe(false);
+    expect(mobileProjectsStartSettled({ loaded: true, loadFailed: false, restoring: false })).toBe(true);
+  });
+
+  it("shows the view at once when the projects fail to load, so the failure and its retry are visible", () => {
+    expect(mobileProjectsStartSettled({ loaded: false, loadFailed: true, restoring: true })).toBe(true);
+  });
+});
 
 describe("mobileWorkspaceSurface", () => {
   it("shows the selected project's open Notes or Chat view inside its project tab", () => {

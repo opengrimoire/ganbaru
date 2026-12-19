@@ -39,7 +39,7 @@
   import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
   import { fingerprintOf, localDayFingerprint, ResumeReconcileGate } from "$lib/mobile/resume-gate";
   import { readMobileProjectPictures, saveMobileProjectPictures, type MobileProjectPicture } from "$lib/mobile/project-pictures";
-  import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
+  import { mobileProjectsStartSettled, mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
   import { drawnPictureIcon, pictureIconEmoji } from "$lib/profile/picture-icon";
@@ -298,26 +298,34 @@
   const topBarVisible = $derived(
     section === "projects" && (!projectSetupShown || workspaceTabs.tabs.length > 1 || sharedScopes.roots.length > 0),
   );
-  /** Whether the section shows its view, rather than a loader or an error. */
-  const surfaceShown = $derived(!loadError && Boolean(
-    showsCalendar ? CalendarSurface
-      : workspaceSurface === "projects" ? ProjectsSurface && projectViewComponents
-      : workspaceSurface === "notes" ? NotesSurface
-      : workspaceSurface === "chat" && ChatSurface,
-  ));
-  /** Whether a place's view component is loaded, so the place can mount. */
+  const projectsStartSettled = $derived(mobileProjectsStartSettled(projectsStore && {
+    loaded: projectsStore.loaded,
+    loadFailed: projectsStore.loadError !== null,
+    restoring: workspaceTabs.restoring,
+  }));
+  /** Stays true once the Projects view could show, so a later tab switch or retry keeps the view in place of a loader. */
+  let projectsStarted = $state(false);
+  $effect(() => {
+    if (projectsStartSettled) projectsStarted = true;
+  });
+  /** Whether a place can mount: its view component is loaded and, for Projects, the first project to show is known. */
   function placeReady(place: MobileKeptPlaceName): boolean {
     if (place === "calendar") return CalendarSurface !== null;
-    if (place === "projects") return ProjectsSurface !== null && projectViewComponents !== null;
+    if (place === "projects") {
+      return ProjectsSurface !== null && projectViewComponents !== null && (projectsStarted || projectsStartSettled);
+    }
     if (place === "notes") return NotesSurface !== null;
     return ChatSurface !== null;
   }
+  /** The bottom bar place the section asks for, whether or not it can show yet. */
+  const sectionPlace = $derived(showsCalendar ? "calendar" : workspaceSurface);
+  /** Whether the section shows its view, rather than a loader or an error. */
+  const surfaceShown = $derived(!loadError && isMobileKeptPlace(sectionPlace) && placeReady(sectionPlace));
   /** The bottom bar place on screen, with the props it shows with, or null when none is, as while project setup shows. */
   const shownPlace = $derived.by((): MobilePlaceEntry | null => {
     if (loadError || projectSetupShown) return null;
-    const place = showsCalendar ? "calendar" : workspaceSurface;
-    if (!isMobileKeptPlace(place) || !placeReady(place)) return null;
-    return { place, inProject: place !== "calendar" && projectContentOpen };
+    if (!isMobileKeptPlace(sectionPlace) || !placeReady(sectionPlace)) return null;
+    return { place: sectionPlace, inProject: sectionPlace !== "calendar" && projectContentOpen };
   });
   let placesBefore: MobilePlaceEntry[] = [];
   /** The mounted places, the shown one first: a place left stays mounted and hidden, so coming back rebuilds nothing. */

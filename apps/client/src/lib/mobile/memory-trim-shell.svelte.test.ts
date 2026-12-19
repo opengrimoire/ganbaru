@@ -29,6 +29,8 @@ async function switchTo(shell: MobileShell, name: "calendar" | "projects"): Prom
   if (!button) throw new Error(`no bottom bar button for ${name}`);
   button.click();
   flushSync();
+  // Projects first shows once its tab has restored its place, which waits on module loads as well as commands.
+  await vi.waitFor(() => expect(place(name)?.classList.contains("hidden")).toBe(false), { timeout: 10_000 });
   await waitForQuietIpc(shell.ipc);
 }
 

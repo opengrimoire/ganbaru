@@ -250,6 +250,9 @@ class MainActivity : TauriActivity() {
     // Edge to edge leaves the system free to veil the three-button navigation bar in white or black. The page paints the
     // color behind the buttons, and their light or dark look follows the theme, so the veil would only tint it.
     window.isNavigationBarContrastEnforced = false
+    // The system can also draw a hairline over the bar, which would split it from the page surface it continues.
+    @Suppress("DEPRECATION")
+    window.navigationBarDividerColor = Color.TRANSPARENT
     window.setBackgroundDrawable(ColorDrawable(storedWindowBackground()))
     applyOrientationPolicy(resources.configuration)
   }

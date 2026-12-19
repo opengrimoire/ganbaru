@@ -21,7 +21,8 @@
 
   /** Ends the line between the list's markers; a row draws no line. */
   const STEP_COUNT = 3;
-  const ROW_CLASS = "grid @min-[760px]:grid-cols-3 @min-[760px]:gap-x-6";
+  /** Each step takes the width of its content, and the steps shrink together when the three do not fit. */
+  const ROW_CLASS = "grid @min-[760px]:grid-cols-[repeat(3,auto)] @min-[760px]:justify-start @min-[760px]:gap-x-8";
 
   let {
     layout = "list",

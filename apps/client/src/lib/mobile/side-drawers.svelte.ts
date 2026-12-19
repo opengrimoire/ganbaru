@@ -5,6 +5,8 @@ import {
   SIDE_DRAWER_SETTLE_EASING,
   SIDE_DRAWER_SETTLE_MS,
   SIDE_DRAWER_SIDEBAR_SHADE,
+  SIDE_DRAWER_TRAVEL_EASING,
+  SIDE_DRAWER_TRAVEL_MS,
   settleSideDrawer,
   sideDrawerClaimsDrag,
   sideDrawerClosedDragSide,
@@ -72,6 +74,17 @@ interface PendingTouch {
   /** The drawer whose layer took the touch, or null for a touch on the page. */
   handle: SideDrawerHandle | null;
 }
+
+/** How long a drawer takes to ease into a rest, and along which curve. */
+interface SideDrawerEase {
+  duration: number;
+  easing: string;
+}
+
+/** Carries on from the finger's speed after a release. */
+const RELEASE_EASE: SideDrawerEase = { duration: SIDE_DRAWER_SETTLE_MS, easing: SIDE_DRAWER_SETTLE_EASING };
+/** Moves a drawer its owner opened or closed, which no finger has set in motion. */
+const TRAVEL_EASE: SideDrawerEase = { duration: SIDE_DRAWER_TRAVEL_MS, easing: SIDE_DRAWER_TRAVEL_EASING };
 
 /** Release samples kept for velocity; older ones fall outside the velocity window anyway. */
 const MAX_SAMPLES = 8;
@@ -180,14 +193,14 @@ export class SideDrawers {
     return Math.min(Math.max(offset * sideDrawerDirection(handle.side), 0), this.#width(handle));
   }
 
-  #paint(handle: SideDrawerHandle, reveal: number, mode: "drag" | "settle" | "rest", duration = SIDE_DRAWER_SETTLE_MS): void {
+  #paint(handle: SideDrawerHandle, reveal: number, mode: "drag" | "rest" | SideDrawerEase): void {
     const elements = handle.elements();
     const page = this.#page;
     const width = this.#width(handle);
     const direction = sideDrawerDirection(handle.side);
     const progress = sideDrawerProgress(reveal, width);
-    const transition = mode === "settle"
-      ? `transform ${duration}ms ${SIDE_DRAWER_SETTLE_EASING}, opacity ${duration}ms ${SIDE_DRAWER_SETTLE_EASING}`
+    const transition = typeof mode === "object"
+      ? `transform ${mode.duration}ms ${mode.easing}, opacity ${mode.duration}ms ${mode.easing}`
       : "none";
     const resting = mode === "rest";
     for (const element of [page, elements?.shade, elements?.clip, elements?.panel, elements?.panelShade]) {
@@ -212,6 +225,7 @@ export class SideDrawers {
 
   /** Ease `handle` to `target` from `from`, the reveal a finger released it at, or otherwise from where it is on screen. */
   #settleTo(handle: SideDrawerHandle, target: SideDrawerRest, from?: number): void {
+    const ease = from === undefined ? TRAVEL_EASE : RELEASE_EASE;
     const motion = this.#motion;
     if (from === undefined) {
       if (target === "closed" && motion.kind === "closed") return;
@@ -223,8 +237,7 @@ export class SideDrawers {
     }
     const width = this.#width(handle);
     const to = target === "open" ? width : 0;
-    const duration = prefersReducedMotion() ? 0 : SIDE_DRAWER_SETTLE_MS;
-    if (duration === 0 || from === to) {
+    if (prefersReducedMotion() || from === to) {
       this.#finish(handle, target);
       return;
     }
@@ -233,10 +246,10 @@ export class SideDrawers {
     this.#paint(handle, from, "drag");
     // Commit the start position before the transition so the browser eases from it.
     void handle.elements()?.clip.offsetWidth;
-    this.#paint(handle, to, "settle", duration);
+    this.#paint(handle, to, ease);
     settling.timer = setTimeout(() => {
       if (this.#motion === settling) this.#finish(handle, target);
-    }, duration);
+    }, ease.duration);
   }
 
   /** The drawer at `side` that may open now, if any. */

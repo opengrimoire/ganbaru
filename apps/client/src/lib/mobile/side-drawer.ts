@@ -15,10 +15,14 @@ export interface SideDrawerSample {
   time: number;
 }
 
-/** Duration of the drawer settling open or closed after a release or a button, in milliseconds. */
+/** Duration of the drawer settling open or closed after a release, in milliseconds. */
 export const SIDE_DRAWER_SETTLE_MS = BOTTOM_SHEET_SETTLE_MS;
 /** Curve of that settle, which carries on from the finger's speed and eases into place. */
 export const SIDE_DRAWER_SETTLE_EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+/** Duration of the drawer opening or closing from a button, a tap on the page, or Back, in milliseconds. */
+export const SIDE_DRAWER_TRAVEL_MS = 400;
+/** Curve of that travel, which starts from a standstill, so it eases in as well as out. */
+export const SIDE_DRAWER_TRAVEL_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 /** Release speed, in CSS pixels per millisecond, past which a flick decides the rest by its direction alone. */
 export const SIDE_DRAWER_FLING_VELOCITY = 0.4;
 /** Darkness over the sidebar while the page still covers it, fading as the drawer opens. */

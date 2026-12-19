@@ -154,7 +154,7 @@
 >
   <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">
     <p class="menu-label">{t("settings.profileIdentity.imageHeading")}</p>
-    <div class="flex min-h-(--panel-row-height) w-full min-w-0 items-center gap-2 px-2">
+    <label class="menu-item cursor-pointer">
       <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.useImage")}</span>
       <Switch
         size="compact"
@@ -162,7 +162,7 @@
         ariaLabel={t("settings.profileIdentity.useImage")}
         onChange={toggleUseImage}
       />
-    </div>
+    </label>
     <button type="button" class="menu-item" disabled={busy} onclick={() => { uploadRequested = false; onUpload(); }}>
       <ImagePlus strokeWidth={1.75} aria-hidden="true" />
       <span class="min-w-0 flex-1 truncate">
@@ -184,7 +184,7 @@
 
     {#if iconChoice}
       <p class="menu-label">{t("settings.profileIdentity.iconHeading")}</p>
-      <div class="flex min-h-(--panel-row-height) w-full min-w-0 items-center gap-2 px-2">
+      <label class="menu-item cursor-pointer">
         <span class="min-w-0 flex-1 truncate">{t("settings.profileIdentity.useIcon")}</span>
         <Switch
           size="compact"
@@ -192,7 +192,7 @@
           ariaLabel={t("settings.profileIdentity.useIcon")}
           onChange={(next) => toggleUseIcon(iconChoice, next)}
         />
-      </div>
+      </label>
       <!-- The picker wraps its button in a span, which takes the row's width. -->
       <div class="flex flex-col *:w-full">
         <PictureIconButton

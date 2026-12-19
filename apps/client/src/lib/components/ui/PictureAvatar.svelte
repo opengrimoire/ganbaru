@@ -53,7 +53,12 @@
   const ICON_SHARE = 0.62;
 
   const theme = getTheme();
-  let imageUrl = $state<string | null>(null);
+  /** The image of `imagePath`: none is wanted, its bytes are on the way, they are here, or they could not be read. */
+  type PictureImage = { status: "none" | "loading" | "failed" } | { status: "loaded"; url: string };
+  let image = $state.raw<PictureImage>({ status: "none" });
+  const imageUrl = $derived(image.status === "loaded" ? image.url : null);
+  /** Before the effect below first runs, a wanted image counts as on the way. */
+  const imagePending = $derived(image.status === "loading" || (image.status === "none" && imagePath !== null));
   let imageSize = $state({ width: 0, height: 0 });
   let imageRequestId = 0;
   let requestedPath: string | null = null;
@@ -80,16 +85,16 @@
     // A picture read again keeps showing until the new bytes are ready.
     if (path !== requestedPath) {
       requestedPath = path;
-      imageUrl = null;
+      image = { status: path ? "loading" : "none" };
       imageSize = { width: 0, height: 0 };
     }
     if (!path) return;
     void loadImageUrl(path)
       .then((url) => {
-        if (requestId === imageRequestId) imageUrl = url;
+        if (requestId === imageRequestId) image = { status: "loaded", url };
       })
       .catch(() => {
-        if (requestId === imageRequestId) imageUrl = null;
+        if (requestId === imageRequestId) image = { status: "failed" };
       });
   });
 
@@ -111,6 +116,7 @@
 <span
   class={["picture-avatar", className]}
   class:has-image={imageUrl !== null}
+  class:image-pending={imagePending}
   style:width={`${size}px`}
   style:height={`${size}px`}
   style:--picture-avatar-font-size={`${fontSize}px`}
@@ -131,11 +137,13 @@
       alt=""
       draggable="false"
       onload={(event) => {
-        const image = event.currentTarget;
-        if (!(image instanceof HTMLImageElement)) return;
-        imageSize = { width: image.naturalWidth, height: image.naturalHeight };
+        const element = event.currentTarget;
+        if (!(element instanceof HTMLImageElement)) return;
+        imageSize = { width: element.naturalWidth, height: element.naturalHeight };
       }}
     />
+  {:else if imagePending}
+    <!-- The tile stays plain, since the initials or the icon would show for a moment and then turn into the image. -->
   {:else if emoji !== null}
     <span class="emoji" style:font-size={`${Math.round(size * ICON_SHARE)}px`} aria-hidden="true">{emoji}</span>
   {:else if iconDrawing}
@@ -164,6 +172,10 @@
   /* A picture paints no color, so subpixel gaps at the rounded edge show the surface instead of the palette slot. */
   .picture-avatar.has-image {
     background: transparent;
+  }
+
+  .picture-avatar.image-pending {
+    background: color-mix(in srgb, var(--foreground) 10%, var(--card));
   }
 
   .picture-avatar .emoji {

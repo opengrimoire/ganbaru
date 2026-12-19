@@ -12,22 +12,25 @@
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
-  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
+  import type { MobileProjectPicture } from "$lib/mobile/project-pictures";
   import MobileTopBarLeading from "./MobileTopBarLeading.svelte";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
-  import { workspaceTabAddressLabel } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabAddressLabel, workspaceTabHasContextSwitcher } from "$lib/workspace-tabs/presentation";
 
   /**
    * The Projects section's bar, shaped like a phone browser's: the open view's context switcher, the active tab's
    * address, which turns into the search field when tapped, and the tab count that opens the tab switcher.
    */
   let {
+    project,
     SearchFieldSurface,
     searchFieldFailure,
     onRetrySearchField,
     onOpenTabs,
   }: {
+    /** The project the active tab is inside, or null when it is inside none or it is not known yet. */
+    project: MobileProjectPicture | null;
     /** The address field, or null until it loads. */
     SearchFieldSurface: MobileSearchFieldComponent | null;
     /** Why the address field could not load, or null. */
@@ -40,7 +43,6 @@
   const { t } = localization;
   const tabs = getWorkspaceTabs();
   const mobileBackStack = getMobileBackStack();
-  const leading = getMobileTopBarLeading();
 
   /**
    * Whether the address shows the search field. It opens when the person taps the address or a new tab asks for it,
@@ -52,7 +54,7 @@
   const activeTab = $derived(tabs.activeTab);
   const addressLabel = $derived(activeTab.location ? workspaceTabAddressLabel(activeTab, t) : t("titleBar.tab.newTab"));
   /** A new tab covers the last place, so the switcher of the view beneath it stays hidden. */
-  const showsLeading = $derived(activeTab.location !== null && leading.current !== null);
+  const showsLeading = $derived(workspaceTabHasContextSwitcher(activeTab));
   const tabCount = $derived(tabs.tabs.length);
   /** The most tabs the count square shows before it reads as that number and more. */
   const MAX_COUNT_SHOWN = 99;
@@ -92,7 +94,7 @@
   )}
   style="background-color: var(--cal-bg);"
 >
-  {#if showsLeading}<MobileTopBarLeading />{/if}
+  {#if showsLeading}<MobileTopBarLeading tab={activeTab} {project} />{/if}
   <div class="flex h-10 min-w-0 flex-1 items-center rounded-full bg-accent/55" data-mobile-address>
     {#if editing && SearchFieldSurface && address}
       <SearchFieldSurface focusRequest={address.focusRequest} listOpenTabs={false} phone />

@@ -7,6 +7,7 @@ import { chatPaneEvents } from "$lib/chat/pane-events";
 import { getChat } from "$lib/stores/chat.svelte";
 import { getPrivateConversations } from "$lib/stores/private-conversations.svelte";
 import MobileTopBarLeading from "$lib/components/mobile/MobileTopBarLeading.svelte";
+import { createWorkspaceTab, kindLocation } from "$lib/workspace-tabs/model";
 import ChatWorkspaceHeader from "./ChatWorkspaceHeader.svelte";
 
 const projectState = vi.hoisted(() => {
@@ -252,7 +253,10 @@ describe("ChatWorkspaceHeader", () => {
     flushSync();
     const target = document.createElement("div");
     document.body.append(target);
-    const component = mount(MobileTopBarLeading, { target });
+    const component = mount(MobileTopBarLeading, {
+      target,
+      props: { tab: createWorkspaceTab("tab-1", kindLocation("chat")), project: null },
+    });
     mounted.push({ target, component });
     flushSync();
     return target;

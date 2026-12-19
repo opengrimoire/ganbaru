@@ -13,6 +13,7 @@
   import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
   import MobileSideDrawer from "$lib/components/mobile/MobileSideDrawer.svelte";
   import { ensureDbUrl } from "$lib/api/db";
+  import { projectIconAssetUrl } from "$lib/api/project-icons";
   import { setSyncForeground } from "$lib/api/sync";
   import { savePhoneNotificationLabels } from "$lib/api/notifications";
   import { buildPhoneLabels } from "$lib/notifications/phone-labels";
@@ -37,9 +38,12 @@
   import { MobilePersistenceLifecycleController } from "$lib/mobile/persistence-lifecycle";
   import { browserIdleScheduler, DeferredSurfaceQueue, watchInteractionHolds } from "$lib/mobile/deferred-surfaces";
   import { fingerprintOf, localDayFingerprint, ResumeReconcileGate } from "$lib/mobile/resume-gate";
+  import { readMobileProjectPictures, saveMobileProjectPictures, type MobileProjectPicture } from "$lib/mobile/project-pictures";
   import { mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
+  import { drawnPictureIcon, pictureIconEmoji } from "$lib/profile/picture-icon";
+  import { loadLucideIconNode } from "$lib/projects/icons/lucide-node";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
   import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
@@ -58,8 +62,10 @@
   import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { getZoom } from "$lib/stores/zoom.svelte";
+  import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
   import { flushConfig } from "$lib/vault/config";
   import { sameTabLocation, tabProjectIds } from "$lib/workspace-tabs/model";
+  import { workspaceTabIconProjectId } from "$lib/workspace-tabs/presentation";
 
   type CalendarComponent = typeof import("$lib/components/calendar/CalendarView.svelte").default;
   type ProjectsComponent = typeof import("$lib/components/projects/ProjectsView.svelte").default;
@@ -234,6 +240,38 @@
       showSection("projects");
       return true;
     },
+  });
+
+  const vaultId = requireActiveVaultIdentity();
+  const keptProjectPictures = readMobileProjectPictures(vaultId);
+
+  /** A project's picture as the store has it, or as the last run left it until the store loads. */
+  function projectPicture(projectId: string | null): MobileProjectPicture | null {
+    if (projectId === null) return null;
+    if (projectsStore?.loaded) return projectsStore.projectById(projectId) ?? null;
+    return keptProjectPictures.find((picture) => picture.id === projectId) ?? null;
+  }
+
+  /** The project whose picture starts the top bar. */
+  const topBarProject = $derived(projectPicture(workspaceTabIconProjectId(workspaceTabs.activeTab)));
+
+  /** Reads the drawing of a picture into memory, so an avatar that shows it later starts with it. */
+  async function warmProjectPicture({ image, icon }: MobileProjectPicture): Promise<void> {
+    const iconName = drawnPictureIcon(icon, image?.shown ?? false);
+    if (image?.shown) await projectIconAssetUrl(image.path);
+    else if (iconName !== null && pictureIconEmoji(iconName) === null) await loadLucideIconNode(iconName);
+  }
+
+  const firstProject = untrack(() => topBarProject);
+  if (firstProject) {
+    void warmProjectPicture(firstProject).catch((error: unknown) => {
+      console.warn("Failed to read the top bar's project picture early", error);
+    });
+  }
+
+  $effect(() => {
+    if (!projectsStore?.loaded) return;
+    saveMobileProjectPictures(vaultId, tabProjectIds(workspaceTabs.tabs).map(projectPicture).filter((picture) => picture !== null));
   });
 
   const suspendInfo = $derived(pomodoro.suspendedAway);
@@ -1255,6 +1293,7 @@
     <div bind:this={drawerPageElement} class="flex min-h-0 flex-1 flex-col" data-mobile-drawer-page>
     {#if topBarVisible}
     <MobileTopBar
+      project={topBarProject}
       {SearchFieldSurface}
       {searchFieldFailure}
       onRetrySearchField={loadSearchField}

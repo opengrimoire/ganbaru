@@ -7,6 +7,7 @@ import { applyBlockUpdate } from "$lib/notes/blocks/factory";
 import { createProvisionalNotesPage } from "$lib/notes/pages/creation";
 import type { SidebarSortOrder } from "$lib/utils/sidebar-order";
 import MobileTopBarLeading from "$lib/components/mobile/MobileTopBarLeading.svelte";
+import { createWorkspaceTab, kindLocation } from "$lib/workspace-tabs/model";
 import NotesWorkspaceHeader from "./NotesWorkspaceHeader.svelte";
 
 const notesState = vi.hoisted(() => ({
@@ -165,7 +166,10 @@ describe("NotesWorkspaceHeader", () => {
     flushSync();
     const target = document.createElement("div");
     document.body.append(target);
-    const component = mount(MobileTopBarLeading, { target });
+    const component = mount(MobileTopBarLeading, {
+      target,
+      props: { tab: createWorkspaceTab("tab-1", kindLocation("notes")), project: null },
+    });
     mounted.push({ target, component });
     flushSync();
     return target;

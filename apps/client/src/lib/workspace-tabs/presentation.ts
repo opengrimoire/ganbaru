@@ -37,6 +37,15 @@ export function workspaceTabIconProjectId(tab: Pick<WorkspaceTab, "location">): 
   return !tab.location || tab.location.kind === "calendar" ? null : tab.location.projectId;
 }
 
+/**
+ * Whether the phone's top bar starts with a context switcher for a tab. Notes and Chat always have one and a project view
+ * has the project's, so its room is known before the view that supplies it loads.
+ */
+export function workspaceTabHasContextSwitcher(tab: Pick<WorkspaceTab, "location">): boolean {
+  if (!tab.location || tab.location.kind === "calendar") return false;
+  return tab.location.kind !== "projects" || tab.location.projectId !== null;
+}
+
 /** Localized name of a tab kind. */
 export function workspaceTabKindLabel(kind: View, t: Translate): string {
   if (kind === "calendar") return t("titleBar.tab.calendar");

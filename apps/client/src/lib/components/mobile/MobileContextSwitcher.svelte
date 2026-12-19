@@ -12,7 +12,8 @@
     /** Name of the current project, channel, or page, read aloud as the button's name. */
     title: string;
     expanded: boolean;
-    onclick: (event: MouseEvent) => void;
+    /** Opens the navigator; without it the button only shows the picture, as while the view loads. */
+    onclick?: (event: MouseEvent) => void;
     icon: Snippet;
     triggerElement?: HTMLButtonElement | null;
   } = $props();
@@ -30,6 +31,7 @@
   aria-haspopup="dialog"
   aria-expanded={expanded}
   {onclick}
+  disabled={!onclick}
   class="group flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
 >
   <span class="grid place-items-center transition-opacity *:border-0! group-active:opacity-70" aria-hidden="true">{@render icon()}</span>

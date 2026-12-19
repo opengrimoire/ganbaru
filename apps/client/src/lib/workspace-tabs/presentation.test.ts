@@ -7,6 +7,7 @@ import {
   workspaceTabFullLabel,
   workspaceTabGroupColorLabel,
   workspaceTabGroupLabel,
+  workspaceTabHasContextSwitcher,
   workspaceTabIcon,
   workspaceTabIconProjectId,
   workspaceTabKindIcon,
@@ -30,6 +31,17 @@ describe("workspace tab icons", () => {
     expect(workspaceTabIconProjectId({ location: { kind: "projects", projectId: "p", item: null } })).toBe("p");
     expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: null, item: page } })).toBeNull();
     expect(workspaceTabIconProjectId({ location: { kind: "calendar", projectId: "p", item: null } })).toBeNull();
+  });
+});
+
+describe("workspace tab context switcher", () => {
+  it("has one for Notes, Chat, and any tab inside a project, and none where there is no project to switch from", () => {
+    expect(workspaceTabHasContextSwitcher({ location: { kind: "projects", projectId: "p", item: null } })).toBe(true);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("notes") })).toBe(true);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("chat") })).toBe(true);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("projects") })).toBe(false);
+    expect(workspaceTabHasContextSwitcher({ location: kindLocation("calendar") })).toBe(false);
+    expect(workspaceTabHasContextSwitcher({ location: null })).toBe(false);
   });
 });
 

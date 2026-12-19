@@ -247,6 +247,9 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Edge to edge leaves the system free to veil the three-button navigation bar in white or black. The page paints the
+    // color behind the buttons, and their light or dark look follows the theme, so the veil would only tint it.
+    window.isNavigationBarContrastEnforced = false
     window.setBackgroundDrawable(ColorDrawable(storedWindowBackground()))
     applyOrientationPolicy(resources.configuration)
   }

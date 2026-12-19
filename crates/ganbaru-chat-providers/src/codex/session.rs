@@ -282,7 +282,7 @@ async fn route_server_request(
                 provenance.chat_turn_id,
                 CanonicalEvent::Unknown(UnknownEvent {
                     source_type: method.to_string(),
-                    summary: "Codex requested an unsupported client operation".to_string(),
+                    summary: "OpenAI requested an unsupported client operation".to_string(),
                     safe_payload: Some(VersionedJson {
                         schema_version: 1,
                         value: json!({ "keys": bounded_keys(object) }),
@@ -394,7 +394,7 @@ async fn deny_organizational_authority_escalation(
             provenance.provider_item_id.clone(),
             CanonicalEvent::RuntimeWarning(NotificationEvent {
                 code: "codex_organizational_authority_escalation_denied".to_string(),
-                title: "Codex authority expansion was denied".to_string(),
+                title: "OpenAI authority expansion was denied".to_string(),
                 detail: Some(
                     "The organizational assignment keeps its original channel, folder, network, and runtime boundaries."
                         .to_string(),
@@ -630,7 +630,7 @@ pub async fn resolve_codex_approval(
     else {
         restore_pending(pending_requests, pending)?;
         return Err(ChatError::invalid_transition(
-            "Codex request expects structured user input",
+            "OpenAI request expects structured user input",
         ));
     };
     let provider_decision = approval_decision(&request.decision);
@@ -641,7 +641,7 @@ pub async fn resolve_codex_approval(
         restore_pending(pending_requests, pending)?;
         return Err(ChatError::validation(
             "decision",
-            "Codex did not offer this approval decision",
+            "OpenAI did not offer this approval decision",
         ));
     }
     let response_payload = match response {
@@ -721,7 +721,7 @@ pub async fn resolve_codex_user_input(
     else {
         restore_pending(pending_requests, pending)?;
         return Err(ChatError::invalid_transition(
-            "Codex request expects an approval decision",
+            "OpenAI request expects an approval decision",
         ));
     };
     let answers = match build_user_input_answers(&request.answers, option_labels) {
@@ -821,7 +821,7 @@ async fn route_closed(resources: &CodexRouterResources) {
                     resources,
                     &state,
                     ProviderSessionState::Stopped,
-                    "Codex session stopped",
+                    "OpenAI session stopped",
                 )
             });
         let _ = emit_events(&resources.sink, event.map(|event| vec![event])).await;
@@ -846,10 +846,10 @@ async fn route_closed(resources: &CodexRouterResources) {
     }
     let error = ChatError::new(
         ChatErrorCode::TransportUnavailable,
-        "Codex app-server stream closed unexpectedly",
+        "OpenAI app-server stream closed unexpectedly",
         true,
     );
-    fail_session(resources, error, "Codex app-server stream closed", |_| {
+    fail_session(resources, error, "OpenAI app-server stream closed", |_| {
         Ok(None)
     })
     .await;
@@ -954,7 +954,7 @@ fn take_pending(
         .ok_or_else(|| {
             ChatError::new(
                 ChatErrorCode::NotFound,
-                "Codex provider request is no longer pending",
+                "OpenAI provider request is no longer pending",
                 true,
             )
         })
@@ -988,19 +988,19 @@ fn build_user_input_answers(
     for answer in answers {
         let labels = option_labels
             .get(&answer.question_id)
-            .ok_or_else(|| ChatError::validation("answers", "Codex question ID is not pending"))?;
+            .ok_or_else(|| ChatError::validation("answers", "OpenAI question ID is not pending"))?;
         let mut values = Vec::new();
         for option_id in &answer.selected_option_ids {
             let label = labels
                 .get(option_id)
-                .ok_or_else(|| ChatError::validation("answers", "Codex option was not offered"))?;
+                .ok_or_else(|| ChatError::validation("answers", "OpenAI option was not offered"))?;
             values.push(Value::String(label.clone()));
         }
         if let Some(free_form) = answer.free_form_text.as_deref() {
             if free_form.len() > MAX_REQUEST_TEXT_BYTES || free_form.contains('\0') {
                 return Err(ChatError::validation(
                     "answers",
-                    "Codex free-form answer exceeds the supported limit",
+                    "OpenAI free-form answer exceeds the supported limit",
                 ));
             }
             if !free_form.is_empty() {
@@ -1010,7 +1010,7 @@ fn build_user_input_answers(
         if values.is_empty() {
             return Err(ChatError::validation(
                 "answers",
-                "Codex question requires an answer",
+                "OpenAI question requires an answer",
             ));
         }
         output.insert(answer.question_id.clone(), json!({ "answers": values }));
@@ -1018,7 +1018,7 @@ fn build_user_input_answers(
     if output.len() != option_labels.len() {
         return Err(ChatError::validation(
             "answers",
-            "Every Codex question requires an answer",
+            "Every OpenAI question requires an answer",
         ));
     }
     Ok(output)
@@ -1115,7 +1115,7 @@ fn bounded_text(value: &str, max_bytes: usize) -> String {
 fn router_state_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Codex session router state is unavailable",
+        "OpenAI session router state is unavailable",
         false,
     )
 }
@@ -1123,7 +1123,7 @@ fn router_state_error() -> ChatError {
 fn protocol_error(field: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Codex server request field '{field}' is invalid"),
+        format!("OpenAI server request field '{field}' is invalid"),
         true,
     )
 }

@@ -119,7 +119,7 @@ impl CodexProviderDriver {
         if configuration.family_id.as_str() != "codex" {
             return Err(ChatError::validation(
                 "familyId",
-                "Codex driver requires the Codex provider family",
+                "OpenAI driver requires the OpenAI provider family",
             ));
         }
         let settings = CodexProviderSettings::parse(&configuration)?;
@@ -155,7 +155,7 @@ impl CodexProviderDriver {
     pub fn metadata_read() -> ProviderFamilyMetadataRead {
         ProviderFamilyMetadataRead {
             family_id: ProviderFamilyId::new("codex")
-                .expect("static Codex family ID must be valid"),
+                .expect("static OpenAI family ID must be valid"),
             display_name: crate::registry::CODEX_DISPLAY_NAME.to_string(),
             configuration_schema_version: 1,
             supported_platforms: vec![
@@ -180,14 +180,14 @@ impl CodexProviderDriver {
         let live = self.live.as_mut().ok_or_else(|| {
             ChatError::new(
                 ChatErrorCode::DriverUnavailable,
-                "Codex session is not running",
+                "OpenAI session is not running",
                 true,
             )
         })?;
         if &live.session_id != session_id {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Codex session identity does not match the active session",
+                "OpenAI session identity does not match the active session",
                 false,
             ));
         }
@@ -250,12 +250,7 @@ impl ProviderDriver for CodexProviderDriver {
 
     fn prompt_catalog(&self) -> ChatResult<Vec<ChatPromptCatalogEntry>> {
         Ok([
-            (
-                "/compact",
-                "Compact",
-                "Compact the active Codex context",
-                None,
-            ),
+            ("/compact", "Compact", "Compact the active context", None),
             (
                 "/goal",
                 "Goal",
@@ -336,7 +331,7 @@ impl ProviderDriver for CodexProviderDriver {
                 context,
             )
             .await?;
-            Ok(operation_receipt(context, "Codex thread renamed"))
+            Ok(operation_receipt(context, "OpenAI thread renamed"))
         })
     }
 
@@ -354,7 +349,7 @@ impl ProviderDriver for CodexProviderDriver {
                 context,
             )
             .await?;
-            Ok(operation_receipt(context, "Codex thread archived"))
+            Ok(operation_receipt(context, "OpenAI thread archived"))
         })
     }
 
@@ -372,7 +367,7 @@ impl ProviderDriver for CodexProviderDriver {
                 context,
             )
             .await?;
-            Ok(operation_receipt(context, "Codex thread deleted"))
+            Ok(operation_receipt(context, "OpenAI thread deleted"))
         })
     }
 
@@ -390,7 +385,7 @@ impl ProviderDriver for CodexProviderDriver {
                 context,
             )
             .await?;
-            Ok(operation_receipt(context, "Codex thread unsubscribed"))
+            Ok(operation_receipt(context, "OpenAI thread unsubscribed"))
         })
     }
 
@@ -431,7 +426,7 @@ impl ProviderDriver for CodexProviderDriver {
             }
             Ok(operation_receipt(
                 context,
-                "Codex context compaction started",
+                "OpenAI context compaction started",
             ))
         })
     }
@@ -461,7 +456,7 @@ impl ProviderDriver for CodexProviderDriver {
             let working_directory = request.working_directory.as_deref().ok_or_else(|| {
                 ChatError::validation(
                     "workingDirectory",
-                    "Codex MCP status requires a working directory without a live session",
+                    "OpenAI MCP status requires a working directory without a live session",
                 )
             })?;
             self.read_standalone_mcp_status(
@@ -524,7 +519,7 @@ impl ProviderDriver for CodexProviderDriver {
                         authority_support: snapshot.authority_support,
                         checked_at,
                         detail: (!authenticated)
-                            .then(|| "Codex requires authentication".to_string()),
+                            .then(|| "OpenAI requires authentication".to_string()),
                         version_admission,
                         agent_minimum_version: None,
                         usage_limits: snapshot.usage_limits,
@@ -563,7 +558,7 @@ impl ProviderDriver for CodexProviderDriver {
             if snapshot.account.account.is_none() && snapshot.account.requires_openai_auth {
                 return Err(ChatError::new(
                     ChatErrorCode::AuthenticationRequired,
-                    "Codex authentication is required before model discovery",
+                    "OpenAI authentication is required before model discovery",
                     true,
                 ));
             }
@@ -591,13 +586,13 @@ impl ProviderDriver for CodexProviderDriver {
                 let expected = std::fs::canonicalize(expected).map_err(|_| {
                     ChatError::validation(
                         "normalizedProviderHome",
-                        "Codex continuation home is unavailable",
+                        "OpenAI continuation home is unavailable",
                     )
                 })?;
                 if expected != layout.shared_home {
                     return Err(ChatError::new(
                         ChatErrorCode::Conflict,
-                        "Codex home change requires a thread fork",
+                        "OpenAI home change requires a thread fork",
                         true,
                     ));
                 }
@@ -671,7 +666,7 @@ impl ProviderDriver for CodexProviderDriver {
                 let internal_name = live.internal_mcp_name.as_deref().ok_or_else(|| {
                     ChatError::validation(
                         "internalMcp",
-                        "Organizational Codex runs require the internal MCP endpoint",
+                        "Organizational OpenAI runs require the internal MCP endpoint",
                     )
                 })?;
                 verify_organizational_mcp_status(&status, internal_name)?;
@@ -747,7 +742,7 @@ impl ProviderDriver for CodexProviderDriver {
                 clear_codex_command_route(live);
                 return Err(ChatError::new(
                     ChatErrorCode::Protocol,
-                    "Codex did not accept the turn as in progress",
+                    "OpenAI did not accept the turn as in progress",
                     true,
                 ));
             }
@@ -775,7 +770,7 @@ impl ProviderDriver for CodexProviderDriver {
                 clear_codex_command_route(live);
                 return Err(ChatError::new(
                     ChatErrorCode::Protocol,
-                    "Codex turn notification did not match the response",
+                    "OpenAI turn notification did not match the response",
                     false,
                 ));
             }
@@ -801,7 +796,7 @@ impl ProviderDriver for CodexProviderDriver {
             if request.prompt.is_empty() || request.prompt.len() > 4 * 1024 * 1024 {
                 return Err(ChatError::validation(
                     "prompt",
-                    "Codex steering text is invalid",
+                    "OpenAI steering text is invalid",
                 ));
             }
             let live = self.live_mut(&request.session_id)?;
@@ -814,7 +809,7 @@ impl ProviderDriver for CodexProviderDriver {
                 .turn()
                 .provider_turn()
                 .map(str::to_string)
-                .ok_or_else(|| ChatError::invalid_transition("Codex has no active turn"))?;
+                .ok_or_else(|| ChatError::invalid_transition("OpenAI has no active turn"))?;
             live.connection
                 .client()
                 .request(
@@ -829,7 +824,7 @@ impl ProviderDriver for CodexProviderDriver {
                 )
                 .await
                 .map_err(|error| error.to_chat_error("turn steer"))?;
-            Ok(operation_receipt(context, "Codex accepted steering input"))
+            Ok(operation_receipt(context, "OpenAI accepted steering input"))
         })
     }
 
@@ -841,7 +836,10 @@ impl ProviderDriver for CodexProviderDriver {
         Box::pin(async move {
             let live = self.live_mut(&request.session_id)?;
             interrupt_live_turn(live, context).await?;
-            Ok(operation_receipt(context, "Codex turn interrupt requested"))
+            Ok(operation_receipt(
+                context,
+                "OpenAI turn interrupt requested",
+            ))
         })
     }
 
@@ -865,7 +863,7 @@ impl ProviderDriver for CodexProviderDriver {
             Ok(DriverOperationReceipt {
                 accepted: true,
                 operation_id: request.command.client_command_id.as_str().to_string(),
-                detail: Some("Codex approval response accepted".to_string()),
+                detail: Some("OpenAI approval response accepted".to_string()),
             })
         })
     }
@@ -889,7 +887,7 @@ impl ProviderDriver for CodexProviderDriver {
             Ok(DriverOperationReceipt {
                 accepted: true,
                 operation_id: request.command.client_command_id.as_str().to_string(),
-                detail: Some("Codex user input response accepted".to_string()),
+                detail: Some("OpenAI user input response accepted".to_string()),
             })
         })
     }
@@ -908,7 +906,7 @@ impl ProviderDriver for CodexProviderDriver {
                 if !matches!(route.turn(), TurnRoute::Idle) {
                     return Err(ChatError::new(
                         ChatErrorCode::Busy,
-                        "Codex cannot rewind the thread while a turn is running",
+                        "OpenAI cannot rewind the thread while a turn is running",
                         true,
                     ));
                 }
@@ -935,7 +933,7 @@ impl ProviderDriver for CodexProviderDriver {
         Box::pin(async move {
             if request.cursor.is_some() {
                 return Err(ChatError::unsupported(
-                    "Codex history cursor paging is not yet required by the driver contract",
+                    "OpenAI history cursor paging is not yet required by the driver contract",
                 ));
             }
             let live = self.live_mut(&request.session_id)?;
@@ -969,14 +967,14 @@ impl ProviderDriver for CodexProviderDriver {
             let Some(mut live) = self.live.take() else {
                 return Ok(operation_receipt(
                     context,
-                    "Codex session was already stopped",
+                    "OpenAI session was already stopped",
                 ));
             };
             if live.session_id != request.session_id {
                 self.live = Some(live);
                 return Err(ChatError::new(
                     ChatErrorCode::Conflict,
-                    "Codex session identity does not match the active session",
+                    "OpenAI session identity does not match the active session",
                     false,
                 ));
             }
@@ -995,7 +993,7 @@ impl ProviderDriver for CodexProviderDriver {
                         session_id: live.session_id.clone(),
                         expected: true,
                         exit_code: None,
-                        reason: Some("Codex session stopped".to_string()),
+                        reason: Some("OpenAI session stopped".to_string()),
                     }),
                 )?)
                 .await?;
@@ -1014,7 +1012,7 @@ impl ProviderDriver for CodexProviderDriver {
             if !live.router_task.is_finished() {
                 live.router_task.abort();
             }
-            Ok(operation_receipt(context, "Codex session stopped"))
+            Ok(operation_receipt(context, "OpenAI session stopped"))
         })
     }
 }

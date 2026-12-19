@@ -168,12 +168,7 @@ fn provider_skill_home(configuration: &ProviderInstanceConfig) -> Option<PathBuf
 fn provider_command_fallbacks(family: &str, stale: bool) -> Vec<ChatPromptCatalogEntry> {
     let commands: &[(&str, &str, &str, Option<&str>)] = match family {
         "codex" => &[
-            (
-                "/compact",
-                "Compact",
-                "Compact the active Codex context",
-                None,
-            ),
+            ("/compact", "Compact", "Compact the active context", None),
             (
                 "/goal",
                 "Goal",
@@ -209,7 +204,7 @@ fn provider_command_fallbacks(family: &str, stale: bool) -> Vec<ChatPromptCatalo
             (
                 "/context",
                 "Context",
-                "Show how Claude is using the context window",
+                "Show how the context window is being used",
                 None,
             ),
             (

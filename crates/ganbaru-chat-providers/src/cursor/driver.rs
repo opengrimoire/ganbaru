@@ -49,7 +49,7 @@ impl AcpProviderFlavor {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Cursor => "Cursor",
-            Self::Grok => "Grok",
+            Self::Grok => "xAI",
             Self::Generic => "ACP agent",
         }
     }
@@ -62,7 +62,7 @@ impl AcpProviderFlavor {
         }
     }
 
-    /// The family's display name: the CLI product, as in [`crate::registry`].
+    /// The family's display name, as in [`crate::registry`].
     pub fn metadata_display_name(self) -> &'static str {
         match self {
             Self::Cursor => crate::registry::CURSOR_DISPLAY_NAME,

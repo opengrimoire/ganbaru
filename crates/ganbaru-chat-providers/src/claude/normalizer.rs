@@ -155,7 +155,7 @@ impl ClaudeEventNormalizer {
                 None,
                 CanonicalEvent::Unknown(UnknownEvent {
                     source_type: format!("claude/{message_type}"),
-                    summary: "Claude emitted an unsupported message".to_string(),
+                    summary: "Anthropic emitted an unsupported message".to_string(),
                     safe_payload: bounded_shape(&value),
                 }),
             )?]),
@@ -261,7 +261,7 @@ impl ClaudeEventNormalizer {
                 None,
                 CanonicalEvent::Unknown(UnknownEvent {
                     source_type: format!("claude/stream/{event_type}"),
-                    summary: "Claude emitted an unsupported stream event".to_string(),
+                    summary: "Anthropic emitted an unsupported stream event".to_string(),
                     safe_payload: bounded_shape(raw),
                 }),
             )?]),
@@ -386,7 +386,7 @@ impl ClaudeEventNormalizer {
                 None,
                 CanonicalEvent::Unknown(UnknownEvent {
                     source_type: "claude/assistant".to_string(),
-                    summary: "Claude emitted an empty assistant message".to_string(),
+                    summary: "Anthropic emitted an empty assistant message".to_string(),
                     safe_payload: bounded_shape(raw),
                 }),
             )?);

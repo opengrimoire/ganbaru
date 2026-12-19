@@ -28,7 +28,7 @@ pub fn session_instructions(value: Option<&str>) -> ChatResult<Option<&str>> {
     if value.len() > MAX_DEVELOPER_INSTRUCTIONS_BYTES || value.contains('\0') {
         return Err(ChatError::validation(
             "developerInstructions",
-            "Claude developer instructions exceed the supported limit",
+            "Anthropic developer instructions exceed the supported limit",
         ));
     }
     Ok(Some(value))
@@ -124,7 +124,7 @@ pub fn check_turn_instructions(
     }
     Err(ChatError::new(
         ChatErrorCode::Conflict,
-        "Claude instructions changed for this session",
+        "Anthropic instructions changed for this session",
         true,
     ))
 }
@@ -137,7 +137,7 @@ fn write_instructions_file(path: &std::path::Path, instructions: &str) -> ChatRe
     written.map_err(|_| {
         ChatError::new(
             ChatErrorCode::ConfigurationInvalid,
-            "Claude instructions file is unavailable",
+            "Anthropic instructions file is unavailable",
             true,
         )
     })

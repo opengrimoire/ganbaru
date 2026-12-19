@@ -33,7 +33,7 @@ pub(super) use cursor_agent::{
 };
 
 /// Agent provider named in confinement refusals.
-const PROVIDER: &str = "Grok";
+const PROVIDER: &str = "xAI";
 
 /// System trees a confined Grok process reads: programs, libraries, configuration such as TLS
 /// roots and name resolution, and the kernel views a runtime inspects.
@@ -298,7 +298,7 @@ fn sandbox_policy_error() -> ChatError {
 fn organizational_permission_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Permission,
-        "Grok could not prove the required organizational authority boundary",
+        "xAI could not prove the required organizational authority boundary",
         false,
     )
 }

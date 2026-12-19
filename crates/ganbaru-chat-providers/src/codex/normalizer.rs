@@ -346,7 +346,7 @@ impl CodexEventNormalizer {
             None,
             CanonicalEvent::Unknown(UnknownEvent {
                 source_type: method.to_string(),
-                summary: "Codex emitted an unsupported notification".to_string(),
+                summary: "OpenAI emitted an unsupported notification".to_string(),
                 safe_payload: bounded_shape(params),
             }),
         )?])

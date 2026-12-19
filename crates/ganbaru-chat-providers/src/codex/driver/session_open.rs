@@ -55,13 +55,13 @@ impl CodexProviderDriver {
             let server = self.configuration.internal_mcp.as_ref().ok_or_else(|| {
                 ChatError::validation(
                     "internalMcp",
-                    "Organizational Codex runs require the internal MCP endpoint",
+                    "Organizational OpenAI runs require the internal MCP endpoint",
                 )
             })?;
             if organizational.is_some() != server.organizational_authority {
                 return Err(ChatError::validation(
                     "internalMcp",
-                    "Codex organizational authority mode is inconsistent",
+                    "OpenAI organizational authority mode is inconsistent",
                 ));
             }
             if organizational.is_some() {
@@ -113,13 +113,13 @@ impl CodexProviderDriver {
         let server = self.configuration.internal_mcp.as_ref().ok_or_else(|| {
             ChatError::validation(
                 "internalMcp",
-                "Organizational Codex runs require the internal MCP endpoint",
+                "Organizational OpenAI runs require the internal MCP endpoint",
             )
         })?;
         if !server.organizational_authority {
             return Err(ChatError::validation(
                 "internalMcp",
-                "Codex organizational authority was not activated",
+                "OpenAI organizational authority was not activated",
             ));
         }
         let disabled_mcp_servers = self
@@ -205,14 +205,14 @@ impl CodexProviderDriver {
         if self.live.is_some() {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Codex session is already running",
+                "OpenAI session is already running",
                 true,
             ));
         }
         if input.provider_instance_id() != &self.configuration.instance_id {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Codex provider instance does not match the session request",
+                "OpenAI provider instance does not match the session request",
                 false,
             ));
         }
@@ -347,9 +347,9 @@ impl CodexProviderDriver {
                             None,
                             CanonicalEvent::RuntimeWarning(NotificationEvent {
                                 code: "codex_resume_not_found_fresh_start".to_string(),
-                                title: "Codex continuation was not found".to_string(),
+                                title: "OpenAI continuation was not found".to_string(),
                                 detail: Some(
-                                    "A fresh native Codex thread was started while Ganbaru history was preserved."
+                                    "A fresh native OpenAI thread was started while Ganbaru history was preserved."
                                         .to_string(),
                                 ),
                             }),
@@ -391,7 +391,7 @@ impl CodexProviderDriver {
         if resumed && requested_provider_thread_id.as_deref() != Some(provider_thread_id.as_str()) {
             return Err(ChatError::new(
                 ChatErrorCode::Protocol,
-                "Codex resumed a different provider thread",
+                "OpenAI resumed a different provider thread",
                 false,
             ));
         }
@@ -412,7 +412,7 @@ impl CodexProviderDriver {
                 .ok_or_else(|| {
                     ChatError::validation(
                         "internalMcp",
-                        "Organizational Codex runs require the internal MCP endpoint",
+                        "Organizational OpenAI runs require the internal MCP endpoint",
                     )
                 })?;
             let status =
@@ -572,7 +572,7 @@ impl SessionOpenInput {
         if &request.continuation_group_id != actual {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Codex home is incompatible with this thread. Fork the thread to continue.",
+                "OpenAI home is incompatible with this thread. Fork the thread to continue.",
                 true,
             ));
         }
@@ -586,7 +586,7 @@ impl SessionOpenInput {
         {
             return Err(ChatError::validation(
                 "resumeCursor",
-                "Codex resume cursor is invalid",
+                "OpenAI resume cursor is invalid",
             ));
         }
         Ok(())

@@ -351,7 +351,7 @@ fn every_launch_refuses_session_selecting_arguments() {
             )
             .unwrap_err();
             assert_eq!(
-                error.message, "Claude launch arguments conflict with the managed transport",
+                error.message, "Anthropic launch arguments conflict with the managed transport",
                 "{configured:?} organizational {organizational}"
             );
         }

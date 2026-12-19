@@ -419,7 +419,7 @@ async fn route_malformed(
             None,
             CanonicalEvent::RuntimeWarning(NotificationEvent {
                 code: "claude_malformed_message".to_string(),
-                title: "Claude emitted an invalid message".to_string(),
+                title: "Anthropic emitted an invalid message".to_string(),
                 detail: Some(format!("{reason}; {byte_length} bytes")),
             }),
         )?
@@ -453,7 +453,7 @@ async fn route_closed(resources: &ClaudeRouterResources) {
         .and_then(|mut state| {
             let interrupted = resources
                 .normalizer
-                .interrupted_event(&mut state, "Claude stream closed")?;
+                .interrupted_event(&mut state, "Anthropic stream closed")?;
             let closed_state = if expected {
                 ProviderSessionState::Stopped
             } else {
@@ -472,9 +472,9 @@ async fn route_closed(resources: &ClaudeRouterResources) {
                     },
                     state: closed_state,
                     reason: Some(if expected {
-                        "Claude session stopped".to_string()
+                        "Anthropic session stopped".to_string()
                     } else {
-                        "Claude stream closed unexpectedly".to_string()
+                        "Anthropic stream closed unexpectedly".to_string()
                     }),
                 }),
             )?;
@@ -487,7 +487,7 @@ async fn route_closed(resources: &ClaudeRouterResources) {
         if let Ok(mut terminal) = resources.terminal_error.lock() {
             *terminal = Some(ChatError::new(
                 ChatErrorCode::TransportUnavailable,
-                "Claude stream closed unexpectedly",
+                "Anthropic stream closed unexpectedly",
                 true,
             ));
         }
@@ -559,7 +559,7 @@ pub fn route_scoped_control_request(
             pending: None,
             event: CanonicalEvent::Unknown(UnknownEvent {
                 source_type: format!("claude/control/{subtype}"),
-                summary: "Claude requested an unsupported client operation".to_string(),
+                summary: "Anthropic requested an unsupported client operation".to_string(),
                 safe_payload: Some(VersionedJson {
                     schema_version: 1,
                     value: json!({ "keys": bounded_keys(request) }),
@@ -847,7 +847,7 @@ pub(crate) fn approval_response(
     } = &pending.kind
     else {
         return Err(ChatError::invalid_transition(
-            "Claude request expects structured input",
+            "Anthropic request expects structured input",
         ));
     };
     if request
@@ -858,14 +858,14 @@ pub(crate) fn approval_response(
     {
         return Err(ChatError::validation(
             "updatedToolInput",
-            "Claude approvals cannot replace the requested tool input",
+            "Anthropic approvals cannot replace the requested tool input",
         ));
     }
     let updated_input = tool_input.clone();
     if !updated_input.is_object() {
         return Err(ChatError::validation(
             "updatedToolInput",
-            "Claude updated tool input must be an object",
+            "Anthropic updated tool input must be an object",
         ));
     }
     Ok(match request.decision.kind {
@@ -880,7 +880,7 @@ pub(crate) fn approval_response(
             if session_grants.is_empty() {
                 return Err(ChatError::validation(
                     "decision",
-                    "Claude did not offer a session permission update",
+                    "Anthropic did not offer a session permission update",
                 ));
             }
             response.insert(
@@ -937,25 +937,25 @@ fn user_input_response(
     } = &pending.kind
     else {
         return Err(ChatError::invalid_transition(
-            "Claude request expects an approval decision",
+            "Anthropic request expects an approval decision",
         ));
     };
     let mut answers = Map::new();
     for answer in &request.answers {
         let labels = option_labels.get(&answer.question_id).ok_or_else(|| {
-            ChatError::validation("answers", "Claude answer references an unknown question")
+            ChatError::validation("answers", "Anthropic answer references an unknown question")
         })?;
         let mut values = Vec::new();
         for option_id in &answer.selected_option_ids {
             values.push(labels.get(option_id).cloned().ok_or_else(|| {
-                ChatError::validation("answers", "Claude answer references an unknown option")
+                ChatError::validation("answers", "Anthropic answer references an unknown option")
             })?);
         }
         if let Some(text) = answer.free_form_text.as_deref() {
             if text.len() > MAX_TEXT_BYTES || text.contains('\0') {
                 return Err(ChatError::validation(
                     "answers",
-                    "Claude free-form answer exceeds the supported limit",
+                    "Anthropic free-form answer exceeds the supported limit",
                 ));
             }
             if !text.trim().is_empty() {
@@ -965,20 +965,20 @@ fn user_input_response(
         if values.is_empty() {
             return Err(ChatError::validation(
                 "answers",
-                "Claude requires an answer for every question",
+                "Anthropic requires an answer for every question",
             ));
         }
         let provider_question = provider_question_labels
             .get(&answer.question_id)
             .ok_or_else(|| {
-                ChatError::validation("answers", "Claude question ID is no longer pending")
+                ChatError::validation("answers", "Anthropic question ID is no longer pending")
             })?;
         answers.insert(provider_question.clone(), Value::String(values.join(", ")));
     }
     if answers.len() != option_labels.len() {
         return Err(ChatError::validation(
             "answers",
-            "Claude requires an answer for every question",
+            "Anthropic requires an answer for every question",
         ));
     }
     Ok(json!({
@@ -998,7 +998,7 @@ fn remove_exact(
         .lock()
         .map_err(|_| state_error())?
         .remove(provider_request_id)
-        .ok_or_else(|| ChatError::invalid_transition("Claude request is stale or unknown"))
+        .ok_or_else(|| ChatError::invalid_transition("Anthropic request is stale or unknown"))
 }
 
 fn restore_pending(
@@ -1070,7 +1070,7 @@ fn bounded_text(value: &str, max_bytes: usize) -> String {
 fn state_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Claude pending request state is unavailable",
+        "Anthropic pending request state is unavailable",
         false,
     )
 }

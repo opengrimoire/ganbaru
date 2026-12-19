@@ -6,7 +6,6 @@
   import { onDestroy, untrack } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { ProviderInstanceId } from "$lib/chat/contracts";
-  import { integrationCompany } from "$lib/chat/composer/model-company";
   import { providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import ServerUpdateDialog from "$lib/components/sync/ServerUpdateDialog.svelte";
@@ -122,12 +121,12 @@
     return device ? syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice")) : t("updates.panel.relay");
   }
 
-  /** Names a CLI update row by its product, keeping a label the person chose. */
+  /** Names a CLI update row by its provider, keeping a label the person chose. */
   function cliName(provider: CliUpdateEntry["provider"]): CliUpdateName {
     const familyId = provider.configuration.familyId;
     const family = chat.settings?.providerFamilies.find((entry) => entry.familyId === familyId);
     const product = family ? providerFamilyDisplayName(family, t("chat.providers.acp.name")) : provider.configuration.label;
-    return cliUpdateName(product, provider.configuration.label, integrationCompany(familyId).name);
+    return cliUpdateName(product, provider.configuration.label);
   }
 
   /**

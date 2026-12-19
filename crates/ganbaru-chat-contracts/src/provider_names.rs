@@ -1,18 +1,18 @@
 //! Display names of the provider families, shared by the provider registry and by builds that
 //! carry no provider runtime, such as Android, which still label agents shared with others.
 //!
-//! Family display names are the CLI product each family runs, not the company behind its models:
-//! a family is the program Ganbaru drives, and the model picker groups models by company on its
-//! own.
+//! A family is named by the company behind its program, never by the program itself: `claude` is
+//! Anthropic, not its CLI product. OpenCode and Cursor share their name with the company, and the
+//! generic `acp` family has none.
 
 /// Display name of the `codex` family.
-pub const CODEX_DISPLAY_NAME: &str = "Codex CLI";
+pub const CODEX_DISPLAY_NAME: &str = "OpenAI";
 /// Display name of the `claude` family.
-pub const CLAUDE_DISPLAY_NAME: &str = "Claude Code";
+pub const CLAUDE_DISPLAY_NAME: &str = "Anthropic";
 /// Display name of the `cursor` family.
-pub const CURSOR_DISPLAY_NAME: &str = "Cursor CLI";
+pub const CURSOR_DISPLAY_NAME: &str = "Cursor";
 /// Display name of the `grok` family.
-pub const GROK_DISPLAY_NAME: &str = "Grok Build";
+pub const GROK_DISPLAY_NAME: &str = "xAI";
 /// Display name of the `opencode` family.
 pub const OPENCODE_DISPLAY_NAME: &str = "OpenCode";
 /// Display name of the generic `acp` family.

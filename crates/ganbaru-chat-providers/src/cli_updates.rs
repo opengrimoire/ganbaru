@@ -147,7 +147,7 @@ impl UpdateCheck {
             ReleaseLookup::Cli(command) => {
                 let output = run_cli(&command, GROK_CHECK_OUTPUT_BYTES, GROK_CHECK_TIMEOUT)
                     .await
-                    .map_err(|failure| cli_failure("Grok update check", failure))?;
+                    .map_err(|failure| cli_failure("xAI update check", failure))?;
                 parse_grok_check(&output.stdout)
             }
             ReleaseLookup::Fetch { source, url } => match lookups.versions.get(&url) {

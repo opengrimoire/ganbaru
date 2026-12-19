@@ -10,7 +10,7 @@ Chat is Ganbaru's surface for project communication and coding work. It combines
 | --- | --- |
 | Project `#general`, custom channels, personal sections, navigation, archive, and search | Implemented |
 | Messages, reply threads, mentions, drafts, attachments, scheduled sends, and combined timeline | Implemented |
-| Codex, Claude, Cursor, Grok, OpenCode, and generic ACP agent execution | Implemented |
+| Anthropic, OpenAI, xAI, Cursor, OpenCode, and generic ACP agent execution | Implemented |
 | Interactive requests, cancellation, inspector, file browser and editor, review, terminals, browser previews, and Git checkpoints | Implemented |
 | AI agents configured per channel, with access and instructions inherited from the app and project, and frozen context packages | Implemented |
 | Private scratch execution with explicit promotion and cleanup | Partial; the native target exists, but no composer surface starts scratch work |

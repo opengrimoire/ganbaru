@@ -199,7 +199,7 @@ async fn run_capacity_retry(
             } else {
                 Err(ChatError::new(
                     ChatErrorCode::Protocol,
-                    "Codex did not accept the retried turn as in progress",
+                    "OpenAI did not accept the retried turn as in progress",
                     true,
                 ))
             }
@@ -309,7 +309,7 @@ pub(super) fn ensure_no_retry_in_flight(state: &CodexRouteState) -> ChatResult<(
     if state.retry_request_in_flight() {
         return Err(ChatError::new(
             ChatErrorCode::Busy,
-            "Codex is still stopping a retried turn",
+            "OpenAI is still stopping a retried turn",
             true,
         ));
     }
@@ -335,7 +335,7 @@ pub(super) async fn settle_retry(
 fn route_state_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Codex route state is unavailable",
+        "OpenAI route state is unavailable",
         false,
     )
 }

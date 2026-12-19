@@ -48,7 +48,7 @@
       "type": "turn_aborted",
       "turn": "turn-1",
       "state": "interrupted",
-      "reason": "Grok turn was cancelled",
+      "reason": "xAI turn was cancelled",
       "recoverable": true
     }
   ]

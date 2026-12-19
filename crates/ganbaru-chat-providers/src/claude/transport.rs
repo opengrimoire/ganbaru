@@ -33,27 +33,27 @@ impl ClaudeTransportFailure {
         let (code, message, recoverable) = match self {
             Self::Cancelled => (
                 ChatErrorCode::Cancelled,
-                format!("Claude {operation} was cancelled"),
+                format!("Anthropic {operation} was cancelled"),
                 true,
             ),
             Self::Timeout => (
                 ChatErrorCode::Timeout,
-                format!("Claude {operation} timed out"),
+                format!("Anthropic {operation} timed out"),
                 true,
             ),
             Self::Closed => (
                 ChatErrorCode::TransportUnavailable,
-                format!("Claude became unavailable during {operation}"),
+                format!("Anthropic became unavailable during {operation}"),
                 true,
             ),
             Self::Malformed(reason) => (
                 ChatErrorCode::Protocol,
-                format!("Claude returned an invalid {operation} response: {reason}"),
+                format!("Anthropic returned an invalid {operation} response: {reason}"),
                 false,
             ),
             Self::Remote(message) => (
                 ChatErrorCode::Protocol,
-                format!("Claude rejected {operation}: {message}"),
+                format!("Anthropic rejected {operation}: {message}"),
                 true,
             ),
         };
@@ -221,7 +221,7 @@ impl ClaudeJsonlConnection {
         self.inbound.take().ok_or_else(|| {
             ChatError::new(
                 ChatErrorCode::Conflict,
-                "Claude inbound stream was already claimed",
+                "Anthropic inbound stream was already claimed",
                 false,
             )
         })
@@ -419,7 +419,7 @@ fn route_control_response(value: &Value, pending: &PendingResponses) -> bool {
                 response
                     .get("error")
                     .and_then(Value::as_str)
-                    .unwrap_or("Claude rejected the request")
+                    .unwrap_or("Anthropic rejected the request")
                     .chars()
                     .take(2_048)
                     .collect(),

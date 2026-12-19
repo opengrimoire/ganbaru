@@ -1130,7 +1130,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
         [(
             published.clone(),
             "Planner".to_string(),
-            "Claude Code".to_string()
+            "Anthropic".to_string()
         )],
         "the founding publishes the roster agent with no grants"
     );

@@ -184,7 +184,7 @@ impl CodexProviderDriver {
                 .ok_or_else(|| {
                     ChatError::new(
                         ChatErrorCode::Protocol,
-                        "Codex organizational thread request is invalid",
+                        "OpenAI organizational thread request is invalid",
                         false,
                     )
                 })?
@@ -227,7 +227,7 @@ impl CodexProviderDriver {
             if pages >= MAX_MODEL_PAGES || models.len() >= MAX_MODELS {
                 return Err(ChatError::new(
                     ChatErrorCode::Protocol,
-                    "Codex model catalog exceeds the supported bounds",
+                    "OpenAI model catalog exceeds the supported bounds",
                     true,
                 ));
             }
@@ -245,7 +245,7 @@ impl CodexProviderDriver {
                 if models.len() >= MAX_MODELS {
                     return Err(ChatError::new(
                         ChatErrorCode::Protocol,
-                        "Codex model catalog exceeds the supported bounds",
+                        "OpenAI model catalog exceeds the supported bounds",
                         true,
                     ));
                 }
@@ -380,7 +380,7 @@ impl CodexProviderDriver {
             if servers.len() > MAX_MCP_SERVERS {
                 return Err(ChatError::new(
                     ChatErrorCode::Protocol,
-                    "Codex returned too many MCP server status entries",
+                    "OpenAI returned too many MCP server status entries",
                     false,
                 ));
             }
@@ -391,7 +391,7 @@ impl CodexProviderDriver {
         }
         Err(ChatError::new(
             ChatErrorCode::Protocol,
-            "Codex MCP status pagination did not terminate",
+            "OpenAI MCP status pagination did not terminate",
             false,
         ))
     }
@@ -405,13 +405,13 @@ impl CodexProviderDriver {
         if !working_directory.is_absolute() || !working_directory.is_dir() {
             return Err(ChatError::validation(
                 "workingDirectory",
-                "Codex MCP status working directory is invalid",
+                "OpenAI MCP status working directory is invalid",
             ));
         }
         let working_directory = std::fs::canonicalize(working_directory).map_err(|_| {
             ChatError::validation(
                 "workingDirectory",
-                "Codex MCP status working directory could not be canonicalized",
+                "OpenAI MCP status working directory could not be canonicalized",
             )
         })?;
         let (mut connection, layout) =

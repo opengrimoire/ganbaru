@@ -80,10 +80,10 @@ fn registry_lists_six_known_families_in_stable_order() {
             .map(|entry| entry.display_name.as_str())
             .collect::<Vec<_>>(),
         [
-            "Codex CLI",
-            "Claude Code",
-            "Cursor CLI",
-            "Grok Build",
+            "OpenAI",
+            "Anthropic",
+            "Cursor",
+            "xAI",
             "OpenCode",
             "ACP agent"
         ]
@@ -202,7 +202,7 @@ fn grok_driver_is_available_with_native_acp_models() {
     };
     let driver = ProviderDriverRegistry.create_driver(configuration).unwrap();
 
-    assert_eq!(driver.metadata().display_name, "Grok Build");
+    assert_eq!(driver.metadata().display_name, "xAI");
     assert_eq!(driver.metadata().default_executable_candidates, ["grok"]);
     assert!(
         driver

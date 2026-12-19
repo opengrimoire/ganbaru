@@ -94,7 +94,7 @@ impl SessionOpenInput {
                 if cursor.session_uuid != request.provider_thread_id.as_str() {
                     return Err(ChatError::validation(
                         "resumeCursor",
-                        "Claude resume cursor does not match the provider session",
+                        "Anthropic resume cursor does not match the provider session",
                     ));
                 }
                 Ok(cursor)
@@ -109,7 +109,7 @@ impl SessionOpenInput {
         if &request.continuation_group_id != actual {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                "Claude config directory is incompatible with this thread. Fork the thread to continue.",
+                "Anthropic config directory is incompatible with this thread. Fork the thread to continue.",
                 true,
             ));
         }
@@ -254,7 +254,7 @@ pub(super) async fn probe_version(
     stdout.read_to_end(&mut output).await.map_err(|_| {
         ChatError::new(
             ChatErrorCode::TransportUnavailable,
-            "Claude version output could not be read",
+            "Anthropic version output could not be read",
             true,
         )
     })?;
@@ -306,11 +306,14 @@ pub(super) fn canonical_verified_workspace(
     if !path.is_absolute() || !path.is_dir() {
         return Err(ChatError::validation(
             "workspace",
-            "Claude workspace binding is invalid",
+            "Anthropic workspace binding is invalid",
         ));
     }
     std::fs::canonicalize(path).map_err(|_| {
-        ChatError::validation("workspace", "Claude workspace could not be canonicalized")
+        ChatError::validation(
+            "workspace",
+            "Anthropic workspace could not be canonicalized",
+        )
     })
 }
 
@@ -367,7 +370,7 @@ pub(super) fn now_utc() -> ChatResult<UtcTimestamp> {
     UtcTimestamp::new(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)).map_err(|_| {
         ChatError::new(
             ChatErrorCode::Internal,
-            "Claude timestamp could not be created",
+            "Anthropic timestamp could not be created",
             false,
         )
     })
@@ -393,7 +396,7 @@ pub(super) fn diagnostic_confirms_resume_not_found(value: &str) -> bool {
 pub(super) fn resume_not_found_error(diagnostic: &str) -> ChatError {
     let mut error = ChatError::new(
         ChatErrorCode::ResumeNotFound,
-        "Claude continuation was not found; fork the thread to start a fresh native session",
+        "Anthropic continuation was not found; fork the thread to start a fresh native session",
         true,
     );
     error.details = Some(Box::new(json!({
@@ -418,12 +421,12 @@ pub(super) fn probe_state_for_error(code: ChatErrorCode) -> ProbeState {
 
 pub(super) fn probe_detail(code: ChatErrorCode) -> &'static str {
     match probe_state_for_error(code) {
-        ProbeState::ExecutableMissing => "Claude executable is unavailable",
-        ProbeState::UnsupportedVersion => "Claude SDK protocol version is unsupported",
-        ProbeState::AuthenticationRequired => "Claude authentication is required",
-        ProbeState::ConfigurationInvalid => "Claude configuration is invalid",
-        ProbeState::TransportUnavailable => "Claude SDK transport is unavailable",
-        ProbeState::Healthy => "Claude is ready",
+        ProbeState::ExecutableMissing => "Anthropic executable is unavailable",
+        ProbeState::UnsupportedVersion => "Anthropic SDK protocol version is unsupported",
+        ProbeState::AuthenticationRequired => "Anthropic authentication is required",
+        ProbeState::ConfigurationInvalid => "Anthropic configuration is invalid",
+        ProbeState::TransportUnavailable => "Anthropic SDK transport is unavailable",
+        ProbeState::Healthy => "Anthropic is ready",
     }
 }
 
@@ -438,7 +441,7 @@ pub(super) fn operation_receipt(operation_id: &str, detail: &str) -> DriverOpera
 pub(super) fn protocol_identifier_error(label: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::Protocol,
-        format!("Claude returned an invalid {label} identifier"),
+        format!("Anthropic returned an invalid {label} identifier"),
         false,
     )
 }
@@ -446,7 +449,7 @@ pub(super) fn protocol_identifier_error(label: &str) -> ChatError {
 pub(super) fn driver_state_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Claude driver state is unavailable",
+        "Anthropic driver state is unavailable",
         false,
     )
 }

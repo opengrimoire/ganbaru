@@ -210,7 +210,7 @@ pub(super) fn organizational_scope_needs_sandbox(
 pub(super) fn sandbox_unavailable_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Permission,
-        "Codex cannot start its command sandbox on this device, so it cannot take folder or scratch access",
+        "OpenAI cannot start its command sandbox on this device, so it cannot take folder or scratch access",
         false,
     )
 }
@@ -647,7 +647,7 @@ fn validate_internal_mcp_url(value: &str) -> ChatResult<()> {
 fn organizational_configuration_error(boundary: &str) -> ChatError {
     ChatError::new(
         ChatErrorCode::ConfigurationInvalid,
-        format!("Codex organizational {boundary} is unavailable"),
+        format!("OpenAI organizational {boundary} is unavailable"),
         true,
     )
 }
@@ -655,7 +655,7 @@ fn organizational_configuration_error(boundary: &str) -> ChatError {
 fn organizational_permission_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Permission,
-        "Codex could not prove the required organizational authority boundary",
+        "OpenAI could not prove the required organizational authority boundary",
         false,
     )
 }

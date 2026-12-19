@@ -167,7 +167,7 @@ pub(in crate::cursor) fn cursor_installation(
         return Err(ChatError::new(
             ChatErrorCode::UnsupportedVersion,
             format!(
-                "Cursor Agent {version} cannot run in the Ganbaru sandbox; version \
+                "Cursor {version} cannot run in the Ganbaru sandbox; version \
                  {MINIMUM_CONFINED_CURSOR_VERSION} or newer is required to work in a folder"
             ),
             false,
@@ -556,7 +556,7 @@ fn write_new_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
 fn installation_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::ConfigurationInvalid,
-        "Ganbaru does not recognize this Cursor Agent installation, so it cannot run it in the \
+        "Ganbaru does not recognize this Cursor installation, so it cannot run it in the \
          sandbox; configure the cursor-agent launcher of a standard installation",
         false,
     )

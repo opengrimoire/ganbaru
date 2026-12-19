@@ -25,13 +25,13 @@ pub(super) fn rollback_turn_id(cursor: Option<&VersionedJson>) -> ChatResult<Str
     let cursor = cursor.ok_or_else(|| {
         ChatError::validation(
             "providerCursor",
-            "Codex rollback requires the native turn cursor",
+            "OpenAI rollback requires the native turn cursor",
         )
     })?;
     if cursor.schema_version != CODEX_ROLLBACK_CURSOR_SCHEMA_VERSION {
         return Err(ChatError::validation(
             "providerCursor.schemaVersion",
-            "Codex rollback cursor schema is unsupported",
+            "OpenAI rollback cursor schema is unsupported",
         ));
     }
     let turn_id = cursor
@@ -44,7 +44,7 @@ pub(super) fn rollback_turn_id(cursor: Option<&VersionedJson>) -> ChatResult<Str
                 && !turn_id.chars().any(char::is_control)
         })
         .ok_or_else(|| {
-            ChatError::validation("providerCursor.turnId", "Codex rollback cursor is invalid")
+            ChatError::validation("providerCursor.turnId", "OpenAI rollback cursor is invalid")
         })?;
     Ok(turn_id.to_string())
 }
@@ -78,7 +78,7 @@ pub(super) async fn plan_codex_rewind(
         let turns = response
             .get("data")
             .and_then(Value::as_array)
-            .ok_or_else(|| rollback_protocol_error("Codex returned an invalid turn page"))?;
+            .ok_or_else(|| rollback_protocol_error("OpenAI returned an invalid turn page"))?;
         for turn in turns {
             let turn_id = turn
                 .get("id")
@@ -100,17 +100,19 @@ pub(super) async fn plan_codex_rewind(
         let Some(next) = next else {
             return Err(ChatError::new(
                 ChatErrorCode::NotFound,
-                "Codex thread no longer has the checkpoint turn",
+                "OpenAI thread no longer has the checkpoint turn",
                 false,
             ));
         };
         if !seen_cursors.insert(next.to_string()) {
-            return Err(rollback_protocol_error("Codex repeated a turn page cursor"));
+            return Err(rollback_protocol_error(
+                "OpenAI repeated a turn page cursor",
+            ));
         }
         cursor = Some(next.to_string());
     }
     Err(rollback_protocol_error(
-        "Codex thread has more turns than a rollback reads",
+        "OpenAI thread has more turns than a rollback reads",
     ))
 }
 
@@ -122,7 +124,7 @@ pub(super) async fn apply_codex_rewind(
     context: &DriverOperationContext,
 ) -> ChatResult<&'static str> {
     let CodexRewindPlan::RevertBefore(before_turn_id) = plan else {
-        return Ok("Codex thread already ends at the checkpoint turn");
+        return Ok("OpenAI thread already ends at the checkpoint turn");
     };
     client
         .request(
@@ -132,7 +134,7 @@ pub(super) async fn apply_codex_rewind(
         )
         .await
         .map_err(|error| error.to_chat_error("thread revert"))?;
-    Ok("Codex native thread reverted")
+    Ok("OpenAI native thread reverted")
 }
 
 fn rollback_protocol_error(message: &str) -> ChatError {

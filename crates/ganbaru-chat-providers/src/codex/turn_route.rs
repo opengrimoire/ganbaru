@@ -57,7 +57,7 @@ impl TurnRoute {
                 if self.chat_turn().is_some() {
                     return Err(ChatError::new(
                         ChatErrorCode::Busy,
-                        "Codex already has an active turn",
+                        "OpenAI already has an active turn",
                         true,
                     ));
                 }

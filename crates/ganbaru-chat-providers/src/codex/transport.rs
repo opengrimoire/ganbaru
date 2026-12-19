@@ -20,7 +20,7 @@ const MAX_METHOD_BYTES: usize = 256;
 const MAX_RPC_ID_BYTES: usize = 256;
 const MAX_ERROR_MESSAGE_BYTES: usize = 2_048;
 /// The error a session ends with after Codex sends a line over the JSON Lines bound.
-pub const OVERSIZED_MESSAGE_ERROR: &str = "Codex sent a message larger than the supported limit";
+pub const OVERSIZED_MESSAGE_ERROR: &str = "OpenAI sent a message larger than the supported limit";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CodexRpcFailure {
@@ -42,22 +42,22 @@ impl CodexRpcFailure {
         let (code, message, recoverable) = match self {
             Self::Cancelled => (
                 ChatErrorCode::Cancelled,
-                format!("Codex {operation} was cancelled"),
+                format!("OpenAI {operation} was cancelled"),
                 true,
             ),
             Self::Timeout => (
                 ChatErrorCode::Timeout,
-                format!("Codex {operation} timed out"),
+                format!("OpenAI {operation} timed out"),
                 true,
             ),
             Self::Closed | Self::Unavailable => (
                 ChatErrorCode::TransportUnavailable,
-                format!("Codex app-server became unavailable during {operation}"),
+                format!("OpenAI app-server became unavailable during {operation}"),
                 true,
             ),
             Self::Malformed(reason) => (
                 ChatErrorCode::Protocol,
-                format!("Codex app-server returned an invalid {operation} response: {reason}"),
+                format!("OpenAI app-server returned an invalid {operation} response: {reason}"),
                 false,
             ),
             Self::Oversized => (
@@ -67,7 +67,7 @@ impl CodexRpcFailure {
             ),
             Self::Remote { message, .. } => (
                 ChatErrorCode::Protocol,
-                format!("Codex rejected {operation}: {message}"),
+                format!("OpenAI rejected {operation}: {message}"),
                 true,
             ),
         };
@@ -309,7 +309,7 @@ impl CodexRpcConnection {
         self.inbound.take().ok_or_else(|| {
             ChatError::new(
                 ChatErrorCode::Conflict,
-                "Codex inbound stream was already claimed",
+                "OpenAI inbound stream was already claimed",
                 false,
             )
         })

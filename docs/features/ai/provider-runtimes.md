@@ -1,6 +1,6 @@
 # AI provider runtimes
 
-Status: Implemented on desktop for Codex, Claude, Cursor, Grok, and OpenCode.
+Status: Implemented on desktop for Anthropic, OpenAI, xAI, Cursor, and OpenCode.
 
 Each provider adapter turns provider-native events into stable Ganbaru contracts. It keeps enough native detail for inspection and recovery. [Chat security](../../data/security/chat.md) owns the security side of each provider: launch confirmation, project configuration, and confinement.
 
@@ -148,7 +148,7 @@ Ganbaru never offers a release at or past the family ceiling. Settings > Agents 
 
 While the app or a configured provider CLI has an update, the desktop title bar shows an updates indicator. Its panel lists this app first, then each of the person's devices on an older version, then each CLI update, with release notes links where the provider publishes them.
 
-Provider families are named by the CLI product they run: Codex CLI, Claude Code, Cursor CLI, Grok Build, and OpenCode. The model picker names the company behind each model.
+The app names each provider by its company: Anthropic, OpenAI, xAI, Cursor, and OpenCode. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
 
 ### Setup steps
 

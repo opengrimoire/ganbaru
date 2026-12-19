@@ -225,12 +225,12 @@ fn handle_grok_prompt_completion(
 ) -> ChatResult<()> {
     let object = params
         .as_object()
-        .ok_or_else(|| protocol_error("Grok prompt completion"))?;
+        .ok_or_else(|| protocol_error("xAI prompt completion"))?;
     let session_id = object
         .get("sessionId")
         .and_then(Value::as_str)
         .filter(|value| is_valid_identifier(value, 512))
-        .ok_or_else(|| protocol_error("Grok prompt completion session ID"))?;
+        .ok_or_else(|| protocol_error("xAI prompt completion session ID"))?;
     let expected_session = resources
         .route
         .lock()
@@ -238,7 +238,7 @@ fn handle_grok_prompt_completion(
         .provider_thread_id
         .clone();
     if session_id != expected_session {
-        return Err(protocol_error("Grok prompt completion session ID"));
+        return Err(protocol_error("xAI prompt completion session ID"));
     }
     let prompt_id = object
         .get("promptId")
@@ -262,7 +262,7 @@ fn handle_grok_prompt_completion(
         } else if pending.is_empty() {
             None
         } else {
-            return Err(protocol_error("ambiguous Grok prompt completion"));
+            return Err(protocol_error("ambiguous xAI prompt completion"));
         }
     };
     if let Some(sender) = sender {
@@ -345,7 +345,7 @@ async fn handle_xai_question(
 ) -> ChatResult<()> {
     let params_object = params
         .as_object()
-        .ok_or_else(|| protocol_error("Grok question parameters"))?;
+        .ok_or_else(|| protocol_error("xAI question parameters"))?;
     let question_object = params_object
         .get("params")
         .and_then(Value::as_object)
@@ -353,7 +353,7 @@ async fn handle_xai_question(
     let question_session_id = question_object
         .get("sessionId")
         .and_then(Value::as_str)
-        .ok_or_else(|| protocol_error("Grok question session ID"))?;
+        .ok_or_else(|| protocol_error("xAI question session ID"))?;
     let expected_session_id = resources
         .route
         .lock()
@@ -361,7 +361,7 @@ async fn handle_xai_question(
         .provider_thread_id
         .clone();
     if question_session_id != expected_session_id {
-        return Err(protocol_error("Grok question session ID"));
+        return Err(protocol_error("xAI question session ID"));
     }
     let (parsed, questions) = parse_xai_question(&params)?;
     let event = {

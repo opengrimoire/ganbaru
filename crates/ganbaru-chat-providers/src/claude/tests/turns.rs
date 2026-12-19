@@ -305,7 +305,7 @@ fn failed_results_keep_the_most_specific_reason() {
     let bare = normalize(&mut state, vec![failed_result(json!({ "result": " " }))]);
     assert_eq!(
         abort_reason(&bare).1,
-        "Claude turn failed: error_during_execution"
+        "Anthropic turn failed: error_during_execution"
     );
 }
 

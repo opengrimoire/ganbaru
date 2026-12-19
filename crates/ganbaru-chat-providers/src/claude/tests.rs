@@ -1011,7 +1011,7 @@ fn streamed_tool_input_is_not_output_and_the_assistant_frame_names_the_command()
 #[test]
 fn resume_not_found_classifier_requires_session_specific_evidence() {
     assert!(diagnostic_confirms_resume_not_found(
-        "Claude session 1111 was not found"
+        "Anthropic session 1111 was not found"
     ));
     assert!(!diagnostic_confirms_resume_not_found(
         "Executable was not found"
@@ -1264,12 +1264,12 @@ fn sign_in_hint_names_only_a_custom_config_directory() {
     let default_home = Path::new("/home/person/.claude");
     assert_eq!(
         authentication_hint(default_home, default_home),
-        "Claude authentication is required"
+        "Anthropic authentication is required"
     );
     let custom = Path::new("/srv/claude-work");
     assert_eq!(
         authentication_hint(custom, default_home),
-        "Claude authentication is required; sign in with CLAUDE_CONFIG_DIR=/srv/claude-work"
+        "Anthropic authentication is required; sign in with CLAUDE_CONFIG_DIR=/srv/claude-work"
     );
 }
 

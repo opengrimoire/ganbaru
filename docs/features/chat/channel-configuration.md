@@ -18,7 +18,7 @@ When each agent carries its own role, instructions, model, and approval mode, no
 
 ## Agents
 
-Agents appear the first time any device detects a supported provider (Claude, Codex, Cursor, Grok, OpenCode). Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
+Agents appear the first time any device detects a supported provider (Anthropic, OpenAI, xAI, Cursor, OpenCode). Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
 
 - One line agent per model line, such as Claude's `@Opus` or Codex's `@Luna`. A line agent always runs the newest model of its line on the executing device. Line agents start on.
 - `@Mythos`, once a Claude account's catalog offers it.
@@ -125,7 +125,7 @@ The thread shows which model ran. The composer has no other model control, so a 
 
 ## Common journeys
 
-- **First use:** the person installs Claude Code. Settings > Agents shows Claude as ready with `@Fable`, `@Opus`, and each Claude model. After the person adds `@Opus` to `#general`, it can edit the project folder and run confined commands on its own.
+- **First use:** the person installs Claude Code. Settings > Agents shows Anthropic as ready with `@Fable`, `@Opus`, and each Claude model. After the person adds `@Opus` to `#general`, it can edit the project folder and run confined commands on its own.
 - **A brainstorming channel:** the person sets the channel's access to Talk only. Every agent in it replies without touching files.
 - **A second device:** the laptop shows the same agents and channel settings. Work mentioned there runs on the laptop, which offers setup when the provider is missing. Work mentioned from a phone runs on the desktop that last ran that agent, or on the only desktop in the vault.
 

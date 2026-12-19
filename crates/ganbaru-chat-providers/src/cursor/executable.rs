@@ -97,7 +97,7 @@ pub fn process_environment_for(
             if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
                 return Err(ChatError::validation(
                     "providerHome",
-                    "Grok home must be an absolute path",
+                    "xAI home must be an absolute path",
                 ));
             }
             environment.insert("GROK_HOME".to_string(), home.to_string());
@@ -127,7 +127,7 @@ fn create_private_home(home: &Path) -> ChatResult<()> {
     builder.create(home).map_err(|error| {
         ChatError::new(
             ChatErrorCode::ConfigurationInvalid,
-            format!("Grok private home could not be created: {}", error.kind()),
+            format!("xAI private home could not be created: {}", error.kind()),
             true,
         )
     })
@@ -150,14 +150,14 @@ pub async fn probe_grok_about(
     .map_err(|failure| match failure {
         BoundedCommandFailure::Unavailable => grok_executable_missing_error(),
         BoundedCommandFailure::TimedOut => {
-            ChatError::new(ChatErrorCode::Timeout, "Grok version probe timed out", true)
+            ChatError::new(ChatErrorCode::Timeout, "xAI version probe timed out", true)
         }
-        BoundedCommandFailure::Oversized => protocol_error("Grok version output"),
+        BoundedCommandFailure::Oversized => protocol_error("xAI version output"),
     })?;
     if !output.successful {
         return Err(ChatError::new(
             ChatErrorCode::UnsupportedVersion,
-            "Grok CLI did not report a supported version",
+            "xAI did not report a supported version",
             true,
         ));
     }
@@ -175,7 +175,7 @@ pub async fn probe_grok_about(
             })
         })
         .filter(|part| !part.is_empty() && part.len() <= 128)
-        .ok_or_else(|| protocol_error("Grok CLI version"))?;
+        .ok_or_else(|| protocol_error("xAI version"))?;
     Ok(AcpProviderAbout {
         version: version.to_string(),
         account_label: None,
@@ -251,7 +251,7 @@ pub fn parse_about(stdout: &[u8], stderr: &[u8], success: bool) -> ChatResult<Cu
         let version = value
             .get("cliVersion")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| protocol_error("Cursor CLI version"))?;
+            .ok_or_else(|| protocol_error("Cursor version"))?;
         let account = value
             .get("userEmail")
             .and_then(serde_json::Value::as_str)
@@ -279,7 +279,7 @@ pub fn parse_about(stdout: &[u8], stderr: &[u8], success: bool) -> ChatResult<Cu
                 .split_whitespace()
                 .find(|value| parse_version(value).is_ok())
         })
-        .ok_or_else(|| protocol_error("Cursor CLI version"))?;
+        .ok_or_else(|| protocol_error("Cursor version"))?;
     let account = field(&combined, "User Email").map(str::to_string);
     let lower = combined.to_ascii_lowercase();
     let authenticated = if lower.contains("not logged in")
@@ -316,7 +316,7 @@ pub fn ensure_supported_version(version: CursorVersion) -> ChatResult<ProviderVe
             admission,
             &text,
             format!(
-                "Cursor Agent {version} is unsupported; version {MINIMUM_CURSOR_VERSION} or newer is required"
+                "Cursor {version} is unsupported; version {MINIMUM_CURSOR_VERSION} or newer is required"
             ),
             false,
         ));
@@ -335,7 +335,7 @@ pub fn ensure_supported_grok_version(version: &str) -> ChatResult<ProviderVersio
         admission,
         version,
         format!(
-            "Grok {version} is unsupported; Ganbaru supports versions from {} and below {}",
+            "xAI {version} is unsupported; Ganbaru supports versions from {} and below {}",
             GROK_COMPATIBILITY.minimum,
             GROK_COMPATIBILITY.ceiling_exclusive.unwrap_or_default()
         ),
@@ -357,7 +357,7 @@ pub fn parse_version(value: &str) -> ChatResult<CursorVersion> {
     let prefix = value.trim().split('-').next().unwrap_or_default();
     let parts = prefix.split('.').collect::<Vec<_>>();
     if parts.len() != 3 {
-        return Err(protocol_error("Cursor CLI version"));
+        return Err(protocol_error("Cursor version"));
     }
     let year = parts[0].parse::<u32>().ok();
     let month = parts[1].parse::<u32>().ok();
@@ -372,7 +372,7 @@ pub fn parse_version(value: &str) -> ChatResult<CursorVersion> {
                 date: year * 10_000 + month * 100 + day,
             })
         }
-        _ => Err(protocol_error("Cursor CLI version")),
+        _ => Err(protocol_error("Cursor version")),
     }
 }
 
@@ -496,7 +496,7 @@ fn spawn_grok_connection_process(
 
     let access = AcpFolderAccess::for_launch(configuration.internal_mcp.as_ref())?;
     let helper = grok_confinement(access, sandbox_helper())?;
-    let mut environment = process_environment_for(configuration, "Grok")?;
+    let mut environment = process_environment_for(configuration, "xAI")?;
     environment.insert("GROK_OAUTH2_REFERRER".to_string(), "ganbaru".to_string());
     let private_home = configuration
         .private_home
@@ -580,7 +580,7 @@ pub fn grok_launch_arguments(configured: &[String]) -> ChatResult<Vec<String>> {
     }) {
         return Err(ChatError::validation(
             "launchArguments",
-            "Grok launch arguments cannot override the ACP transport or credentials",
+            "xAI launch arguments cannot override the ACP transport or credentials",
         ));
     }
     let mut arguments = configured.to_vec();
@@ -741,7 +741,7 @@ fn inherited_environment_names() -> &'static [&'static str] {
 fn executable_missing_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::ExecutableMissing,
-        "Cursor Agent executable is unavailable",
+        "Cursor executable is unavailable",
         true,
     )
 }
@@ -749,7 +749,7 @@ fn executable_missing_error() -> ChatError {
 fn grok_executable_missing_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::ExecutableMissing,
-        "Grok CLI executable is unavailable",
+        "xAI executable is unavailable",
         true,
     )
 }

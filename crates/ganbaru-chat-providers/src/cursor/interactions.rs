@@ -276,27 +276,27 @@ pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<Xai
         object
             .get("params")
             .and_then(Value::as_object)
-            .ok_or_else(|| protocol_error("Grok question parameters"))?
+            .ok_or_else(|| protocol_error("xAI question parameters"))?
     } else {
         object
     };
     let tool_call_id = text(object, "toolCallId")
         .filter(|value| is_valid_identifier(value, 512))
-        .ok_or_else(|| protocol_error("Grok question tool call ID"))?;
+        .ok_or_else(|| protocol_error("xAI question tool call ID"))?;
     text(object, "sessionId")
         .filter(|value| is_valid_identifier(value, 512))
-        .ok_or_else(|| protocol_error("Grok question session ID"))?;
+        .ok_or_else(|| protocol_error("xAI question session ID"))?;
     text(object, "mode")
         .filter(|value| matches!(*value, "default" | "plan"))
-        .ok_or_else(|| protocol_error("Grok question mode"))?;
+        .ok_or_else(|| protocol_error("xAI question mode"))?;
     let provider_request_id = ProviderRequestId::new(tool_call_id.to_string())
-        .map_err(|_| protocol_error("Grok question request ID"))?;
+        .map_err(|_| protocol_error("xAI question request ID"))?;
     let raw_questions = object
         .get("questions")
         .and_then(Value::as_array)
-        .ok_or_else(|| protocol_error("Grok questions"))?;
+        .ok_or_else(|| protocol_error("xAI questions"))?;
     if raw_questions.is_empty() || raw_questions.len() > 16 {
-        return Err(protocol_error("Grok questions"));
+        return Err(protocol_error("xAI questions"));
     }
     let mut canonical = Vec::new();
     let mut pending = Vec::new();
@@ -304,16 +304,16 @@ pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<Xai
     for raw in raw_questions {
         let raw = raw
             .as_object()
-            .ok_or_else(|| protocol_error("Grok question"))?;
+            .ok_or_else(|| protocol_error("xAI question"))?;
         let question = text(raw, "question")
             .filter(|value| is_valid_display_text(value, MAX_PROTOCOL_TEXT_BYTES))
-            .ok_or_else(|| protocol_error("Grok question text"))?;
+            .ok_or_else(|| protocol_error("xAI question text"))?;
         let id = text(raw, "id")
             .filter(|value| is_valid_identifier(value, 256))
             .unwrap_or(question)
             .to_string();
         if !question_ids.insert(id.clone()) {
-            return Err(protocol_error("duplicate Grok question ID"));
+            return Err(protocol_error("duplicate xAI question ID"));
         }
         let raw_options = raw
             .get("options")
@@ -321,7 +321,7 @@ pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<Xai
             .cloned()
             .unwrap_or_default();
         if raw_options.len() > 64 {
-            return Err(protocol_error("Grok question options"));
+            return Err(protocol_error("xAI question options"));
         }
         let mut options = Vec::new();
         let mut canonical_options = Vec::new();
@@ -329,16 +329,16 @@ pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<Xai
         for option in raw_options {
             let option = option
                 .as_object()
-                .ok_or_else(|| protocol_error("Grok question option"))?;
+                .ok_or_else(|| protocol_error("xAI question option"))?;
             let label = text(option, "label")
                 .filter(|value| is_valid_display_text(value, 512))
-                .ok_or_else(|| protocol_error("Grok question option label"))?;
+                .ok_or_else(|| protocol_error("xAI question option label"))?;
             let option_id = text(option, "id")
                 .filter(|value| is_valid_identifier(value, 256))
                 .unwrap_or(label)
                 .to_string();
             if !option_ids.insert(option_id.clone()) {
-                return Err(protocol_error("duplicate Grok question option ID"));
+                return Err(protocol_error("duplicate xAI question option ID"));
             }
             options.push((option_id.clone(), label.to_string()));
             canonical_options.push(UserInputOption {
@@ -542,19 +542,19 @@ fn resolve_xai_question_result(
         if by_id.insert(answer.question_id.as_str(), answer).is_some() {
             return Err(ChatError::validation(
                 "answers",
-                "Grok question answers must have unique question IDs",
+                "xAI question answers must have unique question IDs",
             ));
         }
     }
     let mut result = Map::new();
     for question in questions {
         let answer = by_id.get(question.id.as_str()).ok_or_else(|| {
-            ChatError::validation("answers", "Grok requires an answer for every question")
+            ChatError::validation("answers", "xAI requires an answer for every question")
         })?;
         if !question.multiple && answer.selected_option_ids.len() > 1 {
             return Err(ChatError::validation(
                 "answers",
-                "Grok question allows only one option",
+                "xAI question allows only one option",
             ));
         }
         let labels = answer
@@ -569,7 +569,7 @@ fn resolve_xai_question_result(
                     .ok_or_else(|| {
                         ChatError::validation(
                             "answers",
-                            "Grok answer contains an option the provider did not offer",
+                            "xAI answer contains an option the provider did not offer",
                         )
                     })
             })
@@ -586,7 +586,7 @@ fn resolve_xai_question_result(
         if values.is_empty() {
             return Err(ChatError::validation(
                 "answers",
-                "Grok answer cannot be empty",
+                "xAI answer cannot be empty",
             ));
         }
         result.insert(

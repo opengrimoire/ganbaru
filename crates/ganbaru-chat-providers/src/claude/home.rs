@@ -28,13 +28,13 @@ pub fn validate_provider_config(configuration: &ProviderInstanceConfig) -> ChatR
     if configuration.provider_config.schema_version != 1 {
         return Err(ChatError::validation(
             "providerConfig.schemaVersion",
-            "Claude provider config schema is unsupported",
+            "Anthropic provider config schema is unsupported",
         ));
     }
     if !configuration.provider_config.value.is_object() {
         return Err(ChatError::validation(
             "providerConfig",
-            "Claude provider config is invalid",
+            "Anthropic provider config is invalid",
         ));
     }
     Ok(())
@@ -127,7 +127,7 @@ pub fn claude_process_environment(
         {
             return Err(ChatError::validation(
                 "environment",
-                "Claude environment contains a prohibited entry",
+                "Anthropic environment contains a prohibited entry",
             ));
         }
         environment.insert(name.clone(), value.clone());
@@ -148,7 +148,7 @@ pub fn resolve_claude_executable(
     if configured.is_empty() || configured.contains('\0') {
         return Err(ChatError::validation(
             "executable",
-            "Claude executable is required",
+            "Anthropic executable is required",
         ));
     }
     let candidate = if path_has_separator(configured) {
@@ -358,7 +358,7 @@ fn resolve_windows_command_shim(
     {
         return Err(ChatError::new(
             ChatErrorCode::ConfigurationInvalid,
-            "Claude Windows command shim is too large to inspect safely",
+            "Anthropic Windows command shim is too large to inspect safely",
             true,
         ));
     }
@@ -391,7 +391,7 @@ fn resolve_windows_command_shim(
     }
     Err(ChatError::new(
         ChatErrorCode::ConfigurationInvalid,
-        "Claude Windows shim does not resolve to an official package entry",
+        "Anthropic Windows shim does not resolve to an official package entry",
         true,
     ))
 }
@@ -410,7 +410,7 @@ fn resolve_windows_command_shim(
 fn executable_missing_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::ExecutableMissing,
-        "Claude executable could not be resolved",
+        "Anthropic executable could not be resolved",
         true,
     )
 }
@@ -418,7 +418,7 @@ fn executable_missing_error() -> ChatError {
 fn internal_identity_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Internal,
-        "Claude continuation identity could not be created",
+        "Anthropic continuation identity could not be created",
         false,
     )
 }
@@ -427,10 +427,10 @@ fn internal_identity_error() -> ChatError {
 /// is not `default_home`.
 pub(super) fn authentication_hint(config_directory: &Path, default_home: &Path) -> String {
     if config_directory == default_home {
-        return "Claude authentication is required".to_string();
+        return "Anthropic authentication is required".to_string();
     }
     format!(
-        "Claude authentication is required; sign in with CLAUDE_CONFIG_DIR={}",
+        "Anthropic authentication is required; sign in with CLAUDE_CONFIG_DIR={}",
         config_directory.display()
     )
 }

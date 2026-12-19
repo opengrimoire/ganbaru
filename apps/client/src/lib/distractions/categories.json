@@ -88,8 +88,8 @@
     ]
   },
   {
-    "id": "porn",
-    "label": "Porn",
+    "id": "nsfw",
+    "label": "NSFW",
     "hosts": [
       "xnxx.com",
       "xhamster.com",

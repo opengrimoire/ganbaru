@@ -898,10 +898,10 @@ fn blocks_built_in_category_keyword_matches_in_domains() {
 }
 
 #[test]
-fn blocks_porn_category_keyword_matches_in_domains() {
+fn blocks_nsfw_category_keyword_matches_in_domains() {
     let mut config = config();
     config.blocked_hosts.clear();
-    config.blocked_category_ids = vec!["porn".to_string()];
+    config.blocked_category_ids = vec!["nsfw".to_string()];
     let decision = decide_url(
         "example-porn-site.test",
         Some("https://example-porn-site.test/watch"),
@@ -910,15 +910,15 @@ fn blocks_porn_category_keyword_matches_in_domains() {
     assert!(decision.is_blocked());
     assert_eq!(
         decision.matched_rule_name().as_deref(),
-        Some("category: Porn")
+        Some("category: NSFW")
     );
 }
 
 #[test]
-fn blocks_porn_category_keyword_matches_in_reddit_subreddits() {
+fn blocks_nsfw_category_keyword_matches_in_reddit_subreddits() {
     let mut config = config();
     config.blocked_hosts.clear();
-    config.blocked_category_ids = vec!["porn".to_string()];
+    config.blocked_category_ids = vec!["nsfw".to_string()];
     let decision = decide_url(
         "old.reddit.com",
         Some("https://old.reddit.com/r/gwstories/comments/123/title"),
@@ -927,15 +927,15 @@ fn blocks_porn_category_keyword_matches_in_reddit_subreddits() {
     assert!(decision.is_blocked());
     assert_eq!(
         decision.matched_rule_name().as_deref(),
-        Some("category: Porn")
+        Some("category: NSFW")
     );
 }
 
 #[test]
-fn ignores_reddit_post_titles_for_porn_category_keyword_matching() {
+fn ignores_reddit_post_titles_for_nsfw_category_keyword_matching() {
     let mut config = config();
     config.blocked_hosts.clear();
-    config.blocked_category_ids = vec!["porn".to_string()];
+    config.blocked_category_ids = vec!["nsfw".to_string()];
     let decision = decide_url(
         "reddit.com",
         Some("https://reddit.com/r/productivity/comments/123/nsfw_post_title"),

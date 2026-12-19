@@ -27,6 +27,7 @@ const DIVIDER_MOVES = 30;
 const adapter: WorkspaceLocationAdapter = {
   read: () => null,
   itemTitle: () => null,
+  viewTitle: () => null,
   projectName: () => null,
   paneView: (location) => location.kind,
   apply: async () => undefined,

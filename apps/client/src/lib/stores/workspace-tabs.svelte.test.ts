@@ -4,7 +4,7 @@ import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { availableAppViews } from "$lib/navigation";
 import type { TabWindowHandlers, WorkspaceTabWindows } from "$lib/windows/tab-windows";
-import { kindLocation, type WorkspaceTab } from "$lib/workspace-tabs/model";
+import { kindLocation, type WorkspaceTab, type WorkspaceTabLocation } from "$lib/workspace-tabs/model";
 import type { WorkspaceLocationAdapter, WorkspaceTabs } from "./workspace-tabs.svelte";
 
 /** Each test connects to a vault of its own, so no tabs carry over from the one before. */
@@ -50,6 +50,7 @@ function fakeWindows(label = "tab-window-a"): FakeWindows {
 const adapter: WorkspaceLocationAdapter = {
   read: () => null,
   itemTitle: () => null,
+  viewTitle: () => null,
   projectName: () => null,
   paneView: (location) => location.kind,
   apply: async () => undefined,
@@ -617,5 +618,48 @@ describe("workspace tab limits set by the shell", () => {
     intercepts = false;
     tabs.newTab();
     expect(tabs.tabs).toHaveLength(2);
+  });
+});
+
+describe("tab names while the stores load", () => {
+  const channel = (id: string): WorkspaceTabLocation => ({
+    kind: "projects",
+    projectId: "p1",
+    item: { type: "project-view", id: "chat-view", place: { type: "chat-channel", id } },
+  });
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  });
+
+  it("keeps the cached name of the same place and drops it when the tab goes to another one", async () => {
+    let names: Record<string, string> = { general: "general" };
+    const { tabs } = await connect(false, {
+      adapter: {
+        ...adapter,
+        itemTitle: ({ item }) => (item?.type === "project-view" && item.place ? names[item.place.id] ?? null : null),
+        viewTitle: () => "Chat",
+      },
+    });
+    tabs.navigate(channel("general"));
+    expect(tabs.activeTab.title).toBe("general");
+
+    names = {};
+    tabs.navigate(channel("general"));
+    expect(tabs.activeTab.title).toBe("general");
+
+    tabs.navigate(channel("other"));
+    expect(tabs.activeTab.title).toBe("Chat");
+
+    names = { other: "other" };
+    tabs.navigate(channel("other"));
+    expect(tabs.activeTab.title).toBe("other");
   });
 });

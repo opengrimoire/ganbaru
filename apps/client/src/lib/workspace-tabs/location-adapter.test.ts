@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceLocationAdapter, type WorkspaceLocationStores } from "./location-adapter";
+import type { WorkspaceTabLocation } from "./model";
 
 interface FakeView {
   id: string;
@@ -223,16 +224,20 @@ describe("workspace location adapter", () => {
     expect(adapter.itemTitle(tasks)).toBe("View tasks");
   });
 
-  it("titles a project's Notes or Chat view by its name until the place it shows is loaded", () => {
+  it("leaves a project's Notes or Chat view untitled until the place it shows is loaded, and names the view apart", () => {
     const views: FakeView[] = [{ id: "notes-view", projectId: "p1", shows: "notes" }];
     const { stores } = fakeStores({ projects: ["p1"], views });
     const adapter = createWorkspaceLocationAdapter(stores);
 
-    expect(adapter.itemTitle({
+    const unloaded: WorkspaceTabLocation = {
       kind: "projects",
       projectId: "p1",
       item: { type: "project-view", id: "notes-view", place: { type: "notes-page", id: "unloaded" } },
-    })).toBe("View notes-view");
+    };
+
+    expect(adapter.itemTitle(unloaded)).toBeNull();
+    expect(adapter.viewTitle(unloaded)).toBe("View notes-view");
+    expect(adapter.viewTitle({ kind: "notes", projectId: "p1", item: { type: "notes-page", id: "page" } })).toBeNull();
   });
 
   it("restores the project, then the place its Notes or Chat view shows, then the view", async () => {

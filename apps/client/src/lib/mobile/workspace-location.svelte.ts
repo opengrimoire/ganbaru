@@ -31,6 +31,9 @@ export function createDeferredWorkspaceLocationAdapter(
     itemTitle(location) {
       return loaded?.itemTitle(location) ?? null;
     },
+    viewTitle(location) {
+      return loaded?.viewTitle(location) ?? null;
+    },
     projectName(projectId) {
       return loaded?.projectName(projectId) ?? null;
     },

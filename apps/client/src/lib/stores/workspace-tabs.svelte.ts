@@ -57,6 +57,7 @@ import {
   workspaceSplitPartnerId,
   workspaceTabIdAtPosition,
   workspaceTabSplit,
+  sameTabLocation,
   type ClosedWorkspaceTab,
   type WorkspacePaneScope,
   type WorkspaceSplitOrientation,
@@ -90,6 +91,8 @@ export interface WorkspaceLocationAdapter {
   read(kind: View, scope?: WorkspacePaneScope): WorkspaceTabLocation | null;
   /** Name of the item a location points at, or null when it has none or it is not loaded. */
   itemTitle(location: WorkspaceTabLocation): string | null;
+  /** Name of the project view a location is in, which stands for a page or channel in it whose name never loaded, or null. */
+  viewTitle(location: WorkspaceTabLocation): string | null;
   /** Name of a project, or null when it is not loaded. */
   projectName(projectId: string): string | null;
   /** The view that shows a location, such as Notes for a project's Notes view. */
@@ -336,7 +339,7 @@ function isShown(id: string): boolean {
 
 /**
  * Current names for a tab's item and project. Calendar and tabs without a project carry no project name. A name that
- * is not loaded is left out so the cached one stays.
+ * is not loaded is left out so the cached one stays; without a cached one, the view the item is in names the tab.
  */
 function tabNames(
   adapter: WorkspaceLocationAdapter,
@@ -345,12 +348,24 @@ function tabNames(
   const names: Partial<Pick<WorkspaceTab, "title" | "projectTitle">> = {};
   const location = tab.location;
   if (!location) return { title: null, projectTitle: null };
-  const title = location.item ? adapter.itemTitle(location) : null;
+  const title = location.item
+    ? adapter.itemTitle(location) ?? (tab.title === null ? adapter.viewTitle(location) : null)
+    : null;
   if (!location.item || title !== null) names.title = title;
   const projectId = location.kind === "calendar" ? null : location.projectId;
   const projectTitle = projectId ? adapter.projectName(projectId) : null;
   if (!projectId || projectTitle !== null) names.projectTitle = projectTitle;
   return names;
+}
+
+/** What changes in a tab that goes to `location`. A cached title names only the place it was cached for. */
+function movedTab(
+  adapter: WorkspaceLocationAdapter,
+  tab: WorkspaceTab,
+  location: WorkspaceTabLocation,
+): Partial<Pick<WorkspaceTab, "location" | "title" | "projectTitle">> {
+  if (sameTabLocation(tab.location, location)) return { location, ...tabNames(adapter, tab) };
+  return { location, title: null, ...tabNames(adapter, { ...tab, location, title: null }) };
 }
 
 /** Stop any pending restore so the recording effect adopts what the stores show now. */
@@ -402,14 +417,15 @@ function commitState(next: WorkspaceTabsState): void {
  * tab.
  */
 function recordLocation(tab: WorkspaceTab, location: WorkspaceTabLocation): void {
-  setState(updateWorkspaceTab(tabsState, tab.id, { location }));
+  if (!connection) return;
+  setState(updateWorkspaceTab(tabsState, tab.id, movedTab(connection.adapter, tab, location)));
 }
 
 /** Adopt what the stores show into the tab beside the active one. */
 function recordPartnerLocation(partnerId: string, location: WorkspaceTabLocation): void {
   const partner = partnerTab();
   if (!connection || partner?.id !== partnerId) return;
-  setState(updateWorkspaceTab(tabsState, partnerId, { location }));
+  setState(updateWorkspaceTab(tabsState, partnerId, movedTab(connection.adapter, partner, location)));
 }
 
 function meaningfulLocation(location: WorkspaceTabLocation): WorkspaceTabLocation | null {
@@ -744,7 +760,7 @@ function navigate(location: WorkspaceTabLocation): void {
   const tab = currentTab();
   addressEditing = null;
   cancelRestore();
-  setState(updateWorkspaceTab(tabsState, tab.id, { location, ...tabNames(host.adapter, { ...tab, location }) }));
+  setState(updateWorkspaceTab(tabsState, tab.id, movedTab(host.adapter, tab, location)));
   void restoreActive();
 }
 

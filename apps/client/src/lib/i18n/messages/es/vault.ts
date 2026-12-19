@@ -184,7 +184,7 @@ export const vaultSetup = {
     disconnected: "La extensión ya se había conectado, así que abre tu navegador para reconectarla.",
     checkAgain: "Revisar de nuevo",
     sceneDescription:
-      "Una animación corta de un navegador, donde se llega a la página de extensiones desde el menú en una pestaña nueva, se activa el modo de desarrollador, se carga la carpeta extension y se activa Ganbaru en la lista de extensiones.",
+      "Una animación corta de un navegador, donde se llega a la página de extensiones desde el menú en una pestaña nueva, se activa el modo de desarrollador, se arrastra la carpeta extension a la página y se activa Ganbaru en la lista de extensiones.",
     scene: {
       title: "Extensiones",
       newTab: "Nueva pestaña",
@@ -198,8 +198,7 @@ export const vaultSetup = {
       webStore: "Visitar Web Store",
       developerMode: "Modo de desarrollador",
       loadUnpacked: "Cargar descomprimida",
-      selectFolder: "Selecciona la carpeta de la extensión",
-      select: "Seleccionar",
+      dropToInstall: "Suelta para instalar",
     },
   },
   agents: {

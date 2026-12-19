@@ -79,9 +79,8 @@ pub use device_id::{
 pub use device_root::{DeviceRootError, DeviceRootSecret, generate_writer_index};
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{
-    DEVICE_OWNER_TAG_HEX_CHARS, DerivedKeyError, GroupId, GroupMask, OpId, PENDING_KEY_END,
-    PENDING_KEY_PREFIX, RowKey, SCOPE_CONTEXT_KEY_PREFIX, Seq, SpaceId, TableId, WriterId,
-    derived_key, device_owner_tag,
+    DEVICE_OWNER_TAG_HEX_CHARS, DerivedKeyError, GroupId, GroupMask, OpId, RowKey,
+    SCOPE_CONTEXT_KEY_PREFIX, Seq, SpaceId, TableId, WriterId, derived_key, device_owner_tag,
 };
 pub use keys::{
     AdminKeyPair, AdminPublicKey, DeviceKeyPair, DevicePublicKey, KeyError, MailboxOwnerKeyPair,

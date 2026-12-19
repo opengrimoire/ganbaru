@@ -214,17 +214,13 @@ pub(crate) async fn seed(seed: &Seed<'_>, device_dir: &Path) -> Result<(), Strin
         end_ms: millis_u64(seed.anchor())?,
     };
     let member_path = member_path(seed)?;
-    let member_root = member_path
-        .parent()
-        .ok_or_else(|| "the seeded database has no folder".to_string())?;
     let mut timer = PhaseTimer::new(seed.options);
-    convert_for_sync(seed.pool, member_root).await?;
     let hub_dir = device_dir.join(HUB_DIR);
     std::fs::create_dir_all(&hub_dir).map_err(|e| format!("create {}: {e}", hub_dir.display()))?;
     let hub_path = hub_dir.join(DATABASE_FILE);
     backup::vacuum_database(seed.pool, &hub_path).await?;
     let hub_pool = seeding_pool(&hub_path).await?;
-    timer.lap("sync conversions and copy for the anchor");
+    timer.lap("sync copy for the anchor");
     let result = async {
         let (mut hub, charter) = found_hub(
             seed,
@@ -263,16 +259,6 @@ pub(crate) async fn seed(seed: &Seed<'_>, device_dir: &Path) -> Result<(), Strin
 /// The member's database file.
 fn member_path(seed: &Seed<'_>) -> Result<PathBuf, String> {
     Ok(seed.pool.connect_options().get_filename().to_path_buf())
-}
-
-/// Runs the sync key conversions the vault open path runs before a vault syncs.
-async fn convert_for_sync(pool: &SqlitePool, vault_root: &Path) -> Result<(), String> {
-    ganbaru_projects::conversion::convert(pool, vault_root).await?;
-    ganbaru_calendar::conversion::convert(pool).await?;
-    ganbaru_notes::sync_keys::convert(pool).await?;
-    ganbaru_chat::conversion::convert(pool).await?;
-    ganbaru_chat::attachment_files::convert(pool, vault_root).await?;
-    Ok(())
 }
 
 /// The recovery kit the anchor founds the space with, derived from the seed.

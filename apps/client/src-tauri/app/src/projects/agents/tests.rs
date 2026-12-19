@@ -157,7 +157,7 @@ async fn shared_project(pool: &SqlitePool) {
     }
     for (owner, seed, name) in [(3, 1, "Builder"), (4, 2, "Reviewer")] {
         sqlx::query(
-            "INSERT INTO collab_space_agents
+            "INSERT INTO collaboration_space_agents
                (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
              VALUES (?, ?, ?, ?, 120, 'Codex', ?)",
         )

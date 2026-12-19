@@ -16,7 +16,7 @@ fn order_key_placement_in_an_empty_task_group_uses_the_first_key() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-empty', 'Project Empty'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project-empty', 'Project Empty'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-empty', 'group-empty', 'a1')",
         )
         .execute(&pool)
         .await

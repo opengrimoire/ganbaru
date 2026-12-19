@@ -381,7 +381,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let row: Option<(String, i64)> = sqlx::query_as(
-        "SELECT name, hue FROM collab_space_members WHERE person_id = ?
+        "SELECT name, hue FROM collaboration_space_members WHERE person_id = ?
          ORDER BY space_id LIMIT 1",
     )
     .bind(person.contact_id())

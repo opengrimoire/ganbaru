@@ -17,7 +17,7 @@ The authoritative schema is the ordered migration set in `crates/ganbaru-db/migr
 
 ## Migration policy
 
-The app has no external users yet. `20261031060000_baseline_schema.sql` is the consolidated pre-user schema, and later changes are additive migrations named `YYYYMMDDHHMMSS_description.sql` with a UTC timestamp. SQLx discovers them at compile time, so they are never registered manually. Older development databases, internal exports, and device state are unsupported when their contracts change and must be recreated explicitly; do not keep compatibility readers or upgrade shims for them, and never delete local vaults automatically. Once a user-capable release can have applied a migration, it is immutable. A schema squash requires explicit maintainer approval.
+The app has no external users yet. `20261218193604_baseline_schema.sql` is the consolidated pre-user schema, and later changes are additive migrations named `YYYYMMDDHHMMSS_description.sql` with a UTC timestamp. SQLx discovers them at compile time, so they are never registered manually. Older development databases, internal exports, and device state are unsupported when their contracts change and must be recreated explicitly; do not keep compatibility readers or upgrade shims for them, and never delete local vaults automatically. Once a user-capable release can have applied a migration, it is immutable. A schema squash requires explicit maintainer approval.
 
 Every migration slows each first vault open on a new version and every test process that builds the schema, and a table rebuild costs far more than an added column because SQLite reparses the whole schema after each `ALTER TABLE`. Prefer `ADD COLUMN` over rebuilding a table, and group unavoidable rebuilds into one migration. Adding or changing a migration also requires regenerating `crates/ganbaru-db/schema-catalog.txt`, the committed catalog that read-write opens compare against (see [test authoring](../../testing/test-authoring.md#rust-and-sqlite)).
 
@@ -46,7 +46,7 @@ Foreign keys that must block deleting a referenced row use `ON DELETE NO ACTION`
 
 Table names are plural snake case and start with their owner. Domains that hold many independent aggregates use the domain name (`notes_`, `music_`, `chat_`, `pomodoro_`, `distractions_`, `calendar_`); child tables of a single aggregate root use the root in singular form (`project_tasks`, `quick_note_tags`, `theme_tokens`). Preserved iCalendar data uses `icalendar_` because it mirrors RFC 5545 objects rather than app concepts. Booleans are `INTEGER` 0 or 1 guarded by a `CHECK`, and index names follow `idx_<table>_<purpose>`.
 
-The baseline groups tables by domain with parents before children, follows each table with its indexes, ends each section with its triggers, and seeds data last. New migrations keep new objects in the same naming scheme.
+The baseline groups tables by domain. Each domain section defines its tables with their indexes, then its seed rows, then its views and triggers. Tables are in name order, except that a table follows the tables of its section that it references. Columns run in one order: primary key, sync key, attributes, ordering key, revision, creation time, update time. New migrations keep new objects in the same naming scheme and column order.
 
 ## Canonical, derived, and device-local state
 

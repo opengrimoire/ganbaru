@@ -1,15 +1,5 @@
-manifest 32
-minimum 24
-addition table 1 group 5 since 25 defaults null
-addition table 96 group 6 since 31 defaults null,null,int(5000),int(5000),int(10000),int(1)
-addition table 96 group 7 since 32 defaults null,int(0)
-addition table 97 group 16 since 31 defaults null,null,int(5000),int(5000),int(10000),int(1)
-addition table 97 group 17 since 32 defaults null,int(0)
-retirement table 56 since 26 rule any
-  retired group 0 fields row_key,text(..=32)
-  retired group 1 fields existence
-retirement table 96 group 2 since 31 fields trimmed_text(1..=500),optional_integer(1..=3145728)
-retirement table 97 group 3 since 31 fields trimmed_text(1..=500),optional_integer(1..=3145728)
+manifest 1
+minimum 1
 table 1 quick_note_tags replicated key id rule any redirects
   group 0 immutable created_at:timestamp
   group 1 register name:trimmed_text(1..=40)
@@ -397,7 +387,7 @@ table 113 project_view_preferences replicated key sync_key rule any
 table 114 project_custom_emojis replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 register name:trimmed_text(1..=1000)
-  group 2 register asset_path:trimmed_text(1..=500) asset_byte_size:optional_integer(1..=3145728)
+  group 2 register asset_path:trimmed_text(1..=500) asset_byte_size:integer(1..=3145728)
   group 3 position order_key:order_key
   group 4 max updated_at:timestamp
   scope personal
@@ -408,7 +398,7 @@ table 115 project_task_people replicated key sync_key rule any
   group 2 register
   scope under task_id
   write edit_tasks mentions participant_id
-table 116 collab_placements replicated key id rule any
+table 116 collaboration_placements replicated key id rule any
   group 0 immutable created_at:timestamp
   group 1 reference 96 set_null group_id:optional_row_key
   group 2 position order_key:order_key
@@ -1054,21 +1044,21 @@ table 449 collaboration_records replicated key key rule max_chars(41)
   group 0 immutable kind:text(..=8) record:text(..=16332)
   group 1 coupled state:text(..=4096)
   scope personal
-table 450 collab_space_members replicated key sync_key rule any
+table 450 collaboration_space_members replicated key sync_key rule any
   derived key exists 2 inputs space_id,person_id prefix space-member
   group 0 immutable space_id:text(..=32) person_id:text(..=39)
   group 1 register name:trimmed_text(1..=40) hue:integer(0..=359) full_name:text(..=50) card:text(..=944)
   group 2 register
   scope in space space_id
   write member author person_id
-table 451 collab_scope_context replicated key sync_key rule any
+table 451 collaboration_scope_context replicated key sync_key rule any
   derived key exists 2 inputs space_id,position prefix scope-context
   group 0 immutable space_id:text(..=32) position:integer(0..=3)
   group 1 register kind:text(..=12) title:trimmed_text(1..=200) icon:optional_text(..=128) color:optional_integer(0..=31)
   group 2 register
   scope in space space_id
   write manage_space
-table 452 collab_space_agents replicated key sync_key rule any
+table 452 collaboration_space_agents replicated key sync_key rule any
   derived key exists 2 inputs space_id,person_id,agent_id prefix space-agent
   group 0 immutable space_id:text(..=32) person_id:text(..=39) agent_id:text(..=74)
   group 1 register name:trimmed_text(1..=40) hue:integer(0..=359) provider_label:trimmed_text(1..=40)
@@ -1076,7 +1066,7 @@ table 452 collab_space_agents replicated key sync_key rule any
   check agent_id,person_id within 0
   scope in space space_id
   write member author person_id
-table 453 collab_agent_grants replicated key sync_key rule any
+table 453 collaboration_agent_grants replicated key sync_key rule any
   derived key exists 2 inputs space_id,person_id,agent_id,grantee prefix agent-grant
   group 0 immutable space_id:text(..=32) person_id:text(..=39) agent_id:text(..=74) grantee:text(..=39)
   group 1 coupled ceiling:text(..=4) revoked:integer(0..=1)

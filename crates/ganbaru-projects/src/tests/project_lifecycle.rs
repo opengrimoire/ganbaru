@@ -125,7 +125,7 @@ fn project_settings_and_soundtrack_defaults_commit_atomically() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-a', 'Original project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project-a', 'Original project'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
         )
         .execute(&pool)
         .await
@@ -191,7 +191,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
             "INSERT INTO project_groups (id, name, order_key) VALUES
                 ('group-a', 'Group A', 'a1'),
                 ('group-b', 'Group B', 'a2');
-             INSERT INTO projects (id, name) VALUES ('project-a', 'Draft'), ('project-b', 'Thesis'), ('project-c', 'draft'), ('project-d', 'Draft'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1'), ('project-b', 'group-a', 'a2'), ('project-c', 'group-b', 'a1'), ('project-d', 'group-b', 'a2');",
+             INSERT INTO projects (id, name) VALUES ('project-a', 'Draft'), ('project-b', 'Thesis'), ('project-c', 'draft'), ('project-d', 'Draft'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1'), ('project-b', 'group-a', 'a2'), ('project-c', 'group-b', 'a1'), ('project-d', 'group-b', 'a2');",
         )
         .execute(&pool)
         .await
@@ -230,7 +230,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
             .await
             .unwrap();
         let names: Vec<String> = sqlx::query_scalar(
-            "SELECT p.name FROM projects p JOIN collab_placements pl ON pl.id = p.id
+            "SELECT p.name FROM projects p JOIN collaboration_placements pl ON pl.id = p.id
              WHERE pl.group_id IN ('group-a', 'group-b') ORDER BY p.id",
         )
         .fetch_all(&pool)
@@ -248,7 +248,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
             .await
             .unwrap();
         let ungrouped: Vec<(String, String)> = sqlx::query_as(
-            "SELECT p.id, p.name FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+            "SELECT p.id, p.name FROM projects p LEFT JOIN collaboration_placements pl ON pl.id = p.id
                  WHERE pl.group_id IS NULL ORDER BY p.id",
         )
         .fetch_all(&pool)
@@ -333,7 +333,7 @@ fn a_project_edit_keeps_a_hidden_project_hidden() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
-        sqlx::query("UPDATE collab_placements SET hidden = 1 WHERE id = 'project-a'")
+        sqlx::query("UPDATE collaboration_placements SET hidden = 1 WHERE id = 'project-a'")
             .execute(&pool)
             .await
             .unwrap();

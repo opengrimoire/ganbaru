@@ -526,7 +526,7 @@ fn app_state_requires_current_nullable_fields() {
     let current = serde_json::to_value(VaultAppState::default()).expect("serialize app state");
     assert!(serde_json::from_value::<VaultAppState>(current.clone()).is_ok());
 
-    for field in ["deviceId", "activeVaultPath"] {
+    for field in ["deviceId", "activeVaultPath", "starterVaultId"] {
         let mut incomplete = current.clone();
         incomplete.as_object_mut().unwrap().remove(field);
 

@@ -1,5 +1,5 @@
 //! Signed contact cards in the member directory. Each member publishes their current card in their
-//! own `collab_space_members` row, so anyone they share a space with can send them a contact
+//! own `collaboration_space_members` row, so anyone they share a space with can send them a contact
 //! request without exchanging a card first.
 //!
 //! The sync write rule keeps a row to its own person, yet a member could still copy someone
@@ -68,7 +68,7 @@ pub(crate) async fn member_card_of(
 ) -> Result<Option<SignedCard>, String> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT members.space_id, members.card
-         FROM collab_space_members AS members
+         FROM collaboration_space_members AS members
          JOIN sync_spaces AS spaces ON lower(hex(spaces.space_id)) = members.space_id
          WHERE members.person_id = ? AND members.card <> ''
              AND spaces.kind = 'shared' AND spaces.state = 'active'",

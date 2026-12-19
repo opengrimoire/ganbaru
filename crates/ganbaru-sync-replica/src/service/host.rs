@@ -62,13 +62,6 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         pool: &SqlitePool,
     ) -> impl Future<Output = Result<bool, String>> + Send;
 
-    /// Refuses a vault whose domain rows still hold placeholder keys or unconverted files, which
-    /// cannot replicate.
-    fn assert_converted(
-        &self,
-        pool: &SqlitePool,
-    ) -> impl Future<Output = Result<(), String>> + Send;
-
     /// Repairs the Notes structure around the Notes rows that applies changed and returns the
     /// tables the repair changed. Keys that still fail stay pending for a later pass.
     fn repair_notes(

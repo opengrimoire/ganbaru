@@ -147,7 +147,7 @@ fn schema_keeps_notes_page_project_and_trash_owner_in_columns() {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('folder-project-a', 'A'), ('folder-project-b', 'B'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('folder-project-a', 'folder-group', 'a0'), ('folder-project-b', 'folder-group', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('folder-project-a', 'A'), ('folder-project-b', 'B'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('folder-project-a', 'folder-group', 'a0'), ('folder-project-b', 'folder-group', 'a1')",
         )
         .execute(&pool)
         .await
@@ -225,7 +225,7 @@ fn schema_validates_project_notes_default_open_mode() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-notes-mode', 'Notes mode'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-notes-mode', 'group-notes-mode', 'a0')",
+            "INSERT INTO projects (id, name) VALUES ('project-notes-mode', 'Notes mode'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-notes-mode', 'group-notes-mode', 'a0')",
         )
         .execute(&pool)
         .await
@@ -255,24 +255,9 @@ fn schema_validates_project_notes_default_open_mode() {
 }
 
 #[test]
-fn schema_authors_notes_by_person_id_without_a_local_user_table() {
+fn notes_history_snapshots_record_their_author() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let local_users: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'notes_local_users'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(local_users, None);
-        let dangling: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE sql LIKE '%notes_local_users%'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(dangling, 0, "nothing may reference the retired table");
-
         let created_by_column: Option<i64> = sqlx::query_scalar(
             "SELECT 1
              FROM pragma_table_info('notes_page_history_snapshots')
@@ -553,7 +538,7 @@ fn schema_creates_strict_project_notes_history_storage() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-1', 'Learning'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
+            "INSERT INTO projects (id, name) VALUES ('project-1', 'Learning'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
         )
         .execute(&pool)
         .await
@@ -749,9 +734,6 @@ fn fresh_vault_notes_blocks_store_split_content_and_order_keys() {
         for present in ["attrs", "text", "order_key", "trash_owner"] {
             assert!(columns.iter().any(|column| column == present), "{present}");
         }
-        for absent in ["payload", "sort_order", "has_children"] {
-            assert!(!columns.iter().any(|column| column == absent), "{absent}");
-        }
         let page_columns: Vec<String> =
             sqlx::query_scalar("SELECT name FROM pragma_table_info('notes_pages')")
                 .fetch_all(&pool)
@@ -819,7 +801,7 @@ fn fresh_vault_nested_pages_follow_their_child_page_block() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'G', 'a0');
-             INSERT INTO projects (id, name) VALUES ('project', 'P'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project', 'P'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project', 'group', 'a0');
              INSERT INTO notes_folders (id, project_id, name) VALUES ('folder', 'project', 'F');
              INSERT INTO notes_pages (id, parent_type, title) VALUES ('parent', 'workspace', 'P');",
         )

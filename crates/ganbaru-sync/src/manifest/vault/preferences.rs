@@ -123,6 +123,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     derived: &[],
     local: &[],
     engine: &[],
-    unconverted: &[],
     assets: &[PROFILE_CLASS],
 };

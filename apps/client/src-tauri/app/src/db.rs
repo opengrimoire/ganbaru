@@ -38,18 +38,9 @@ static VAULT_POOLS: LazyLock<DatabaseState> = LazyLock::new(|| {
     registry
 });
 
-/// Replaces the placeholder row keys the Music capture migration writes with their derived
-/// keys, before any writer or sync start can capture a placeholder, and settles Music refreshes
-/// a previous process left queued or running, before this process can start one.
+/// Settles Music refreshes a previous process left queued or running, before this process can
+/// start one.
 async fn settle_migrated_vault(pool: sqlx::SqlitePool) -> Result<(), String> {
-    let mut connection = pool
-        .acquire()
-        .await
-        .map_err(|error| format!("acquire key conversion connection: {error}"))?;
-    ganbaru_music_library::identity::rekey_pending(&mut connection)
-        .await
-        .map_err(|error| format!("convert music row keys: {error}"))?;
-    drop(connection);
     settle_music_refreshes(&pool).await
 }
 
@@ -75,7 +66,7 @@ async fn settle_music_refreshes(_pool: &sqlx::SqlitePool) -> Result<(), String> 
 }
 
 /// The process pool registry. Its connection hook, which signals commits, and its
-/// post-migration key conversion and refresh settling are in place before the first pool opens.
+/// post-migration refresh settling are in place before the first pool opens.
 pub(crate) fn vault_pools() -> &'static DatabaseState {
     &VAULT_POOLS
 }
@@ -308,40 +299,12 @@ fn prune_receipts_in_background(pool: &sqlx::SqlitePool) {
     });
 }
 
-/// Opens `path` read-write in `registry`, converting placeholder keys on the first open.
+/// Opens `path` read-write in `registry`.
 async fn connect_read_write(
     registry: &DatabaseState,
     path: PathBuf,
 ) -> Result<sqlx::SqlitePool, String> {
-    let opening = registry.access(&path).await.is_none();
-    let pool = registry.connect_path(&path).await?;
-    if opening {
-        convert_sync_keys(&pool, &path).await?;
-    }
-    Ok(pool)
-}
-
-/// Runs the Projects, Calendar, Notes, and Chat conversion passes on a writable database the registry just opened, so placeholder
-/// keys left by migrations are rewritten and Chat attachment files take their digest names before any command or sync
-/// capture reads them. The passes are idempotent, so
-/// a concurrent first open that runs them twice changes nothing the second time.
-pub(crate) async fn convert_sync_keys(
-    pool: &sqlx::SqlitePool,
-    database_path: &Path,
-) -> Result<(), String> {
-    let vault_root = database_path
-        .parent()
-        .ok_or_else(|| format!("database {} has no folder", database_path.display()))?;
-    ganbaru_projects::conversion::convert(pool, vault_root).await?;
-    ganbaru_projects::conversion::assert_converted(pool).await?;
-    ganbaru_calendar::conversion::convert(pool).await?;
-    ganbaru_calendar::conversion::assert_converted(pool).await?;
-    ganbaru_notes::sync_keys::convert(pool).await?;
-    ganbaru_notes::sync_keys::assert_converted(pool).await?;
-    ganbaru_chat::conversion::convert(pool).await?;
-    ganbaru_chat::conversion::assert_converted(pool).await?;
-    ganbaru_chat::attachment_files::convert(pool, vault_root).await?;
-    ganbaru_chat::attachment_files::assert_converted(pool).await
+    registry.connect_path(&path).await
 }
 
 /// Opens the active vault read-write for sync work.

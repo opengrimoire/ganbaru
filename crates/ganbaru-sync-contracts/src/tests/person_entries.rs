@@ -5,6 +5,7 @@ use super::fixtures::{
     writer_id_for_index,
 };
 use super::golden::assert_vector;
+use crate::authorization::PROPOSAL_VERSION;
 use crate::bounds::{
     MAX_DEVICE_CERTIFICATE_BYTES, MAX_DEVICE_ID_BYTES, MAX_REMOVAL_CUTOFFS, MAX_WRITERS_PER_SPACE,
 };
@@ -51,7 +52,7 @@ fn sign_error(entry: Entry) -> AuthorizationError {
 /// A device-signed proposal whose entry bytes are `entry`, so malformed entries reach the decoder.
 fn device_signed_raw(kind: u8, entry: &[u8]) -> Result<SignedProposal, AuthorizationError> {
     let mut writer = Writer::default();
-    writer.u8(2);
+    writer.u8(PROPOSAL_VERSION);
     writer.raw(space().as_bytes());
     writer.raw(&golden_charter().hash());
     writer.raw(device_author().as_bytes());

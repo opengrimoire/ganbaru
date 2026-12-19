@@ -630,12 +630,12 @@ fn foreign_keys_into_replicated_tables_cascade_or_clear() {
                     continue;
                 }
                 for (column, target, _, on_delete) in foreign_keys(&pool, &table).await {
-                    let converted = matches!(
+                    let synced = matches!(
                         manifest.classify(&target),
                         Classification::Replicated | Classification::OwnedChildren
                     );
                     assert!(
-                        !converted || on_delete == "CASCADE" || on_delete == "SET NULL",
+                        !synced || on_delete == "CASCADE" || on_delete == "SET NULL",
                         "{table}.{column} references {target} with ON DELETE {on_delete}"
                     );
                 }
@@ -1677,7 +1677,7 @@ fn key_rule_probes(rule: RowKeyRule) -> Vec<String> {
                         "a b",
                         "a\n",
                         "é",
-                        "pending:theme",
+                        "a:b",
                     ])
                     .map(str::to_owned),
             );
@@ -2303,7 +2303,6 @@ fn validation_refuses_overlapping_ranges_misplaced_ids_and_bad_literals() {
         derived: &[],
         local: &[],
         engine: &[],
-        unconverted: &[],
         assets: &[],
     };
     const MISPLACED: DomainManifest = DomainManifest {
@@ -2936,32 +2935,40 @@ fn engine_construction_checks_adapters_both_ways() {
 /// added to an existing table is declared in its history with its default, and a table or group
 /// that goes away is declared as a retirement with its recorded shape. Operations of every
 /// recorded version validate against the current manifest.
-const RECORDED_MANIFESTS: &[(u16, &str)] = &[
-    (24, include_str!("fixtures/vault_manifest_v24.txt")),
-    (25, include_str!("fixtures/vault_manifest_v25.txt")),
-    (26, include_str!("fixtures/vault_manifest_v26.txt")),
-    (27, include_str!("fixtures/vault_manifest_v27.txt")),
-    (28, include_str!("fixtures/vault_manifest_v28.txt")),
-    (29, include_str!("fixtures/vault_manifest_v29.txt")),
-    (30, include_str!("fixtures/vault_manifest_v30.txt")),
-    (31, include_str!("fixtures/vault_manifest_v31.txt")),
-    (32, include_str!("fixtures/vault_manifest_v32.txt")),
-];
+const RECORDED_MANIFESTS: &[(u16, &str)] = &[(1, include_str!("fixtures/vault_manifest_v1.txt"))];
+
+/// Where `recorded` breaks the snapshot rule for `manifest`: it must hold every version from the
+/// manifest's minimum to its own, in order, and the last snapshot must equal the manifest's
+/// summary.
+pub(super) fn snapshot_problems(manifest: &Manifest, recorded: &[(u16, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let versions: Vec<u16> = recorded.iter().map(|(version, _)| *version).collect();
+    if versions != (manifest.minimum..=manifest.version).collect::<Vec<_>>() {
+        problems.push(format!(
+            "record every manifest version from {} to {}, not {versions:?}",
+            manifest.minimum, manifest.version
+        ));
+    }
+    match recorded.last() {
+        Some((version, summary)) if *version == manifest.version => {
+            if manifest.summary() != summary.replace("\r\n", "\n") {
+                problems.push(format!(
+                    "manifest version {version} changed: bump the version and record its snapshot"
+                ));
+            }
+        }
+        _ => problems.push(format!(
+            "record the snapshot of manifest version {}",
+            manifest.version
+        )),
+    }
+    problems
+}
+
 #[test]
 fn vault_manifest_changes_only_with_a_version_bump() {
-    let (version, recorded) = RECORDED_MANIFESTS
-        .last()
-        .expect("at least one manifest is recorded");
-    assert_eq!(
-        *version, VAULT_MANIFEST.version,
-        "record the snapshot of manifest version {}",
-        VAULT_MANIFEST.version
-    );
-    assert_eq!(
-        VAULT_MANIFEST.summary(),
-        recorded.replace("\r\n", "\n"),
-        "the vault manifest changed: bump the version and record its snapshot"
-    );
+    let problems = snapshot_problems(&VAULT_MANIFEST, RECORDED_MANIFESTS);
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 /// The groups each table carries in a recorded snapshot, by table id.
@@ -2987,19 +2994,11 @@ fn recorded_groups(recorded: &str) -> BTreeMap<u16, BTreeSet<u8>> {
     groups
 }
 
-#[test]
-fn groups_a_recorded_version_lacks_are_declared_additions() {
-    let manifest = &*VAULT_MANIFEST;
-    let versions: Vec<u16> = RECORDED_MANIFESTS
-        .iter()
-        .map(|(version, _)| *version)
-        .collect();
-    assert_eq!(
-        versions,
-        (manifest.minimum..=manifest.version).collect::<Vec<_>>(),
-        "record every manifest version from the minimum on"
-    );
-    for (version, recorded) in RECORDED_MANIFESTS {
+/// Where `recorded` breaks the addition rule for `manifest`: a current group that a recorded
+/// table lacks is declared as an addition after that version.
+pub(super) fn addition_problems(manifest: &Manifest, recorded: &[(u16, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (version, recorded) in recorded {
         let carried = recorded_groups(&recorded.replace("\r\n", "\n"));
         for table in manifest.tables {
             // A table a version lacks is created only by later operations.
@@ -3007,20 +3006,28 @@ fn groups_a_recorded_version_lacks_are_declared_additions() {
                 continue;
             };
             for group in table.groups {
-                if groups.contains(&group.id.get()) {
+                if groups.contains(&group.id.get())
+                    || manifest
+                        .added_since(table.id, group.id)
+                        .is_some_and(|since| since > *version)
+                {
                     continue;
                 }
-                assert!(
-                    manifest
-                        .added_since(table.id, group.id)
-                        .is_some_and(|since| since > *version),
+                problems.push(format!(
                     "{} group {} is missing from version {version}: declare it as an addition",
                     table.name,
                     group.id.get()
-                );
+                ));
             }
         }
     }
+    problems
+}
+
+#[test]
+fn groups_a_recorded_version_lacks_are_declared_additions() {
+    let problems = addition_problems(&VAULT_MANIFEST, RECORDED_MANIFESTS);
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 /// A table of a recorded snapshot: its row key rule and the field types of each group, with
@@ -3096,64 +3103,75 @@ fn recorded_tables(recorded: &str) -> BTreeMap<u16, RecordedTable> {
     tables
 }
 
-#[test]
-fn tables_and_groups_a_later_version_lacks_are_retired_in_their_recorded_shape() {
+/// Where `recorded` breaks the retirement rule for `manifest`: a recorded table or group the
+/// manifest lacks is retired after that version in its recorded shape, and no recorded version
+/// carries what was retired at or before it.
+pub(super) fn retirement_problems(manifest: &Manifest, recorded: &[(u16, &str)]) -> Vec<String> {
     use crate::manifest::summary::{retired_fields, row_key_rule};
+    use crate::manifest::{Retired, RetiredGroup};
 
-    let manifest = &*VAULT_MANIFEST;
-    let fields = |group: &crate::manifest::RetiredGroup| -> Vec<String> {
+    let fields = |group: &RetiredGroup| -> Vec<String> {
         retired_fields(group)
             .split(',')
             .map(str::to_owned)
             .collect()
     };
-    for (version, recorded) in RECORDED_MANIFESTS {
+    let mut problems = Vec::new();
+    for (version, recorded) in recorded {
         let tables = recorded_tables(&recorded.replace("\r\n", "\n"));
         for (id, recorded_table) in &tables {
             let Some(table) = manifest.table(TableId(*id)) else {
-                let (since, rule, groups) =
-                    manifest.retired_table(TableId(*id)).unwrap_or_else(|| {
-                        panic!("table {id} of version {version} is missing: declare a retirement")
-                    });
-                assert!(
-                    since > *version,
-                    "table {id} is retired before version {version} lost it"
-                );
-                assert_eq!(
-                    row_key_rule(rule),
-                    recorded_table.rule,
-                    "table {id} row key rule"
-                );
+                let Some((since, rule, groups)) = manifest.retired_table(TableId(*id)) else {
+                    problems.push(format!(
+                        "table {id} of version {version} is missing: declare a retirement"
+                    ));
+                    continue;
+                };
+                if since <= *version {
+                    problems.push(format!(
+                        "table {id} is retired before version {version} lost it"
+                    ));
+                }
+                if row_key_rule(rule) != recorded_table.rule {
+                    problems.push(format!(
+                        "table {id} row key rule differs from version {version}"
+                    ));
+                }
                 let retired: BTreeMap<u8, Vec<String>> = groups
                     .iter()
                     .map(|group| (group.id.get(), fields(group)))
                     .collect();
-                assert_eq!(retired, recorded_table.groups, "table {id} retired groups");
+                if retired != recorded_table.groups {
+                    problems.push(format!(
+                        "table {id} retired groups differ from version {version}"
+                    ));
+                }
                 continue;
             };
             for (group, recorded_fields) in &recorded_table.groups {
                 if table.group(group_id(*group)).is_some() {
                     continue;
                 }
-                let (since, retired) = manifest
-                    .retired_group(table.id, group_id(*group))
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "{} group {group} of version {version} is missing: declare a retirement",
-                            table.name
-                        )
-                    });
-                assert!(
-                    since > *version,
-                    "{} group {group} is retired too early",
-                    table.name
-                );
-                assert_eq!(
-                    &fields(retired),
-                    recorded_fields,
-                    "{} group {group}",
-                    table.name
-                );
+                let Some((since, retired)) = manifest.retired_group(table.id, group_id(*group))
+                else {
+                    problems.push(format!(
+                        "{} group {group} of version {version} is missing: declare a retirement",
+                        table.name
+                    ));
+                    continue;
+                };
+                if since <= *version {
+                    problems.push(format!(
+                        "{} group {group} is retired before version {version} lost it",
+                        table.name
+                    ));
+                }
+                if &fields(retired) != recorded_fields {
+                    problems.push(format!(
+                        "{} group {group} retired fields differ from version {version}",
+                        table.name
+                    ));
+                }
             }
         }
         for retirement in manifest.retirements {
@@ -3162,22 +3180,32 @@ fn tables_and_groups_a_later_version_lacks_are_retired_in_their_recorded_shape()
             }
             let recorded_table = tables.get(&retirement.table.0);
             match retirement.retired {
-                crate::manifest::Retired::Table { .. } => assert!(
-                    recorded_table.is_none(),
+                Retired::Table { .. } if recorded_table.is_some() => problems.push(format!(
                     "table {} is retired in version {} yet version {version} carries it",
-                    retirement.table.0,
-                    retirement.since
-                ),
-                crate::manifest::Retired::Group(group) => assert!(
-                    recorded_table.is_none_or(|table| !table.groups.contains_key(&group.id.get())),
-                    "table {} group {} is retired in version {} yet version {version} carries it",
-                    retirement.table.0,
-                    group.id.get(),
-                    retirement.since
-                ),
+                    retirement.table.0, retirement.since
+                )),
+                Retired::Group(group)
+                    if recorded_table
+                        .is_some_and(|table| table.groups.contains_key(&group.id.get())) =>
+                {
+                    problems.push(format!(
+                        "table {} group {} is retired in version {} yet version {version} carries it",
+                        retirement.table.0,
+                        group.id.get(),
+                        retirement.since
+                    ));
+                }
+                Retired::Table { .. } | Retired::Group(_) => {}
             }
         }
     }
+    problems
+}
+
+#[test]
+fn tables_and_groups_a_later_version_lacks_are_retired_in_their_recorded_shape() {
+    let problems = retirement_problems(&VAULT_MANIFEST, RECORDED_MANIFESTS);
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 /// Checks that the default of every group `manifest` adds equals its column's SQL default, the

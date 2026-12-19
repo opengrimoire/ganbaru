@@ -215,7 +215,7 @@ pub(super) async fn publish_agent(
         .ok_or_else(|| refused("the agent is not one of this person's agents"))?;
     let space_hex = space.to_hex();
     let others: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collab_space_agents
+        "SELECT count(*) FROM collaboration_space_agents
          WHERE space_id = ? AND person_id = ? AND agent_id <> ?",
     )
     .bind(&space_hex)
@@ -275,7 +275,7 @@ async fn write_published_row(
     )
     .map_err(|error| CollaborationError::Failed(format!("derive the agent row key: {error}")))?;
     sqlx::query(
-        "INSERT INTO collab_space_agents
+        "INSERT INTO collaboration_space_agents
            (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (space_id, person_id, agent_id) DO UPDATE SET
@@ -381,7 +381,7 @@ pub(crate) async fn publish_founded_project_agents(
             })
             .collect();
     let mut listed: HashSet<String> = sqlx::query_scalar(
-        "SELECT agent_id FROM collab_space_agents WHERE space_id = ? AND person_id = ?",
+        "SELECT agent_id FROM collaboration_space_agents WHERE space_id = ? AND person_id = ?",
     )
     .bind(&space_hex)
     .bind(&person_id)
@@ -480,7 +480,7 @@ pub(super) async fn set_agent_grant(
         own_published_agent(&mut transaction, &space_hex, &person_id, &request.agent_id).await?;
     let stored = grantee.stored();
     let grants: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collab_agent_grants
+        "SELECT count(*) FROM collaboration_agent_grants
          WHERE space_id = ? AND person_id = ? AND agent_id = ? AND grantee <> ?",
     )
     .bind(&space_hex)
@@ -499,7 +499,7 @@ pub(super) async fn set_agent_grant(
     )
     .map_err(|error| CollaborationError::Failed(format!("derive the grant row key: {error}")))?;
     sqlx::query(
-        "INSERT INTO collab_agent_grants
+        "INSERT INTO collaboration_agent_grants
            (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
          VALUES (?, ?, ?, ?, ?, 0, ?)
          ON CONFLICT (space_id, person_id, agent_id, grantee) DO UPDATE SET
@@ -560,7 +560,7 @@ pub(super) async fn revoke_agent_grant(
     let published_id =
         own_published_agent(&mut transaction, &space_hex, &person_id, &request.agent_id).await?;
     sqlx::query(
-        "UPDATE collab_agent_grants SET revoked = 1
+        "UPDATE collaboration_agent_grants SET revoked = 1
          WHERE space_id = ? AND person_id = ? AND agent_id = ? AND grantee = ? AND revoked = 0",
     )
     .bind(&space_hex)
@@ -585,7 +585,7 @@ pub(super) async fn agent_grants(
     let space_hex = space.to_hex();
     let mut conn = pool.acquire().await.map_err(read_error)?;
     let published = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT agent_id, name, hue, provider_label FROM collab_space_agents agent
+        "SELECT agent_id, name, hue, provider_label FROM collaboration_space_agents agent
          WHERE agent.space_id = ? AND agent.person_id = ? AND {}
          ORDER BY name, agent_id
          LIMIT ?",
@@ -821,7 +821,7 @@ async fn own_published_agent(
         .ok_or_else(|| invalid("the agent id is malformed"))?;
     let published: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(
-           SELECT 1 FROM collab_space_agents agent
+           SELECT 1 FROM collaboration_space_agents agent
            WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}
          )",
         published_agent_within_cap_sql("agent")
@@ -846,7 +846,7 @@ async fn live_grants(
     published_id: &str,
 ) -> Result<Vec<AgentGrantView>, CollaborationError> {
     let rows = sqlx::query(
-        "SELECT grantee, ceiling FROM collab_agent_grants
+        "SELECT grantee, ceiling FROM collaboration_agent_grants
          WHERE space_id = ? AND agent_id = ? AND revoked = 0
          ORDER BY grantee <> 'everyone', grantee
          LIMIT ?",

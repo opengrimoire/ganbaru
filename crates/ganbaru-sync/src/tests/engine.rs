@@ -1262,37 +1262,20 @@ fn a_derived_key_row_is_hidden_while_its_identity_target_is_a_hidden_duplicate()
 }
 
 #[test]
-fn derived_key_pending_placeholders_are_refused_at_startup_and_rekeyed_once() {
+fn a_derived_key_row_keeps_its_key_locally() {
     block_on(async {
         let mut replicas = replicas(2).await;
-        replicas[0].exec(MEMBERSHIP_PARENTS).await;
         replicas[0]
-            .exec(
-                "INSERT INTO fixture_memberships (item_id, end_id, sync_key, created_at, role)
-                 VALUES ('item-1', 'a-1', 'pending:1', '2027-01-01T00:00:00.000Z', 'member')",
-            )
+            .exec(&format!(
+                "{MEMBERSHIP_PARENTS} {};",
+                add_membership("item-1", "a-1", "member")
+            ))
             .await;
-        let replica = &mut replicas[0];
-        let refused = replica
-            .engine
-            .init_space(&mut replica.conn, VAULT_ID, START_MS)
-            .await;
-        assert!(
-            matches!(refused, Err(SyncError::PendingKey("fixture_memberships"))),
-            "{refused:?}"
-        );
-        let report = replica.seal().await.unwrap();
-        assert_eq!(
-            report
-                .invalid_rows
-                .iter()
-                .map(|row| (row.row_key.as_str(), row.reason))
-                .collect::<Vec<_>>(),
-            [("pending:1", "pending key")]
-        );
-        for refused in ["pending:2", ""] {
+        let key = membership_key("item-1", "a-1");
+        let other = membership_key("item-1", "a-2");
+        for refused in [other.as_str(), ""] {
             assert!(
-                !replica
+                !replicas[0]
                     .try_exec(&format!(
                         "UPDATE fixture_memberships SET sync_key = '{refused}'"
                     ))
@@ -1300,23 +1283,6 @@ fn derived_key_pending_placeholders_are_refused_at_startup_and_rekeyed_once() {
                 "{refused}"
             );
         }
-
-        let key = membership_key("item-1", "a-1");
-        replica
-            .exec(&format!(
-                "UPDATE fixture_memberships SET sync_key = '{key}'"
-            ))
-            .await;
-        replica
-            .engine
-            .init_space(&mut replica.conn, VAULT_ID, START_MS)
-            .await
-            .unwrap();
-        assert!(
-            !replica
-                .try_exec("UPDATE fixture_memberships SET sync_key = 'pending:3'")
-                .await
-        );
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {

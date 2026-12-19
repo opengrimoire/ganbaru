@@ -144,8 +144,8 @@ pub(super) async fn sync_status(run: &mut Run) -> u64 {
 }
 
 /// Opens the vault (`src-tauri/app/src/db.rs`): connects, which applies the connection
-/// settings, the migrations, and `PRAGMA optimize`, then converts sync keys. The connection
-/// exists only after it opened, so the counts cover the conversion and the time covers both.
+/// settings, the migrations, and `PRAGMA optimize`. The connection exists only after it opened,
+/// so the open counts toward the time only.
 pub(super) async fn vault_open(run: &mut Run) -> u64 {
     run.service = None;
     let registry = crate::db::vault_pools();
@@ -153,14 +153,6 @@ pub(super) async fn vault_open(run: &mut Run) -> u64 {
     run.pool = run
         .calls
         .timed_only("vault connect", registry.connect_path(&run.database))
-        .await;
-    let pool = run.pool.clone();
-    run.calls
-        .native(
-            &pool,
-            "vault convert_sync_keys",
-            crate::db::convert_sync_keys(&pool, &run.database),
-        )
         .await;
     0
 }

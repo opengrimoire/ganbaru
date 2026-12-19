@@ -211,23 +211,16 @@ pub(super) fn validate_state(state: &PairingState) -> Result<(), String> {
 struct StoredPairingState {
     schema_version: u32,
     identity: StoredIdentity,
-    #[serde(default)]
     enrolled_peers: BTreeMap<String, EnrolledPeer>,
-    #[serde(default)]
     revoked_peers: BTreeMap<String, RevokedPeer>,
     coordinator: Option<CoordinatorPin>,
-    #[serde(default)]
     revoked_by_coordinator: bool,
     /// Set when this device left sync; cleared by the next enrollment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removal_reason: Option<RemovalReason>,
-    #[serde(default)]
     replica_ready: bool,
-    #[serde(default)]
     pending_acknowledgement: Option<PendingAcknowledgement>,
-    #[serde(default)]
     outgoing_transfer: Option<StoredOutgoingTransfer>,
-    #[serde(default)]
     completed_activation: Option<PendingAcknowledgement>,
     /// The copy a member is activating, with the readiness it returns to when abandoned.
     #[serde(default, skip_serializing_if = "Option::is_none")]

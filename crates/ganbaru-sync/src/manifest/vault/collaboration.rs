@@ -7,9 +7,9 @@
 //! state merges by its rank, so a handled invitation or code never returns to waiting on any
 //! device.
 //!
-//! `collab_space_members` (table 450) and `collab_scope_context` (table 451) live in the space
-//! their `space_id` column names, and so do `collab_space_agents` (table 452) and
-//! `collab_agent_grants` (table 453).
+//! `collaboration_space_members` (table 450) and `collaboration_scope_context` (table 451) live in the space
+//! their `space_id` column names, and so do `collaboration_space_agents` (table 452) and
+//! `collaboration_agent_grants` (table 453).
 
 use ganbaru_sync_contracts::bounds::{
     MAX_SCOPE_CONTEXT_ANCESTORS, MAX_SCOPE_CONTEXT_COLOR, MAX_SCOPE_CONTEXT_ICON_CHARS,
@@ -24,9 +24,9 @@ use crate::domains::collaboration::{
     MAX_SPACE_ID_CHARS, MAX_STATE_CHARS,
 };
 use crate::manifest::{
-    ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
-    GroupSpec, GroupStorage, MergeKind, Resolution, RowKeyRule, SYNC_KEY_COLUMN, TableIdRange,
-    TableSpec, TriggerPolicy, group_id,
+    ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, GroupSpec,
+    GroupStorage, MergeKind, Resolution, RowKeyRule, SYNC_KEY_COLUMN, TableIdRange, TableSpec,
+    group_id,
 };
 
 /// Domain name for collaboration records.
@@ -37,16 +37,16 @@ pub const ADAPTER: &str = "collaboration";
 
 /// `collaboration_records`.
 pub const RECORDS_TABLE: TableId = TableId(449);
-/// `collab_space_members`.
+/// `collaboration_space_members`.
 pub const MEMBERS_TABLE: TableId = TableId(450);
 
-/// `collab_scope_context`.
+/// `collaboration_scope_context`.
 pub const SCOPE_CONTEXT_TABLE: TableId = TableId(451);
 
-/// `collab_space_agents`.
+/// `collaboration_space_agents`.
 pub const AGENTS_TABLE: TableId = TableId(452);
 
-/// `collab_agent_grants`.
+/// `collaboration_agent_grants`.
 pub const GRANTS_TABLE: TableId = TableId(453);
 
 /// Prefix of member directory keys, over the space and the person id.
@@ -194,11 +194,11 @@ pub const RECORDS: TableSpec = TableSpec {
     creator_bound: false,
 };
 
-/// `collab_space_members`: the display name, color, full name, and signed contact card a member
+/// `collaboration_space_members`: the display name, color, full name, and signed contact card a member
 /// publishes in a space, one row per space and person. The person writes only their own row.
 pub const MEMBERS: TableSpec = TableSpec {
     id: MEMBERS_TABLE,
-    name: "collab_space_members",
+    name: "collaboration_space_members",
     key_column: SYNC_KEY_COLUMN,
     groups: &[
         group(
@@ -242,16 +242,6 @@ pub const MEMBERS: TableSpec = TableSpec {
         ),
         group(member_group::EXISTS, "exists", MergeKind::Register, &[]),
     ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_space_members_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_space_members_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-    ],
     derived_key: Some(DerivedKey {
         exists_group: member_group::EXISTS,
         prefix: Some(MEMBER_KEY_PREFIX),
@@ -261,12 +251,12 @@ pub const MEMBERS: TableSpec = TableSpec {
     ..RECORDS
 };
 
-/// `collab_scope_context`: the kind, title, icon, and color of the nearest ancestors of a shared
+/// `collaboration_scope_context`: the kind, title, icon, and color of the nearest ancestors of a shared
 /// root that the space's managers choose to show, one row per space and position, nearest at 0.
 /// A member who cannot see the ancestors still gets a place to show the shared root.
 pub const SCOPE_CONTEXT: TableSpec = TableSpec {
     id: SCOPE_CONTEXT_TABLE,
-    name: "collab_scope_context",
+    name: "collaboration_scope_context",
     key_column: SYNC_KEY_COLUMN,
     groups: &[
         group(
@@ -314,16 +304,6 @@ pub const SCOPE_CONTEXT: TableSpec = TableSpec {
         ),
         group(context_group::EXISTS, "exists", MergeKind::Register, &[]),
     ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_scope_context_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_scope_context_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-    ],
     derived_key: Some(DerivedKey {
         exists_group: context_group::EXISTS,
         prefix: Some(SCOPE_CONTEXT_KEY_PREFIX),
@@ -332,13 +312,13 @@ pub const SCOPE_CONTEXT: TableSpec = TableSpec {
     ..MEMBERS
 };
 
-/// `collab_space_agents`: an agent a member publishes in a space, with the name, avatar hue, and
+/// `collaboration_space_agents`: an agent a member publishes in a space, with the name, avatar hue, and
 /// provider label others see, one row per space and agent. The agent id names its owner, the
 /// row's `person_id`, and only that member writes the row. Provider configuration, paths,
 /// credentials, and approvals stay on the owner's devices.
 pub const AGENTS: TableSpec = TableSpec {
     id: AGENTS_TABLE,
-    name: "collab_space_agents",
+    name: "collaboration_space_agents",
     key_column: SYNC_KEY_COLUMN,
     groups: &[
         group(
@@ -378,16 +358,6 @@ pub const AGENTS: TableSpec = TableSpec {
         ),
         group(agent_group::EXISTS, "exists", MergeKind::Register, &[]),
     ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_space_agents_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_space_agents_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-    ],
     derived_key: Some(DerivedKey {
         exists_group: agent_group::EXISTS,
         prefix: Some(AGENT_KEY_PREFIX),
@@ -401,14 +371,14 @@ pub const AGENTS: TableSpec = TableSpec {
     ..MEMBERS
 };
 
-/// `collab_agent_grants`: who may ask a member's published agent for work in a space, and the
+/// `collaboration_agent_grants`: who may ask a member's published agent for work in a space, and the
 /// most access such work gets. A grant names one person or everyone in the space, its ceiling is
 /// talk, read, or ask, never own, and only the agent's owner writes it. A revocation keeps the
 /// row with `revoked` set, so it outranks a concurrent grant, and a narrower ceiling outranks a
 /// concurrent wider one; an edit made after seeing the other still wins.
 pub const GRANTS: TableSpec = TableSpec {
     id: GRANTS_TABLE,
-    name: "collab_agent_grants",
+    name: "collaboration_agent_grants",
     key_column: SYNC_KEY_COLUMN,
     groups: &[
         group(
@@ -435,16 +405,6 @@ pub const GRANTS: TableSpec = TableSpec {
             ],
         ),
         group(grant_group::EXISTS, "exists", MergeKind::Register, &[]),
-    ],
-    triggers: &[
-        DomainTrigger {
-            name: "collab_agent_grants_sync_key_insert",
-            policy: TriggerPolicy::ApplierVisible,
-        },
-        DomainTrigger {
-            name: "collab_agent_grants_sync_key_update",
-            policy: TriggerPolicy::ApplierVisible,
-        },
     ],
     derived_key: Some(DerivedKey {
         exists_group: grant_group::EXISTS,
@@ -496,6 +456,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("collaboration_private_admissions"),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[],
 };

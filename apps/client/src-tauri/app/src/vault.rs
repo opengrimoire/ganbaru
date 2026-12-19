@@ -76,14 +76,12 @@ pub struct VaultAppState {
     pub music_root_bindings: BTreeMap<String, BTreeMap<String, String>>,
     pub project_working_folders: ganbaru_working_folders::WorkingFolderDeviceState,
     pub chat: crate::chat::device_state::ChatDeviceState,
-    #[serde(default)]
     pub music_path_grants: crate::music::path_authority::MusicPathGrantState,
     /// Local soundscape file paths by vault ID and sound ID; the vault keeps only the identities.
-    #[serde(default)]
     pub music_soundscape_paths: BTreeMap<String, BTreeMap<String, String>>,
     /// Android starter vault this installation created and the user has not entered yet. Only
     /// native code sets it, and selecting any other vault or entering the app clears it.
-    #[serde(default)]
+    #[serde(deserialize_with = "required_nullable")]
     pub starter_vault_id: Option<String>,
 }
 

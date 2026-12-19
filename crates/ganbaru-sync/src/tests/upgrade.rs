@@ -4,7 +4,9 @@ use std::sync::LazyLock;
 
 use ganbaru_sync_contracts::{Change, ChangeAction, Field, GroupValue, RowKey, Value};
 
-use super::conformance::assert_additions_match_sql_defaults;
+use super::conformance::{
+    addition_problems, assert_additions_match_sql_defaults, retirement_problems, snapshot_problems,
+};
 use super::engine::{replicas, seed_note};
 use super::fixture::{TEST_DOMAINS, test_engine_of, test_scopes};
 use super::holds::sealed_create;
@@ -361,4 +363,44 @@ fn the_tag_color_default_matches_its_sql_default() {
     block_on(async {
         assert_additions_match_sql_defaults(&migrated_pool().await, &NEW_MANIFEST).await;
     });
+}
+
+#[test]
+fn the_recorded_snapshots_must_declare_each_addition() {
+    let old = OLD_MANIFEST.summary();
+    let new = NEW_MANIFEST.summary();
+    let recorded = [(OLD_VERSION, old.as_str()), (OLD_VERSION + 1, new.as_str())];
+    for problems in [
+        snapshot_problems(&NEW_MANIFEST, &recorded),
+        addition_problems(&NEW_MANIFEST, &recorded),
+        retirement_problems(&NEW_MANIFEST, &recorded),
+    ] {
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    let undeclared = NEW_MANIFEST.with_history(OLD_VERSION, &[]);
+    let current = undeclared.summary();
+    let recorded = [
+        (OLD_VERSION, old.as_str()),
+        (OLD_VERSION + 1, current.as_str()),
+    ];
+    let problems = addition_problems(&undeclared, &recorded);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("declare it as an addition")),
+        "{problems:#?}"
+    );
+    assert!(
+        !snapshot_problems(&NEW_MANIFEST, &[(OLD_VERSION + 1, new.as_str())]).is_empty(),
+        "every version from the minimum is recorded"
+    );
+    assert!(
+        !snapshot_problems(
+            &NEW_MANIFEST,
+            &[(OLD_VERSION, old.as_str()), (OLD_VERSION + 1, old.as_str())]
+        )
+        .is_empty(),
+        "a changed manifest bumps its version"
+    );
 }

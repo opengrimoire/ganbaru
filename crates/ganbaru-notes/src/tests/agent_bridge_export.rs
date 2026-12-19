@@ -195,7 +195,7 @@ async fn seed_project_context(pool: &SqlitePool) {
     sqlx::query(
         "INSERT INTO projects (id, name, status)
          VALUES (?1, 'Agent bridge project', 'active');
-         INSERT INTO collab_placements (id, group_id, order_key) VALUES (?1, ?2, 'a1')",
+         INSERT INTO collaboration_placements (id, group_id, order_key) VALUES (?1, ?2, 'a1')",
     )
     .bind(PROJECT_ID)
     .bind(PROJECT_GROUP_ID)

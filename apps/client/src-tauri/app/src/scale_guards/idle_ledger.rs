@@ -882,9 +882,6 @@ fn standalone_hour(profile: SeedProfile, focus_run: bool) -> Ledger {
             .connect_path(&database)
             .await
             .expect("open seeded vault");
-        crate::db::convert_sync_keys(&pool, &database)
-            .await
-            .expect("convert sync keys");
         let vault = HourVault {
             pool: pool.clone(),
             device_id: names::SEEDED_DEVICE_ID.to_string(),
@@ -968,7 +965,7 @@ const PAIRED_FOCUS: Ledger = [
     cost(240, 0, 0, 240, 0, 0),
     cost(720, 7, 0, 0, 0, 0),
     cost(720, 720, 0, 0, 0, 0),
-    cost(49, 15_002, 6, 0, 536, 49),
+    cost(49, 8_926, 6, 0, 536, 49),
     cost(60, 120, 0, 0, 0, 0),
     cost(60, 540, 0, 0, 0, 0),
     cost(4, 0, 0, 0, 0, 0),
@@ -992,7 +989,7 @@ const PAIRED_FOCUS_GATE: Ledger = [
     cost(20, 0, 0, 20, 0, 0),
     cost(60, 7, 0, 0, 0, 0),
     cost(60, 60, 0, 0, 0, 0),
-    cost(3, 914, 0, 0, 40, 3),
+    cost(3, 542, 0, 0, 40, 3),
     cost(5, 10, 0, 0, 0, 0),
     cost(5, 45, 0, 0, 0, 0),
     cost(1, 0, 0, 0, 0, 0),

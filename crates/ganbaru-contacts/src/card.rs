@@ -37,9 +37,8 @@ pub const MAX_RELAY_ADDRESS_BYTES: usize = 64;
 pub const RELAY_PIN_BYTES: usize = 32;
 /// Length of a mailbox id.
 pub const MAILBOX_ID_BYTES: usize = 16;
-/// Card format version. Earlier versions, which lack the full name or the encryption key, are not
-/// accepted.
-pub const CARD_VERSION: u8 = 3;
+/// Card format version. A card of any other version is refused.
+pub const CARD_VERSION: u8 = 1;
 
 const FINGERPRINT_BYTES: usize = 32;
 const MAX_COLOR: u8 = 31;

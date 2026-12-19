@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
-const RECORD_SCHEMA_VERSION: u32 = 2;
+const RECORD_SCHEMA_VERSION: u32 = 1;
 /// Sequences one reservation write makes durable ahead of sealing.
 pub(super) const RESERVATION_BLOCK: u64 = 256;
 
@@ -57,7 +57,6 @@ pub struct SequencedEntry {
     /// Hash of the charter the log starts from, base64url without padding.
     pub charter: String,
     /// Epoch of the entry; a handover the anchor seals opens the next one.
-    #[serde(default)]
     pub epoch: u32,
     /// Revision of the entry.
     pub revision: u64,

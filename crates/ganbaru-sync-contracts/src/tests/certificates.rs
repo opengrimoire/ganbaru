@@ -78,7 +78,7 @@ fn device_ids_follow_the_device_identifier_rule() {
 #[test]
 fn unsupported_versions_and_predecessor_flags_are_rejected() {
     let encoded = certificate_for(&writer_key().public_key(), None).encode();
-    for version in [0, 1, 3] {
+    for version in [0, 2, u8::MAX] {
         let mut changed = encoded.clone();
         changed[0] = version;
         assert_eq!(

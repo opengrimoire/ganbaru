@@ -1,4 +1,4 @@
-//! The authorization log: the space charter, kind 4 entries in the anchor's writer chain, chain
+//! The authorization log: the space charter, authorization entries in the anchor's writer chain, chain
 //! selection, and the device and writer state derived from the selected chain.
 //!
 //! Every authorization record envelope, writer certificate, and fork evidence envelope that
@@ -2483,7 +2483,7 @@ pub(crate) fn verify_child_anchor_claim<'a>(
     Ok(anchor)
 }
 
-/// The record of a kind 4 envelope.
+/// The record of an authorization envelope.
 pub(crate) fn record_of(bytes: &[u8]) -> Option<AuthorizationRecord> {
     let operation = Envelope::decode(bytes).ok()?.operation().ok()?;
     match operation.content {
@@ -3124,21 +3124,12 @@ pub(crate) async fn writer_floor(
         .transpose()
 }
 
-/// Fails with [`SyncError::ResetRequired`] when the space holds writers but no charter, or a
-/// writer certificate this build cannot read: state from before the authorization log.
-pub(crate) async fn refuse_legacy(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<()> {
-    let (charter, writers): (Option<i64>, i64) = sqlx::query_as(
-        "SELECT (SELECT 1 FROM sync_spaces WHERE space_id = ?1 AND charter IS NOT NULL),
-            (SELECT COUNT(*) FROM sync_writers WHERE space_id = ?1)",
-    )
-    .bind(space.as_bytes().as_slice())
-    .fetch_one(&mut *conn)
-    .await?;
-    if charter.is_none() && writers > 0 {
-        return Err(SyncError::ResetRequired(
-            "the space has writers but no charter",
-        ));
-    }
+/// Fails with [`SyncError::ResetRequired`] when the space holds a writer certificate in a format
+/// this build cannot read.
+pub(crate) async fn refuse_unreadable_writers(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<()> {
     let certificates: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT certificate FROM sync_writers WHERE space_id = ?")
             .bind(space.as_bytes().as_slice())

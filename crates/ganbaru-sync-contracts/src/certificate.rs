@@ -15,7 +15,7 @@ use crate::signing::{CERTIFICATE_DOMAIN, WRITER_PUBLIC_KEY_BYTES, WriterPublicKe
 use ganbaru_contacts::{PUBLIC_KEY_BYTES, SIGNATURE_BYTES};
 use std::fmt;
 
-const CERTIFICATE_VERSION: u8 = 2;
+const CERTIFICATE_VERSION: u8 = 1;
 
 /// A certificate that cannot be issued, decoded, or verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

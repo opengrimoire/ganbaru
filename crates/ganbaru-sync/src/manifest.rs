@@ -54,7 +54,7 @@ pub enum Classification {
     /// snapshot copies.
     Local,
     /// Rows of a table no domain declares, which never replicate.
-    Unconverted,
+    Undeclared,
 }
 
 /// Engine tables every manifest declares.
@@ -134,7 +134,7 @@ pub enum TriggerPolicy {
     DeviceQueue,
 }
 
-/// A non-engine trigger on a converted, `Local`, or domain engine table.
+/// A non-engine trigger on a synced, `Local`, or domain engine table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DomainTrigger {
     /// Trigger name.
@@ -154,8 +154,8 @@ pub struct DeviceTable {
     pub seed: Option<&'static str>,
     /// Domain triggers on the table.
     pub triggers: &'static [DomainTrigger],
-    /// Columns of a `Local` or declared unconverted table naming managed asset files the sweep
-    /// keeps. Empty on engine tables.
+    /// Columns of a `Local` table naming managed asset files the sweep keeps. Empty on engine
+    /// tables.
     pub assets: &'static [LocalAssetColumn],
 }
 
@@ -239,11 +239,6 @@ pub struct DomainManifest {
     pub local: &'static [DeviceTable],
     /// Engine-side tables of the domain outside `sync_*`.
     pub engine: &'static [DeviceTable],
-    /// Tables of the domain that sync has not converted yet and that travel with the vault as
-    /// they are, declared only so the sweep keeps the asset files their columns name. They are
-    /// neither `Local` nor engine tables, so snapshot copies and carry-forward leave their rows
-    /// alone. They carry no triggers.
-    pub unconverted: &'static [DeviceTable],
     /// Managed asset classes whose files the domain's values reference.
     pub assets: &'static [AssetClass],
 }
@@ -1530,7 +1525,7 @@ impl Manifest {
         self.tables.iter().find(|table| table.name == name)
     }
 
-    /// Classification of a schema table; tables the manifest does not name are unconverted.
+    /// Classification of a schema table; tables the manifest does not name are undeclared.
     pub fn classify(&self, name: &str) -> Classification {
         if self.table_named(name).is_some() {
             Classification::Replicated
@@ -1548,7 +1543,7 @@ impl Manifest {
         } else if self.engine.contains(&name) {
             Classification::Engine
         } else {
-            Classification::Unconverted
+            Classification::Undeclared
         }
     }
 }

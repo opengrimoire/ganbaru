@@ -213,7 +213,6 @@ struct StoredRetention {
     flagged: bool,
     dismissed: bool,
     full: bool,
-    #[serde(default)]
     other_vault: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vault: Option<String>,
@@ -1473,7 +1472,7 @@ mod tests {
                 let oldest = rollback_root(&vault).join(rollback_id(at(0)));
                 fs::write(
                     oldest.join(RETENTION_FILE),
-                    br#"{"origin":"reset","flagged":true,"dismissed":false,"full":false}"#,
+                    br#"{"origin":"reset","flagged":true,"dismissed":false,"full":false,"otherVault":false}"#,
                 )
                 .unwrap();
             }
@@ -1715,7 +1714,7 @@ mod tests {
 
     fn write_manifest(vault: &Path, vault_id: &str) {
         let manifest = format!(
-            r#"{{"app":"ganbaru","schemaVersion":2,"vaultId":"{vault_id}","displayName":"Vault","createdAt":"2026-10-20T00:00:00Z","hasData":true}}"#
+            r#"{{"app":"ganbaru","schemaVersion":1,"vaultId":"{vault_id}","displayName":"Vault","createdAt":"2026-10-20T00:00:00Z","hasData":true}}"#
         );
         fs::write(vault.join(VAULT_MANIFEST_FILE), manifest).unwrap();
     }

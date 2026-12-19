@@ -1,7 +1,7 @@
 //! Organizational project channels.
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use ganbaru_chat::conversion::{conversation_cursor_key, membership_key};
+use ganbaru_chat::derived_keys::{conversation_cursor_key, membership_key};
 use ganbaru_chat::ids::{creator_bound_id, derived_creator_id, new_creator_id};
 use ganbaru_chat::local_participant::{local_participant_id, local_participant_sql};
 /// The local participant id of test vaults.

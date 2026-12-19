@@ -39,7 +39,7 @@ enum Source {
         group: AssetGroup,
         after: Option<(String, Vec<u8>)>,
     },
-    /// An asset column of a `Local` or unconverted table.
+    /// An asset column of a `Local` table.
     Local {
         domain: &'static DomainManifest,
         table: &'static str,
@@ -111,7 +111,7 @@ impl<'e> AssetReferenceScan<'e> {
                     sources.push_back(Source::Retained { group, after: None });
                 }
             }
-            for table in domain.local.iter().chain(domain.unconverted) {
+            for table in domain.local {
                 for column in table.assets {
                     sources.push_back(Source::Local {
                         domain,

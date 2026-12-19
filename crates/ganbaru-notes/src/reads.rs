@@ -244,7 +244,7 @@ async fn read_breadcrumb<'e>(
              WHERE page.parent_type = 'page_id'
                AND page.parent_page_id IS NOT NULL
                AND NOT EXISTS (
-                   SELECT 1 FROM collab_shells
+                   SELECT 1 FROM collaboration_shells
                    WHERE root_id = page.id AND root_kind = 'notes_page'
                )
          )
@@ -361,9 +361,9 @@ pub async fn page_project_group_project_ids(
     sqlx::query_scalar::<_, String>(
         "SELECT peer.id
          FROM projects AS owner
-         LEFT JOIN collab_placements AS owner_placement ON owner_placement.id = owner.id
+         LEFT JOIN collaboration_placements AS owner_placement ON owner_placement.id = owner.id
          JOIN projects AS peer
-         LEFT JOIN collab_placements AS peer_placement ON peer_placement.id = peer.id
+         LEFT JOIN collaboration_placements AS peer_placement ON peer_placement.id = peer.id
          WHERE owner.id = ?
            AND (peer.id = owner.id
                 OR (peer_placement.group_id = owner_placement.group_id
@@ -537,7 +537,7 @@ async fn project_location(pool: &SqlitePool, project_id: &str) -> Result<Vec<Str
     let names = sqlx::query_as::<_, (Option<String>, String)>(
         "SELECT project_group.name, project.name
          FROM projects AS project
-         LEFT JOIN collab_placements AS placement ON placement.id = project.id
+         LEFT JOIN collaboration_placements AS placement ON placement.id = project.id
          LEFT JOIN project_groups AS project_group ON project_group.id = placement.group_id
          WHERE project.id = ?",
     )

@@ -3,16 +3,13 @@
 //! file and the sync asset store serves it unchanged.
 //!
 //! Chat never deletes an attachment file. A file stays while any attachment row or reference
-//! names its digest, and the sync asset sweep removes it afterwards. Opening a vault renames
-//! files written under older names to their digest name through [`convert`].
+//! names its digest, and the sync asset sweep removes it afterwards.
 
 use ganbaru_atomic_files::{
     FileAccess, FinalSymlink, create_directories_within, read_regular_file_capped,
-    remove_file_within, write_file_atomically,
+    write_file_atomically,
 };
 use sha2::{Digest, Sha256};
-use sqlx::{Row, SqlitePool};
-use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -178,156 +175,6 @@ pub fn store(
         write_file_atomically(&path, bytes, FileAccess::OwnerOnly)?;
     }
     Ok(relative)
-}
-
-/// Matches attachment rows whose path is not [`relative_path`]. It repeats the condition of the
-/// partial index `idx_chat_attachments_unconverted`, so a converted vault answers it from an empty
-/// index.
-const UNCONVERTED_CONDITION: &str =
-    "managed_relative_path <> 'assets/chat/attachments/' || sha256 || '.' || CASE mime_type
-    WHEN 'image/png' THEN 'png'
-    WHEN 'image/jpeg' THEN 'jpg'
-    WHEN 'image/webp' THEN 'webp'
-    WHEN 'image/gif' THEN 'gif'
-    WHEN 'text/plain' THEN 'txt'
-    ELSE 'bin'
-END";
-
-/// One attachment row whose file name is not its digest name.
-struct Unconverted {
-    id: String,
-    sha256: String,
-    mime_type: String,
-    byte_size: u64,
-    managed_relative_path: String,
-}
-
-/// Renames every attachment file still under an older name to its digest name and rewrites the
-/// `managed_relative_path` of its attachment and resource rows, returning the rows rewritten.
-///
-/// Each row is converted on its own and every step can repeat, so a crash at any point leaves
-/// a state the next run finishes: the digest file is put in place first (renaming the old file
-/// over it, or removing the old file when the digest file already matches), and the rows move
-/// to the digest path after. A row whose file is missing or damaged still moves to the digest
-/// path, so the file can arrive later; a damaged old file is left where it is. A vault that is
-/// already converted is left unchanged.
-///
-/// # Errors
-///
-/// Returns an error when the rows cannot be read or written, or a file cannot be moved.
-pub async fn convert(pool: &SqlitePool, vault_root: &Path) -> Result<u64, String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT id, sha256, mime_type, byte_size, managed_relative_path FROM chat_attachments
-         WHERE {UNCONVERTED_CONDITION} ORDER BY id"
-    )))
-    .fetch_all(pool)
-    .await
-    .map_err(|error| format!("read Chat attachments: {error}"))?;
-    let mut converted = 0;
-    for row in rows {
-        let read = |column: &str| {
-            row.try_get::<String, _>(column)
-                .map_err(|error| format!("read Chat attachment {column}: {error}"))
-        };
-        let attachment = Unconverted {
-            id: read("id")?,
-            sha256: read("sha256")?,
-            mime_type: read("mime_type")?,
-            byte_size: row
-                .try_get::<i64, _>("byte_size")
-                .ok()
-                .and_then(|size| u64::try_from(size).ok())
-                .ok_or_else(|| "read Chat attachment byte_size".to_string())?,
-            managed_relative_path: read("managed_relative_path")?,
-        };
-        let target = relative_path(&attachment.sha256, &attachment.mime_type);
-        if attachment.managed_relative_path == target {
-            continue;
-        }
-        move_file(vault_root, &attachment, &target)
-            .map_err(|error| format!("convert Chat attachment {}: {error}", attachment.id))?;
-        let mut transaction = pool
-            .begin()
-            .await
-            .map_err(|error| format!("convert Chat attachment: {error}"))?;
-        for statement in [
-            "UPDATE chat_attachments SET managed_relative_path = ? WHERE id = ?",
-            "UPDATE chat_resources SET managed_relative_path = ? WHERE attachment_id = ?",
-        ] {
-            sqlx::query(statement)
-                .bind(&target)
-                .bind(&attachment.id)
-                .execute(&mut *transaction)
-                .await
-                .map_err(|error| format!("convert Chat attachment {}: {error}", attachment.id))?;
-        }
-        transaction
-            .commit()
-            .await
-            .map_err(|error| format!("convert Chat attachment: {error}"))?;
-        converted += 1;
-    }
-    Ok(converted)
-}
-
-/// Puts the bytes of `attachment` at `target`, the digest path, from its old file.
-fn move_file(vault_root: &Path, attachment: &Unconverted, target: &str) -> io::Result<()> {
-    let target = resolve(vault_root, target)?;
-    let Ok(old) = resolve(vault_root, &attachment.managed_relative_path) else {
-        return Ok(());
-    };
-    let target_matches = attachment.byte_size == 0
-        || file_matches(&target, &attachment.sha256, attachment.byte_size);
-    let old_matches = file_matches(&old, &attachment.sha256, attachment.byte_size);
-    if target_matches {
-        if old_matches {
-            remove_file_within(vault_root, &old)?;
-        }
-        return Ok(());
-    }
-    if !old_matches {
-        return Ok(());
-    }
-    let parent = target.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "Chat attachment has no folder")
-    })?;
-    create_directories_within(vault_root, parent)?;
-    rename_to_digest(&old, &target, attachment)
-}
-
-/// Renames `old` to `target`. A missing `old` succeeds when `target` already holds the digest,
-/// since a concurrent conversion moved the same file first.
-fn rename_to_digest(old: &Path, target: &Path, attachment: &Unconverted) -> io::Result<()> {
-    match fs::rename(old, target) {
-        Err(error)
-            if error.kind() == io::ErrorKind::NotFound
-                && file_matches(target, &attachment.sha256, attachment.byte_size) =>
-        {
-            Ok(())
-        }
-        result => result,
-    }
-}
-
-/// Checks that every attachment row names its digest path.
-///
-/// # Errors
-///
-/// Returns an error naming the count of attachments that [`convert`] has not renamed.
-pub async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
-    let remaining: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM chat_attachments WHERE {UNCONVERTED_CONDITION}"
-    )))
-    .fetch_one(pool)
-    .await
-    .map_err(|error| format!("read Chat attachments: {error}"))?;
-    if remaining == 0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "{remaining} Chat attachments still name a file that is not content addressed"
-        ))
-    }
 }
 
 #[cfg(test)]

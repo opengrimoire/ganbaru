@@ -52,7 +52,7 @@ const MAX_DIGEST_DIRECTORY_DEPTH: usize = 8;
 /// Upper bound on the repository location output.
 const MAX_LOCATION_OUTPUT_BYTES: usize = 64 * 1024;
 const GIT_DIGEST_DOMAIN: &[u8] = b"ganbaru-folder-trust-git-v1";
-const PROVIDER_DIGEST_DOMAIN: &[u8] = b"ganbaru-folder-trust-provider-v4";
+const PROVIDER_DIGEST_DOMAIN: &[u8] = b"ganbaru-folder-trust-provider-v1";
 const REQUESTED_DIGEST_DOMAIN: &[u8] = b"ganbaru-requested-git-configuration-v1";
 
 /// SHA-256 digest of folder configuration covered by a trust decision.

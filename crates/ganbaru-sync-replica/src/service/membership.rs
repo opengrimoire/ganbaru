@@ -61,12 +61,12 @@ impl<H: SyncHost> Session<'_, H> {
                         .to_string(),
                 );
             };
-            // Writers without a charter come from a build before the authorization log, and
-            // only Reset sync state may found a space over them.
+            // Only Reset sync state may found a space over writer certificates this build
+            // cannot read.
             {
                 let mut conn = acquire(&self.pool).await?;
                 self.engine
-                    .refuse_legacy_state(&mut conn, &self.ctx)
+                    .refuse_unreadable_writers(&mut conn, &self.ctx)
                     .await
                     .map_err(|error| format!("open sync space: {error}"))?;
             }

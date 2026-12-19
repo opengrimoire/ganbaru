@@ -164,7 +164,7 @@ fn project_views_allow_merged_content_views_and_cascade_their_preferences() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group-1', 'Work', 'a0');
-             INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
              INSERT INTO project_views (id, project_id, view_type, order_key) VALUES
                 ('view-list-a', 'project-1', 'list', 'a0'),
                 ('view-list-b', 'project-1', 'list', 'a1'),
@@ -228,7 +228,7 @@ fn a_fresh_vault_holds_no_groups_and_no_projects() {
         for table in [
             "project_groups",
             "projects",
-            "collab_placements",
+            "collaboration_placements",
             "project_working_folders",
             "chat_execution_environments",
         ] {
@@ -273,22 +273,21 @@ fn select_values_own_their_options_through_the_value_sync_key() {
              INSERT INTO project_custom_field_options (id, field_id, name, order_key)
              VALUES ('option-a', 'field-select', 'A', 'a0'), ('option-b', 'field-select', 'B', 'a1');
              INSERT INTO project_custom_field_values (task_id, field_id, sync_key)
-             VALUES ('task-1', 'field-select', 'pending:1');
+             VALUES ('task-1', 'field-select', 'value:final');
              INSERT INTO project_custom_field_option_values (value_key, ordinal, option_id)
-             VALUES ('pending:1', 0, 'option-b'), ('pending:1', 1, 'option-a');
-             UPDATE project_custom_field_values SET sync_key = 'value:final' WHERE sync_key = 'pending:1';",
+             VALUES ('value:final', 0, 'option-b'), ('value:final', 1, 'option-a');",
         )
         .execute(&pool)
         .await
         .unwrap();
-        let carried: Vec<(String, i64, String)> = sqlx::query_as(
+        let options: Vec<(String, i64, String)> = sqlx::query_as(
             "SELECT value_key, ordinal, option_id FROM project_custom_field_option_values ORDER BY ordinal",
         )
         .fetch_all(&pool)
         .await
         .unwrap();
         assert_eq!(
-            carried,
+            options,
             vec![
                 ("value:final".to_string(), 0, "option-b".to_string()),
                 ("value:final".to_string(), 1, "option-a".to_string()),
@@ -338,15 +337,14 @@ fn person_values_own_their_entries_through_the_value_sync_key() {
             "INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key)
              VALUES ('field-person', 'project-1', 'Owner', 'person', 'a0');
              INSERT INTO project_custom_field_values (task_id, field_id, sync_key)
-             VALUES ('task-1', 'field-person', 'pending:1');
+             VALUES ('task-1', 'field-person', 'value:final');
              INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id, name)
-             VALUES ('pending:1', 0, NULL, 'Dana'), ('pending:1', 1, 'person:x', NULL);
-             UPDATE project_custom_field_values SET sync_key = 'value:final' WHERE sync_key = 'pending:1';",
+             VALUES ('value:final', 0, NULL, 'Dana'), ('value:final', 1, 'person:x', NULL);",
         )
         .execute(&pool)
         .await
         .unwrap();
-        let carried: Vec<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
+        let entries: Vec<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT value_key, ordinal, person_id, name FROM project_custom_field_person_values
              ORDER BY ordinal",
         )
@@ -354,7 +352,7 @@ fn person_values_own_their_entries_through_the_value_sync_key() {
         .await
         .unwrap();
         assert_eq!(
-            carried,
+            entries,
             vec![
                 ("value:final".to_string(), 0, None, Some("Dana".to_string())),
                 (
@@ -408,7 +406,7 @@ fn project_tables_store_order_keys_and_exact_numbers() {
 async fn insert_project_with_task(pool: &sqlx::SqlitePool) {
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-1', 'Work', 'a0');
-         INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
          INSERT INTO project_sections (id, project_id, name, order_key)
          VALUES ('section-1', 'project-1', 'Now', 'a0');
          INSERT INTO project_statuses (id, project_id, name, category, order_key)
@@ -448,7 +446,7 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group-folders', 'Folders', 'a0');
-             INSERT INTO projects (id, name) VALUES ('project-folders', 'Folders'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-folders', 'group-folders', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project-folders', 'Folders'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-folders', 'group-folders', 'a0');
              INSERT INTO project_working_folders
                  (id, project_id, display_name, kind, managed_relative_path)
              VALUES ('working-folder:project-folders', 'project-folders', 'Folders', 'managed',
@@ -486,7 +484,7 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
 
         let chat_rows_before = chat_row_count(&pool).await;
         sqlx::raw_sql(
-            "INSERT INTO projects (id, name) VALUES ('project-replicated', 'Replicated'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-replicated', 'group-folders', 'a1');
+            "INSERT INTO projects (id, name) VALUES ('project-replicated', 'Replicated'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-replicated', 'group-folders', 'a1');
              INSERT INTO project_primary_working_folders
                  (project_id, working_folder_id, created_at, updated_at)
              VALUES ('project-replicated', 'working-folder:not-yet-arrived',
@@ -514,87 +512,5 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
             .await
             .unwrap();
         assert_eq!(primary_row(&pool, "project-replicated").await, None);
-    });
-}
-
-/// The project agents migration starts each personal project with the agents of this vault that
-/// its channels hold or its tasks name, and leaves shared projects and unknown agents out.
-#[test]
-fn project_agents_start_with_the_agents_personal_projects_already_use() {
-    const BEFORE: i64 = 20261203230000;
-    const IN_CHANNEL: &str = "agent:00000000000000000000000000000001";
-    const ON_TASK: &str = "agent:00000000000000000000000000000002";
-    const UNKNOWN: &str = "agent:00000000000000000000000000000003";
-    const UNUSED: &str = "agent:00000000000000000000000000000004";
-    super::block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql("PRAGMA foreign_keys=ON")
-            .execute(&pool)
-            .await
-            .unwrap();
-        crate::MIGRATOR.run_to(BEFORE, &pool).await.unwrap();
-        let at = "2026-12-01T00:00:00.000Z";
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO project_groups (id, name, order_key) VALUES ('group', 'G', 'a0');
-             INSERT INTO projects (id, name) VALUES ('solo', 'Solo'), ('shared', 'Shared');
-             INSERT INTO collab_placements (id, group_id, order_key) VALUES ('solo', 'group', 'a0'), ('shared', 'group', 'a1');
-             INSERT INTO project_sections (id, project_id, name, order_key) VALUES ('section', 'solo', 'S', 'a0'), ('section-shared', 'shared', 'S', 'a0');
-             INSERT INTO project_statuses (id, project_id, name, category, order_key) VALUES ('status', 'solo', 'To do', 'not_started', 'a0'), ('status-shared', 'shared', 'To do', 'not_started', 'a0');
-             INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key)
-                 VALUES ('task', 'solo', 'section', 'status', 'T', 'a0', 'a0'), ('task-shared', 'shared', 'section-shared', 'status-shared', 'T', 'a0', 'a0');
-             INSERT INTO chat_participants (id, participant_kind, display_name, created_at, updated_at)
-                 VALUES ('{IN_CHANNEL}', 'ai_agent', 'One', '{at}', '{at}'), ('{ON_TASK}', 'ai_agent', 'Two', '{at}', '{at}'),
-                        ('{UNUSED}', 'ai_agent', 'Four', '{at}', '{at}');
-             INSERT INTO chat_agents (participant_id, provider_family_id, created_at, updated_at)
-                 VALUES ('{IN_CHANNEL}', 'codex', '{at}', '{at}'), ('{ON_TASK}', 'codex', '{at}', '{at}'), ('{UNUSED}', 'codex', '{at}', '{at}');
-             INSERT INTO chat_conversations (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
-                 VALUES ('conversation', 'solo', 'channel', '{at}', '{at}', '{at}');
-             INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at)
-                 VALUES ('channel', 'solo', 'conversation', 'general', '{at}', '{at}');
-             INSERT INTO chat_conversation_memberships (conversation_id, participant_id, sync_key, created_at, updated_at)
-                 VALUES ('conversation', '{IN_CHANNEL}', 'membership-key', '{at}', '{at}');
-             INSERT INTO project_task_people (task_id, role, participant_id, sync_key)
-                 VALUES ('task', 'assignee', '{ON_TASK}', 'pending:a:1'), ('task', 'reviewer', '{UNKNOWN}', 'pending:a:2'),
-                        ('task-shared', 'assignee', '{ON_TASK}', 'pending:a:3');
-             INSERT INTO sync_spaces (space_id, vault_id, created_at_ms) VALUES (zeroblob(16), 'vault', 0);
-             INSERT INTO sync_spaces (space_id, vault_id, kind, parent_space_id, created_at_ms)
-                 VALUES (X'00000000000000000000000000000001', 'vault', 'shared', zeroblob(16), 0);
-             INSERT INTO sync_scopes (scope_kind, root_key, space_id, state)
-                 VALUES ('project', 'shared', X'00000000000000000000000000000001', 'pending');"
-        )))
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        crate::MIGRATOR.run(&pool).await.unwrap();
-
-        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-            "SELECT project_id, agent_id, added_by_person_id FROM project_agents
-             ORDER BY project_id, agent_id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            rows,
-            [
-                ("solo".to_string(), IN_CHANNEL.to_string(), None),
-                ("solo".to_string(), ON_TASK.to_string(), None),
-            ]
-        );
-        let keys: Vec<String> =
-            sqlx::query_scalar("SELECT sync_key FROM project_agents ORDER BY sync_key")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert!(
-            keys.iter()
-                .all(|key| key.starts_with("pending:project-agent:")),
-            "{keys:?}"
-        );
     });
 }

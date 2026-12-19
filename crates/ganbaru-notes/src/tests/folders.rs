@@ -14,7 +14,7 @@ async fn seed_projects(pool: &SqlitePool) {
         .unwrap();
     sqlx::query(
         "INSERT INTO projects (id, name) VALUES (?1, 'Project A'), (?2, 'Project B');
-         INSERT INTO collab_placements (id, group_id, order_key)
+         INSERT INTO collaboration_placements (id, group_id, order_key)
          VALUES (?1, 'notes-folders', 'a1'), (?2, 'notes-folders', 'a2')",
     )
     .bind(PROJECT_A)

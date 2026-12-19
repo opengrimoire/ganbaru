@@ -605,6 +605,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
     derived: &["quick_notes_search_fts", "quick_notes_search_rows"],
     local: &[],
     engine: &[],
-    unconverted: &[],
     assets: &[IMAGES_CLASS, RECORDINGS_CLASS],
 };

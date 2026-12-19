@@ -102,7 +102,7 @@ impl Founder {
         std::fs::write(
             directory.path().join("vault.json"),
             format!(
-                "{{\"app\":\"ganbaru\",\"schemaVersion\":2,\"vaultId\":\"{VAULT_ID}\",\"displayName\":\"Test\",\"createdAt\":\"2026-01-01T00:00:00Z\",\"hasData\":true}}"
+                "{{\"app\":\"ganbaru\",\"schemaVersion\":1,\"vaultId\":\"{VAULT_ID}\",\"displayName\":\"Test\",\"createdAt\":\"2026-01-01T00:00:00Z\",\"hasData\":true}}"
             ),
         )
         .unwrap();
@@ -209,7 +209,7 @@ impl Founder {
         sqlx::query(
             "INSERT INTO projects (id, name, created_at, updated_at)
              VALUES (?1, ?1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
-             INSERT INTO collab_placements (id, order_key, created_at, updated_at)
+             INSERT INTO collaboration_placements (id, order_key, created_at, updated_at)
              VALUES (?1, ?2, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
         )
         .bind(id)

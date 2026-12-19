@@ -11,7 +11,7 @@ use super::{
     timestamp, u64_value,
 };
 use crate::chat::channels::sync_key;
-use ganbaru_chat::conversion::reply_cursor_key;
+use ganbaru_chat::derived_keys::reply_cursor_key;
 use ganbaru_chat_contracts::models::*;
 use sqlx::{Row, SqlitePool};
 use std::collections::{BTreeSet, HashMap};

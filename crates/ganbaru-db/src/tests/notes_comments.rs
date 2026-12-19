@@ -160,7 +160,7 @@ fn schema_creates_notes_mention_notifications() {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(index_count, 3);
+        assert_eq!(index_count, 2);
 
         let page_fk: Option<i64> = sqlx::query_scalar(
             "SELECT 1

@@ -25,7 +25,7 @@ use crate::discovery::MDNS_PORT;
 use crate::protocol::{COORDINATOR_PORT, DEVELOPMENT_COORDINATOR_PORT};
 
 const STATE_FILE: &str = "sync-network-access.json";
-const STATE_SCHEMA_VERSION: u32 = 3;
+const STATE_SCHEMA_VERSION: u32 = 1;
 const RULE_COMMENT: &str = "Ganbaru device enrollment";
 const MAX_AUTHORIZED_SCOPES: usize = 64;
 /// Networks remembered per scope. Beyond it the oldest is forgotten and asks again.
@@ -1668,8 +1668,8 @@ fn state_path(config_dir: &Path) -> PathBuf {
 }
 
 /// Reads the saved scopes. A file from another schema version is refused rather than
-/// converted; development state from an earlier build is removed by hand, and package removal
-/// removes the rules it described.
+/// converted; such a file is removed by hand, and package removal removes the rules it
+/// described.
 fn read_state(config_dir: &Path) -> Result<StoredNetworkAccess, String> {
     let path = state_path(config_dir);
     if !path.exists() {

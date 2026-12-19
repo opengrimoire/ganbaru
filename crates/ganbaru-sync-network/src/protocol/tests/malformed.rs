@@ -539,7 +539,24 @@ fn relay_responses() -> Vec<relay::RelayResponse> {
         },
         RelayResponse::stale_admin_counter(2),
         RelayResponse::refused(relay::RelayRefusalCode::Busy, "relay is busy"),
+        RelayResponse::version_refused(
+            &relay::check_relay_version(relay::RELAY_PROTOCOL_VERSION + 1).unwrap_err(),
+        ),
     ]
+}
+
+#[test]
+fn a_relay_version_refusal_must_name_the_relay_window() {
+    let named = relay::RelayResponse::version_refused(
+        &relay::check_relay_version(relay::RELAY_PROTOCOL_VERSION + 1).unwrap_err(),
+    );
+    assert_eq!(named.validate(), Ok(()));
+    let mut object = object_of(&named);
+    assert!(object.remove("supported").is_some());
+    let body = serde_json::to_vec(&object).unwrap();
+    assert!(read_body::<relay::RelayResponse>(&body).is_err());
+    let unnamed = relay::RelayResponse::refused(relay::RelayRefusalCode::Version, "old relay");
+    assert!(unnamed.validate().is_err());
 }
 
 /// A frame type the harness reads: it validates, compares, and prints in assertion messages.
@@ -869,7 +886,7 @@ fn a_served_frame_of_another_version_names_the_side_that_needs_an_update() {
     assert!(
         error
             .to_string()
-            .contains(&format!("{}", PROTOCOL_VERSION - 1))
+            .contains(&format!("version {} is not", PROTOCOL_VERSION - 1))
     );
 
     let mut unknown = object_of(&message);

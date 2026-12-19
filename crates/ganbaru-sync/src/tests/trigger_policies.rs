@@ -1,9 +1,9 @@
 //! Domain trigger policies against the triggers installed in each manifest's database.
 //!
-//! Every non-engine trigger on a converted, `Local`, or domain engine table is declared with a
+//! Every non-engine trigger on a synced, `Local`, or domain engine table is declared with a
 //! [`TriggerPolicy`], and its SQL is scanned for what the policy allows, including the tables an
-//! `ApplierVisible` trigger reads for the dependency order. Triggers on unconverted
-//! tables that write converted tables must stay quiet while the engine applies.
+//! `ApplierVisible` trigger reads for the dependency order. Triggers on undeclared
+//! tables that write synced tables must stay quiet while the engine applies.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -347,19 +347,19 @@ async fn assert_policies(manifest: &Manifest, pool: &SqlitePool) {
     let declared = declared_triggers(manifest);
     let mut seen = BTreeSet::new();
     for (name, table, sql) in installed_triggers(pool).await {
-        if manifest.classify(&table) == Classification::Unconverted {
+        if manifest.classify(&table) == Classification::Undeclared {
             let Some(shape) = shape(&sql) else {
                 panic!("{name}: trigger SQL does not parse");
             };
-            let writes_converted = writes(&shape.body).iter().any(|write| {
+            let writes_synced = writes(&shape.body).iter().any(|write| {
                 matches!(
                     manifest.classify(&write.table),
                     Classification::Replicated | Classification::OwnedChildren
                 )
             });
             assert!(
-                !writes_converted || is_gated(&shape.when),
-                "{name}: an unconverted trigger that writes converted tables must be gated"
+                !writes_synced || is_gated(&shape.when),
+                "{name}: a trigger on an undeclared table that writes synced tables must be gated"
             );
             continue;
         }
@@ -426,10 +426,6 @@ impl TriggerClass {
     }
 }
 
-const ORDER_KEY: TriggerClass = TriggerClass::Stateless("the order key grammar refuses empty text");
-const SYNC_KEY: TriggerClass = TriggerClass::Stateless("the row key grammar refuses empty text");
-const EMOJI_SIZE: TriggerClass =
-    TriggerClass::Stateless("the custom emoji asset group requires its size");
 const FOLDER_PATH: TriggerClass =
     TriggerClass::Stateless("a managed folder path must stay contained");
 const DESCRIPTION: TriggerClass =
@@ -459,24 +455,6 @@ const CLASSIFIED_ENGINE_TRIGGERS: &[(&str, TriggerClass)] = &[
 /// Triggers gated on the apply state are left out, and so are triggers on device local tables,
 /// because apply never writes those tables.
 const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
-    (
-        "calendar_event_archive_import_objects_sync_key_insert",
-        SYNC_KEY,
-    ),
-    (
-        "calendar_event_archive_import_objects_sync_key_update",
-        SYNC_KEY,
-    ),
-    ("collab_placements_order_key_insert", ORDER_KEY),
-    ("collab_placements_order_key_update", ORDER_KEY),
-    ("collab_space_members_sync_key_insert", SYNC_KEY),
-    ("collab_space_members_sync_key_update", SYNC_KEY),
-    ("collab_space_agents_sync_key_insert", SYNC_KEY),
-    ("collab_space_agents_sync_key_update", SYNC_KEY),
-    ("collab_agent_grants_sync_key_insert", SYNC_KEY),
-    ("collab_agent_grants_sync_key_update", SYNC_KEY),
-    ("collab_scope_context_sync_key_insert", SYNC_KEY),
-    ("collab_scope_context_sync_key_update", SYNC_KEY),
     ("chat_channels_conversation_kind_insert", CROSS_ROW),
     (
         "chat_scheduled_messages_direct_conversation_insert",
@@ -510,44 +488,6 @@ const CLASSIFIED_TRIGGERS: &[(&str, TriggerClass)] = &[
     ),
     ("music_library_items_description_limits_insert", DESCRIPTION),
     ("music_library_items_description_limits_update", DESCRIPTION),
-    ("music_playlist_memberships_order_key_insert", ORDER_KEY),
-    ("music_playlist_memberships_order_key_update", ORDER_KEY),
-    ("music_playlists_order_key_insert", ORDER_KEY),
-    ("music_playlists_order_key_update", ORDER_KEY),
-    ("project_agents_sync_key_insert", SYNC_KEY),
-    ("project_agents_sync_key_update", SYNC_KEY),
-    ("project_checklist_items_order_key_insert", ORDER_KEY),
-    ("project_checklist_items_order_key_update", ORDER_KEY),
-    ("project_custom_emojis_asset_size_insert", EMOJI_SIZE),
-    ("project_custom_emojis_asset_size_update", EMOJI_SIZE),
-    ("project_custom_emojis_order_key_insert", ORDER_KEY),
-    ("project_custom_emojis_order_key_update", ORDER_KEY),
-    ("project_custom_field_options_order_key_insert", ORDER_KEY),
-    ("project_custom_field_options_order_key_update", ORDER_KEY),
-    ("project_custom_fields_order_key_insert", ORDER_KEY),
-    ("project_custom_fields_order_key_update", ORDER_KEY),
-    ("project_groups_order_key_insert", ORDER_KEY),
-    ("project_groups_order_key_update", ORDER_KEY),
-    ("project_priorities_order_key_insert", ORDER_KEY),
-    ("project_priorities_order_key_update", ORDER_KEY),
-    ("project_sections_order_key_insert", ORDER_KEY),
-    ("project_sections_order_key_update", ORDER_KEY),
-    ("project_statuses_order_key_insert", ORDER_KEY),
-    ("project_statuses_order_key_update", ORDER_KEY),
-    ("project_tags_order_key_insert", ORDER_KEY),
-    ("project_tags_order_key_update", ORDER_KEY),
-    ("project_task_event_links_sync_key_insert", SYNC_KEY),
-    ("project_task_event_links_sync_key_update", SYNC_KEY),
-    ("project_task_people_sync_key_insert", SYNC_KEY),
-    ("project_task_people_sync_key_update", SYNC_KEY),
-    ("project_task_tag_links_sync_key_insert", SYNC_KEY),
-    ("project_task_tag_links_sync_key_update", SYNC_KEY),
-    ("project_tasks_order_key_insert", ORDER_KEY),
-    ("project_tasks_order_key_update", ORDER_KEY),
-    ("project_view_preferences_sync_key_insert", SYNC_KEY),
-    ("project_view_preferences_sync_key_update", SYNC_KEY),
-    ("project_views_order_key_insert", ORDER_KEY),
-    ("project_views_order_key_update", ORDER_KEY),
     (
         "project_working_folders_managed_relative_path_shape_insert",
         FOLDER_PATH,

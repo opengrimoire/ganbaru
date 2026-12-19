@@ -33,7 +33,7 @@ use crate::sql;
 /// What a stored envelope is to the record store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
-    /// A kind 4 authorization record.
+    /// An authorization record.
     Record,
     /// A writer certificate, carried by its genesis operation.
     Certificate,

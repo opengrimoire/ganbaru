@@ -168,9 +168,8 @@ pub(crate) fn change_size(change: &Change) -> (usize, usize) {
     (header, body)
 }
 
-/// Header bytes before the changes of an operation with `dependencies` dependencies. The flags byte
-/// of a continuing group always counts: whether the group continues is known only once the changes
-/// that fit the operation are chosen, and a header past its bound would refuse the whole seal.
+/// Header bytes before the changes of an operation with `dependencies` dependencies, the flags
+/// byte included.
 const fn header_base(dependencies: usize) -> usize {
     29 + 24 * dependencies
 }

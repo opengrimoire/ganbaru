@@ -468,7 +468,7 @@ async fn insert_local_agent(pool: &SqlitePool, seed: u8, name: &str, archived: b
 
 async fn publish_agent(pool: &SqlitePool, id: SpaceId, owner: u8, seed: u8, name: &str) {
     sqlx::query(
-        "INSERT INTO collab_space_agents
+        "INSERT INTO collaboration_space_agents
            (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES (?, ?, ?, ?, 120, 'Codex', ?)",
     )

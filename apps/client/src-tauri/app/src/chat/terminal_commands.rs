@@ -634,17 +634,6 @@ mod tests {
     }
 
     #[test]
-    fn terminal_requests_name_a_channel_instead_of_a_thread() {
-        let legacy = serde_json::from_value::<ChatTerminalInputRequest>(json!({
-            "terminalId": "0f8fad5b-d9cb-469f-a165-70867728950e",
-            "threadId": "thread",
-            "workingFolderId": "folder",
-            "text": "ls\r",
-        }));
-        assert!(legacy.is_err(), "a thread-scoped request has no channel");
-    }
-
-    #[test]
     fn terminal_scope_rejects_unknown_channels_and_folders_of_other_projects() {
         let unknown = validate_terminal_channel_scope(None, "project:a")
             .expect_err("an unknown channel ID must not authorize a terminal");

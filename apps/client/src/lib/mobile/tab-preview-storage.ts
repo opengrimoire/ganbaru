@@ -22,8 +22,8 @@ export interface MobileTabPreviewStorage {
 }
 
 const DATABASE_NAME = "ganbaru.tab-previews";
-/** Raise it when the shape of a stored preview changes; opening the database then starts an empty store. */
-const DATABASE_VERSION = 2;
+/** Version of the preview store; opening the database at this version creates its store. */
+const DATABASE_VERSION = 1;
 const PREVIEWS = "previews";
 const CAPTURED_AT = "capturedAtMs";
 
@@ -52,11 +52,8 @@ function completed(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-/** Creates the store of this version, over the previews an earlier version stored in another shape. */
-export function upgradePreviewDatabase(
-  database: Pick<IDBDatabase, "objectStoreNames" | "deleteObjectStore" | "createObjectStore">,
-): void {
-  if (database.objectStoreNames.contains(PREVIEWS)) database.deleteObjectStore(PREVIEWS);
+/** Creates the preview store and its copy time index in a new database. */
+export function upgradePreviewDatabase(database: Pick<IDBDatabase, "createObjectStore">): void {
   database.createObjectStore(PREVIEWS, { keyPath: "tabId" }).createIndex(CAPTURED_AT, CAPTURED_AT);
 }
 

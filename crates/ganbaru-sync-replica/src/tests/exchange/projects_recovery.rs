@@ -59,7 +59,7 @@ fn seed_sql() -> String {
     format!(
         "INSERT INTO project_groups (id, name, order_key)
          VALUES ('group-a', 'Work', '{r0}'), ('group-b', 'Home', '{r1}');
-         INSERT INTO projects (id, name) VALUES ('project-1', 'Alpha'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-a', '{r0}');
+         INSERT INTO projects (id, name) VALUES ('project-1', 'Alpha'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-a', '{r0}');
          INSERT INTO project_sections (id, project_id, name, order_key)
          VALUES ('section-1', 'project-1', 'General', '{r0}'),
                 ('section-2', 'project-1', 'Later', '{r1}');
@@ -239,7 +239,7 @@ fn a_deleted_project_group_leaves_its_projects_and_their_edits() {
                 "SELECT coalesce(pl.group_id, 'none') || '|' || task.title
                  FROM project_tasks AS task
                  JOIN projects AS project ON project.id = task.project_id
-                 LEFT JOIN collab_placements AS pl ON pl.id = project.id"
+                 LEFT JOIN collaboration_placements AS pl ON pl.id = project.id"
                     .to_string()
             )
             .await,
@@ -262,7 +262,7 @@ fn a_restored_project_returns_to_its_live_group() {
         let project = pair.restore(&PROJECTS, "project-1").await;
         assert_eq!(
             pair.texts(format!(
-                "SELECT pl.group_id || '|' || p.name FROM projects p JOIN collab_placements pl ON pl.id = p.id WHERE p.id = '{project}'"
+                "SELECT pl.group_id || '|' || p.name FROM projects p JOIN collaboration_placements pl ON pl.id = p.id WHERE p.id = '{project}'"
             ))
             .await,
             ["group-a|Alpha"]
@@ -303,15 +303,17 @@ fn a_project_deleted_through_the_command_restores_to_its_group() {
         let project = pair.restore(&PROJECTS, "project-1").await;
         assert_eq!(
             pair.texts(format!(
-                "SELECT pl.group_id FROM collab_placements pl WHERE pl.id = '{project}'"
+                "SELECT pl.group_id FROM collaboration_placements pl WHERE pl.id = '{project}'"
             ))
             .await,
             ["group-a"]
         );
         assert!(
-            pair.texts("SELECT id FROM collab_placements WHERE id = 'project-1'".to_string())
-                .await
-                .is_empty(),
+            pair.texts(
+                "SELECT id FROM collaboration_placements WHERE id = 'project-1'".to_string()
+            )
+            .await
+            .is_empty(),
             "the placement of the deleted project is removed"
         );
         pair.finish().await;
@@ -373,7 +375,7 @@ fn a_restored_project_whose_group_is_gone_returns_outside_every_group() {
         let project = pair.restore(&PROJECTS, "project-1").await;
         assert_eq!(
             pair.texts(format!(
-                "SELECT coalesce((SELECT group_id FROM collab_placements WHERE id = '{project}'), 'none')"
+                "SELECT coalesce((SELECT group_id FROM collaboration_placements WHERE id = '{project}'), 'none')"
             ))
             .await,
             ["none"]

@@ -61,13 +61,13 @@ pub const PUBLISHED_AGENT_KEY_DIGITS: usize = 32;
 /// member's directory.
 pub const MAX_PUBLISHED_AGENTS_PER_PERSON: i64 = 8;
 
-/// SQL condition that holds when the `collab_space_agents` row under the SQL alias `alias` is
+/// SQL condition that holds when the `collaboration_space_agents` row under the SQL alias `alias` is
 /// one of the first [`MAX_PUBLISHED_AGENTS_PER_PERSON`] its person published in its space,
 /// ordered by agent id. A row past the cap, which only a client that skips the publish command
 /// writes, counts as unpublished on every device whatever order the rows arrived in.
 pub fn published_agent_within_cap_sql(alias: &'static str) -> String {
     format!(
-        "(SELECT count(*) FROM collab_space_agents earlier
+        "(SELECT count(*) FROM collaboration_space_agents earlier
           WHERE earlier.space_id = {alias}.space_id AND earlier.person_id = {alias}.person_id
             AND earlier.agent_id < {alias}.agent_id) < {MAX_PUBLISHED_AGENTS_PER_PERSON}"
     )

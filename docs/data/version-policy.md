@@ -12,7 +12,7 @@ Each format family has one version and one window: the oldest version this build
 | --- | --- | --- |
 | LAN sync protocol (LAN control frames, anchor routes) | Exact | Refused; the `device_needs_update` or `server_needs_update` code names the older side when app versions order |
 | Relay protocol | Exact | Refused with the relay's window, so Sync status names the relay or this device |
-| Operation format | Base format to current | Newer operations are held until an update; older formats never occur |
+| Operation format | Exact | Newer operations are held until an update; zero is invalid |
 | Sync manifest | 1 to current | Newer operations are held; zero is invalid |
 | Mailbox message | Exact | Newer messages are authenticated and kept for an update; older ones are dropped |
 | Relay record formats (records, asset chunks, heads, proposals, authorization records) | Exact | Refused with both versions |

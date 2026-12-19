@@ -781,6 +781,7 @@ fn limit_state_requires_the_current_on_disk_shape() {
         "localDate": "2026-05-28",
         "weekStartLocalDate": "2026-05-25",
         "updatedAt": "2026-05-28T12:00:00Z",
+        "configurationDigest": "native-test-digest",
         "databasePath": "/tmp/ganbaru-vault/ganbaru.sqlite",
         "limits": [{
             "id": "reddit",
@@ -795,7 +796,7 @@ fn limit_state_requires_the_current_on_disk_shape() {
     });
     assert!(serde_json::from_value::<super::snapshot::LimitState>(current.clone()).is_ok());
 
-    for field in ["weekStartLocalDate", "databasePath"] {
+    for field in ["weekStartLocalDate", "databasePath", "configurationDigest"] {
         let mut missing = current.clone();
         missing.as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<super::snapshot::LimitState>(missing).is_err());

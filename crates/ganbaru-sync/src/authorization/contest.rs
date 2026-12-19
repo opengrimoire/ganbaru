@@ -1,6 +1,6 @@
 //! Yields and objections a device seals into a contested epoch instance.
 //!
-//! Both are ordinary kind 4 records, but neither continues the selected head: a yield continues
+//! Both are ordinary authorization records, but neither continues the selected head: a yield continues
 //! the best entry of the instance its author's own handover opened, or, for the anchor of the
 //! contested instance, the best entry of that instance past one of its objections; an objection
 //! continues the anchor's best entry of the contested instance past the candidate's parent.

@@ -599,7 +599,7 @@ async fn a_shared_conversation_is_read_by_its_active_members_and_mentions_only_t
          VALUES (1, '{owner}', '2026-08-04T10:00:00.000Z');
          INSERT INTO project_groups (id, name, order_key) VALUES ('group:test', 'Test', 'a1');
          INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
-         INSERT INTO collab_placements (id, group_id, order_key)
+         INSERT INTO collaboration_placements (id, group_id, order_key)
          VALUES ('{PROJECT}', 'group:test', 'a1');
          INSERT INTO chat_conversations
              (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
@@ -670,11 +670,11 @@ async fn a_contact_shows_the_name_they_publish_in_the_space_beside_their_contact
          INSERT INTO contacts (public_key, id, display_name, created_at, updated_at)
          VALUES ('{bea}', 'contact-{bea}', 'Bee', '2026-08-04T10:00:00.000Z',
                  '2026-08-04T10:00:00.000Z');
-         INSERT INTO collab_space_members (space_id, person_id, name, hue, full_name, sync_key)
+         INSERT INTO collaboration_space_members (space_id, person_id, name, hue, full_name, sync_key)
          VALUES ('{space}', '{bea_id}', 'Beatriz', 120, 'Beatriz Ruiz', 'member:bea');
          INSERT INTO project_groups (id, name, order_key) VALUES ('group:test', 'Test', 'a1');
          INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
-         INSERT INTO collab_placements (id, group_id, order_key)
+         INSERT INTO collaboration_placements (id, group_id, order_key)
          VALUES ('{PROJECT}', 'group:test', 'a1');
          INSERT INTO chat_conversations
              (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)

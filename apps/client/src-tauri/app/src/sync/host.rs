@@ -394,16 +394,6 @@ async fn connect_for_sync_in(
     crate::db::connect_vault_for_sync_in(pools, &config_dir).await
 }
 
-/// Refuses Projects, Calendar, Notes, and Chat placeholder keys and unconverted Chat
-/// attachment files.
-async fn assert_converted(pool: &SqlitePool) -> Result<(), String> {
-    ganbaru_projects::conversion::assert_converted(pool).await?;
-    ganbaru_calendar::conversion::assert_converted(pool).await?;
-    ganbaru_notes::sync_keys::assert_converted(pool).await?;
-    ganbaru_chat::conversion::assert_converted(pool).await?;
-    ganbaru_chat::attachment_files::assert_converted(pool).await
-}
-
 /// Repairs the Notes structure around the keys waiting in `notes_sync_repair_pending` and
 /// returns the Notes tables it changed.
 async fn repair_notes(pool: &SqlitePool) -> Result<Vec<String>, String> {
@@ -574,10 +564,6 @@ impl<R: Runtime> SyncHost for AppHost<R> {
         public_key: &PersonPublicKey,
     ) -> Result<Option<PersonKeyPair>, String> {
         crate::contacts::identity::person_key_matching(self, public_key).await
-    }
-
-    async fn assert_converted(&self, pool: &SqlitePool) -> Result<(), String> {
-        assert_converted(pool).await
     }
 
     async fn repair_notes(&self, pool: &SqlitePool) -> Result<Vec<String>, String> {
@@ -855,10 +841,6 @@ impl SyncHost for HeadlessHost {
             )
         })
         .await
-    }
-
-    async fn assert_converted(&self, pool: &SqlitePool) -> Result<(), String> {
-        assert_converted(pool).await
     }
 
     async fn repair_notes(&self, pool: &SqlitePool) -> Result<Vec<String>, String> {

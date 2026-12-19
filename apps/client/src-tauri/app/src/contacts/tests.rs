@@ -1972,7 +1972,7 @@ async fn a_person_known_only_from_a_shared_space_can_be_blocked_and_unblocked() 
     );
 
     sqlx::query(
-        "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+        "INSERT INTO collaboration_space_members (space_id, person_id, name, hue, sync_key)
          VALUES ('0123456789abcdef0123456789abcdef', ?, 'Mallory', 200, 'test:member')",
     )
     .bind(member.key.public_key().contact_id())
@@ -2020,7 +2020,7 @@ async fn a_person_is_named_by_their_contact_name_else_by_a_shared_space() {
     );
 
     sqlx::query(
-        "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+        "INSERT INTO collaboration_space_members (space_id, person_id, name, hue, sync_key)
          VALUES ('0123456789abcdef0123456789abcdef', ?, 'Mallory', 200, 'test:member')",
     )
     .bind(person.contact_id())

@@ -11,8 +11,8 @@ use super::fixtures::{
     golden_shared_charter, other_writer_id, other_writer_key, proposal, writer_id, writer_key,
 };
 use super::mutation::mutate;
+use crate::authorization::PROPOSAL_VERSION;
 use crate::codec::{CodecError, Writer};
-use crate::op::{GROUP_FORMAT_VERSION, OPERATION_MAGIC};
 use crate::signing::{DEVICE_PROPOSAL_DOMAIN, PROPOSAL_DOMAIN};
 use crate::{
     AuthorizationError, AuthorizationRecord, Content, Entry, Envelope, SignedCertificate,
@@ -22,9 +22,6 @@ use crate::{
 
 /// Mutations tried per vector; each decode is cheap, so this stays fast in debug builds.
 const MUTATIONS: usize = 1_500;
-
-/// The proposal format version the golden proposals carry.
-const PROPOSAL_FORMAT: u8 = 2;
 
 /// Bytes of a proposal before its entry: version, space, charter digest, author, creation time,
 /// kind, and the entry length prefix.
@@ -155,7 +152,7 @@ fn resigned_record(
 ) -> Vec<u8> {
     let proposal = &record.proposal.proposal;
     let mut unsigned = Writer::default();
-    unsigned.u8(PROPOSAL_FORMAT);
+    unsigned.u8(PROPOSAL_VERSION);
     unsigned.raw(proposal.space.as_bytes());
     unsigned.raw(&proposal.charter);
     unsigned.raw(proposal.author.as_bytes());
@@ -219,26 +216,8 @@ fn operation_reencode(bytes: &[u8], key: &WriterKeyPair) -> Option<Vec<u8>> {
     let signature_start = sealed.len().checked_sub(64)?;
     if bytes.len() == sealed.len() {
         sealed[signature_start..].copy_from_slice(&bytes[signature_start..]);
-        if same_layout_versions(sealed[VERSION_OFFSET], bytes[VERSION_OFFSET]) {
-            sealed[VERSION_OFFSET] = bytes[VERSION_OFFSET];
-        }
     }
     Some(sealed)
-}
-
-/// Offset of the format version byte, after the operation magic.
-const VERSION_OFFSET: usize = OPERATION_MAGIC.len();
-
-/// Whether an operation that seals at `sealed` may also be read at `received` with the same
-/// meaning: a writer may sign a later version below the header flags format, whose layout is
-/// unchanged for a value the earlier version expresses, and the signed version byte binds it.
-///
-/// The header flags format is a second encoding too: an operation without flags may be signed
-/// at that version with a zero flags byte. Its header is one byte longer, so a mutation that
-/// only rewrites bytes in place never reaches it, and the oracle need not accept it. It is safe
-/// for the same reason, because the writer signs both the version byte and the flags byte.
-fn same_layout_versions(sealed: u8, received: u8) -> bool {
-    sealed <= received && received < GROUP_FORMAT_VERSION
 }
 
 #[test]

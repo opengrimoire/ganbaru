@@ -21,11 +21,10 @@ use crate::domains::projects::{
 };
 use crate::manifest::AcyclicSpec;
 use crate::manifest::{
-    ColumnSpec, ColumnType, DefaultField, Deletion, DerivedKey, DeviceTable, DomainManifest,
-    DomainTrigger, GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MergeKind, OnDelete,
-    OwnedBound, OwnedCodec, OwnedOrder, OwnedReference, OwnedTable, ReferenceColumn, Resolution,
-    Retired, RetiredField, RetiredGroup, Retirement, RowKeyRule, RowRetention, SYNC_KEY_COLUMN,
-    TableIdRange, TableSpec, TreeSpec, TriggerPolicy, group_id,
+    ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest, DomainTrigger,
+    GroupSpec, GroupStorage, KeyDerivedColumn, LocalColumn, MergeKind, OnDelete, OwnedBound,
+    OwnedCodec, OwnedOrder, OwnedReference, OwnedTable, ReferenceColumn, Resolution, RowKeyRule,
+    RowRetention, SYNC_KEY_COLUMN, TableIdRange, TableSpec, TreeSpec, TriggerPolicy, group_id,
 };
 
 /// Domain name for Projects.
@@ -80,7 +79,7 @@ pub const VIEW_PREFERENCES_TABLE: TableId = TableId(113);
 pub const EMOJIS_TABLE: TableId = TableId(114);
 /// `project_task_people`.
 pub const TASK_PEOPLE_TABLE: TableId = TableId(115);
-/// `collab_placements`.
+/// `collaboration_placements`.
 pub const PLACEMENTS_TABLE: TableId = TableId(116);
 /// `project_agents`.
 pub const AGENTS_TABLE: TableId = TableId(117);
@@ -127,8 +126,8 @@ pub mod group_group {
     pub const ORDER: GroupId = group_id(4);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(5);
-    /// The image shown instead of the name on a color, with its crop and switch. Id 2 is retired
-    /// (see [`GROUP_ICON_RETIREMENT`](super::GROUP_ICON_RETIREMENT)).
+    /// The image shown instead of the name on a color, with its crop and switch. Id 2 is
+    /// unused.
     pub const IMAGE: GroupId = group_id(6);
     /// The icon shown instead of the name on a color, with its switch.
     pub const ICON: GroupId = group_id(7);
@@ -164,8 +163,8 @@ pub mod project_group {
     pub const NOTES_SETTINGS: GroupId = group_id(14);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(15);
-    /// The image shown instead of the name on a color, with its crop and switch. Id 3 is retired
-    /// (see [`PROJECT_ICON_RETIREMENT`](super::PROJECT_ICON_RETIREMENT)).
+    /// The image shown instead of the name on a color, with its crop and switch. Ids 1, 3,
+    /// and 5 are unused.
     pub const IMAGE: GroupId = group_id(16);
     /// The icon shown instead of the name on a color, with its switch.
     pub const ICON: GroupId = group_id(17);
@@ -755,60 +754,12 @@ const IMAGE_COLUMNS: &[ColumnSpec] = &[
     flag("image_enabled"),
 ];
 
-/// Values of [`IMAGE_COLUMNS`] in rows written before projects and groups had images.
-pub const IMAGE_DEFAULTS: &[DefaultField] = &[
-    DefaultField::Null,
-    DefaultField::Null,
-    DefaultField::Integer(IMAGE_UNIT / 2),
-    DefaultField::Integer(IMAGE_UNIT / 2),
-    DefaultField::Integer(IMAGE_UNIT),
-    DefaultField::Integer(1),
-];
-
 /// The name of the chosen Lucide icon, and whether it shows instead of the name on the color. The
 /// icon stays chosen when it is switched off.
 const ICON_COLUMNS: &[ColumnSpec] = &[
     optional_text("icon_name", MAX_ICON_NAME_CHARS),
     flag("icon_enabled"),
 ];
-
-/// Values of [`ICON_COLUMNS`] in rows written before projects and groups could show an icon.
-pub const ICON_DEFAULTS: &[DefaultField] = &[DefaultField::Null, DefaultField::Integer(0)];
-
-/// The icon of a project or group, an icon name, emoji, or managed file reference, and the size
-/// of the file it names.
-const RETIRED_ICON_FIELDS: &[RetiredField] = &[
-    RetiredField::Column(ColumnType::TrimmedText {
-        min_chars: 1,
-        max_chars: MAX_ICON_CHARS,
-    }),
-    RetiredField::Column(ColumnType::OptionalInteger {
-        min: 1,
-        max: MAX_ICON_BYTES,
-    }),
-];
-
-/// `icon` and `icon_byte_size` of `project_groups`, retired in manifest version 31: groups show
-/// their name on their color or an image.
-pub const GROUP_ICON_RETIREMENT: Retirement = Retirement {
-    table: GROUPS_TABLE,
-    retired: Retired::Group(RetiredGroup {
-        id: group_id(2),
-        fields: RETIRED_ICON_FIELDS,
-    }),
-    since: 31,
-};
-
-/// `icon` and `icon_byte_size` of `projects`, retired in manifest version 31: projects show
-/// their name on their color or an image.
-pub const PROJECT_ICON_RETIREMENT: Retirement = Retirement {
-    table: PROJECTS_TABLE,
-    retired: Retired::Group(RetiredGroup {
-        id: group_id(3),
-        fields: RETIRED_ICON_FIELDS,
-    }),
-    since: 31,
-};
 
 /// `project_groups`.
 pub const GROUPS: TableSpec = TableSpec {
@@ -837,10 +788,6 @@ pub const GROUPS: TableSpec = TableSpec {
         &["image_path", "image_byte_size"],
         group_group::IMAGE,
     )],
-    triggers: &[
-        applier_visible("project_groups_order_key_insert"),
-        applier_visible("project_groups_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1078,10 +1025,6 @@ pub const SECTIONS: TableSpec = TableSpec {
         &["hidden_at", "archived_at"],
         section_group::LIFECYCLE,
     )],
-    triggers: &[
-        applier_visible("project_sections_order_key_insert"),
-        applier_visible("project_sections_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1118,10 +1061,6 @@ pub const STATUSES: TableSpec = TableSpec {
         updated(status_group::UPDATED),
     ],
     resolutions: &[within(&["terminal", "category"], status_group::KIND)],
-    triggers: &[
-        applier_visible("project_statuses_order_key_insert"),
-        applier_visible("project_statuses_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1153,10 +1092,6 @@ pub const PRIORITIES: TableSpec = TableSpec {
         ),
         updated(priority_group::UPDATED),
     ],
-    triggers: &[
-        applier_visible("project_priorities_order_key_insert"),
-        applier_visible("project_priorities_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1175,10 +1110,6 @@ pub const TAGS: TableSpec = TableSpec {
         register(tag_group::COLOR, "color", &[optional_color("color")]),
         order(tag_group::ORDER),
         updated(tag_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_tags_order_key_insert"),
-        applier_visible("project_tags_order_key_update"),
     ],
     ..BASE
 };
@@ -1285,10 +1216,6 @@ pub const TASKS: TableSpec = TableSpec {
         within(&["due_reminder_minutes", "due_date"], task_group::SCHEDULE),
         within(&["start_date", "target_end_date"], task_group::SCHEDULE),
     ],
-    triggers: &[
-        applier_visible("project_tasks_order_key_insert"),
-        applier_visible("project_tasks_order_key_update"),
-    ],
     tree: Some(TreeSpec {
         parent_group: task_group::PARENT,
         position_group: None,
@@ -1323,10 +1250,6 @@ pub const CHECKLIST: TableSpec = TableSpec {
         ),
         order(checklist_group::ORDER),
         updated(checklist_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_checklist_items_order_key_insert"),
-        applier_visible("project_checklist_items_order_key_update"),
     ],
     ..BASE
 };
@@ -1393,10 +1316,6 @@ pub const TAG_LINKS: TableSpec = TableSpec {
         register(tag_link_group::CREATED, "created", &[CREATED_AT]),
         exists(tag_link_group::EXISTS),
     ],
-    triggers: &[
-        applier_visible("project_task_tag_links_sync_key_insert"),
-        applier_visible("project_task_tag_links_sync_key_update"),
-    ],
     derived_key: Some(DerivedKey {
         exists_group: tag_link_group::EXISTS,
         prefix: Some(TASK_TAG_KEY_PREFIX),
@@ -1405,13 +1324,13 @@ pub const TAG_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `collab_placements`: where each person arranges a project or shared root in their own
+/// `collaboration_placements`: where each person arranges a project or shared root in their own
 /// sidebar. The key is the root's id and no reference ties it to the root, so the row of a root
 /// of any kind fits and a project's row is removed with the project by its command. A root with
 /// no row sits ungrouped, visible, and unpinned, last in order.
 pub const PLACEMENTS: TableSpec = TableSpec {
     id: PLACEMENTS_TABLE,
-    name: "collab_placements",
+    name: "collaboration_placements",
     groups: &[
         group(
             placement_group::CREATED,
@@ -1430,10 +1349,6 @@ pub const PLACEMENTS: TableSpec = TableSpec {
         register(placement_group::VISIBILITY, "visibility", &[flag("hidden")]),
         register(placement_group::PIN, "pin", &[flag("pinned")]),
         updated(placement_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("collab_placements_order_key_insert"),
-        applier_visible("collab_placements_order_key_update"),
     ],
     ..BASE
 };
@@ -1458,10 +1373,6 @@ pub const TASK_PEOPLE: TableSpec = TableSpec {
         ),
         register(task_person_group::CREATED, "created", &[CREATED_AT]),
         exists(task_person_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_task_people_sync_key_insert"),
-        applier_visible("project_task_people_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: task_person_group::EXISTS,
@@ -1492,10 +1403,6 @@ pub const AGENTS: TableSpec = TableSpec {
             ],
         ),
         exists(project_agent_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_agents_sync_key_insert"),
-        applier_visible("project_agents_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: project_agent_group::EXISTS,
@@ -1535,10 +1442,6 @@ pub const FIELDS: TableSpec = TableSpec {
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
-    triggers: &[
-        applier_visible("project_custom_fields_order_key_insert"),
-        applier_visible("project_custom_fields_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1563,10 +1466,6 @@ pub const OPTIONS: TableSpec = TableSpec {
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
-    triggers: &[
-        applier_visible("project_custom_field_options_order_key_insert"),
-        applier_visible("project_custom_field_options_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1703,10 +1602,6 @@ pub const VIEWS: TableSpec = TableSpec {
         order(view_group::ORDER),
         updated(view_group::UPDATED),
     ],
-    triggers: &[
-        applier_visible("project_views_order_key_insert"),
-        applier_visible("project_views_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1732,10 +1627,6 @@ pub const VIEW_PREFERENCES: TableSpec = TableSpec {
         ),
         updated(view_preference_group::UPDATED),
         exists(view_preference_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_view_preferences_sync_key_insert"),
-        applier_visible("project_view_preferences_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: view_preference_group::EXISTS,
@@ -1766,17 +1657,11 @@ pub const EMOJIS: TableSpec = TableSpec {
             "asset",
             &[
                 trimmed("asset_path", MAX_ICON_CHARS),
-                optional_integer("asset_byte_size", 1, MAX_ICON_BYTES),
+                integer("asset_byte_size", 1, MAX_ICON_BYTES),
             ],
         ),
         order(emoji_group::ORDER),
         updated(emoji_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_custom_emojis_asset_size_insert"),
-        applier_visible("project_custom_emojis_asset_size_update"),
-        applier_visible("project_custom_emojis_order_key_insert"),
-        applier_visible("project_custom_emojis_order_key_update"),
     ],
     ..BASE
 };
@@ -1828,9 +1713,8 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         device("project_dependency_cascade_receipts"),
         device("project_reorder_receipts"),
         device("project_task_bulk_receipts"),
-        device("collab_shells"),
+        device("collaboration_shells"),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[ICON_CLASS],
 };

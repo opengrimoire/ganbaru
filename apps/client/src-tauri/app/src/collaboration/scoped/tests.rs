@@ -504,7 +504,7 @@ async fn transfer_refuses_a_space_with_child_spaces() {
 async fn member_rows_publish_once_per_active_space_and_follow_a_rename() {
     let pool = migrated_memory_pool().await;
     let shared = shared_project(&pool, true).await;
-    let rows = "SELECT name FROM collab_space_members ORDER BY space_id";
+    let rows = "SELECT name FROM collaboration_space_members ORDER BY space_id";
     let names = |pool: SqlitePool| async move {
         sqlx::query_scalar::<_, String>(rows)
             .fetch_all(&pool)
@@ -530,7 +530,7 @@ async fn member_rows_publish_once_per_active_space_and_follow_a_rename() {
             .unwrap()
     );
     assert_eq!(names(pool.clone()).await, vec!["Ana B".to_string()]);
-    let key: String = sqlx::query_scalar("SELECT sync_key FROM collab_space_members")
+    let key: String = sqlx::query_scalar("SELECT sync_key FROM collaboration_space_members")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -566,7 +566,7 @@ async fn member_rows_share_the_full_name_and_follow_its_changes() {
     let pool = migrated_memory_pool().await;
     shared_project(&pool, true).await;
     let full_name = |pool: SqlitePool| async move {
-        sqlx::query_scalar::<_, String>("SELECT full_name FROM collab_space_members")
+        sqlx::query_scalar::<_, String>("SELECT full_name FROM collaboration_space_members")
             .fetch_one(&pool)
             .await
             .unwrap()
@@ -1056,7 +1056,7 @@ fn signed_card(seed: u8, name: &str, nonce: u8, issued_at_ms: i64) -> SignedCard
 }
 
 async fn stored_card(pool: &SqlitePool, seed: u8) -> String {
-    sqlx::query_scalar("SELECT card FROM collab_space_members WHERE person_id = ?")
+    sqlx::query_scalar("SELECT card FROM collaboration_space_members WHERE person_id = ?")
         .bind(person(seed).contact_id())
         .fetch_one(pool)
         .await
@@ -1064,7 +1064,7 @@ async fn stored_card(pool: &SqlitePool, seed: u8) -> String {
 }
 
 async fn store_card(pool: &SqlitePool, seed: u8, card: &str) {
-    sqlx::query("UPDATE collab_space_members SET card = ? WHERE person_id = ?")
+    sqlx::query("UPDATE collaboration_space_members SET card = ? WHERE person_id = ?")
         .bind(card)
         .bind(person(seed).contact_id())
         .execute(pool)

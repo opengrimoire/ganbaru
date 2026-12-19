@@ -27,7 +27,7 @@ pub use sync::{
 };
 
 /// Version of the sync network control protocol this build writes.
-pub const PROTOCOL_VERSION: u16 = 23;
+pub const PROTOCOL_VERSION: u16 = 1;
 /// Versions of the sync network control protocol this build reads.
 pub const SYNC_NETWORK_PROTOCOL: VersionWindow = VersionWindow::exact(PROTOCOL_VERSION);
 /// Name of the sync network control protocol in version refusals.
@@ -48,7 +48,7 @@ pub const TRANSFER_CHUNK_BYTES: usize = 64 * 1024;
 pub const COORDINATOR_PORT: u16 = 43_821;
 /// LAN port the coordinator of a development build listens on.
 pub const DEVELOPMENT_COORDINATOR_PORT: u16 = 43_822;
-const PAIRING_QR_MAGIC: &[u8; 4] = b"GBQ\x02";
+const PAIRING_QR_MAGIC: &[u8; 4] = b"GBQ\x01";
 /// Base64url text of a 64-byte Ed25519 signature.
 const SIGNATURE_TEXT_LENGTH: usize = 86;
 /// Base64url text of a 16-byte card nonce.
@@ -1781,7 +1781,6 @@ where
 fn control_version_gap(encoded: &[u8]) -> Option<VersionGap> {
     #[derive(Deserialize)]
     struct VersionProbe {
-        #[serde(alias = "protocolVersion")]
         protocol_version: Option<u16>,
     }
     let probe: VersionProbe = serde_json::from_slice(encoded).ok()?;

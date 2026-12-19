@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 const PAIRING_STATE_FILE: &str = "sync-pairing.json";
-const PAIRING_STATE_SCHEMA_VERSION: u32 = 3;
+const PAIRING_STATE_SCHEMA_VERSION: u32 = 1;
 const STAGING_DIRECTORY: &str = "sync-snapshot-staging";
 #[cfg(desktop)]
 const INVITATION_LIFETIME_MS: i64 = 3 * 60 * 1_000;
@@ -104,7 +104,6 @@ pub type IdentityReplacementGuard = Arc<dyn Fn(&str) -> Result<(), String> + Sen
 pub struct EnrolledPeer {
     pub device_id: String,
     pub device_label: String,
-    #[serde(default)]
     pub device_kind: DeviceKind,
     pub vault_id: String,
     pub certificate: String,
@@ -116,7 +115,6 @@ pub struct EnrolledPeer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_admin_key: Option<String>,
     /// Enrollment time; at the stored limit, the oldest memberships of other vaults are revoked first.
-    #[serde(default)]
     pub enrolled_at_ms: i64,
 }
 
@@ -124,21 +122,17 @@ pub struct EnrolledPeer {
 #[serde(rename_all = "camelCase")]
 pub struct CoordinatorPin {
     pub device_id: String,
-    #[serde(default)]
     pub device_label: Option<String>,
     /// The invitation endpoint, kept as the last dial candidate.
     pub endpoint: String,
     pub vault_id: String,
     pub certificate_fingerprint: String,
     /// The endpoint of the last authenticated connection to the coordinator.
-    #[serde(default)]
     pub last_endpoint: Option<String>,
     /// The listener endpoints the coordinator reported in its latest sync state.
-    #[serde(default)]
     pub reported_endpoints: Vec<String>,
     /// The vault's space charter and the person key that signed it, as the coordinator presented
     /// them when this device enrolled.
-    #[serde(default)]
     pub charter: Option<PinnedCharter>,
 }
 

@@ -93,7 +93,7 @@ async fn shared_work_executed_by(pool: &SqlitePool, executor: Option<&str>) -> S
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-shared', 'Shared', 'a0');
          INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
-         INSERT INTO collab_placements (id, group_id, order_key)
+         INSERT INTO collaboration_placements (id, group_id, order_key)
          VALUES ('{PROJECT}', 'group-shared', 'a0');
          INSERT INTO chat_conversations
             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
@@ -108,10 +108,10 @@ async fn shared_work_executed_by(pool: &SqlitePool, executor: Option<&str>) -> S
                 ('{requester}', 'human', 'Requester', '{NOW}', '{NOW}');
          INSERT INTO chat_agents (participant_id, provider_family_id, created_at, updated_at)
          VALUES ('{AGENT}', 'codex', '{NOW}', '{NOW}');
-         INSERT INTO collab_space_agents
+         INSERT INTO collaboration_space_agents
             (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES ('{space}', '{own}', '{published}', 'Helper', 200, 'Codex', 'space-agent:1');
-         INSERT INTO collab_agent_grants
+         INSERT INTO collaboration_agent_grants
             (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
          VALUES ('{space}', '{own}', '{published}', '{requester}', 'read', 0, 'agent-grant:1');
          INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
@@ -178,7 +178,7 @@ async fn granted_work_keeps_running_and_a_revoked_grant_revokes_it_once() {
     assert!(sweep(&pool).await.is_empty());
     assert_eq!(state(&pool).await, "allowed");
 
-    sqlx::query("UPDATE collab_agent_grants SET revoked = 1")
+    sqlx::query("UPDATE collaboration_agent_grants SET revoked = 1")
         .execute(&pool)
         .await
         .unwrap();
@@ -194,7 +194,7 @@ async fn granted_work_keeps_running_and_a_revoked_grant_revokes_it_once() {
 async fn a_grant_narrowed_to_talk_revokes_work_that_reads_files() {
     let pool = migrated_pool().await;
     shared_work(&pool).await;
-    sqlx::query("UPDATE collab_agent_grants SET ceiling = 'talk'")
+    sqlx::query("UPDATE collaboration_agent_grants SET ceiling = 'talk'")
         .execute(&pool)
         .await
         .unwrap();
@@ -206,7 +206,7 @@ async fn a_grant_narrowed_to_talk_revokes_work_that_reads_files() {
 async fn the_narrowest_of_grant_and_channel_access_decides() {
     let pool = migrated_pool().await;
     shared_work(&pool).await;
-    sqlx::query("UPDATE collab_agent_grants SET ceiling = 'ask'")
+    sqlx::query("UPDATE collaboration_agent_grants SET ceiling = 'ask'")
         .execute(&pool)
         .await
         .unwrap();
@@ -221,7 +221,7 @@ async fn the_narrowest_of_grant_and_channel_access_decides() {
 async fn unpublishing_the_agent_or_losing_the_requesters_membership_revokes_the_work() {
     let pool = migrated_pool().await;
     shared_work(&pool).await;
-    sqlx::query("DELETE FROM collab_space_agents")
+    sqlx::query("DELETE FROM collaboration_space_agents")
         .execute(&pool)
         .await
         .unwrap();
@@ -267,7 +267,7 @@ async fn a_revoke_observed_at_a_turn_boundary_yields_no_further_turn() {
     assert_eq!(gate(&pool, THIS_DEVICE).await, TurnGate::Proceed);
     assert_eq!(state(&pool).await, "allowed");
     // The revoke arrives while the run works, after the work froze under the grant.
-    sqlx::query("UPDATE collab_agent_grants SET revoked = 1")
+    sqlx::query("UPDATE collaboration_agent_grants SET revoked = 1")
         .execute(&pool)
         .await
         .unwrap();

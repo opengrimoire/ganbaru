@@ -347,18 +347,16 @@ impl Engine {
 
     /// Creates the personal space of a vault if it does not exist and returns its id.
     ///
-    /// Refuses with [`SyncError::PendingKey`] while a replicated row still holds a `pending:`
-    /// placeholder key, and with [`SyncError::Corrupt`] when the database already holds another
-    /// vault's space: a vault database holds only its own vault's spaces, so such a database was
-    /// moved in from another vault and its sync state must not be mixed with this one's. Reset
-    /// sync state clears the space and lets the next start found this vault's.
+    /// Refuses with [`SyncError::Corrupt`] when the database already holds another vault's space:
+    /// a vault database holds only its own vault's spaces, so such a database was moved in from
+    /// another vault and its sync state must not be mixed with this one's. Reset sync state
+    /// clears the space and lets the next start found this vault's.
     pub async fn init_space(
         &self,
         conn: &mut SqliteConnection,
         vault_id: &str,
         now_ms: u64,
     ) -> SyncResult<SpaceId> {
-        self.refuse_pending_keys(conn).await?;
         let foreign: Option<String> =
             sqlx::query_scalar("SELECT vault_id FROM sync_spaces WHERE vault_id <> ? LIMIT 1")
                 .bind(vault_id)
@@ -389,14 +387,6 @@ impl Engine {
             Some(bytes) if bytes == space.as_bytes() => Ok(space),
             _ => Err(error::corrupt("sync space does not match the vault id")),
         }
-    }
-
-    /// Refuses when a replicated row holds a `pending:` placeholder key.
-    async fn refuse_pending_keys(&self, conn: &mut SqliteConnection) -> SyncResult<()> {
-        for table in self.manifest().tables {
-            seed::refuse_pending_key(conn, table).await?;
-        }
-        Ok(())
     }
 }
 

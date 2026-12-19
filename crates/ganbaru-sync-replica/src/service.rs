@@ -3271,12 +3271,11 @@ impl<'a, H: SyncHost> Session<'a, H> {
             .await;
     }
 
-    /// Start order: refuse Projects, Calendar, Notes, and Chat placeholder keys, clear a stale
-    /// apply flag, refuse sync state from before the authorization log, seed captures of tables
-    /// that start to replicate, import a carry bundle a failed replacement left, check the
-    /// writer, and apply what the import could not apply before local captures were sealed.
+    /// Start order: clear a stale apply flag, refuse writer certificates this build cannot read,
+    /// seed captures of tables that start to replicate, import a carry bundle a failed
+    /// replacement left, check the writer, and apply what the import could not apply before
+    /// local captures were sealed.
     async fn start(&self, writer: &mut Option<ActiveWriter>) -> Result<(), String> {
-        self.host.assert_converted(&self.pool).await?;
         let imported = {
             let mut conn = acquire(&self.pool).await?;
             local::reset_applying(&mut conn)
@@ -3284,7 +3283,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
                 .map_err(|error| format!("reset sync apply state: {error}"))?;
             self.init_space(&mut conn).await?;
             self.engine
-                .refuse_legacy_state(&mut conn, &self.ctx)
+                .refuse_unreadable_writers(&mut conn, &self.ctx)
                 .await
                 .map_err(|error| format!("open sync space: {error}"))?;
             self.engine

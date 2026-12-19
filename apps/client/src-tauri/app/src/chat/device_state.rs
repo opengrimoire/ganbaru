@@ -104,7 +104,6 @@ pub struct ProviderUsageLimitsObservation {
     pub observed_at: UtcTimestamp,
     /// When a report last read the usage numbers `status` holds, which a later report without
     /// numbers keeps; `None` when no report read them.
-    #[serde(default)]
     pub usage_read_at: Option<UtcTimestamp>,
     pub status: RateLimitStatusEvent,
 }
@@ -154,7 +153,6 @@ pub struct ChatDeviceScope {
     pub preview_data_stores: BTreeMap<ProjectWorkingFolderId, String>,
     /// Quiet windows during which this device holds repeating messages. They never sync:
     /// quiet hours describe one device's place in a person's day.
-    #[serde(default)]
     pub quiet_periods: QuietPeriodPreferences,
     /// Schedule proposals this device dismissed, keyed by proposal item ID, with when. A
     /// proposal is a transient suggestion, so dismissing it stays on this device.

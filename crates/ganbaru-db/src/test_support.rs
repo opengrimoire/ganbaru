@@ -130,7 +130,7 @@ pub fn test_project_sql(id: &str, name: &str) -> String {
     format!(
         "INSERT INTO projects (id, name, created_at, updated_at)
          VALUES ('{id}', '{name}', {at}, {at});
-         INSERT INTO collab_placements (id, group_id, order_key, created_at, updated_at)
+         INSERT INTO collaboration_placements (id, group_id, order_key, created_at, updated_at)
          VALUES ('{id}', NULL, 'c000', {at}, {at});
          INSERT INTO project_sections (id, project_id, name, order_key, created_at, updated_at)
          VALUES ('section-{id}', '{id}', 'General', 'c000', {at}, {at});
@@ -187,38 +187,6 @@ pub async fn write_migrated_database(path: impl AsRef<Path>) -> Result<(), Strin
     write_new_database(path.as_ref(), migrated_template().await?)
 }
 
-/// Writes a database holding the embedded migrations through `version` to `path`, as an install that
-/// stopped updating there has it. The file rules of [`write_migrated_database`] apply.
-///
-/// # Errors
-///
-/// Returns an error when no embedded migration has `version`, when a non-empty file already exists at
-/// `path`, or when the file cannot be written.
-pub async fn write_database_migrated_to(
-    path: impl AsRef<Path>,
-    version: i64,
-) -> Result<(), String> {
-    if !MIGRATOR.version_exists(version) {
-        return Err(format!("no embedded migration has version {version}"));
-    }
-    let mut conn = SqliteConnection::connect("sqlite::memory:")
-        .await
-        .map_err(|error| format!("connect older database: {error}"))?;
-    MIGRATOR
-        .run_to(version, &mut conn)
-        .await
-        .map_err(|error| format!("run older database migrations: {error}"))?;
-    let bytes = conn
-        .serialize(None)
-        .await
-        .map_err(|error| format!("serialize older database: {error}"))?
-        .to_vec();
-    conn.close()
-        .await
-        .map_err(|error| format!("close older database: {error}"))?;
-    write_new_database(path.as_ref(), &bytes)
-}
-
 /// Writes `bytes` to `path`, which must be missing or an empty file.
 fn write_new_database(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = std::fs::OpenOptions::new()
@@ -243,8 +211,8 @@ fn write_new_database(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_migrated_template, write_database_migrated_to, write_migrated_database};
-    use crate::{MIGRATOR, validate_current_schema, validate_schema_catalog};
+    use super::{apply_migrated_template, write_migrated_database};
+    use crate::validate_current_schema;
     use sqlx::SqlitePool;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
@@ -389,39 +357,6 @@ mod tests {
                 .unwrap();
             assert_eq!(mode, "wal");
             registry.close_all().await.unwrap();
-            std::fs::remove_dir_all(&directory).unwrap();
-        });
-    }
-
-    #[test]
-    fn an_older_database_stops_at_its_version_and_migrates_to_the_current_schema() {
-        block_on(async {
-            let directory = std::env::temp_dir().join(format!(
-                "ganbaru-db-older-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir(&directory).unwrap();
-            let path = directory.join("ganbaru.sqlite");
-            let versions: Vec<i64> = MIGRATOR.iter().map(|migration| migration.version).collect();
-            let older = versions.len() - 2;
-            assert!(write_database_migrated_to(&path, 1).await.is_err());
-            write_database_migrated_to(&path, versions[older - 1])
-                .await
-                .unwrap();
-
-            let pool = SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect_with(SqliteConnectOptions::new().filename(&path))
-                .await
-                .unwrap();
-            assert_eq!(validate_schema_catalog(&pool).await.unwrap(), older);
-            crate::run_migrations(&pool).await.unwrap();
-            validate_current_schema(&pool).await.unwrap();
-            pool.close().await;
             std::fs::remove_dir_all(&directory).unwrap();
         });
     }

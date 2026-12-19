@@ -197,7 +197,7 @@ fn a_replicated_folder_claims_its_own_location_once() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project-remote', 'Shared'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-remote', 'group-a', 'a5')",
+            "INSERT INTO projects (id, name) VALUES ('project-remote', 'Shared'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-remote', 'group-a', 'a5')",
         )
         .execute(&pool)
         .await
@@ -300,7 +300,7 @@ fn a_joined_project_folder_claims_a_safe_name_from_hostile_remote_rows() {
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO collab_placements (id, group_id, order_key) VALUES (?, 'group-a', ?)",
+                "INSERT INTO collaboration_placements (id, group_id, order_key) VALUES (?, 'group-a', ?)",
             )
             .bind(project)
             .bind(format!("a{index}"))
@@ -385,11 +385,12 @@ fn project_names_are_unique_within_a_group_ignoring_case() {
             ungrouped.starts_with(crate::project_commands::PROJECT_NAME_TAKEN_PREFIX),
             "{ungrouped}"
         );
-        let group_id: Option<String> =
-            sqlx::query_scalar("SELECT group_id FROM collab_placements WHERE id = 'project-e'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let group_id: Option<String> = sqlx::query_scalar(
+            "SELECT group_id FROM collaboration_placements WHERE id = 'project-e'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(group_id, None);
         fs::remove_dir_all(vault_root).unwrap();
     });

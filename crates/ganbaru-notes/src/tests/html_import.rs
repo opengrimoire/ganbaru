@@ -12,7 +12,7 @@ fn html_import_creates_canonical_blocks_rich_text_tables_media_and_toggles() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, status) VALUES ('project-a', 'Project A', 'active'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'project-group-a', 'a1')",
+            "INSERT INTO projects (id, name, status) VALUES ('project-a', 'Project A', 'active'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'project-group-a', 'a1')",
         )
         .execute(&pool)
         .await

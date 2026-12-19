@@ -35,7 +35,9 @@ async fn write_receipts(pool: &SqlitePool, ages_ms: &[i64]) {
              (?1, 'page', '', '', strftime('%Y-%m-%dT%H:%M:%fZ', ?2 / 1000.0, 'unixepoch'))",
             "INSERT INTO music_session_receipts VALUES ('device', ?1, '', '{}', ?2)",
             "INSERT INTO music_transfer_receipts VALUES (?1, '', '{}', ?2)",
-            "INSERT INTO pomodoro_execution_receipts VALUES (?1, '{}', '{}', 0, ?2)",
+            "INSERT INTO pomodoro_execution_receipts
+             (command_id, request_json, result_json, revision, committed_at_ms)
+             VALUES (?1, '{}', '{}', 0, ?2)",
         ] {
             sqlx::query(statement)
                 .bind(&id)

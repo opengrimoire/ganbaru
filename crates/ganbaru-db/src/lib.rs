@@ -14,6 +14,16 @@ use std::{
 use tokio::sync::Mutex;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// The migration chain a registry applies to the databases it opens.
+#[derive(Clone, Copy)]
+struct MigrationChain(&'static sqlx::migrate::Migrator);
+
+impl Default for MigrationChain {
+    fn default() -> Self {
+        Self(&MIGRATOR)
+    }
+}
 const WRITE_CONTENTION_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Whether `error` means the database was busy for the whole wait: the pool's only connection
@@ -61,12 +71,12 @@ where
 /// Future returned by a [`MigratedHook`].
 pub type MigratedHookFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 
-/// Data conversion that runs on every read-write pool after its migrations, before the pool
-/// is returned to any writer.
+/// Settling work that runs on every read-write pool after its migrations, before the pool is
+/// returned to any writer.
 ///
-/// Conversions that SQL migrations cannot express, such as keys computed in Rust, belong here.
-/// The hook runs on every read-write open, so it must be idempotent and cheap when there is
-/// nothing to convert.
+/// Work that SQL migrations cannot express, such as settling state a previous process left
+/// behind, belongs here. The hook runs on every read-write open, so it must be idempotent and
+/// cheap when there is nothing to settle. An error refuses the open.
 pub type MigratedHook = Arc<dyn Fn(SqlitePool) -> MigratedHookFuture + Send + Sync>;
 
 /// Setup that runs on a read-write open of an existing database whose migration history is a
@@ -97,9 +107,20 @@ pub struct DatabasePoolRegistry {
     hook: Arc<std::sync::RwLock<Option<ConnectionHook>>>,
     migrated_hook: Arc<std::sync::RwLock<Option<MigratedHook>>>,
     pending_hook: Arc<std::sync::RwLock<Option<PendingMigrationsHook>>>,
+    chain: MigrationChain,
 }
 
 impl DatabasePoolRegistry {
+    /// A registry that applies `chain` in place of the embedded migrations, so a test can open a
+    /// database of the embedded chain as an outdated one.
+    #[cfg(test)]
+    fn with_chain(chain: &'static sqlx::migrate::Migrator) -> Self {
+        Self {
+            chain: MigrationChain(chain),
+            ..Self::default()
+        }
+    }
+
     /// Sets the hook that later read-write opens of a database with pending migrations run
     /// before those migrations.
     pub fn set_pending_migrations_hook(&self, hook: Option<PendingMigrationsHook>) {
@@ -262,14 +283,15 @@ impl DatabasePoolRegistry {
                 DatabaseAccessMode::ReadWrite => {
                     // An opened or imported vault folder can come from another device, so its
                     // catalog is checked before migration writes can reach its triggers.
-                    let applied = validate_schema_catalog(&pool).await?;
+                    let chain = self.chain.0;
+                    let applied = validate_chain_catalog(chain, &pool).await?;
                     if applied > 0
-                        && applied < up_migrations().count()
+                        && applied < up_migrations_of(chain).count()
                         && let Some(hook) = self.pending_migrations_hook()
                     {
                         hook(pool.clone(), path.to_path_buf()).await?;
                     }
-                    run_migrations(&pool).await?;
+                    run_chain(chain, &pool).await?;
                     if let Some(hook) = self.migrated_hook() {
                         hook(pool.clone()).await?;
                     }
@@ -357,7 +379,11 @@ pub async fn close_pool(pool: &SqlitePool) -> Result<(), String> {
 /// and back on when it completes. The chain fails unless they are on afterwards, so a pool never
 /// continues without enforcement.
 pub async fn run_migrations(pool: &SqlitePool) -> Result<(), String> {
-    MIGRATOR
+    run_chain(&MIGRATOR, pool).await
+}
+
+async fn run_chain(chain: &sqlx::migrate::Migrator, pool: &SqlitePool) -> Result<(), String> {
+    chain
         .run(pool)
         .await
         .map_err(|error| format!("run database migrations: {error}"))?;
@@ -406,12 +432,25 @@ const SQLITE_STATISTICS_TABLES: [&str; 2] = ["sqlite_stat1", "sqlite_stat4"];
 type SchemaObject = (String, String, String, Option<String>);
 type SchemaCatalog = BTreeSet<SchemaObject>;
 
-/// Reference catalogs keyed by the version of the last applied migration.
-static REFERENCE_CATALOGS: LazyLock<Mutex<HashMap<i64, Arc<SchemaCatalog>>>> =
+/// A migration chain, by its address, and the version of the last applied migration.
+type ReferenceKey = (usize, i64);
+
+fn reference_key(chain: &'static sqlx::migrate::Migrator, version: i64) -> ReferenceKey {
+    (std::ptr::from_ref(chain).addr(), version)
+}
+
+/// Reference catalogs of the chains this process validated against.
+static REFERENCE_CATALOGS: LazyLock<Mutex<HashMap<ReferenceKey, Arc<SchemaCatalog>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn up_migrations() -> impl Iterator<Item = &'static sqlx::migrate::Migration> {
-    MIGRATOR
+    up_migrations_of(&MIGRATOR)
+}
+
+fn up_migrations_of(
+    chain: &'static sqlx::migrate::Migrator,
+) -> impl Iterator<Item = &'static sqlx::migrate::Migration> {
+    chain
         .iter()
         .filter(|migration| !migration.migration_type.is_down_migration())
 }
@@ -426,6 +465,14 @@ fn up_migrations() -> impl Iterator<Item = &'static sqlx::migrate::Migration> {
 ///
 /// Returns the number of applied migrations.
 pub async fn validate_schema_catalog(pool: &SqlitePool) -> Result<usize, String> {
+    validate_chain_catalog(&MIGRATOR, pool).await
+}
+
+/// Validates a catalog as [`validate_schema_catalog`] does, against `chain`.
+async fn validate_chain_catalog(
+    chain: &'static sqlx::migrate::Migrator,
+    pool: &SqlitePool,
+) -> Result<usize, String> {
     let catalog = read_schema_catalog(pool).await?;
     if catalog.is_empty() {
         return Ok(0);
@@ -437,11 +484,11 @@ pub async fn validate_schema_catalog(pool: &SqlitePool) -> Result<usize, String>
     if history.len() != 1 || history[0].0 != "table" {
         return Err("database migration history is not a table".to_string());
     }
-    let applied = validate_migration_prefix(pool).await?;
+    let applied = validate_migration_prefix(chain, pool).await?;
     let Some(last) = applied.last() else {
         return Err("database has a schema without migration history".to_string());
     };
-    if catalog != *reference_catalog(*last).await? {
+    if catalog != *reference_catalog(chain, *last).await? {
         return Err("database schema differs from its migration history".to_string());
     }
     Ok(applied.len())
@@ -478,13 +525,16 @@ async fn read_schema_catalog<'e>(
 
 /// Returns the applied migration versions after checking that they are a successful prefix of
 /// the embedded migration set with matching checksums.
-async fn validate_migration_prefix(pool: &SqlitePool) -> Result<Vec<i64>, String> {
+async fn validate_migration_prefix(
+    chain: &'static sqlx::migrate::Migrator,
+    pool: &SqlitePool,
+) -> Result<Vec<i64>, String> {
     let rows =
         sqlx::query("SELECT version, checksum, success FROM _sqlx_migrations ORDER BY version ASC")
             .fetch_all(pool)
             .await
             .map_err(|error| format!("read database migration history: {error}"))?;
-    let expected = up_migrations().collect::<Vec<_>>();
+    let expected = up_migrations_of(chain).collect::<Vec<_>>();
     let mut versions = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
         let Some(migration) = expected.get(index) else {
@@ -513,29 +563,37 @@ fn latest_migration_version() -> Option<i64> {
     up_migrations().last().map(|migration| migration.version)
 }
 
-/// Returns the cached catalog of an empty database migrated through `version`, or computes it.
+/// Returns the cached catalog of an empty database that `chain` migrated through `version`, or
+/// computes it.
 ///
 /// The catalog for the complete embedded chain comes from the committed snapshot when it was
 /// built from exactly that chain; any other version runs the migrations on an empty database.
-async fn reference_catalog(version: i64) -> Result<Arc<SchemaCatalog>, String> {
+async fn reference_catalog(
+    chain: &'static sqlx::migrate::Migrator,
+    version: i64,
+) -> Result<Arc<SchemaCatalog>, String> {
+    let key = reference_key(chain, version);
     let mut catalogs = REFERENCE_CATALOGS.lock().await;
-    if let Some(catalog) = catalogs.get(&version) {
+    if let Some(catalog) = catalogs.get(&key) {
         return Ok(catalog.clone());
     }
-    let committed = (latest_migration_version() == Some(version))
+    let committed = (std::ptr::eq(chain, &MIGRATOR) && latest_migration_version() == Some(version))
         .then(schema_snapshot::committed_catalog)
         .flatten();
     let catalog = Arc::new(match committed {
         Some(catalog) => catalog,
-        None => build_reference_catalog(version).await?,
+        None => build_reference_catalog(chain, version).await?,
     });
-    catalogs.insert(version, catalog.clone());
+    catalogs.insert(key, catalog.clone());
     Ok(catalog)
 }
 
-/// Runs the embedded migrations through `version` on an empty in-memory database and reads its
+/// Runs the migrations of `chain` through `version` on an empty in-memory database and reads its
 /// catalog.
-async fn build_reference_catalog(version: i64) -> Result<SchemaCatalog, String> {
+async fn build_reference_catalog(
+    chain: &sqlx::migrate::Migrator,
+    version: i64,
+) -> Result<SchemaCatalog, String> {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(hardened_options(
@@ -544,7 +602,7 @@ async fn build_reference_catalog(version: i64) -> Result<SchemaCatalog, String> 
         .await
         .map_err(|error| format!("open reference schema: {error}"))?;
     let built = async {
-        MIGRATOR
+        chain
             .run_to(version, &pool)
             .await
             .map_err(|error| format!("build reference schema: {error}"))?;
@@ -564,7 +622,7 @@ async fn remember_reference_catalog(conn: &mut SqliteConnection) -> Result<(), S
     REFERENCE_CATALOGS
         .lock()
         .await
-        .entry(version)
+        .entry(reference_key(&MIGRATOR, version))
         .or_insert(catalog);
     Ok(())
 }

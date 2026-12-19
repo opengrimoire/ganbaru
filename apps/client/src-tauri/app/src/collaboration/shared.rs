@@ -83,7 +83,7 @@ async fn shell_context(
     root_key: &str,
 ) -> Result<(bool, Option<String>), String> {
     let row: Option<Option<String>> =
-        sqlx::query_scalar("SELECT context_title FROM collab_shells WHERE root_id = ?")
+        sqlx::query_scalar("SELECT context_title FROM collaboration_shells WHERE root_id = ?")
             .bind(root_key)
             .fetch_optional(pool)
             .await

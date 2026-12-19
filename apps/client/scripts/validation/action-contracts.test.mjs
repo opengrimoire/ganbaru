@@ -45,7 +45,7 @@ function action(id, vmSteps, overrides = {}) {
 
 function report(profile, actions) {
   return {
-    formatVersion: 2,
+    formatVersion: 1,
     profile,
     seed: { version: 4, seed: "67616e6261727531", anchor: "2026-11-30" },
     actions,
@@ -74,7 +74,7 @@ describe("requireComparable", () => {
     const first = report("y1", [action("a", 1)]);
     const otherSeed = { ...first, seed: { ...first.seed, version: 3 } };
     expect(() => requireComparable(first, otherSeed)).toThrow(UsageError);
-    expect(() => requireComparable(first, { ...first, formatVersion: 1 })).toThrow(UsageError);
+    expect(() => requireComparable(first, { ...first, formatVersion: 2 })).toThrow(UsageError);
     expect(() => requireComparable(first, report("y4", [action("b", 1)]))).toThrow(UsageError);
   });
 });

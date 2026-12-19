@@ -8,14 +8,13 @@
 //! can hold unread replies. The person then reads most channels up to a few days before the
 //! anchor and leaves some never opened.
 //!
-//! The stage reads only seeded rows and its own random streams, so running it on a vault of
-//! [`super::PREVIOUS_SEEDER_VERSION`] writes the same rows a fresh build holds. The agent's
-//! replies have no work assignment or run behind them, unlike real ones.
+//! The stage reads only seeded rows and its own random streams. The agent's replies have no work
+//! assignment or run behind them, unlike real ones.
 
 use super::rng::stamp;
 use super::{Seed, names};
 use chrono::{DateTime, Duration, Utc};
-use ganbaru_chat::conversion::{
+use ganbaru_chat::derived_keys::{
     channel_membership_key, conversation_cursor_key, line_agent_id, membership_key,
     reply_cursor_key,
 };

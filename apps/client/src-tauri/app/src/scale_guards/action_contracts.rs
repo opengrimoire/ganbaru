@@ -331,10 +331,6 @@ async fn run_actions(profile: SeedProfile, actions: &[ActionSpec]) -> RunReport 
     );
     let registry = crate::db::vault_pools();
     let pool = done("open the vault", registry.connect_path(&database).await);
-    done(
-        "convert sync keys",
-        crate::db::convert_sync_keys(&pool, &database).await,
-    );
     let clock = Clock::at(options);
     let mut connection = done("acquire", pool.acquire().await);
     done(

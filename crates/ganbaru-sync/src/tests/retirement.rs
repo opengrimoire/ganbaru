@@ -4,25 +4,21 @@
 use std::sync::LazyLock;
 
 use ganbaru_sync_contracts::{
-    Change, ChangeAction, Content, Envelope, Field, GroupValue, RowKey, TableId, Value,
+    Change, ChangeAction, Content, Envelope, Field, GroupId, GroupValue, RowKey, TableId, Value,
 };
 
 use super::block_on;
+use super::conformance::{addition_problems, retirement_problems, snapshot_problems};
 use super::engine::{assert_converged, replicas, seed_note};
 use super::fixture::{TEST_DOMAINS, TEST_MANIFEST, test_engine_of, test_scopes};
 use super::holds::sealed_create;
 use super::replica::{Replica, converge, forge_changes};
-use crate::domains::{vault_adapters, vault_hooks};
 use crate::manifest::scopes::TableScope;
-use crate::manifest::vault::music::{INTENDED_USES_RETIREMENT, PLAYLISTS_TABLE};
-use crate::manifest::vault::projects::PROJECT_ICON_RETIREMENT;
-use crate::manifest::vault::quick_notes::{self, ITEMS_TABLE, TAGS_TABLE, tag_group};
-use crate::manifest::vault::{
-    VAULT_MANIFEST, VAULT_MANIFEST_VERSION, VAULT_MINIMUM_MANIFEST_VERSION,
-};
+use crate::manifest::vault::VAULT_MANIFEST_VERSION;
+use crate::manifest::vault::quick_notes::{self, ITEMS_TABLE, NOTES_TABLE, TAGS_TABLE, tag_group};
 use crate::manifest::{
-    DomainManifest, GroupSpec, Manifest, Retired, RetiredField, RetiredGroup, Retirement,
-    TableSpec, group_id,
+    ColumnType, DefaultField, DomainManifest, GroupAddition, GroupSpec, Manifest, Retired,
+    RetiredField, RetiredGroup, Retirement, RowKeyRule, TableSpec, group_id,
 };
 use crate::{COMPACTION_BATCH_OPS, Engine, HoldReason, StoreOutcome, SyncError};
 
@@ -266,28 +262,40 @@ fn an_older_operation_applies_without_the_changes_of_a_retired_table() {
     });
 }
 
-/// The migration that drops Music playlist intended uses, whose bookkeeping deletes every
-/// retirement of a table repeats.
-const DROP_INTENDED_USES: &str = include_str!(
-    "../../../ganbaru-db/migrations/20261209202354_drop_music_playlist_intended_uses.sql"
-);
+/// The sync bookkeeping tables a migration clears of a table it drops, since the engine treats
+/// rows of a table it does not know as corrupt. `sync_rows` goes last.
+const TABLE_BOOKKEEPING: [&str; 20] = [
+    "sync_baseline_verdicts",
+    "sync_capture",
+    "sync_contested_classes",
+    "sync_denied_edits",
+    "sync_displaced_versions",
+    "sync_key_collisions",
+    "sync_late_changes",
+    "sync_merge_base_frontier",
+    "sync_merge_bases",
+    "sync_refused_rows",
+    "sync_register_versions",
+    "sync_restated_groups",
+    "sync_row_creations",
+    "sync_stale_rows",
+    "sync_tombstones",
+    "sync_unique_classes",
+    "sync_version_assets",
+    "sync_version_refs",
+    "sync_seeded_tables",
+    "sync_rows",
+];
 
 /// Updates `replica` to [`RETIRED_ITEMS`] as a migration that drops checklist items would: the
 /// rows go away with the sync bookkeeping of table 3, while the stored operations stay.
 async fn drop_items(replica: &mut Replica) {
     replica.exec("DELETE FROM quick_note_checklist_items").await;
-    let retired = INTENDED_USES_RETIREMENT.table.0;
-    let bookkeeping: String = DROP_INTENDED_USES
-        .lines()
-        .filter(|line| line.starts_with("DELETE FROM sync_"))
-        .map(|line| {
-            line.replace(
-                &format!("table_id = {retired};"),
-                &format!("table_id = {};", ITEMS_TABLE.0),
-            )
-        })
+    let table = ITEMS_TABLE.0;
+    let bookkeeping: String = TABLE_BOOKKEEPING
+        .iter()
+        .map(|name| format!("DELETE FROM {name} WHERE table_id = {table};\n"))
         .collect();
-    assert!(bookkeeping.contains("sync_rows"), "{bookkeeping}");
     replica.exec(&bookkeeping).await;
     replica.engine = test_engine_of(&RETIRED_ITEMS);
 }
@@ -573,82 +581,185 @@ fn a_retired_group_is_refused_from_the_version_that_retires_it() {
     });
 }
 
-/// The vault engine, whose manifest retires Music playlist intended uses.
-fn vault_engine() -> Engine {
-    Engine::with(&VAULT_MANIFEST, vault_adapters(), vault_hooks()).unwrap()
-}
+/// The version [`HISTORY`] retires its table and group at.
+const HISTORY_RETIRING: u16 = OLD_VERSION + 2;
 
-/// A change of the retired `music_playlist_intended_uses` writing `groups`.
-fn intended_use(action: ChangeAction, groups: Vec<(u8, Vec<Field>)>) -> Change {
-    let table = INTENDED_USES_RETIREMENT.table;
+/// The version of [`HISTORY`], one after it retires.
+const HISTORY_VERSION: u16 = OLD_VERSION + 3;
+
+/// A Quick notes table id no table uses, retired in [`HISTORY`].
+const RETIRED_TABLE: TableId = TableId(15);
+
+/// A Quick note tag group id no group uses, retired in [`HISTORY`].
+const RETIRED_TAG_GROUP: GroupId = group_id(20);
+
+/// The longest row key the table [`HISTORY`] retires admitted.
+const RETIRED_KEY_CHARS: usize = 32;
+
+/// Tag colors, added one version after [`OLD_VERSION`] with the column's SQL default.
+const HISTORY_ADDITIONS: &[GroupAddition] = &[GroupAddition {
+    table: TAGS_TABLE,
+    group: tag_group::COLOR,
+    since: OLD_VERSION + 1,
+    defaults: &[DefaultField::Integer(30)],
+}];
+
+/// An optional text group of tags, and a table of a note reference with text and an existence
+/// group, both retired at [`HISTORY_RETIRING`].
+const HISTORY_RETIREMENTS: &[Retirement] = &[
+    Retirement {
+        table: TAGS_TABLE,
+        retired: Retired::Group(RetiredGroup {
+            id: RETIRED_TAG_GROUP,
+            fields: &[RetiredField::Column(ColumnType::OptionalText {
+                max_chars: 40,
+            })],
+        }),
+        since: HISTORY_RETIRING,
+    },
+    Retirement {
+        table: RETIRED_TABLE,
+        retired: Retired::Table {
+            key_rule: RowKeyRule::MaxChars(RETIRED_KEY_CHARS),
+            groups: &[
+                RetiredGroup {
+                    id: group_id(0),
+                    fields: &[
+                        RetiredField::Column(ColumnType::RowKey),
+                        RetiredField::Column(ColumnType::Text { max_chars: 32 }),
+                    ],
+                },
+                RetiredGroup {
+                    id: group_id(1),
+                    fields: &[RetiredField::Existence],
+                },
+            ],
+        },
+        since: HISTORY_RETIRING,
+    },
+];
+
+/// The test manifest with a history: it applies operations from [`OLD_VERSION`] on, adds tag
+/// colors, and retires a tag group and a Quick notes table.
+static HISTORY: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::from_domains(HISTORY_VERSION, TEST_DOMAINS)
+        .with_scopes(&test_scopes())
+        .with_history(OLD_VERSION, HISTORY_ADDITIONS)
+        .with_retirements(HISTORY_RETIREMENTS)
+});
+
+/// A change of `table` for the row `key` writing `groups`.
+fn change_of(
+    table: TableId,
+    key: &str,
+    action: ChangeAction,
+    groups: Vec<(GroupId, Vec<Field>)>,
+) -> Change {
     Change {
         table,
-        row: RowKey::new("music-intended-use-1").unwrap(),
+        row: RowKey::new(key).unwrap(),
         action,
         groups: groups
             .into_iter()
-            .map(|(group, fields)| {
-                GroupValue::new(table, group_id(group), Value::new(fields).unwrap())
-            })
+            .map(|(group, fields)| GroupValue::new(table, group, Value::new(fields).unwrap()))
             .collect(),
         replaced_by: None,
         cause: None,
     }
 }
 
-/// The identity and existence an intended use was created with.
-fn intended_use_create() -> Change {
-    intended_use(
-        ChangeAction::Create,
+/// A change of the retired table writing `groups`.
+fn retired_row(action: ChangeAction, groups: Vec<(u8, Vec<Field>)>) -> Change {
+    let groups = groups
+        .into_iter()
+        .map(|(group, fields)| (group_id(group), fields))
+        .collect();
+    change_of(RETIRED_TABLE, "retired-1", action, groups)
+}
+
+/// The identity group of a retired row.
+fn retired_identity() -> (u8, Vec<Field>) {
+    (
+        0,
         vec![
-            (
-                0,
-                vec![
-                    Field::Text("playlist-1".to_string()),
-                    Field::Text("focus".to_string()),
-                ],
-            ),
-            (1, vec![Field::Integer(1)]),
+            Field::Text("note-1".to_string()),
+            Field::Text("Milk".to_string()),
         ],
     )
 }
 
-/// A change of a table that stays, sealed alongside the intended uses.
-fn playlist_tombstone() -> Change {
-    Change {
-        table: PLAYLISTS_TABLE,
-        row: RowKey::new("playlist-2").unwrap(),
-        action: ChangeAction::Tombstone,
-        groups: Vec::new(),
-        replaced_by: None,
-        cause: None,
+/// The create of a retired row in its recorded shape.
+fn retired_create() -> Change {
+    retired_row(
+        ChangeAction::Create,
+        vec![retired_identity(), (1, vec![Field::Integer(1)])],
+    )
+}
+
+/// A change of a table that stays, sealed alongside the retired ones.
+fn note_tombstone() -> Change {
+    change_of(NOTES_TABLE, "note-2", ChangeAction::Tombstone, Vec::new())
+}
+
+/// A tag change writing `groups`.
+fn tag_change(action: ChangeAction, groups: Vec<(GroupId, Vec<Field>)>) -> Change {
+    change_of(TAGS_TABLE, "tag-1", action, groups)
+}
+
+/// The tag name group.
+fn tag_name() -> (GroupId, Vec<Field>) {
+    (tag_group::NAME, vec![Field::Text("Home".to_string())])
+}
+
+/// The retired tag group in its recorded shape.
+fn retired_tag_value() -> (GroupId, Vec<Field>) {
+    (RETIRED_TAG_GROUP, vec![Field::Text("Old".to_string())])
+}
+
+/// Every current tag group of a create, with the color when `color` holds.
+fn tag_create_groups(color: bool) -> Vec<(GroupId, Vec<Field>)> {
+    let mut groups = vec![
+        (
+            tag_group::CREATED,
+            vec![Field::Text("2026-01-01T00:00:00Z".to_string())],
+        ),
+        tag_name(),
+        (tag_group::ORDER, vec![Field::Text("a0".to_string())]),
+        (
+            tag_group::UPDATED,
+            vec![Field::Text("2026-01-01T00:00:00Z".to_string())],
+        ),
+    ];
+    if color {
+        groups.push((tag_group::COLOR, vec![Field::Integer(7)]));
     }
+    groups.push((tag_group::BACKGROUND, vec![Field::Null]));
+    groups
 }
 
 #[test]
-fn vault_operations_drop_intended_uses_before_their_retirement_and_refuse_them_after() {
-    let engine = vault_engine();
-    let since = INTENDED_USES_RETIREMENT.since;
-    for version in VAULT_MINIMUM_MANIFEST_VERSION..since {
+fn a_retired_table_is_dropped_before_its_retirement_and_refused_from_it() {
+    let engine = test_engine_of(&HISTORY);
+    for version in OLD_VERSION..HISTORY_RETIRING {
         let mut changes = vec![
-            intended_use_create(),
-            intended_use(ChangeAction::Write, vec![(1, vec![Field::Integer(0)])]),
-            intended_use(ChangeAction::Tombstone, Vec::new()),
-            playlist_tombstone(),
+            retired_create(),
+            retired_row(ChangeAction::Write, vec![(1, vec![Field::Integer(0)])]),
+            retired_row(ChangeAction::Tombstone, Vec::new()),
+            note_tombstone(),
         ];
         engine.upgrade(version, &mut changes).unwrap();
-        assert_eq!(changes, vec![playlist_tombstone()], "version {version}");
-        let mut alone = vec![intended_use_create()];
+        assert_eq!(changes, vec![note_tombstone()], "version {version}");
+        let mut alone = vec![retired_create()];
         engine.upgrade(version, &mut alone).unwrap();
         assert!(alone.is_empty(), "an operation may be left without changes");
     }
-    for version in since..=VAULT_MANIFEST_VERSION {
+    for version in HISTORY_RETIRING..=HISTORY_VERSION {
         for change in [
-            intended_use_create(),
-            intended_use(ChangeAction::Tombstone, Vec::new()),
+            retired_create(),
+            retired_row(ChangeAction::Tombstone, Vec::new()),
         ] {
             assert_eq!(
-                engine.upgrade(version, &mut vec![change, playlist_tombstone()]),
+                engine.upgrade(version, &mut vec![change, note_tombstone()]),
                 Err("retired table"),
                 "version {version}"
             );
@@ -657,60 +768,235 @@ fn vault_operations_drop_intended_uses_before_their_retirement_and_refuse_them_a
 }
 
 #[test]
-fn older_intended_uses_must_match_their_recorded_shape() {
-    let engine = vault_engine();
-    let version = VAULT_MINIMUM_MANIFEST_VERSION;
-    let identity = || {
-        (
-            0,
-            vec![
-                Field::Text("playlist-1".to_string()),
-                Field::Text("focus".to_string()),
-            ],
-        )
-    };
+fn older_retired_changes_must_match_their_recorded_shape() {
+    let engine = test_engine_of(&HISTORY);
+    let long_key = "x".repeat(RETIRED_KEY_CHARS + 1);
     for (change, problem) in [
         (
-            intended_use(
+            retired_row(
                 ChangeAction::Create,
-                vec![identity(), (1, vec![Field::Integer(2)])],
+                vec![retired_identity(), (1, vec![Field::Integer(2)])],
             ),
             "retired group value",
         ),
         (
-            intended_use(ChangeAction::Create, vec![identity()]),
+            retired_row(ChangeAction::Create, vec![retired_identity()]),
             "retired table create groups",
         ),
         (
-            intended_use(ChangeAction::Write, vec![(2, vec![Field::Integer(1)])]),
+            retired_row(ChangeAction::Write, vec![(2, vec![Field::Integer(1)])]),
             "retired table group",
         ),
         (
-            intended_use(
+            retired_row(
                 ChangeAction::Write,
-                vec![(0, vec![Field::Text("playlist-1".to_string())])],
+                vec![(0, vec![Field::Text("note-1".to_string())])],
             ),
             "retired group field count",
         ),
         (
-            intended_use(
+            retired_row(
                 ChangeAction::Write,
                 vec![(
                     0,
                     vec![
-                        Field::Text("playlist-1".to_string()),
+                        Field::Text("note-1".to_string()),
                         Field::Text("x".repeat(33)),
                     ],
                 )],
             ),
             "retired group value",
         ),
+        (
+            change_of(
+                RETIRED_TABLE,
+                &long_key,
+                ChangeAction::Tombstone,
+                Vec::new(),
+            ),
+            "retired table row key rule",
+        ),
+        (
+            tag_change(
+                ChangeAction::Write,
+                vec![(RETIRED_TAG_GROUP, vec![Field::Integer(1)])],
+            ),
+            "retired group value",
+        ),
+        (
+            tag_change(
+                ChangeAction::Write,
+                vec![(RETIRED_TAG_GROUP, vec![Field::Null, Field::Null])],
+            ),
+            "retired group field count",
+        ),
     ] {
         assert_eq!(
-            engine.upgrade(version, &mut vec![change, playlist_tombstone()]),
+            engine.upgrade(OLD_VERSION, &mut vec![change, note_tombstone()]),
             Err(problem)
         );
     }
+}
+
+#[test]
+fn a_retired_group_is_dropped_before_its_retirement_and_refused_from_it() {
+    let engine = test_engine_of(&HISTORY);
+    for version in OLD_VERSION..HISTORY_RETIRING {
+        let mut changes = vec![
+            tag_change(ChangeAction::Write, vec![tag_name(), retired_tag_value()]),
+            tag_change(ChangeAction::Write, vec![retired_tag_value()]),
+            note_tombstone(),
+        ];
+        engine.upgrade(version, &mut changes).unwrap();
+        assert_eq!(
+            changes,
+            vec![
+                tag_change(ChangeAction::Write, vec![tag_name()]),
+                note_tombstone()
+            ],
+            "version {version}"
+        );
+    }
+    for version in HISTORY_RETIRING..=HISTORY_VERSION {
+        assert_eq!(
+            engine.upgrade(
+                version,
+                &mut vec![tag_change(ChangeAction::Write, vec![retired_tag_value()])]
+            ),
+            Err("retired group"),
+            "version {version}"
+        );
+    }
+}
+
+#[test]
+fn an_older_create_drops_a_retired_group_and_gains_an_added_one() {
+    let engine = test_engine_of(&HISTORY);
+    let mut groups = tag_create_groups(false);
+    groups.push(retired_tag_value());
+    let mut changes = vec![tag_change(ChangeAction::Create, groups)];
+    engine.upgrade(OLD_VERSION, &mut changes).unwrap();
+    let mut expected = tag_create_groups(false);
+    expected.insert(4, (tag_group::COLOR, vec![Field::Integer(30)]));
+    assert_eq!(changes, vec![tag_change(ChangeAction::Create, expected)]);
+
+    let current = || vec![tag_change(ChangeAction::Create, tag_create_groups(true))];
+    let mut changes = current();
+    engine.upgrade(OLD_VERSION + 1, &mut changes).unwrap();
+    assert_eq!(changes, current(), "a create that knows the color keeps it");
+    assert_eq!(
+        engine.upgrade(OLD_VERSION, &mut current()),
+        Err("group newer than the operation")
+    );
+}
+
+/// The test manifest one version after [`OLD_VERSION`] that applies no operation of an older
+/// version.
+static RAISED_MINIMUM: LazyLock<Manifest> = LazyLock::new(|| {
+    Manifest::from_domains(OLD_VERSION + 1, TEST_DOMAINS)
+        .with_scopes(&test_scopes())
+        .with_history(OLD_VERSION + 1, &[])
+});
+
+#[test]
+fn operations_outside_the_manifest_window_are_held() {
+    block_on(async {
+        let mut replicas = replicas(6).await;
+        let [sender, older, current, newer, raised, receiver] = replicas.as_mut_slice() else {
+            unreachable!("six replicas");
+        };
+        seed_note(sender).await;
+        sender.seal().await.unwrap();
+        let tag = sealed_create(sender, TAGS_TABLE, "tag-1").await;
+        raised.engine = test_engine_of(&RAISED_MINIMUM);
+        assert_eq!(
+            forged_outcome(older, raised, &TEST_MANIFEST, vec![tag.clone()]).await,
+            vec![StoreOutcome::Stored {
+                held: Some(HoldReason::Invalid)
+            }],
+            "an operation older than the minimum"
+        );
+        assert_eq!(
+            forged_outcome(current, raised, &RAISED_MINIMUM, vec![tag.clone()]).await,
+            vec![StoreOutcome::Stored { held: None }]
+        );
+        assert_eq!(
+            forged_outcome(newer, receiver, &RAISED_MINIMUM, vec![tag]).await,
+            vec![StoreOutcome::Stored {
+                held: Some(HoldReason::NewerManifest)
+            }],
+            "an operation newer than the manifest"
+        );
+    });
+}
+
+#[test]
+fn the_recorded_snapshots_must_declare_each_retirement() {
+    let old = TEST_MANIFEST.summary();
+    let items = RETIRED_ITEMS.summary();
+    let color = RETIRED_COLOR.summary();
+    for (manifest, retiring) in [(&*RETIRED_ITEMS, &items), (&*RETIRED_COLOR, &color)] {
+        let recorded = [
+            (OLD_VERSION, old.as_str()),
+            (RETIRING_VERSION, retiring.as_str()),
+        ];
+        for problems in [
+            snapshot_problems(manifest, &recorded),
+            addition_problems(manifest, &recorded),
+            retirement_problems(manifest, &recorded),
+        ] {
+            assert!(problems.is_empty(), "{problems:#?}");
+        }
+        // The retiring version recorded with what it retires.
+        let unchanged = [
+            (OLD_VERSION, old.as_str()),
+            (RETIRING_VERSION, old.as_str()),
+        ];
+        assert!(!snapshot_problems(manifest, &unchanged).is_empty());
+        assert!(
+            retirement_problems(manifest, &unchanged)
+                .iter()
+                .any(|problem| problem.contains("yet version")),
+            "a version carries what it retires"
+        );
+        assert!(
+            !snapshot_problems(manifest, &recorded[..1]).is_empty(),
+            "the latest version is recorded"
+        );
+    }
+
+    // The same manifests without their retirements.
+    for manifest in [&*RETIRED_ITEMS, &*RETIRED_COLOR] {
+        let undeclared = manifest.with_retirements(&[]);
+        let current = undeclared.summary();
+        let recorded = [
+            (OLD_VERSION, old.as_str()),
+            (RETIRING_VERSION, current.as_str()),
+        ];
+        let problems = retirement_problems(&undeclared, &recorded);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("declare a retirement")),
+            "{problems:#?}"
+        );
+    }
+
+    // A recorded shape that differs from the retirement.
+    let reshaped = old.replace(
+        "group 4 register color:integer(0..=31)",
+        "group 4 register color:integer(0..=7)",
+    );
+    assert_ne!(reshaped, old);
+    let recorded = [
+        (OLD_VERSION, reshaped.as_str()),
+        (RETIRING_VERSION, color.as_str()),
+    ];
+    assert!(
+        retirement_problems(&RETIRED_COLOR, &recorded)
+            .iter()
+            .any(|problem| problem.contains("retired fields differ")),
+    );
 }
 
 #[test]
@@ -787,28 +1073,29 @@ fn a_retired_id_is_never_used_again() {
     );
 }
 
-/// The migration that retires the icon groups of project groups and projects, whose bookkeeping
-/// cleanup every retirement of a group repeats.
-const RETIRE_PROJECT_ICONS: &str =
-    include_str!("../../../ganbaru-db/migrations/20261212230500_retire_project_icon_versions.sql");
-
 /// Updates `replica` to [`RETIRED_COLOR`] as a migration that drops the tag color would: what the
 /// engine keeps about the group goes away, while the rows and the stored operations stay.
 async fn drop_color(replica: &mut Replica) {
     let table = TAGS_TABLE.0;
     let group = tag_group::COLOR.get();
     let bit = 1_u64 << group;
-    let retired = PROJECT_ICON_RETIREMENT.table.0;
-    let cleanup = RETIRE_PROJECT_ICONS
-        .replace(&format!("({retired}, 3)"), &format!("({table}, {group})"))
-        .replace(&format!("IN (96, {retired})"), &format!("IN (96, {table})"))
-        .replace(
-            &format!("table_id = {retired}"),
-            &format!("table_id = {table}"),
-        )
-        .replace("& 8", &format!("& {bit}"))
-        .replace("~8", &format!("~{bit}"));
-    assert!(!cleanup.contains(&format!("{retired},")), "{cleanup}");
+    // The engine refuses stored versions and pending captures of a group the manifest does not
+    // name. A late change carries every value it wrote in one sealed blob, so one that names the
+    // group goes whole.
+    let cleanup = format!(
+        "DELETE FROM sync_register_versions WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_displaced_versions WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_restated_groups WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_merge_bases WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_merge_base_frontier WHERE table_id = {table} AND group_id = {group};
+         DELETE FROM sync_late_changes WHERE table_id = {table} AND mask & {bit};
+         UPDATE sync_rows SET conflict_mask = conflict_mask & ~{bit}
+         WHERE table_id = {table} AND conflict_mask & {bit};
+         UPDATE sync_capture SET mask = mask & ~{bit}, forced_mask = forced_mask & ~{bit}
+         WHERE table_id = {table};
+         DELETE FROM sync_capture
+         WHERE table_id = {table} AND mask = 0 AND forced_mask = 0 AND created = 0 AND deleted = 0;"
+    );
     replica.exec(&cleanup).await;
     replica.engine = test_engine_of(&RETIRED_COLOR);
 }

@@ -653,17 +653,14 @@ fn the_largest_card_fits_the_card_bound_and_every_text_form_bound() {
 }
 
 #[test]
-fn an_earlier_card_version_is_refused_even_when_validly_signed() {
+fn another_card_version_is_refused_even_when_validly_signed() {
     let (_, key) = PersonKeyPair::generate().unwrap();
     let signed = sign_card(&sample_card(&key), &key).unwrap();
-    for earlier in 1..CARD_VERSION {
-        let mut legacy = signed.bytes.clone();
-        legacy[4] = earlier;
-        assert_eq!(decode_card(&resign(legacy, &key)), Err(CardError::Format));
+    for other in [0, CARD_VERSION + 1, u8::MAX] {
+        let mut changed = signed.bytes.clone();
+        changed[4] = other;
+        assert_eq!(decode_card(&resign(changed, &key)), Err(CardError::Format));
     }
-    let mut future = signed.bytes.clone();
-    future[4] = CARD_VERSION + 1;
-    assert_eq!(decode_card(&resign(future, &key)), Err(CardError::Format));
 }
 
 #[test]

@@ -1431,11 +1431,13 @@ impl Replica {
             self.index
         );
         let kept = self
-            .count(
+            .count(&format!(
                 "SELECT count(*) FROM sync_ops o JOIN sync_writers w
                      ON w.space_id = o.space_id AND w.writer_id = o.writer_id
-                 WHERE length(o.envelope) = 0 AND o.kind NOT IN (0, 3)",
-            )
+                 WHERE length(o.envelope) = 0 AND o.kind NOT IN ({}, {})",
+                ganbaru_sync_contracts::OperationKind::Changes.as_u8(),
+                ganbaru_sync_contracts::OperationKind::Acknowledgement.as_u8(),
+            ))
             .await;
         assert_eq!(
             kept, 0,

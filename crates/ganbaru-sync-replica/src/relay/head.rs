@@ -233,7 +233,7 @@ impl RelaySession<'_> {
                     pass.more = true;
                     return Ok(());
                 }
-                RelayResponse::Refused { code, .. } => {
+                RelayResponse::Refused { code, .. } if code != RelayRefusalCode::Version => {
                     pass.note(
                         RelayProblem::of_refusal(code),
                         "the relay refused a log head".to_string(),

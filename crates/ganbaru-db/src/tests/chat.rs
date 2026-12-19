@@ -45,7 +45,7 @@ async fn insert_project(pool: &sqlx::SqlitePool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, name) VALUES ('project-1', 'Ganbaru'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
+        "INSERT INTO projects (id, name) VALUES ('project-1', 'Ganbaru'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
     )
     .execute(pool)
     .await
@@ -355,30 +355,6 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
             }));
         }
 
-        let channel_columns = sqlx::query("SELECT name FROM pragma_table_info('chat_channels')")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| row.get::<String, _>("name"))
-            .collect::<Vec<_>>();
-        for removed in [
-            "working_folder_id",
-            "provider_instance_id",
-            "model_selection_data",
-        ] {
-            assert!(
-                !channel_columns.iter().any(|column| column == removed),
-                "chat_channels.{removed} should not exist"
-            );
-        }
-        let legacy_sessions: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE name = 'chat_channel_sessions'")
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-        assert_eq!(legacy_sessions, None);
-
         let promotion_columns = sqlx::query(
             "SELECT name, \"notnull\" AS required
              FROM pragma_table_info('chat_scratch_promotions')",
@@ -400,7 +376,7 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
 }
 
 #[test]
-fn fresh_vaults_seed_no_chat_conversations_or_pending_keys() {
+fn fresh_vaults_seed_no_chat_conversations() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         // Default channels are created on demand with derived ids, so a fresh vault holds no
@@ -417,22 +393,6 @@ fn fresh_vaults_seed_no_chat_conversations_or_pending_keys() {
                     .await
                     .unwrap();
             assert_eq!(rows, 0, "{table}");
-        }
-        for table in [
-            "chat_conversation_memberships",
-            "chat_agent_channel_memberships",
-            "chat_push_approvals",
-            "chat_remembered_approvals",
-            "chat_conversation_read_cursors",
-            "chat_reply_thread_read_cursors",
-        ] {
-            let pending: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
-                "SELECT count(*) FROM {table} WHERE sync_key GLOB 'pending:*'"
-            )))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(pending, 0, "{table}");
         }
     });
 }
@@ -527,15 +487,6 @@ fn standalone_agent_identity_is_inert_until_a_channel_adds_it() {
             ],
             "access and instructions live on the vault, project, and channel, not the agent"
         );
-        let access_state: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema WHERE name IN (
-                 'chat_agent_access_state', 'chat_agent_working_folder_grants'
-             )",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(access_state, None);
     });
 }
 
@@ -543,32 +494,6 @@ fn standalone_agent_identity_is_inert_until_a_channel_adds_it() {
 fn organizational_access_schema_has_one_authority_path_and_optional_native_targets() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let legacy_authorization: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema
-             WHERE type = 'table' AND name = 'chat_assignment_authorization_decisions'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        let legacy_reference_tables: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM sqlite_schema
-             WHERE type = 'table' AND name IN (
-               'chat_participant_mentions',
-               'chat_communication_resource_references',
-               'chat_scheduled_message_resource_references'
-             )",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let membership_columns =
-            sqlx::query("SELECT name FROM pragma_table_info('chat_conversation_memberships')")
-                .fetch_all(&pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|row| row.get::<String, _>("name"))
-                .collect::<Vec<_>>();
         let thread_sql: String = sqlx::query_scalar(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'chat_threads'",
         )
@@ -582,18 +507,6 @@ fn organizational_access_schema_has_one_authority_path_and_optional_native_targe
         .await
         .unwrap();
 
-        assert_eq!(legacy_authorization, None);
-        assert_eq!(legacy_reference_tables, 0);
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "addressable")
-        );
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "approval_policy")
-        );
         assert!(thread_sql.contains("scratch_generation_id"));
         assert!(
             thread_sql.contains("working_folder_id IS NULL AND execution_environment_id IS NULL")
@@ -951,88 +864,6 @@ fn a_scheduled_message_names_one_channel_or_one_direct_conversation() {
 }
 
 #[test]
-fn scheduled_channel_messages_keep_their_rows_through_the_direct_destination_rebuild() {
-    /// The last migration before `chat_scheduled_messages` gained a direct destination.
-    const BEFORE_DIRECT_DESTINATION: i64 = 20261201070420;
-    super::block_on(async {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql("PRAGMA foreign_keys=ON")
-            .execute(&pool)
-            .await
-            .unwrap();
-        crate::MIGRATOR
-            .run_to(BEFORE_DIRECT_DESTINATION, &pool)
-            .await
-            .unwrap();
-        crate::test_support::seed_test_local_person(&pool)
-            .await
-            .unwrap();
-        let (_, channel_id) = insert_default_channel(&pool).await;
-        sqlx::query(
-            "INSERT INTO chat_scheduled_messages
-                (id, client_command_id, channel_id, request_data, scheduled_for, created_at,
-                 updated_at)
-             VALUES ('scheduled-1', 'command-1', ?1, '{}', ?2, ?3, ?3);
-             INSERT INTO chat_scheduled_message_attachment_references
-                (scheduled_message_id, ordinal, attachment_id, working_folder_id, kind,
-                 original_display_name, mime_type, byte_size, sha256)
-             VALUES ('scheduled-1', 0, 'attachment-1', 'folder-1', 'image', 'a.png',
-                     'image/png', 1, ?4);
-             INSERT INTO chat_scheduled_message_dispatch
-                (scheduled_message_id, available_at, updated_at)
-             VALUES ('scheduled-1', ?2, ?3);
-             INSERT INTO sync_seeded_tables (table_id) VALUES (390);",
-        )
-        .bind(&channel_id)
-        .bind("2026-08-03T15:00:00Z")
-        .bind(NOW)
-        .bind("b".repeat(64))
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        crate::run_migrations(&pool).await.unwrap();
-
-        let row: (Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT channel_id, direct_conversation_id FROM chat_scheduled_messages
-             WHERE id = 'scheduled-1'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(row, (Some(channel_id), None));
-        for table in [
-            "chat_scheduled_message_attachment_references",
-            "chat_scheduled_message_dispatch",
-        ] {
-            let kept: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
-                "SELECT COUNT(*) FROM {table} WHERE scheduled_message_id = 'scheduled-1'"
-            )))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(kept, 1, "{table} keeps its row");
-        }
-        let seeded: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM sync_seeded_tables WHERE table_id = 390")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(seeded, 0, "the rebuilt table republishes its rows");
-        let foreign_key_errors: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM pragma_foreign_key_check")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(foreign_key_errors, 0);
-    });
-}
-
-#[test]
 fn chat_workspace_schema_preserves_attachments_and_scopes_resources_to_threads() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
@@ -1320,21 +1151,16 @@ fn chat_permission_columns_accept_only_current_modes() {
             .fetch_one(&pool)
             .await
             .unwrap();
-            for mode in [
-                "ask_for_approval",
-                "approve_for_me",
-                "full_access",
-                "custom",
-            ] {
-                assert!(sql.contains(mode), "{table} should accept {mode}");
-            }
-            assert!(
-                !sql.contains("supervised"),
-                "{table} should reject legacy modes"
+            assert_eq!(
+                sql.matches("safety_mode IN (").count(),
+                1,
+                "{table} should check its mode against one list"
             );
             assert!(
-                !sql.contains("auto_accept_edits"),
-                "{table} should reject legacy modes"
+                sql.contains(
+                    "safety_mode IN ('ask_for_approval', 'approve_for_me', 'full_access', 'custom')"
+                ),
+                "{table} should accept exactly the current modes"
             );
         }
     });
@@ -2468,7 +2294,7 @@ fn app_agent_settings_are_one_seeded_row_working_on_their_own_with_empty_instruc
         assert_eq!(row[0].get::<String, _>("id"), "vault");
         assert_eq!(row[0].get::<String, _>("agent_access"), "own");
         assert_eq!(row[0].get::<String, _>("agent_instructions"), "");
-        assert_eq!(row[0].get::<i64, _>("revision"), 2);
+        assert_eq!(row[0].get::<i64, _>("revision"), 1);
 
         assert!(
             sqlx::query(
@@ -2487,73 +2313,6 @@ fn app_agent_settings_are_one_seeded_row_working_on_their_own_with_empty_instruc
                 .is_err(),
             "the app scope always names a level"
         );
-    });
-}
-
-/// Version of the migration that moves an unsaved app access from ask to own.
-const OWN_BY_DEFAULT_MIGRATION: i64 = 20261120213144;
-
-#[test]
-fn the_own_default_moves_only_an_app_access_nobody_saved() {
-    super::block_on(async {
-        for (access, revision, seeded, expected, expected_revision, captures) in [
-            ("ask", 1, true, "own", 2, 1),
-            ("ask", 1, false, "own", 2, 0),
-            ("ask", 2, true, "ask", 2, 0),
-            ("read", 3, true, "read", 3, 0),
-            ("talk", 1, true, "talk", 1, 0),
-        ] {
-            let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect("sqlite::memory:")
-                .await
-                .unwrap();
-            crate::MIGRATOR
-                .run_to(OWN_BY_DEFAULT_MIGRATION - 1, &pool)
-                .await
-                .unwrap();
-            sqlx::query(
-                "UPDATE chat_agent_app_settings SET agent_access = ?, revision = ?
-                 WHERE id = 'vault'",
-            )
-            .bind(access)
-            .bind(revision)
-            .execute(&pool)
-            .await
-            .unwrap();
-            sqlx::query("DELETE FROM sync_capture")
-                .execute(&pool)
-                .await
-                .unwrap();
-            if seeded {
-                sqlx::query("INSERT INTO sync_seeded_tables (table_id) VALUES (357)")
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-            }
-            crate::run_migrations(&pool).await.unwrap();
-            let captured: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM sync_capture WHERE table_id = 357 AND row_key = 'vault'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                captured, captures,
-                "{access} at revision {revision}, seeded {seeded}"
-            );
-            let (stored, stored_revision): (String, i64) = sqlx::query_as(
-                "SELECT agent_access, revision FROM chat_agent_app_settings WHERE id = 'vault'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                (stored.as_str(), stored_revision),
-                (expected, expected_revision),
-                "{access} at revision {revision}"
-            );
-        }
     });
 }
 

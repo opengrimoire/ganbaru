@@ -248,11 +248,13 @@ fn page_breadcrumb_stops_at_a_shared_root_held_without_its_parent() {
             .await
             .unwrap();
         }
-        sqlx::query("INSERT INTO collab_shells (root_id, root_kind) VALUES (?, 'notes_page')")
-            .bind(PAGE_B)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO collaboration_shells (root_id, root_kind) VALUES (?, 'notes_page')",
+        )
+        .bind(PAGE_B)
+        .execute(&pool)
+        .await
+        .unwrap();
 
         let breadcrumb =
             serde_json::to_value(reads::page_breadcrumb(&pool, PAGE_C).await.unwrap()).unwrap();
@@ -449,7 +451,7 @@ fn page_location_follows_project_folder_and_page_ancestry_through_the_page_itsel
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1')",
         )
         .execute(&pool)
         .await
@@ -497,7 +499,7 @@ fn page_location_follows_project_folder_and_page_ancestry_through_the_page_itsel
             reads::page_location(&pool, PAGE_A).await.unwrap(),
             ["Group", "Project", "Folder", "Root"]
         );
-        sqlx::query("UPDATE collab_placements SET group_id = NULL WHERE id = 'project'")
+        sqlx::query("UPDATE collaboration_placements SET group_id = NULL WHERE id = 'project'")
             .execute(&pool)
             .await
             .unwrap();
@@ -548,7 +550,7 @@ fn page_project_group_lists_the_page_project_and_its_active_peers() {
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO collab_placements (id, group_id, order_key, hidden) VALUES (?, ?, ?, ?)",
+                "INSERT INTO collaboration_placements (id, group_id, order_key, hidden) VALUES (?, ?, ?, ?)",
             )
             .bind(id)
             .bind(group)

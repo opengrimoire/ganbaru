@@ -363,7 +363,7 @@ pub(super) async fn deposit(
     };
     match connection.request(&request).await? {
         RelayResponse::ProposalsStored => Ok(None),
-        RelayResponse::Refused { code, .. } => Ok(Some(code)),
+        RelayResponse::Refused { code, .. } if code != RelayRefusalCode::Version => Ok(Some(code)),
         other => Err(unexpected("ProposalsStored", &other)),
     }
 }

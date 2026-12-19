@@ -153,7 +153,7 @@ async fn space_agents(pool: &SqlitePool, space: &SpaceId) -> Result<Vec<ProjectT
         .map(|member| member.person.contact_id())
         .collect::<HashSet<_>>();
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT person_id, agent_id, name, hue FROM collab_space_agents agent
+        "SELECT person_id, agent_id, name, hue FROM collaboration_space_agents agent
          WHERE agent.space_id = ? AND {}
          LIMIT ?",
         published_agent_within_cap_sql("agent")
@@ -221,7 +221,7 @@ pub(crate) async fn known_agent_name(
         return Ok(Some((name, None)));
     }
     let published = sqlx::query(
-        "SELECT name, hue FROM collab_space_agents WHERE agent_id = ? ORDER BY space_id LIMIT 1",
+        "SELECT name, hue FROM collaboration_space_agents WHERE agent_id = ? ORDER BY space_id LIMIT 1",
     )
     .bind(participant_id)
     .fetch_optional(pool)

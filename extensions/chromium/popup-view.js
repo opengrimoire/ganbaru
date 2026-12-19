@@ -1,4 +1,4 @@
-/** @typedef {import("./popup-messages.js").PopupMessages} PopupMessages */
+/** @typedef {import("./messages.js").Messages} Messages */
 /** @typedef {"focus" | "short_break" | "long_break"} Phase */
 
 /**
@@ -54,7 +54,7 @@ function amount(value) {
  *
  * @param {unknown} response Answer to `get_page_state`, or null when the host did not answer.
  * @param {PopupView | null} previous View on screen.
- * @param {PopupMessages} messages Catalog for the browser language.
+ * @param {Messages} messages Catalog for the browser language.
  * @param {number} nowMs Time the answer arrived.
  * @returns {PopupView}
  */
@@ -94,7 +94,7 @@ function sessionView(state, previous, nowMs) {
 
 /**
  * @param {Record<string, unknown>} state
- * @param {PopupMessages} messages
+ * @param {Messages} messages
  * @returns {SiteView | null}
  */
 function siteView(state, messages) {
@@ -124,7 +124,7 @@ function siteView(state, messages) {
  * @param {Record<string, unknown>} site
  * @param {boolean} blockingEnabled
  * @param {"day" | "week"} period
- * @param {PopupMessages} messages
+ * @param {Messages} messages
  * @returns {string}
  */
 function siteStatus(site, blockingEnabled, period, messages) {

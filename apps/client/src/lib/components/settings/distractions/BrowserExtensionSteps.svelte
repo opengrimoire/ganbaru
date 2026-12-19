@@ -23,9 +23,9 @@
 
   /** Ends the line between the list's markers; a row draws no line. */
   const STEP_COUNT = 3;
-  /** The first two steps stack in a column as wide as they need, and the last one takes the rest of the row. */
+  /** The first two steps stack in the first third, and the last one takes the other two. */
   const ROW_CLASS =
-    "grid @min-[760px]:grid-cols-[fit-content(50%)_minmax(0,1fr)] @min-[760px]:gap-x-8 @min-[760px]:*:last:col-start-2 @min-[760px]:*:last:row-span-2 @min-[760px]:*:last:row-start-1";
+    "grid @min-[760px]:grid-cols-3 @min-[760px]:gap-x-6 @min-[760px]:*:last:col-span-2 @min-[760px]:*:last:col-start-2 @min-[760px]:*:last:row-span-2 @min-[760px]:*:last:row-start-1";
 
   let {
     layout = "list",

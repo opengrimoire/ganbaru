@@ -84,7 +84,7 @@ These tables record rows the engine kept out of a space. Each shows in recovery.
 - **Redirects point down.** A tombstone redirect is always a lower row key, so redirect chains end. A tombstone carries a redirect or a cause, never both.
 - **Published keys are permanent.** A key in `sync_rows` cannot be inserted again locally, which prevents resurrection and key reuse. A [derived-key table](../../algorithms/sync/README.md#derived-keys) is the exception.
 - **Device-local state stays outside.** Snapshot copies carry the vault database whole, so device keys, root secrets, writer records, the outbox, quarantine, the peer book, and the anchor pin live in the app config directory.
-- **Atomic device state.** Device state that must change atomically with vault data lives in local tables and columns. Snapshot copies empty or reset them.
+- **Atomic device state.** Device state that must change atomically with vault data lives in local tables and columns. Snapshot copies empty or reset them, and a replacement restores them from the receiver's live database.
 - **Vault lock.** `vault.lock` holds only the process lock, never data, and stays out of every archive.
 
 ## Replicated domain tables
@@ -136,10 +136,10 @@ Every other trigger on a synced, local, or engine table declares a policy in its
 - Focus history (tables 224 to 227): closed runs with their rows and events, and one activity row per device.
 - Notes structure, databases, comments, suggestions, and assets (tables 289 to 300, 302, and 304 to 309), with bytes in the `notes/page-icons`, `notes/page-covers`, and `notes/files` classes.
 - Chat identity and agent settings (tables 352 to 354, 357, and 358).
-- Chat conversations, channels, memberships, and approvals (tables 360 to 362, 364, and 365), and channel notes (400).
-- The Chat timeline (tables 370 to 381).
+- Chat conversations, channels, memberships, and approvals (tables 360 to 362 and 364 to 366), and channel notes (400).
+- The Chat timeline with message references and reactions (tables 370 to 384).
 - Chat coordination: scheduled messages with their rows and recurrences, work assignments, inputs, and semantic updates (tables 390, 401, and 395 to 397).
-- Daily Chat agent usage (table 399) and provider status (table 402), one row per device.
+- Daily Chat agent usage (table 399) and provider status (table 402), written only by the device each row names.
 - Device enrollment requests (table 448, personal), each with a shared space's charter and the certificate of a device that the space should admit.
 - Collaboration records (table 449, personal): the invitations the person issued and received, and the person's joins of shared spaces.
 

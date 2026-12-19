@@ -42,16 +42,16 @@ A transfer of a shared space is the exception. [Ownership transfer](../security/
 The transfer has these effects:
 
 - It demotes the previous owner's other admin devices and retires their admin keys.
-- It retires the previous recovery kit and refuses the kit's later handovers. The offered key acts as the kit until the new owner rotates the kit.
+- It retires the previous recovery kit and refuses every handover that this kit signs outside its ancestry. The offered key acts as the kit until the new owner rotates the kit.
 - It leaves the previous owner a direct Full access grant that never ends.
 - It lists no cutoffs, so the previous owner's earlier operations keep their judgment.
 
 A private Chat channel moves its anchor between its admins instead. A channel can have several admins. [Private channels](../access-control.md#private-channels-and-direct-conversations) owns who is an admin and when the anchor moves. These rules apply in the log:
 
-- An admin holds `manage_channels`, `invite`, `manage_members`, and `manage_space` from a current admin, with no end date. The project never bounds this grant.
-- Every desktop in the channel offers its own admin key. So an admin's desktop takes the anchor without an offer from the current anchor.
-- An admin takes the anchor when the owner names them on leaving. When the owner left the project without naming anyone, the first admin in key order with a desktop that offered a key takes it.
-- The last admin who could take over cannot leave the channel, or the project, without naming another. Nothing reassigns the channel to a person who is not an admin.
+- An admin holds `manage_channels`, `invite`, `manage_members`, and `manage_space` from a current admin. The project never bounds this grant.
+- Only an admin whose grant never ends takes the anchor. Every desktop in the channel offers its own admin key, so that admin's desktop takes the anchor without an offer from the current anchor.
+- An admin takes the anchor when the owner names them on leaving. When the owner left the project without naming anyone, the first such admin in key order with a live desktop that offered a key takes it.
+- The last admin who could take over cannot leave the channel, or the project, without naming another. Nobody else takes the anchor, so a channel whose admins all lost their desktops stays frozen.
 - The new anchor then repoints the project's bind at itself. See [Spaces and binds](../../algorithms/sync/spaces.md#model).
 
 ## Person device entries
@@ -120,7 +120,7 @@ A space parent entry makes a top-level shared space the child of another shared 
 
 A device live in the parent enrolls in an adopted space through the same child enrollment, after it asks the parent's anchor over the LAN. Asking through the relay is planned.
 
-An adopted space has two parents: the one its charter names and the one its parent entry names. Its anchor removes any device that the charter's parent removed. It removes a device that the entry's parent removed only when that person holds no direct grant in the space. So a guest of the earlier share keeps their own grant when the project removes them. A device of the owner enrolls only when both parents vouch for it.
+An adopted space has two parents: the one its charter names and the one its parent entry names. Its anchor removes any device that the charter's parent removed. It removes a device that the entry's parent removed only when that person holds no direct grant in the space. So a guest of the earlier share keeps their own grant when the project removes them. The anchor serves its checkpoint to no device that either parent lets go by these rules. A device of the owner enrolls only when both parents vouch for it.
 
 A device purges a shared space when it leaves the space, or when a child's log removes it. In one transaction, the purge deletes every row homed in the space and the space's sync records. It writes no operation, so the remaining members keep every row.
 
@@ -144,8 +144,8 @@ A write rule names these:
 - **Root only:** only the space's root row needs the capability, apart from groups the rule leaves open. So an editor renames, restyles, and edits inside a shared Notes page or folder. Moving, archiving, trashing, or deleting the root needs `manage_space`.
 - **Decision:** writes only the decided state of a row that someone else created, and records the decider. For example, accepting a Notes suggestion needs `edit_notes`.
 - **Append only:** the table accepts only creates.
-- **Author column:** a create sets it to the writer's person, and only the creator changes the row afterward. Another person deletes the row only with `manage_space` or the table's deletion capability.
-- **Deletion capability:** a tombstone needs it besides the write capability. Tables that other people's rows cascade from have one, such as Notes comments and Chat messages. So a commenter never deletes another person's reply with their own.
+- **Author column:** a create must set it to the writer's person, and only the creator changes the row afterward. Another person deletes the row only with the table's deletion capability, or with `manage_space` on a table without one.
+- **Deletion capability:** a tombstone needs it besides the write capability. Tables that other people's rows cascade from have one, such as Notes comments and Chat messages. So a commenter who deletes their own comment never deletes another person's reply with it.
 - **Editor column:** a write may only set it to the writer's person or clear it. It grants no ownership.
 - **Local references:** columns that must name a row of the operation's space. A recorded row keeps its home, whatever an operation carries for it.
 - **Ancestor references:** columns that may also name a row of an ancestor space, never of a child, sibling, or unrelated space. So a link in a private channel reaches its project's channels, never the reverse.
@@ -193,7 +193,6 @@ An authorization log entry is a signed operation for the [anchored authority](..
 
 - Admin proposals enroll, remove, set a role, resolve late rows, and hand over the anchor. [Sync authority](authority.md) owns them.
 - Person and space entries admit, change access, remove, add or remove a person's device, set a space parent, and close a space. The proposing device signs them.
-- Unknown capability bits in these entries grant nothing.
 - Entry kinds that a build does not know pass through unchanged.
 
 ## Contacts and contact requests
@@ -219,7 +218,7 @@ Contact requests are the only messages that the coordinator accepts without a cl
 
 On the requester, a status answer applies only to a request that is still pending. So a cancel or block made during a poll wins. Only an explicit unblock clears a block.
 
-A desktop that finds no LAN path leaves the same request in the mailbox that the card names. A copy that arrives both ways is one request. An answer by mailbox counts once, and only for a pending, unexpired request sent by mailbox to the key that signed the answer. [Network and privacy](../security/network-and-privacy.md#current-network-surfaces) records the bounds.
+A desktop that finds no LAN path leaves the same request in the mailbox that the card names. A copy that arrives both ways is one request. An answer by mailbox goes only to a request that arrived by mailbox. The requester counts it once, and only for a pending, unexpired request that it sent to the key that signed the answer. [Network and privacy](../security/network-and-privacy.md#current-network-surfaces) records the bounds.
 
 Contacts, contact requests, and the card replicate concurrently, and every device may write them. The identity row does not replicate this way. Contacts changes resolve without a visible conflict or recovery entry.
 
@@ -237,6 +236,6 @@ Contact request merge rules:
 - Duplicate pending requests from two devices both survive. Lists show the newest per person and direction, and an answer to one closes the others.
 - Accepting a request verifies its stored card signature again, because the row may come from another device.
 
-Concurrent card regenerations keep the higher card revision, so every device signs the same card afterward. An unreadable card nonce never blocks the identity from loading, and showing, regenerating, or sending from the card replaces it.
+Concurrent card regenerations keep the higher card revision, so every device signs the same card afterward.
 
-Admission refuses invalid keys and times, and a request that expires more than its 7 day lifetime plus 1 day past its creation. A snapshot copy skips admission, so readers also skip rows they cannot show. Only a device that does not follow a coordinator closes an expired request or one dated ahead of its clock. So a follower with a bad clock never closes requests for the vault.
+Admission refuses invalid keys and times, and a request that expires more than its 7 day lifetime plus 1 day past its creation. Only a device that does not follow a coordinator closes an expired request or one dated ahead of its clock. So a follower with a bad clock never closes requests for the vault.

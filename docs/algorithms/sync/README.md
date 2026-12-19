@@ -22,7 +22,7 @@
 - An operation stamped before the retiring version must still match the retired shape. Every replica drops that part of it before anything else reads it: no row, merge state, conflict, or capture.
 - An operation stamped at or after the retiring version that carries the retired part is invalid.
 - The migration that drops a retired table also deletes the sync bookkeeping rows of its id. The engine treats rows of a table it does not know as corrupt.
-- The minimum is never raised to get a removal through. It rises only in a planned release that requires every device to update.
+- The minimum is never raised, and a recorded manifest fixture is never rewritten, to get a removal through. The minimum rises only in a planned release that requires every device to update.
 - A group added to an existing table declares a default equal to its column defaults. Every replica fills that default into a create sealed before the group existed, so every replica holds the same value.
 
 ### Apply groups and chains
@@ -59,8 +59,9 @@ Clocks are a tiebreak, not authorization, and never cause rejection. A paired wr
 
 - A Create leaves an Immutable group as it is when the row already holds a version the Create saw, or a version of the same writer. Its other groups merge as usual.
 - A Create that saw no existing version is concurrent with it, whatever clock it claims, and competes for the lowest `(clock, writer)`.
-- The group keeps the earliest Create of each writer. Only removals and forks drop a kept Create, and only past their cutoff. So the result does not depend on the order in which Creates and exclusions arrive.
-- Row provenance names a creating device only while its writer holds a version of an Immutable group. So a device whose values were not kept is not shown as a creator.
+- The group keeps the earliest Create of each writer. Only the kept Creates that saw no other kept Create hold versions.
+- Only removals and forks drop a kept Create, and only past their cutoff. So the result does not depend on the order in which Creates and exclusions arrive.
+- A kept Create counts as a creation of the row for exclusion, even when it holds no version. Row provenance names a creating device only while its writer holds a version of an Immutable group. So a device whose values were not kept is not shown as a creator.
 
 ### Other merge rules
 
@@ -126,7 +127,7 @@ Append-only timelines, such as Chat conversation items, take a key after the las
 
 - A table may declare a publication predicate over its own columns, such as a message that replicates once it is sent. Rows that fail it are drafts. They stay on the device that wrote them and are never captured. The write that first satisfies the predicate captures the row as a create with every group.
 - Publication is monotonic. A local write that makes a published row fail the predicate again is refused. A merged winner that fails it is an invalid row, hidden like a row hidden by cascade.
-- A child table may publish with its parent through an immutable cascading reference. Its rows are drafts while the parent is, and are captured with every group when the parent publishes.
+- A child table may publish with its parent through an immutable cascading reference. Its rows are drafts while the parent is, are captured with every group when the parent publishes, and are hidden while the parent is hidden.
 - A child may declare that a null reference publishes at once, as a row with no parent. The reference still cascades, never clears to null, so a deleted parent cannot publish its pending children.
 - Replicated references to a predicate table from any other table are refused, since they could name a draft.
 - Capture seeding seeds only rows that satisfy the predicate, or whose parent does.
@@ -167,7 +168,7 @@ Refusal changes no replicated state and seals nothing. A device-local list recor
 - An owned table holds child rows whose ordered list is the value of one immutable, register, or coupled group of the owner. Real numbers never travel in replicated columns.
 - Owned rows are keyed by owner and ordinal, numbered from zero without gaps. A nested owned table also keys by its parent row's ordinal, and its rows travel inside the parent row's value.
 - An id column of an owned row is validated as unique only within one owner's value, so domain code must mint fresh ids. When two owners hold the same id, the second is a [refused row](#refused-rows).
-- An owned row may name rows of other tables. While a target is missing or hidden, materialize skips the row and numbers the rest from zero. The row stays in the group value and returns with its target.
+- An owned row may name rows of other tables. While a target is missing or hidden, materialize skips the row and numbers the rest from zero. The row stays in the group value and returns with its target. Domain code that deletes such a target locally must renumber the remaining owned rows the same way.
 - Foreign keys into an owned table come only from its owner, its own rows, or its nested tables.
 
 ## Materialize hooks
@@ -198,7 +199,7 @@ Live rows whose winning values collide on a declared unique column set form a cl
 - References to a hidden duplicate resolve to its kept row.
 - Hiding is a pure function of replicated state, so every replica shows the same rows whatever the arrival order.
 - A replica that can seal also writes repair tombstones for hidden rows that redirect to the kept row. Concurrent repairs from several replicas are harmless.
-- Classes form within one space, so the same value may stand in two spaces. A rule declared per space, such as Notes page names, keeps no vault-wide unique index, because that index would reveal a value of a space the person cannot see.
+- Classes form within one space, so the same value may stand in two spaces. A rule declared per space, such as Notes page names, keeps no vault-wide unique index, because that index would reveal a value of a space the person cannot see. The domain command refuses a duplicate only within the row's own space.
 
 ## Conflicts
 
@@ -214,7 +215,7 @@ Every replicated table declares a scope rule in the manifest summary. A table th
 - **Other rows.** Any other row lives where its first set parent lives, trying its declared parents in order. A row whose parents are all unset lives in the personal space.
 - **Parents.** A parent is a declared reference, the key parent, or the row that references this one, such as a channel for its conversation. A row that several rows claim in that last way is unresolved.
 - **Tombstoned rows.** Walks read winning values from retained versions, so a tombstoned row keeps its home.
-- **Unresolved walks.** A walk is unresolved, never shared, when it loops, passes a bounded number of rows, or reaches a row without merge state.
+- **Unresolved walks.** A walk is unresolved, never shared, when it loops, passes a bounded number of rows, chains a self-nesting table such as blocks past its bound, or reaches a row without merge state.
 - **Validation.** Manifest validation requires one rule per replicated table, parents that can be shared, a scope root or nesting bound on every parent cycle, and personal rules for device-owned tables.
 - **Write rules.** A write rule names the capability a member needs and a stricter one for the root row. It also names author columns fixed at creation and append-only tables. Write rules take effect once spaces carry roles.
 
@@ -341,7 +342,7 @@ A rename of `t7` concurrent with the repair is discarded with the merged tag, be
 
 ### Deleted status against move
 
-A deletes status S while P, offline, moves task K into S. Statuses are only tombstoned with their project, so A's delete sets `deleted_at` in another group, and both writes apply. K stays in S, which stays shown where K uses it.
+A deletes status S while P, offline, moves task K into S. Statuses are only tombstoned with their project, so A's delete sets `deleted_at` in another group, and both writes apply. K stays in S. S is hidden from pickers and settings, but stays shown where K uses it.
 
 ### Revocation against widening
 

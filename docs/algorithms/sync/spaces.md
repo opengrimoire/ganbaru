@@ -27,7 +27,8 @@ A captured change seals into a space only when its row lives there. The seal res
 - A change under a pending scope keeps its capture until the bind settles, so it never seals into the parent space.
 - A change under a root its device holds back keeps its capture until a bind applies or the person releases it. See [Fresh roots](#fresh-roots).
 - A change of another space keeps its capture for that space's seal. So a deletion that cascades across a space boundary reaches each space in either seal order.
-- A cascade never hides a row across a space boundary. Only the deleting device ends that row, by sealing a tombstone in the row's own space. That tombstone names no cause, so no operation names a row of a space its members may not hold.
+- A cascade never hides a row across a space boundary. Only the deleting device ends that row, by sealing a tombstone in the row's own space. A concurrent edit there is still offered for recovery.
+- A cascaded tombstone names as its cause only a deleted row of its own space. So the first row past a boundary has no cause, and no operation names a row of a space its members may not hold.
 - A change whose walks disagree, do not resolve, or would move its row across spaces is refused and reported.
 
 Before signing, the seal checks the finished change list once more, and any change outside the sealed space aborts the seal.
@@ -51,12 +52,12 @@ A create of a key whose recorded home is another space is a key collision, not a
 
 - The first applied creation keeps the row. The losing creation is recorded and skipped, while the rest of the operation applies.
 - Later changes of that space to the key are skipped when their writer made the recorded creation or their context covers it. Any other write stays invalid.
-- A key collision past a bind's cutoff is recorded and skipped, never held, so a creation cannot stop a writer of that space.
+- A create of a key a bind moved, by a writer that saw the bind, is a key collision too. It is recorded and skipped, never held, so a creation cannot stop a writer of that space.
 - Replicas that met the creations in different orders keep the row in different spaces. So each recorded collision is a recovery entry that an admin resolves.
 
 ## Assets
 
-A space reaches an asset while a row homed in the space retains a version that references exactly that asset. The row must be live, or offered for recovery through a version a writer of that space sealed. The hub serves an asset for a space only while the space reaches it.
+A space reaches an asset while a row homed in the space retains a version that references exactly that asset. The row must be live, or offered for recovery through a version a writer of that space sealed, and not excluded by the space's baseline. The hub serves an asset for a space only while the space reaches it.
 
 So a tombstone stops the reach, and a bind carries the reach to the bound space with the row. A stale reference index reaches nothing until it is rebuilt, so it fails closed.
 
@@ -108,8 +109,8 @@ A private channel or direct conversation shared with chosen people binds into it
 Creates of roots follow these rules:
 
 - A later Create of the root in the parent by a writer that saw the bind is held as invalid. A Create by a writer that did not see it is skipped past its cutoff.
-- In every shared space, a Create of a root row is denied when its creator-bound key does not commit to its writer's person. So only its creator creates a fresh root.
-- Only the space's owner creates the root the space hangs from, and every root its log bound into a child space. In a space hung from a channel or conversation, this covers every channel and conversation. The exception is a row under a creator-bound key of the writer's own person.
+- In every shared space, a Create of a row of a table that roots scopes is denied when its creator-bound key does not commit to its writer's person. So only its creator creates a fresh root.
+- Only the space's owner creates the root the space hangs from, and every root its log bound into a child space up to the operation's revision. In a space hung from a channel or conversation, this covers every channel and conversation. The exception is a row under a creator-bound key of the writer's own person.
 
 Reason for the last rule: without it, a member could re-Create a shared page, channel, or conversation with a later clock and take it out of its project. These rules read only the change, the charter, and the log, so replicas judge them alike in any order.
 
@@ -119,7 +120,7 @@ A moved row is uncovered when its bound space holds no creation by one of its wr
 
 The sharer's device that anchors the bound space emits the baseline, so exactly one device does it at a time. A handover moves the duty with the anchor. The emitter's seals first restate every live uncovered row as a Create with the winning value of each group, until no uncovered row remains.
 
-Only a writer of a sharer's device supersedes a base, and only with a Create that carries exactly the base winner of every group. That Create supersedes every base version, immutable ones included. So no writer takes over another person's row, and every member ends with the same versions and creator.
+Only a writer of a sharer's device supersedes a base, and only with a Create of a restatable row that carries exactly the base winner of every group. That Create supersedes every base version, immutable ones included. So no writer takes over another person's row, and every member ends with the same versions and creator.
 
 - **Verdict.** Every replica that holds the base judges each uncovered row once, from the base, as restatable or excluded.
 - **Excluded rows.** A row is excluded when another person created it, when the write rules deny its Create to the sharer, when its value is invalid, or when it names an excluded row. An excluded row is never restated, every change to it in the bound space is skipped, and it is a recovery entry.

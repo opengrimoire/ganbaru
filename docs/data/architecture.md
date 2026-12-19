@@ -33,7 +33,7 @@ Portable rows may refer to a logical working-folder ID. Only a current device-lo
 
 ## The active Ganbaru folder
 
-The active folder contains the vault marker, portable configuration, SQLite database, managed project folders, and managed assets. [AGENTS.md](../../AGENTS.md) holds the canonical tree. Production and development builds use separate default folders and separate platform config directories.
+[AGENTS.md](../../AGENTS.md) holds the canonical tree of the active folder. Production and development builds use separate default folders and separate platform config directories.
 
 ### Validation and open errors
 
@@ -45,7 +45,7 @@ The active folder contains the vault marker, portable configuration, SQLite data
 
 ### Lost database
 
-The marker records when the vault first held data (`hasData`). The app refuses to open a vault that records data while its database is missing or empty, instead of starting it over. Only Reset local data clears that record.
+The marker records when the vault first opened its database (`hasData`). The app refuses to open a vault that records data while its database is missing or empty, instead of starting it over. Only Reset local data clears that record.
 
 After such a refusal, desktop offers another folder and keeps the lost folder where it is. Android keeps its one vault in private storage, so it offers three choices:
 
@@ -53,7 +53,7 @@ After such a refusal, desktop offers another folder and keeps the lost folder wh
 - Restore a backup file. The restored vault is always an independent copy, because nothing left in the vault can vouch for it.
 - Start a new vault.
 
-Android never deletes the lost folder. It keeps it whole beside the vault in use and lists it in Settings > Sync and in the lost-database view, so it never becomes an orphan in private storage. Starting a new vault and putting a kept folder back both use the journaled swap in [Vault operations](#vault-operations). Both are refused while the phone is enrolled with other devices.
+Android never deletes the lost folder. It keeps it whole beside the vault in use and lists it in Settings > Sync and in the lost-database view, so it never becomes an orphan in private storage. Starting a new vault and putting a kept folder back both use the journaled swap in [Vault operations](#vault-operations). Putting a folder back keeps the vault in use whole as another kept folder. Both are refused while the phone is enrolled with other devices. Starting a new vault is also refused while an unfinished restore still needs the lost vault.
 
 ### Rollback copies
 
@@ -66,7 +66,7 @@ Rollback copies live in `.database-rollbacks/` inside the vault. They are device
 
 Settings > Sync lists the copies. A copy whose record cannot be read shows as unreadable, and the app never restores, dismisses, or prunes it. A restore first validates the copy's schema and integrity, and keeps the replaced database as another copy.
 
-Journals in `.database-rollbacks/` make reset and restore crash-safe. An interrupted reset or restore is undone at the next start, so the vault keeps its previous data. While one stays unsettled, the vault does not open.
+Journals in `.database-rollbacks/` make reset and restore crash-safe. The next start finishes an interrupted reset or restore when all its data already moved, and undoes it otherwise. The vault never keeps a partial mix. While a reset or restore stays unsettled, the vault does not open.
 
 ### Music and backups
 
@@ -122,7 +122,7 @@ Import copies validated asset bytes into a feature-owned asset directory and rec
 
 The organization layer in SQLite owns projects, channels, memberships, messages, provider-session links, events, drafts, attachments, checkpoints, agent access settings, authorization revisions, and cleanup records. Provider-native thread IDs are only continuation handles.
 
-Native work runs against exactly one authorized execution target, and provider-native trust never widens it. Host tools use an ephemeral, assignment-scoped internal MCP endpoint. A planned external MCP service and `ganbaru` CLI must reuse service-layer validation. [Access control](access-control.md) owns these rules.
+[Access control](access-control.md) owns execution targets and host tools. A planned external MCP service and `ganbaru` CLI must reuse service-layer validation.
 
 ## Transactions and filesystem work
 

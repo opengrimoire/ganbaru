@@ -148,7 +148,7 @@ Valid concurrent operations converge in any delivery order. Rejecting whichever 
 - History restore writes a safety version and new operations against the current state. It never rewinds causal history.
 - Cross-feature actions, such as task scheduling, form one operation group.
 - Scheduled messages and other executable jobs have one execution device and stable execution receipts. Receiving their records never executes them. A scheduled message from a peer posts like a local one, and fails with nothing posted when its request disagrees with its row.
-- Work assignments that a peer queues for this device start without a local acceptance when the agent can run here. The reason: a vault syncs one person's devices, so a peer's write is the user's own. Removing the device is the mitigation for a lost device. Synced narrowing still stops queued work ([Chat security](security/chat.md#revocation)).
+- Work assignments that a peer queues for this device start without a local acceptance when the agent can run here. The reason: a vault syncs one person's devices, so a peer's write is the user's own. Removing the device is the mitigation for a lost device. Sharing a vault with other people must first restore a local consent. Synced narrowing still stops queued work ([Chat security](security/chat.md#revocation)).
 
 ### Notes editing
 

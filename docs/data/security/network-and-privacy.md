@@ -37,7 +37,7 @@ Adding devices over the local LAN uses a snapshot bootstrap, pinned certificates
 
 - The desktop listener binds the IPv4 and IPv6 wildcard addresses. It drops every peer outside the local network ranges right after accept, before TLS or any read.
 - Invitations and contact cards name one reportable local address of this device.
-- A desktop runs the listener only when it has enrolled devices, a copy in flight, or a contact card that may name it, or after the user starts pairing or a contact request.
+- A desktop runs the listener only when it has enrolled devices, a copy in flight, or a handed-out contact card that may name it. Otherwise it starts when the user creates a pairing invitation, shows their contact card, or sends a contact request.
 
 The listener bounds connections before they cost work. Unauthenticated connections share a small global budget and a smaller budget per IPv4 address or IPv6 /64. Enrolled devices draw from a separate budget, so a flood from one host cannot lock them out. Frames before authentication are capped at 16 KiB, and handshakes and idle reads time out.
 
@@ -58,14 +58,14 @@ The [space handshake](../sync/exchange.md#space-handshake) hides spaces from pee
 
 An enrolled member desktop listens on the coordinator port while sync runs ([Exchange](../sync/exchange.md)). It uses the same address admission, budgets, and timeouts as the coordinator listener.
 
-- It requires a client certificate of a device that the selected log enrolled and did not remove, and that this installation did not quarantine. It rechecks admission before it answers each request.
+- It requires a client certificate of a device that the selected log enrolled and this installation did not quarantine. A removed or held device receives authorization records only ([Sync security reviews](#sync-security-reviews)). The listener rechecks admission before it answers each request.
 - It serves only sync requests and Chat live reads. It refuses pairing, enrollment, and contact requests.
 - Only the anchor's listener answers an authorization proposal.
 - An enrolled phone listens only while the app is in the foreground, on IPv4 only. Background passes never listen.
 - On Linux the listener admits nothing on a network until its firewall rule is confirmed.
 - Members dial each other only at reported local endpoints, pinned to the certificate that the log recorded for that device. The peer book of those endpoints stays device-local.
 
-The coordinator listener also serves other people's devices that a shared space's selected log enrolls. It answers their sync requests for those spaces alone, under the member listener's rules. The personal space and every other service still need an enrolled device.
+The coordinator listener also serves other people's devices that a shared space's selected log enrolls. It answers their sync requests for those spaces alone, under the member listener's rules. The personal space and every other service still need an enrolled device. An invitation names this listener's address, so a person who joins can reach the shared space's anchor directly.
 
 ### Chat live reads
 
@@ -79,7 +79,8 @@ The contact request surface has these bounds:
 
 - A card must carry a valid signature before anything is written.
 - Status polls are signed and refused outside a five-minute window.
-- Pending received requests are capped. When the cap is reached, the oldest request from a stranger goes first. A stranger never displaces a contact or someone this person sent a request.
+- Pending received requests are capped at 64. When the cap is reached, the oldest request from a stranger goes first. A stranger never displaces a contact or someone this person sent a request.
+- Accepted, declined, and expired requests are kept for 30 days and are not listed.
 - A blocked requester receives the same response as an accepted one, at the same delay, so timing cannot reveal a block.
 - Contact messages run on a separate bounded worker with a rate budget per source address, so they cannot delay enrollment or sync.
 - Unauthenticated handling never loads the person key. The app loads it from the keyring only to answer an accepted status poll.
@@ -161,7 +162,7 @@ Provider credentials live behind operating-system credential references. The app
 Each installation holds one device root secret per vault. The writer key and the admin key of each space derive from it, so a writer key signs for one space only and neither key is stored.
 
 - Desktop stores the root secret in the operating-system keyring. Android seals it under a non-exportable Android Keystore key, like the person key.
-- The root secret and its derived keys never enter the vault, snapshots, backups, or device transfers.
+- The root secret and its derived keys never enter the vault, snapshots, backups, or device transfers. Sync device keys and device encryption keys follow the same rule: one per installation and vault, never copied between devices.
 - A restored or copied database gets a new writer, so an old key's sequence is never reused.
 - An admin key grants nothing until the authorization log names it. Only desktops and servers offer theirs.
 - An always-on anchor derives its own keys. It never receives another device's admin key or the person key. A joined desktop never receives the person key either.
@@ -169,13 +170,13 @@ Each installation holds one device root secret per vault. The writer key and the
 
 The recovery seed derives the recovery admin key, which can promote a desktop to admin.
 
-- The seed stays in the desktop keyring only until the user confirms that they saved the recovery kit. The app then deletes it, so only the kit the user keeps can sign with it.
+- The seed stays in the desktop keyring only until the user confirms that they saved the recovery kit. The app then deletes it, so only the kit the user keeps can sign with it. Until then, Settings can show the kit code again.
 - Using the kit derives the key in memory, never stored. No debug output shows a kit code.
 - A recovery-signed handover may name any live enrolled desktop. A kit code thus lets its holder take the anchor on an enrolled computer without an existing admin.
 
 A fresh setup code from an anchor server is enough to join its vault as an admin desktop. Printing a code takes a shell on the server, which already reads the whole vault, so the code grants nothing that machine does not already have.
 
-The device pairing TLS key follows the same per-installation rule. Desktop keeps it in the keyring, or in a private state file when no keyring accepts it. Android seals it under a Keystore key. A key that disappears is never silently replaced while peers pin this device, because a new certificate is a new device id. The device reports the problem instead ([Sync](../sync.md)).
+The device pairing TLS key follows the same per-installation rule. Desktop keeps it in the keyring, or in a private state file when no keyring accepts it. Android seals it under a Keystore key. A key that disappears is never silently replaced while peers pin this device, because a new certificate is a new device id. The device reports the problem instead ([Device keys and key storage](../sync/authority.md#device-keys-and-key-storage)).
 
 ## Relay encryption
 
@@ -185,12 +186,12 @@ The relay never receives record content, asset content, or a key it can open. It
 
 - Connection addresses and timing, and the size of records and chunks. It holds no device identity for a connection.
 - Routing fields in the clear: space id, writer id, sequence, key epoch, asset id, and asset chunk index and count.
-- For sealed authorization records, proposals, and log heads: their number, sizes, key epochs, order, and opaque ids, and which admin key uploaded each. A proposal from a non-admin, such as a joining device's head request, shows a salted tag of its source address instead. The relay also sees which connection fetches which log head. Opaque ids match repeated uploads of one item, but never link a sealed record to its plain content.
+- For sealed authorization records, proposals, and log heads: their number, sizes, key epochs, order, and opaque ids, and which admin key uploaded each. A proposal deposited without an admin signature, such as a joining device's head request, shows a salted tag of its source address instead. The relay also sees which connection fetches which log head. Opaque ids match repeated deposits of one proposal, but never link a sealed record to its plain content, and a log head id does not name its device.
 - Whole key epoch records, as plain signed bytes, because members that lag behind fetch them before they can open anything. The next paragraph lists what they show.
-- The admin public keys of each space, which it checks for admin commands. A shared charter names the admin key of its parent personal space, and a device's recipient key ids repeat across spaces. A relay that holds several spaces of one vault can thus tell they belong together.
+- The admin public keys of each space, which it checks for admin commands. Each shared space has its own relay space, epochs, and access keys, but a shared charter names the admin key of its parent personal space, and a device's recipient key ids repeat across spaces. A relay that holds several spaces of one vault can thus tell they belong together.
 - Which space claimed which, when an admin adds a space without a setup code, so that they share one quota and claim limit. It never sees a person key.
 
-Each key epoch record shows the anchor device id, the author admin public key, the creation time, and the revision. Whoever knows a device's TLS certificate can recognize its device id. The key material stays sealed. Recipients appear as opaque key ids that stay the same for a device across epochs. The relay can thus count recipients, the recovery key among them, and see when a device joined or was removed, but not which device it is.
+Each key epoch record shows the anchor device id, the author admin public key, the creation time, and the revision. A device id carries no name or install time, but whoever knows the device's TLS certificate can recognize it. The key material stays sealed. Recipients appear as opaque key ids that stay the same for a device across epochs. The relay can thus count recipients, the recovery key among them, and see when a device joined or was removed, but not which device it is.
 
 ### Removal on the relay
 
@@ -200,7 +201,7 @@ A removal cuts the relay once the anchor registers the new epoch there.
 - For a grace window (30 days by default), the old credential can still fetch the one key epoch record after its own, so a member offline across the rotation can catch up. A removed device opens nothing in that record.
 - After the window, the relay refuses the credential.
 
-Before the registration, a device that stored the removal seals nothing new for the relay. Content it read earlier may still go out under the old epoch, but the removed device already saw that content as a member. A device that has not learned the removal, a replaced anchor included, keeps pushing under the old epoch until the registration.
+Before the registration, a device that stored the removal seals nothing new for the relay. Content it read earlier may still go out under the old epoch, but that content is not new to a device that was a member when it was written. A device that has not learned the removal, a replaced anchor included, keeps pushing under the old epoch until the registration.
 
 ### Epoch repair
 
@@ -215,10 +216,11 @@ These outcomes stay possible:
 - A current admin can lock the space out, by removing the honest admin keys or by taking the epochs.
 - After a forced handover, members register nothing until the new anchor's first relay pass.
 - Anyone can tell the current epoch number from refusals.
+- Anyone who knows an admin public key of a space learns whether an admin counter is stale.
 - A server restored from a backup serves its old epoch until an up-to-date pass registers the newer one.
 - A member away past the window needs a direct connection. A removed device learns of its removal over one.
 
-A removed or demoted admin keeps relay admin authority until a live admin device learns the change and completes a relay pass, because only the devices hold the chain. Until then, the key can run any relay admin command: remove honest admin keys, remove the space, or take or repair the relay's epochs. A repair back to an old epoch makes lagging members seal new records the removed device can open. The anchor retires the key first, so a demoted admin can delay the space but not keep the anchor out. In a space claimed with a setup code, the key can also claim further spaces that outlive its removal. These claims halve the claiming space's storage limit, and the relay trims its oldest data above that.
+A removed or demoted admin keeps relay admin authority until a live admin device learns the change and completes a relay pass, because only the devices hold the chain. Until then, the key can run any relay admin command: remove honest admin keys, remove the space, or take or repair the relay's epochs. A repair back to an old epoch makes lagging members seal new records the removed device can open. The anchor retires the key first, so a demoted admin can delay the space but not keep the anchor out. In a space claimed with a setup code, the key can also claim further spaces that outlive its removal. While a space has claimed others, it keeps only half of its quota, and the relay trims its oldest data above that.
 
 Members of a shared space, read-only ones included, can fill it on the relay, because the relay checks only the access key. That never trims the vault that claimed the space. It can trim another shared space of the same claimant when that one is the larger.
 
@@ -245,7 +247,7 @@ By maintainer decision, internal reviews replaced an external review for anchore
 
 The member listener holds against unauthenticated LAN peers, against removed, held, or quarantined devices, and against endpoint redirection, because every connection and dial is pinned to a certificate that the log recorded. An admitted member can degrade availability within its connection budget, and it can report false endpoints, which others try last. It cannot read anything it is not already sent, or redirect another member's dials.
 
-Authorization records are the only traffic that removed and held devices receive. A held device receives no snapshot copy, person key, or managed asset. They are bounded, not refused, so a former admin can exhaust storage but cannot take authority. Removed and held devices learn the discovery keys that those records carry. Fork evidence travels with those records as signed headers without operation bodies. It exposes table ids, row keys, and value hashes, never row values.
+A removed or held device still completes the handshake, but receives only authorization records: no other operations, snapshot copy, person key, or managed asset. Its records are bounded per link and by the storage backstop, not refused, so a former admin can exhaust storage but cannot take authority. Removed and held devices learn the discovery keys that those records carry. Fork evidence travels with those records as signed headers without operation bodies. It exposes table ids, row keys, and value hashes, never row values.
 
 Accepted by design:
 
@@ -259,11 +261,11 @@ Accepted by design:
 Open follow-ups, rated medium or low and deferred:
 
 - A listener stays linkable across hourly discovery tags through its constant TLS certificate ([LAN discovery](#lan-discovery)).
-- Memory and storage held for fork evidence and for writers of unselected chains have per-peer and per-writer bounds, but no total cap.
+- Memory and storage held for fork evidence and for writers of unselected chains have per-peer and per-writer bounds, but no total cap. A removed device can still mint a bounded number of such writers.
 - A long-running coordinator stream, such as a bundle download, is not checked again after a removal.
 - Restoring a late change from an admin that is not the anchor may count the anchor's restated value as a newer edit.
 - Free disk space for the storage backstop is read only on Linux and Android.
-- An unauthenticated flood from many addresses can delay joins, kit recovery, and new setups on an anchor server. Addresses that recently authenticated keep a reserved share.
+- An unauthenticated flood from many addresses can delay joins, kit recovery, new setups, and enrolled devices on addresses the anchor server has not seen recently. Addresses that recently authenticated keep a reserved share.
 
 ## Data minimization
 

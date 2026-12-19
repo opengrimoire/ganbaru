@@ -12,7 +12,6 @@ Overview: [Sync](../sync.md).
 - At service start and after every database replacement, the service checks the writer record against the operation log. A restored or copied database, or a lost key, retires the writer and creates a successor. So one installation never signs a sequence twice.
 - A space admits at most 64 writers per device over its lifetime, and 4096 in total. Honest devices mint a successor only after a restore, a copied database, a lost key, or a clone, so the caps sit far above real use. Past a cap, the device keeps its changes locally, and status explains the limit.
 - Every enrolled installation seals its writer's first operation on its first sync pass after its enrollment arrives. So the coordinator knows the writer and can count what it applied. A device whose person key is not released yet has no writer.
-- Writers seal signed acknowledgements without changes, so peers learn their causal context. A writer whose newest operation is older than 7 days seals one as a keepalive. Acknowledgements never trigger acknowledgements, so the traffic settles.
 
 ## Device keys and key storage
 
@@ -35,6 +34,7 @@ After a key loss:
 
 - The device removes the key files and the Keystore key of the affected vault. Other vaults keep their keys.
 - An enrolled device leaves sync only when it lost its pairing key or the keys of a vault it is enrolled for.
+- A device outside sync that lost its pairing key may need Reset sync state and a restart before it can pair again.
 - A lost root secret is never recovered, so the next enrollment brings a fresh writer.
 
 ## Owner-bound rows
@@ -43,7 +43,6 @@ A row that records one device's own activity is owner-bound. Examples are a dail
 
 - Every replica holds a change from any other device as invalid, which blocks that writer's lane. An existence-only write is exempt, because it merges on its own.
 - Every late change to an owner-bound row is the removed device's own. So Settings offers only discard for it.
-- Copied installations of one device share its id and so its rows. Their writes merge as usual.
 
 ## Key epochs
 
@@ -88,7 +87,7 @@ The coordinator founds the space on its first pass with another enrolled device.
 - The pairing response carries the charter and the person public key over the pinned TLS session. The new device verifies and pins both, and refuses any other charter.
 - The anchor seals an `enroll` entry when it approves a pairing, and a `remove` entry when a device is removed.
 - Each pass repairs a crash between pairing and sequencing. It proposes an enrollment for each approved device that the log lacks, and a removal for each device this coordinator removed.
-- Pairing the same device again needs a new invitation and approval. A removed device id never enrolls again.
+- Pairing the same device again needs a new invitation and approval.
 
 Proposals wait in a device-local outbox until the selected chain holds them or the anchor rejects them finally. An admin device sends its proposals to the hub, and the anchor's pass sequences them.
 
@@ -129,7 +128,7 @@ When the anchor is lost, a forced handover needs no answer from it.
 - Only an enrolled device forces a handover. The coordinator keeps its own anchor path.
 - The user can quarantine the lost anchor with the handover. This quarantines it on this installation and proposes its removal to the new anchor.
 - A kit handover continues from the highest ranked entry where the forcing desktop is still live. That entry may lie below a stolen anchor's removal or demotion of the desktop. The new anchor then removes the old one.
-- When the log names a recovery encryption key other than the kit's, the new anchor first seals a kit-signed `recovery key` entry for the kit's key. So a key that a stolen anchor planted receives no new epoch. A recovery key made in Settings also stops working, and the confirmation says so.
+- When the log names a recovery encryption key other than the kit's, the new anchor first seals a kit-signed `recovery key` entry for the kit's key. So a key that a stolen anchor planted receives no epoch past the one already pending. A recovery key made in Settings also stops working, and the confirmation says so.
 
 A forced handover is refused before it seals anything, unless one of these holds at the entry it continues from:
 
@@ -161,7 +160,6 @@ Contests follow the pure rules in [Sync merge rules](../../algorithms/sync/READM
 - A contest resolves when a contestant signs a `yield` that names the other handover. The anchor can withdraw its objection the same way. With crossed yields, the lowest hash wins.
 - A kit handover wins every contest on its ancestry. A kit rotation that a leaked older kit contests is refused.
 - When a writer fork of the anchor lies below a contest, the anchor stops sequencing. Only a yield or the kit continues.
-- A writer with fork evidence, or a writer of a removed device, is retired. A successor that its device key certifies replaces it before it seals again.
 
 Held devices:
 
@@ -188,10 +186,9 @@ The record store:
 - A frozen contest blocks enrollment, removal, and role changes for the whole vault until a yield or the kit.
 - Any holder of a once-valid admin key, a removed admin included, can enroll puppets on its own fabricated branches. This grows the record store without bound but does not affect authority. Only founding the space again reclaims the storage.
 - A planted live member, or an admin before its removal, can push every replica to the storage backstop in about 45 minutes per connection. Recovery then needs the kit and a user action before data sync resumes.
-- Junk records can delay honest records but not reorder them. Chain walk CPU grows with the store up to the backstop.
-- Junk never stops chain selection, because a record that no valid chain reaches never raises what operations wait for.
+- Junk records can delay honest records, but never reorder them or stop chain selection. Chain walk CPU grows with the store up to the backstop.
 - An attacker can plant record hashes that no peer can satisfy. Peers keep requesting them, and they count toward the backstop.
-- The anchor key at the local head, for example a puppet admin of a stolen anchor, can send one kit record per kit proposal ahead of the honest one. This only delays the honest record.
+- The anchor key at the local head, for example a puppet admin of a stolen anchor, can draw on the kit storage reserve once per kit proposal. A record it sends ahead of the honest one takes that slot from it.
 - An honest kit record that the selected head passed loses its kit priority, which only delays it.
 - A writer can store two data operations at one sequence as fork evidence, at ever lower sequences. This grows the store only within the ingress budgets and the backstop.
 
@@ -231,7 +228,7 @@ Kit rotation:
 
 - Replacing the printed kit is a kit rotation. It needs the kit code and works on any enrolled desktop.
 - The old kit signs a `set role` that names the new kit's admin key, which moves the lineage. The new kit then signs the `recovery key` entry for its encryption key. So racing rotations with copies of one code never mix the keys of two kits.
-- After the anchor sequences both entries, the old code signs nothing and opens no later epoch.
+- One key epoch between the two entries still seals to the old kit. After the anchor sequences both entries, the old code signs nothing and opens no later epoch.
 
 Using the kit on an enrolled desktop derives the key in memory and proposes making that desktop an admin. The desktop can then take the anchor.
 

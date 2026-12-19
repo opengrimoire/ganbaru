@@ -14,7 +14,8 @@ Before the operation lanes, every session exchanges authorization records in pag
 
 - The session runs with every paired peer. Removed, held, and not yet enrolled devices get these records and nothing else. Quarantined devices get nothing.
 - A page serves first what settles authority: kit records, yields and objections, and the ancestors and certificates the peer is missing. Records of live devices come next, then the rest, which always keeps a share of each page.
-- A record gets kit or live priority only when its writer's certificate names the device key that the record or the selected chain fixes. A false claim only delays the record. Kit priority also has a fixed number of slots, so it cannot be flooded.
+- A record gets live priority only when its writer's certificate names a device live and not held at the local selected head, with the key that chain enrolls for it.
+- A kit-signed record gets kit priority only when its writer's certificate names the device key that the signed content or the selected chain fixes. A false claim only delays the record. Kit priority also has a fixed number of slots, so it cannot be flooded.
 - An envelope that is neither a record nor a certificate is kept only as fork evidence.
 
 A replica keeps asking every peer, with backoff, for the parents and certificates that its stored records reference.
@@ -216,7 +217,7 @@ Checks:
 - A proposal that the log did not settle within 8 days of its signed time lapses. The space reports it, and the person makes the change again.
 - A device that confirms a join but cannot reach the anchor asks for a signed log head through the relay (see [Sync encryption](../../architecture/decisions/sync-encryption.md)).
 
-**Admin keys.** Each shared charter names an admin key derived from its own space id. A shared space thus signs relay claims and admin passes with a key unrelated to any other space's key. A founded charter takes the parent's kit admin key and recovery keys, so the kit that opens the personal space also opens the new one.
+**Admin keys.** Each shared charter names an admin key derived from its own space id. A shared space thus signs relay claims and admin passes with a key unrelated to any other space's key. A founded charter takes the kit admin key that the parent log names at founding, and the parent's current recovery keys, so the kit that opens the personal space also opens the new one.
 
 **Reaching the anchor.** A device in a shared space whose anchor is a desktop other than the coordinator dials that desktop directly. It pins the certificate that the space's log enrolled, and names only the spaces that enroll that desktop. The endpoints come from one of these sources:
 
@@ -226,11 +227,11 @@ Checks:
 
 An anchor that none of these names is not dialed, and the space status reports it as unreachable. Records and proposals then move through the space's relay when it has one; otherwise proposals wait.
 
-Implementation gap: after another person hands the anchor over, a member learns no endpoints for the new anchor until a new invitation names it. A signed endpoint hint over the person mailbox is planned.
+Implementation gap: after another person hands the anchor over, a member learns no endpoints for the new anchor until a new invitation names it. A signed endpoint hint over the person mailbox is not implemented yet.
 
-**Anchor restore.** Each space restores on its own. While the database of an anchor desktop holds less of a space's log than it sealed, that space sequences nothing and reports why.
+**Anchor restore.** Each space restores on its own. While the database of an anchor desktop holds less of a space's log than it sealed, that space sequences nothing and reports why. A desktop that anchors the personal space also holds the shared spaces it anchors while its personal anchor is not ready.
 
-**Anchor handover.** A planned handover of the personal space also moves each open shared space that the old anchor anchors, one space per pass.
+**Anchor handover.** A planned handover of the personal space also moves each open shared space that the old anchor anchors, one space per pass. This applies only when the old anchor is a live desktop.
 
 - The new anchor proves that it holds its admin key of the space. The old anchor accepts this only for the new personal anchor.
 - Until its move completes, a space keeps its old anchor. A space that a server anchors stays with the server.

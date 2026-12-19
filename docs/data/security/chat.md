@@ -40,7 +40,7 @@ Some portable runtime values can run code, widen permissions, or redirect traffi
 - Rust stores digests of the approved values in device-local state. Every launch, probe, model refresh, and provider-file access checks them.
 - A value that this device has not confirmed is paused and listed in Settings.
 - Per-family allowlisted values and the family defaults apply silently.
-- Typed executable and provider home paths are confirmed at save or test. The dialog warns when another account owns the program or another group can write it.
+- Typed executable and provider home paths are confirmed at save or test. The dialog warns when another account owns the program or another group can write it. A path chosen in the native picker counts as confirmed through a short-lived in-memory receipt.
 - Rust always rejects arguments that duplicate managed transport options.
 
 Plaintext environment values stay valid. A value with a secret-like name shows a warning with a one-click move to the credential store, and confirmations hide it. Name matching never rejects, because it cannot tell credentials from settings like `MAX_THINKING_TOKENS`.
@@ -73,26 +73,25 @@ The provider digest of the trust record covers these paths. A path counts for ev
 
 **Claude, organizational runs.** Organizational runs (agent assignments) load no settings and no configured launch argument, because any CLI flag could widen tools, settings, or folders. Ganbaru forces these settings:
 
-- Claude's restricted mode, which refuses bypassed permissions and file access outside the working folder.
+- Claude's restricted mode, which refuses bypassed permissions and file access outside the working folder, and turns off auto memory, cross-session messaging, and cloud sessions.
 - Only the internal MCP server.
-- A built-in tool allowlist per scope. Read grants get read, search, and web tools. Edit grants add edit tools. Execute, publish, and scratch targets add the shell. Subagent tools are always denied.
+- A built-in tool allowlist per scope. Conversation and read grants get read, search, and web tools. Edit grants add edit tools. Execute, publish, and scratch targets add the shell. Subagent tools are always denied.
 - Reads and writes outside the working folder blocked, and a permission mode in which every edit, command, and web tool call reaches Ganbaru as a permission request.
 
 Ganbaru enforces these rules on organizational Claude runs:
 
 - Before the session is ready and at every turn, the driver checks that the internal server is the only MCP server and that every built-in tool is on the allowlist. Otherwise it stops the process.
 - Organizational runs never use Claude's auto mode, because its reviewer let fetches reach loopback and private addresses.
-- Ganbaru allows every web search, because searches run on the provider service. Every web fetch reaches the person, unless the person always allowed its origin (see [Remembered approvals](#remembered-approvals)). Beyond the provider API, these are the only network paths of a confined run.
+- Ganbaru allows every web search, because searches run on the provider service. Every web fetch reaches the person, unless the person always allowed its origin (see [Remembered approvals](#remembered-approvals)). A fetch whose URL is not a short http or https URL is denied. Beyond the provider API, these are the only network paths of a confined run.
 - Where the Linux command sandbox is available, every command runs under it (see [Confined shell commands](#confined-shell-commands)). Ganbaru answers a command itself only in an Approve for me or full access Build turn whose folder Git metadata is unchanged. Without the sandbox, a scope that loads the shell requires Ask for approval.
 - Ganbaru answers a Build edit itself only when the path stays in the folder and names no hidden file or folder, such as `.git` or `.claude`. Other edits reach the person.
 - Ganbaru denies a tool outside the scope, or a path outside the folder, without asking. Organizational approvals offer no session grants.
-- A publish target reaches its remote only through the push request host tool (see [Internal MCP host tools](#internal-mcp-host-tools)).
 
 User settings, `apiKeyHelper`, and settings `env` do not apply to organizational runs. Ganbaru copies only an allowlist from the user settings file: display keys such as language and thinking summaries, and type-checked `env` variables that shape thinking, output limits, timeouts, compaction, or telemetry. Variables that change models, credentials, endpoints, tools, or the shell never join. Credentials come from the Claude configuration directory or the instance environment.
 
 Agent launches need Claude Code 2.1.314 or newer. Ganbaru refuses an older CLI for agents and shows an update hint, while direct threads keep the family minimum. Confined commands need Claude Code 2.1.325 or newer. Below it, commands stay unconfined under Ask for approval, and other safety modes are refused for a scope that loads the shell.
 
-**Codex.** Codex loads project configuration, hooks, and rules only for folders that its own configuration trusts by path, worktrees included. So a restricted launch in a folder with a `.codex` entry marks the launch directory untrusted for that launch only. It never changes the user's Codex configuration. Folders without `.codex` keep Codex's own trust.
+**Codex.** Codex loads project configuration, hooks, and rules only for folders that its own configuration trusts by path, worktrees included. So a restricted launch in a folder with a `.codex` entry marks the launch directory untrusted for that launch only. It never changes the user's Codex configuration. Folders without `.codex` keep Codex's own trust. MCP status reads without a live session start restricted rather than asking.
 
 Organizational Codex runs follow these rules:
 
@@ -107,9 +106,9 @@ Organizational Codex runs follow these rules:
 
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
-- They need an owned local server with OpenCode 1.19.5 or newer, which then ignores project permission rules, MCP servers, plugins, and tools. The user's own global plugins still load.
+- They need an owned local server with OpenCode 1.19.5 or newer, which then ignores project permission rules, MCP servers, plugins, and tools. Formatters and language servers are off. The user's own global plugins still load.
 - Session permission rules deny everything first. Reads stay allowed. An edit grant allows edits in the folder, asks under a hidden path, and denies `.git`. Internal host tools ask unless pre-approved. Other tools outside the scope stay denied, without asking and without session grants.
-- Web searches run unasked. Every web fetch asks the person.
+- Web searches and fetches follow the Claude rules above.
 - Only execute, publish, and scratch targets load the shell. Commands run as [Confined shell commands](#confined-shell-commands) describes, and without the sandbox they require Ask for approval.
 - Provider commands are sent as plain text, because their templates can run commands.
 
@@ -217,11 +216,9 @@ The policy of a confined command:
 - It writes only the working folder, `/dev/null`, and a private temporary directory that is also its home. It has no network.
 - It executes system programs, the working folder, and toolchains on `PATH`, and reads `/etc` and `/proc`.
 - Toolchain homes such as Cargo and pnpm stay read-only, because a later unconfined build would run what a command wrote there. So offline builds work and installs fail. Cargo registry credentials stay unreadable.
-- A toolchain home or `PATH` entry that overlaps the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out.
+- A toolchain home that is, holds, or lies inside the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out. A `PATH` entry that contains the home directory or the folder is dropped.
 - The environment is cleared to `PATH`, the temporary home, locale and terminal variables, and the agent's variables. No loader variable reaches the helper.
 - Read and edit grants get no terminal. Under Ask for approval, Ganbaru holds each command and asks the person.
-
-Grok claims publication only through the push request host tool, because confined commands have no network.
 
 The read list is the confidentiality boundary. The Grok process reads the system trees, the working folder, and its own Grok home (`GROK_HOME`, or `~/.grok`). It never reads the home directory, `~/.ssh`, the vault, the app config directory, or the homes of other providers. Because the whole Grok home is readable:
 
@@ -232,7 +229,7 @@ A Grok instance with an `XAI_API_KEY` launches with a private, empty Grok home u
 
 A confined command can still write `.git` in the folder and plant a hook or configuration that a later Git run executes. Ganbaru detects this but does not prevent or revert it:
 
-- Ganbaru checks the folder's Git configuration and hooks before and after each command and file write. On a change, it ends the turn and the session and reports the change in the thread.
+- Ganbaru checks the folder's Git configuration and hooks before and after each command, and after each file write. On a change, it ends the turn and the session and reports the change in the thread.
 - Internal Git runs never execute hooks, and the changed configuration no longer matches the folder's trust record (see [Git and hosted CLIs](#git-and-hosted-clis)).
 - Nested repositories are not watched. A folder whose Git metadata is too large to check cannot open a command session.
 
@@ -243,7 +240,6 @@ Known limits:
 - Grok transcripts of other folders and command lines of other processes stay readable.
 - A confined session cannot save a refreshed browser login, because that needs create rights on the whole Grok home. The login may then need a new sign in. An `XAI_API_KEY` on the instance avoids this.
 - The version check and the helper probe run unconfined.
-- A gitfile that points outside the folder leaves Git unusable in confined commands.
 
 The boundaries are enforced in source and covered by tests against a live helper. A real Grok turn has not yet confirmed file reads and writes through the callbacks, a confined command, the blocked network from commands, `.git` detection end to end, or whether Ask mode prompts twice for one command.
 
@@ -329,7 +325,7 @@ Once the asking turn has ended, the card on a desktop offers Push and Push and d
 - The asking run works for this person's own request, never for work another person asked for.
 - The channel's effective access is still Ask before commands or Work on their own.
 
-Any mismatch or failure leaves the request open for a person and pushes nothing. Only Rust mints an approval, after a person's confirmed push, and triggers refuse an approval row whose approver is not a person. Lowering the channel's access below Ask before commands, or removing or archiving the agent, revokes the matching approvals. The channel's Agents section lists them for a person to revoke.
+That push passes the same checks as a confirmation. Any mismatch or failure leaves the request open for a person and pushes nothing. Only Rust mints an approval, after a person's confirmed push, and outside sync apply, triggers refuse an approval row whose approver is not a person. Lowering the channel's access below Ask before commands, or removing or archiving the agent, revokes the matching approvals. The channel's Agents section lists them for a person to revoke.
 
 Confirming pushes only when the request is open, the run's authorization still grants publish on that folder, and a fresh read names the same commit, branches, push URL, and configuration digest. A run whose Git metadata guard tripped never opens its request.
 
@@ -337,7 +333,7 @@ An agent sandbox has neither the person's Git identity nor their signing keys, s
 
 The push never forces and sends no tags or submodules. It runs no hook or fsmonitor, not even the person's global hooks, since they would run in a folder the agent wrote. Repository configuration never chooses programs.
 
-One device never pushes the same request twice. Two devices that confirm at the same moment are not serialized, but the second push changes nothing or is refused, because the push never forces.
+One device never pushes the same request twice.
 
 ### Remembered approvals
 
@@ -354,7 +350,7 @@ The choice is refused when no rule can be derived. Ganbaru records the rule only
 
 Remembering records the channel's effective access at that moment. The rule lapses once that access ranks lower, or when the agent leaves the channel or is archived. A matching request is answered with the provider's allow once option, never a session grant. A failure leaves the request open for a person and never denies it.
 
-Only a person creates a rule: triggers refuse a row whose approver is not a person. The channel's Agents section lists the rules for a person to revoke. Enrolled phones see only the existing choices.
+As for push approvals, only a person creates a rule, and the channel's Agents section lists the rules for revocation. Enrolled phones see only the existing choices.
 
 A rule never answers a request in work another person asked for. In a shared conversation, standing push approvals and remembered approvals lapse, because the owner's personal channel row that recorded them cannot follow a grant.
 
@@ -383,15 +379,7 @@ Ingestion bounds provider event size, nesting, sequence, identifiers, and payloa
 
 Diagnostics keep only identifiers, the event type, and protocol labels that match a strict grammar, never an absolute path or URL. Any other label becomes a fixed marker, so prompts, tool output, or authorization values cannot reach diagnostics. Provider environments and credentials are never captured. Persisted errors explain the application boundary without becoming a second transcript of sensitive provider output.
 
-Projection changes commit before the frontend is notified, and notifications carry identity and invalidation data, not unbounded payloads.
-
-An enrolled phone reads the live execution of desktop work only from that desktop, over the pinned mutual TLS listeners of LAN sync, as the [exchange](../sync/exchange.md#chat-live-reads-and-approvals) describes.
-
-- The desktop admits each read against the selected log and its own quarantine, and serves only work it executes.
-- A page holds only presentation fields of the newest run's turn with bounded text. It never holds approval, question, or secret requests, provider, environment, or folder data, or changed files.
-- The phone validates every page, keeps it only in memory while the thread is open, and renders it read-only.
-
-A phone may also answer an approval of that work with Allow once, Deny, or Cancel turn. The desktop resolves it only when the request is open on the newest run, through its own approval checks, never with session grants or edited tool input. The phone offers Allow only beside the whole concrete subject.
+An enrolled phone reads the live execution of desktop work only from the executing desktop, over the pinned mutual TLS listeners of LAN sync. A page never holds approval, question, or secret requests, provider, environment, or folder data, or changed files, and the phone keeps it only in memory while the thread is open. The phone may answer an approval of that work with Allow once, Deny, or Cancel turn, and the desktop resolves it through its own approval checks, never with session grants or edited tool input. The [exchange](../sync/exchange.md#chat-live-reads-and-approvals) owns this contract.
 
 Daily agent usage summaries replicate counts and dates only, never prompts, provider payloads, or costs. Each summary is signed by the device that counted it, so one device cannot rewrite another device's usage.
 
@@ -407,7 +395,7 @@ Attachment import refuses symlink sources, unsupported types, invalid text, trav
 - Metadata stores the managed relative identity, not the source path. Synced references name only a digest and content type.
 - A received attachment file must match the referenced digest, size, and type before it is published.
 
-Message, draft, and queued references own retention. Permanent deletion queues cleanup after a one-day grace period, and cleanup rechecks references before it removes anything.
+Message, scheduled message, draft, and queued references own retention. Permanent deletion queues cleanup after a one-day grace period, and cleanup rechecks references before it removes anything.
 
 Attachment bytes are vault content, not working-folder files, so viewing them needs no folder binding. A listing names its working folder and refuses attachments from another one. When human members arrive, attachment reads must also apply the channel audience.
 
@@ -421,7 +409,7 @@ Loopback targets (`localhost`, `127.0.0.0/8`, and `::1`) are local development s
 
 - Navigation stays within the opened origin, and preview pages cannot open new windows.
 - Each thread keeps a loopback origin allowlist by scheme and port, because another local port is another service, such as a database console. A page or the model that reaches an unlisted loopback origin is blocked until the user approves it in the Browser panel.
-- Hosts that Tauri uses for its own protocols on Windows, such as `tauri.localhost`, are always rejected.
+- `.localhost` subdomains on the default port, which Tauri uses for its own protocols on Windows (such as `tauri.localhost`), are always rejected.
 - App documents refuse framing, so a previewed page cannot frame the app.
 - App commands are granted only to the app's own webviews, never to preview webviews.
 
@@ -430,8 +418,6 @@ Model preview tools act only on loopback pages or on external origins that the u
 - Every call checks the tab's live URL, its allowance, and the last loaded document, so a navigation in flight never exposes the page it leaves.
 - For pages the model may not use, status reads show only scheme and host.
 - Origin grants are exact scheme, host, and port, stored device-locally per thread, and revocable in Chat permission settings.
-
-Snapshots and waits read the page only through a hook that runs before page scripts, so a page cannot patch built-in functions to break a result. Without the hook, the call fails.
 
 Preview pages have network access, so the preview tools are a network path out of a provider sandbox. When the turn's sandbox denies network access, the first preview tool call asks the user once per native session from the Browser panel. Until the user allows it, the call returns a waiting-for-approval error to the model.
 
@@ -447,10 +433,10 @@ Known limits: a dialog during the first page load can race the handlers. macOS h
 Webview identity, port, generation, navigation events, screenshots, recordings, and cleanup are tied to the owning thread and target, so a stale preview cannot emit current events.
 
 - Opening a tab whose id another thread owns is refused.
-- Page titles and URLs, browser artifacts, model resizes, and captures are bounded. Model screenshots have a daily quota per thread.
+- Model screenshots have a daily quota per thread.
 - Cookies, local storage, and authenticated browsing are not imported into provider context.
 
-Preview webviews never share web data with the app's own webviews or with another working folder. Each working folder gets a persistent data directory under the app config directory, never inside the vault. Unbinding or removing the folder, or Clear preview data in Chat permission settings, deletes that data. On Linux, each previewed folder costs one WebKit network process until exit.
+Preview webviews never share web data with the app's own webviews or with another working folder. Each working folder gets a persistent data directory under the app config directory, never inside the vault. Unbinding or removing the folder, or Clear preview data in Chat permission settings, deletes that data.
 
 ## Git and hosted CLIs
 
@@ -458,9 +444,9 @@ Every Git and hosted CLI spawn goes through one hardened runner with a deadline,
 
 - Internal runs (status, listings, diffs, checkpoints, restores, probes) never execute hooks, fsmonitor, or signing, and never use the `ext` transport.
 - User-initiated commands in trusted folders apply repository configuration and hooks exactly as the user's terminal does.
-- In untrusted folders, the user's global value or a neutral value replaces every program that local, worktree, or submodule configuration defines, such as pagers, editors, diff tools, filters, credential helpers, SSH commands, and proxies. System and global configuration stays, so results match the terminal.
+- In untrusted folders, the user's global value or a neutral value replaces every program that local, worktree, or submodule configuration defines, such as pagers, editors, diff tools, filters other than standard LFS, credential helpers, SSH commands, and proxies. System and global configuration stays, so results match the terminal.
 
-Hosted CLIs (`gh`, `glab`, `az`) run from a private empty directory, so repository content cannot steer them. They accept only a repository that a configured remote of the folder points at, so the user's sign-ins act only on the folder's own repository.
+Hosted CLIs (`gh`, `glab`, `az`) list and view change requests from a private empty directory, so repository content cannot steer them. Creation and checkout run in the folder with the same Git hardening. Hosted CLIs accept only a repository that a configured remote of the folder points at, so the user's sign-ins act only on the folder's own repository.
 
 Push, pull, and fetch accept only configured remotes and plain branch names. A request therefore cannot redirect to a URL or force-push through a refspec. Error output reaches the webview only after control characters, bidirectional characters, and URL credentials are removed, and it is bounded.
 
@@ -477,7 +463,7 @@ Trust decisions follow these rules:
 - Every run recomputes the Git digest. A mismatch with the trusted digest runs untrusted.
 - Settings shows each folder's trust and can revoke or grant it. Rebinding to a different path or repository and unbinding clear the record.
 
-Edits to repository metadata (`.git` at any depth) are never approved automatically outside full access, because they can change what later Git runs execute. Each provider's rule is in [Project provider configuration](#project-provider-configuration). Direct Claude runs prompt for its protected paths, and the Codex workspace sandbox keeps `.git` read-only.
+Edits to repository metadata (`.git` at any depth) are never approved automatically outside full access, because they can change what later Git runs execute. Direct Claude runs prompt for its protected paths, and the Codex workspace sandbox keeps `.git` read-only.
 
 ## Checkpoints and restore
 
@@ -487,7 +473,7 @@ Stored checkpoint rows travel with the vault. Before use, every object ID a row 
 
 Checkpoint indexes, review stores, and source-control working directories live in new, randomly named temporary directories that only the current user can access. Another local user can neither read them nor pre-create or redirect them.
 
-Working tree review and source-control responses have size bounds, so a large repository or hostile server cannot exhaust memory.
+Working tree review and source-control responses have size bounds, so a large repository or hostile server cannot exhaust memory. Review lists a file over 64 MiB as too large to review, and whole-file actions stay available.
 
 The files recorded for its turn decide whether a finished assignment is ready for review. In a Git folder, they include the post-turn checkpoint diff, so a provider cannot skip review by omitting changed files. That diff covers the whole folder, so concurrent edits by others can also mark work for review. Folders without Git rely on the files the provider reports.
 

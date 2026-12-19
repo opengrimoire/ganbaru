@@ -7,11 +7,11 @@ This document covers persisted domains that do not need their own schema page. M
 Quick notes are structured SQLite data, not Markdown files. A note has a stable identity, rich text as normalized text runs, appearance, lifecycle state, an optional tag, and an order key. Rendered HTML is never canonical. [Quick notes](../../features/quick-notes.md) owns user behavior.
 
 - **Order.** Notes and tags sort by order key, then id. Placing a note writes only its own key.
-- **Tags.** A tag's identity is independent of its name. Names are unique without regard to case. The nine-tag cap is a local create rule only, so merges can leave more tags, and they all stay visible. Deleting a tag clears it from its notes in the same transaction.
+- **Tags.** A tag's identity is independent of its name. Names are 1 to 40 characters and unique without regard to case. The nine-tag cap is a local create rule only, so merges can leave more tags, and they all stay visible. Deleting a tag clears it from its notes in the same transaction.
 - **Trash.** Notes trashed more than seven days ago are hidden and then purged. The purge is an ordinary deletion, so an edit made elsewhere to a purged note becomes a recovery entry.
 - **Images and recordings.** A note holds up to 24 image and 10 recording references. Bytes are content-addressed files under `assets/quick-notes/`, shared by every note that names them. Each list syncs as one register, so concurrent edits conflict instead of mixing.
 - **Checklists.** Each item is one replicated row, so items merge field by field. A save applies only the editor's own changes and keeps other writers' changes.
-- **Reminders.** A note holds up to 32 reminder times, one immutable row each. Rows of one note at one time count as one reminder, because two devices can add the same time. Reminders of trashed notes do not fire. Copies and recovered notes start without reminders.
+- **Reminders.** A note holds up to 32 reminder times, one immutable row each. Rows of one note at one time count as one reminder, because two devices can add the same time. Reminders of trashed notes do not fire until a restore, and archived notes keep firing. Copies and recovered notes start without reminders.
 - **Revision.** The optimistic revision is local to each replica and changes only with content and lifecycle.
 
 A window is never the only copy of a note. Windows, and changes from other devices, update through canonical writes and invalidation.
@@ -20,11 +20,11 @@ A window is never the only copy of a note. Windows, and changes from other devic
 
 Themes and token values live in SQLite as structured data. Built-in themes have stable identities, and a custom theme never changes a built-in row. Import validates format, token keys, value types, size, and identity before it writes. [Themes](../../features/themes/README.md) owns token rules and theme selection.
 
-- **Selection.** The active theme ID is a device preference, and the quick-toggle light and dark pair is a portable preference. A missing selected theme falls back to the quick-toggle theme without a write, so the selection returns when the theme does.
+- **Selection.** The active theme ID is a device preference, and the quick-toggle light and dark pair is a portable preference. A device without a saved active theme uses the quick-toggle theme that matches the system color scheme. A missing selected theme falls back to the quick-toggle theme without a write, so the selection returns when the theme does.
 - **Invalid rows.** Load skips a stored theme whose rows fail validation but keeps it in the database until a valid version replaces it.
 - **Load failure.** When stored themes fail to load at startup, the app opens on the built-in themes and restores the saved selection on a later success.
 
-Themes replicate with their token and palette rows. Seed rows are immutable after insert. A theme ID names no built-in theme, and sync refuses any other key.
+Themes replicate with their token and palette rows. Seed rows are immutable after insert. A theme ID is a slug of at most 64 bytes that names no built-in theme, and sync refuses any other key.
 
 ## Music
 
@@ -50,13 +50,13 @@ Music separates canonical library identity from source location and playback sta
 ### Device links and soundscapes
 
 - Local root and soundscape layer file paths are device-local app state, never vault rows.
-- `music_root_device_links` records which devices link a folder to each root. Only that device writes its row. Unlinking keeps the row, because a deleted derived key cannot be written again.
+- `music_root_device_links` records which devices link a folder to each root. Each device writes only its own rows. Unlinking keeps the row, because a deleted derived key cannot be written again.
 - A context assignment that plays a soundscape names exactly one preset. Preset references are not foreign keys, so a removed preset stays an explicit unavailable reference.
 - A restored automatic soundscape selection never starts output after a restart; that needs a fresh native Focus phase decision.
 
 ### Sync
 
-Music tables replicate as listed in [Table classes and domains](../sync/replication.md#table-classes-and-domains). Rows keyed by a pair of ids use a key derived from that pair, so a removal and a concurrent add settle on one row. For a YouTube item, resolved metadata beats a placeholder.
+Music tables replicate as listed in [Currently replicated](sync.md#currently-replicated). Rows keyed by a pair of ids use a key derived from that pair, so a removal and a concurrent add settle on one row. For a YouTube item, resolved metadata beats a placeholder.
 
 ### Import, export, and sessions
 
@@ -69,8 +69,9 @@ Native session checkpoints are keyed by device. They hold portable item and memb
 Portable rules are rows in replicated tables. Browser, desktop, and Android have separate settings and rules, because each surface can carry a different intent.
 
 - **Settings.** One row per vault. Each switch merges on its own, so concurrent toggles of different switches all survive.
-- **Category rules.** A built-in category has a row only when toggled away from its default.
+- **Category rules.** A built-in category has a row only when toggled away from its default. Custom categories are rows, and their hosts are host rules scoped to the category.
 - **Host and app rules.** Rules are keyed by content, so a removed rule can be added again on another device.
+- **Usage limits.** A limit and its entries merge as one value.
 - **Usage totals.** One row per device, source, and local date. Only its device writes it, seconds merge by maximum, and rows are never deleted. A later timezone change never reassigns past usage.
 - **Usage samples.** A local table: each device's usage journal, from which it derives its totals.
 - **Block events.** Events replicate with their Focus run and go with it. Each event keeps an immutable rule snapshot.
@@ -83,9 +84,9 @@ Device-local state supports enforcement but never replaces portable policy.
 
 - **Snapshots.** Runtime and budget snapshots derive from the persisted rules and accepted usage. Their fingerprints are admission checks, not policy.
 - **Spools.** The desktop app spools usage batches, and the browser host spools block events with the redacted host only. An item leaves its spool only after the vault commits it, and the vault records each item once. The vault drops an item that validation refuses, and keeps the batch on any other error.
-- **Android Guardian journal.** It records usage and its observation checkpoint in one transaction. A full journal rejects new evidence without advancing the checkpoint.
+- **Android Guardian journal.** It records usage and its observation checkpoint in one transaction. A full journal rejects new evidence without advancing the checkpoint. Rows from another vault stay pending until that vault is active again.
 
-Limits add the totals of other devices to this device's journal and pending evidence, counting each once ([Distraction rules, usage, and block events](../sync/replication.md#distraction-rules-usage-and-block-events)). Inconsistent or oversized evidence fails explicitly instead of publishing a truncated total.
+Limits add the totals of other devices to this device's journal and pending evidence, counting each once ([Distraction rules, usage, and block events](../sync/replication.md#distraction-rules-usage-and-block-events)). Inconsistent or oversized evidence fails explicitly instead of publishing a truncated total. A vault or configuration change revokes the old native publication before the new one becomes visible.
 
 ## Profile and managed icons
 
@@ -97,7 +98,7 @@ Profile metadata is a set of portable preferences in `vault_preferences`, one ca
 
 - **Local identity.** One row with the person public key, written once and never changed or deleted. It travels only with snapshots.
 - **Card.** One row with the current card nonce and revision. Regenerating the card keeps existing contacts working, and earlier cards stop admitting requests.
-- **Contacts.** Rows keyed by the contact's public key, with a state of active, removed, or blocked, and two trust scopes. The last verified card pins their encryption key and mailbox, and a newer card with another encryption key is refused. Removal keeps the row with no trust, so it merges with concurrent edits. Blocking drops later requests from that key silently.
+- **Contacts.** Rows keyed by the contact's public key, with a state of active, removed, or blocked, and two trust scopes with optional expiry. The last verified card pins their encryption key and mailbox, and a newer card with another encryption key is refused. Removal keeps the row with no trust, so it merges with concurrent edits. Blocking drops later requests from that key silently.
 - **Contact requests.** Rows in either direction with the peer's signed card and expiry. Two devices can each hold a pending request for one person, so readers take the newest.
 
 Contacts and requests carry a revision, and every mutation names the revision it expects. Contacts, requests, and the card replicate between enrolled devices.

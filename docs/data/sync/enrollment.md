@@ -38,7 +38,7 @@ At startup, the app replaces a lost identity only when every vault the installat
 
 Memberships are device-local and recorded per vault. Only the enrolled devices of the active vault count, so a new or switched vault starts with no other devices. Enrolling a device under another vault replaces its earlier membership.
 
-Device labels follow the display text rule in `ganbaru-contacts`, which person names share. Enrollment rejects an invalid label before it spends the invitation. On load, the app repairs a stored label that fails the rule, because labels are unsigned display data. The user can rename any device in Settings > Sync, as a portable preference that wins over the enrolled label on every device.
+Device labels follow the display text rule in `ganbaru-contacts`, which person names share. Enrollment rejects an invalid label before it spends the invitation. On load, the app repairs a stored label that fails the rule, because labels are unsigned display data. If the saved pairing state still does not load, adding devices is disabled for that run with a visible reason, and the vault stays writable. The user can rename any device in Settings > Sync, as a portable preference that wins over the enrolled label on every device.
 
 Every invitation, copy request, and archive declares the LAN sync protocol and a fingerprint of the embedded SQLite migration set. A mismatch is rejected before snapshot preparation, with a request to update both devices. Equal package versions do not prove an equal data format, so versions serve only diagnosis.
 
@@ -82,7 +82,7 @@ The archive carries only the documented vault layout:
 - User Git actions and provider launches follow the device-local, digest-keyed folder trust in [Chat security](../security/chat.md#git-and-hosted-clis). Unchanged content asks nothing, and changed or new content asks once.
 - These stay device-local: external music and project folders, credentials, executable and provider paths, operating-system permissions, the active-vault pointer, device keys, pairing records, live process state, Chat provider configuration, and runtime approvals.
 
-An enrolled device writes its copy whether or not the coordinator is reachable. A phone starts its first copy as part of joining, after the user confirms the replacement of a vault that holds data. Otherwise a copy never starts by itself, because it replaces the vault in use. After activation, Android rebuilds Calendar notification schedules and republishes distraction rules. A whole-vault copy is an explicit operation and never replaces incremental sync.
+An enrolled device writes to its copy whether or not the coordinator is reachable. While its copy is missing, the device reports that it needs a first copy. A phone starts its first copy as part of joining, after the user confirms the replacement of a vault that holds data. Otherwise a copy never starts by itself, because it replaces the vault in use. After activation, Android rebuilds Calendar notification schedules and republishes distraction rules. A whole-vault copy is an explicit operation and never replaces incremental sync.
 
 ## Replacing and recovering vaults
 
@@ -99,7 +99,7 @@ On Android:
 - A vault other than the synced one is first written as a portable backup into an app-private replaced-vault set. The set keeps the two newest backups.
 - When that backup cannot be written, the enrollment is refused. The device discards the replaced folder only after the backup is written.
 - Settings > Sync lists the backups with Restore, Export to Downloads, and Delete. Restore is refused while the phone is enrolled.
-- Export seals the copy as an encrypted backup to the recovery kit of the vault in use, so the plaintext never leaves app-private storage. Export is refused until that vault has a kit.
+- Export seals the copy as an encrypted backup to the recovery kit of the vault in use, so the plaintext never leaves app-private storage. Another device restores it with that kit as an independent copy. Export is refused until that vault has a kit.
 - An untouched starter vault from first-use onboarding is replaced without a backup. Only native code decides this.
 
 Once the synced vault is active, enrollment is scoped to its vault id. While another vault is open, the device neither receives nor serves copies, so switching vaults pauses enrollment and does not retarget it.
@@ -108,9 +108,9 @@ Every device keeps what a copy replaced:
 
 - When an activation replaces the same vault, its database moves into the device-local `.database-rollbacks/` set as a bounded replacement copy.
 - A replacement is flagged when it holds less than half of the data it replaces, once the previous vault holds at least a megabyte. The replacement is still accepted.
-- A flagged copy keeps the whole previous vault, and a startup notice offers a one-action restore in Settings > Sync. Ordinary replacements never push flagged copies out.
+- A flagged copy keeps the whole previous vault, and a startup notice offers a one-action restore or a dismissal in Settings > Sync. Ordinary replacements never push flagged copies out, and dismissed flagged copies age out after a month.
 - Restoring replaces only the database of this device, as a backup restore does. A live database that the app cannot read does not block a restore.
-- An active anchor with other live devices cannot restore a copy whose authorization head differs from its live head, because members already follow entries the copy lacks. [Restored anchor](authority.md) owns the full rule.
+- An active anchor with other live devices cannot restore a copy whose authorization head differs from its live head, because members already follow entries the copy lacks. [Restored anchor](authority.md#restored-anchor) owns the full rule.
 - A member, a sole device, or an anchor whose head is unchanged restores freely. Its own proposals survive in the device-local outbox and are sequenced again.
 - A failure to measure or retain never deletes data. The device keeps the previous folder as a visible sibling instead.
 
@@ -136,7 +136,7 @@ The receiver does not trust the sender of a copy with the authorization log. It 
 - Otherwise, the charter of the live vault.
 - For a recovery through a server, the charter the recovery enrolled under.
 
-A recovery through a server is also bound to the recovery kit. The server must answer with the kit's keys from its log before the device discloses the kit's admin key, and the copy opens only when its log names the kit the same way. This stops a server that did not know the kit before this attempt, not one that already learned its public keys.
+A recovery through a server is also bound to the recovery kit. The server must answer with the kit's keys from its log before the device discloses the kit's admin key, and the copy opens only when its log names the kit the same way. So the copy opens only from a log that knew the kit's public keys before this attempt. This does not stop a server that already learned those keys.
 
 Other admission rules:
 

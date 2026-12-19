@@ -70,7 +70,6 @@ Scratch generations have logical identity, ownership, lifecycle, provenance, and
 Daily agent usage replicates one row per executing device, agent, and local date. The row key includes the device, so only that device writes it.
 
 - Counted tokens, working seconds, and run count only grow, and they merge by maximum.
-- Each run records what it already added, so a flush counts nothing twice.
 - Reads sum the devices for each day within the last 90 local days.
 
 ### Provider status
@@ -95,7 +94,7 @@ Resource IDs and references are not grants. Every privileged service resolves cu
 
 Participants, AI agents, and agent policy revisions replicate. An agent records its provider family. A line or model agent has an id derived from the family and its line or model, and a named agent has a random id.
 
-Policy revision rows are immutable and hold the model selection and provider options. An agent points to one revision, and concurrent model edits keep one pointer. New work uses that revision, else the model that the provider's catalog recommends. An agent holds no role, instructions, safety mode, or home device.
+Policy revision rows are immutable and hold the model selection and provider options. An agent points to one revision, and concurrent model edits keep one pointer. New work uses that revision while it belongs to the agent, else the model that the provider's catalog recommends. An agent holds no role, instructions, safety mode, or home device.
 
 A participant's `archived_at` turns the agent off. `hidden_at` marks a used named agent that a person removed. A hidden agent is always off, and turning an agent on clears both.
 
@@ -242,7 +241,7 @@ Any device can settle an assignment or cancel a scheduled message. Concurrent st
 4. Ready for review.
 5. The rest.
 
-The review outcome, reviewer, and review time exist only on completed work, and a table constraint holds that rule. The executing device stops a run whose assignment settled or was deleted on another device.
+The review outcome, reviewer, and review time exist only on completed work, and a table constraint holds that rule. The executing device stops a run whose assignment settled or was deleted on another device. A run that a provider usage limit ends fails its assignment, and the replicated failure carries the reported reset time.
 
 An assignment freezes the model selection and the joined vault, project, and channel instructions that it starts with. A continuation copies them unless its trigger switches the model with `/model`. The executing device records the display name of the model that ran, so a reply thread can name it after the catalog drops it.
 

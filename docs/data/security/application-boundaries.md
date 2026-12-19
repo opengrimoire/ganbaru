@@ -14,7 +14,7 @@ Application commands are also ACL-checked: a webview can call only the commands 
 
 No webview can create windows or webviews. To detach a tab, the webview asks Rust, which accepts only a tab window of the app root with bounded parameters.
 
-URL opening uses an allowlist of product destinations on both platforms, not arbitrary web addresses. Feature-owned native commands, such as Notes hyperlink opening, check their own URLs and do not widen this allowlist.
+URL opening uses an allowlist of product destinations on both platforms, not arbitrary web addresses: the repository, releases, license, icon and sound attributions, and the Notion authorization guide on desktop. Feature-owned native commands, such as Notes hyperlink opening, check their own URLs and do not widen this allowlist.
 
 The capability files in `apps/client/src-tauri/capabilities/` are authoritative for exact grants. Do not copy the permission list into documentation.
 
@@ -83,13 +83,13 @@ File permissions on Unix:
 
 The active vault path is configuration, not a hardcoded Documents location. Managed child paths are derived below the validated active root.
 
-Rust fixes which database each process serves when the frontend first asks: the vault, or on desktop the isolated benchmark database during a pending benchmark relaunch. The choice holds until the process exits. Rust checks every command against it, so a webview cannot switch databases or reach the other one. Rust-owned runtimes always open the vault.
+Rust fixes which database each process serves when the frontend first asks: the vault, or on desktop the isolated benchmark database during a pending benchmark relaunch. The choice holds until the process exits. Rust checks every command against it, so a webview cannot switch databases or reach the other one. Rust-owned runtimes always open the vault, and benchmark fixture commands write only the benchmark database of a benchmark process.
 
 ## Managed assets
 
 Profile images, project images, Chat attachments, Notes assets, and browser artifacts live in feature-owned managed locations. Before it copies a file, import validates the source type, size, content signature, path identity, and symlink status. Media and PDF types come from container signatures, not only extensions. Files that the user chose in a native picker can be links. Import references and managed vault files are read only when the final path component is not a link.
 
-Rust stores a managed relative path only after normalization, so an arbitrary external path never becomes a managed asset. Cleanup rechecks live references before deletion. A webview can request deletion only of files that the user is replacing, and Rust refuses a file that the vault still references.
+Rust stores a managed relative path only after normalization, so an arbitrary external path never becomes a managed asset. Cleanup rechecks live references before deletion. A webview can request deletion only of files that the user is replacing. Rust deletes a project image only when this process wrote it and the vault database no longer mentions it, and it never deletes the saved profile image.
 
 Errors do not echo absolute source paths without need.
 
@@ -98,13 +98,13 @@ Errors do not echo absolute source paths without need.
 Quick note images and recordings are content-addressed: a file name is the SHA-256 of its bytes plus the extension of its detected type, and every read verifies the bytes against the name.
 
 - A device accepts only files that pass their class check, so a forged or damaged file cannot pass as one that a note references.
-- A device writes a file from another device only after its bytes match the digest, type, and size of a reference. [Sync](../sync.md) owns the transfer checks.
+- A device writes a file from another device only after its bytes match the digest, type, and size of a reference. [Managed assets in exchange](../sync/exchange.md#managed-assets-in-exchange) owns the transfer checks.
 - The coordinator accepts uploads only from authenticated enrolled devices, with one bounded pending upload per device, and applies the same verification.
 - An enrolled device can therefore add, at most, verified but unreferenced files, which cleanup removes.
 
 A daily cleanup deletes only content-addressed files that no live row, open conflict, or recovery entry references, and that no transfer touched for a day. A file imported for an unsaved draft therefore survives until the draft is saved.
 
-On Linux, a desktop command reads pasted images from the system clipboard, because WebKitGTK leaves them out of paste events. Dropped files are imported from the paths that the operating system delivered, never from webview paths. Both go through the same validation.
+On Linux, a desktop command reads pasted images from the system clipboard, because WebKitGTK leaves them out of paste events. It reads only images, within the Quick note image limits. Dropped files are imported from the paths that the operating system delivered, never from webview paths. Both go through the same validation.
 
 A recording must be a WebM, Ogg, or MP4 audio container of the type that its reference names, within 24 MiB. Audio is captured only while the recorder shows that it is recording.
 
@@ -127,7 +127,7 @@ iCalendar import bounds file size, component and property counts, nesting, text 
 
 Recurrence expansion has a hard occurrence guard and a requested date window. A malformed or unsupported rule returns a controlled result and does not consume unbounded CPU or memory.
 
-Notification payloads and platform callbacks are untrusted. They identify a bounded application action, and Rust repeats authorization and current-state validation before any change. Desktop notification text is bounded plain text, escaped where the server reads markup, so vault text never renders as links, images, or formatting.
+Notification payloads and platform callbacks are untrusted. They identify a bounded application action, and Rust repeats authorization and current-state validation before any change. Desktop notification text is bounded plain text, escaped where the server reads markup, so vault text never renders as links, images, or formatting. Only a fixed number of notifications wait for an action at once; past that limit, notifications still show, but without action buttons.
 
 ## Pomodoro overlays and enforcement
 
@@ -145,19 +145,20 @@ Desktop Music uses an ephemeral loopback service for selected local media and th
 - Per-process random tokens protect the routes. The service never logs, persists, or returns them in errors.
 - The YouTube page token never authorizes media, because YouTube's player script can read it. Media URLs carry their own token and unpredictable IDs.
 - Media responses send no CORS headers.
+- The page posts messages only to the exact app origin where it can be named, and gives YouTube only its origin as the widget referrer.
 
 The server accepts a small bounded HTTP subset. Authorized media streams have their own connection budget, so a local process without the media token cannot starve playback. Responses disable caching and MIME sniffing and apply a route-specific CSP: media and text routes deny active content, and YouTube routes permit only the origins that the embedded player requires.
 
 ## Privileged Linux helpers
 
-Linux packages install two root-run helpers under `/usr/lib/ganbaru/`: `ganbaru-sync-firewall` for LAN sync firewall rules (see [Sync](../sync.md)) and `ganbaru-package-update` for in-app package updates.
+Linux packages install two root-run helpers under `/usr/lib/ganbaru/`: `ganbaru-sync-firewall` for LAN sync firewall rules (see [Linux firewall authorization](../sync/enrollment.md#linux-firewall-authorization)) and `ganbaru-package-update` for in-app package updates.
 
 - Each helper is a separate binary with no GUI library. Its own PolicyKit action names it with its fixed first argument.
 - The policy asks for the administrator password on every run and never keeps an authorization.
 - The app runs a helper only through `/usr/bin/pkexec`, with fixed paths and no shell.
 - The app runs a helper only when the app is the packaged `/usr/bin/ganbaru` and the helper is a root-owned file in a root-owned folder.
 
-The package update helper takes only the name of apt, dnf, or zypper and checks that the manager lists the installed `ganbaru` package. It runs fixed non-interactive commands with a cleared environment. It never installs a missing package, imports keys, or accepts other arguments. The AUR package ships no package update helper.
+The package update helper takes only the name of apt, dnf, or zypper and checks that the manager lists the installed `ganbaru` package. It runs fixed non-interactive commands from root-owned system paths with a cleared environment. It never installs a missing package, imports keys, or accepts other arguments. The AUR package ships no package update helper.
 
 ## URL and network adapters
 

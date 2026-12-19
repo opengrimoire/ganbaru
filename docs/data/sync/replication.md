@@ -44,10 +44,10 @@ General rules:
 Device-local state never replicates. This is a privacy boundary as well as a design rule:
 
 - Device preferences, such as Chat provider instances, remembered composer selections, working folder provider preferences, and panel sizes.
-- Focus execution and adaptive state, open runs, and active segments.
+- Focus execution and adaptive state, and active segments. A run stays local until it closes.
 - Raw distraction usage samples and the distraction runtime snapshots.
 - The multiline terminal paste confirmation, so a peer cannot remove the prompt.
-- Provider configuration and every other item that [Chat security](../security/chat.md) calls device-local.
+- Chat provider configuration, executable paths, provider homes, and process state, as [Chat security](../security/chat.md) defines.
 
 ### Projects
 
@@ -79,7 +79,7 @@ Device-local state never replicates. This is a privacy boundary as well as a des
 
 - Focus history replicates. Every device runs Focus and owns its own runs.
 - A run replicates only once it is closed, with its segments and run events in one seal. Open runs and heartbeats capture nothing.
-- A replicated operation never changes an unpublished local row, in Focus or any other domain with a [publication](../../algorithms/sync/README.md#publication) rule. The row keeps its values until its device publishes it.
+- A replicated operation never changes or deletes an unpublished local row, in Focus or any other domain with a [publication](../../algorithms/sync/README.md#publication) rule. The row keeps its values until its device publishes it.
 - Each device publishes one activity row, written only on start, phase change, pause, resume, and stop. The row expires 10 minutes after the planned phase end, or 30 minutes after a pause began.
 - Automatic admission skips an occurrence that a fresh activity row of another device is focusing on. Concurrent runs on one occurrence stay side by side.
 
@@ -95,7 +95,7 @@ Device-local state never replicates. This is a privacy boundary as well as a des
 
 ### Chat
 
-- Chat replicates identity, agent settings, conversations, channels, channel notes, memberships, approvals, messages with their attachments, references, and reactions.
+- Chat replicates identity, agent settings, conversations, channels, channel notes, memberships, standing and remembered approvals, messages with their attachments, references, and reactions.
 - A concurrent removal, revocation, or narrowing always wins over a concurrent widening, so sync never restores access a device took away. [Chat](../schema/chat.md#authorization-revisions) owns these rules.
 - Profiles, channel details, message text, and channel note wording surface conflicts.
 - Chat archives participants, agents, channels, and messages instead of deleting them. These rows are deleted only with their project.
@@ -136,7 +136,7 @@ Apply groups keep changes that are only valid together in one transaction. Examp
 
 Duplicate repair reads a class index that derives from merge state, so its cost follows the changed rows, not the table size. [Sync schema](../schema/sync.md) owns it.
 
-A process runs one sync pass at a time, from the app service, a headless pass, or the seal before a vault transition. A headless pass needs no Tauri runtime, and Android background work calls it. When the app service runs in the same process, the headless pass asks it for a pass instead.
+A process runs one sync pass at a time, from the app service, a headless pass, or the seal before a vault transition. Android background work runs the headless pass, which needs no Tauri runtime.
 
 ## Conflicts, recovery, and controls
 
@@ -213,7 +213,7 @@ Reset does these things:
 - It removes every device enrolled for the vault.
 - It clears every engine table and keeps domain rows.
 - It removes this installation's writer record, anchor pin, discovery keys, carry-forward bundle, and proposal outbox in every space, shared ones included.
-- It keeps this installation's device key, root secret, admin key, and stored kit public keys. So Reset is not a remedy for keys copied from this computer.
+- It keeps this installation's device key, root secret, admin key, any recovery seed still waiting, and stored kit public keys. So Reset is not a remedy for keys copied from this computer.
 
 After Reset:
 
@@ -233,9 +233,9 @@ Copies come from these sources:
 
 - A first copy comes from the coordinator alone, because the log that names the other members arrives with it.
 - A later copy comes from the coordinator first, then from any member desktop that the log shows as enrolled, not removed, and not quarantined. The device dials it pinned to the certificate that enrollment recorded.
-- A member serves a copy only to a device that its own log admits, one device at a time. Phones serve no copies.
+- A member serves a copy only to a device that its own log admits, asking for itself, one device at a time. Phones serve no copies.
 - No listener serves a copy to a device that an anchor handover contest holds. The receiver moves to its next source.
-- A running copy rechecks the log regularly and stops for a device that was removed or held during the download.
+- A running copy rechecks the log regularly and stops for a device that was removed or held during the download. A log that cannot be read lets the copy continue.
 
 ### Checkpoints for shared spaces
 
@@ -258,7 +258,7 @@ When the joiner cannot reach the anchor, the sealed checkpoint can travel throug
 2. The inviter sends the locator, the secret, and the checkpoint digest and size to the joiner in a sealed mailbox message.
 3. The joiner fetches the checkpoint once by the secret and checks it against the sealed digest and size. Then it imports it like a direct fetch.
 
-A relay failure spends the grant and leaves the join waiting, so a relay cannot end a join. The relay comes from the inviter-signed invitation, never from the grant.
+A relay failure spends the grant and leaves the join waiting, so a relay cannot end a join. The relay comes from the inviter-signed invitation, never from the grant. Grants stay in memory, so after a restart the join waits for the inviter to grant again.
 
 A joined space is usable only after an exchange with the anchor that the imported log names. The reason: a checkpoint from a manager who was removed since can be a stale prefix of the log. Until that anchor reports a head that extends the imported head, the space has no writer and exchanges only authorization records.
 

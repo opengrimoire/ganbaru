@@ -23,7 +23,7 @@ Channel membership decides whether a participant may appear in, read, or contrib
 In a shared space, an agent takes part where its owner published it, and writes under its published id. Work that another person asks of it follows these rules:
 
 - The requester needs a grant that the agent's owner wrote for that space and agent. The grant names that person or everyone, with a ceiling of talk (the default), read, or ask. Work on their own is never grantable.
-- A grant to a person decides over a grant to everyone. A revoked grant outranks a concurrent grant when enrolled devices merge.
+- A grant to a person, even a revoked one, decides over a grant to everyone. A revoked grant outranks a concurrent grant when enrolled devices merge.
 - With no grant, a mention of the agent is only a message and starts nothing.
 - The work runs at the narrowest of the grant's ceiling, the channel's access, and the owner's app access.
 - The work uses the project's primary folder and environment, or those of earlier work in the same reply thread ([known limits](security/collaboration.md#known-limits)). It ignores any folder, target, model, or channel source that the request names, and it never delegates.
@@ -86,14 +86,9 @@ Changes in the project:
 
 ### Write rules
 
-Every replica checks each operation against the capabilities that the writer's person held at the operation's authorization revision, and holds an operation that breaks a rule. A modified client therefore cannot do what its person may not. [Write rules](sync/people-and-spaces.md#write-rules) specifies the rule set and its limits.
+Every replica checks each operation against the capabilities that the writer's person held at the operation's authorization revision, and holds an operation that breaks a rule. A modified client therefore cannot do what its person may not. This section owns the rules per domain. [Write rules in sync](sync/people-and-spaces.md#write-rules) owns the rule kinds and how replicas judge them.
 
-General rules:
-
-- Each replicated table names the capability it needs. None means owner only.
-- Only the author of a comment, reaction, or message edits it.
-- Append-only tables accept only creates.
-- The owner is exempt in the personal space.
+Only the author of a comment, reaction, or message edits it.
 
 Notes and projects:
 
@@ -116,7 +111,7 @@ Chat:
 - `manage_channels` creates, renames, and archives channels and conversations, and changes their memberships.
 - A message's author is the writer's person or one of that person's published agents. Only the author adds revisions and references to a message.
 - Only the creator of a timeline item or reply thread reorders, backdates, or moves it.
-- A membership proposal names any person or one of the writer's own published agents. A mention names any person or any published agent.
+- A membership proposal names any person or one of the writer's own published agents. A note proposer is only the writer's person or own published agent. A mention names any person or any published agent.
 - A device-local or built-in agent id never enters a shared space. A channel reference names only a channel of the same space.
 - Channel and project agent instructions stay empty in a shared space.
 
@@ -163,7 +158,7 @@ When a level is not enforceable, the device steps down to the next narrower row 
 
 Changes to access:
 
-- Concurrent access edits on enrolled devices keep the narrower level.
+- Concurrent access edits on enrolled devices keep the narrower level. A stored level outranks an inherited one.
 - Lowering the effective level at any scope, or removing an agent from a channel, applies to running work at once, whether the change is local or arrives through sync.
 - Raising the level applies only to work that starts afterward.
 
@@ -272,7 +267,7 @@ Revocation cannot make an external provider forget data it already received. The
 | Platform config directory | External absolute paths, executable paths, provider homes, native process state, and filesystem identity material |
 | Native credential storage | Secrets |
 
-Sync keeps access levels with the narrower-wins merge and revision history. It never synchronizes device-local bindings or secrets.
+Sync never carries device-local bindings or secrets.
 
 ## Required test matrix
 

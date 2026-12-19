@@ -77,7 +77,7 @@ Working Markdown is a controlled bridge for selected Notes and project context, 
 
 Page history stores bounded compressed snapshots with digests. Global retention is 0 (indefinite), 7, 30, 90, 180, or 365 days, and a project may inherit or override it. History reads treat stored data as untrusted and validate it before use.
 
-Restore records the current state first, then applies the version as a diff in one transaction. Surviving rows update in place and are never deleted and reinserted. Later rows that the version lacks move to the trash. Rows that are gone return with new identities. Restore sends no historical notifications.
+Restore records the current state first, then applies the version as a diff in one transaction. Surviving rows update in place and are never deleted and reinserted. Later rows that the version lacks move to the trash, except folders and leaf rows, which are deleted. Rows that are gone or moved elsewhere return with new identities. Restore sends no historical notifications.
 
 ## Sync
 
@@ -92,7 +92,7 @@ Notes content replicates as described in [Sync](../sync.md): structure, database
 
 ### Remote history
 
-Remote changes queue page history snapshots on the device, and the next history maintenance records them. A snapshot credits the person whose device wrote the newest replicated version. This credit is approximate: several changes before maintenance credit only the newest.
+Remote changes queue page history snapshots on the device, and the next history maintenance records them. A snapshot credits the person whose device wrote the newest replicated version. The space's authorization chain names that person; without a chain, the person is unknown. This credit is approximate: several changes before maintenance credit only the newest.
 
 ### Discussions
 
@@ -103,13 +103,13 @@ Remote changes queue page history snapshots on the device, and the next history 
 
 ### People values
 
-A Notes People value lists people and Chat agents by id, people outside the vault by a typed name, and imported entries by their imported name. Names show from the current contact, member, or agent label. A value holds at most 100 entries with no repeats. Notes writes and sync admission check the same shape, so every replica accepts a value that one replica seals. [Notes databases](../../features/notes/databases.md#properties) owns which people a value may offer.
+A Notes People value lists people and Chat agents by id, people outside the vault by a typed name of at most 200 characters, and imported entries by their imported name. Names show from the current contact, member, or agent label. A value holds at most 100 entries with no repeats. Notes writes and sync admission check the same shape, so every replica accepts a value that one replica seals. [Notes databases](../../features/notes/databases.md#properties) owns which people a value may offer.
 
 ### Asset rows
 
 Asset rows replicate, keyed by their asset id, and are never deleted. The bytes fix the row's path, type, size, and digest, so references resolve a row by class and digest. A row whose id does not match its class and digest is ignored. Storage state stays on the device. A reference shows as missing until its bytes arrive.
 
-Asset rows stay in the personal space. When a shared space names a file with no row, the receiving device derives a local row from the reference, but only after the class, type, size, digest, and path pass the managed asset checks. A derived row never replicates and goes once nothing names it.
+Asset rows stay in the personal space. When a shared space names a file with no row, the receiving device derives a local row from the reference, but only after the class, type, size, digest, and path pass the managed asset checks. A derived row never replicates and goes once no reference or project history pin names it. History pins have no foreign key, so a pinned asset outlives its last block reference.
 
 File cleanup keeps every file whose digest a replicated row, a project history pin, a page history snapshot, or page undo state names.
 
@@ -189,14 +189,14 @@ Projects replicate as described in [Sync](../sync.md). [Sync merge rules](../../
 - A merge that nests a subtask two levels deep moves the deepest task to the root.
 - Concurrent dependencies that close a cycle hide the newest edge as a conflict.
 - Duplicate tag, field, and option names from concurrent edits are kept, and a selection of a deleted option is dropped.
-- A recovered row returns with new ids for itself and its descendants. A restored project gets its own managed working folder.
+- A recovered row returns with new ids for itself and its descendants. A restored project gets its own managed working folder and takes back its old directory when no other project claimed it.
 
 ### Shared projects
 
 In a shared project, writes need these permissions:
 
 - `manage_space`: the project row, its structure, custom field definitions, shared views, and working folder rows.
-- `edit_tasks`: tasks, tags, checklist items, assignees, dependencies, field values, and history.
+- `edit_tasks`: tasks, tags, checklist items, assignees, dependencies, field values, and history. A member adds only a project agent that they published, and only that member or a `manage_space` writer removes it.
 
 A shared project keeps task date reminders, its Focus playlist, work environment, and blocker rule references empty, because they name personal rows or drive one person's notifications. Sharing clears them, and replicas refuse a non-empty value. The primary folder choice and external working folders stay personal; commands refuse to add an external folder to a shared project.
 
@@ -216,7 +216,7 @@ Dependency date cascades, bulk status, priority, archive, and restore, and reord
 - Receipts follow the same retention as [compound editor edits](#compound-editor-edits).
 - Oversized work is rejected instead of truncated.
 
-A dependency cascade previews deterministic finish-to-start shifts and reports cycles explicitly. Apply rejects a stale preview.
+A dependency cascade previews deterministic finish-to-start shifts and reports cycles explicitly. Apply rejects a stale preview. Restoring a child below an archived parent is rejected unless the same operation restores the parent.
 
 Task, custom-field, and option rows carry a revision. A task edit names the revision it was based on, and Rust refuses the write when the row has moved on. The client then reapplies only the changed fields, so an edit never overwrites a newer change. Absence from a paginated view is not deletion evidence.
 
@@ -228,7 +228,7 @@ Every project has a durable managed working-folder row and a managed directory `
 
 - The folder name is the project name made portable across Windows, macOS, Linux, and Android, with a number appended when the name is taken.
 - The name is kept on project rename, because worktrees, provider sessions, and environments store absolute paths.
-- The replicated row stores the creating device's folder name as a hint. `project_managed_folder_locations` holds the folder this vault actually uses; it never replicates but travels with snapshots and backups.
+- The replicated row stores the creating device's folder name as a hint. A hint that is not one portable name below `projects/` is refused. `project_managed_folder_locations` holds the folder this vault actually uses; it never replicates but travels with snapshots and backups.
 - A vault claims a folder name once, case-insensitively. When another project or a leftover directory holds a hint, the device claims the next free name.
 - Creation never claims a folder that does not exist.
 - A managed row that cannot be bound on this device shows as unavailable, and the project's other folders keep working.

@@ -22,14 +22,15 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
   import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
-  import { EXTENSION_BEATS, EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
+  import { EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
   import { filmCaretOn } from "$lib/vault/welcome-film";
   import WelcomeCursor from "./WelcomeCursor.svelte";
 
   /**
    * One frame of the welcome scene about the browser extension: a browser drawn as in the blocker's scenes, in the
-   * default light or dark theme, where the extensions page is opened from its address and the pointer drags Ganbaru's folder
-   * onto it from the file manager, beside extensions already there, drawn as placeholders. Every style is a function of `elapsed`, with no CSS transitions.
+   * default light or dark theme, where the extensions page is opened by pasting its address and the pointer drags
+   * Ganbaru's folder onto it from the file manager, beside extensions already there, drawn as placeholders. Every style
+   * is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -62,6 +63,9 @@
   const NAME_WIDTHS = [0.4, 0.62, 0.7, 0.5, 0.55, 0.45];
   /** The widths of the file manager's places, as fractions of their room. */
   const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65];
+  /** Where the address bar is right-clicked, from the browser's left edge, and the width of the menu that opens there. */
+  const ADDRESS_CLICK_X = 84;
+  const MENU_W = 236;
   /** The file manager's widest size, its height, and its distance from the browser's edges, in pixels. */
   const FILES_MAX_W = 320;
   const FILES_H = 138;
@@ -87,14 +91,19 @@
   /** The page's height above the file manager, where the folder is dropped in view. */
   const dropH = $derived(canvasH - TABS_H - ADDRESS_H - FILES_H - FILES_INSET);
   let pointer = $state<WelcomeCursorPoint | null>(null);
-  const newTabCaret = $derived(filmCaretOn(elapsed, frame.pasted ? EXTENSION_BEATS.paste : 0));
+  const newTabCaret = $derived(frame.menu === 0 && filmCaretOn(elapsed, 0));
 </script>
 
-{#snippet controls()}
+<!-- A window's controls, with the outermost one closing the window when the pointer uses it as `closeTarget`. -->
+{#snippet controls(closeTarget?: string)}
   <span class="flex h-6 shrink-0 items-center gap-1 px-1">
-    <span class="size-2 rounded-full bg-foreground/15"></span>
-    <span class="size-2 rounded-full bg-foreground/15"></span>
-    <span class="size-2 rounded-full bg-foreground/15"></span>
+    {#each [0, 1, 2] as index (index)}
+      {@const target = index === (CONTROLS_LEADING ? 0 : 2) ? closeTarget : undefined}
+      <span
+        class={["size-2 rounded-full", target && hovered(target) ? "bg-foreground/50" : "bg-foreground/15"]}
+        data-cursor={target}
+      ></span>
+    {/each}
   </span>
 {/snippet}
 
@@ -135,6 +144,21 @@
     <span class="h-4.5 w-11 rounded-full border border-foreground/25"></span>
     <span class="flex-1"></span>
     <span class="flex" data-cursor={nameWidth === null ? EXTENSION_CURSOR_TARGETS.enable : undefined}>{@render toggle(on)}</span>
+  </span>
+{/snippet}
+
+<!-- A row of the address bar's menu, dimmed when an empty address bar has no use for it. -->
+{#snippet menuRow(label: string, options: { key?: string; enabled?: boolean; target?: string } = {})}
+  <span
+    class={[
+      "flex h-5.5 items-center gap-3 px-3 whitespace-nowrap",
+      !options.enabled && "opacity-45",
+      options.target && hovered(options.target) && "bg-foreground/8",
+    ]}
+    data-cursor={options.target}
+  >
+    <span class="min-w-0 flex-1 truncate">{label}</span>
+    {#if options.key}<span>{CONTROLS_LEADING ? "⌘" : "Ctrl+"}{options.key}</span>{/if}
   </span>
 {/snippet}
 
@@ -182,14 +206,14 @@
         <ArrowLeft size={12} strokeWidth={1.8} class={["shrink-0", frame.page === "newTab" && "opacity-50"]} />
         <ArrowRight size={12} strokeWidth={1.8} class="shrink-0 opacity-50" />
         <RotateCw size={11} strokeWidth={1.8} class="shrink-0" />
-        <!-- A new tab opens with a caret in the empty address bar, which stays after the pasted address until it opens. -->
+        <!-- A new tab opens with a caret in the empty address bar. -->
         <span class="flex h-5 min-w-0 flex-1 items-center rounded-full bg-foreground/6 px-2.5 text-[10px] text-foreground">
-          {#if frame.pasted}<span class="truncate">{BROWSER_EXTENSIONS_PAGE}</span>{/if}
-          {#if frame.page === "newTab"}
-            <span class="h-3 w-px shrink-0 bg-foreground" style:opacity={newTabCaret ? 1 : 0}></span>
+          {#if frame.page === "extensions"}
+            <span class="truncate">{BROWSER_EXTENSIONS_PAGE}</span>
+          {:else}
+            <span class="h-3 w-px bg-foreground" style:opacity={newTabCaret ? 1 : 0}></span>
           {/if}
         </span>
-        <Puzzle size={12} strokeWidth={1.8} class="shrink-0" />
         <Menu size={12} strokeWidth={1.8} class="shrink-0" />
       </div>
 
@@ -276,6 +300,37 @@
         {#if frame.page === "newTab"}<div class="absolute inset-0 bg-background"></div>{/if}
       </div>
 
+      <!-- The spot of the address bar that is right-clicked, and the menu that opens from it, kept in the layout while hidden so the pointer can find its row. -->
+      <span
+        class="absolute size-px"
+        style:left={`${ADDRESS_CLICK_X}px`}
+        style:top={`${TABS_H + ADDRESS_H / 2}px`}
+        data-cursor={EXTENSION_CURSOR_TARGETS.address}
+      ></span>
+      <div
+        class="absolute rounded-lg border border-border bg-background py-1 text-[11px] shadow-lg"
+        style:left={`${ADDRESS_CLICK_X}px`}
+        style:top={`${TABS_H + ADDRESS_H / 2}px`}
+        style:width={`${MENU_W}px`}
+        style:opacity={frame.menu}
+      >
+        {@render menuRow(t("vaultSetup.extension.scene.undo"), { key: "Z" })}
+        <span class="my-1 block h-px bg-border"></span>
+        {@render menuRow(t("vaultSetup.extension.scene.cut"), { key: "X" })}
+        {@render menuRow(t("vaultSetup.extension.scene.copy"), { key: "C" })}
+        {@render menuRow(t("vaultSetup.extension.scene.paste"), { key: "V", enabled: true })}
+        {@render menuRow(t("vaultSetup.extension.scene.pasteAndGo", BROWSER_EXTENSIONS_PAGE), {
+          enabled: true,
+          target: EXTENSION_CURSOR_TARGETS.paste,
+        })}
+        {@render menuRow(t("vaultSetup.extension.scene.delete"))}
+        <span class="my-1 block h-px bg-border"></span>
+        {@render menuRow(t("vaultSetup.extension.scene.selectAll"), { key: "A" })}
+        <span class="my-1 block h-px bg-border"></span>
+        {@render menuRow(t("vaultSetup.extension.scene.manageSearch"), { enabled: true })}
+        {@render menuRow(t("vaultSetup.extension.scene.showFullUrls"), { enabled: true })}
+      </div>
+
       <!-- The system's file manager over the browser, with a list of places beside the folders. -->
       <div
         class="absolute flex flex-col overflow-hidden rounded-xl border border-border bg-background text-[11px] shadow-lg"
@@ -286,9 +341,9 @@
         style:opacity={frame.files}
       >
         <span class="flex h-7 shrink-0 items-center border-b border-border bg-foreground/4 px-1">
-          {#if CONTROLS_LEADING}{@render controls()}{/if}
+          {#if CONTROLS_LEADING}{@render controls(EXTENSION_CURSOR_TARGETS.close)}{/if}
           <span class="flex-1"></span>
-          {#if !CONTROLS_LEADING}{@render controls()}{/if}
+          {#if !CONTROLS_LEADING}{@render controls(EXTENSION_CURSOR_TARGETS.close)}{/if}
         </span>
         <span class="flex min-h-0 flex-1">
           <span class="flex w-20 shrink-0 flex-col gap-3 border-r border-border bg-foreground/3 px-3 py-3">

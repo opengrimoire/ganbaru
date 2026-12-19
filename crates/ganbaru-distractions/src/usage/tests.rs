@@ -11,6 +11,7 @@ fn state(phase: BlockingPhase) -> DistractionsRuntimeState {
             run_id: "run-1".to_string(),
             occurrence_id: None,
             remaining_seconds: 30,
+            total_seconds: 1500,
         }),
         updated_at: "2026-05-26T00:00:00.000Z".to_string(),
         valid_until_ms: 0,

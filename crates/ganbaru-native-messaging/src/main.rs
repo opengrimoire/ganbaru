@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 
 mod config;
 mod events;
+mod page_state;
 mod rules;
 mod snapshot;
 mod spool;
 
 use config::{is_protected_app_name, normalize_app_name, normalize_host_rule};
 use events::log_block_event;
+use page_state::{PageState, page_state_at};
 use rules::{decide_url_with_limits, feed_fingerprint, host_from_url, rules_fingerprint};
 use snapshot::{
     RuntimeStatus, StateSnapshot, config_dir_candidates, is_valid_local_date, load_snapshot,
@@ -66,6 +68,9 @@ struct NativeResponse {
     matched_rule_name: Option<String>,
     reason: Option<String>,
     environment_name: &'static str,
+    /// Answer to `get_page_state`, absent from every other response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_state: Option<PageState>,
 }
 
 fn main() {
@@ -86,6 +91,7 @@ fn main() {
             matched_rule_name: None,
             reason: Some(reason),
             environment_name: "Ganbaru",
+            page_state: None,
         },
     };
 
@@ -145,6 +151,14 @@ fn run() -> Result<NativeResponse, String> {
             }
             Err(reason) => response.reason = Some(reason),
         }
+    } else if request.message_type == "get_page_state" {
+        let host = normalized_request_host(&request);
+        response.page_state = Some(page_state_at(
+            &snapshot,
+            host.as_deref(),
+            request.url.as_deref(),
+            now_utc(),
+        ));
     } else if request.message_type != "get_state" {
         response.reason = Some(format!(
             "unsupported message type '{}'",
@@ -253,8 +267,9 @@ fn response_from_snapshot(snapshot: &StateSnapshot, status: &RuntimeStatus) -> N
         blocked: false,
         host: None,
         matched_rule_name: None,
-        reason: status.reason.clone(),
+        reason: status.reason.map(|reason| reason.as_str().to_string()),
         environment_name: "Ganbaru",
+        page_state: None,
     }
 }
 

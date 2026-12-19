@@ -1,8 +1,12 @@
 use super::{
     config::{DistractionsConfig, DistractionsMode, UsageLimitsConfig},
     events::{block_event_context, spool_block_event},
+    page_state::{AppState, BlockCause, PageState, SessionState, page_state_at},
     rules::{HostDecision, decide_url, host_from_url, host_matches_rule},
-    snapshot::{RuntimeStatus, StateSnapshot, runtime_status_at, should_enforce},
+    snapshot::{
+        InactiveReason, LimitStateItem, RuntimeStatus, StateSnapshot, runtime_status_at,
+        should_enforce,
+    },
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_distractions_authority::{
@@ -36,6 +40,7 @@ fn active_authority(phase: BlockingPhase, pause_reason: Option<PauseReason>) -> 
         run_id: "run-1".to_string(),
         occurrence_id: None,
         remaining_seconds: 60,
+        total_seconds: 1500,
     })
 }
 
@@ -211,7 +216,8 @@ fn runtime_state_files_fail_closed_unless_well_formed() {
             "pauseReason": null,
             "runId": "run-1",
             "occurrenceId": null,
-            "remainingSeconds": 60
+            "remainingSeconds": 60,
+            "totalSeconds": 1500
         },
         "updatedAt": "2026-05-28T12:00:00Z",
         "validUntilMs": 1_000
@@ -220,7 +226,13 @@ fn runtime_state_files_fail_closed_unless_well_formed() {
     assert!(super::snapshot::read_runtime_state(&path).is_some());
 
     let mut malformed = Vec::new();
-    for field in ["pauseReason", "runId", "occurrenceId", "remainingSeconds"] {
+    for field in [
+        "pauseReason",
+        "runId",
+        "occurrenceId",
+        "remainingSeconds",
+        "totalSeconds",
+    ] {
         let mut missing = current.clone();
         missing["authority"].as_object_mut().unwrap().remove(field);
         malformed.push(missing);
@@ -469,7 +481,7 @@ fn active_runtime_state_fails_open_after_missed_heartbeat() {
 
     assert_eq!(status.authority, RuntimeAuthority::Inactive {});
     assert_eq!(status.remaining_seconds, None);
-    assert_eq!(status.reason.as_deref(), Some("runtime state is stale"));
+    assert_eq!(status.reason, Some(InactiveReason::Stale));
 }
 
 #[test]
@@ -495,10 +507,7 @@ fn fresh_heartbeat_cannot_extend_accepted_phase_or_owner_validity() {
     assert!(is_active(&snapshot, chrono::Duration::milliseconds(499)));
     let expired = runtime_status_at(&snapshot, updated + chrono::Duration::milliseconds(500));
     assert_eq!(expired.authority, RuntimeAuthority::Inactive {});
-    assert_eq!(
-        expired.reason.as_deref(),
-        Some("accepted phase validity expired")
-    );
+    assert_eq!(expired.reason, Some(InactiveReason::ValidityExpired));
     snapshot.runtime.as_mut().unwrap().authority =
         active_authority(BlockingPhase::Focus, Some(PauseReason::Manual));
     assert!(!is_active(&snapshot, chrono::Duration::milliseconds(500)));
@@ -510,6 +519,7 @@ fn fresh_heartbeat_cannot_extend_accepted_phase_or_owner_validity() {
         run_id: "run-1".to_string(),
         occurrence_id: None,
         remaining_seconds: 1,
+        total_seconds: 1500,
     });
     assert!(is_active(&snapshot, chrono::Duration::milliseconds(999)));
     assert!(!is_active(&snapshot, chrono::Duration::seconds(1)));
@@ -1031,7 +1041,8 @@ fn paused_runtime_with_an_unknown_reason_reads_as_no_authority() {
             "pauseReason": "paused",
             "runId": "run-1",
             "occurrenceId": null,
-            "remainingSeconds": 60
+            "remainingSeconds": 60,
+            "totalSeconds": 1500
         },
         "updatedAt": super::now_utc().to_rfc3339(),
         "validUntilMs": i64::MAX
@@ -1232,5 +1243,202 @@ fn block_events_record_only_the_current_runtime_phase_and_run() {
         block_event_context(&snapshot, updated + chrono::Duration::seconds(10)),
         (None, None),
         "an inactive runtime records no phase or run"
+    );
+}
+
+fn page_snapshot(phase: Option<(BlockingPhase, Option<PauseReason>)>) -> StateSnapshot {
+    let updated_at = "2026-05-28T12:00:00.000Z".to_string();
+    let runtime = match phase {
+        Some((phase, pause_reason)) => {
+            runtime_for_phase_updated_at(phase, pause_reason, updated_at)
+        }
+        None => DistractionsRuntimeState {
+            authority: RuntimeAuthority::Inactive {},
+            updated_at,
+            valid_until_ms: i64::MAX,
+        },
+    };
+    StateSnapshot {
+        config_dir: None,
+        vault_path: None,
+        config: config(),
+        limit_state: None,
+        runtime: Some(runtime),
+    }
+}
+
+fn page_state_after(snapshot: &StateSnapshot, host: Option<&str>, elapsed_ms: i64) -> PageState {
+    let written_at = "2026-05-28T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+    page_state_at(
+        snapshot,
+        host,
+        None,
+        written_at + chrono::Duration::milliseconds(elapsed_ms),
+    )
+}
+
+#[test]
+fn page_state_counts_a_running_phase_down_and_holds_a_paused_one() {
+    let running = page_snapshot(Some((BlockingPhase::Focus, None)));
+    let state = page_state_after(&running, Some("reddit.com"), 1_500);
+    assert_eq!(state.app, AppState::Session);
+    assert_eq!(
+        state.session,
+        Some(SessionState {
+            phase: BlockingPhase::Focus,
+            paused: false,
+            remaining_ms: 58_500,
+            total_ms: 1_500_000,
+        })
+    );
+    assert_eq!(state.site.unwrap().blocked_by, Some(BlockCause::Rules));
+
+    let paused = page_snapshot(Some((BlockingPhase::Focus, Some(PauseReason::Manual))));
+    let state = page_state_after(&paused, Some("reddit.com"), 1_500);
+    let session = state.session.unwrap();
+    assert!(session.paused);
+    assert_eq!(session.remaining_ms, 60_000);
+    let site = state.site.unwrap();
+    assert_eq!(site.blocked_by, None);
+    assert_eq!(site.blocked_phases, BlockingPhase::ALL);
+}
+
+#[test]
+fn page_state_tells_a_closed_app_from_an_idle_one_and_a_phase_change() {
+    let mut snapshot = page_snapshot(None);
+    assert_eq!(page_state_after(&snapshot, None, 0).app, AppState::Idle);
+    assert_eq!(
+        page_state_after(&snapshot, None, 76_000).app,
+        AppState::Closed
+    );
+    snapshot.runtime = None;
+    assert_eq!(page_state_after(&snapshot, None, 0).app, AppState::Closed);
+
+    let mut ended = page_snapshot(Some((BlockingPhase::Focus, None)));
+    if let Some(RuntimeAuthority::Active(active)) =
+        ended.runtime.as_mut().map(|runtime| &mut runtime.authority)
+    {
+        active.remaining_seconds = 1;
+    }
+    let state = page_state_after(&ended, None, 2_000);
+    assert_eq!(state.app, AppState::Changing);
+    assert_eq!(state.session, None);
+}
+
+#[test]
+fn page_state_names_the_phases_that_block_a_site_before_a_session_starts() {
+    let mut snapshot = page_snapshot(None);
+    snapshot.config.blocking.block_during_short_breaks = false;
+    snapshot.config.blocking.block_during_long_breaks = false;
+    let site = page_state_after(&snapshot, Some("reddit.com"), 0)
+        .site
+        .unwrap();
+    assert_eq!(site.blocked_by, None);
+    assert_eq!(site.blocked_phases, [BlockingPhase::Focus]);
+    let open = page_state_after(&snapshot, Some("github.com"), 0)
+        .site
+        .unwrap();
+    assert!(open.blocked_phases.is_empty());
+    assert_eq!(page_state_after(&snapshot, None, 0).site, None);
+}
+
+#[test]
+fn page_state_keeps_showing_the_session_while_blocking_is_turned_off() {
+    let mut snapshot = page_snapshot(Some((BlockingPhase::Focus, None)));
+    snapshot.config.enabled = false;
+    let state = page_state_after(&snapshot, Some("reddit.com"), 0);
+    assert!(!state.blocking_enabled);
+    assert_eq!(state.app, AppState::Session);
+    let site = state.site.unwrap();
+    assert_eq!(site.blocked_by, None);
+    assert!(site.blocked_phases.is_empty());
+}
+
+#[test]
+fn page_state_shows_the_site_limit_with_the_least_time_left() {
+    let total = |period: &str, used_seconds: i64, limit_seconds: i64| LimitStateItem {
+        id: "youtube".into(),
+        period: period.into(),
+        window_start_local_date: "2026-05-28".into(),
+        window_end_local_date: "2026-05-28".into(),
+        used_seconds,
+        limit_seconds,
+        remaining_seconds: (limit_seconds - used_seconds).max(0),
+        exhausted: used_seconds >= limit_seconds,
+    };
+    let mut snapshot = page_snapshot(None);
+    snapshot.config.limits.items = vec![super::config::UsageLimit {
+        id: "youtube".into(),
+        name: "YouTube".into(),
+        enabled: true,
+        minutes_per_day: Some(10),
+        minutes_per_week: Some(60),
+        entries: vec![super::config::UsageLimitEntry {
+            id: "youtube-website".into(),
+            name: None,
+            website_host: Some("youtube.com".into()),
+            mobile_app_name: None,
+            desktop_app_name: None,
+        }],
+    }];
+    let limit_state = |limits| super::snapshot::LimitState {
+        local_date: "2026-05-28".into(),
+        week_start_local_date: "2026-05-25".into(),
+        updated_at: "2026-05-28T12:00:00Z".into(),
+        database_path: "/tmp/ganbaru-vault/ganbaru.sqlite".into(),
+        configuration_digest: Some("native-test-digest".into()),
+        limits,
+    };
+    snapshot.limit_state = Some(limit_state(vec![
+        total("day", 120, 600),
+        total("week", 3_400, 3_600),
+    ]));
+    let site = page_state_after(&snapshot, Some("youtube.com"), 0)
+        .site
+        .unwrap();
+    assert_eq!(site.blocked_by, None);
+    let limit = site.limit.unwrap();
+    assert_eq!(
+        (
+            limit.period.as_str(),
+            limit.used_seconds,
+            limit.limit_seconds
+        ),
+        ("week", 3_400, 3_600)
+    );
+    let other = page_state_after(&snapshot, Some("github.com"), 0)
+        .site
+        .unwrap();
+    assert_eq!(other.limit, None);
+
+    snapshot.limit_state = Some(limit_state(vec![total("day", 600, 600)]));
+    let site = page_state_after(&snapshot, Some("youtube.com"), 0)
+        .site
+        .unwrap();
+    assert_eq!(site.blocked_by, Some(BlockCause::Limit));
+}
+
+#[test]
+fn page_state_answers_with_the_wire_names_the_popup_reads() {
+    let snapshot = page_snapshot(Some((BlockingPhase::ShortBreak, None)));
+    let state = page_state_after(&snapshot, Some("reddit.com"), 0);
+    assert_eq!(
+        serde_json::to_value(&state).unwrap(),
+        serde_json::json!({
+            "app": "session",
+            "blockingEnabled": true,
+            "session": {
+                "phase": "short_break",
+                "paused": false,
+                "remainingMs": 60_000,
+                "totalMs": 1_500_000
+            },
+            "site": {
+                "host": "reddit.com",
+                "blockedBy": "rules",
+                "blockedPhases": ["focus", "short_break", "long_break"],
+                "limit": null
+            }
+        })
     );
 }

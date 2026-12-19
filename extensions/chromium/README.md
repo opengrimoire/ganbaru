@@ -31,12 +31,12 @@ If you add a file that the browser loads, add it to `EXTENSION_FILES` in `apps/c
 
 ## Smoke test checklist
 
-1. Start the app and confirm that the extension popup says connected.
+1. Start the app, click the extension, and confirm that the popup shows "No session".
 2. Open Settings > Distractions. Keep Blacklist mode selected, enable browser blocking, and keep Block during focus enabled.
 3. Add `reddit.com` to the blocked websites.
 4. Start a Pomodoro focus phase and open `https://reddit.com`.
 5. Confirm that the browser shows the Ganbaru block page.
-6. Click the extension popup and confirm that it shows the last blocked website.
+6. Click the extension on the block page. Confirm that the popup counts the phase down and says that `reddit.com` is blocked.
 7. Add another blocked website while focus is active. After the next state poll, confirm that an open tab for that website redirects.
 8. Stop the Pomodoro session and confirm that the site is allowed again.
 
@@ -49,7 +49,7 @@ The extension fails open. It does not block pages in these conditions:
 
 ## Troubleshooting
 
-**The popup says disconnected.**
+**The popup says that it cannot connect to Ganbaru.**
 
 Open the install steps again in Settings > Distractions, which repeats the registration. Confirm that the browser loaded the folder that the steps open.
 

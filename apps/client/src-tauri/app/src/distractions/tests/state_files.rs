@@ -20,17 +20,17 @@ fn malformed_runtime_files_read_as_no_authority() {
         }),
         serde_json::json!({
             "authority": {"status": "active", "phase": "focus", "pauseReason": "network",
-                "runId": "run-1", "occurrenceId": null, "remainingSeconds": 30},
+                "runId": "run-1", "occurrenceId": null, "remainingSeconds": 30, "totalSeconds": 1500},
             "updatedAt": "2026-05-26T00:00:00.000Z", "validUntilMs": i64::MAX
         }),
         serde_json::json!({
             "authority": {"status": "active", "phase": "planning", "pauseReason": null,
-                "runId": "run-1", "occurrenceId": null, "remainingSeconds": 30},
+                "runId": "run-1", "occurrenceId": null, "remainingSeconds": 30, "totalSeconds": 1500},
             "updatedAt": "2026-05-26T00:00:00.000Z", "validUntilMs": i64::MAX
         }),
         serde_json::json!({
             "authority": {"status": "active", "phase": "focus", "pauseReason": null,
-                "runId": "run-1", "occurrenceId": null, "remainingSeconds": -1},
+                "runId": "run-1", "occurrenceId": null, "remainingSeconds": -1, "totalSeconds": 1500},
             "updatedAt": "2026-05-26T00:00:00.000Z", "validUntilMs": i64::MAX
         }),
     ];
@@ -94,6 +94,7 @@ fn native_phase_rules_are_bounded_by_accepted_phase_event_and_owner_validity() {
         phase_deadline_ms: Some(1500),
         event_deadline_ms: Some(2000),
         remaining_ms: 500,
+        phase_duration_ms: 1500,
         valid_until_ms: 16000,
     };
     let committed = |effect: &CommittedFocusEffect, now_ms: i64| {
@@ -108,6 +109,7 @@ fn native_phase_rules_are_bounded_by_accepted_phase_event_and_owner_validity() {
             run_id: "run".into(),
             occurrence_id: Some("event::date".into()),
             remaining_seconds: 1,
+            total_seconds: 2,
         })
     );
     assert_eq!(running.valid_until_ms, 1500);

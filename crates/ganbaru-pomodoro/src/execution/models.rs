@@ -511,6 +511,8 @@ pub struct CommittedFocusEffect {
     pub phase_deadline_ms: Option<i64>,
     pub event_deadline_ms: Option<i64>,
     pub remaining_ms: i64,
+    /// Full length of the current phase, or 0 when no phase is active.
+    pub phase_duration_ms: i64,
     pub valid_until_ms: i64,
 }
 

@@ -4,33 +4,38 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Ganbaru</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="popup.css">
   </head>
-  <body class="popup-page">
-    <main class="popup-panel">
-      <div class="popup-header">
-        <div class="mark">G</div>
-        <div>
-          <h1>Ganbaru</h1>
-          <p id="connection" class="muted">Checking connection</p>
+  <body>
+    <main id="open" class="panel" hidden>
+      <section class="session">
+        <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ring-track" cx="60" cy="60" r="56" />
+          <circle id="ring-arc" class="ring-arc" cx="60" cy="60" r="56" pathLength="100" />
+        </svg>
+        <div class="session-text">
+          <p id="time" class="time" role="timer"></p>
+          <p id="phase" class="phase"></p>
         </div>
-      </div>
-      <dl>
-        <div>
-          <dt>Mode</dt>
-          <dd id="mode">Inactive</dd>
+      </section>
+      <section id="site" class="site">
+        <div class="site-row">
+          <img id="site-icon" class="site-icon" alt="">
+          <div class="site-text">
+            <p id="site-host" class="site-host"></p>
+            <p id="site-status" class="site-status"></p>
+          </div>
         </div>
-        <div>
-          <dt>Remaining</dt>
-          <dd id="remaining">-</dd>
+        <div id="limit" class="limit">
+          <div class="limit-track"><div id="limit-fill" class="limit-fill"></div></div>
+          <p id="limit-text" class="limit-text"></p>
         </div>
-        <div>
-          <dt>Last blocked</dt>
-          <dd id="last-blocked">-</dd>
-        </div>
-      </dl>
-      <p id="reason" class="muted"></p>
-      <button id="recheck" class="popup-action" type="button">Recheck now</button>
+      </section>
+    </main>
+    <main id="notice" class="panel notice" hidden>
+      <h1 id="notice-title"></h1>
+      <p id="notice-text"></p>
+      <button id="retry" type="button"></button>
     </main>
     <script src="popup.js" type="module"></script>
   </body>

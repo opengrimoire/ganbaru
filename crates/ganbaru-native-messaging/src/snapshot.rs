@@ -177,6 +177,33 @@ fn read_limit_state(path: &std::path::Path, vault_path: Option<&Path>) -> Option
     limit_state_is_fresh(&state, vault_path).then_some(state)
 }
 
+/// Why the host accepts no phase from the runtime file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InactiveReason {
+    /// Browser blocking is turned off in the rules.
+    RulesDisabled,
+    /// The file is absent or malformed, as after the app closes.
+    Missing,
+    InvalidTimestamp,
+    /// The app stopped refreshing the file.
+    Stale,
+    /// The app refreshes the file, but the accepted phase already ended.
+    ValidityExpired,
+}
+
+impl InactiveReason {
+    /// Diagnostic text of a host response.
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::RulesDisabled => "distraction rules are disabled",
+            Self::Missing => "no runtime state",
+            Self::InvalidTimestamp => "runtime state has invalid timestamp",
+            Self::Stale => "runtime state is stale",
+            Self::ValidityExpired => "accepted phase validity expired",
+        }
+    }
+}
+
 /// Runtime authority the host acts on at one instant, after its freshness and validity bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RuntimeStatus {
@@ -186,15 +213,15 @@ pub(super) struct RuntimeStatus {
     /// Seconds left in the active phase at the check, frozen while paused.
     pub(super) remaining_seconds: Option<i64>,
     /// Why the file's authority was not accepted.
-    pub(super) reason: Option<String>,
+    pub(super) reason: Option<InactiveReason>,
 }
 
 impl RuntimeStatus {
-    fn inactive(reason: &str) -> Self {
+    fn inactive(reason: InactiveReason) -> Self {
         Self {
             authority: RuntimeAuthority::Inactive {},
             remaining_seconds: None,
-            reason: Some(reason.to_string()),
+            reason: Some(reason),
         }
     }
 
@@ -213,13 +240,21 @@ pub(super) fn runtime_status_at(
     checked_at: DateTime<Utc>,
 ) -> RuntimeStatus {
     if !snapshot.config.enabled {
-        return RuntimeStatus::inactive("distraction rules are disabled");
+        return RuntimeStatus::inactive(InactiveReason::RulesDisabled);
     }
-    let Some(runtime) = &snapshot.runtime else {
-        return RuntimeStatus::inactive("no runtime state");
+    accepted_runtime_at(snapshot.runtime.as_ref(), checked_at)
+}
+
+/// The phase the app published, regardless of whether browser blocking is turned on.
+pub(super) fn accepted_runtime_at(
+    runtime: Option<&DistractionsRuntimeState>,
+    checked_at: DateTime<Utc>,
+) -> RuntimeStatus {
+    let Some(runtime) = runtime else {
+        return RuntimeStatus::inactive(InactiveReason::Missing);
     };
     let Ok(updated_at) = DateTime::parse_from_rfc3339(&runtime.updated_at) else {
-        return RuntimeStatus::inactive("runtime state has invalid timestamp");
+        return RuntimeStatus::inactive(InactiveReason::InvalidTimestamp);
     };
     let age = checked_at - updated_at.with_timezone(&Utc);
     let active = runtime.authority.active_phase();
@@ -229,10 +264,10 @@ pub(super) fn runtime_status_at(
         STALE_STATE_SECONDS
     };
     if age < chrono::Duration::zero() || age > chrono::Duration::seconds(stale_state_seconds) {
-        return RuntimeStatus::inactive("runtime state is stale");
+        return RuntimeStatus::inactive(InactiveReason::Stale);
     }
     if runtime.validity_expired(updated_at.timestamp_millis(), checked_at.timestamp_millis()) {
-        return RuntimeStatus::inactive("accepted phase validity expired");
+        return RuntimeStatus::inactive(InactiveReason::ValidityExpired);
     }
     let remaining_seconds = active.map(|active| {
         if active.is_paused() {

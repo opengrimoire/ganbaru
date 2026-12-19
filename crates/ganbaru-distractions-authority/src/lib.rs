@@ -99,6 +99,9 @@ pub struct ActivePhase {
     pub occurrence_id: Option<String>,
     /// Whole seconds left in the phase when the state was written.
     pub remaining_seconds: i64,
+    /// Whole seconds the phase lasts in full, for progress display only. It can be shorter than the
+    /// remaining time, and 0 means unknown.
+    pub total_seconds: i64,
 }
 
 impl ActivePhase {

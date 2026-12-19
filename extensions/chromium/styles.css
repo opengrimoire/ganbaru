@@ -108,35 +108,6 @@ button:disabled {
   min-width: 8.5rem;
 }
 
-.popup-page {
-  width: 18rem;
-  background: #0f1110;
-}
-
-.popup-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem;
-}
-
-.popup-header {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.mark {
-  width: 2rem;
-  height: 2rem;
-  display: grid;
-  place-items: center;
-  border: 1px solid #303a35;
-  border-radius: 6px;
-  background: #1a201d;
-  font-weight: 700;
-}
-
 h1 {
   margin: 0;
   font-size: 1.2rem;
@@ -147,54 +118,4 @@ h1 {
 
 p {
   margin: 0;
-}
-
-.host {
-  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
-  font-size: clamp(1.25rem, 4vw, 2rem);
-  font-weight: 750;
-  line-height: 1.1;
-  overflow-wrap: anywhere;
-}
-
-.muted {
-  color: #aab5ac;
-  font-size: 0.85rem;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.75rem;
-}
-
-.popup-panel dl {
-  display: grid;
-  gap: 0.55rem;
-  margin: 0;
-}
-
-.popup-panel dl > div {
-  display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr);
-  gap: 0.5rem;
-}
-
-.popup-panel dt {
-  color: #aab5ac;
-  font-size: 0.8rem;
-}
-
-.popup-panel dd {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.85rem;
-}
-
-.popup-action {
-  margin-top: 0.15rem;
-  width: 100%;
 }

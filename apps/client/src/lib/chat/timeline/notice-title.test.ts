@@ -10,7 +10,7 @@ const tEs: Translate = ((key, ...args) => translateFromPartialCatalog(es, key, .
 describe("resolveNoticeTitle", () => {
   it("returns the catalog title for a known code in both languages", () => {
     expect(resolveNoticeTitle("claude_api_retry", "Provider text", tEn)).toBe("Anthropic is retrying the API request");
-    expect(resolveNoticeTitle("claude_api_retry", "Provider text", tEs)).toBe("Claude está reintentando la solicitud a la API");
+    expect(resolveNoticeTitle("claude_api_retry", "Provider text", tEs)).toBe("Anthropic está reintentando la solicitud a la API");
     expect(resolveNoticeTitle("streamed_text_limit", "", tEs)).toBe("Se recortó el texto del proveedor");
   });
 

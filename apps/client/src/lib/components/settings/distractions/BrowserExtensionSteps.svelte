@@ -1,9 +1,7 @@
 <script lang="ts">
-  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { onMount } from "svelte";
   import {
     installBrowserExtension,
-    revealBrowserExtension,
     type BrowserExtensionInstall,
   } from "$lib/api/distractions";
   import CopyButton from "$lib/components/ui/CopyButton.svelte";
@@ -48,7 +46,6 @@
   const { t } = localization;
 
   let request = $state.raw<InstallRequest>({ kind: "preparing" });
-  let revealFailed = $state(false);
   let inFlight: Promise<void> | null = null;
 
   function prepare(): Promise<void> {
@@ -69,16 +66,6 @@
   async function retry(): Promise<boolean> {
     await prepare();
     return request.kind === "ready";
-  }
-
-  async function reveal(): Promise<void> {
-    revealFailed = false;
-    try {
-      await revealBrowserExtension();
-    } catch (error: unknown) {
-      console.warn("Failed to show the browser extension folder:", error);
-      revealFailed = true;
-    }
   }
 
   onMount(() => {
@@ -134,20 +121,7 @@
       <NumberedStep number={3} total={row ? 1 : STEP_COUNT}>
         <div class={cn("min-w-0 flex-1", textClass)}>
           <p>{t("settings.distractions.extension.loadFolder")}</p>
-          <div class="mt-2 flex flex-wrap items-center gap-2">
-            <div class={cn("flex min-w-0", row ? "flex-[1_1_6rem]" : "flex-[1_1_16rem]")}>{@render copyable(extensionFolder)}</div>
-            <button
-              type="button"
-              class="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 font-medium hover:bg-accent pointer-coarse:min-h-10"
-              onclick={() => void reveal()}
-            >
-              <FolderOpen size={14} aria-hidden="true" />
-              {t("settings.distractions.extension.showFolder")}
-            </button>
-          </div>
-          {#if revealFailed}
-            <Notice class="mt-2" copy={false} message={t("settings.distractions.extension.showFolderFailed")} />
-          {/if}
+          <div class="mt-2 flex">{@render copyable(extensionFolder)}</div>
         </div>
       </NumberedStep>
     </ol>

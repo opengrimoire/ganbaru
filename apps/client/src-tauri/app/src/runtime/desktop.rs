@@ -1186,7 +1186,6 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             distractions::limits_read::distractions_load_usage_projection,
             distractions::catalog::distractions_list_desktop_apps,
             distractions::extension_install::distractions_install_browser_extension,
-            distractions::extension_install::distractions_reveal_browser_extension,
             distractions::rule_commands::distractions_rules_load,
             distractions::rule_commands::distractions_rules_set_mode,
             distractions::rule_commands::distractions_rules_set_enabled,

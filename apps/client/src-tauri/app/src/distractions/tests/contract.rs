@@ -6,7 +6,6 @@ fn command_adapters_are_registered_at_their_defining_modules() {
     ));
     for command in [
         "distractions::extension_install::distractions_install_browser_extension",
-        "distractions::extension_install::distractions_reveal_browser_extension",
         "distractions::state_files::distractions_extension_status",
         "distractions::limits_read::distractions_load_usage_projection",
     ] {

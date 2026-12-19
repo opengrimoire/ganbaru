@@ -27,7 +27,8 @@ Working-folder Markdown never becomes a Notes page automatically and does not ga
 | Backlinks, aliases, unresolved links, mentions, and local notifications | Implemented |
 | Sync between your devices, written on every device, with editor conflict choices | Partial |
 | Daily-note product surface | Planned |
-| Multi-person encrypted sync | Planned |
+| Sharing pages with contacts, see [Links and collaboration](links-and-collaboration.md#access) | Implemented in source, physical two-person acceptance pending |
+| Sharing folders with other people | Planned |
 
 Real desktop and Android interaction acceptance is tracked in [Notes editor testing](../../testing/notes-editor.md).
 

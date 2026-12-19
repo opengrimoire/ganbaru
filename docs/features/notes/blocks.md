@@ -1,6 +1,8 @@
 # Notes blocks
 
-Blocks are ordered children of a page or another compatible block. Their canonical type, payload, rich text, parent, order, and Trash state live in SQLite. Internal structural children such as table rows, columns, and tab labels are stored as blocks but rendered through their parent surface. A page holds at most 64 levels of nested blocks, counting its top-level blocks as level 1; inserts, moves, pastes, and imports that would go deeper are refused with an error rather than flattened, and a Markdown or HTML file over the limit is skipped with a note during folder import.
+Blocks are ordered children of a page or of another compatible block. SQLite holds their canonical type, payload, rich text, parent, order, and Trash state. Internal structural children such as table rows, columns, and tab labels are stored as blocks, but their parent surface renders them.
+
+A page holds at most 64 levels of nested blocks, and its top-level blocks count as level 1. Inserts, moves, pastes, and imports that would go deeper fail with an error and are not flattened. Folder import skips a Markdown or HTML file over the limit and records a note.
 
 ## Catalog
 
@@ -23,15 +25,20 @@ Status terms: **Implemented** means creation or preservation, editing, persisten
 
 ## Text and list blocks
 
-Text blocks share the rich-text editor and convert between compatible types. Colors, annotations, links, mentions, comments, and child subtrees survive compatible conversions and duplication. Explicit indentation is a relative `ganbaru_indent` payload level (see [Editor](editor.md#keyboard-structure)); list numbering and bullets derive from sibling structure and indentation. To-do checked state is canonical payload. Toggle open state can be local presentation metadata, while toggle children remain canonical content.
+Text blocks share the rich-text editor and convert between compatible types. Colors, annotations, links, mentions, comments, and child subtrees survive compatible conversions and duplication.
 
-A callout is one colored container whose own text can act as its first paragraph and whose children are ordinary blocks, including nested callouts. Its icon uses the shared note icon picker, and uploaded icons are managed assets. Background color applies to the whole callout, while text colors remain inline formatting.
+- Explicit indentation is a relative `ganbaru_indent` payload level (see [Editor](editor.md#keyboard-structure)).
+- List numbering and bullets derive from sibling structure and indentation.
+- To-do checked state is canonical payload.
+- Toggle open state can be local presentation metadata. Toggle children remain canonical content.
 
-A toggle's label is editable text and its children stay canonical while hidden. Deleting a toggle row through its row action keeps the hidden children by moving them to the row's parent; deleting a whole-block selection, or a text range that fully covers a closed toggle, removes the subtree.
+A callout is one colored container. Its own text can act as its first paragraph, and its children are ordinary blocks, including nested callouts. Its icon uses the shared note icon picker, and uploaded icons are managed assets. Background color applies to the whole callout, and text colors stay inline formatting.
+
+A toggle's label is editable text, and its children stay canonical while hidden. Deleting a toggle row through its row action moves the hidden children to the row's parent. Deleting a whole-block selection, or a text range that fully covers a closed toggle, removes the subtree.
 
 ## Child pages and navigation blocks
 
-Child-page blocks stay paired with normal page rows (see [Pages and navigation](pages-and-navigation.md#child-pages-and-previews)). Converting a block to a child page creates the nested page, moves valid existing children into its body, and opens it without losing the parent link.
+Child-page blocks stay paired with normal page rows (see [Pages and navigation](pages-and-navigation.md#child-pages-and-previews)). Converting a block to a child page creates the nested page, moves valid existing children into its body, and opens it. The parent link stays.
 
 Breadcrumbs derive their path from the page graph and label missing, archived, or trashed ancestors. Table of contents derives from current headings and focuses the selected heading.
 
@@ -47,9 +54,15 @@ A table owns table-row children whose cells are rich-text arrays; the parent sto
 
 ## Media, files, and web references
 
-Media and file blocks use explicit source objects. New remote references require HTTPS and a type compatible with the block. Supported YouTube links can be stored for video blocks but are opened explicitly rather than embedded. Local attachments become managed assets with content-derived identity and reference ownership, up to 50 MB each, and their bytes reach your other devices with the block; until they arrive, the block shows the file as missing. Imported provider-hosted or upload references remain placeholders and are never fetched silently; replacing one is an explicit user action.
+Media and file blocks use explicit source objects. New remote references require HTTPS and a type compatible with the block. Video blocks can store supported YouTube links, which open explicitly and are not embedded. Imported references to provider-hosted files or uploads stay placeholders and are never fetched silently. Only an explicit user action replaces one.
 
-Bookmark, link-preview, and embed blocks store the original safe URL and a local caption. Bookmarks accept web, email, telephone, and application links such as `obsidian://`, and reject only `javascript:`, `data:`, `vbscript:`, and `file:`. Embeds and link previews describe loadable content, so they accept only `http` and `https`, plus the scheme-less and `host:port` drafts saved while the user types. Cards derive from URL parts only. No remote page metadata is fetched automatically, which preserves privacy and avoids hidden network access.
+Local attachments become managed assets with content-derived identity and reference ownership, up to 50 MB each. Their bytes reach your other devices with the block. Until the bytes arrive, the block shows the file as missing.
+
+Bookmark, link-preview, and embed blocks store the original safe URL and a local caption.
+
+- Bookmarks accept web, email, telephone, and application links such as `obsidian://`. They reject only `javascript:`, `data:`, `vbscript:`, and `file:`.
+- Embeds and link previews describe loadable content, so they accept only `http` and `https`. They also accept the scheme-less and `host:port` drafts saved while the user types.
+- Cards derive from URL parts only. The app never fetches remote page metadata automatically, which protects privacy and avoids hidden network access.
 
 ## Synced blocks
 
@@ -57,7 +70,7 @@ An original synced block can own ordinary children. A duplicate stores a source-
 
 ## Template and button blocks
 
-A template block owns reusable child blocks. Running it duplicates the complete stored child subtree at the configured position through canonical commands. Templates containing child pages are disabled because page identity pairing needs a separate safe duplication contract. This local block stays supported even though Notion's public API no longer creates its equivalent.
+A template block owns reusable child blocks. Running it duplicates the complete stored child subtree at the configured position through canonical commands. Templates that contain child pages are disabled, because page identity pairing needs a separate safe duplication contract. This local block stays supported, although Notion's public API does not create its equivalent.
 
 A button block has a rich label, optional icon, and bounded typed actions; the implemented action inserts a stored child subtree. Webhooks, email, third-party actions, broad database edits, and destructive automation stay disabled until each has a typed schema, authority model, confirmation behavior, and tests.
 

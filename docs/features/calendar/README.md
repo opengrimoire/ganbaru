@@ -19,13 +19,13 @@ Calendar is the time anchor for Ganbaru. Focus sessions, project scheduling, mus
 
 ## Event identity and history
 
-Calendar events are structured SQLite data. An event title may be empty; every calendar surface renders a localized untitled-event fallback. Empty titles stay valid because fast block creation and imported events should not be rejected for lacking a label.
+Calendar events are structured SQLite data. An event title may be empty, and every Calendar surface shows a localized untitled-event fallback. Empty titles stay valid, so fast event creation and imported events are not rejected for lacking a label.
 
-Timed events store canonical instants and an IANA home zone. By default, display follows the device zone; an optional preference preserves home-zone display. All-day events are floating date ranges and stay on the same dates across time zones.
+Timed events store canonical instants and an IANA home zone. By default, display follows the device zone; an optional preference keeps home-zone display. All-day events are floating date ranges and stay on the same dates across time zones.
 
-Started, tracked, active, or otherwise referenced events are protected history. Operations that would remove or reinterpret them archive, cap, or materialize them instead of silently deleting them. Future untracked events can be deleted when no durable reference depends on them.
+Started, tracked, active, or otherwise referenced events are protected history. An operation that would remove or reinterpret one archives, caps, or materializes it instead of deleting it silently. Future untracked events can be deleted when no durable reference depends on them.
 
-Rust owns recurrence expansion, scope and protection decisions, and every Calendar mutation. The frontend renders native occurrences, holds drafts, and gives immediate pointer feedback, but never decides what a scoped operation writes.
+Rust owns recurrence expansion, scope and protection decisions, and every Calendar mutation. The frontend renders native occurrences, holds drafts, and gives immediate pointer feedback. It never decides what a scoped operation writes.
 
 ## Cross-feature linkage
 
@@ -37,7 +37,15 @@ Rust owns recurrence expansion, scope and protection decisions, and every Calend
 
 ## Synchronization
 
-Every device edits Calendar offline. Edits to different fields of one event merge; when two devices change the same title, description, or timing, the winning value is shown and the concurrent versions are offered for resolution, and the chosen version replaces the shown one on every device. Start, end, time zone, and recurrence with its excluded dates, added dates, and changed occurrences form one timing value, and while its conflict is open the event stays in the day plan and keeps its reminders at the winning value, but Focus does not start it automatically; an explicit start or an already running session still uses it. An event deleted on one device while another edited it appears in the sync settings recovery list and can be restored as a new event or discarded. See [Sync](../../data/sync.md).
+Every device edits Calendar offline. Sync follows these rules:
+
+- Edits to different fields of one event merge.
+- When two devices change the same title, description, or timing, the app shows the winning value and offers the concurrent versions for resolution. The chosen version replaces the shown one on every device.
+- Timing is one value: start, end, time zone, and recurrence with its excluded dates, added dates, and changed occurrences.
+- While a timing conflict is open, the event stays in the day plan and keeps its reminders at the winning value. Focus does not start it automatically, but an explicit start or an already running session still uses it.
+- An event deleted on one device while another device edited it appears in the recovery list of the sync settings. The user can restore it as a new event or discard it.
+
+See [Sync](../../data/sync.md).
 
 ## Documentation map
 

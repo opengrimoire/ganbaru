@@ -19,13 +19,13 @@ The distraction blocker adds calm, explainable friction when a selected website 
 
 **Useful friction, not hostile lock-in.** The feature helps users interrupt habits. It is not parental control, device management, a firewall, or a promise that bypass is impossible.
 
-**Explain every decision.** A blocked surface names the winning rule or exhausted budget and the active phase when relevant.
+**Explain every decision.** A blocked surface names the winning rule or exhausted budget, and the active phase when relevant.
 
 **Fail open by default.** Missing, expired, invalid, or disconnected state stops enforcement. A future strict mode would require explicit opt-in and a safe recovery path.
 
-**Local and minimal.** Browser reporting uses normalized hosts, not full URLs. Native adapters observe only the app identity and timing configured rules need. Page content, taps, notifications, and general app history are never collected.
+**Local and minimal.** Browser reporting uses normalized hosts, not full URLs. Native adapters observe only the app identity and timing that configured rules need. Ganbaru never collects page content, taps, notifications, or general app history.
 
-**Protect essential software.** Ganbaru, Home, Settings, dialers, system UI, shells, generic runtimes, and other protected applications can never be targets. Destructive enforcement revalidates the exact persisted rule and observed process or package at the final moment.
+**Protect essential software.** Ganbaru, Home, Settings, dialers, system UI, shells, generic runtimes, and other protected applications can never be targets. Destructive enforcement revalidates the exact persisted rule and the observed process or package at the final moment.
 
 **Do not judge the user.** Block and usage history can suggest configuration changes. It never proves productivity or becomes a shame, ranking, or engagement surface.
 
@@ -39,11 +39,14 @@ The distraction blocker adds calm, explainable friction when a selected website 
 
 ## Data ownership
 
-Rules, schedules, selected apps, categories, allowlists, and usage-limit definitions are active-vault data in SQLite, editable on every device and synced between them. Each device keeps its own usage samples in SQLite and syncs one daily total per source, so limits count usage from every device. Normalized block history is canonical SQLite data that syncs with its Focus run. A rule edit that is refused or cannot be saved leaves the stored rules in place and shows why in Settings until the next saved edit. Small device-local runtime snapshots let the extension and Android enforce while the main UI is absent; their reads are size-bounded, they expire, and never become rule authority.
+Rules, schedules, selected apps, categories, allowlists, and usage-limit definitions are active-vault data in SQLite. They are editable on every device and sync between devices.
 
-Observation, accounting, and enforcement are native: one desktop owner in Rust, and the Android Guardian service with a Rust publisher for shared totals. Settings only read native projections. Phase rules require a fresh committed Focus phase and never infer a later phase from elapsed time. See [Usage limits](usage-limits.md).
+- Each device keeps its own usage samples in SQLite and syncs one daily total per source, so limits count usage from every device.
+- Normalized block history is canonical SQLite data that syncs with its Focus run.
+- A rule edit that is refused or cannot be saved leaves the stored rules in place. Settings shows why until the next saved edit.
+- Small device-local runtime snapshots let the extension and Android enforce while the main UI is absent. Their reads are size-bounded, they expire, and they never become rule authority.
 
-Moving configuration into SQLite would require a separate data-architecture decision; planned work environments do not imply it.
+Observation, accounting, and enforcement are native. Desktop has one owner in Rust. Android has the Guardian service plus a Rust publisher for shared totals. Settings only read native projections. Phase rules require a fresh committed Focus phase and never infer a later phase from elapsed time. See [Usage limits](usage-limits.md).
 
 ## Documentation map
 

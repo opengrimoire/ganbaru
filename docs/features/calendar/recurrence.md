@@ -40,7 +40,7 @@ The selected occurrence is excluded from the source template and becomes a stand
 
 ### Following
 
-The old template is capped before the selected occurrence. If recurrence remains enabled, a new template begins at the selected occurrence; if recurrence is cleared, the selected occurrence becomes one standalone survivor. Existing exceptions on the new side transfer with it, so an occurrence previously detached, archived, or deleted cannot regenerate after a split. Use this for a permanent change from a selected point forward.
+The old template is capped before the selected occurrence. If recurrence stays enabled, a new template begins at the selected occurrence. If recurrence is cleared, the selected occurrence becomes one standalone survivor. Existing exceptions on the new side move with it, so a detached, archived, or deleted occurrence cannot come back after a split. Use this for a permanent change from a selected point forward.
 
 ### All
 
@@ -64,6 +64,6 @@ If another occurrence in the affected series is active, it stays on the protecte
 
 ## Time shifts
 
-Template-wide time changes apply only to mutable occurrences. Historical blocks keep their original time so Pomodoro segments stay aligned visually and analytically.
+Template-wide time changes apply only to mutable occurrences. Historical Calendar occurrences keep their original time, so Pomodoro segments stay aligned in the view and in analysis.
 
 See [Recurrence editing](recurrence-editing.md) and [data invariants](../../data/invariants.md).

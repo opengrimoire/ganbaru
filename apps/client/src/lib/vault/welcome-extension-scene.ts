@@ -84,7 +84,7 @@ export interface ExtensionSceneFrame {
   submenu: number;
   /** How far the developer mode switch is on. */
   developer: number;
-  /** How far the row with the load button has opened under the page's title. */
+  /** How far the row of developer buttons has opened under the page's title. */
   actions: number;
   /** How far the file manager's window shows over the browser. */
   files: number;

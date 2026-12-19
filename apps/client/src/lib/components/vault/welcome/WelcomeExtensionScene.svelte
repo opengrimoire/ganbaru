@@ -50,21 +50,24 @@
   const PIXEL_TOKENS = "--spacing: 4px; --radius: 8px; --radius-2xl: 16px; --radius-3xl: 24px;";
   /** The window's frame, matching the other welcome scenes. */
   const BEZEL = 6;
-  /** The fixed heights of the tab strip, the address bar, the page's title bar, and the open row with the load button. */
+  /** The fixed heights of the tab strip, the address bar, the page's title bar, and the open row of developer buttons. */
   const TABS_H = 28;
   const ADDRESS_H = 32;
   const TITLE_H = 44;
   const ACTIONS_H = 40;
-  /** The canvas widths from which the page lists its extensions in two and in three columns, always over two rows. */
+  /** The canvas widths from which the page lists its extensions in two columns, and has room for its side menu. */
   const TWO_COLUMNS_MIN_W = 440;
-  const THREE_COLUMNS_MIN_W = 640;
-  const ROWS = 2;
+  const SIDE_MENU_MIN_W = 640;
+  /** A card's height, with which the first row shows whole and the page's bottom edge cuts the second. */
+  const CARD_H = 124;
+  /** The rows of other extensions, enough to run past the page's bottom edge at its tallest. */
+  const ROWS = 3;
   /** From this canvas width, the title bar has room for the page's search field. */
   const SEARCH_MIN_W = 540;
   /** How far down Ganbaru's card starts before it settles into the list, in pixels. */
   const CARD_RISE = 8;
   /** The widths of the other extensions' names, as fractions of their room. */
-  const NAME_WIDTHS = [0.55, 0.4, 0.7, 0.5, 0.62];
+  const NAME_WIDTHS = [0.4, 0.62, 0.7, 0.5, 0.55, 0.45];
   /** The widths of the file manager's places, as fractions of their room. */
   const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65];
   /** The widths of the browser's menu and its submenu, which fit side by side on the narrowest canvas. */
@@ -84,11 +87,9 @@
 
   const canvasW = $derived(width - 2 * BEZEL);
   const canvasH = $derived(height - 2 * BEZEL);
-  const columns = $derived(canvasW >= THREE_COLUMNS_MIN_W ? 3 : canvasW >= TWO_COLUMNS_MIN_W ? 2 : 1);
-  /** The other extensions, which leave the last place of the grid to Ganbaru. */
-  const others = $derived(NAME_WIDTHS.slice(0, columns * ROWS - 1));
-  /** The list keeps the height it has once the load button's row is open, so the cards move down without resizing. */
-  const listH = $derived(canvasH - TABS_H - ADDRESS_H - TITLE_H - ACTIONS_H);
+  const columns = $derived(canvasW >= TWO_COLUMNS_MIN_W ? 2 : 1);
+  /** The other extensions, which make room for Ganbaru at the start of the list once it is added. */
+  const others = $derived(NAME_WIDTHS.slice(0, columns * ROWS));
   const frame = $derived(extensionSceneFrame(elapsed));
   const hovered = (target: string) => welcomeCursorOn(EXTENSION_CURSOR, elapsed, target);
   const TabIcon = $derived(frame.page === "extensions" ? Puzzle : Globe);
@@ -117,13 +118,36 @@
   </span>
 {/snippet}
 
-<!-- The foot of an extension's card: placeholders for its two buttons, and its switch. -->
-{#snippet cardFoot(on: number, target?: string)}
-  <span class="flex items-center gap-1.5">
-    <span class="h-3.5 w-10 rounded-full border border-border"></span>
-    <span class="h-3.5 w-10 rounded-full border border-border"></span>
+<!--
+  An extension's card: its icon, and beside it the name with its version, the description, and the id, all placeholders
+  except Ganbaru's icon and name, over its two buttons and its switch.
+-->
+{#snippet card(nameWidth: number | null, on: number)}
+  <span class="flex gap-3 px-3.5 pt-3">
+    {#if nameWidth === null}
+      <img src={appIconUrl} alt="" class="size-6 shrink-0 rounded-[22%]" draggable="false" />
+    {:else}
+      <span class="size-6 shrink-0 rounded-md bg-foreground/12"></span>
+    {/if}
+    <span class="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span class="flex h-3.5 items-center gap-2">
+        {#if nameWidth === null}
+          <span class="truncate text-[11px] leading-3.5 font-medium">{BROWSER_EXTENSION_NAME}</span>
+        {:else}
+          <span class="h-2 rounded-full bg-foreground/25" style:width={`${nameWidth * 100}%`}></span>
+        {/if}
+        <span class="h-1.5 w-5 shrink-0 rounded-full bg-foreground/12"></span>
+      </span>
+      <span class="h-1.5 w-11/12 rounded-full bg-foreground/12"></span>
+      <span class="h-1.5 w-3/5 rounded-full bg-foreground/12"></span>
+      <span class="mt-4 h-1.5 w-4/5 rounded-full bg-foreground/12"></span>
+    </span>
+  </span>
+  <span class="flex items-center gap-1.5 px-2.5 pb-2.5">
+    <span class="h-4.5 w-10 rounded-full border border-foreground/25"></span>
+    <span class="h-4.5 w-11 rounded-full border border-foreground/25"></span>
     <span class="flex-1"></span>
-    <span class="flex" data-cursor={target}>{@render toggle(on)}</span>
+    <span class="flex" data-cursor={nameWidth === null ? EXTENSION_CURSOR_TARGETS.enable : undefined}>{@render toggle(on)}</span>
   </span>
 {/snippet}
 
@@ -204,7 +228,7 @@
         <div class="flex shrink-0 items-center justify-between gap-4 px-4" style:height={`${TITLE_H}px`}>
           <span class="truncate text-[14px] font-semibold">{t("vaultSetup.extension.scene.title")}</span>
           {#if canvasW >= SEARCH_MIN_W}
-            <span class="flex h-6 max-w-56 flex-1 items-center gap-2 rounded-full bg-foreground/6 px-2.5 text-muted-foreground">
+            <span class="flex h-6 max-w-56 flex-1 items-center gap-2 rounded-md bg-foreground/6 px-2.5 text-muted-foreground">
               <Search size={11} strokeWidth={1.8} class="shrink-0" />
               <span class="h-1.5 w-20 rounded-full bg-foreground/12"></span>
             </span>
@@ -215,53 +239,54 @@
           </span>
         </div>
 
-        <!-- The row that developer mode opens, with the button that loads a folder, unused here, and placeholders for its neighbors. -->
-        <div class="shrink-0 overflow-hidden bg-foreground/4" style:height={`${frame.actions * ACTIONS_H}px`}>
-          <div class="flex items-center gap-2 px-4" style:height={`${ACTIONS_H}px`}>
-            <span
-              class="flex h-6 items-center rounded-full border border-foreground/30 px-3 text-[11px] font-medium whitespace-nowrap"
-            >
-              {t("vaultSetup.extension.scene.loadUnpacked")}
-            </span>
-            <span class="h-6 w-20 rounded-full border border-border"></span>
-            <span class="h-6 w-14 rounded-full border border-border"></span>
+        <!-- The row that developer mode slides open, with placeholders for its three buttons. -->
+        <div class="flex shrink-0 flex-col justify-end overflow-hidden" style:height={`${frame.actions * ACTIONS_H}px`}>
+          <div class="flex shrink-0 items-center gap-2.5 border-b border-border px-4 pb-1.5" style:height={`${ACTIONS_H}px`}>
+            <span class="h-6 w-20 rounded-full border border-foreground/25"></span>
+            <span class="h-6 w-20 rounded-full border border-foreground/25"></span>
+            <span class="h-6 w-14 rounded-full border border-foreground/25"></span>
           </div>
         </div>
 
-        <div class="min-h-0 flex-1 overflow-hidden">
-          <div
-            class="grid gap-3 p-4 pt-3"
-            style:height={`${listH}px`}
-            style:grid-template-columns={`repeat(${columns}, minmax(0, 1fr))`}
-            style:grid-template-rows={`repeat(${ROWS}, minmax(0, 1fr))`}
-          >
-            {#each others as nameWidth, index (index)}
-              <div class="flex min-h-0 flex-col justify-between rounded-lg border border-border p-2.5">
-                <span class="flex gap-2.5">
-                  <span class="size-8 shrink-0 rounded-lg bg-foreground/10"></span>
-                  <span class="flex min-w-0 flex-1 flex-col gap-1.5 pt-1">
-                    <span class="h-2 rounded-full bg-foreground/20" style:width={`${nameWidth * 100}%`}></span>
-                    <span class="h-1.5 w-full rounded-full bg-foreground/10"></span>
-                    <span class="h-1.5 w-3/5 rounded-full bg-foreground/10"></span>
-                  </span>
-                </span>
-                {@render cardFoot(1)}
-              </div>
-            {/each}
-            <div
-              class="flex min-h-0 flex-col justify-between rounded-lg border border-foreground/30 bg-foreground/4 p-2.5"
-              style:opacity={frame.card}
-              style:transform={`translateY(${(1 - frame.card) * CARD_RISE}px)`}
-            >
-              <!-- A browser fades an extension that is turned off. -->
-              <span class="flex gap-2.5" style:opacity={0.5 + 0.5 * frame.enabled}>
-                <img src={appIconUrl} alt="" class="size-8 shrink-0 rounded-[22%]" draggable="false" />
-                <span class="flex min-w-0 flex-1 flex-col gap-1.5">
-                  <span class="truncate text-[12px] leading-4 font-semibold">{BROWSER_EXTENSION_NAME}</span>
-                  <span class="h-1.5 w-full rounded-full bg-foreground/10"></span>
-                </span>
+        <div class="flex min-h-0 flex-1 overflow-hidden">
+          {#if canvasW >= SIDE_MENU_MIN_W}
+            <div class="flex w-36 shrink-0 flex-col gap-3.5 px-4 pt-4">
+              <span class="h-2 w-3/5 rounded-full bg-foreground/20"></span>
+              <span class="h-2 w-4/5 rounded-full bg-foreground/20"></span>
+              <span class="flex flex-col gap-1.5">
+                <span class="h-1.5 w-full rounded-full bg-foreground/12"></span>
+                <span class="h-1.5 w-2/3 rounded-full bg-foreground/12"></span>
               </span>
-              {@render cardFoot(frame.enabled, EXTENSION_CURSOR_TARGETS.enable)}
+            </div>
+          {/if}
+          <div class="min-w-0 flex-1 px-4 pt-3">
+            <div class="mx-auto max-w-122.5">
+              <!-- The list's heading, and the setting beside it. -->
+              <div class="flex h-7 items-center gap-2 pb-2">
+                <span class="h-2 w-20 rounded-full bg-foreground/20"></span>
+                <span class="flex-1"></span>
+                <span class="h-1.5 w-24 rounded-full bg-foreground/12"></span>
+                {@render toggle(1)}
+              </div>
+              <div
+                class="grid gap-2.5"
+                style:grid-template-columns={`repeat(${columns}, minmax(0, 1fr))`}
+                style:grid-auto-rows={`${CARD_H}px`}
+              >
+                <!-- A browser lists the newest extension first, and moves the others along at once. -->
+                {#if frame.card > 0}
+                  <div
+                    class="flex flex-col justify-between rounded-lg bg-foreground/6"
+                    style:opacity={frame.card}
+                    style:transform={`translateY(${(1 - frame.card) * CARD_RISE}px)`}
+                  >
+                    {@render card(null, frame.enabled)}
+                  </div>
+                {/if}
+                {#each others as nameWidth, index (index)}
+                  <div class="flex flex-col justify-between rounded-lg bg-foreground/6">{@render card(nameWidth, 1)}</div>
+                {/each}
+              </div>
             </div>
           </div>
         </div>

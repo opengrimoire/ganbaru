@@ -189,7 +189,6 @@ export const vaultSetup = {
       manageExtensions: "Manage extensions",
       webStore: "Visit Web Store",
       developerMode: "Developer mode",
-      loadUnpacked: "Load unpacked",
       dropToInstall: "Drop to install",
     },
   },

@@ -1,66 +1,89 @@
 # Focus authority and evidence
 
-**Status: Partial.** A native owner on desktop and Android drives admission, transactional execution, adaptive decisions, recovery, and accepted-phase publication. Physical platform acceptance remains open. Each device runs its own sessions, and closed runs and device activity replicate. Live companion status is planned.
+**Status: Partial.** This document defines what may start or advance Focus execution, and what counts as evidence. A native owner on desktop and Android drives admission, transactional execution, adaptive decisions, recovery, and accepted-phase publication. Each device runs its own sessions, and closed runs and device activity replicate. Live companion status is planned. The [Pomodoro feature](../../features/pomodoro/README.md) tracks physical platform acceptance.
 
 ## Independent facts
 
-A commitment is a Calendar plan. An executing run is an accepted interval with persisted state. Activity is an observation from an authorized local source or an explicit user confirmation. Freshness describes when a remote response was received. None implies the others.
+These facts are independent, and none implies another:
 
-A timer measures an accepted interval; it does not prove productive work. Calendar projections, phone backgrounding, screen-off time, and silence from another device are not activity evidence.
+- A commitment is a Calendar plan.
+- An executing run is an accepted interval with persisted state.
+- Activity is an observation from an authorized local source or an explicit user confirmation.
+- Freshness describes when a remote response arrived.
+
+A timer measures an accepted interval. It does not prove productive work. Calendar projections, phone backgrounding, screen-off time, and silence from another device are not activity evidence.
 
 ## Admission
 
-- Desktop automatic starts require an eligible Calendar event and a new native activity observation showing input at or after the event boundary and no older than 15 seconds. Missing, malformed, future, or stale observations cannot authorize execution. While a due commitment waits for activity, the owner rechecks every 15 seconds. Manual start remains available when the source is unavailable.
-- Android starts an eligible Calendar event automatically while the app is in the foreground, which is its presence evidence; a due event while the app is in the background starts when the app opens. Calendar alarms carry reminder data only, never a run ID, phase plan, or running flag. Permission denial never starts a session.
+- **Desktop:** an automatic start requires an eligible Calendar event and a new native activity observation. The observation must show input at or after the event boundary, no older than 15 seconds. Missing, malformed, future, or stale observations cannot authorize execution. While a due commitment waits for activity, the owner checks again every 15 seconds. Manual start stays available when the source is unavailable.
+- **Android:** the app starts an eligible Calendar event automatically while it is in the foreground, which is its presence evidence. A due event starts when the app opens if the app was in the background. Calendar alarms carry reminder data only, never a run ID, phase plan, or running flag. Permission denial never starts a session.
 - A run publishes running state only after its initial write commits. A failed write leaves no executing timer. A late start uses its actual acceptance time.
-- Automatic admission skips an occurrence that a fresh activity row of another device is focusing on, and the Focus menu names that device and its event. Replicated rows never start, stop, or change a run on this device.
-- A finished break waiting for return is not an accepted phase. Waiting for any duration cannot start focus; the user must accept the return ("Ready to return").
+- Automatic admission skips an occurrence when a fresh activity row of another device is focusing on it. The Focus menu names that device and its event. Replicated rows never start, stop, or change a run on this device.
+- A finished break that waits for return is not an accepted phase. No wait time can start focus. The user must accept the return ("Ready to return").
 
-Rationale: without these rules, a phone alarm or a desktop that was off at event start could fabricate focus history and drive the distraction blocker or Music as if the user were working.
+Reason: without these rules, a phone alarm or a desktop that was off at event start could fabricate focus history. That history would then drive the distraction blocker or Music as if the user were working.
 
 ## Native owner
 
-`ganbaru-pomodoro` owns admission, transitions, pauses, recovery, history, and adaptive boundary decisions. The Tauri app runs one serialized native owner per active vault (`pomodoro/native_runtime`). Svelte never runs execution timers or writes runs, segments, pauses, or adaptive rows; it sends semantic commands and paints accepted snapshots. Android lifecycle observations come from Kotlin without needing a WebView.
+`ganbaru-pomodoro` owns admission, transitions, pauses, recovery, history, and adaptive boundary decisions. The Tauri app runs one serialized native owner per active vault. Svelte never runs execution timers or writes runs, segments, pauses, or adaptive rows. It sends semantic commands and paints accepted snapshots. On Android, Kotlin delivers lifecycle observations without a WebView.
 
-- Every command carries an ID. An accepted command stores an immutable receipt in the same transaction as its effects, so retries return the committed result instead of executing again. A later stopped run cannot be replaced by an earlier receipt.
-- User actions are bound to the revision shown when the user clicked. Stale revisions are rejected; they never postpone execution deadlines.
-- Outgoing and incoming phases, the adaptive decision, and the receipt commit in one transaction. Failed timezone resolution or persistence rejects the operation without publishing execution. Oversized or malformed evidence degrades the decision instead, as [the adaptive policy](adaptive-policy.md) describes.
-- The Calendar configuration and the adaptively selected rhythm stay separate, so a policy change cannot masquerade as a Calendar reconfiguration. Accepted phase durations are fixed; only a later boundary can select another rhythm.
-- Presentation subscriptions carry compact revision and availability notices, are bound to the invoking window, are limited to eight, and expire after 30 seconds without renewal. Reading presentation never admits a run.
+- Every command carries an ID. An accepted command stores an immutable receipt in the same transaction as its effects, so a retry returns the committed result and does not execute again. An earlier receipt cannot replace a later stopped run.
+- User actions are bound to the revision shown when the user clicked. The owner rejects stale revisions. They never postpone execution deadlines.
+- The outgoing and incoming phases, the adaptive decision, and the receipt commit in one transaction. A failed timezone resolution or persistence write rejects the operation without publishing execution. Oversized or malformed evidence instead degrades the decision, as [the adaptive policy](adaptive-policy.md) describes.
+- The Calendar configuration and the adaptively selected rhythm stay separate, so a policy change cannot pose as a Calendar reconfiguration. Accepted phase durations are fixed. Only a later boundary can select another rhythm.
+- Presentation subscriptions carry compact revision and availability notices. They are bound to the calling window, limited to eight, and expire after 30 seconds without renewal. Reading presentation never admits a run.
 
 ## Recovery
 
-Recovery reads canonical SQLite state only, never a notification projection, and repeated recovery creates no new history.
+Recovery reads canonical SQLite state only, never a notification projection. Repeated recovery creates no new history.
 
-- **Desktop:** an open run found at startup closes as interrupted at its last heartbeat, bounded by the event end. Heartbeats are written every 15 seconds while a run is open.
-- **Android:** a previously committed phase and its pauses resume when still valid. A phase whose deadline passed completes at that deadline and enters return wait. An elapsed event expires the run. Recorded time never exceeds the accepted phase deadline.
+- **Desktop:** an open run found at startup closes as interrupted at its last heartbeat, bounded by the event end. An open run writes a heartbeat every 15 seconds.
+- **Android:** a committed phase and its pauses resume when still valid. A phase whose deadline passed completes at that deadline and enters return wait. An elapsed event expires the run. Recorded time never exceeds the accepted phase deadline.
 
-Rationale: desktop crashes leave no trustworthy evidence of what happened after the last heartbeat, whereas Android routinely suspends JavaScript while the committed native phase remains valid.
+Reason: a desktop crash leaves no trustworthy evidence after the last heartbeat. Android often suspends JavaScript while the committed native phase stays valid.
 
 ## Cross-feature effects
 
 Notifications, overlays, tray, sounds, Music, the distraction blocker, and Android Guardian are effects of committed state, never inputs to it.
 
-- Effects carry the Focus publication generation and the active vault generation, and are rechecked against current native authority immediately before delivery. Superseded, stopped, or different-run effects are dropped.
-- Effect validity is a monotonic lease (15 seconds) clipped to the accepted phase and event deadlines. Return wait, failed, stopped, and expired phases cannot authorize phase-dependent rules.
-- Effect delivery runs in a separate worker that coalesces to the latest request. A slow or failing platform operation never delays execution; it retries with its own backoff and reports a pending-delivery diagnostic.
-- Android notifications describe only the current accepted phase. At its deadline they remind the user to return; they cannot advance to another phase. Alarm and committed-completion delivery share one receipt so a boundary alert fires once.
-- On Android, the Guardian service accepts a phase only after checking current native authority through an app-private, read-only provider bound to the Rust process identity, so an old process cannot overwrite newer state.
+- Effects carry the Focus publication generation and the active vault generation. Just before delivery, the owner checks them again against current native authority and drops superseded, stopped, or different-run effects.
+- Effect validity is a monotonic lease of 15 seconds, clipped to the accepted phase and event deadlines. Return wait, failed, stopped, and expired phases cannot authorize phase-dependent rules.
+- A separate worker delivers effects and coalesces to the latest request. A slow or failing platform operation never delays execution. It retries with its own backoff and reports a pending-delivery diagnostic.
+- Android notifications describe only the current accepted phase. At its deadline they remind the user to return. They cannot advance to another phase. Alarm delivery and committed-completion delivery share one receipt, so a boundary alert fires once.
+- On Android, the Guardian service accepts a phase only after it checks current native authority. It uses an app-private, read-only provider bound to the Rust process identity, so an old process cannot overwrite newer state.
 
 ## Vault lifecycle
 
-Vault selection, replacement, and snapshot bootstrap freeze the native owner before closing pools, using the shared [vault operation boundary](../../data/architecture.md). Freeze immediately revokes effect admission, waits up to ten seconds for the owner and five seconds for the delivery worker, and fails quiescence on timeout instead of abandoning work. Lifecycle revisions prevent an earlier freeze or resume from overriding a later one. After resume, idle warnings must be shown and acknowledged again.
+Vault selection, replacement, and snapshot bootstrap freeze the native owner before they close pools, through the shared [vault operation boundary](../../data/architecture.md).
+
+- Freeze revokes effect admission at once.
+- Freeze waits up to ten seconds for the owner and five seconds for the delivery worker. On timeout it fails quiescence instead of abandoning work.
+- Lifecycle revisions prevent an earlier freeze or resume from overriding a later one.
+- After resume, the app must show idle warnings again and get a new acknowledgement.
 
 ## Idle grace
 
-Idle failure is measured from the first committed visibility acknowledgement of the current warning, using the owner's monotonic clock. Missing visibility or a failed acknowledgement write cannot consume the user's grace period. See [Idle detection](idle-detection.md).
+Idle failure counts from the first committed visibility acknowledgement of the current warning, so missing visibility cannot consume the grace period. [Idle detection](idle-detection.md#focus-failure) owns the grace rules.
 
 ## Multiple devices
 
-Each device runs its own native owner and writes only its own runs, so Focus works the same on every device. A run replicates once closed, and the device activity row is rewritten in the same transaction as each start, phase change, pause, resume, and stop, never on heartbeat. A running row expires 10 minutes after its planned phase end and a paused row 30 minutes after the pause began, so a device that goes silent stops blocking admission elsewhere. Expiry is compared with the reading device's clock, so clock skew between devices shortens or lengthens that window. Activity is advisory: it never counts as activity evidence for this device. There is no controller ownership and no remote control: a device never starts, stops, or retargets another device's run, and replication never causes native execution.
+Each device runs its own native owner and writes only its own runs, so Focus works the same on every device.
+
+- A run replicates once it closes.
+- The device activity row is rewritten in the same transaction as each start, phase change, pause, resume, and stop, never on heartbeat.
+- A running row expires 10 minutes after its planned phase end. A paused row expires 30 minutes after the pause began. A device that goes silent thus stops blocking admission elsewhere.
+- The reading device compares expiry with its own clock, so clock skew between devices shortens or lengthens that window.
+- Activity is advisory. It never counts as activity evidence for this device.
+- There is no controller ownership and no remote control. A device never starts, stops, or retargets another device's run, and replication never causes native execution.
 
 ## Planned: companion freshness
 
-Live status uses a separate connection from durable replication. During an active companion connection, heartbeats run every 15 seconds and status expires after 45 seconds without a fresh response, measured with local monotonic time and connection generations rather than peer clocks.
+Live companion status is planned. It uses a connection separate from durable replication. During an active companion connection, heartbeats run every 15 seconds. Status expires after 45 seconds without a fresh response. Expiry uses local monotonic time and connection generations, not peer clocks.
 
-When status expires, show the last confirmed state and "Status unavailable." Do not infer focus, idle, failure, or completed phases. Cached deadlines may produce clearly labeled scheduled reminders only. Phone activity does not reset the desktop idle clock or override webcam suppression and source failures. Phase-dependent Music and the distraction blocker consume confirmed state with bounded validity, and Android background restrictions appear as degraded connectivity.
+When status expires:
+
+- Show the last confirmed state and "Status unavailable."
+- Do not infer focus, idle, failure, or completed phases.
+- Cached deadlines may produce clearly labeled scheduled reminders only.
+
+Phone activity does not reset the desktop idle clock or override webcam suppression and source failures. Phase-dependent Music and the distraction blocker use confirmed state with bounded validity. Android background restrictions appear as degraded connectivity.

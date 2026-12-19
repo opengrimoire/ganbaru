@@ -90,7 +90,7 @@ Android local audio uses ExoPlayer inside a Media3 session service. The service 
 - The media notification shows the library title, artist, and album, including user edits. The file's tags and embedded artwork fill anything the library leaves empty. It offers play and pause, previous, next, and seeking.
 - The desktop audio backend and loopback media host are not compiled on Android.
 
-Native effects reach the service through a bounded queue that the main thread drains. Every effect carries its vault revision and, for Focus-owned playback, its phase lease. The service rechecks both before it runs the effect and after document resolution, so stale work cannot start after a freeze, phase change, or service restart.
+Every native effect carries its vault revision and, for Focus-owned playback, its phase lease. The service rechecks both before it runs the effect and after document resolution, so stale work cannot start after a freeze, phase change, or service restart.
 
 - Success means the SDK effect actually ran. A Load acknowledgement means the decoder was reset and resolution scheduled. Stop means the decoder is stopped and cleared.
 - Document resolution has a 30-second elapsed-realtime deadline. Expiry is an interruption, not a failed-track skip.

@@ -145,7 +145,7 @@ A vault holds project P with tasks T1 and T2 in the personal space. Device A is 
 4. B:4 and B:5 reach the other replicas later, or were already applied and are rolled back. Either way their changes are skipped, because T1 moved and T3 resolves through P.
 5. When B settles the bind, it captures T1 and T3 again. A's baseline restates P, its sections and statuses, T1, and T2 in S, and once B applies it, B seals the rename and the new task with its writer of S. Every member of S receives them there.
 
-A replica that met B:4 before the bind and one that met it after end with the same rows in the same spaces. The simulation runs this with random edits, binds, and exchange orders across several spaces per replica.
+A replica that met B:4 before the bind and one that met it after end with the same rows in the same spaces.
 
 ## Known gaps
 

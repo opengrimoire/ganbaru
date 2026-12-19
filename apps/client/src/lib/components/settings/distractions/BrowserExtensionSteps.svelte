@@ -11,6 +11,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getBrowserExtensionInstall } from "$lib/stores/browser-extension-install.svelte";
   import { cn } from "$lib/utils";
+  import { EXTENSION_CURSOR_TARGETS } from "$lib/vault/welcome-extension-scene";
 
   /**
    * The steps that add the browser extension. Ganbaru places the extension and connects it to the installed browsers
@@ -68,15 +69,18 @@
   });
 </script>
 
-{#snippet copyable(text: string)}
+<!-- `target` names the button for the pointer of the welcome scene below the steps. -->
+{#snippet copyable(text: string, target?: string)}
   <span class="flex min-w-0 flex-1 items-center gap-1 rounded-md bg-muted pe-1" dir="ltr">
     <code class={cn("min-w-0 flex-1 py-1.5 ps-3 font-mono leading-5 text-foreground", row ? "truncate text-xs" : "text-[0.75rem] break-all")}>{text}</code>
-    <CopyButton
-      {text}
-      label={t("settings.distractions.extension.copy")}
-      copiedLabel={t("settings.distractions.extension.copied")}
-      failedLabel={t("settings.distractions.extension.copyFailed")}
-    />
+    <span class="flex shrink-0" data-cursor={target}>
+      <CopyButton
+        {text}
+        label={t("settings.distractions.extension.copy")}
+        copiedLabel={t("settings.distractions.extension.copied")}
+        failedLabel={t("settings.distractions.extension.copyFailed")}
+      />
+    </span>
   </span>
 {/snippet}
 
@@ -102,7 +106,7 @@
               ? t("settings.distractions.extension.openPage")
               : t("settings.distractions.extension.openPageIn", formatList(localization.locale, browsers, { type: "disjunction" }))}
           </p>
-          <div class="mt-2 flex">{@render copyable(BROWSER_EXTENSIONS_PAGE)}</div>
+          <div class="mt-2 flex">{@render copyable(BROWSER_EXTENSIONS_PAGE, EXTENSION_CURSOR_TARGETS.copy)}</div>
         </div>
       </NumberedStep>
       <NumberedStep number={2} total={row ? 1 : STEP_COUNT}>
@@ -114,6 +118,7 @@
           <button
             type="button"
             class="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 font-medium hover:bg-accent pointer-coarse:min-h-10"
+            data-cursor={EXTENSION_CURSOR_TARGETS.showFolder}
             onclick={() => void reveal()}
           >
             <FolderOpen size={14} aria-hidden="true" />

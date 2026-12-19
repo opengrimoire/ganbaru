@@ -1,25 +1,33 @@
 /**
- * Timing for the welcome scene about the browser extension, which plays the whole setup: from an empty new tab, the
- * pointer opens the address bar's context menu and pastes the extensions page's address to go there, turns on developer
- * mode, drags the extension's folder in from the file manager, closes that window, and turns Ganbaru on in the list. Every moment is
- * derived from the milliseconds elapsed since the scene started, so a frame is a pure function of time and the
- * reduced-motion still is simply the last frame.
+ * Timing for the welcome scene about the browser extension, which plays the whole setup: the pointer leaves the empty
+ * new tab for the copy button of the steps above the drawing, pastes the address from the address bar's context menu to
+ * go there, turns on developer mode, leaves again for the button that shows the folder, drags the extension's folder in
+ * from the file manager, closes that window, and turns Ganbaru on in the list. Every moment is derived from the
+ * milliseconds elapsed since the scene started, so a frame is a pure function of time and the reduced-motion still is
+ * simply the last frame.
  */
 
 import { cursorClick, cursorRest, WELCOME_CURSOR_REST_MS, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, filmSpan } from "./welcome-film";
 
-/** When each click lands, the first of them a right click on the address bar, and when the folder is taken and dropped. */
-const ADDRESS_TAP = 1300;
-const PASTE_TAP = 2900;
-const DEVELOPER_TAP = 4400;
-const FILES_OPEN = 5100;
-const GRAB = 6500;
-const DRAG_START = 6650;
-const DRAG_END = 7750;
-const DROP = 8100;
-const CLOSE_TAP = 9500;
-const ENABLE_TAP = 11000;
+/**
+ * When each click lands, and when the folder is taken and dropped. The copy and show folder clicks are out of the
+ * drawing's view, and the address bar's is a right click.
+ */
+const COPY_TAP = 1300;
+const ADDRESS_TAP = 2700;
+const PASTE_TAP = 4200;
+const DEVELOPER_TAP = 5700;
+const SHOW_FOLDER_TAP = 7100;
+const FILES_OPEN = 7300;
+const GRAB = 8700;
+const DRAG_START = 8850;
+const DRAG_END = 9950;
+const DROP = 10300;
+const CLOSE_TAP = 11700;
+const ENABLE_TAP = 13200;
+/** How long the pointer travels to the buttons above the drawing, which are farther than its own controls. */
+const OUTSIDE_TRAVEL_MS = 700;
 /** How long a switch, the context menu, the revealed buttons, the file manager, and the new card take to change. */
 const SWITCH_MS = 160;
 const MENU_MS = 120;
@@ -33,9 +41,11 @@ const END_REST_MS = 700;
 
 /** Moments of the scene, in milliseconds from its start. */
 export const EXTENSION_BEATS = {
+  copyTap: COPY_TAP,
   addressTap: ADDRESS_TAP,
   pasteTap: PASTE_TAP,
   developerTap: DEVELOPER_TAP,
+  showFolderTap: SHOW_FOLDER_TAP,
   filesOpen: FILES_OPEN,
   grab: GRAB,
   drop: DROP,
@@ -45,12 +55,14 @@ export const EXTENSION_BEATS = {
   end: ENABLE_TAP + SWITCH_MS + END_REST_MS,
 } as const;
 
-/** The `data-cursor` names of the places the pointer goes. */
+/** The `data-cursor` names of the places the pointer goes. The steps above the drawing carry `copy` and `showFolder`. */
 export const EXTENSION_CURSOR_TARGETS = {
   page: "extension-page",
+  copy: "extension-copy",
   address: "extension-address",
   paste: "extension-paste",
   developer: "extension-developer",
+  showFolder: "extension-show-folder",
   folder: "extension-folder",
   drop: "extension-drop",
   close: "extension-files-close",
@@ -60,9 +72,11 @@ export const EXTENSION_CURSOR_TARGETS = {
 /** The mouse pointer, drawn on every build since the browser is a desktop one. */
 export const EXTENSION_CURSOR: WelcomeCursorScript = [
   cursorRest(EXTENSION_CURSOR_TARGETS.page, 0, { stays: true }),
-  cursorClick(EXTENSION_CURSOR_TARGETS.address, ADDRESS_TAP, { stays: true }),
+  { ...cursorClick(EXTENSION_CURSOR_TARGETS.copy, COPY_TAP, { travel: OUTSIDE_TRAVEL_MS }), outside: true },
+  cursorClick(EXTENSION_CURSOR_TARGETS.address, ADDRESS_TAP, { stays: true, after: COPY_TAP }),
   cursorClick(EXTENSION_CURSOR_TARGETS.paste, PASTE_TAP, { stays: true, after: ADDRESS_TAP + MENU_MS }),
   cursorClick(EXTENSION_CURSOR_TARGETS.developer, DEVELOPER_TAP, { glyph: "pointer", stays: true, after: PASTE_TAP }),
+  { ...cursorClick(EXTENSION_CURSOR_TARGETS.showFolder, SHOW_FOLDER_TAP, { travel: OUTSIDE_TRAVEL_MS, after: DEVELOPER_TAP }), outside: true },
   cursorRest(EXTENSION_CURSOR_TARGETS.folder, GRAB - WELCOME_CURSOR_REST_MS, { stays: true, after: FILES_OPEN + FILES_MS }),
   {
     target: EXTENSION_CURSOR_TARGETS.drop,

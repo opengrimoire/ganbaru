@@ -39,6 +39,19 @@ describe("welcome extension scene", () => {
     for (const [moment, target] of steps) expect(welcomeCursorHovered(EXTENSION_CURSOR, moment)).toBe(target);
   });
 
+  it("leaves the drawing to copy the address before pasting it, and to show the folder before the file manager opens", () => {
+    expect(EXTENSION_CURSOR.filter((stop) => stop.outside).map((stop) => [stop.target, stop.press?.end])).toEqual([
+      [T.copy, B.copyTap],
+      [T.showFolder, B.showFolderTap],
+    ]);
+    for (const tap of [B.copyTap, B.showFolderTap]) {
+      expect(welcomeCursorHovered(EXTENSION_CURSOR, tap)).toBeNull();
+      expect(welcomeCursorFrame(EXTENSION_CURSOR, tap).shown).toBe(1);
+    }
+    expect(B.copyTap).toBeLessThan(B.addressTap);
+    expect(extensionSceneFrame(B.showFolderTap)).toMatchObject({ developer: 1, files: 0 });
+  });
+
   it("sends the pointer only to controls that are fully in view", () => {
     const leavingFor = (target: string) => extensionSceneFrame(EXTENSION_CURSOR.find((stop) => stop.target === target)!.depart);
     expect(leavingFor(T.paste).menu).toBe(1);

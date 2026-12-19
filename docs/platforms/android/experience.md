@@ -22,7 +22,7 @@ Startup shows one loading indicator until the database, Calendar, and Pomodoro r
 
 Projects, Notes, and Chat share one context model. On phones, the top bar starts with one round switcher that shows the picture of the current project, because a full group, project, and note path is not legible at phone width.
 
-- The switcher opens a left sidebar that lists only projects, in groups. Selecting a project shows it in the current view.
+- The switcher opens a left sidebar that lists only projects, in groups. Selecting a project shows it in the current view. Pressing a group collapses or expands it.
 - Notes, channels, and direct messages are in the sidebar of their own view, not in the project sidebar.
 - The address pill names the open Chat channel, such as #general.
 

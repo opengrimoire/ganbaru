@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Eye from "@lucide/svelte/icons/eye";
   import EyeOff from "@lucide/svelte/icons/eye-off";
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
@@ -28,6 +30,7 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { cn } from "$lib/utils";
   import { overflowTooltip } from "$lib/utils/overflow-tooltip";
   import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { createSidebarOrderDrag } from "$lib/utils/sidebar-order-drag.svelte";
@@ -69,6 +72,8 @@
 
   let query = $state("");
   let draft = $state<Draft>({ kind: "none" });
+  /** The list outside every group has no stored group to keep this. */
+  let ungroupedCollapsed = $state(false);
 
   const searchActive = $derived(query.trim().length > 0);
   const lists = $derived.by((): ProjectList<Project>[] => {
@@ -120,6 +125,24 @@
     return list.group
       ? t("projects.actions.selectProject", project.name, list.group.name)
       : t("projects.actions.selectUngroupedProject", project.name);
+  }
+
+  /** Whether a list hides its projects. A search shows every match, also in a collapsed group. */
+  function isCollapsed(list: ProjectList<Project>): boolean {
+    if (searchActive) return false;
+    return list.group ? projects.groupById(list.group.id)?.collapsed ?? false : ungroupedCollapsed;
+  }
+
+  async function setCollapsed(list: ProjectList<Project>, collapsed: boolean): Promise<void> {
+    if (!list.group) {
+      ungroupedCollapsed = collapsed;
+      return;
+    }
+    try {
+      await projects.setGroupCollapsed(list.group.id, collapsed);
+    } catch (error: unknown) {
+      console.error("Failed to collapse or expand a group from the project sidebar", error);
+    }
   }
 
   function closeDraft(): void {
@@ -219,8 +242,7 @@
   onClose={close}
 >
   <div class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" data-project-sidebar>
-    <div class="flex shrink-0 items-center px-2">
-      <h2 class="explorer-section-title flex min-w-0 flex-1 items-center px-2 text-muted-foreground">{t("titleBar.tab.projects")}</h2>
+    <div class="explorer-toolbar">
       <SidebarOrderMenu
         order={preferences.projectsSidebarOrder}
         label={t("projects.navigator.sortGroupsAndProjects")}
@@ -279,15 +301,26 @@
       {:else}
         {#each lists as list (list.key)}
           {@const group = list.group}
-          <section class="mb-2" aria-label={group?.name ?? t("projects.navigator.noGroup")} {@attach group && groupDrag.item(group.id)}>
+          {@const listName = group?.name ?? t("projects.navigator.noGroup")}
+          {@const collapsed = isCollapsed(list)}
+          <section class="mb-2" aria-label={listName} {@attach group && groupDrag.item(group.id)}>
             <div class="flex items-center">
-              <h3
-                class="explorer-section-title flex min-w-0 flex-1 items-center px-2 text-muted-foreground select-none"
-                onpointerdown={group ? (event) => groupDrag.pointerDown(event, group.id) : undefined}
-              >
-                <span class="min-w-0 truncate" dir="auto" use:overflowTooltip={group?.name ?? t("projects.navigator.noGroup")}>
-                  {group?.name ?? t("projects.navigator.noGroup")}
-                </span>
+              <h3 class="explorer-section-title flex min-w-0 flex-1 text-muted-foreground select-none">
+                <button
+                  type="button"
+                  class="flex min-w-0 flex-1 items-center gap-2 rounded-(--explorer-row-radius) px-2 text-left text-inherit enabled:active:bg-accent"
+                  aria-label={collapsed ? t("projects.actions.expandSection", listName) : t("projects.actions.collapseSection", listName)}
+                  aria-expanded={!collapsed}
+                  disabled={searchActive}
+                  onpointerdown={group ? (event) => groupDrag.pointerDown(event, group.id) : undefined}
+                  onclick={() => void setCollapsed(list, !collapsed)}
+                >
+                  {#if group}<ProjectAvatar place={group} size={ACTION_ICON_SIZE} class="shrink-0" />{/if}
+                  <span class="min-w-0 truncate" dir="auto" use:overflowTooltip={listName}>{listName}</span>
+                  {#if !searchActive}
+                    {#if collapsed}<ChevronRight aria-hidden="true" />{:else}<ChevronDown aria-hidden="true" />{/if}
+                  {/if}
+                </button>
               </h3>
               {#if !searchActive}
                 <button
@@ -296,6 +329,7 @@
                   aria-label={t("calendar.eventPanel.newProject")}
                   onclick={() => {
                     draft = { kind: "project", listKey: list.key, name: "", phase: "editing", refusedNameKey: null };
+                    if (collapsed) void setCollapsed(list, false);
                   }}
                 >
                   <Plus size={ACTION_ICON_SIZE} aria-hidden="true" />
@@ -315,7 +349,7 @@
                 />
               </div>
             {/if}
-            {#each list.projects as project (project.id)}
+            {#each collapsed ? [] : list.projects as project (project.id)}
               {@const selected = project.id === projects.selectedProjectId}
               <div
                 class="explorer-row flex min-w-0 items-center"
@@ -324,7 +358,7 @@
               >
                 <button
                   type="button"
-                  class="explorer-row-label flex min-w-0 flex-1 items-center gap-2 self-stretch px-2 text-left text-inherit"
+                  class={cn("explorer-row-label flex min-w-0 flex-1 items-center gap-2 self-stretch px-2 text-left text-inherit", group && "ps-6")}
                   aria-label={selectLabel(project, list)}
                   aria-current={selected ? "true" : undefined}
                   onpointerdown={(event) => projectDrag.pointerDown(event, project.id)}

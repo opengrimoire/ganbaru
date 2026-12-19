@@ -176,12 +176,21 @@ export const vaultSetup = {
     disconnected: "The extension connected before, so open your browser to reconnect it.",
     checkAgain: "Check again",
     sceneDescription:
-      "A short animation of a browser, where the address of the extensions page is pasted into a new tab, developer mode is turned on, the extension folder is dragged onto the page, and Ganbaru is turned on in the list of extensions.",
+      "A short animation of a browser, where the address of the extensions page is pasted into a new tab from the address bar's menu, developer mode is turned on, the extension folder is dragged onto the page, the file manager is closed, and Ganbaru is turned on in the list of extensions.",
     scene: {
       title: "Extensions",
       newTab: "New tab",
       developerMode: "Developer mode",
       dropToInstall: "Drop to install",
+      undo: "Undo",
+      cut: "Cut",
+      copy: "Copy",
+      paste: "Paste",
+      pasteAndGo: (address: string) => `Paste and go to ${address}`,
+      delete: "Delete",
+      selectAll: "Select all",
+      manageSearch: "Manage search engines",
+      showFullUrls: "Always show full URLs",
     },
   },
   agents: {

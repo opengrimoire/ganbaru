@@ -1,6 +1,6 @@
 # Platform documentation
 
-Platform documents describe operating-system composition, capability differences, lifecycle, permissions, native services, and release validation. Feature behavior remains canonical in [feature documentation](../features/README.md).
+Platform documents describe operating-system composition, capability differences, lifecycle, permissions, native services, and release validation. [Feature documentation](../features/README.md) owns feature behavior.
 
 ## Android
 
@@ -8,12 +8,12 @@ Platform documents describe operating-system composition, capability differences
 
 ## Desktop
 
-[Linux and Windows](desktop/README.md) are the current desktop targets. Desktop-specific documentation currently includes the tray. Desktop composition and native-service architecture live under [architecture](../architecture/README.md).
+[Linux and Windows](desktop/README.md) are the current desktop targets. The desktop documents cover first use, adding devices, file drops, and the tray. [Architecture](../architecture/README.md) owns desktop composition and native services.
 
 ## Server
 
-[Self-hosted server](server/README.md) is the setup guide for the optional relay and always-on anchor.
+The [self-hosted server](server/README.md) guide sets up the optional relay and the always-on anchor.
 
 ## Future Apple platforms
 
-macOS and iOS remain planned. Shared contracts can be reused, but permissions, background execution, storage, media, notifications, credentials, and distribution require platform-native designs. Android or desktop behavior must not be copied into Apple documentation as if platform capabilities were identical.
+macOS and iOS are planned. They can reuse shared contracts, but permissions, background execution, storage, media, notifications, credentials, and distribution need platform-native designs. Do not copy Android or desktop behavior into Apple documentation as if the platform capabilities were identical.

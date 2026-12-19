@@ -16,6 +16,7 @@
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
     MOBILE_CHROME_AVATAR_SIZE,
+    MOBILE_CHROME_ICON_SIZE,
   } from "$lib/icon-sizing";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -362,7 +363,7 @@
       {#if selectedProject}
         <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
       {:else}
-        <MessageSquare size={MOBILE_CHROME_AVATAR_SIZE} strokeWidth={1.5} />
+        <MessageSquare size={MOBILE_CHROME_ICON_SIZE} strokeWidth={1.5} />
       {/if}
     {/snippet}
   </MobileContextSwitcher>

@@ -41,7 +41,6 @@
   const tabs = getWorkspaceTabs();
   const mobileBackStack = getMobileBackStack();
   const leading = getMobileTopBarLeading();
-  const chromeButtonClass = "mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors disabled:opacity-40";
 
   /**
    * Whether the address shows the search field. It opens when the person taps the address or a new tab asks for it,
@@ -88,7 +87,7 @@
 
 <header
   class={cn(
-    "mobile-top-bar relative flex h-(--mobile-topbar-h) shrink-0 items-center gap-0.5 pr-(--mobile-chrome-inset) text-foreground",
+    "mobile-top-bar relative flex h-(--mobile-topbar-h) shrink-0 items-center gap-1.5 pr-(--mobile-chrome-inset) text-foreground",
     showsLeading ? "pl-(--mobile-chrome-inset)" : "pl-2",
   )}
   style="background-color: var(--cal-bg);"
@@ -117,13 +116,13 @@
   </div>
   <button
     type="button"
-    class={chromeButtonClass}
+    class="group flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
     aria-label={t("titleBar.tab.showTabs", tabCount)}
     aria-haspopup="dialog"
     onclick={onOpenTabs}
     data-mobile-tabs-button
   >
-    <span class="grid size-5 place-items-center rounded-[0.3125rem] border-[1.5px] border-current text-[0.625rem] leading-none font-semibold tabular-nums">
+    <span class="grid size-10 place-items-center rounded-[22%] border-2 border-current text-sm leading-none font-semibold tabular-nums transition-colors group-active:bg-accent/70">
       {tabCount > MAX_COUNT_SHOWN ? `${formatNumber(localization.locale, MAX_COUNT_SHOWN)}+` : formatNumber(localization.locale, tabCount)}
     </span>
   </button>

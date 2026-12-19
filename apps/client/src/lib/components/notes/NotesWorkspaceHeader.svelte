@@ -16,6 +16,8 @@
     COMPACT_IDENTITY_AVATAR_SIZE,
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
+    MOBILE_CHROME_AVATAR_SIZE,
+    MOBILE_CHROME_ICON_SIZE,
   } from "$lib/icon-sizing";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
@@ -505,11 +507,11 @@
   >
     {#snippet icon()}
       {#if selectedProject}
-        <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} />
+        <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
       {:else}
         <NotesPageIcon
           icon={null}
-          size={identityIconSize}
+          size={MOBILE_CHROME_ICON_SIZE}
           strokeWidth={identityIconStrokeWidth}
           emojiScale={NOTES_PAGE_CHROME_EMOJI_SCALE}
         />

@@ -25,15 +25,15 @@
   const localization = getLocalization();
   const { t } = localization;
 
-  const BUTTON_CLASS = "mobile-chrome-button flex shrink-0 items-center justify-center";
+  const BUTTON_CLASS = "flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center";
 </script>
 
 <div
-  class="flex shrink-0 items-center gap-0.5 bg-(--cal-bg) px-(--mobile-chrome-inset) text-foreground"
+  class="flex shrink-0 items-center gap-1.5 bg-(--cal-bg) px-(--mobile-chrome-inset) text-foreground"
   style:height={`${height}px`}
 >
   <span class={BUTTON_CLASS}>
-    <span class="grid size-5 place-items-center">
+    <span class="grid place-items-center">
       <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={MOBILE_CHROME_AVATAR_SIZE} />
     </span>
   </span>
@@ -41,7 +41,7 @@
     <span class="min-w-0 truncate">{place}</span>
   </span>
   <span class={BUTTON_CLASS}>
-    <span class="grid size-5 place-items-center rounded-[0.3125rem] border-[1.5px] border-current text-[0.625rem] leading-none font-semibold tabular-nums">
+    <span class="grid size-10 place-items-center rounded-[22%] border-2 border-current text-sm leading-none font-semibold tabular-nums">
       {formatNumber(localization.locale, tabCount)}
     </span>
   </span>

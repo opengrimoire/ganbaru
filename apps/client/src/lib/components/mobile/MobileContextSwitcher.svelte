@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { cn } from "$lib/utils";
 
   let {
     title,
@@ -31,7 +30,7 @@
   aria-haspopup="dialog"
   aria-expanded={expanded}
   {onclick}
-  class={cn("mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors", expanded && "bg-accent")}
+  class="group flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground"
 >
-  <span class="grid size-5 place-items-center" aria-hidden="true">{@render icon()}</span>
+  <span class="grid place-items-center transition-opacity group-active:opacity-70" aria-hidden="true">{@render icon()}</span>
 </button>

@@ -88,6 +88,8 @@
   let projectNavigatorOpen = $state(false);
   /** Whether the phone shows its project sidebar, which stands in for the navigator there. */
   let projectSidebarOpen = $state(false);
+  /** Calendar pages its days with the same swipe, and a Notes or Chat view swipes open its own sidebar. */
+  const swipeOpens = $derived(projects.activeTaskView !== null && projects.activeTaskView !== "calendar");
   let mobileCustomizationMenuOpen = $state(false);
   let projectNavigatorMode = $state<ProjectNavigatorPanelMode>("groups");
   /**
@@ -323,9 +325,13 @@
   }
 
   function openProjectSidebar(): void {
-    closeMobileMenus();
     projectSidebarOpen = true;
   }
+
+  // A swipe opens the sidebar too, over a menu that may still be open.
+  $effect(() => {
+    if (projectSidebarOpen) closeMobileMenus();
+  });
 
   const mobileTopBarLeading = getMobileTopBarLeading();
   $effect(() => {
@@ -350,10 +356,9 @@
 <svelte:window onpointerdown={handleProjectWindowPointerDown} />
 
 {#if mobileLayout}
-  <!-- The Calendar view pages its days with the same swipe. -->
   <ProjectSidebarPanel
     bind:open={projectSidebarOpen}
-    swipeOpens={projects.activeTaskView !== "calendar"}
+    {swipeOpens}
     {onProjectSelected}
   />
 {/if}

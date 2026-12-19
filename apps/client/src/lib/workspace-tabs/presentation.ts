@@ -1,6 +1,7 @@
 import Book from "@lucide/svelte/icons/book";
 import Calendar from "@lucide/svelte/icons/calendar";
 import BriefcaseBusiness from "@lucide/svelte/icons/briefcase-business";
+import FileText from "@lucide/svelte/icons/file-text";
 import MessageSquare from "@lucide/svelte/icons/message-square";
 import MessagesSquare from "@lucide/svelte/icons/messages-square";
 import Search from "@lucide/svelte/icons/search";
@@ -44,6 +45,11 @@ export function workspaceTabIconProjectId(tab: Pick<WorkspaceTab, "location">): 
 export function workspaceTabHasContextSwitcher(tab: Pick<WorkspaceTab, "location">): boolean {
   if (!tab.location || tab.location.kind === "calendar") return false;
   return tab.location.kind !== "projects" || tab.location.projectId !== null;
+}
+
+/** Icon of the phone's context switcher in Notes or Chat outside a project, the same before and after the view loads. */
+export function contextSwitcherKindIcon(kind: View): WorkspaceTabIcon {
+  return kind === "notes" ? FileText : workspaceTabKindIcon(kind);
 }
 
 /** Localized name of a tab kind. */

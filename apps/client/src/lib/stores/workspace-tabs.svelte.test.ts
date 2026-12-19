@@ -662,4 +662,23 @@ describe("tab names while the stores load", () => {
     tabs.navigate(channel("other"));
     expect(tabs.activeTab.title).toBe("other");
   });
+
+  it("drops the cached name when the view itself goes to a place whose name is not loaded", async () => {
+    let shown = $state.raw(channel("general"));
+    const { tabs } = await connect(false, {
+      adapter: {
+        ...adapter,
+        read: () => shown,
+        itemTitle: ({ item }) => (item?.type === "project-view" && item.place?.id === "general" ? "general" : null),
+        viewTitle: () => "Chat",
+      },
+    });
+    tabs.navigate(channel("general"));
+    await vi.waitFor(() => expect(tabs.activeTab.title).toBe("general"));
+
+    shown = channel("other");
+    flushSync();
+    expect(tabs.activeTab.location).toEqual(channel("other"));
+    expect(tabs.activeTab.title).toBe("Chat");
+  });
 });

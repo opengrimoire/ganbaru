@@ -55,8 +55,10 @@ export function readMobileProjectPictures(vaultId: string): MobileProjectPicture
 /** Keeps the pictures of `projects` in place of the ones kept before. */
 export function saveMobileProjectPictures(vaultId: string, projects: readonly MobileProjectPicture[]): void {
   const pictures = projects.map(({ id, name, color, image, icon }) => ({ id, name, color, image, icon }));
+  const key = storageKey(vaultId);
+  const text = JSON.stringify(pictures);
   try {
-    localStorage.setItem(storageKey(vaultId), JSON.stringify(pictures));
+    if (localStorage.getItem(key) !== text) localStorage.setItem(key, text);
   } catch (error) {
     console.warn("Failed to save the project pictures of the tabs:", error);
   }

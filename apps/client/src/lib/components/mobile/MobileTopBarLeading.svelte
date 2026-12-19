@@ -5,7 +5,7 @@
   import type { MobileProjectPicture } from "$lib/mobile/project-pictures";
   import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
   import type { WorkspaceTab } from "$lib/workspace-tabs/model";
-  import { workspaceTabIcon, workspaceTabIconProjectId, workspaceTabLabel } from "$lib/workspace-tabs/presentation";
+  import { contextSwitcherKindIcon, workspaceTabIconProjectId, workspaceTabLabel } from "$lib/workspace-tabs/presentation";
   import MobileContextSwitcher from "./MobileContextSwitcher.svelte";
 
   /**
@@ -23,7 +23,9 @@
 
   const { t } = getLocalization();
   const leading = getMobileTopBarLeading();
-  const KindIcon = $derived(workspaceTabIconProjectId(tab) === null ? workspaceTabIcon(tab) : null);
+  const KindIcon = $derived(
+    tab.location && workspaceTabIconProjectId(tab) === null ? contextSwitcherKindIcon(tab.location.kind) : null,
+  );
 </script>
 
 {#if leading.current}

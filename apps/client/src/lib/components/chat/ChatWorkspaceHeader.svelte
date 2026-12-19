@@ -32,6 +32,7 @@
   import { getViewport } from "$lib/stores/viewport.svelte";
   import { cn } from "$lib/utils";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -346,6 +347,8 @@
   });
 
   const mobileTopBarLeading = getMobileTopBarLeading();
+  const SwitcherIcon = contextSwitcherKindIcon("chat");
+
   $effect(() => {
     if (!mobilePresentation) return;
     return mobileTopBarLeading.provide(topBarSwitcher);
@@ -363,7 +366,7 @@
       {#if selectedProject}
         <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
       {:else}
-        <MessageSquare size={MOBILE_CHROME_ICON_SIZE} strokeWidth={1.5} />
+        <SwitcherIcon size={MOBILE_CHROME_ICON_SIZE} strokeWidth={1.5} />
       {/if}
     {/snippet}
   </MobileContextSwitcher>

@@ -44,6 +44,7 @@
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
+  import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import {
@@ -491,6 +492,8 @@
   });
 
   const mobileTopBarLeading = getMobileTopBarLeading();
+  const SwitcherIcon = contextSwitcherKindIcon("notes");
+
   $effect(() => {
     if (!mobileLayout) return;
     return mobileTopBarLeading.provide(topBarSwitcher);
@@ -509,12 +512,7 @@
       {#if selectedProject}
         <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
       {:else}
-        <NotesPageIcon
-          icon={null}
-          size={MOBILE_CHROME_ICON_SIZE}
-          strokeWidth={identityIconStrokeWidth}
-          emojiScale={NOTES_PAGE_CHROME_EMOJI_SCALE}
-        />
+        <SwitcherIcon size={MOBILE_CHROME_ICON_SIZE} strokeWidth={1.5} />
       {/if}
     {/snippet}
   </MobileContextSwitcher>

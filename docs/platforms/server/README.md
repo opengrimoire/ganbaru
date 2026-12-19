@@ -340,7 +340,7 @@ To choose when you update, use `:<version>` or `@sha256:<digest>` (from the rele
   3. Start the server again with `systemctl --user start ganbaru-server`.
 - **Docker:**
   1. Run `sudo docker stop ganbaru-server`.
-  2. Run `sudo docker run --rm -v /srv/ganbaru-server:/data ghcr.io/opengrimoire/ganbaru-server:latest <command>`. On SELinux systems, add `:Z` to the end of the `-v` value.
+  2. Run `sudo docker run --rm -v /srv/ganbaru-server:/data ghcr.io/opengrimoire/ganbaru-server:latest <command>`.
   3. Start the server again with `sudo docker start ganbaru-server`.
 - **systemd:**
   1. Run `sudo systemctl stop ganbaru-server`.

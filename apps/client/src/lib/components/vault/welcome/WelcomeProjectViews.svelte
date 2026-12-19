@@ -30,7 +30,7 @@
   const ICON_STROKE_WIDTH = 1.75;
 </script>
 
-<div class="flex min-w-0 shrink-3 items-center gap-0.5">
+<div class="flex min-w-14.5 shrink-3 items-center gap-0.5">
   <div class="flex min-w-0 items-center gap-0.5 overflow-hidden">
     {#each VIEWS as view (view)}
       <span

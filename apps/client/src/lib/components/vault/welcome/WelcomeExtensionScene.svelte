@@ -51,7 +51,7 @@
   /** The window's frame, matching the other welcome scenes. */
   const BEZEL = 6;
   /** The fixed heights of the tab strip, the address bar, the page's title bar, and the open row with the load button. */
-  const TABS_H = 32;
+  const TABS_H = 28;
   const ADDRESS_H = 32;
   const TITLE_H = 44;
   const ACTIONS_H = 40;
@@ -160,7 +160,7 @@
           <span class="min-w-0 flex-1 truncate">{pageTitle}</span>
           <X size={10} strokeWidth={1.8} class="shrink-0 opacity-60" />
         </span>
-        <span class="mb-1 grid size-5 shrink-0 place-items-center text-muted-foreground"><Plus size={12} strokeWidth={1.8} /></span>
+        <span class="mb-0.5 grid size-5 shrink-0 place-items-center text-muted-foreground"><Plus size={12} strokeWidth={1.8} /></span>
         <span class="flex-1"></span>
         {#if !CONTROLS_LEADING}{@render controls()}{/if}
       </div>

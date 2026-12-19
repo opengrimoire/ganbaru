@@ -263,7 +263,7 @@
   const threadColumn = $derived(!mobileShell && threadPresentation === "column");
   /** The thread column's width as it opens, and the channel's, which gives up that room. */
   const threadColumnW = $derived(threadColumn ? CHAT_REPLY_THREAD_WIDTH_PX * threadShown : 0);
-  /** How far the sidebar has opened: on desktop from its rail beside the channel, on a phone under the page. */
+  /** How far the sidebar has opened: on desktop from its rail beside the channel, on a phone from beside the page. */
   const explorerExpanded = $derived(chatExplorerExpanded(elapsed));
   const mainW = $derived(canvasW - (mobileShell ? 0 : welcomeExplorerWidth(canvasW, explorerExpanded)) - threadColumnW);
   /**
@@ -459,7 +459,7 @@
   </div>
 {/snippet}
 
-<!-- The phone's sidebar, under the page until a swipe uncovers it. -->
+<!-- The phone's sidebar, beside the page until a swipe brings it in. -->
 {#snippet phoneSidebar()}
   <WelcomeExplorer
     items={explorerItems.map((item) => ({ ...item, pressed: item.selected && channelPress > 0 }))}

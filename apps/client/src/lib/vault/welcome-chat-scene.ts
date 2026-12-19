@@ -122,11 +122,11 @@ const CHAT_SHIMMER_LEAD_MS = 250;
 /** The seconds the summary line says the turn worked for. */
 export const CHAT_SCENE_WORKED_SECONDS = 8;
 
-/** The phone swipe that uncovers the sidebar, and the channel's row in it, whose tap covers the sidebar again. */
+/** The phone swipe that brings in the sidebar, and the channel's row in it, whose tap moves the sidebar back out. */
 export const CHAT_SIDEBAR_SWIPE = welcomeDrawerSwipe(B.sidebarOpen);
 export const CHAT_SIDEBAR_CHANNEL_TARGET = "chat-sidebar-channel";
 
-/** How far the phone's sidebar is uncovered, from 0 to 1. */
+/** How far the phone's sidebar has come in, from 0 to 1. */
 export function chatSidebarShown(elapsed: number): number {
   return welcomeDrawerSwiped(elapsed, CHAT_SIDEBAR_SWIPE) * (1 - welcomeDrawerSettled(elapsed, B.sidebarClose));
 }

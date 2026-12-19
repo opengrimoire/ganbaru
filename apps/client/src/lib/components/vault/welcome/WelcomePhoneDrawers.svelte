@@ -5,8 +5,8 @@
   import { cn } from "$lib/utils";
 
   /**
-   * A phone welcome scene's page with the drawers under it, drawn as the phone shell draws them: the page slides right
-   * to uncover the sidebar, or left to uncover the tabs, from the top of the screen down to the bottom bar.
+   * A phone welcome scene's page with the drawers beside it, drawn as the phone shell draws them: the page and the
+   * sidebar move right together, or the page and the tabs move left, from the top of the screen down to the bottom bar.
    */
   let {
     sidebar,
@@ -16,10 +16,10 @@
     children,
   }: {
     sidebar: Snippet;
-    /** How far the sidebar is uncovered, from 0 to 1. */
+    /** How far the sidebar has come in, from 0 to 1. */
     sidebarShown?: number;
     tabs?: Snippet;
-    /** How far the tabs are uncovered, from 0 to 1. */
+    /** How far the tabs have come in, from 0 to 1. */
     tabsShown?: number;
     children: Snippet;
   } = $props();
@@ -28,12 +28,14 @@
   const DRAWER_WIDTH = "min(85%, 22rem)";
   /** How far a drawer reaches under the page, so a page edge between two device pixels never shows the canvas beside it. */
   const DRAWER_TUCK = "2px";
+  /** That width measured from the drawer itself, as a transform's percentages are. */
+  const DRAWER_WIDTH_OF_ITSELF = `(100% - ${DRAWER_TUCK})`;
   const shown = $derived(Math.max(sidebarShown, tabsShown));
   const shift = $derived(sidebarShown - tabsShown);
 </script>
 
 {#snippet drawer(content: Snippet, progress: number, end: boolean)}
-  <div class={cn("absolute inset-y-0 flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground", end ? "right-0" : "left-0", progress === 0 && "invisible")} style:width={`calc(${DRAWER_WIDTH} + ${DRAWER_TUCK})`} style:padding-left={end ? DRAWER_TUCK : undefined} style:padding-right={end ? undefined : DRAWER_TUCK}>
+  <div class={cn("absolute inset-y-0 flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground", end ? "right-0" : "left-0", progress === 0 && "invisible")} style:width={`calc(${DRAWER_WIDTH} + ${DRAWER_TUCK})`} style:padding-left={end ? DRAWER_TUCK : undefined} style:padding-right={end ? undefined : DRAWER_TUCK} style:transform={progress > 0 && progress < 1 ? `translateX(calc(${DRAWER_WIDTH_OF_ITSELF} * ${(end ? 1 : -1) * (1 - progress)}))` : undefined}>
     {@render content()}
     <span class="pointer-events-none absolute inset-0 bg-black will-change-[opacity]" style:opacity={SIDE_DRAWER_SIDEBAR_SHADE * (1 - progress)}></span>
   </div>

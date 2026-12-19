@@ -1,6 +1,6 @@
 /**
- * The sidebar moments the Chat and Notes welcome scenes share. On a phone a swipe pushes the page aside and uncovers
- * the sidebar under it, and on desktop the rail at the page's side opens into the explorer.
+ * The sidebar moments the Chat and Notes welcome scenes share. On a phone a swipe moves the page aside and brings in
+ * the sidebar beside it, and on desktop the rail at the page's side opens into the explorer.
  */
 
 import { welcomeSwipeDrags, type WelcomeSwipeDrag } from "./welcome-cursor";
@@ -34,7 +34,7 @@ export function welcomeDrawerSwiped(elapsed: number, drags: readonly WelcomeSwip
   return Math.max(0, ...drags.map((drag) => easeInOutSine(filmSpan(elapsed, drag.move.start, drag.move.end))));
 }
 
-/** How far the phone's page has settled back over the sidebar after a tap at `start`, from 0 to 1. */
+/** How far the phone's page has settled back into place after a tap at `start`, from 0 to 1. */
 export function welcomeDrawerSettled(elapsed: number, start: number): number {
   return 1 - (1 - filmSpan(elapsed, start, start + WELCOME_DRAWER_SETTLE_MS)) ** 3;
 }

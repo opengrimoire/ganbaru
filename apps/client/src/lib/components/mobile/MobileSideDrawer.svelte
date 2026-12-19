@@ -9,9 +9,9 @@
   import { portal } from "$lib/utils/portal";
 
   /**
-   * A drawer at one edge of the phone shell, kept under the top bar and view column from the top of the screen to the
-   * bottom bar. A swipe away from its edge anywhere on the column, or its owner, pushes the column aside to reveal it
-   * while it brightens; a swipe back, a tap on the pushed column, or Android Back closes it. The drawer follows the
+   * A drawer past one edge of the phone shell, beside the top bar and view column from the top of the screen to the
+   * bottom bar. A swipe away from its edge anywhere on the column, or its owner, moves the column and the drawer
+   * together as one wide surface while the drawer brightens; a swipe back, a tap on the pushed column, or Android Back closes it. The drawer follows the
    * finger and settles by where and how fast it was released. Menus and dialogs the drawer opens belong in `children`,
    * so Back closes them first.
    */
@@ -54,7 +54,6 @@
 
   let layer = $state<HTMLDivElement | null>(null);
   let shade = $state<HTMLButtonElement | null>(null);
-  let clip = $state<HTMLDivElement | null>(null);
   let panel = $state<HTMLDivElement | null>(null);
   let panelShade = $state<HTMLDivElement | null>(null);
 
@@ -67,7 +66,7 @@
     onOpen: () => onOpen(),
     onClose: () => onClose(),
     elements: (): SideDrawerElements | null => (
-      layer && shade && clip && panel && panelShade ? { layer, shade, clip, panel, panelShade } : null
+      layer && shade && panel && panelShade ? { layer, shade, panel, panelShade } : null
     ),
   };
   const shown = $derived(drawers.shown === handle);
@@ -116,30 +115,28 @@
     aria-label={t("common.close")}
     onclick={onClose}
   ></button>
-  <div bind:this={clip} class="mobile-side-drawer-clip">
-    <div
-      bind:this={panel}
-      class={cn("mobile-side-drawer-panel", panelClass)}
-      role="dialog"
-      aria-modal="true"
-      aria-label={label}
-      tabindex="-1"
-    >
-      {#if !lazy || shown}
-        {@render children()}
-      {/if}
-      <div bind:this={panelShade} class="mobile-side-drawer-panel-shade" aria-hidden="true"></div>
-    </div>
+  <div
+    bind:this={panel}
+    class={cn("mobile-side-drawer-panel", panelClass)}
+    role="dialog"
+    aria-modal="true"
+    aria-label={label}
+    tabindex="-1"
+  >
+    {#if !lazy || shown}
+      {@render children()}
+    {/if}
+    <div bind:this={panelShade} class="mobile-side-drawer-panel-shade" aria-hidden="true"></div>
   </div>
 </div>
 
 <style>
+  /* The layer clips rather than hides, so focus moving into a drawer still past the edge cannot scroll it into view. */
   .mobile-side-drawer {
-    --mobile-side-drawer-width: min(85%, 22rem);
     position: absolute;
     inset: 0;
     z-index: 30;
-    overflow: hidden;
+    overflow: clip;
     pointer-events: none;
     visibility: hidden;
   }
@@ -164,29 +161,22 @@
     inset: 0 -2px 0 0;
   }
 
-  .mobile-side-drawer-clip {
+  .mobile-side-drawer-panel {
     position: absolute;
     inset-block: 0;
     left: 0;
-    width: var(--mobile-side-drawer-width);
-    overflow: hidden;
-  }
-
-  .mobile-side-drawer[data-side="end"] .mobile-side-drawer-clip {
-    right: 0;
-    left: auto;
-  }
-
-  .mobile-side-drawer-panel {
-    position: relative;
     display: flex;
     flex-direction: column;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
+    width: min(85%, 22rem);
+    overflow: hidden;
     background: var(--sidebar);
     color: var(--sidebar-foreground);
     outline: none;
+  }
+
+  .mobile-side-drawer[data-side="end"] .mobile-side-drawer-panel {
+    right: 0;
+    left: auto;
   }
 
   .mobile-side-drawer-panel-shade {

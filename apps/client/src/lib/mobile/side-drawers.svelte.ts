@@ -27,11 +27,9 @@ export interface SideDrawerElements {
   layer: HTMLElement;
   /** The darkening over the pushed page, which also closes the drawer when tapped. */
   shade: HTMLElement;
-  /** The window the drawer shows through, as wide as the drawer. */
-  clip: HTMLElement;
-  /** The drawer's content, which stays still on screen while the page uncovers it. */
+  /** The drawer's content, which sits beside the page past the screen edge and moves in with it. */
   panel: HTMLElement;
-  /** The darkening over the drawer while the page still covers most of it. */
+  /** The darkening over the drawer, which fades as the drawer comes in. */
   panelShade: HTMLElement;
 }
 
@@ -110,7 +108,7 @@ function ownsHorizontalTouch(element: Element): boolean {
 
 /**
  * The phone shell's side drawers: the destination sidebar at the start edge and the tabs at the end edge. Both share one
- * page column, which this controller alone pushes aside, so at most one drawer shows at a time and a drag never crosses
+ * page column, which this controller alone moves together with the drawer beside it, so at most one drawer shows at a time and a drag never crosses
  * from one into the other. Positions are written straight to the elements, so a drag never re-renders the views. At
  * rest the drawer and a closed page carry no transform, so fixed menus inside them position against the screen.
  */
@@ -182,7 +180,7 @@ export class SideDrawers {
   }
 
   #width(handle: SideDrawerHandle): number {
-    return handle.elements()?.clip.offsetWidth ?? 0;
+    return handle.elements()?.panel.offsetWidth ?? 0;
   }
 
   /** How far the page sits pushed aside toward revealing `handle` right now, including partway through a settle. */
@@ -203,7 +201,7 @@ export class SideDrawers {
       ? `transform ${mode.duration}ms ${mode.easing}, opacity ${mode.duration}ms ${mode.easing}`
       : "none";
     const resting = mode === "rest";
-    for (const element of [page, elements?.shade, elements?.clip, elements?.panel, elements?.panelShade]) {
+    for (const element of [page, elements?.shade, elements?.panel, elements?.panelShade]) {
       if (element) element.style.transition = transition;
     }
     if (page) {
@@ -213,8 +211,7 @@ export class SideDrawers {
     if (!elements) return;
     elements.shade.style.transform = `translate3d(${direction * reveal}px, 0, 0)`;
     elements.shade.style.opacity = String(SIDE_DRAWER_PAGE_SHADE * progress);
-    elements.clip.style.transform = resting ? "" : `translate3d(${direction * (reveal - width)}px, 0, 0)`;
-    elements.panel.style.transform = resting ? "" : `translate3d(${direction * (width - reveal)}px, 0, 0)`;
+    elements.panel.style.transform = resting ? "" : `translate3d(${direction * (reveal - width)}px, 0, 0)`;
     elements.panelShade.style.opacity = String(SIDE_DRAWER_SIDEBAR_SHADE * (1 - progress));
   }
 
@@ -245,7 +242,7 @@ export class SideDrawers {
     this.#setMotion(settling);
     this.#paint(handle, from, "drag");
     // Commit the start position before the transition so the browser eases from it.
-    void handle.elements()?.clip.offsetWidth;
+    void handle.elements()?.panel.offsetWidth;
     this.#paint(handle, to, ease);
     settling.timer = setTimeout(() => {
       if (this.#motion === settling) this.#finish(handle, target);

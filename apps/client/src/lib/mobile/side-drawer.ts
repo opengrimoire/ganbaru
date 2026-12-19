@@ -3,7 +3,7 @@ import { BOTTOM_SHEET_PROJECTION_MS, BOTTOM_SHEET_SETTLE_MS, bottomSheetReleaseV
 /** The screen edge a side drawer rests at: the sidebar at the start, the tabs at the end. */
 export type SideDrawerSide = "start" | "end";
 
-/** Where a side drawer rests: hidden under the page, or revealed with the page pushed aside. */
+/** Where a side drawer rests: past the screen edge beside the page, or on screen with the page pushed aside. */
 export type SideDrawerRest = "open" | "closed";
 
 /**
@@ -25,7 +25,7 @@ export const SIDE_DRAWER_TRAVEL_MS = 400;
 export const SIDE_DRAWER_TRAVEL_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 /** Release speed, in CSS pixels per millisecond, past which a flick decides the rest by its direction alone. */
 export const SIDE_DRAWER_FLING_VELOCITY = 0.4;
-/** Darkness over the sidebar while the page still covers it, fading as the drawer opens. */
+/** Darkness over the drawer while it is still past the screen edge, fading as it comes in. */
 export const SIDE_DRAWER_SIDEBAR_SHADE = 0.6;
 /** Darkness over the pushed page once the drawer is open. */
 export const SIDE_DRAWER_PAGE_SHADE = 0.3;

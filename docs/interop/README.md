@@ -1,13 +1,13 @@
 # Interoperability
 
-This section documents file formats and external-client behavior. Standards define correctness. Client-specific observations explain practical compatibility, but never override a standard.
+This section documents file formats and the behavior of external clients. Standards define correctness. Client observations explain practical compatibility, but they never override a standard.
 
 ## Supported domains
 
 - [iCalendar](./icalendar/README.md): offline `.ics` import, structured preservation, app projection, export, recurrence, timezones, conformance, and client observations.
-- [Notes clipboard](./notes-clipboard.md): Markdown and semantic HTML exchange, supported content, limitations, and verification evidence.
+- [Notes clipboard](./notes-clipboard.md): Markdown and semantic HTML exchange, supported content, limits, and verification evidence.
 
-Additional formats should receive their own folder only when they have a durable standards scope, implementation boundary, and conformance strategy.
+A new format gets its own folder only when it has a durable standards scope, an implementation boundary, and a conformance strategy.
 
 ## Document roles
 
@@ -15,4 +15,4 @@ Additional formats should receive their own folder only when they have a durable
 - Conformance documents record implementation status and known gaps against current source and tests.
 - Client documents record dated observations from real applications and services.
 
-Compatibility claims should be semantic and evidence-based. Ganbaru does not promise byte-for-byte reproduction of imported files, because legal serializers may normalize case, escaping, ordering, and line folding without changing meaning.
+Compatibility claims are semantic and based on evidence, not byte-for-byte.

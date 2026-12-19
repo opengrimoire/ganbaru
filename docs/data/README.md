@@ -1,8 +1,8 @@
 # Data documentation
 
-This directory defines how Ganbaru owns, protects, and evolves durable data. It explains decisions that are not obvious from the schema or source code. SQL migrations and schema tests remain authoritative for exact columns, indexes, triggers, and foreign keys.
+This directory defines how Ganbaru owns, protects, and changes durable data. It explains decisions that the schema or source code does not make obvious. SQL migrations and schema tests stay authoritative for exact columns, indexes, triggers, and foreign keys.
 
-These documents describe the intended contract. When current code does not meet it, the document names the gap instead of redefining the contract around an accidental implementation detail.
+These documents describe the intended contract. When current code does not meet it, the document names the gap. It does not change the contract to match an accidental implementation detail.
 
 ## Start here
 
@@ -28,10 +28,10 @@ These documents describe the intended contract. When current code does not meet 
 | How may a wire or stored format change between versions? | [Version policy](version-policy.md) |
 | How do adding devices and concurrent sync work? | [Sync](sync.md) |
 
-Feature documents own user-visible behavior. Algorithm documents own pure decision rules. Data documents own durable identity, authority, persistence, migration, and recovery contracts. Avoid copying the same rule into all three layers.
+Feature documents own user-visible behavior. Algorithm documents own pure decision rules. Data documents own durable identity, authority, persistence, migration, and recovery contracts. Do not copy the same rule into all three layers.
 
 ## Change discipline
 
-The app has no external users yet, so old development vaults, internal exports, and device state do not justify compatibility readers or migration shims. See [Migration policy](schema/README.md#migration-policy).
+The app has no external users yet. Old development vaults, internal exports, and device state therefore get no compatibility readers or migration shims. See [Migration policy](schema/README.md#migration-policy).
 
-Do not document routine fields merely to mirror DDL. Preserve the rationale for non-obvious identity, ownership, deletion, ordering, history, portability, and security decisions.
+Do not document routine fields only to mirror DDL. Keep the reason for non-obvious identity, ownership, deletion, ordering, history, portability, and security decisions.

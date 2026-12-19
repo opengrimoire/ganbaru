@@ -1,20 +1,20 @@
 # Calendar recurrence testing
 
-**Status: Reference.** Recurrence testing must prove that the visible preview, the committed plan, persisted rows, canonical expansion, protected Focus history, and active Pomodoro references agree. Editing behavior is specified in [Recurrence editing](../features/calendar/recurrence-editing.md).
+**Status: Reference.** Recurrence tests must prove that six things agree: the visible preview, the committed plan, persisted rows, canonical expansion, protected Focus history, and active Pomodoro references. [Recurrence editing](../features/calendar/recurrence-editing.md) specifies the editing behavior.
 
 ## Automated coverage
 
-Canonical Rust expansion is the only production recurrence engine, so recurrence correctness is tested natively:
+Canonical Rust expansion is the only production recurrence engine, so native tests own recurrence correctness:
 
 - **Expansion and lookup:** COUNT before exclusions, UNTIL forms, independent RDATE, advanced selectors, home-zone identities across UTC midnight, DST gaps and folds, floating all-day dates, and explicit work-budget exhaustion.
-- **Partitioning:** each scoped split is serialized, reloaded through canonical expansion, and its disjoint union must equal the original dates and instants.
-- **Preview and commit parity:** the complete visible preview is compared with the committed plan reloaded through the canonical window reader, including metadata, overrides, and occurrence identities.
+- **Partitioning:** the test serializes each scoped split and reloads it through canonical expansion. The disjoint union of the parts must equal the original dates and instants.
+- **Preview and commit parity:** the test reloads the committed plan through the canonical window reader and compares it with the complete visible preview, including metadata, overrides, and occurrence identities.
 - **Protection:** started, tracked, overridden, and active occurrences keep their identity and history; Calendar writes, Focus reference changes, and receipts commit or roll back together.
 - **Metadata:** imported envelopes, unknown parameters, attendees, and alarms survive detach, split, and copy, within shared size limits.
 - **Deletion and Undo:** archives round-trip complete preimages, Undo restores the prior structure and rejects changed sources, and hard-deleted future sources keep their preimage only in process memory.
 - **Receipts:** retries after a lost reply return the original outcome without new writes, reject changed intent, and stay bound to the original vault.
 
-Frontend tests cover draft serialization, coalesced preview requests, stale reply suppression, retry of exact requests after lost replies, and cache invalidation across windows, with mocked native boundaries.
+Frontend tests mock the native boundaries. They cover draft serialization, coalesced preview requests, stale reply suppression, retry of exact requests after lost replies, and cache invalidation across windows.
 
 ## Edit matrix
 
@@ -62,13 +62,13 @@ Test each row for the template's first occurrence and for a generated occurrence
 
 ## Manual acceptance
 
-Run on desktop and Android with representative daily, weekly, monthly, and advanced rules:
+Run these steps on desktop and Android with representative daily, weekly, monthly, and advanced rules:
 
 1. Open an occurrence and change scope without editing fields. Only the affected contour changes.
 2. Edit fields, clear and restore repeat, and move between scopes. The same draft is retained.
-3. Save and confirm the immediate view matches a restart and a fresh window load.
+3. Save. Confirm that the immediate view matches a restart and a fresh window load.
 4. Repeat with started history and an active occurrence elsewhere in the series.
 5. Create, drag a recurring draft, and interrupt the response before Save completes. Retry produces one result.
-6. Schedule a Project task batch with custom Focus settings, interrupt the response, retry, and confirm the same events and task history after restart.
-7. Delete with each scope, then use Undo within its toast window, including across desktop sleep and Android backgrounding.
-8. Trigger a persistence failure and confirm no partial structure or stale preview remains.
+6. Schedule a Project task batch with custom Focus settings, interrupt the response, and retry. After restart, confirm the same events and task history.
+7. Delete with each scope, then use Undo within its toast window. Include desktop sleep and Android backgrounding.
+8. Trigger a persistence failure. Confirm that no partial structure or stale preview remains.

@@ -1,13 +1,13 @@
 # System map
 
-This document defines the ownership boundaries between Ganbaru systems. It is intentionally shorter than the feature specifications. Its purpose is to prevent integrations from creating competing sources of truth.
+This document defines the ownership boundaries between Ganbaru systems. It stops integrations from creating competing sources of truth. Feature specifications own the detail.
 
 ## Canonical owners
 
 | Concern | Canonical owner | Other systems may do |
 | --- | --- | --- |
 | Time, availability, reminders, and reservations | Calendar | Propose events, link records, and read authorized capacity |
-| Focus rhythm and completed focus history | Pomodoro | Start from an eligible Calendar block and publish bounded progress |
+| Focus rhythm and completed focus history | Pomodoro | Start from an eligible Calendar occurrence and publish bounded progress |
 | Tasks, dependencies, assignment, review, and requirement history | Projects | Accept reviewed proposals and link execution or schedule records |
 | Pages, blocks, databases, comments, and durable research | Notes | Export derivative context and link other application records |
 | Lightweight capture cards | Quick notes | Promote or copy content through an explicit user action |
@@ -22,11 +22,11 @@ This document defines the ownership boundaries between Ganbaru systems. It is in
 
 ### Calendar and Pomodoro
 
-A Calendar event can carry Pomodoro configuration. Starting focus creates Pomodoro history; it does not mutate past Calendar data. Editing or deleting a protected active event follows the Calendar and Pomodoro continuity rules rather than erasing recorded work.
+A Calendar event can carry Pomodoro configuration. Starting focus creates Pomodoro history. It does not change past Calendar data. Editing or deleting a protected active event follows the Calendar and Pomodoro continuity rules, and never erases recorded work.
 
 ### Projects and Calendar
 
-Projects can store target dates, dependencies, estimates, and hard deadlines. Calendar stores actual reservations and availability. Rescheduling may be proposed from Projects, but only an accepted Calendar operation changes scheduled time.
+Projects can store target dates, dependencies, estimates, and hard deadlines. Calendar stores actual reservations and availability. Projects can propose a new schedule, but only an accepted Calendar operation changes scheduled time.
 
 ### Projects, Notes, and Chat
 
@@ -38,11 +38,11 @@ Channels and reply threads outlive provider sessions. A coding-agent run has one
 
 ### Pomodoro, the distraction blocker, and Music
 
-Pomodoro phase changes can activate or relax configured distraction rules and can pause, resume, or switch Music according to user settings. Neither subsystem may infer broader authority from the timer alone, particularly on Android where operating-system access requires separate consent.
+Pomodoro phase changes can activate or relax configured distraction rules. They can also pause, resume, or switch Music, as the user's settings say. Neither subsystem may infer broader authority from the timer alone. This matters most on Android, where operating-system access requires separate consent.
 
 ### Calendar and work environments (planned)
 
-An eligible session block can activate a human work environment. That action may open applications, prepare browser tabs, choose Music, and apply anti-distraction policy. It never grants an AI agent folder or shell access.
+An eligible Calendar occurrence can activate a human work environment. The environment may open applications, prepare browser tabs, choose Music, and apply anti-distraction policy. It never grants an AI agent folder or shell access.
 
 ### Diary, sleep, and future AI (planned)
 
@@ -50,8 +50,19 @@ The future sleep flow can open morning or evening diary prompts. Diary data rema
 
 ### Sync and collaboration
 
-Adding a device on the local network gives it one complete copy of the vault, and concurrent synchronization, implemented for several domains and planned for the rest, then distributes authorized canonical data between every device; neither replaces local storage with a hosted source of truth. Search, reports, mentions, exports, notifications, and AI context must enforce the same resource visibility as direct reads.
+Adding a device on the local network gives it one complete copy of the vault. After that, concurrent synchronization distributes authorized canonical data between every device. Collaboration shares Notes pages, projects, Chat channels, and Chat conversations with contacts as shared spaces. Neither replaces local storage with a hosted source of truth. The [feature index](../features/README.md) owns the synced domains and their status.
+
+Search, reports, mentions, exports, notifications, and AI context must enforce the same resource visibility as direct reads.
 
 ## Integration rule
 
-When adding an integration, identify the canonical owner, the initiating record, the proposed transition, the authority check, the audit record, and the failure behavior. If two systems would both become authoritative for the same fact, redesign the boundary before implementation.
+When you add an integration, identify these parts:
+
+- The canonical owner.
+- The record that starts the transition.
+- The proposed transition.
+- The authority check.
+- The audit record.
+- The failure behavior.
+
+If two systems would both become authoritative for the same fact, redesign the boundary before implementation.

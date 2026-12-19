@@ -1,14 +1,19 @@
 # Edge panel
 
-The Edge panel is a planned desktop glance and quick-action surface for the current focus context. It should reduce window switching without reproducing Calendar, Projects, Notes, Chat, or Music.
+**Planned.** The Edge panel is a desktop surface for quick glances and quick actions in the current focus context. It reduces window switching without copying Calendar, Projects, Notes, Chat, or Music.
 
 ## Product goal
 
-A user can check time remaining, control Music, capture a task, or open the current work context with one deliberate action. The panel remains quiet and peripheral when unused.
+With one deliberate action, a user can check time remaining, control Music, capture a task, or open the current work context. The panel stays quiet and peripheral when unused.
 
 ## Reveal and placement
 
-The final reveal mechanism must work across supported desktops, Wayland and X11 differences, multiple monitors, touch, keyboard-only use, and accessibility tools. Possible adapters include a configured screen edge, tray or title-bar action, global shortcut where supported, or an optional pinned window.
+The final reveal mechanism must work across supported desktops, Wayland and X11, multiple monitors, touch, keyboard-only use, and accessibility tools. Possible adapters:
+
+- A configured screen edge.
+- A tray or title-bar action.
+- A global shortcut where the platform supports it.
+- An optional pinned window.
 
 The spec does not require a universal right-edge mouse hook or a particular low-level input dependency. Users choose placement and reveal behavior where the platform permits it.
 
@@ -17,7 +22,7 @@ The spec does not require a universal right-edge mouse hook or a particular low-
 | Section | Purpose |
 | --- | --- |
 | Focus | Remaining opportunity and applicable pause, resume, or transition action |
-| Current context | Active Calendar block and linked project, task, Note, or Chat conversation |
+| Current context | Active Calendar occurrence and linked project, task, Note, or Chat conversation |
 | Quick task capture | Create a bounded task draft in the selected project |
 | Attention | Urgent approval, blocker, or review for the current context only |
 | Music | Play, pause, previous, next, and volume through the canonical player |
@@ -31,6 +36,6 @@ Opening context never discards a draft, retargets a running provider continuatio
 
 ## Platform boundary
 
-The always-available panel is desktop-specific. Mobile equivalents use the app top bar, notifications, and future operating-system widgets. Portable current-context data can be shared even though the window and input adapter are desktop-only.
+The always-available panel is desktop-only. Mobile equivalents use the app top bar, notifications, and future operating-system widgets. Portable current-context data can be shared even though the window and input adapter are desktop-only.
 
 See [Pomodoro progress](pomodoro/progress-displays.md), [Music](music/README.md), [Projects](projects/README.md), and [Work environments](work-environments.md).

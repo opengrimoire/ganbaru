@@ -1,6 +1,6 @@
 # Chat provider trust acceptance
 
-**Status: Partial.** Launch arguments, digest coverage, and decision checks are covered by automated tests; the provider runs below need a maintainer with the pinned provider CLIs installed. The rule is specified in [Chat security](../data/security/chat.md#project-provider-configuration).
+**Status: Partial.** Automated tests cover launch arguments, digest coverage, and decision checks. The provider runs below need a maintainer with the pinned provider CLIs installed. [Chat security](../data/security/chat.md#project-provider-configuration) specifies the rule.
 
 ## Marker setup
 
@@ -29,8 +29,10 @@ Delete the marker files between passes.
 
 ## Other providers
 
-- Codex: with `.codex/config.toml` defining a marker MCP server in a folder trusted in Codex's own configuration (directly, or as a worktree of a trusted repository), the marker appears only after the folder is trusted in Ganbaru. Verified on Linux with Codex 0.161.0 through `codex exec`, which shares the configuration loader with `codex app-server`: the per-launch `projects` override blocks a direct and an inherited worktree trust, while dotted-key, empty-table, and unrelated-key overrides do not.
-- Cursor, Grok, and OpenCode: record whether project rules, MCP servers, hooks, or plugins run in a folder the user never trusted, so the residual risk in Chat security can be resolved.
+- Codex: put a `.codex/config.toml` that defines a marker MCP server in a folder that Codex's own configuration trusts. The trust can be direct or inherited as a worktree of a trusted repository. The marker appears only after the folder is trusted in Ganbaru.
+  - Verified on Linux with Codex 0.161.0 through `codex exec`, which shares the configuration loader with `codex app-server`.
+  - The per-launch `projects` override blocks a direct trust and an inherited worktree trust. Dotted-key, empty-table, and unrelated-key overrides do not block it.
+- Cursor, Grok, and OpenCode: record whether project rules, MCP servers, hooks, or plugins run in a folder the user never trusted. The result resolves the residual risk in Chat security.
 
 ## Results
 

@@ -1,18 +1,18 @@
 # Cross-cutting hazards
 
-These scenarios cross feature, persistence, and platform boundaries. They do not replace tests or [invariants](invariants.md); they describe failure sequences to reconsider whenever adjacent behavior changes.
+These scenarios cross feature, persistence, and platform boundaries. They do not replace tests or [invariants](invariants.md). They describe failure sequences to check again whenever nearby behavior changes.
 
 ## 1. Event boundary timing
 
-One calendar block ends exactly when another begins. The first run must close at the boundary before the second block starts or inherits progress. A delayed scheduler may process both after the fact, but must preserve boundary order and must not count the delay twice.
+One Calendar occurrence ends exactly when another begins. The first run must close at the boundary before the second occurrence starts or inherits progress. A delayed scheduler may process both late, but it must keep boundary order and must not count the delay twice.
 
-Inheritance applies only across adjacent or overlapping eligible blocks; any real gap starts a fresh session. An event shorter than its focus phase ends the active segment as interrupted at the block boundary, and no break row is created merely because the derived plan contained one.
+Inheritance applies only across adjacent or overlapping eligible occurrences. Any real gap starts a fresh session. An event shorter than its focus phase ends the active segment as interrupted at the occurrence boundary. The app creates no break row only because the derived plan contained one.
 
 **Governed by:** [Pomodoro state machine](../algorithms/pomodoro/state-machine.md), [Pomodoro schema](schema/pomodoro.md), and invariant 6.
 
 ## 2. Event edits during a run
 
-The user shortens, moves, reconfigures, archives, or deletes the event that owns the active run. The timer re-evaluates eligibility and the new block deadline. Elapsed segments stay immutable, a shortened event can interrupt the active phase immediately, and moving an event away from now cannot leave an orphaned running timer. Protected events are archived or detached instead of hard-deleted.
+The user shortens, moves, reconfigures, archives, or deletes the event that owns the active run. The timer evaluates eligibility and the new occurrence deadline again. Elapsed segments stay immutable. A shortened event can interrupt the active phase immediately. Moving an event away from now cannot leave an orphaned running timer. The app archives or detaches protected events instead of hard-deleting them.
 
 **Governed by:** [Pomodoro state machine](../algorithms/pomodoro/state-machine.md), [Calendar schema](schema/calendar.md), and invariants 6 and 7.
 
@@ -71,19 +71,19 @@ Reconfiguration compares elapsed active work with the new phase duration. If ela
 
 ## 10. Notes placement and graph divergence
 
-A page move updates navigation but not project membership, a folder change updates descendants in only one table, or history restore reintroduces a stale parent. Placement, project association, folder ancestry, links, and search projections change in one domain transaction, and cycle checks run against the resulting graph. Restore keeps the current placement unless it explicitly includes a validated move. Exports never repair or override the canonical graph; derived indexes are rebuilt after restore.
+A page move updates navigation but not project membership, a folder change updates descendants in only one table, or history restore brings back a stale parent. Placement, project association, folder ancestry, links, and search projections change in one domain transaction. Cycle checks run against the resulting graph. Restore keeps the current placement unless it explicitly includes a validated move. Exports never repair or override the canonical graph. The app rebuilds derived indexes after restore.
 
 **Governed by:** [Notes and projects schema](schema/notes-and-projects.md) and invariant 8.
 
 ## 11. Working-folder identity drift
 
-An external path can later point to a different directory through replacement, mount changes, symlinks, or path reuse, and Git's common directory can change independently of the working tree. Every privileged operation revalidates the device-local folder identity. Git, checkpoint, diff, and restore fail closed when only Git identity changed. A missing folder never falls back to a similarly named path.
+An external path can later point to a different directory through replacement, mount changes, symlinks, or path reuse. Git's common directory can change independently of the working tree. Every privileged operation revalidates the device-local folder identity. Git, checkpoint, diff, and restore fail closed when only Git identity changed. A missing folder never falls back to a similarly named path.
 
 **Governed by:** [Chat access control](access-control.md), [Chat security](security/chat.md), and invariants 9 and 10.
 
 ## 12. Conversation and provider-session conflation
 
-A provider continuation may fail, be replaced, fork, or disappear while the channel remains valid. Provider cleanup never cascades into messages, approvals, assignments, or decisions. Conversely, archiving a channel does not stop a native provider process; shutdown and cleanup remain explicit bounded operations.
+A provider continuation may fail, be replaced, fork, or disappear while the channel stays valid. Provider cleanup never cascades into messages, approvals, assignments, or decisions. In the other direction, archiving a channel does not stop a native provider process. Shutdown and cleanup stay explicit bounded operations.
 
 **Governed by:** [Chat schema](schema/chat.md) and invariant 11.
 
@@ -101,24 +101,24 @@ Mentioning an agent, writing channel instructions, or selecting a capable provid
 
 ## 15. Restricted context retained by a continuation
 
-After a reduction in authority, a provider continuation may still hold earlier restricted context that filtering new reads cannot remove. The revocation workflow interrupts, stops, and discards or quarantines it, and failed cleanup stays visible as retryable state without leaking native paths.
+After a reduction in authority, a provider continuation may still hold earlier restricted context. Filtering new reads cannot remove it. The revocation workflow interrupts, stops, and discards or quarantines the continuation. Failed cleanup stays visible as retryable state without leaking native paths.
 
 **Governed by:** [Chat access control](access-control.md#revocation-and-materialized-context) and invariant 15.
 
 ## 16. Destination audience expands around a reference
 
-A message in a restricted channel is referenced from a broader channel whose participants overlap but are not a subset. Rendering the source title, excerpt, thumbnail, or summary would leak it, so the destination receives an opaque unavailable reference unless strict audience and history checks pass. Declassification creates a new destination-owned statement with provenance; it never relaxes the source.
+A broader channel references a message in a restricted channel. The participants overlap but are not a subset. Rendering the source title, excerpt, thumbnail, or summary would leak the message. The destination therefore receives an opaque unavailable reference unless strict audience and history checks pass. Declassification creates a new destination-owned statement with provenance. It never relaxes the source.
 
 **Governed by:** [Chat access control](access-control.md#strict-disclosure) and invariant 14.
 
 ## 17. Planned work mistaken for execution
 
-A scheduled phone event or cached phase projection must not generate running state, focus history, or phase-dependent enforcement while a desktop is unavailable. Silence from an enrolled device will mean unavailable status, never inferred focus or idle.
+A scheduled phone event or cached phase projection must not generate running state, focus history, or phase-dependent enforcement while a desktop is unavailable. Live companion status is planned. In it, silence from an enrolled device means unavailable status, never inferred focus or idle.
 
 **Governed by:** [Focus authority](../algorithms/pomodoro/focus-authority.md) and invariant 16.
 
 ## 18. A domain constraint meets a replicated row
 
-Every device can write, and a CHECK, trigger, or foreign key on a replicated table judges what apply writes. A constraint that stopped apply would let one signed row hold a vault's sync until the row is fixed. Every aborting trigger on a replicated table, the engine's guards included, is classified in the trigger coverage test (`every_applier_visible_trigger_is_classified`): mirrored by a validation rule, guaranteed by hiding, out of apply's reach, or left to the refusal net. A trigger left to the net can refuse on one replica and not on another when it reads state; merge state still stays identical.
+Every device can write, and a CHECK, trigger, or foreign key on a replicated table judges what apply writes. A constraint that stopped apply would let one signed row hold a vault's sync until someone fixes the row. The trigger coverage test (`every_applier_visible_trigger_is_classified`) classifies every aborting trigger on a replicated table, the engine's guards included. Each one is mirrored by a validation rule, guaranteed by hiding, out of apply's reach, or left to the refusal net. A trigger left to the net can refuse on one replica and not on another when it reads state. Merge state still stays identical.
 
 **Governed by:** [Refused rows](../algorithms/sync/README.md#refused-rows).

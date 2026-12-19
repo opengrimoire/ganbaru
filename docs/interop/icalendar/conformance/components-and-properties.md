@@ -1,6 +1,6 @@
 # Components and properties
 
-Component and property coverage for the [conformance baseline](./README.md#audit-baseline). "Linked" means an event, override, or alarm whose projected row references its preserved source component. Generated-owned fields are listed in the [edit merge policy](../preservation-and-export.md#edit-merge-policy).
+This document lists component and property coverage for the [conformance baseline](./README.md#audit-baseline). "Linked" means an event, override, or alarm whose projected row references its preserved source component. The [edit merge policy](../preservation-and-export.md#edit-merge-policy) lists the generated-owned fields.
 
 ## Components
 
@@ -26,7 +26,7 @@ Component and property coverage for the [conformance baseline](./README.md#audit
 | `X-WR-CALNAME` | Preserved. Export generates it from the current calendar name. |
 | `X-WR-TIMEZONE`, RFC 7986 (`NAME`, `DESCRIPTION`, `COLOR`, `IMAGE`, `REFRESH-INTERVAL`, `SOURCE`), unknown `X-*` and registered extensions | Preserved, not merged into export. |
 
-The target is intentional field-by-field merging. Blind passthrough of conflicting object metadata is unsafe.
+The target is deliberate field-by-field merging, because blind passthrough of conflicting object metadata is unsafe.
 
 ## Event properties
 
@@ -63,9 +63,9 @@ Imported participation state is metadata, not proof that a reply was sent. See [
 
 ## Non-event components
 
-`VTODO`, `VJOURNAL`, and `VFREEBUSY` fields (identity, dates, status, recurrence, people, periods, attachments, and extensions) are preserved and pass through as part of their top-level component. Task, journal, and free/busy projections are Planned.
+All `VTODO`, `VJOURNAL`, and `VFREEBUSY` fields are preserved and pass through as part of their top-level component. This includes identity, dates, status, recurrence, people, periods, attachments, and extensions. Task, journal, and free/busy projections are Planned.
 
 ## Timezone and alarm properties
 
 - `VTIMEZONE`: `TZID` maps to an IANA zone for projection when possible. `LAST-MODIFIED`, `TZURL`, `DTSTART`, `TZOFFSETFROM`, `TZOFFSETTO`, `TZNAME`, `RRULE`, `RDATE`, `COMMENT`, and extensions are preserved and emitted with the definition.
-- `VALARM`: `ACTION`, `TRIGGER`, and `DESCRIPTION` are projected, exported, and tested. `SUMMARY`, `ATTENDEE`, `DURATION`, `REPEAT`, `ATTACH`, `ACKNOWLEDGED`, `PROXIMITY`, and extensions are preserved and retained for linked alarms where `ical.js` supports them. Import warns that `REPEAT` and `DURATION` are not represented in the projection.
+- `VALARM`: `ACTION`, `TRIGGER`, and `DESCRIPTION` are projected, exported, and tested. `SUMMARY`, `ATTENDEE`, `DURATION`, `REPEAT`, `ATTACH`, `ACKNOWLEDGED`, `PROXIMITY`, and extensions are preserved, and linked alarms keep them where `ical.js` supports them. Import warns that the projection does not represent `REPEAT` and `DURATION`.

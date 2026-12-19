@@ -1,6 +1,6 @@
 # Serialization and fixtures
 
-Parameter, value-type, serialization, and fixture coverage for the [conformance baseline](./README.md#audit-baseline).
+This document lists parameter, value-type, serialization, and fixture coverage for the [conformance baseline](./README.md#audit-baseline).
 
 ## Parameters
 
@@ -17,7 +17,7 @@ Parameter, value-type, serialization, and fixture coverage for the [conformance 
 | `ENCODING` | Preserved for inert binary values. |
 | Unknown `X-*` and registered parameters | Retained and merged while their linked property remains. |
 
-The relational model keeps decoded values and multiplicity. Serialization emits valid quoting and RFC 6868 caret encoding, not the source's exact quote placement or caret spelling.
+The relational model keeps decoded values and multiplicity. Serialization emits valid quoting and RFC 6868 caret encoding. It does not reproduce the exact quote placement or caret spelling of the source.
 
 ## Value types
 
@@ -55,7 +55,7 @@ The relational model keeps decoded values and multiplicity. Serialization emits 
 
 ## Automated fixtures
 
-The standards fixture pack lives in `apps/client/test-fixtures/ics/rfc5545/` and is exercised by `apps/client/src/lib/calendar/ics/fixture-suite.test.ts`, which links preserved jCal back to projected events so it runs the same overlay path as real imports.
+The standards fixture pack is in `apps/client/test-fixtures/ics/rfc5545/`. Its test suite links preserved jCal back to projected events, so it runs the same overlay path as real imports.
 
 | File | Covers |
 | --- | --- |
@@ -65,9 +65,9 @@ The standards fixture pack lives in `apps/client/test-fixtures/ics/rfc5545/` and
 | `components.ics` | Mixed `VEVENT`, `VTODO`, `VJOURNAL`, `VFREEBUSY`, `VTIMEZONE`, nested `VALARM` |
 | `attachments-extensions.ics` | URI and binary attachments, RFC 7986 properties, object and component `X-*` |
 
-Client-oriented samples (`google-calendar-sample.ics`, `outlook-sample.ics`, `edge-cases.ics`) live in `apps/client/test-fixtures/ics/`. Parser, serializer, and round-trip tests add inline cases, including malformed input and parser limits. Zip path, entry, and aggregate-size protections are covered by native import tests.
+The client-oriented samples `google-calendar-sample.ics`, `outlook-sample.ics`, and `edge-cases.ics` are in `apps/client/test-fixtures/ics/`. Parser, serializer, and round-trip tests add inline cases, including malformed input and parser limits. Native import tests cover the zip path, entry, and aggregate-size protections.
 
-No fixture implies complete coverage of every property allowed on its component.
+No fixture claims complete coverage of every property that its component allows.
 
 ## Fixture backlog
 
@@ -82,6 +82,7 @@ No fixture implies complete coverage of every property allowed on its component.
 ## Fixture conventions
 
 - Keep small readable fixtures for unit tests and at least one large synthetic fixture for performance.
-- Keep raw client exports unchanged and include the date in the name when behavior may change, for example `google-2026-05-14-yearly-all-day.ics`. Standards fixtures use names such as `rfc5545-recur-exdate-zoned.ics`.
-- Each fixture asserts expected diagnostics, preserved structure, projected rows where applicable, export validity, and semantic equivalence after reparse, including unsupported data surviving a supported edit.
-- Compare semantic structure and bounded occurrence sets. Ordering, case, equivalent escaping, and legal folding changes are not failures unless they change meaning or drop unsupported data.
+- Keep raw client exports unchanged. Include the date in the name when behavior can change, for example `google-2026-05-14-yearly-all-day.ics`.
+- Name standards fixtures like `rfc5545-recur-exdate-zoned.ics`.
+- Make each fixture assert expected diagnostics, preserved structure, projected rows where applicable, export validity, and semantic equivalence after reparse. Semantic equivalence includes unsupported data that survives a supported edit.
+- Compare semantic structure and bounded occurrence sets. Changes in ordering, case, equivalent escaping, and legal folding are not failures, unless they change meaning or drop unsupported data.

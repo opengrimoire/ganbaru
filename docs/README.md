@@ -1,6 +1,6 @@
 # Documentation
 
-Ganbaru documentation describes what the app is supposed to be and why its important decisions were made. It is organized by the kind of decision it records. Start here instead of opening the largest specification directly.
+Ganbaru documentation describes what the app is meant to be and why the team made its important decisions. The folders group documents by the kind of decision they record. Start here instead of opening the largest specification directly.
 
 ## Start here
 
@@ -20,7 +20,7 @@ Ganbaru documentation describes what the app is supposed to be and why its impor
 
 ## Status language
 
-Feature documentation can describe both shipped behavior and the intended end state. Use these labels so readers do not have to infer which is which:
+Feature documents can describe both shipped behavior and the intended end state. Use these labels, so readers do not have to guess which is which:
 
 - **Implemented:** present in the current repository and available on the stated platform.
 - **Partial:** a useful slice exists, but the documented feature still has material gaps.
@@ -65,9 +65,24 @@ Code, commands, identifiers, quoted UI text, and terms of external standards kee
 
 ## Maintenance rules
 
-Docs record intent, not a transcript of development. Write down the intended behavior, the boundaries and invariants that future changes must preserve, and the rationale for decisions that would otherwise prompt "why do we do it this way?". Source code, manifests, migrations, and generated platform projects own exact implementation shape.
+Docs record intent, not a transcript of development. Write down:
 
-Do not add to the docs for every change. Update a document only when the change alters intended behavior, a user-facing guarantee, a source of truth, a security or authorization boundary, a status claim, or an important decision. A bug fix, refactor, rename, visual tweak, or performance tuning usually needs no doc change.
+- The intended behavior.
+- The boundaries and invariants that future changes must keep.
+- The reason for each decision that would otherwise prompt "why do we do it this way?".
+
+Source code, manifests, migrations, and generated platform projects own the exact implementation shape.
+
+Do not add to the docs for every change. Update a document only when the change alters:
+
+- Intended behavior.
+- A user-facing guarantee.
+- A source of truth.
+- A security or authorization boundary.
+- A status claim.
+- An important decision.
+
+A bug fix, refactor, rename, visual tweak, or performance tuning usually needs no doc change.
 
 Keep out of the docs:
 
@@ -86,4 +101,4 @@ Avoid repeating the same contract in multiple places. Choose one normative docum
 
 Split a document when it combines independent audiences or workflows, not only because it is long. A conformance checklist or decision log can remain one file when splitting would make it harder to use.
 
-When a status claim changes, update the feature index and the domain's main document. Update the roadmap only if the delivery horizon changed. Recorded benchmark rows and dated architecture decisions are historical records and must not be rewritten to resemble the present.
+When a status claim changes, update the feature index and the domain's main document. Update the roadmap only if the delivery horizon changed. Recorded benchmark rows and dated architecture decisions are historical records. Do not rewrite them to resemble the present.

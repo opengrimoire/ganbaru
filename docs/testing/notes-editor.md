@@ -4,15 +4,15 @@
 
 ## Automated coverage
 
-Native Rust tests own SQLite atomicity: compound edits roll back after any failed prefix, reject stale or foreign preconditions, reuse retry receipts, and reconstruct correctly after reopening storage. Template, button, and database copies are bounded and keep stable identities on retry.
+Native Rust tests own SQLite atomicity. Compound edits roll back after any failed prefix, reject stale or foreign preconditions, reuse retry receipts, and reconstruct correctly after storage reopens. Template, button, and database copies are bounded and keep stable identities on retry.
 
-Frontend tests connect the real action, persistence, tree projection, and undo controllers with delayed storage (for example `apps/client/src/lib/stores/notes/editor-transactions.test.ts`). They cover typing during pending saves, stale receipt replay, queued undo and redo, selections spanning unloaded content, clipboard parsing and serialization, and slash menu behavior.
+Frontend tests connect the real action, persistence, tree projection, and undo controllers with delayed storage. They cover typing during pending saves, stale receipt replay, queued undo and redo, selections across unloaded content, clipboard parsing and serialization, and slash menu behavior.
 
 These tests do not measure real WebView input, clipboard output, layout, or software keyboards. The cases below cover that gap.
 
 ## How to run
 
-Run each group on desktop (Linux and Windows) and Android, in light and dark themes, with at least one long note that is partly unloaded or virtualized. Where a case mentions delay or failure, repeat it while storage is slow and after an injected save failure. The common acceptance rule for every edit is:
+Run each group on desktop (Linux and Windows) and Android, in light and dark themes. Use at least one long note that is partly unloaded or virtualized. When a case mentions delay or failure, repeat it while storage is slow and after an injected save failure. Every edit must meet these acceptance rules:
 
 - Text, caret, and selection stay where the user put them while saves are pending.
 - Reopening the note shows exactly the completed operation, with no duplicates or lost blocks.
@@ -33,8 +33,16 @@ Run each group on desktop (Linux and Windows) and Android, in light and dark the
 ## Rich text and blocks
 
 - Typing, inline formatting, colors, links, mentions, and equations persist after reload.
-- Enter, Shift+Enter, and Backspace behave per block type: split preserves annotations, soft breaks stay soft, empty list and quote items return to paragraphs, Backspace at offset zero converts a styled block to a paragraph before merging, and the final block is protected.
-- Toggles and callouts: Enter at the start of a label inserts before it, elsewhere creates a child; Enter on an empty child leaves the container; collapsed toggles hide children completely and reopen intact.
+- Enter, Shift+Enter, and Backspace behave per block type:
+  - A split preserves annotations.
+  - Soft breaks stay soft.
+  - Empty list and quote items return to paragraphs.
+  - Backspace at offset zero converts a styled block to a paragraph before it merges.
+  - The final block is protected.
+- Toggles and callouts:
+  - Enter at the start of a label inserts a block before it. Enter elsewhere creates a child.
+  - Enter on an empty child leaves the container.
+  - Collapsed toggles hide children completely and reopen intact.
 - Tab and Shift+Tab indent and outdent once per selected row, keep descendants' relative depths, open collapsed parents, and work in the Linux WebKitGTK event format. Code blocks receive whitespace instead.
 - Numbered lists count correctly beyond 9 and 99, across unmounted regions, and restart after nesting or an intervening paragraph.
 - H1 through H6 can be created by slash, conversion, and Markdown shortcut, appear in the table of contents, and round-trip through Markdown and HTML.
@@ -58,14 +66,15 @@ Run each group on desktop (Linux and Windows) and Android, in light and dark the
 - Pasting a URL over selected text creates a link without changing the words; code and plain-text paste stay literal.
 - Link hover actions open without moving the caret, stay within the viewport, and do not open on touch or text drag. Click opens the destination.
 - Right-click on text opens the text menu with the range still visible; right-click on a non-text block opens block actions.
-- `/` opens the slash menu immediately on shifted and unshifted layouts, software keyboards, and after IME commit. Filtering accepts localized labels, the active item stays in view, and Escape or outside click keeps the literal text. Code blocks keep `/` literal.
+- `/` opens the slash menu immediately on shifted and unshifted layouts, on software keyboards, and after IME commit. Filtering accepts localized labels, and the active item stays in view. Escape or an outside click keeps the literal text. Code blocks keep `/` literal.
 - Floating panels and menus near viewport edges, in narrow previews, and with the software keyboard stay fully visible and return focus on Escape.
 - App shortcuts (Alt+number, Ctrl+Tab, settings, theme, zoom) never type, indent, or format text as a side effect.
 
 ## Page chrome, covers, and comments
 
 - Add icon, Add cover, and Add comment open aligned panels that stay visible on scroll and resize, toggle on a second click, and return focus on Escape.
-- Every cover design renders in light, dark, and custom themes, on wide banners and narrow phones, keeping the subject recognizable. Selections apply immediately; repositioning persists only after Save position, and Cancel, Escape, or navigation discards it.
+- Every cover design renders in light, dark, and custom themes, on wide banners and narrow phones, and keeps the subject recognizable.
+- Cover selections apply immediately. Repositioning persists only after Save position; Cancel, Escape, or navigation discards it.
 - Closing the picker or switching pages during a selection never updates another page.
 - Show resolved toggles comment threads once per click, and switching pages does not reuse another page's threads.
 
@@ -100,15 +109,16 @@ Run for table, board, gallery, list, calendar, and timeline layouts.
 
 ## History and transfer
 
-- Page history restores text-only versions and rejects snapshots containing local database graphs; project history restores the complete graph, including pages since moved to another project.
+- Page history restores text-only versions and rejects snapshots that contain local database graphs.
+- Project history restores the complete graph, including pages that have since moved to another project.
 - A safety version exists before every destructive restore or import.
 - Markdown, HTML, Notion, export-folder, CSV, graph, and agent-bridge transfers handle supported and unsupported data, with diagnostics that name approximations and never expose tokens or inaccessible content.
 
 ## Clipboard export interoperability
 
-The portable contract is in [Notes clipboard interoperability](../interop/notes-clipboard.md). Record application and OS versions, WebView, and both clipboard representations; synthetic fixtures do not count as external-app acceptance.
+[Notes clipboard interoperability](../interop/notes-clipboard.md) owns the portable contract. Record the application and OS versions, the WebView, and both clipboard representations. Synthetic fixtures do not count as external-app acceptance.
 
-- Copy and cut single ranges, partial cross-block ranges, whole blocks, and a whole long page. Paste into Notion, Obsidian, and a plain-text editor. Headings, inline marks, links, nested mixed lists, quotes, tasks, tables, and code whitespace survive where the receiver supports them, with no editor chrome or unselected text.
+- Copy and cut single ranges, partial cross-block ranges, whole blocks, and a whole long page. Paste into Notion, Obsidian, and a plain-text editor. Headings, inline marks, links, nested mixed lists, quotes, tasks, tables, and code whitespace survive where the receiver supports them. No editor chrome or unselected text appears.
 - Plain text uses Markdown heading markers and list indentation. Toggles become nested bullets; callouts use an `<aside>` wrapper.
 - Paste from Obsidian, Notion, and plain Markdown into Notes: list hierarchy, heading levels, tables, toggles, and callouts are restored, and pasting into a table cell stays inside that cell.
 - Page and database mentions keep local identities through in-app paste. Databases copy through the dedicated source-copy flow, not plain text.

@@ -2,112 +2,132 @@
 
 Status: Implemented for import, relational preservation, `VEVENT` projection, and merged export. Edit-risk status transitions, export warnings, and orphan cleanup are Planned.
 
-This document owns the two-layer storage model, the import and export flow, the edit merge policy, deletion behavior, and the resource limits. Source of truth for exact schema is `crates/ganbaru-db/migrations/`; the parser and serializer live in `apps/client/src/lib/calendar/ics/`; native import, export snapshots, and preservation copying live in `crates/ganbaru-calendar/src/import*`, `reads/`, and `events/metadata/`.
+This document owns the two-layer storage model, the import and export flow, the edit merge policy, deletion behavior, and the resource limits. The migrations in `crates/ganbaru-db/migrations/` own the exact schema.
 
 ## Storage model
 
 ### Projection layer
 
-The normalized calendar tables (`calendar_events` and its attendee, alarm, override, exdate, rdate, category, and extended-property children) are the app-facing model. They are optimized for visible-window queries, recurrence expansion, editing, Focus, and notifications. The projection may be lossy compared with iCalendar, but every projected row that came from an imported component keeps a link to it.
+The normalized calendar tables are the app-facing model: `calendar_events` and its attendee, alarm, override, exdate, rdate, category, and extended-property children. They serve visible-window queries, recurrence expansion, editing, Focus, and notifications. The projection can lose iCalendar detail. Every projected row that came from an imported component keeps a link to that component.
 
 ### Preservation layer
 
-Preservation stores accepted iCalendar structure relationally, without one column per RFC property and without JSON columns:
+Preservation stores accepted iCalendar structure relationally. It uses no column per RFC property and no JSON columns.
 
-- `icalendar_objects`: one row per imported object, with owning calendar, `source_kind` (`import-file`, `import-zip-entry`, `local-export-base`, `subscription`), source name, source fingerprint, and the object-level `PRODID`, `VERSION`, `METHOD`, and `CALSCALE`.
-- `icalendar_components`: one row per component, including the `VCALENDAR` root and nested components, with parent, type, `UID`, recurrence identity, `SEQUENCE`, projection link, preservation status, and order.
-- `icalendar_component_properties`, `icalendar_property_parameters`, `icalendar_value_nodes`: ordered properties, parameters, and recursive value trees (arrays, objects, and scalars), which retain value types, multiplicity, and extension data.
+- `icalendar_objects`: one row per imported object. It holds the owning calendar, `source_kind` (`import-file`, `import-zip-entry`, `local-export-base`, `subscription`), source name, source fingerprint, and the object-level `PRODID`, `VERSION`, `METHOD`, and `CALSCALE`.
+- `icalendar_components`: one row per component, including the `VCALENDAR` root and nested components. It holds parent, type, `UID`, recurrence identity, `SEQUENCE`, projection link, preservation status, and order.
+- `icalendar_component_properties`, `icalendar_property_parameters`, `icalendar_value_nodes`: ordered properties, parameters, and recursive value trees (arrays, objects, and scalars). They keep value types, multiplicity, and extension data.
 - `icalendar_object_diagnostics`, `icalendar_component_projection_warnings`: ordered parser diagnostics and projection warnings.
 
-Timezone definitions are ordinary preserved components. A dedicated timezone lookup table or a component link join table should be added only if measurements or new projections require them.
+Timezone definitions are ordinary preserved components. Add a dedicated timezone lookup table or a component link join table only when measurements or new projections need it.
 
 ### Links between layers
 
 - `calendar_events`, `calendar_event_overrides`, `calendar_event_attendees`, and `calendar_event_alarms` carry a nullable `icalendar_component_id`. Attendees also store `icalendar_property_index`, because `ATTENDEE` is a property on a `VEVENT`, not a component.
-- Where one component maps to one row (master events, overrides, alarms), `icalendar_components.projected_kind` and `projected_id` provide the reverse link. Attendees rely only on the forward link so several attendees can reference the same `VEVENT`.
+- Where one component maps to one row (master events, overrides, alarms), `icalendar_components.projected_kind` and `projected_id` give the reverse link. Attendees use only the forward link, so several attendees can reference the same `VEVENT`.
 - `VTODO`, `VJOURNAL`, `VFREEBUSY`, and custom components are preservation-only until matching app surfaces exist.
 
 ### Preservation status
 
-The schema accepts `lossless`, `partial`, `unsupported`, `needs-review`, `regenerated`, and `invalid`. Import assigns a status from the component type. An imported event with a source `UID` but no linked component reads as `regenerated`, so diagnostics make clear that no original is available. Status diagnostics must never block rendering of valid projected data.
+The schema accepts `lossless`, `partial`, `unsupported`, `needs-review`, `regenerated`, and `invalid`. Import assigns a status from the component type. An imported event with a source `UID` but no linked component reads as `regenerated`, so diagnostics show that no original is available. Status diagnostics must never block the rendering of valid projected data.
 
 ## Import flow
 
-1. Read the `.ics` file or `.ics.zip` entries through the native size and path checks.
-2. Parse with `ical.js` into jCal, enforcing the parser limits below.
-3. Store the accepted object and component tree in preservation tables.
-4. Project supported `VEVENT` components into calendar rows and link each row to its component.
+1. Read the `.ics` file or the `.ics.zip` entries through the native size and path checks.
+2. Parse with `ical.js` into jCal, and enforce the parser limits below.
+3. Store the accepted object and component tree in the preservation tables.
+4. Project supported `VEVENT` components into calendar rows, and link each row to its component.
 5. Preserve unsupported components without projecting them.
 6. Emit warnings for narrowed projections, unsupported semantics, and repaired input.
 
 Re-import identity:
 
 - Within one file, duplicate master `VEVENT`s with the same `UID` resolve to the highest `SEQUENCE`, then the newest `LAST-MODIFIED`, `DTSTAMP`, or `CREATED`.
-- Against stored rows, import matches `calendar_id` plus `source_uid`. A lower incoming `SEQUENCE` is skipped; an equal or higher one updates the row. Import clamps `SEQUENCE` to the range from 0 to the largest safe JavaScript integer, so an out of range value affects only its own event and never fails the file.
-- An update writes only what differs from the stored rows: a child row whose content matches a stored row keeps that row and its id, and an event whose fields and children all match is not written, so re-importing a file whose events match the stored rows changes nothing. Where stored rows differ, the file wins, including over edits from other devices that have already arrived; edits that arrive after the import merge as usual.
-- Preservation objects are replaced by calendar, `source_kind`, and source name only when the import contains no older event revision and the source differs from the stored objects. A replacement relinks every row of that source to the new components, so a changed file still rewrites its link columns.
-- Overrides stay children of their selected master. Component type and `RECURRENCE-ID` are not independent upsert keys, and `source_fingerprint` is provenance, not an upsert key. A broader key (source, component type, `UID`, recurrence identity, sequence) may be needed if non-event components gain independent projections.
+- Against stored rows, import matches `calendar_id` plus `source_uid`. Import skips a lower incoming `SEQUENCE`; an equal or higher one updates the row.
+- Import clamps `SEQUENCE` to the range from 0 to the largest safe JavaScript integer. An out-of-range value affects only its own event and never fails the file.
+- An update writes only what differs from the stored rows. A child row with matching content keeps its row and id. An event whose fields and children all match is not written, so a re-import of a matching file changes nothing.
+- Where stored rows differ, the file wins. This includes edits from other devices that already arrived. Edits that arrive after the import merge as usual.
+- Import replaces preservation objects by calendar, `source_kind`, and source name only when the import has no older event revision and the source differs from the stored objects. A replacement relinks every row of that source to the new components, so a changed file still rewrites its link columns.
+- Overrides stay children of their selected master. Component type and `RECURRENCE-ID` are not independent upsert keys, and `source_fingerprint` is provenance, not an upsert key. Non-event components with independent projections may need a broader key: source, component type, `UID`, recurrence identity, and sequence.
 
 ## Export flow
 
-1. Rust reads one export snapshot for the target calendar in a single SQLite read transaction: the calendar header, full projected events and children, export metadata, and the preserved components it needs. Every value in one export comes from the same snapshot even if writes commit concurrently.
-2. Preserved trees are reconstructed on a native blocking worker after the transaction is released. The snapshot includes live event and override components, timezone definitions, and top-level non-event components.
-3. The frontend validates the typed snapshot and runs the `ical.js`-based serializer.
-4. Linked events: the preserved component is reconstructed and generated-owned fields are overlaid from current projection data.
-5. Local events without a preserved component are generated cleanly from projection data.
-6. Preserved `VTIMEZONE` definitions are emitted before generated timezone stubs. Preserved top-level `VTODO`, `VJOURNAL`, `VFREEBUSY`, and custom components pass through unchanged.
-7. Output uses CRLF line endings, 75-octet UTF-8-safe folding, TEXT escaping, and RFC 6868 parameter escaping, then goes through the native atomic writer. Values that are not TEXT (UID, URI, calendar address, time zone identifier, trigger) drop control characters other than tab, preserved property and parameter names must match the RFC 5545 name grammar, and extended properties must be `X-` names, so no stored value can end its content line and add a property or component.
+1. Read one export snapshot of the calendar in a single SQLite read transaction. Every value in one export comes from that snapshot, even when writes commit at the same time.
+2. For a linked event, rebuild the preserved component and overlay generated-owned fields from current projection data.
+3. For a local event without a preserved component, generate it from projection data.
+4. Emit preserved `VTIMEZONE` definitions before generated timezone stubs. Pass preserved top-level `VTODO`, `VJOURNAL`, `VFREEBUSY`, and custom components through unchanged.
+5. Serialize with CRLF line endings, 75-octet UTF-8-safe folding, TEXT escaping, and RFC 6868 parameter escaping, and write the file atomically.
+
+Content-line safety: no stored value can end its content line and add a property or component.
+
+- Values that are not TEXT (UID, URI, calendar address, time zone identifier, trigger) drop control characters other than tab.
+- Preserved property and parameter names must match the RFC 5545 name grammar.
+- Extended properties must have `X-` names.
 
 Rules:
 
 - Export never splices stale raw text with edited fields. It merges structured data. See [decisions](./decisions.md).
 - Malformed or oversized snapshots fail explicitly. There is no partial export fallback.
-- Top-level preserved `VEVENT`s are never passed through on their own. An event appears in export only through a live projected event or override.
-- The object level is generated: `PRODID`, `VERSION:2.0`, `CALSCALE:GREGORIAN`, and `X-WR-CALNAME` from the current calendar name. A preserved `METHOD` is reused only when the calendar has exactly one valid distinct method; otherwise export emits `METHOD:PUBLISH`. Other preserved object-level properties are not merged, because blindly passing through conflicting object metadata from several imports is unsafe.
+- Export never passes through a top-level preserved `VEVENT` on its own. An event appears in export only through a live projected event or override.
+- Export generates the object level: `PRODID`, `VERSION:2.0`, `CALSCALE:GREGORIAN`, and `X-WR-CALNAME` from the current calendar name.
+- Export reuses a preserved `METHOD` only when the calendar has exactly one valid distinct method. Otherwise it emits `METHOD:PUBLISH`, because the generated `VCALENDAR` carries one object-level method.
+- Export does not merge other preserved object-level properties. Blind passthrough of conflicting object metadata from several imports is unsafe.
 
 ## Edit merge policy
 
-Supported edits update projection rows only. Preserved components remain import provenance and are not rewritten at edit time; export reconstructs them and overlays the current projection.
+Supported edits update projection rows only. Preserved components stay as import provenance, and edits do not rewrite them. Export rebuilds them and overlays the current projection.
 
-Generated-owned `VEVENT` fields, replaced from projection on export:
+Export replaces these generated-owned `VEVENT` fields from the projection:
 
-- Title, description (sanitized before persistence), and location map to `SUMMARY`, `DESCRIPTION`, and `LOCATION`; the event link (also used for promoted conference URLs) maps to `URL`.
+- Title, description, and location map to `SUMMARY`, `DESCRIPTION`, and `LOCATION`. The app sanitizes descriptions before persistence. The event link maps to `URL`; promoted conference URLs also use it.
 - Start, end, and all-day state map to `DTSTART` and `DTEND`, or to an imported `DURATION` shape when the source used one. Floating source times keep their floating shape.
-- Recurrence maps to `RRULE`, `RDATE`, `EXDATE`, and override `RECURRENCE-ID`. Because `RRULE` is regenerated, rule parts the projection cannot represent are lost on export even though they remain in storage. See [recurrence and timezones](./recurrence-and-timezones.md).
+- Recurrence maps to `RRULE`, `RDATE`, `EXDATE`, and override `RECURRENCE-ID`. Export regenerates `RRULE`, so it loses rule parts that the projection cannot represent, although storage keeps them. See [recurrence and timezones](./recurrence-and-timezones.md).
 - `STATUS`, `TRANSP`, `CLASS` (`PUBLIC` or `PRIVATE`; imported `CONFIDENTIAL` projects as `PRIVATE`), `PRIORITY`, `SEQUENCE`, `CATEGORIES`, `GEO`, and the Google guest-permission extensions.
-- `ORGANIZER` and `ATTENDEE`: `CN`, `ROLE`, `PARTSTAT`, `RSVP`, and address are generated; other parameters such as `SENT-BY`, `DELEGATED-FROM`, `MEMBER`, and `CUTYPE` are merged back from preservation.
-- `VALARM`: `ACTION`, `TRIGGER`, and `DESCRIPTION` are generated; other alarm fields are retained.
-- `DTSTAMP` is generated at export time.
+- `ORGANIZER` and `ATTENDEE`: export generates `CN`, `ROLE`, `PARTSTAT`, `RSVP`, and the address. It merges other parameters back from preservation, such as `SENT-BY`, `DELEGATED-FROM`, `MEMBER`, and `CUTYPE`.
+- `VALARM`: export generates `ACTION`, `TRIGGER`, and `DESCRIPTION` and keeps the other alarm fields.
+- `DTSTAMP`: export generates it at export time.
 
-Everything else on a linked event stays from the preserved component: `COMMENT`, `RESOURCES`, `CONTACT`, `RELATED-TO`, `REQUEST-STATUS`, `CREATED`, `LAST-MODIFIED`, attachments, unknown registered properties, non-alarm nested components, and `RANGE=THISANDFUTURE` on overrides.
+Everything else on a linked event comes from the preserved component: `COMMENT`, `RESOURCES`, `CONTACT`, `RELATED-TO`, `REQUEST-STATUS`, `CREATED`, `LAST-MODIFIED`, attachments, unknown registered properties, non-alarm nested components, and `RANGE=THISANDFUTURE` on overrides.
 
-Detach and split copy the master's preservation into an independent object and component graph, including the envelope and timezone definitions, with attendee and alarm references pointing to the copy. Unrelated sibling `VEVENT`s are excluded. Copies survive deletion of the original import and move with the event to another calendar. Export replaces `UID` and recurrence identity from the current projection.
+Detach and split copy the preservation of the master into an independent object and component graph:
+
+- The copy includes the envelope and timezone definitions. Attendee and alarm references point to the copy.
+- The copy excludes unrelated sibling `VEVENT`s.
+- Copies survive deletion of the original import and move with the event to another calendar.
+- Export replaces `UID` and recurrence identity from the current projection.
 
 ### Structural edit risks (planned safeguards)
 
-Some edits make the preserved source questionable: converting a timed recurring event to all-day, changing recurrence frequency with complex overrides, changing timezone while a custom `VTIMEZONE` remains, changing organizer or attendees on a scheduling request, editing an event with `METHOD:REQUEST` or `METHOD:CANCEL`, or editing a component with unrepresented recurrence parts.
+Some edits make the preserved source questionable:
+
+- Converting a timed recurring event to all-day
+- Changing recurrence frequency with complex overrides
+- Changing timezone while a custom `VTIMEZONE` remains
+- Changing organizer or attendees on a scheduling request
+- Editing an event with `METHOD:REQUEST` or `METHOD:CANCEL`
+- Editing a component with unrepresented recurrence parts
 
 Planned behavior, not implemented:
 
 - Status transitions: `lossless` to `partial` when projection narrows semantics; `partial` to `needs-review` when a structural edit makes the merge uncertain; `needs-review` to `regenerated` when the user accepts app-generated output; any status to `invalid` on unrecoverable structure.
-- Export warnings naming the component `UID` when a component is `needs-review` or `invalid`, a regeneration dropped fields, a scheduling component was edited offline, a custom timezone could not be interpreted, or recurrence expansion was capped.
+- Export warnings that name the component `UID` when a component is `needs-review` or `invalid`, a regeneration dropped fields, a scheduling component was edited offline, a custom timezone could not be interpreted, or recurrence expansion was capped.
 
-Repair is explicit. Re-importing the original file is the preferred repair path when preservation is missing or incomplete. Unsupported values that were never stored must not be invented from the projection.
+Repair is explicit. When preservation is missing or incomplete, re-import of the original file is the preferred repair. The app must not invent unsupported values from the projection when storage never held them.
 
 ## Deletion and retention
 
-- Deleting a calendar removes its projected rows; foreign-key cascades then remove its preserved objects, components, and diagnostics.
-- Deleting or archiving one event removes it from the projection but keeps the linked preservation rows. Archives hold their own references to the import objects they need so Undo can restore the event. Because export never passes through top-level preserved `VEVENT`s, the deleted event does not reappear.
+- Deleting a calendar removes its projected rows. Foreign-key cascades then remove its preserved objects, components, and diagnostics.
+- Deleting or archiving one event removes it from the projection but keeps the linked preservation rows. Archives hold their own references to the import objects they need, so Undo can restore the event. Export never passes through top-level preserved `VEVENT`s, so the deleted event does not come back.
 - Deleting one occurrence of a series adds an `EXDATE` or override according to the [Calendar recurrence rules](../../features/calendar/recurrence.md).
-- Planned: a tombstone or cleanup policy for preservation rows orphaned by single-event deletion, for storage and provenance clarity.
+- Planned: a tombstone or cleanup policy for preservation rows that single-event deletion leaves orphaned.
 
 ## Lazy loading and performance
 
-Always loaded for rendering: projected rows in the requested window and slim recurrence and override data needed for expansion.
+- Always loaded for rendering: projected rows in the requested window, and the slim recurrence and override data that expansion needs.
+- Loaded on demand: preserved components, full attendee and organizer parameters, full alarms, unsupported components, diagnostics, and export metadata.
+- Never required for startup: raw `.ics` text, every preserved component of a calendar, or recurrence instances for all time.
 
-Loaded on demand: preserved components, full attendee and organizer parameters, full alarms, unsupported components, diagnostics, and export metadata.
-
-Never required for startup: raw `.ics` text, every preserved component of a calendar, or recurrence instances for all time. Visible-window queries do not join preservation tables. Import and export may be slower than rendering but must stay bounded and report diagnostics.
+Visible-window queries do not join preservation tables. Import and export can be slower than rendering, but they must stay bounded and report diagnostics.
 
 ## Limits
 
@@ -123,8 +143,14 @@ Never required for startup: raw `.ics` text, every preserved component of a cale
 | Export concurrency | One export prepares at a time; overlapping requests are rejected, not queued |
 | Recurrence expansion | See [recurrence and timezones](./recurrence-and-timezones.md#expansion) |
 
-Export limits apply to the whole calendar, so several individually accepted imports can make a calendar too large to export in one snapshot. Limit violations reject the operation without truncation. Progress reporting and streaming for large imports and exports are Planned.
+Export limits apply to the whole calendar. Several imports that each passed can make a calendar too large to export in one snapshot. A limit violation rejects the operation without truncation. Progress reporting and streaming for large imports and exports are Planned.
 
 ## Security posture
 
-Calendar files are untrusted input. The app keeps file and zip limits, caps component, property, and recurrence work, never fetches external URLs, treats attachments and `URI` values as inert data until the user explicitly opens them, and sanitizes descriptions before rendering.
+Calendar files are untrusted input. The app:
+
+- Keeps file and zip limits.
+- Caps component, property, and recurrence work.
+- Never fetches external URLs.
+- Treats attachments and `URI` values as inert data until the user explicitly opens them.
+- Sanitizes descriptions before rendering.

@@ -1,8 +1,8 @@
 # Pomodoro
 
-Pomodoro turns a calendar commitment into an adaptive sequence of focus and recovery phases. It protects attention without rewarding exhaustion or treating one fixed interval as universally correct.
+Pomodoro turns a Calendar commitment into an adaptive sequence of focus and recovery phases. It protects attention without rewarding exhaustion or treating one fixed interval as correct for everyone.
 
-**Status: Partial.** The native owner in `ganbaru-pomodoro` handles admission, execution, recovery, and adaptive decisions on desktop and Android, and Svelte only displays accepted state and sends commands. Closed runs and per-device activity replicate between devices. Physical platform acceptance remains open. Each device runs its own sessions; controlling another device's run is deferred.
+**Status: Partial.** The native owner in `ganbaru-pomodoro` handles admission, execution, recovery, and adaptive decisions on desktop and Android. Svelte only displays accepted state and sends commands. Closed runs and per-device activity replicate between devices. Physical platform acceptance remains open. Each device runs its own sessions; controlling another device's run is deferred.
 
 ## Current scope
 
@@ -30,19 +30,23 @@ Pomodoro turns a calendar commitment into an adaptive sequence of focus and reco
 
 ## Rhythm model
 
-A count rhythm defines focus duration, short-break duration, long-break duration, and which focus position receives the long break. A sequence rhythm defines a bounded repeating list of focus and break steps. Presets (`creative`, `balanced`, `deep`, `extended`, and `adaptive`) use the same explicit fields as custom rhythms. Configuration is validated in full before it is accepted; a malformed configuration is rejected without changing the active one.
+A count rhythm defines the focus, short-break, and long-break durations, and which focus position gets the long break. A sequence rhythm defines a bounded repeating list of focus and break steps. The presets `creative`, `balanced`, `deep`, `extended`, and `adaptive` use the same explicit fields as custom rhythms. The app validates a configuration in full before it accepts it, and a malformed configuration leaves the active one unchanged.
 
-New events and projects start with `balanced`. Adaptive is experimental while its tuning continues: event and project preset pickers offer it only when Settings > Focus > Experimental enables it (on by default in development builds), and an event or project that already uses it keeps it listed.
+New events and projects start with `balanced`. Adaptive is experimental while its tuning continues:
 
-Adaptive mode proposes the next rhythm from local completed history and current context, within a fixed safe range and the active event deadline. The visible plan always states the current opportunity and next transition.
+- Event and project preset pickers offer it only when Settings > Focus > Experimental enables it.
+- That setting is on by default in development builds.
+- An event or project that already uses adaptive keeps it listed.
+
+Adaptive mode proposes the next rhythm from local completed history and current context. It stays within a fixed safe range and the active event deadline. The visible plan always states the current opportunity and the next transition.
 
 Detailed logic lives in [Pomodoro algorithms](../../algorithms/pomodoro/README.md).
 
 ## Run lifecycle
 
-A run starts automatically when a Pomodoro-enabled Calendar event is due: on desktop once fresh local input activity is observed, and on Android while the app is in the foreground. The Focus menu offers no explicit start, only pause and resume. Android never starts a run from a Calendar alarm while the app is in the background. Each run records one configuration snapshot so later preference edits do not rewrite active or historical runs.
+A run starts automatically when a Pomodoro-enabled Calendar event is due. On desktop, it starts once the app sees fresh local input. On Android, it starts while the app is in the foreground. Android never starts a run from a Calendar alarm while the app is in the background. The Focus menu offers no explicit start, only pause and resume. Each run records one configuration snapshot, so later preference edits do not rewrite active or past runs.
 
-Every device runs Focus on its own. Closed runs replicate, so Calendar history shows sessions from every device, and the Focus menu shows what other devices are focusing on. Automatic admission passes over an event another device is focusing on, and starting one explicitly first asks for confirmation that names that device and event.
+Every device runs Focus on its own. Closed runs replicate, so Calendar history shows sessions from every device. The Focus menu shows what other devices are focusing on. Automatic admission skips an event that another device is focusing on. An explicit start of such an event first asks for confirmation and names that device and event.
 
 UI countdowns render the accepted phase. A missed event or an unanswered break return never creates a later focus interval. See [Focus authority and evidence](../../algorithms/pomodoro/focus-authority.md).
 
@@ -68,13 +72,13 @@ The title-bar ring, tray icon, Android ongoing notification, and Calendar rail s
 
 ## Notifications
 
-Native notifications identify the current transition and offer only actions the platform and state can perform truthfully. Rust owns scheduling; Svelte supplies bounded localized text.
+Native notifications name the current transition and offer only actions that the platform and state can really perform. Rust owns scheduling, and Svelte supplies bounded localized text.
 
-- Desktop focus ending warnings fire once per accepted deadline. Linux and Windows notification actions carry the displayed run, phase, and vault identity and offer extension only while it is still available.
-- Manual-pause reminders repeat at the configured interval (3, 5, 10, or 15 minutes, or off) until dismissed, resumed, stopped, or the event ends. They offer Resume and Stop asking, bound to the paused run and phase. Implementation gap: the native owner currently repeats them every minute and does not read this setting.
-- Delayed wakes coalesce rather than replaying missed alerts.
+- Desktop focus ending warnings fire once per accepted deadline. Linux and Windows notification actions carry the displayed run, phase, and vault identity, and offer extension only while it is still available.
+- Manual-pause reminders repeat at the configured interval until the user dismisses them, resumes, or stops, or the event ends. The interval is 3, 5, 10, or 15 minutes, or off. They offer Resume and Stop asking, bound to the paused run and phase. Implementation gap: the native owner currently repeats them every minute and does not read this setting.
+- After a delayed wake, a repeating reminder fires once, and its next repeat counts a full interval from that moment. The app never replays missed alerts, and a warning whose deadline has passed does not fire.
 - Android schedules commitment and accepted-phase deadline reminders natively while the Activity is absent. A reminder never creates execution. The ongoing notification offers Resume during a manual pause; see [Progress displays](progress-displays.md#android-ongoing-notification).
-- Delivery failures and permission denial never change execution history or prevent timer use. Exact-alarm denial on Android uses a less precise fallback and explains the consequence.
+- Delivery failures and permission denial never change execution history or block timer use. When Android denies exact alarms, the app uses a less precise fallback and explains the effect.
 
 ## Cross-feature behavior
 

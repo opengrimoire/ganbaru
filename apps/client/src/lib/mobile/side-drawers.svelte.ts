@@ -4,7 +4,6 @@ import {
   SIDE_DRAWER_PAGE_SHADE,
   SIDE_DRAWER_SETTLE_EASING,
   SIDE_DRAWER_SETTLE_MS,
-  SIDE_DRAWER_SIDEBAR_SHADE,
   SIDE_DRAWER_TRAVEL_EASING,
   SIDE_DRAWER_TRAVEL_MS,
   settleSideDrawer,
@@ -14,6 +13,7 @@ import {
   sideDrawerDragOffset,
   sideDrawerProgress,
   sideDrawerReleaseVelocity,
+  themedSideDrawerPageShadeColor,
   type SideDrawerRest,
   type SideDrawerSample,
   type SideDrawerSide,
@@ -25,12 +25,12 @@ import { TOUCH_LONG_PRESS_MS, TOUCH_SLOP_PX, touchHoldActive } from "$lib/utils/
 export interface SideDrawerElements {
   /** The layer over the page column that holds the rest, hidden while the drawer rests closed. */
   layer: HTMLElement;
-  /** The darkening over the pushed page, which also closes the drawer when tapped. */
+  /** The shade over the pushed page, which also closes the drawer when tapped. */
   shade: HTMLElement;
   /** The drawer's content, which sits beside the page past the screen edge and moves in with it. */
   panel: HTMLElement;
-  /** The darkening over the drawer, which fades as the drawer comes in. */
-  panelShade: HTMLElement;
+  /** The drawer's own color behind its content, which fades in over the page's color as the drawer comes in. */
+  panelTint: HTMLElement;
 }
 
 /** One drawer the phone shell can reveal, registered by the component that renders it. */
@@ -175,6 +175,10 @@ export class SideDrawers {
 
   #setMotion(next: DrawerMotion): void {
     if (this.#motion.kind === "settling" && this.#motion.timer !== null) clearTimeout(this.#motion.timer);
+    if (this.#motion.kind === "closed" && next.kind !== "closed") {
+      const shade = next.handle.elements()?.shade;
+      if (shade) shade.style.backgroundColor = themedSideDrawerPageShadeColor();
+    }
     this.#motion = next;
     this.shown = next.kind === "closed" ? null : next.handle;
   }
@@ -201,7 +205,7 @@ export class SideDrawers {
       ? `transform ${mode.duration}ms ${mode.easing}, opacity ${mode.duration}ms ${mode.easing}`
       : "none";
     const resting = mode === "rest";
-    for (const element of [page, elements?.shade, elements?.panel, elements?.panelShade]) {
+    for (const element of [page, elements?.shade, elements?.panel, elements?.panelTint]) {
       if (element) element.style.transition = transition;
     }
     if (page) {
@@ -212,7 +216,7 @@ export class SideDrawers {
     elements.shade.style.transform = `translate3d(${direction * reveal}px, 0, 0)`;
     elements.shade.style.opacity = String(SIDE_DRAWER_PAGE_SHADE * progress);
     elements.panel.style.transform = resting ? "" : `translate3d(${direction * (reveal - width)}px, 0, 0)`;
-    elements.panelShade.style.opacity = String(SIDE_DRAWER_SIDEBAR_SHADE * (1 - progress));
+    elements.panelTint.style.opacity = String(progress);
   }
 
   #finish(handle: SideDrawerHandle, rest: SideDrawerRest): void {

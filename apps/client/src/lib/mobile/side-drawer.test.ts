@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { hexToRgb } from "$lib/color/math";
 import {
   SIDE_DRAWER_FLING_VELOCITY,
+  SIDE_DRAWER_PAGE_SHADE,
   settleSideDrawer,
   sideDrawerClaimsDrag,
   sideDrawerClosedDragSide,
   sideDrawerDirection,
   sideDrawerDragOffset,
+  sideDrawerPageShadeColor,
   sideDrawerProgress,
   sideDrawerReleaseVelocity,
 } from "./side-drawer";
@@ -111,5 +114,25 @@ describe("sideDrawerDirection", () => {
     ]);
     expect(velocity).toBeGreaterThan(SIDE_DRAWER_FLING_VELOCITY);
     expect(settleSideDrawer(140, velocity, 300)).toBe("open");
+  });
+});
+
+describe("sideDrawerPageShadeColor", () => {
+  it.each([
+    ["dark", "#1F2023", "#151518"],
+    ["light", "#FFFFFF", "#EEEEF1"],
+  ])("shades the %s page into the drawer's color", (_theme, page, drawer) => {
+    const from = hexToRgb(page);
+    const shade = hexToRgb(sideDrawerPageShadeColor(page, drawer));
+    const to = hexToRgb(drawer);
+    if (!from || !shade || !to) throw new Error("Expected hex colors");
+    for (const channel of ["r", "g", "b"] as const) {
+      const shaded = from[channel] * (1 - SIDE_DRAWER_PAGE_SHADE) + shade[channel] * SIDE_DRAWER_PAGE_SHADE;
+      expect(Math.abs(shaded - to[channel])).toBeLessThan(2);
+    }
+  });
+
+  it("falls back to black for colors it cannot read", () => {
+    expect(sideDrawerPageShadeColor("", "#151518")).toBe("#000000");
   });
 });

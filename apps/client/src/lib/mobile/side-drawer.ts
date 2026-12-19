@@ -1,3 +1,4 @@
+import { hexToRgb, rgbToHex } from "$lib/color/math";
 import { BOTTOM_SHEET_PROJECTION_MS, BOTTOM_SHEET_SETTLE_MS, bottomSheetReleaseVelocity } from "$lib/mobile/bottom-sheet";
 
 /** The screen edge a side drawer rests at: the sidebar at the start, the tabs at the end. */
@@ -25,9 +26,7 @@ export const SIDE_DRAWER_TRAVEL_MS = 400;
 export const SIDE_DRAWER_TRAVEL_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 /** Release speed, in CSS pixels per millisecond, past which a flick decides the rest by its direction alone. */
 export const SIDE_DRAWER_FLING_VELOCITY = 0.4;
-/** Darkness over the drawer while it is still past the screen edge, fading as it comes in. */
-export const SIDE_DRAWER_SIDEBAR_SHADE = 0.6;
-/** Darkness over the pushed page once the drawer is open. */
+/** Strength of the shade over the pushed page once the drawer is open. */
 export const SIDE_DRAWER_PAGE_SHADE = 0.3;
 /** How much a drag must favor the horizontal axis before the drawer takes it from vertical scrolling. */
 const SIDE_DRAWER_AXIS_RATIO = 1.2;
@@ -78,6 +77,26 @@ export function settleSideDrawer(offset: number, velocity: number, width: number
   if (velocity <= -SIDE_DRAWER_FLING_VELOCITY) return "closed";
   const projected = offset + velocity * BOTTOM_SHEET_PROJECTION_MS;
   return projected >= width / 2 ? "open" : "closed";
+}
+
+/**
+ * Return the shade color that, at `SIDE_DRAWER_PAGE_SHADE` over `page`, gives `drawer`. The page and the drawer beside it
+ * then keep one shared background all the way between the two colors. A drawer color the shade cannot reach gets the
+ * nearest one, and colors that are not hex get black.
+ */
+export function sideDrawerPageShadeColor(page: string, drawer: string): string {
+  const from = hexToRgb(page);
+  const to = hexToRgb(drawer);
+  if (!from || !to) return "#000000";
+  const channel = (start: number, end: number) =>
+    clamp(Math.round((end - start * (1 - SIDE_DRAWER_PAGE_SHADE)) / SIDE_DRAWER_PAGE_SHADE), 0, 255);
+  return rgbToHex(channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b));
+}
+
+/** Return the page shade color for the theme now on screen. */
+export function themedSideDrawerPageShadeColor(): string {
+  const theme = getComputedStyle(document.documentElement);
+  return sideDrawerPageShadeColor(theme.getPropertyValue("--cal-bg").trim(), theme.getPropertyValue("--sidebar").trim());
 }
 
 /** Return how open the drawer is from its offset, from 0 closed to 1 open. */

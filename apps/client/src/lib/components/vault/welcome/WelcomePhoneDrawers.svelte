@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { SIDE_DRAWER_PAGE_SHADE, SIDE_DRAWER_SIDEBAR_SHADE } from "$lib/mobile/side-drawer";
+  import { SIDE_DRAWER_PAGE_SHADE, themedSideDrawerPageShadeColor } from "$lib/mobile/side-drawer";
   import { WELCOME_PHONE_AREA_TARGET, WELCOME_PHONE_PAGE_TARGET } from "$lib/vault/welcome-sidebar";
   import { cn } from "$lib/utils";
 
   /**
    * A phone welcome scene's page with the drawers beside it, drawn as the phone shell draws them: the page and the
-   * sidebar move right together, or the page and the tabs move left, from the top of the screen down to the bottom bar.
+   * sidebar move right together, or the page and the tabs move left, from the top of the screen down to the bottom bar, while
+   * their shared background turns from the page's color into the drawer's.
    */
   let {
     sidebar,
@@ -31,13 +32,15 @@
   /** That width measured from the drawer itself, as a transform's percentages are. */
   const DRAWER_WIDTH_OF_ITSELF = `(100% - ${DRAWER_TUCK})`;
   const shown = $derived(Math.max(sidebarShown, tabsShown));
+  const moved = $derived(shown > 0);
+  const shadeColor = $derived(moved ? themedSideDrawerPageShadeColor() : undefined);
   const shift = $derived(sidebarShown - tabsShown);
 </script>
 
 {#snippet drawer(content: Snippet, progress: number, end: boolean)}
-  <div class={cn("absolute inset-y-0 flex flex-col overflow-hidden bg-sidebar text-sidebar-foreground", end ? "right-0" : "left-0", progress === 0 && "invisible")} style:width={`calc(${DRAWER_WIDTH} + ${DRAWER_TUCK})`} style:padding-left={end ? DRAWER_TUCK : undefined} style:padding-right={end ? undefined : DRAWER_TUCK} style:transform={progress > 0 && progress < 1 ? `translateX(calc(${DRAWER_WIDTH_OF_ITSELF} * ${(end ? 1 : -1) * (1 - progress)}))` : undefined}>
+  <div class={cn("absolute inset-y-0 flex flex-col isolate overflow-hidden bg-(--cal-bg) text-sidebar-foreground", end ? "right-0" : "left-0", progress === 0 && "invisible")} style:width={`calc(${DRAWER_WIDTH} + ${DRAWER_TUCK})`} style:padding-left={end ? DRAWER_TUCK : undefined} style:padding-right={end ? undefined : DRAWER_TUCK} style:transform={progress > 0 && progress < 1 ? `translateX(calc(${DRAWER_WIDTH_OF_ITSELF} * ${(end ? 1 : -1) * (1 - progress)}))` : undefined}>
+    <span class="pointer-events-none absolute inset-0 -z-1 bg-sidebar will-change-[opacity]" style:opacity={progress}></span>
     {@render content()}
-    <span class="pointer-events-none absolute inset-0 bg-black will-change-[opacity]" style:opacity={SIDE_DRAWER_SIDEBAR_SHADE * (1 - progress)}></span>
   </div>
 {/snippet}
 
@@ -51,8 +54,8 @@
   >
     {@render children()}
     <!-- The page clips its own shade, painted in the same layer, so the shade ends exactly at the page and leaves no line on the drawer. -->
-    {#if shown > 0}
-      <span class="pointer-events-none absolute inset-y-0 -inset-x-0.5 z-50 bg-black" style:opacity={SIDE_DRAWER_PAGE_SHADE * shown}></span>
+    {#if moved}
+      <span class="pointer-events-none absolute inset-y-0 -inset-x-0.5 z-50" style:background-color={shadeColor} style:opacity={SIDE_DRAWER_PAGE_SHADE * shown}></span>
     {/if}
   </div>
 </div>

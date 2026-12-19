@@ -11,7 +11,7 @@
   /**
    * A drawer past one edge of the phone shell, beside the top bar and view column from the top of the screen to the
    * bottom bar. A swipe away from its edge anywhere on the column, or its owner, moves the column and the drawer
-   * together as one wide surface while the drawer brightens; a swipe back, a tap on the pushed column, or Android Back closes it. The drawer follows the
+   * together as one wide surface, whose shared background turns from the page's color into the drawer's; a swipe back, a tap on the pushed column, or Android Back closes it. The drawer follows the
    * finger and settles by where and how fast it was released. Menus and dialogs the drawer opens belong in `children`,
    * so Back closes them first.
    */
@@ -55,7 +55,7 @@
   let layer = $state<HTMLDivElement | null>(null);
   let shade = $state<HTMLButtonElement | null>(null);
   let panel = $state<HTMLDivElement | null>(null);
-  let panelShade = $state<HTMLDivElement | null>(null);
+  let panelTint = $state<HTMLDivElement | null>(null);
 
   const handle: SideDrawerHandle = {
     get side() {
@@ -66,7 +66,7 @@
     onOpen: () => onOpen(),
     onClose: () => onClose(),
     elements: (): SideDrawerElements | null => (
-      layer && shade && panel && panelShade ? { layer, shade, panel, panelShade } : null
+      layer && shade && panel && panelTint ? { layer, shade, panel, panelTint } : null
     ),
   };
   const shown = $derived(drawers.shown === handle);
@@ -123,10 +123,10 @@
     aria-label={label}
     tabindex="-1"
   >
+    <div bind:this={panelTint} class="mobile-side-drawer-panel-tint" aria-hidden="true"></div>
     {#if !lazy || shown}
       {@render children()}
     {/if}
-    <div bind:this={panelShade} class="mobile-side-drawer-panel-shade" aria-hidden="true"></div>
   </div>
 </div>
 
@@ -153,7 +153,6 @@
   .mobile-side-drawer-shade {
     position: absolute;
     inset: 0 0 0 -2px;
-    background: black;
     opacity: 0;
   }
 
@@ -169,7 +168,8 @@
     flex-direction: column;
     width: min(85%, 22rem);
     overflow: hidden;
-    background: var(--sidebar);
+    isolation: isolate;
+    background: var(--cal-bg);
     color: var(--sidebar-foreground);
     outline: none;
   }
@@ -179,10 +179,11 @@
     left: auto;
   }
 
-  .mobile-side-drawer-panel-shade {
+  .mobile-side-drawer-panel-tint {
     position: absolute;
     inset: 0;
-    background: black;
+    z-index: -1;
+    background: var(--sidebar);
     opacity: 0;
     pointer-events: none;
   }

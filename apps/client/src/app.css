@@ -931,6 +931,11 @@ html[data-hover-suppressed] .content-panel * {
   color: var(--sidebar-foreground);
 }
 
+/* In a phone side drawer the explorer shows the drawer's own background, which changes color as the drawer moves. */
+.explorer-chrome .explorer-panel {
+  --explorer-background: transparent;
+}
+
 /* A docked desktop explorer collapses to a rail by clipping fixed-width content, so its rows never reflow while the width animates. */
 .explorer-dock {
   --explorer-dock-rail-width: 2.75rem;

@@ -25,12 +25,13 @@ import { TOUCH_LONG_PRESS_MS, TOUCH_SLOP_PX, touchHoldActive } from "$lib/utils/
 export interface SideDrawerElements {
   /** The layer over the page column that holds the rest, hidden while the drawer rests closed. */
   layer: HTMLElement;
-  /** The shade over the pushed page, which also closes the drawer when tapped. */
+  /**
+   * The shade over the pushed page and behind the drawer's content, which also closes the drawer when tapped. One layer
+   * colors both, so their backgrounds cannot differ, even by the rounding of two separate blends.
+   */
   shade: HTMLElement;
   /** The drawer's content, which sits beside the page past the screen edge and moves in with it. */
   panel: HTMLElement;
-  /** The drawer's own color behind its content, which fades in over the page's color as the drawer comes in. */
-  panelTint: HTMLElement;
 }
 
 /** One drawer the phone shell can reveal, registered by the component that renders it. */
@@ -205,7 +206,7 @@ export class SideDrawers {
       ? `transform ${mode.duration}ms ${mode.easing}, opacity ${mode.duration}ms ${mode.easing}`
       : "none";
     const resting = mode === "rest";
-    for (const element of [page, elements?.shade, elements?.panel, elements?.panelTint]) {
+    for (const element of [page, elements?.shade, elements?.panel]) {
       if (element) element.style.transition = transition;
     }
     if (page) {
@@ -213,10 +214,8 @@ export class SideDrawers {
       page.style.willChange = mode === "drag" ? "transform" : "";
     }
     if (!elements) return;
-    elements.shade.style.transform = `translate3d(${direction * reveal}px, 0, 0)`;
     elements.shade.style.opacity = String(SIDE_DRAWER_PAGE_SHADE * progress);
     elements.panel.style.transform = resting ? "" : `translate3d(${direction * (reveal - width)}px, 0, 0)`;
-    elements.panelTint.style.opacity = String(progress);
   }
 
   #finish(handle: SideDrawerHandle, rest: SideDrawerRest): void {

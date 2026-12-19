@@ -26,7 +26,7 @@ export const SIDE_DRAWER_TRAVEL_MS = 400;
 export const SIDE_DRAWER_TRAVEL_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 /** Release speed, in CSS pixels per millisecond, past which a flick decides the rest by its direction alone. */
 export const SIDE_DRAWER_FLING_VELOCITY = 0.4;
-/** Strength of the shade over the pushed page once the drawer is open. */
+/** Strength of the shade over the pushed page, and behind the drawer's content, once the drawer is open. */
 export const SIDE_DRAWER_PAGE_SHADE = 0.3;
 /** How much a drag must favor the horizontal axis before the drawer takes it from vertical scrolling. */
 const SIDE_DRAWER_AXIS_RATIO = 1.2;
@@ -80,9 +80,8 @@ export function settleSideDrawer(offset: number, velocity: number, width: number
 }
 
 /**
- * Return the shade color that, at `SIDE_DRAWER_PAGE_SHADE` over `page`, gives `drawer`. The page and the drawer beside it
- * then keep one shared background all the way between the two colors. A drawer color the shade cannot reach gets the
- * nearest one, and colors that are not hex get black.
+ * Return the shade color that, at `SIDE_DRAWER_PAGE_SHADE` over the `page` color, gives the `drawer` color. A drawer color
+ * the shade cannot reach gets the nearest one, and colors that are not hex get black.
  */
 export function sideDrawerPageShadeColor(page: string, drawer: string): string {
   const from = hexToRgb(page);

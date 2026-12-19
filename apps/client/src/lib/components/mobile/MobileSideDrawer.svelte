@@ -55,7 +55,6 @@
   let layer = $state<HTMLDivElement | null>(null);
   let shade = $state<HTMLButtonElement | null>(null);
   let panel = $state<HTMLDivElement | null>(null);
-  let panelTint = $state<HTMLDivElement | null>(null);
 
   const handle: SideDrawerHandle = {
     get side() {
@@ -66,7 +65,7 @@
     onOpen: () => onOpen(),
     onClose: () => onClose(),
     elements: (): SideDrawerElements | null => (
-      layer && shade && panel && panelTint ? { layer, shade, panel, panelTint } : null
+      layer && shade && panel ? { layer, shade, panel } : null
     ),
   };
   const shown = $derived(drawers.shown === handle);
@@ -123,7 +122,6 @@
     aria-label={label}
     tabindex="-1"
   >
-    <div bind:this={panelTint} class="mobile-side-drawer-panel-tint" aria-hidden="true"></div>
     {#if !lazy || shown}
       {@render children()}
     {/if}
@@ -146,18 +144,11 @@
     visibility: visible;
   }
 
-  /*
-   * The shade reaches a little under the drawer, so the page edge and the shade, snapped to device pixels apart, never
-   * leave an unshaded line of page beside the drawer.
-   */
+  /* The shade covers the page and the shell's matching background behind the clear drawer, so both show one color. */
   .mobile-side-drawer-shade {
     position: absolute;
-    inset: 0 0 0 -2px;
+    inset: 0;
     opacity: 0;
-  }
-
-  .mobile-side-drawer[data-side="end"] .mobile-side-drawer-shade {
-    inset: 0 -2px 0 0;
   }
 
   .mobile-side-drawer-panel {
@@ -168,8 +159,6 @@
     flex-direction: column;
     width: min(85%, 22rem);
     overflow: hidden;
-    isolation: isolate;
-    background: var(--cal-bg);
     color: var(--sidebar-foreground);
     outline: none;
   }
@@ -177,14 +166,5 @@
   .mobile-side-drawer[data-side="end"] .mobile-side-drawer-panel {
     right: 0;
     left: auto;
-  }
-
-  .mobile-side-drawer-panel-tint {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: var(--sidebar);
-    opacity: 0;
-    pointer-events: none;
   }
 </style>

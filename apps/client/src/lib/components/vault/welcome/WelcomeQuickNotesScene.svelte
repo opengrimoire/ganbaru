@@ -17,10 +17,11 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Baseline from "@lucide/svelte/icons/baseline";
+  import BellPlus from "@lucide/svelte/icons/bell-plus";
   import Brush from "@lucide/svelte/icons/brush";
   import Camera from "@lucide/svelte/icons/camera";
   import Check from "@lucide/svelte/icons/check";
@@ -42,8 +43,10 @@
   import TagPlus from "@lucide/svelte/icons/tag-plus";
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Undo2 from "@lucide/svelte/icons/undo-2";
+  import X from "@lucide/svelte/icons/x";
   import type { EventColor } from "$lib/calendar/types";
   import QuickNoteBackgroundArt from "$lib/components/quick-notes/QuickNoteBackgroundArt.svelte";
+  import { sheetSurfaceStyle, type SheetSurfaceColors } from "$lib/components/ui/sheet-surface";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCalendarDay from "$lib/components/vault/welcome/WelcomeCalendarDay.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
@@ -76,11 +79,13 @@
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { cn } from "$lib/utils";
+  import { pickFixedPopoverTop } from "$lib/utils/select-popover-position";
   import { welcomeCursorFrame, welcomeCursorHovered, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import {
     QUICK_NOTES_CALENDAR_TARGET,
     QUICK_NOTES_CAST,
+    QUICK_NOTES_CLOSE_TARGET,
     QUICK_NOTES_CURSOR,
     QUICK_NOTES_FILTER_TAG,
     QUICK_NOTES_FILTER_TARGET,
@@ -117,7 +122,7 @@
 
   /**
    * One frame of the welcome scene on Quick notes, drawn with the panel's own surfaces. It starts on the Calendar, whose
-   * Quick notes button opens the panel over it, a floating panel with a pointer and, on a phone, a page from its bottom
+   * Quick notes button opens the panel over it, a centered modal with a pointer and, on a phone, a page from its bottom
    * bar. The notes carry the default tags Quotes and Journal and a References tag, whose note shows flower photos as a
    * card previews images, and the grocery list is pinned, from the Pin action of its card with a pointer and from the
    * selection bar a touch hold brings up on a phone. It moves under a Pinned heading as the rest glide under Others.
@@ -126,8 +131,8 @@
    * others. The tag bar's Journal then filters the notes down to the journal entries, and the composer and a new note
    * take the Journal tag's color and background, as a selected tag gives them. Today's entry is titled with the date,
    * given a voice recording from the recorder, and takes the first place among the journal entries. Tags that do not
-   * fit the tag bar collapse into a count, as the tag bar does. The panel then closes back to the Calendar, by the Quick
-   * notes button with a pointer and by the bottom bar's Calendar on a phone. Every style is a function of `elapsed`,
+   * fit the tag bar collapse into a count, as the tag bar does. The panel then closes back to the Calendar, by its
+   * close button with a pointer and by the bottom bar's Calendar on a phone. Every style is a function of `elapsed`,
    * with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
@@ -147,13 +152,14 @@
   /** The title bar's tabs: the Calendar, which is showing. */
   const TITLE_TABS: readonly WelcomeTitleTab[] = [{ place: null, active: true }];
   /**
-   * How far the desktop panel keeps from the canvas edges, and from the bar above it, as the panel places itself. A
-   * phone's panel is a page that fills the screen above its bottom bar.
+   * The desktop modal's largest size, and the room it leaves around itself besides the title bar's height. A phone's
+   * panel is a page that fills the screen above its bottom bar.
    */
-  const PANEL_INSET_PX = 8;
-  const PANEL_TOP_GAP_PX = 4;
-  /** The gap between a tag picker and its button, and the room it keeps from the canvas edges, as the picker places itself. */
-  const PICKER_GAP_PX = 4;
+  const PANEL_MAX_W = 1000;
+  const PANEL_MAX_H = 680;
+  const PANEL_SIDE_GAP_PX = 16;
+  const PANEL_BLOCK_GAP_PX = 12;
+  /** The room a tag picker keeps from the canvas edges, as the picker places itself. */
   const PICKER_INSET_PX = 8;
   /** The room a phone's bottom sheet leaves above itself, as the bottom sheet does. */
   const SHEET_TOP_ROOM_PX = 40;
@@ -519,21 +525,12 @@
     pickerLayout = { anchor: relBox(anchor, canvas), width: picker.offsetWidth, height: picker.offsetHeight };
   });
 
-  /**
-   * The open picker's place: below its button when it fits there, above it otherwise, and on the roomier side with its
-   * options clipped when neither fits.
-   */
+  /** The open picker's place: above its button when it fits there, and below it otherwise. */
   const pickerPlace = $derived.by(() => {
     if (!pickerLayout) return null;
     const { anchor, width: pickerW, height: pickerH } = pickerLayout;
-    const belowTop = anchor.top + anchor.height + PICKER_GAP_PX;
-    const belowRoom = canvasH - PICKER_INSET_PX - belowTop;
-    const aboveRoom = anchor.top - PICKER_GAP_PX - PICKER_INSET_PX;
-    const below = pickerH <= belowRoom || (pickerH > aboveRoom && belowRoom >= aboveRoom);
-    const maxHeight = Math.max(0, below ? belowRoom : aboveRoom);
-    const drawnH = Math.min(pickerH, maxHeight);
     const left = Math.min(Math.max(PICKER_INSET_PX, anchor.left), Math.max(PICKER_INSET_PX, canvasW - pickerW - PICKER_INSET_PX));
-    return { left, top: below ? belowTop : Math.max(PICKER_INSET_PX, anchor.top - PICKER_GAP_PX - drawnH), maxHeight };
+    return { left, top: pickFixedPopoverTop({ top: anchor.top, bottom: anchor.top + anchor.height }, pickerH, canvasH, "above") };
   });
 
   /** Follow the desktop pointer as it moves and as the notes change under it. */
@@ -678,6 +675,7 @@
         </span>
         <span class={ACTION_CLASS}><Palette class="size-4" strokeWidth={1.5} /></span>
         <span class={ACTION_CLASS}><Tag class="size-4" strokeWidth={1.5} /></span>
+        <span class={ACTION_CLASS}><BellPlus class="size-4" strokeWidth={1.5} /></span>
         <span class={ACTION_CLASS}><Archive class="size-3.5" strokeWidth={1.5} /></span>
         <span class={ACTION_CLASS}><Trash2 class="size-3.5" strokeWidth={1.5} /></span>
       </span>
@@ -708,11 +706,11 @@
   </div>
 {/snippet}
 
-<!-- A phone's bottom sheet across the screen over a dimmed panel, as the bottom sheet draws itself. -->
-{#snippet phoneSheet(content: import("svelte").Snippet)}
+<!-- A phone's bottom sheet across the screen over a dimmed panel, as the bottom sheet draws itself, painted with the colors its opener gives it. -->
+{#snippet phoneSheet(content: Snippet, surface: SheetSurfaceColors)}
   <div data-scene-cover class="absolute inset-0 z-40 flex flex-col justify-end" style:padding-top={`${SHEET_TOP_ROOM_PX}px`}>
-    <div class="absolute inset-0" style:background-color="var(--sheet-backdrop)"></div>
-    <div class="welcome-sheet surface-floating relative z-10 flex min-h-0 flex-col overflow-hidden rounded-t-sheet rounded-b-none">
+    <div class="absolute inset-0 bg-(--sheet-backdrop) will-change-[opacity]"></div>
+    <div class="welcome-sheet surface-floating relative z-10 flex min-h-0 flex-col overflow-hidden rounded-t-sheet rounded-b-none" style={sheetSurfaceStyle(surface)}>
       <div class="shrink-0 pt-3"></div>
       {@render content()}
     </div>
@@ -763,15 +761,15 @@
     {/if}
 
     <!--
-      The Quick notes panel, open over the Calendar: a floating panel below the title bar, or on a phone a page above the
+      The Quick notes panel, open over the Calendar: a centered modal over the dimmed app, or on a phone a page above the
       bottom bar that shows at once, as the phone's pages do. It stays laid out while closed, so its notes are measured ahead.
     -->
+    {#if !mobileShell && panelShown}<div data-scene-cover class="surface-backdrop absolute inset-0"></div>{/if}
     <div
-      class={mobileShell ? "absolute inset-x-0 top-0 flex flex-col overflow-hidden text-foreground" : "surface-dialog absolute flex flex-col overflow-hidden text-foreground"}
-      style:top={mobileShell ? undefined : `${TOP_BAR_H + PANEL_TOP_GAP_PX}px`}
-      style:left={mobileShell ? undefined : `${PANEL_INSET_PX}px`}
-      style:right={mobileShell ? undefined : `${PANEL_INSET_PX}px`}
-      style:bottom={`${mobileShell ? BOTTOM_BAR_H : PANEL_INSET_PX}px`}
+      class={mobileShell ? "absolute inset-x-0 top-0 flex flex-col overflow-hidden text-foreground" : "surface-dialog absolute inset-0 m-auto flex flex-col overflow-hidden text-foreground"}
+      style:width={mobileShell ? undefined : `${Math.min(PANEL_MAX_W, canvasW - PANEL_SIDE_GAP_PX)}px`}
+      style:height={mobileShell ? undefined : `${Math.min(PANEL_MAX_H, canvasH - TOP_BAR_H - PANEL_BLOCK_GAP_PX)}px`}
+      style:bottom={mobileShell ? `${BOTTOM_BAR_H}px` : undefined}
       style:background-color="var(--cal-bg)"
       style:visibility={panelShown ? undefined : "hidden"}
     >
@@ -829,13 +827,19 @@
         {/snippet}
         <div class={mobileShell ? "flex min-w-0 flex-col gap-1" : "flex min-w-0 items-center gap-1"}>
           {#if !mobileShell}{@render tagBar()}{/if}
-          <!-- Search, a new tag, Archive, and Trash, centered on a phone above the tags. -->
-          <div class={mobileShell ? "flex min-h-12 w-full min-w-0 items-center justify-center gap-1" : "ml-auto flex shrink-0 items-center gap-1"}>
+          <!-- Search, a new tag, Archive, and Trash, after the page's name above the tags on a phone, and before the close button on a desktop. -->
+          <div class={mobileShell ? "-mr-2 flex min-h-12 min-w-0 items-center justify-end gap-1" : "ml-auto flex shrink-0 items-center gap-1"}>
+            {#if mobileShell}<h2 class="min-w-0 flex-1 truncate px-1 font-semibold">{t("quickNotes.title")}</h2>{/if}
             {#each [{ name: "search", icon: Search }, { name: "new-tag", icon: TagPlus }, { name: "archive", icon: Archive }, { name: "trash", icon: Trash2 }] as action (action.name)}
               <span class={cn(HEADER_BUTTON_CLASS, hovered(`header:${action.name}`) && "bg-accent/60")} data-scene-hover={`header:${action.name}`}>
                 <action.icon class={HEADER_ICON_CLASS} strokeWidth={1.5} />
               </span>
             {/each}
+            {#if !mobileShell}
+              <span data-cursor={QUICK_NOTES_CLOSE_TARGET} class={cn(HEADER_BUTTON_CLASS, hovered("header:close") && "bg-accent/60")} data-scene-hover="header:close">
+                <X class={HEADER_ICON_CLASS} strokeWidth={1.5} />
+              </span>
+            {/if}
           </div>
           {#if mobileShell}{@render tagBar()}{/if}
         </div>
@@ -968,6 +972,7 @@
               <span class="ml-auto flex items-center gap-2">
                 <span class={MOBILE_TOP_BUTTON_CLASS}><Pin strokeWidth={1.5} /></span>
                 <span data-cursor="quick-notes-editor-tag" class={MOBILE_TOP_BUTTON_CLASS}><Tag strokeWidth={1.5} /></span>
+                <span class={MOBILE_TOP_BUTTON_CLASS}><BellPlus strokeWidth={1.5} /></span>
                 <span class={MOBILE_TOP_BUTTON_CLASS}><Archive strokeWidth={1.5} /></span>
               </span>
             </div>
@@ -1022,6 +1027,7 @@
               >
                 <Tag class="size-4" strokeWidth={1.5} />
               </span>
+              <span class={EDITOR_BUTTON_CLASS}><BellPlus class="size-4" strokeWidth={1.5} /></span>
               <span class={EDITOR_BUTTON_CLASS}><ImagePlus class="size-4" strokeWidth={1.5} /></span>
               <span data-cursor="quick-notes-editor-draw" data-scene-hover="editor-draw" class={cn(EDITOR_BUTTON_CLASS, hovered("editor-draw") && ACTION_ACTIVE_CLASS)}>
                 <Brush class="size-4" strokeWidth={1.5} />
@@ -1055,20 +1061,19 @@
       <div
         bind:this={picker}
         data-scene-cover
-        class="surface-floating absolute z-40 flex w-floating-sm flex-col overflow-hidden"
+        class="surface-floating absolute z-40 flex max-h-75 w-floating-sm flex-col overflow-hidden"
         style:left={`${pickerPlace?.left ?? 0}px`}
         style:top={`${pickerPlace?.top ?? 0}px`}
-        style:max-height={pickerPlace ? `${pickerPlace.maxHeight}px` : undefined}
         style:visibility={pickerPlace ? undefined : "hidden"}
       >
         {@render pickerContent()}
       </div>
     {:else if overlay === "tags"}
       <!-- The editor's tag picker, opened as a bottom sheet. -->
-      {@render phoneSheet(pickerContent)}
+      {@render phoneSheet(pickerContent, { background: "var(--cal-bg)" })}
     {:else if overlay === "add"}
       <!-- The add sheet of the editor's bottom toolbar. -->
-      {@render phoneSheet(addOptions)}
+      {@render phoneSheet(addOptions, { background: editorColors.bg, foreground: editorColors.text })}
     {/if}
 
     {#if drawing}

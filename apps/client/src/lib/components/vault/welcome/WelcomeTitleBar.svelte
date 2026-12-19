@@ -65,8 +65,6 @@
     quickNotesHovered = false,
     quickNotesCursor,
     musicOpen = false,
-    musicHovered = false,
-    musicCursor,
   }: {
     /** The bar's height in pixels. */
     height: number;
@@ -87,10 +85,6 @@
     /** The name the scene's pointer finds the Quick notes button by. */
     quickNotesCursor?: string;
     musicOpen?: boolean;
-    /** Whether the pointer is on the Music button. */
-    musicHovered?: boolean;
-    /** The name the scene's pointer finds the Music button by. */
-    musicCursor?: string;
   } = $props();
 
   const { t } = getLocalization();
@@ -164,7 +158,7 @@
     </span>
     <WelcomeTitleIcon icon={RefreshCw} />
     <WelcomeTitleIcon icon={StickyNote} open={quickNotesOpen} hovered={quickNotesHovered} cursor={quickNotesCursor} />
-    <WelcomeTitleIcon icon={Music} open={musicOpen} hovered={musicHovered} cursor={musicCursor} />
+    <WelcomeTitleIcon icon={Music} open={musicOpen} />
     <WelcomeTitleIcon icon={Bell} />
     <WelcomeTitleIcon icon={Settings} />
   </div>

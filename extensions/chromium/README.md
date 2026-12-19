@@ -6,10 +6,10 @@ This is the anti-distraction extension for Chrome, Chromium, Brave, and Edge. Th
 
 The welcome tour and Settings > Distractions show the install steps. When the steps open, the app does this work:
 
-- It writes the extension to a folder in its local data folder. The steps show the path.
+- It writes the extension to a folder in its local data folder. The steps have a button that opens it in the file manager.
 - It registers the native messaging host with each supported browser that has run on the device. The host is a small local program that tells the browser if Ganbaru blocks a page.
 
-The written manifest has a fixed public key, so the extension id is always the same. The person only turns on Developer mode and loads the folder.
+The written manifest has a fixed public key, so the extension id is always the same. The person only turns on Developer mode and drags the folder onto the extensions page.
 
 The installed app and `pnpm tauri dev` use different folders, extension ids, and hosts. The development extension has the name "Ganbaru Dev". The two extensions can stay in the same browser.
 
@@ -51,7 +51,7 @@ The extension fails open. It does not block pages in these conditions:
 
 **The popup says disconnected.**
 
-Open the install steps again in Settings > Distractions, which repeats the registration. Confirm that the browser loaded the folder that the steps show.
+Open the install steps again in Settings > Distractions, which repeats the registration. Confirm that the browser loaded the folder that the steps open.
 
 **The extension is loaded but never blocks.**
 

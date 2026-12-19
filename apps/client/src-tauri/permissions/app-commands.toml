@@ -340,6 +340,7 @@ commands.allow = [
   "distractions_load_usage_projection",
   "distractions_mobile_load_usage_projection",
   "distractions_mobile_update_copy",
+  "distractions_reveal_browser_extension",
   "distractions_rules_add_desktop_app",
   "distractions_rules_add_hosts",
   "distractions_rules_add_mobile_app",

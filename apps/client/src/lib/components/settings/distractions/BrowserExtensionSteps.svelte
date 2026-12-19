@@ -1,7 +1,9 @@
 <script lang="ts">
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { onMount } from "svelte";
   import {
     installBrowserExtension,
+    revealBrowserExtension,
     type BrowserExtensionInstall,
   } from "$lib/api/distractions";
   import CopyButton from "$lib/components/ui/CopyButton.svelte";
@@ -15,8 +17,9 @@
 
   /**
    * The steps that add the browser extension. Ganbaru places the extension and connects it to the installed browsers
-   * as the steps open, which leaves loading its folder in the browser to the person, since browsers allow nothing else
-   * outside their stores. Coming back to the window looks again for a browser when none was found.
+   * as the steps open, which leaves dragging its folder into the browser to the person, since browsers allow nothing
+   * else outside their stores. The folder's path shows only when the file manager does not open. Coming back to the
+   * window looks again for a browser when none was found.
    */
 
   /** Ends the line between the list's markers; a row draws no line. */
@@ -46,6 +49,7 @@
   const { t } = localization;
 
   let request = $state.raw<InstallRequest>({ kind: "preparing" });
+  let revealFailed = $state(false);
   let inFlight: Promise<void> | null = null;
 
   function prepare(): Promise<void> {
@@ -66,6 +70,16 @@
   async function retry(): Promise<boolean> {
     await prepare();
     return request.kind === "ready";
+  }
+
+  async function reveal(): Promise<void> {
+    revealFailed = false;
+    try {
+      await revealBrowserExtension();
+    } catch (error: unknown) {
+      console.warn("Failed to show the browser extension folder:", error);
+      revealFailed = true;
+    }
   }
 
   onMount(() => {
@@ -121,7 +135,18 @@
       <NumberedStep number={3} total={row ? 1 : STEP_COUNT}>
         <div class={cn("min-w-0 flex-1", textClass)}>
           <p>{t("settings.distractions.extension.loadFolder")}</p>
-          <div class="mt-2 flex">{@render copyable(extensionFolder)}</div>
+          <button
+            type="button"
+            class="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 font-medium hover:bg-accent pointer-coarse:min-h-10"
+            onclick={() => void reveal()}
+          >
+            <FolderOpen size={14} aria-hidden="true" />
+            {t("settings.distractions.extension.showFolder")}
+          </button>
+          {#if revealFailed}
+            <Notice class="mt-2" copy={false} message={t("settings.distractions.extension.showFolderFailed")} />
+            <div class="mt-2 flex">{@render copyable(extensionFolder)}</div>
+          {/if}
         </div>
       </NumberedStep>
     </ol>

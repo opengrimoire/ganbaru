@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { EXTENSION_BEATS, EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "./welcome-extension-scene";
 
 const moments = Array.from({ length: Math.floor(EXTENSION_BEATS.end / 10) + 1 }, (_, index) => index * 10);
@@ -9,13 +9,13 @@ const T = EXTENSION_CURSOR_TARGETS;
 describe("welcome extension scene", () => {
   it("starts on an empty new tab, before any step of the setup", () => {
     expect(extensionSceneFrame(0)).toEqual({
-      page: "newTab", menu: 0, submenu: 0, developer: 0, actions: 0, dialog: 0, picked: false, card: 0, enabled: 0, loadPress: 0, selectPress: 0,
+      page: "newTab", menu: 0, submenu: 0, developer: 0, actions: 0, files: 0, dragging: false, over: false, card: 0, enabled: 0,
     });
   });
 
-  it("ends with Ganbaru turned on in the list and every menu and dialog closed", () => {
+  it("ends with Ganbaru turned on in the list and every menu and window closed", () => {
     expect(extensionSceneFrame(B.end)).toEqual({
-      page: "extensions", menu: 0, submenu: 0, developer: 1, actions: 1, dialog: 0, picked: true, card: 1, enabled: 1, loadPress: 0, selectPress: 0,
+      page: "extensions", menu: 0, submenu: 0, developer: 1, actions: 1, files: 0, dragging: false, over: false, card: 1, enabled: 1,
     });
   });
 
@@ -31,9 +31,8 @@ describe("welcome extension scene", () => {
       [B.submenuHover, T.submenu],
       [B.manageTap, T.manage],
       [B.developerTap, T.developer],
-      [B.loadTap, T.load],
-      [B.pickTap, T.folder],
-      [B.selectTap, T.select],
+      [B.grab, T.folder],
+      [B.drop, T.drop],
       [B.enableTap, T.enable],
     ];
     for (const [moment, target] of steps) expect(welcomeCursorHovered(EXTENSION_CURSOR, moment)).toBe(target);
@@ -44,15 +43,21 @@ describe("welcome extension scene", () => {
     expect(leavingFor(T.submenu).menu).toBe(1);
     expect(leavingFor(T.manage).submenu).toBe(1);
     expect(leavingFor(T.developer).page).toBe("extensions");
-    expect(leavingFor(T.load).actions).toBe(1);
-    expect(leavingFor(T.folder).dialog).toBe(1);
+    expect(leavingFor(T.folder).files).toBe(1);
     expect(leavingFor(T.enable).card).toBe(1);
   });
 
-  it("adds Ganbaru turned off, and only once the folder dialog has closed", () => {
+  it("holds the button from the folder to the page, and drops it there", () => {
+    const held = (elapsed: number) => welcomeCursorFrame(EXTENSION_CURSOR, elapsed).pressed;
+    for (const elapsed of moments.filter((elapsed) => extensionSceneFrame(elapsed).dragging && elapsed < B.drop - 200)) expect(held(elapsed)).toBe(1);
+    expect(extensionSceneFrame(B.drop - 1)).toMatchObject({ dragging: true, over: true, card: 0 });
+    expect(extensionSceneFrame(B.drop)).toMatchObject({ dragging: false, over: false });
+  });
+
+  it("adds Ganbaru turned off, and only once the folder is dropped and the file manager has closed", () => {
     for (const elapsed of moments) {
       const frame = extensionSceneFrame(elapsed);
-      if (frame.card > 0) expect(frame.dialog).toBe(0);
+      if (frame.card > 0) expect(frame).toMatchObject({ files: 0, dragging: false });
       if (frame.card < 1) expect(frame.enabled).toBe(0);
     }
   });

@@ -29,15 +29,15 @@
   import { BROWSER_EXTENSION_NAME, BROWSER_EXTENSIONS_PAGE } from "$lib/distractions/extension-install";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
-  import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn } from "$lib/vault/welcome-cursor";
+  import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
-  import { filmCaretOn, filmPressTransform } from "$lib/vault/welcome-film";
+  import { filmCaretOn } from "$lib/vault/welcome-film";
   import WelcomeCursor from "./WelcomeCursor.svelte";
 
   /**
    * One frame of the welcome scene about the browser extension: a browser drawn as in the blocker's scenes, in the
-   * default light or dark theme, where the pointer goes from a new tab to the extensions page and adds Ganbaru to the
-   * extensions already there, drawn as placeholders. Every style is a function of `elapsed`, with no CSS transitions.
+   * default light or dark theme, where the pointer goes from a new tab to the extensions page and drags Ganbaru's folder
+   * onto it from the file manager, beside extensions already there, drawn as placeholders. Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -65,16 +65,20 @@
   const CARD_RISE = 8;
   /** The widths of the other extensions' names, as fractions of their room. */
   const NAME_WIDTHS = [0.55, 0.4, 0.7, 0.5, 0.62];
-  /** The widths of the folder dialog's places, as fractions of their room. */
-  const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65, 0.45];
+  /** The widths of the file manager's places, as fractions of their room. */
+  const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65];
   /** The widths of the browser's menu and its submenu, which fit side by side on the narrowest canvas. */
   const MENU_W = { narrow: 140, wide: 190 };
   const SUBMENU_W = { narrow: 176, wide: 190 };
-  /** The folder dialog's widest size, in pixels. */
-  const DIALOG_MAX_W = 420;
+  /** The file manager's widest size, its height, and its distance from the browser's edges, in pixels. */
+  const FILES_MAX_W = 320;
+  const FILES_H = 138;
+  const FILES_INSET = 12;
+  /** The size of a drawn folder. */
+  const FOLDER_SIZE = 44;
   /** Apple's windows keep their controls on the left; other systems keep them on the right. */
   const CONTROLS_LEADING = BUILD_PLATFORM === "macos" || BUILD_PLATFORM === "ios";
-  /** The folder the steps ask to load, and the one beside it, named as they are on disk. */
+  /** The folder the steps ask to drag, and the one beside it, named as they are on disk. */
   const EXTENSION_FOLDER = "extension";
   const HOST_FOLDER = "host";
 
@@ -91,7 +95,10 @@
   const pageTitle = $derived(frame.page === "extensions" ? t("vaultSetup.extension.scene.title") : t("vaultSetup.extension.scene.newTab"));
   const menuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? MENU_W.wide : MENU_W.narrow);
   const submenuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? SUBMENU_W.wide : SUBMENU_W.narrow);
-  const dialogW = $derived(Math.min(DIALOG_MAX_W, canvasW - 24));
+  const filesW = $derived(Math.min(FILES_MAX_W, canvasW - 2 * FILES_INSET));
+  /** The page's height above the file manager, where the folder is dropped in view. */
+  const dropH = $derived(canvasH - TABS_H - ADDRESS_H - FILES_H - FILES_INSET);
+  let pointer = $state<WelcomeCursorPoint | null>(null);
   const newTabCaret = $derived(frame.menu === 0 && filmCaretOn(elapsed, 0));
 </script>
 
@@ -208,16 +215,11 @@
           </span>
         </div>
 
-        <!-- The row that developer mode opens, with the button that loads a folder and placeholders for its neighbors. -->
+        <!-- The row that developer mode opens, with the button that loads a folder, unused here, and placeholders for its neighbors. -->
         <div class="shrink-0 overflow-hidden bg-foreground/4" style:height={`${frame.actions * ACTIONS_H}px`}>
           <div class="flex items-center gap-2 px-4" style:height={`${ACTIONS_H}px`}>
             <span
-              class={[
-                "flex h-6 items-center rounded-full border border-foreground/30 px-3 text-[11px] font-medium whitespace-nowrap",
-                hovered(EXTENSION_CURSOR_TARGETS.load) && "bg-foreground/8",
-              ]}
-              style:transform={filmPressTransform(frame.loadPress)}
-              data-cursor={EXTENSION_CURSOR_TARGETS.load}
+              class="flex h-6 items-center rounded-full border border-foreground/30 px-3 text-[11px] font-medium whitespace-nowrap"
             >
               {t("vaultSetup.extension.scene.loadUnpacked")}
             </span>
@@ -264,10 +266,22 @@
           </div>
         </div>
 
+        <!-- What a browser lays over the page while a folder is dragged over it, kept in the layout so the pointer can find it. -->
+        <div class="absolute inset-0 bg-background/85" style:opacity={frame.over ? 1 : 0}>
+          <div class="flex items-center justify-center" style:height={`${dropH}px`}>
+            <span
+              class="rounded-xl border-2 border-dashed border-foreground/30 px-8 py-6 text-[14px] font-semibold"
+              data-cursor={EXTENSION_CURSOR_TARGETS.drop}
+            >
+              {t("vaultSetup.extension.scene.dropToInstall")}
+            </span>
+          </div>
+        </div>
+
         {#if frame.page === "newTab"}<div class="absolute inset-0 bg-background"></div>{/if}
       </div>
 
-      <!-- The browser's menu, kept in the layout while hidden like the folder dialog, so the pointer can find its rows. -->
+      <!-- The browser's menu, kept in the layout while hidden like the file manager, so the pointer can find its rows. -->
       <div
         class="absolute right-1.5 rounded-lg border border-border bg-background py-1 text-[11px] shadow-lg"
         style:top={`${TABS_H + ADDRESS_H - 4}px`}
@@ -307,55 +321,66 @@
         {@render menuRow(Settings, t("vaultSetup.extension.scene.settings"))}
       </div>
 
-      <!-- The system's folder dialog, with its buttons in the title bar and a list of places beside the folders. -->
-      <div class="absolute inset-0 flex items-center justify-center bg-black/30" style:opacity={frame.dialog}>
-        <div
-          class="flex flex-col overflow-hidden rounded-xl border border-border bg-background text-[11px] shadow-lg"
-          style:width={`${dialogW}px`}
-        >
-          <span class="flex h-10 items-center gap-3 border-b border-border bg-foreground/4 px-2">
-            <span class="flex h-6.5 items-center rounded-md bg-foreground/8 px-3">{t("common.cancel")}</span>
-            <span class="min-w-0 flex-1 truncate text-center font-semibold">{t("vaultSetup.extension.scene.selectFolder")}</span>
-            <span
-              class={[
-                "flex h-6.5 items-center rounded-md px-3 font-medium text-primary-foreground",
-                hovered(EXTENSION_CURSOR_TARGETS.select) ? "bg-primary/90" : "bg-primary",
-              ]}
-              style:opacity={frame.picked ? 1 : 0.5}
-              style:transform={filmPressTransform(frame.selectPress)}
-              data-cursor={EXTENSION_CURSOR_TARGETS.select}
-            >
-              {t("vaultSetup.extension.scene.select")}
-            </span>
+      <!-- The system's file manager over the browser, with a list of places beside the folders. -->
+      <div
+        class="absolute flex flex-col overflow-hidden rounded-xl border border-border bg-background text-[11px] shadow-lg"
+        style:right={`${FILES_INSET}px`}
+        style:bottom={`${FILES_INSET}px`}
+        style:width={`${filesW}px`}
+        style:height={`${FILES_H}px`}
+        style:opacity={frame.files}
+      >
+        <span class="flex h-7 shrink-0 items-center border-b border-border bg-foreground/4 px-1">
+          {#if CONTROLS_LEADING}{@render controls()}{/if}
+          <span class="flex-1"></span>
+          {#if !CONTROLS_LEADING}{@render controls()}{/if}
+        </span>
+        <span class="flex min-h-0 flex-1">
+          <span class="flex w-20 shrink-0 flex-col gap-3 border-r border-border bg-foreground/3 px-3 py-3">
+            {#each PLACE_WIDTHS as placeWidth, index (index)}
+              <span class="flex items-center gap-2">
+                <span class="size-2.5 shrink-0 rounded-sm bg-foreground/15"></span>
+                <span class="h-1.5 rounded-full bg-foreground/15" style:width={`${placeWidth * 100}%`}></span>
+              </span>
+            {/each}
           </span>
-          <span class="flex h-40">
-            <span class="flex w-24 shrink-0 flex-col gap-3.5 border-r border-border bg-foreground/3 px-3 py-3.5">
-              {#each PLACE_WIDTHS as placeWidth, index (index)}
-                <span class="flex items-center gap-2">
-                  <span class="size-2.5 shrink-0 rounded-sm bg-foreground/15"></span>
-                  <span class="h-1.5 rounded-full bg-foreground/15" style:width={`${placeWidth * 100}%`}></span>
-                </span>
-              {/each}
-            </span>
-            <span class="flex flex-1 items-start gap-2 p-3">
-              {#each [EXTENSION_FOLDER, HOST_FOLDER] as name (name)}
-                {@const target = name === EXTENSION_FOLDER}
-                <span
-                  class={[
-                    "flex w-20 flex-col items-center gap-1 rounded-lg py-2",
-                    target && (frame.picked ? "bg-foreground/12 font-medium" : hovered(EXTENSION_CURSOR_TARGETS.folder) && "bg-foreground/6"),
-                  ]}
-                  data-cursor={target ? EXTENSION_CURSOR_TARGETS.folder : undefined}
-                >
-                  {@render folder(44)}
-                  {name}
-                </span>
-              {/each}
-            </span>
+          <span class="flex flex-1 items-start gap-2 p-3">
+            {#each [EXTENSION_FOLDER, HOST_FOLDER] as name (name)}
+              {@const target = name === EXTENSION_FOLDER}
+              <span
+                class={[
+                  "flex w-20 flex-col items-center gap-1 rounded-lg py-2",
+                  target && (frame.dragging ? "bg-foreground/12 opacity-50" : hovered(EXTENSION_CURSOR_TARGETS.folder) && "bg-foreground/6"),
+                ]}
+                data-cursor={target ? EXTENSION_CURSOR_TARGETS.folder : undefined}
+              >
+                {@render folder(FOLDER_SIZE)}
+                {name}
+              </span>
+            {/each}
           </span>
-        </div>
+        </span>
       </div>
-      <WelcomeCursor script={EXTENSION_CURSOR} {elapsed} width={canvasW} size={WELCOME_CURSOR_BROWSER_SIZE_PX} />
+
+      <!-- The folder under the pointer while it is dragged. -->
+      {#if frame.dragging && pointer}
+        <span
+          class="absolute flex flex-col items-center gap-1 text-[11px] opacity-80"
+          style:left={`${pointer.x}px`}
+          style:top={`${pointer.y}px`}
+          style:transform="translate(-50%, -50%)"
+        >
+          {@render folder(FOLDER_SIZE)}
+          {EXTENSION_FOLDER}
+        </span>
+      {/if}
+      <WelcomeCursor
+        script={EXTENSION_CURSOR}
+        {elapsed}
+        width={canvasW}
+        size={WELCOME_CURSOR_BROWSER_SIZE_PX}
+        bind:position={pointer}
+      />
     </div>
   </DefaultThemePalette>
 </div>

@@ -717,7 +717,7 @@
           <div
             data-control
             data-cursor="panel-save"
-            class="relative flex flex-1 items-center justify-center gap-2 bg-action-confirm py-1.5 text-[0.866667rem] text-action-confirm-foreground"
+            class="relative flex flex-1 items-center justify-center gap-2 bg-foreground/90 py-1.5 text-[0.866667rem] text-background"
           >
             <span>{t("calendar.eventPanel.saveShortcut", formatShortcut("Mod + Enter"))}</span>
           </div>

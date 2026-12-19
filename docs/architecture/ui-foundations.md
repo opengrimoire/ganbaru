@@ -53,7 +53,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 ### Phone chrome
 
 - On phones, the top bar and every tab's action row place icon buttons on one column grid (`--mobile-chrome-column`, `--mobile-chrome-inset`). Action row icons then stack under the top bar icons.
-- The project picture and the tab count in the top bar are as tall as the address between them.
+- The project picture and the tab count in the top bar are a little larger than the line icons below them, and stay shorter than the address between them.
 - Each action row button keeps the whole column as its touch target and paints its pressed fill through the `mobile-chrome-button` utility, with no resting circle.
 - A lone icon in such a button renders at `--mobile-chrome-icon-size`, so every action row reads at one scale.
 

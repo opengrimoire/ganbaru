@@ -29,7 +29,7 @@
 </script>
 
 <div
-  class="flex shrink-0 items-center gap-1.5 bg-(--cal-bg) px-(--mobile-chrome-inset) text-foreground"
+  class="flex shrink-0 items-center gap-0.5 bg-(--cal-bg) px-(--mobile-chrome-inset) text-foreground"
   style:height={`${height}px`}
 >
   <span class={BUTTON_CLASS}>
@@ -41,7 +41,7 @@
     <span class="min-w-0 truncate">{place}</span>
   </span>
   <span class={BUTTON_CLASS}>
-    <span class="grid size-10 place-items-center rounded-[22%] border-2 border-current text-sm leading-none font-semibold tabular-nums">
+    <span class="grid size-6 place-items-center rounded-[22%] border-[1.5px] border-current text-xs leading-none font-semibold tabular-nums">
       {formatNumber(localization.locale, tabCount)}
     </span>
   </span>

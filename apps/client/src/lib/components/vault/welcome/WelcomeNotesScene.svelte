@@ -18,6 +18,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
+  import Book from "@lucide/svelte/icons/book";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
@@ -44,6 +45,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Scissors from "@lucide/svelte/icons/scissors";
   import Search from "@lucide/svelte/icons/search";
+  import Settings2 from "@lucide/svelte/icons/settings-2";
   import Share2 from "@lucide/svelte/icons/share-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import SquarePen from "@lucide/svelte/icons/square-pen";
@@ -74,6 +76,7 @@
   import WelcomePhoneBottomBar from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneDrawers from "$lib/components/vault/welcome/WelcomePhoneDrawers.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
+  import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -858,6 +861,7 @@
       <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
         <div class="flex h-12 min-w-0 flex-1 items-center gap-1">
           <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+          <span class={MOBILE_CHROME_BUTTON_CLASS}><Book size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
         </div>
         <span class={MOBILE_CHROME_BUTTON_CLASS}><Share2 size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
         <span class={MOBILE_CHROME_BUTTON_CLASS}><Star size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
@@ -888,10 +892,12 @@
           </span>
         </span>
         <span class="flex-1"></span>
+        <WelcomeProjectViews active="notes" />
         <span class="flex shrink-0 items-center gap-1">
           <span class={PAGE_ACTION_CLASS}><Share2 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span class={PAGE_ACTION_CLASS}><Star class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           <span class={PAGE_ACTION_CLASS}><Ellipsis class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground"><Settings2 size={14} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
         </span>
       </div>
     {/if}

@@ -26,6 +26,7 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Hash from "@lucide/svelte/icons/hash";
   import MessageCircle from "@lucide/svelte/icons/message-circle";
+  import MessageSquare from "@lucide/svelte/icons/message-square";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import PanelBottom from "@lucide/svelte/icons/panel-bottom";
@@ -55,6 +56,7 @@
   import WelcomePhoneGroupDialog from "$lib/components/vault/welcome/WelcomePhoneGroupDialog.svelte";
   import WelcomePhoneTabs from "$lib/components/vault/welcome/WelcomePhoneTabs.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
+  import WelcomeProjectViews from "$lib/components/vault/welcome/WelcomeProjectViews.svelte";
   import WelcomeTabMenus from "$lib/components/vault/welcome/WelcomeTabMenus.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
   import { getEventColor } from "$lib/calendar/utils";
@@ -502,6 +504,9 @@
           <span class="flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground">
             <PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
           </span>
+          <span class="flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground">
+            <MessageSquare size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
+          </span>
           <span class="min-w-0 flex-1"></span>
           <span class="members mobile">{@render membersIcon()}</span>
         {:else}
@@ -523,6 +528,7 @@
             </span>
           </span>
           <span class="flex-1"></span>
+          <WelcomeProjectViews active="chat" />
           <span class={cn("header-button", hovered("folder") && "hovered")} data-scene-hover="folder"><FolderOpen size={HEADER_ACTION_ICON_SIZE} /></span>
           <span class={cn("members h-7 rounded-md", hovered("members") && "hovered")} data-scene-hover="members">
             {@render membersIcon()}

@@ -32,8 +32,6 @@
     projectPickerSubpanelSide,
   } from "$lib/projects/picker-panels";
   import {
-    DEFAULT_PROJECT_GROUP_ICON,
-    DEFAULT_PROJECT_ICON,
     type Project,
     type ProjectGroup,
   } from "$lib/projects/types";
@@ -58,6 +56,7 @@
   import { createNotesSearchController } from "$lib/stores/notes/search.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -65,7 +64,7 @@
   import StarredIconBadge from "$lib/components/ui/StarredIconBadge.svelte";
   import { cn, type MaybePromise } from "$lib/utils";
   import { createSidebarOrderDrag } from "$lib/utils/sidebar-order-drag.svelte";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectNameDraftForm from "$lib/components/projects/pickers/ProjectNameDraftForm.svelte";
   import NotesHierarchyPickerPanel from "./NotesHierarchyPickerPanel.svelte";
 
@@ -108,7 +107,7 @@
   const { t } = getLocalization();
   const iconStrokeWidth = 1.6;
   const iconSize = 13;
-  const emojiScale = 0.94;
+  const avatarSize = 16;
   const panelFallbackHeaderHeightPx = 40;
   const panelFallbackFooterHeightPx = 44;
   const panelListPaddingPx = 6;
@@ -125,11 +124,9 @@
   let projectSearch = $state("");
   let searchedPageQuery = $state("");
   let groupDraft = $state("");
-  let groupIconDraft = $state(DEFAULT_PROJECT_GROUP_ICON);
   let isCreateGroupOpen = $state(false);
   let createProjectListKey = $state<ProjectListKey | null>(null);
   let projectDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
-  let projectIconDraftByList = $state<Partial<Record<ProjectListKey, string>>>({});
   /** Name key the backend refused per list, for a project the snapshot has not caught up with yet. */
   let refusedProjectNameByList = $state<Partial<Record<ProjectListKey, string>>>({});
   let activeGroupId = $state<string | null>(null);
@@ -679,7 +676,7 @@
     if (intent) {
       event.preventDefault();
       closeNoteSubpanel();
-      tabs.openLocation("project", { kind: "notes", projectId: project.id, item: null }, intent);
+      openPlaceInTab("notes", project.id, null, intent);
       if (!intent.background) onClose?.();
       return;
     }
@@ -693,7 +690,7 @@
   }
 
   function openPageInNewTab(pageId: string, projectId: string | null, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", { kind: "notes", projectId, item: { type: "notes-page", id: pageId } }, intent);
+    openPlaceInTab("notes", projectId, { type: "notes-page", id: pageId }, intent);
     if (intent.background) return;
     closeNoteSubpanel();
     onClose?.();
@@ -728,9 +725,8 @@
   async function submitGroup(): Promise<void> {
     const name = groupDraft.trim();
     if (!name) return;
-    await projects.addGroup(name, groupIconDraft);
+    await projects.addGroup(name);
     groupDraft = "";
-    groupIconDraft = DEFAULT_PROJECT_GROUP_ICON;
     isCreateGroupOpen = false;
   }
 
@@ -779,18 +775,13 @@
     const name = (projectDraftByList[listKey] ?? "").trim();
     if (!name || projectDraftError(listKey)) return;
     try {
-      await projects.addProject(
-        projectListGroupId(listKey),
-        name,
-        projectIconDraftByList[listKey] ?? DEFAULT_PROJECT_ICON,
-      );
+      await projects.addProject(projectListGroupId(listKey), name);
     } catch (error: unknown) {
       if (!isProjectNameTakenError(error)) throw error;
       refusedProjectNameByList = { ...refusedProjectNameByList, [listKey]: projectNameKey(name) };
       return;
     }
     projectDraftByList = { ...projectDraftByList, [listKey]: "" };
-    projectIconDraftByList = { ...projectIconDraftByList, [listKey]: DEFAULT_PROJECT_ICON };
     createProjectListKey = null;
     await onProjectSelected();
   }
@@ -898,7 +889,6 @@
 {#snippet projectCreator(listKey: ProjectListKey, onCancel: (() => void) | undefined)}
   <ProjectNameDraftForm
     bind:name={() => projectDraftByList[listKey] ?? "", (value) => { projectDraftByList = { ...projectDraftByList, [listKey]: value }; }}
-    bind:icon={() => projectIconDraftByList[listKey] ?? DEFAULT_PROJECT_ICON, (value) => { projectIconDraftByList = { ...projectIconDraftByList, [listKey]: value }; }}
     placeholder={t("projects.navigator.projectNamePlaceholder")}
     error={projectDraftError(listKey)}
     {iconStrokeWidth}
@@ -935,7 +925,7 @@
     onclick={(event) => handleProjectRowClick(event, project)}
     onauxclick={(event) => handleProjectRowClick(event, project)}
   >
-    <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectIcon name={project.icon} size={iconSize} strokeWidth={iconStrokeWidth} emojiScale={emojiScale} /></StarredIconBadge>
+    <StarredIconBadge starred={projects.isProjectStarred(project.id)}><ProjectAvatar place={project} size={avatarSize} /></StarredIconBadge>
     <span class="min-w-0 truncate">{project.name}</span>
     <span class="flex min-w-0 items-center justify-end gap-1">
       {#if project.status !== "active"}
@@ -1007,7 +997,7 @@
       )}
       onscroll={handleGroupScroll}
     >
-      <div bind:this={groupScrollContentElement}>
+      <div bind:this={groupScrollContentElement} class="flow-root">
         {#if projects.loading && !projects.loaded}
           <Loading layout="rows" rows={3} label={t("projects.loading")} />
         {:else if projects.loadError}
@@ -1080,7 +1070,7 @@
                     onfocus={(event) => showProjectSubpanel(group, event.currentTarget)}
                     onclick={(event) => showProjectSubpanel(group, event.currentTarget)}
                   >
-                    <ProjectIcon name={group.icon} size={iconSize} strokeWidth={iconStrokeWidth} emojiScale={emojiScale} class="shrink-0" />
+                    <ProjectAvatar place={group} size={avatarSize} class="shrink-0" />
                     <span class="truncate font-medium">{group.name}</span>
                     <ChevronRight size={13} strokeWidth={iconStrokeWidth} class="justify-self-end text-popover-foreground/60" />
                   </button>
@@ -1127,7 +1117,6 @@
         {#if isCreateGroupOpen}
           <ProjectNameDraftForm
             bind:name={groupDraft}
-            bind:icon={groupIconDraft}
             placeholder={t("projects.navigator.groupNamePlaceholder")}
             {iconStrokeWidth}
             onSubmit={() => void submitGroup()}
@@ -1204,7 +1193,7 @@
         )}
         onscroll={handleProjectScroll}
       >
-        <div bind:this={projectScrollContentElement}>
+        <div bind:this={projectScrollContentElement} class="flow-root">
           {#if activeGroupProjects.length === 0}
             <div class="px-3 py-2 text-popover-foreground/60">
               {t("calendar.eventPanel.noProjectsFound")}

@@ -36,8 +36,8 @@ export function completeWelcomeTour(storage: WritableStorage | undefined, vaultI
 }
 
 /**
- * Moves a pending feature tour from `fromVaultId` to `toVaultId` when linking replaced the vault the setup screens
- * opened with a linked or server copy, so the tour still shows, and resumes after a restart, for the vault now active.
+ * Moves a pending feature tour from `fromVaultId` to `toVaultId` when adding a device replaced the vault the setup screens
+ * opened with a synced or server copy, so the tour still shows, and resumes after a restart, for the vault now active.
  */
 export function carryWelcomeTour(
   storage: (ReadableStorage & WritableStorage) | undefined,
@@ -47,4 +47,30 @@ export function carryWelcomeTour(
   if (fromVaultId === toVaultId || !welcomeTourPending(storage, fromVaultId)) return;
   markWelcomeTourPending(storage, toVaultId);
   completeWelcomeTour(storage, fromVaultId);
+}
+
+/**
+ * Moves a feature tour still pending for another vault to `activeVaultId`, for a device with one vault at a time. A synced
+ * copy that replaces the vault reloads the app before the onboarding can carry the tour itself, so the tour marked for the
+ * replaced vault would otherwise be lost.
+ */
+export function adoptPendingWelcomeTour(
+  storage: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem"> | undefined,
+  activeVaultId: string,
+): void {
+  if (!storage) return;
+  try {
+    const others: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (!key?.startsWith(WELCOME_TOUR_STORAGE_KEY_PREFIX)) continue;
+      const vaultId = key.slice(WELCOME_TOUR_STORAGE_KEY_PREFIX.length);
+      if (vaultId !== activeVaultId && storage.getItem(key) === PENDING) others.push(vaultId);
+    }
+    if (others.length === 0) return;
+    markWelcomeTourPending(storage, activeVaultId);
+    for (const vaultId of others) completeWelcomeTour(storage, vaultId);
+  } catch (error) {
+    console.warn("Could not carry the pending welcome tour to the active vault:", error);
+  }
 }

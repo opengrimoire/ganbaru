@@ -20,6 +20,7 @@ pub(crate) mod devices;
 pub(crate) mod headless;
 pub(crate) mod host;
 pub(crate) mod key_protection;
+pub(crate) mod lan;
 mod recovery;
 mod recovery_kit;
 pub(crate) mod server;
@@ -34,6 +35,7 @@ pub(crate) use ganbaru_sync_replica::service::discovery_keys;
 use ganbaru_sync_replica::service::peers;
 use ganbaru_sync_replica::{assets, writer};
 
+pub(crate) use authority::personal_authorization;
 #[cfg(target_os = "linux")]
 pub(crate) use connectivity::firewall::changed as firewall_changed;
 pub(crate) use ganbaru_sync_replica::now_ms;
@@ -45,11 +47,15 @@ pub(crate) use host::{
 };
 pub(crate) use host::{CharterTrust, pinned_trust, prepare_staged_copy, rebuild_staged_vault};
 pub(crate) use peers::reported_members;
+#[cfg(desktop)]
+pub(crate) use server::{SyncServerError, VaultRelay, ensure_syncing, vault_relay};
+#[cfg(all(test, desktop))]
+pub(crate) use service::headless_tests::idle as idle_ledger;
 pub(crate) use service::{
     SyncRuntime, bootstrap_coordinator_allowed, bootstrap_members, ensure_device_key,
     member_admission_source, member_hub, peer_hints, quiesced_sync, read_peer_book,
-    release_runtime_handle, resume_after_vault_handoff, seal_quiesced, setup,
-    stop_for_vault_handoff, sync_files,
+    release_runtime_handle, resume_after_vault_replacement, seal_quiesced, setup,
+    stop_for_vault_replacement, sync_files,
 };
 #[cfg(desktop)]
 pub(crate) use service::{
@@ -59,3 +65,5 @@ pub(crate) use service::{
 pub(crate) use status::SyncSubscribers;
 #[cfg(desktop)]
 pub(crate) use status::emit_applied;
+#[cfg(mobile)]
+pub(crate) use status::emit_collaboration;

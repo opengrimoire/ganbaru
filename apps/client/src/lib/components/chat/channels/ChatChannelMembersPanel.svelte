@@ -6,6 +6,7 @@
   import X from "@lucide/svelte/icons/x";
   import * as chatApi from "$lib/api/chat";
   import type { ChatChannelRead } from "$lib/chat/contracts";
+  import { agentsInSettingsOrder } from "$lib/chat/agents/agent-order";
   import { summarizeChannelMembers } from "$lib/chat/agents/channel-members";
   import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
   import { floatPanel } from "$lib/components/contacts/float-panel";
@@ -15,13 +16,14 @@
   import MemberRow from "$lib/components/contacts/MemberRow.svelte";
   import MemberRoleChip from "$lib/components/contacts/MemberRoleChip.svelte";
   import MemberRoleSelect from "$lib/components/contacts/MemberRoleSelect.svelte";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getProjectRoster } from "$lib/stores/project-roster.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
   import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
@@ -56,14 +58,32 @@
   const chat = useChat();
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
+  const projectRoster = getProjectRoster();
   const settingsLauncher = getSettingsLauncher();
-  const { t } = getLocalization();
+  const localization = getLocalization();
+  const { t } = localization;
 
   let addButton = $state<HTMLButtonElement | null>(null);
   let pickerOpen = $state(untrack(() => initialPickerOpen));
   let error = $state<string | null>(null);
 
   const summary = $derived(summarizeChannelMembers(channel.memberships));
+  const orderedAgents = $derived(agentsInSettingsOrder(
+    chat.agents,
+    chat.settings?.providerFamilies ?? [],
+    chat.settings?.providerInstances ?? [],
+    Date.now(),
+    new Intl.Collator(localization.locale).compare,
+  ));
+  /** The agents the picker offers: those on the channel's project roster, none until the roster is read. */
+  const offeredAgents = $derived.by(() => {
+    const ids = projectRoster.offeredIds(channel.projectId);
+    return ids === null ? [] : orderedAgents.filter((agent) => ids.has(agent.participant.id));
+  });
+
+  $effect(() => {
+    if (pickerOpen) projectRoster.refresh(channel.projectId);
+  });
   const localName = $derived(preferences.profileDisplayName.trim() || t("contacts.you"));
   const localDetail = $derived(preferences.profileDisplayName.trim() ? t("contacts.you") : null);
 
@@ -107,6 +127,8 @@
       await chat.channelAgentsChanged(channel.id);
     } catch (cause: unknown) {
       error = chatErrorMessage(cause, t("chatErrors.actions.membersAction"));
+    } finally {
+      pickerOpen = false;
     }
   }
 </script>
@@ -155,11 +177,9 @@
 {/snippet}
 
 {#if mobileLayout}
-  <ProjectPickerMobileDialog label={t("chat.organization.membersPanelTitle")} closeLabel={t("chat.organization.closeMembers")} {onClose}>
-    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden rounded-2xl" data-floating-root data-chat-members-panel>
-      {@render content(true)}
-    </div>
-  </ProjectPickerMobileDialog>
+  <BottomSheet label={t("chat.organization.membersPanelTitle")} {onClose} rootAttributes={{ "data-floating-root": true, "data-chat-members-panel": true }}>
+    {@render content(true)}
+  </BottomSheet>
 {:else if anchor}
   <div
     class="surface-floating fixed z-80 flex flex-col overflow-hidden outline-none"
@@ -178,8 +198,8 @@
 {#if pickerOpen}
   <ParticipantPicker
     anchor={addButton}
-    title={t("contacts.picker.title")}
-    agents={chat.agents}
+    title={t("chat.organization.addAgents")}
+    agents={offeredAgents}
     memberAgentIds={summary.agentIds}
     includeContacts={false}
     includeAgents

@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ganbaru_music_notification_channel">Reproducción de música</string>
+    <string name="ganbaru_soundscape_notification_channel">Sonido ambiental</string>
+    <string name="ganbaru_soundscape_playing">Sonido ambiental en reproducción</string>
+    <string name="ganbaru_soundscape_paused">Sonido ambiental en pausa</string>
+    <string name="ganbaru_soundscape_pause">Pausar</string>
+    <string name="ganbaru_soundscape_resume">Reanudar</string>
+    <string name="ganbaru_soundscape_stop">Detener</string>
 </resources>

@@ -24,6 +24,7 @@ const ACCESS: ScopeAccess = {
   isChild: false,
   shareBlock: null,
   earlierShares: [],
+  channelFrozen: false,
 };
 
 let component: ReturnType<typeof mount> | undefined;

@@ -28,7 +28,7 @@ vi.mock("$lib/platform", async (importOriginal) => {
   };
 });
 
-vi.mock("$lib/components/vault/handoff/MobilePairingScanner.svelte", () => ({
+vi.mock("$lib/components/sync/devices/MobilePairingScanner.svelte", () => ({
   default: (_anchor: unknown, props: { onError: (cause: unknown) => void }) => {
     scanner.fail = () => props.onError(new Error("camera busy"));
   },
@@ -38,9 +38,10 @@ vi.mock("$lib/stores/contacts.svelte", () => ({
   getContacts: () => ({ sendRequest: contactsApi.sendRequest }),
 }));
 
-function card(displayName: string, verificationCode: string): ParsedContactCard {
+function card(displayName: string, verificationCode: string, fullName: string | null = null): ParsedContactCard {
   return {
     displayName,
+    fullName,
     color: 3,
     verificationCode,
     publicKey: `key-${displayName}`,
@@ -86,6 +87,18 @@ describe("AddContactDialog", () => {
     if (!button) throw new Error("The send button did not render");
     return button;
   }
+
+  it("previews the full name the card shares under the display name, and only when it differs", async () => {
+    contactsApi.parseContactCard.mockResolvedValueOnce(card("Bee", "2222", "Beatriz Ruiz"));
+    typeCode("GANB-bee");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("2222"));
+    expect(document.body.textContent).toContain("Beatriz Ruiz");
+
+    contactsApi.parseContactCard.mockResolvedValueOnce(card("Ana Diaz", "3333", "ana diaz"));
+    typeCode("GANB-ana");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("3333"));
+    expect(document.body.textContent).not.toContain("ana diaz");
+  });
 
   it("hides the previous card and refuses to send while a changed code is still being read", async () => {
     contactsApi.parseContactCard.mockResolvedValueOnce(card("Alice", "1111"));

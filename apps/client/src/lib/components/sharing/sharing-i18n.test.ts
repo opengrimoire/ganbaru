@@ -67,16 +67,20 @@ describe("share dialog text", () => {
     expect(toast.left("Garden")).toContain("Garden");
     expect(toast.ownershipOffered("Ana")).toContain("Ana");
     expect(toast.codeCopied("Dec 5")).toContain("Dec 5");
+    expect(toast.agentsRemoved(3)).toContain("3");
+    expect(toast.agentsRemoved(1)).not.toBe(toast.agentsRemoved(2));
   });
 
   it.each(catalogs)("says each connectivity state and lapsed change in one sentence in %s", (_language, collaboration) => {
-    const { server, unknown, direct, paused, resume, unreachable, busy, partial, stopped, refused, lapsed, setUp, review } = collaboration.connectivity;
-    for (const text of [...Object.values(server), unknown, ...Object.values(direct)]) expectOneSentence(text);
+    const { noServer, paused, resume, unreachable, busy, partial, stopped, refused, lapsed, lapsedResend, sendAgain, setUp, review } = collaboration.connectivity;
+    expectPhrase(noServer);
     const problems = [unreachable, busy, partial, stopped, refused].flatMap((texts) => Object.values(texts));
-    for (const text of [...problems, paused, resume, setUp, review]) expectPhrase(text);
+    for (const text of [...problems, paused, resume, setUp, review, sendAgain]) expectPhrase(text);
     for (const change of LAPSED_CHANGES) {
       expectPhrase(lapsed[change]("Ana"));
       expect(lapsed[change]("Ana")).toContain("Ana");
+      expectPhrase(lapsedResend[change]("Ana"));
+      expect(lapsedResend[change]("Ana")).toContain("Ana");
     }
   });
 });

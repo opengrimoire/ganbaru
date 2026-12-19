@@ -12,14 +12,18 @@
 //! those commands with [`CollaborationError::DesktopOnly`].
 
 pub(crate) mod agent_grants;
+pub(crate) mod channel_admins;
 #[cfg(desktop)]
 pub(crate) mod codes;
 pub(crate) mod commands;
 pub(crate) mod hidden;
 pub(crate) mod mailbox;
+pub(crate) mod member_cards;
 #[cfg(mobile)]
 pub(crate) mod mobile;
 pub(crate) mod notices;
+#[cfg(desktop)]
+mod pace;
 #[cfg(desktop)]
 mod pass;
 pub(crate) mod private_chat;
@@ -32,6 +36,8 @@ pub(crate) mod transfer;
 #[cfg(desktop)]
 pub(crate) mod waiting;
 
+#[cfg(all(test, desktop))]
+pub(crate) use pace::RESTING_INTERVAL;
 #[cfg(desktop)]
 pub(crate) use pass::deposit;
 #[cfg(test)]
@@ -44,6 +50,8 @@ use tauri::{AppHandle, Emitter, Runtime};
 use tauri::{Manager, State};
 #[cfg(desktop)]
 use tokio::sync::Notify;
+#[cfg(desktop)]
+use tokio::time::Instant;
 
 /// Emitted with no payload whenever collaboration records, received invitations, or contacts
 /// changed through the mailbox pass or a collaboration command.
@@ -52,10 +60,6 @@ pub(crate) const COLLABORATION_CHANGED_EVENT: &str = "collaboration://changed";
 /// The device preference entry that holds the codes this desktop redeemed and that wait for
 /// approval. It is native-owned on every platform, though only a desktop writes it.
 pub(crate) const WAITING_DEVICE_ENTRY: &str = "collaborationWaitingCodes";
-
-/// How long the mailbox pass waits between polls when nothing wakes it.
-#[cfg(desktop)]
-const PASS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Stable collaboration failure codes the frontend branches on.
 #[cfg_attr(mobile, allow(dead_code))]
@@ -91,6 +95,9 @@ pub enum CollaborationError {
     /// Invitations are issued only on the device that polls the person mailbox, and this device
     /// polls none.
     NoMailbox(String),
+    /// The active vault syncs through no relay a person mailbox can live on: it names no server,
+    /// or an anchor server, which holds no mailboxes.
+    NoVaultRelay(String),
     /// Other shared spaces hang from the space, so its owner cannot change.
     HasChildSpaces(String),
     /// The scope is not, and cannot become, a child space: it is a top-level shared space or
@@ -105,6 +112,9 @@ pub enum CollaborationError {
     /// The scope inside a shared space holds rows other people created, so it cannot become a
     /// space of its own.
     HoldsOthersRows(String),
+    /// The caller is the last admin of a private channel, who names another before leaving the
+    /// channel or its project.
+    LastChannelAdmin(String),
     /// The command runs only on a desktop: this device cannot sign, queue, or deliver it.
     #[cfg_attr(desktop, allow(dead_code))]
     DesktopOnly(String),
@@ -116,6 +126,16 @@ impl From<String> for CollaborationError {
     fn from(message: String) -> Self {
         Self::Failed(message)
     }
+}
+
+/// Turns sync on before a share or a join, which only the sync service carries out.
+#[cfg(desktop)]
+async fn ensure_syncing<R: Runtime>(app: &AppHandle<R>) -> Result<(), CollaborationError> {
+    use tauri::Manager;
+    let runtime = app.state::<crate::sync::SyncRuntime>();
+    crate::sync::ensure_syncing(app, &runtime)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("turn sync on: {error:?}")))
 }
 
 /// Wakes the mailbox pass ahead of its interval, and keeps mailbox creation to one at a time.
@@ -148,17 +168,44 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
         .collaboration_changes();
     tauri::async_runtime::spawn(async move {
         let mut memory = pass::InboxMemory::default();
+        let mut pace = pace::PassPace::default();
+        let mut settled = private_chat::SetupRetries::default();
         loop {
             match run_pass(&app, &mut memory).await {
-                Ok(true) => emit_changed(&app),
+                Ok(true) => {
+                    pace.note_activity(Instant::now());
+                    emit_changed(&app);
+                }
                 Ok(false) => {}
                 Err(error) => eprintln!("collaboration: mailbox pass: {error}"),
             }
+            match private_chat::settle_founded(&app, &mut settled).await {
+                Ok(true) => emit_changed(&app),
+                Ok(false) => {}
+                Err(error) => eprintln!("collaboration: settle private conversations: {error:?}"),
+            }
+            match private_chat::act_on_starts(&app).await {
+                Ok(true) => emit_changed(&app),
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("collaboration: act on private conversation starts: {error:?}")
+                }
+            }
             publish_member_rows(&app).await;
+            let now = Instant::now();
+            if pace.is_eager(now)
+                && let Err(error) = try_waiting_joins(&app).await
+            {
+                eprintln!("collaboration: read the kept acceptances: {error}");
+            }
+            let next_poll = pace.next_poll(now);
             loop {
                 tokio::select! {
-                    () = wake.notified() => break,
-                    () = tokio::time::sleep(PASS_INTERVAL) => break,
+                    () = wake.notified() => {
+                        pace.note_activity(Instant::now());
+                        break;
+                    }
+                    () = tokio::time::sleep_until(next_poll) => break,
                     changed = joins.changed() => {
                         if changed.is_err() {
                             // The sync runtime lives as long as the app, so this ends only at
@@ -174,6 +221,21 @@ pub(crate) fn setup<R: Runtime>(app: &AppHandle<R>) {
             }
         }
     });
+}
+
+/// Runs a sync pass while this device keeps an acceptance, so a join whose enrollment was
+/// sequenced since the last pass reaches the anchor directly before the acceptance is resent,
+/// which would ask for a copy through the relay.
+#[cfg(desktop)]
+async fn try_waiting_joins<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let Ok(pool) = crate::contacts::contacts_pool(app).await else {
+        return Ok(());
+    };
+    let kept = ganbaru_sync_replica::service::resends::kept_invitations(&pool).await?;
+    if !kept.is_empty() {
+        app.state::<crate::sync::SyncRuntime>().sync_now();
+    }
+    Ok(())
 }
 
 /// One mailbox pass against the active vault. Without a vault, an identity, or the person key
@@ -281,11 +343,32 @@ async fn send_contact_answers<R: Runtime>(
     .await
 }
 
-/// Tells every window that collaboration state changed.
+/// Tells every window that collaboration state changed. Android windows hear it as a sync
+/// notice, since their bundle keeps the event module out.
 pub(crate) fn emit_changed<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = app.emit(COLLABORATION_CHANGED_EVENT, ()) {
         eprintln!("collaboration: emit the change event: {error}");
     }
+    #[cfg(mobile)]
+    crate::sync::emit_collaboration(app);
+}
+
+/// Forwards the changes the sync service notes to collaboration state, such as a join pass or a
+/// space pass, to the windows for as long as the app runs. The desktop mailbox loop forwards
+/// them itself.
+#[cfg(any(mobile, test))]
+pub(crate) fn forward_sync_changes<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Manager;
+    let app = app.clone();
+    let mut changes = app
+        .state::<crate::sync::SyncRuntime>()
+        .collaboration_changes();
+    tauri::async_runtime::spawn(async move {
+        // The sync runtime lives as long as the app, so this ends only at shutdown.
+        while changes.changed().await.is_ok() {
+            emit_changed(&app);
+        }
+    });
 }
 
 /// Publishes this person's member directory rows from the current profile, then the scope
@@ -337,9 +420,22 @@ async fn fill_member_shells<R: Runtime>(app: &AppHandle<R>, pool: &sqlx::SqliteP
     }
 }
 
-/// Refreshes the shells of joined spaces after a sync pass applied scope context rows.
+/// The personal table that carries invitations, codes, joins, and private conversation starts.
+#[cfg(desktop)]
+const COLLABORATION_RECORDS_TABLE: &str = "collaboration_records";
+
+/// Wakes the collaboration pass after a sync pass applied collaboration records, and refreshes
+/// the shells of joined spaces after it applied scope context rows.
 #[cfg(desktop)]
 pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String]) {
+    // A start another device of the person recorded may name this desktop, which acts on it in
+    // its next collaboration pass.
+    if tables
+        .iter()
+        .any(|table| table == COLLABORATION_RECORDS_TABLE)
+    {
+        app.state::<CollaborationPass>().wake();
+    }
     if !scope_context::applied_scope_context(tables) {
         return;
     }
@@ -349,6 +445,23 @@ pub(crate) fn on_sync_changes<R: Runtime>(app: &AppHandle<R>, tables: &[String])
             fill_member_shells(&app, &pool).await;
         }
     });
+}
+
+/// What answers to the relay for a new person mailbox.
+#[cfg(desktop)]
+enum MailboxAuthority {
+    /// A one-time relay setup token of its own.
+    SetupToken(ganbaru_sync_network::protocol::relay::RelaySetupToken),
+    /// The active vault's space on the relay and this desktop's admin key of it.
+    Vault(crate::sync::VaultRelay),
+}
+
+/// The first relay address of `endpoints` a contact card can carry.
+#[cfg(desktop)]
+fn card_relay_address(endpoints: &[String]) -> Option<ganbaru_contacts::RelayAddress> {
+    endpoints
+        .iter()
+        .find_map(|endpoint| ganbaru_contacts::RelayAddress::parse(endpoint).ok())
 }
 
 /// Creates the person mailbox on the relay a setup code names and stores it as the one this
@@ -361,33 +474,114 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
     pass: State<'_, CollaborationPass>,
     code: String,
 ) -> Result<(), CollaborationError> {
-    use ganbaru_handoff::protocol::relay::RelaySetupCode;
-    use ganbaru_sync_contracts::mailbox::MailboxId;
-    use ganbaru_sync_replica::relay::mailbox::{create_mailbox, person_owner_key};
+    use ganbaru_sync_network::protocol::relay::RelaySetupCode;
 
     let code = RelaySetupCode::from_text(code.trim())
         .map_err(|error| CollaborationError::InvalidCode(error.to_string()))?;
-    let relay = code
-        .endpoints
-        .iter()
-        .find_map(|endpoint| ganbaru_contacts::RelayAddress::parse(endpoint).ok())
-        .ok_or_else(|| {
-            CollaborationError::InvalidCode(
-                "the code names no relay address a card can carry".to_string(),
-            )
-        })?;
+    let relay = card_relay_address(&code.endpoints).ok_or_else(|| {
+        CollaborationError::InvalidCode(
+            "the code names no relay address a card can carry".to_string(),
+        )
+    })?;
+    create_person_mailbox(
+        &app,
+        &pass,
+        relay,
+        code.certificate_fingerprint,
+        MailboxAuthority::SetupToken(code.token),
+    )
+    .await
+}
+
+/// Creates the person mailbox on the relay the active vault syncs through, on the authority of
+/// this desktop's admin key of the vault, so no second setup code is needed. Refused with
+/// `no_vault_relay` when the vault names no relay a card can carry, and with `not_permitted` on
+/// a desktop that is not a live admin of the vault.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_create_mailbox_on_vault_relay<R: Runtime>(
+    app: AppHandle<R>,
+    pass: State<'_, CollaborationPass>,
+) -> Result<(), CollaborationError> {
+    let vault = crate::sync::vault_relay(&app)
+        .await
+        .map_err(vault_relay_refusal)?;
+    let relay = card_relay_address(&vault.target.endpoints).ok_or_else(|| {
+        CollaborationError::NoVaultRelay(
+            "the vault's relay has no address a card can carry".to_string(),
+        )
+    })?;
+    let pin = vault.target.certificate_fingerprint;
+    create_person_mailbox(&app, &pass, relay, pin, MailboxAuthority::Vault(vault)).await
+}
+
+/// The relay address of the active vault's relay when this desktop can create the person
+/// mailbox there without a setup code, `None` otherwise. Reads only local state.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn collaboration_vault_relay<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<commands::PersonMailboxView>, CollaborationError> {
+    use crate::sync::SyncServerError;
+    match crate::sync::vault_relay(&app).await {
+        Ok(vault) => Ok(card_relay_address(&vault.target.endpoints).map(|relay| {
+            commands::PersonMailboxView {
+                relay_address: relay.as_str().to_string(),
+            }
+        })),
+        Err(
+            SyncServerError::NotSyncing | SyncServerError::NotAdmin | SyncServerError::NoServer,
+        ) => Ok(None),
+        Err(error) => Err(CollaborationError::Failed(format!(
+            "read the vault's relay: {error:?}"
+        ))),
+    }
+}
+
+/// The collaboration refusal of a vault relay this desktop cannot create a mailbox on.
+#[cfg(desktop)]
+fn vault_relay_refusal(error: crate::sync::SyncServerError) -> CollaborationError {
+    use crate::sync::SyncServerError;
+    match error {
+        SyncServerError::NotSyncing | SyncServerError::NoServer => {
+            CollaborationError::NoVaultRelay("the vault syncs through no relay".to_string())
+        }
+        SyncServerError::NotAdmin => CollaborationError::NotPermitted(
+            "this device holds no admin key of the vault".to_string(),
+        ),
+        other => CollaborationError::Failed(format!("read the vault's relay: {other:?}")),
+    }
+}
+
+/// Creates the person mailbox on `relay`, pinned to `pin`, on the authority given, and stores it
+/// as the one this device polls and publishes in its card.
+#[cfg(desktop)]
+async fn create_person_mailbox<R: Runtime>(
+    app: &AppHandle<R>,
+    pass: &CollaborationPass,
+    relay: ganbaru_contacts::RelayAddress,
+    pin: [u8; 32],
+    authority: MailboxAuthority,
+) -> Result<(), CollaborationError> {
+    use ganbaru_sync_contracts::mailbox::MailboxId;
+    use ganbaru_sync_replica::relay::Claimant;
+    use ganbaru_sync_replica::relay::mailbox::{
+        create_mailbox, create_mailbox_authorized, person_owner_key,
+    };
+    use ganbaru_sync_replica::service::RELAY_LOOPBACK;
+
     let Ok(_creating) = pass.creating_mailbox.try_lock() else {
         return Err(CollaborationError::Refused(
             "a mailbox is already being created".to_string(),
         ));
     };
-    let pool = crate::contacts::contacts_pool(&app).await?;
+    let pool = crate::contacts::contacts_pool(app).await?;
     if mailbox::load(&pool).await?.is_some() {
         return Err(CollaborationError::MailboxExists(
             "this device already has a mailbox".to_string(),
         ));
     }
-    let identity = crate::contacts::identity::ensure_identity(&app, &pool)
+    let identity = crate::contacts::identity::ensure_identity(app, &pool)
         .await
         .map_err(|error| CollaborationError::Failed(error.into_message()))?;
     let key = identity
@@ -399,20 +593,24 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
         .map_err(|error| CollaborationError::Failed(error.to_string()))?;
     let created = mailbox::PersonMailbox {
         relay,
-        relay_pin: code.certificate_fingerprint,
+        relay_pin: pin,
         id,
         read_through: 0,
         seen: Vec::new(),
     };
     let target = pass::relay_target(&created.relay, created.relay_pin);
-    create_mailbox(
-        &target,
-        id,
-        ganbaru_sync_replica::service::RELAY_LOOPBACK,
-        &code.token,
-        &owner,
-    )
-    .await
+    match &authority {
+        MailboxAuthority::SetupToken(token) => {
+            create_mailbox(&target, id, RELAY_LOOPBACK, token, &owner).await
+        }
+        MailboxAuthority::Vault(vault) => {
+            let claimant = Claimant {
+                space: vault.space,
+                admin: &vault.admin,
+            };
+            create_mailbox_authorized(&target, id, RELAY_LOOPBACK, &claimant, &owner).await
+        }
+    }
     .map_err(|error| CollaborationError::RelayUnavailable(error.to_string()))?;
     if !mailbox::insert(&pool, &created).await? {
         return Err(CollaborationError::MailboxExists(
@@ -420,7 +618,41 @@ pub async fn collaboration_create_mailbox<R: Runtime>(
         ));
     }
     pass.wake();
-    emit_changed(&app);
+    emit_changed(app);
+    Ok(())
+}
+
+/// The vault reads and writes one resting [`setup`] pass makes when it has no mailbox work, in
+/// the order the pass makes them. Every step that needs the app (the keyring copy of the person
+/// key, the profile file, the device signer, and the start pruning that reads the device id) is
+/// left out, so a pass that reaches those steps costs at least this much.
+#[cfg(all(test, desktop))]
+pub(crate) async fn resting_pass_vault_work(pool: &sqlx::SqlitePool) -> Result<(), String> {
+    let now = chrono::Utc::now();
+    let mailbox_work = mailbox::load(pool).await?.is_some()
+        || !ganbaru_sync_replica::service::resends::due_acceptances(pool, now.timestamp_millis())
+            .await?
+            .is_empty()
+        || !crate::contacts::mailbox::due_answers(pool, now)
+            .await?
+            .is_empty();
+    if mailbox_work {
+        return Err("the resting pass found mailbox work".to_string());
+    }
+    // `settle_founded` and `act_on_starts` read the identity row before the keyring.
+    let identity = crate::contacts::identity::load_identity_row(pool).await?;
+    crate::contacts::identity::load_identity_row(pool).await?;
+    if identity.is_some() {
+        crate::contacts::collaboration::load(pool).await?;
+    }
+    // `publish_member_rows` reads the shared spaces, then refreshes the scope context.
+    scoped::active_shared_spaces(pool).await?;
+    if let Some(identity) = crate::contacts::identity::load_identity_row(pool).await?
+        && let Ok(own) = ganbaru_contacts::PersonPublicKey::from_text(&identity.public_key)
+    {
+        scope_context::refresh_scope_context(pool, &own, now.timestamp_millis()).await?;
+    }
+    scope_context::fill_member_shells(pool).await?;
     Ok(())
 }
 

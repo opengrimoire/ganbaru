@@ -1698,7 +1698,6 @@ pub(super) const FIXTURE_DOMAIN: DomainManifest = DomainManifest {
         },
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[FIXTURE_CLASS],
 };
 

@@ -1,22 +1,54 @@
 import type { RelayUnnamedReason, ScopeDelivery, ScopeRelay } from "$lib/api/collaboration";
 import type { SyncAuthorityView, SyncRelayProblem } from "$lib/api/sync";
 
-/** How a server that carries an item falls short, by what the sentence can claim. */
-export type ServerProblem = "unreachable" | "busy" | "partial" | "stopped";
+/**
+ * How a server that carries an item falls short, by what the line can claim: `relayNeedsUpdate` or `deviceNeedsUpdate` when the server and
+ * this app speak other protocol versions, naming the older side, `accessRefused` when the server turned this device's key away, `notClaimed` when it
+ * holds no such item, `partial` when it delayed some changes, and `stopped` for any other stop.
+ */
+export type ServerProblem =
+  | "unreachable"
+  | "busy"
+  | "relayNeedsUpdate"
+  | "deviceNeedsUpdate"
+  | "accessRefused"
+  | "notClaimed"
+  | "partial"
+  | "stopped";
 
-/** What the connectivity line of the Share dialog says, with the action the viewer can take. */
+/**
+ * A connectivity problem of a shared item that asks the viewer for something. Delivery that works, or that the viewer
+ * cannot change, shows nothing.
+ */
 export type ConnectivityLine =
-  /** Changes travel through the server: the viewer's own, or the one the item is shared through. */
-  | { kind: "server"; own: boolean }
-  /** Nothing observed in this app run says how changes travel. */
-  | { kind: "unknown" }
   /** Sync is paused, so nothing travels through the server until it resumes. */
   | { kind: "paused" }
-  /** No server carries the item; `canSetUp` when its owner can set one up here. */
-  | { kind: "direct"; canSetUp: boolean }
+  /** No server carries the item and its owner can set one up here, so people elsewhere cannot reach it. */
+  | { kind: "setUp" }
   | { kind: "stalled"; problem: ServerProblem; own: boolean }
   /** The owner's server did not take the item, which stays direct meanwhile. */
-  | { kind: "refused"; reason: Exclude<RelayUnnamedReason, "unreachable" | "busy">; canReview: boolean };
+  | { kind: "refused"; reason: Exclude<RelayUnnamedReason, StalledReason>; canReview: boolean };
+
+/** Reasons a space could not name the owner's server that read like the same problem of a server that carries it. */
+type StalledReason = Extract<RelayUnnamedReason, "unreachable" | "busy" | "relayNeedsUpdate" | "deviceNeedsUpdate">;
+
+const STALLED_REASONS: ReadonlySet<RelayUnnamedReason> = new Set<StalledReason>([
+  "unreachable",
+  "busy",
+  "relayNeedsUpdate",
+  "deviceNeedsUpdate",
+]);
+
+function isStalledReason(reason: RelayUnnamedReason): reason is StalledReason {
+  return STALLED_REASONS.has(reason);
+}
+
+/** How a shared item's changes travel and whether the viewer owns it, for a line placed apart from the item's list. */
+export interface DeliverySubject {
+  /** Undefined for an item that is not shared. */
+  delivery: ScopeDelivery | undefined;
+  isOwner: boolean;
+}
 
 /** What the line depends on besides the item. */
 export interface ConnectivityViewer {
@@ -46,18 +78,27 @@ const PARTIAL_PROBLEMS: ReadonlySet<SyncRelayProblem> = new Set<SyncRelayProblem
 ]);
 
 function serverProblem(problem: SyncRelayProblem): ServerProblem {
-  if (problem === "unreachable" || problem === "busy") return problem;
-  return PARTIAL_PROBLEMS.has(problem) ? "partial" : "stopped";
+  switch (problem) {
+    case "unreachable":
+    case "busy":
+    case "relayNeedsUpdate":
+    case "deviceNeedsUpdate":
+    case "accessRefused":
+    case "notClaimed":
+      return problem;
+    default:
+      return PARTIAL_PROBLEMS.has(problem) ? "partial" : "stopped";
+  }
 }
 
 /**
- * What the Share dialog says about how a shared item's changes travel.
+ * What a shared item's sharing surfaces say about how its changes travel: only a problem the viewer can act on.
  *
- * An item with no relay needs nothing more when its owner enrolled an always-on server device, so the line stays
+ * An item with no relay needs nothing more when its owner enrolled an always-on server device, so the notice stays
  * hidden then. It also stays hidden while that is unknown, so the setup never flashes for a vault that has a server.
  *
  * @param delivery How the item's changes travel; undefined for an item that is not shared.
- * @returns The line, or null when the dialog shows none.
+ * @returns The problem, or null when delivery needs nothing from the viewer.
  */
 export function connectivityLine(
   delivery: ScopeDelivery | undefined,
@@ -66,24 +107,40 @@ export function connectivityLine(
   if (delivery === undefined) return null;
   const { relay } = delivery;
   if (relay.kind === "none") {
-    if (!isOwner) return { kind: "direct", canSetUp: false };
-    if (authority !== null && hasAlwaysOnServer(authority)) return null;
-    if (relay.ownServer || !desktop) return { kind: "direct", canSetUp: false };
-    return authority === null ? null : { kind: "direct", canSetUp: true };
+    if (!isOwner || relay.ownServer || !desktop || authority === null || hasAlwaysOnServer(authority)) return null;
+    return { kind: "setUp" };
   }
-  if (relay.kind === "unnamed" && !isOwner) return { kind: "direct", canSetUp: false };
+  if (relay.kind === "unnamed" && !isOwner) return null;
   if (paused === true) return { kind: "paused" };
   switch (relay.kind) {
     case "carried":
-      return paused === null ? { kind: "unknown" } : { kind: "server", own: isOwner };
     case "unknown":
-      return { kind: "unknown" };
+      return null;
     case "failing":
       return { kind: "stalled", problem: serverProblem(relay.problem), own: isOwner };
     case "unnamed":
-      return relay.reason === "unreachable" || relay.reason === "busy"
+      return isStalledReason(relay.reason)
         ? { kind: "stalled", problem: relay.reason, own: true }
         : { kind: "refused", reason: relay.reason, canReview: desktop };
+  }
+}
+
+/**
+ * Whether asking for another pass can clear `line`. A server on another protocol version answers the same until it or
+ * this app updates, and a paused sync or a missing server asks for their own action instead.
+ *
+ * @param line The line shown.
+ * @returns Whether the line offers a retry.
+ */
+export function connectivityRetries(line: ConnectivityLine): boolean {
+  switch (line.kind) {
+    case "paused":
+    case "setUp":
+      return false;
+    case "stalled":
+      return line.problem !== "relayNeedsUpdate" && line.problem !== "deviceNeedsUpdate";
+    case "refused":
+      return true;
   }
 }
 

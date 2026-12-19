@@ -1,3 +1,5 @@
+import { pluralCategory } from "$lib/i18n/formatters";
+
 export const shell = {
   header: {
     searchPlaceholder: "Search tasks...",
@@ -5,6 +7,7 @@ export const shell = {
     addTask: "Add task",
     addSection: "Add section",
     projectSettings: "Project settings",
+    taskSettings: "Task settings",
     openChat: "Open project Chat",
     chatFolder: "Chat folder",
     openTasks: (count: number) => `${count} open`,
@@ -17,6 +20,10 @@ export const shell = {
   toolbar: {
     customization: "Customization",
     views: "Project views",
+    moveViewLeft: "Move left",
+    moveViewRight: "Move right",
+    moveViewUp: "Move up",
+    moveViewDown: "Move down",
     customize: "Columns",
     group: "Group",
     sort: "Sort",
@@ -28,44 +35,31 @@ export const shell = {
     visibility: "Visibility",
   },
   sidebar: {
-    label: "Project sidebar",
-    places: "Project places",
-    collapse: "Collapse sidebar",
-    expand: "Expand sidebar",
     overview: "Overview",
-    search: "Search projects",
-    clearSearch: "Clear project search",
-    noResults: "No projects match your search.",
-    projects: "Projects",
     notes: "Notes",
     chat: "Chat",
     placeWithShortcut: (label: string, shortcut: string) => `${label} (${shortcut})`,
-    projectActions: (name: string) => `Project actions: ${name}`,
-    name: "Project name",
     rename: "Rename",
-    moveToGroup: "Move to group",
-    settings: "Project settings",
-    hide: "Hide",
     show: "Show",
-    archive: "Archive",
     restore: "Restore",
     deleteProject: "Delete project",
     deleteProjectTitle: (name: string) => `Delete ${name}?`,
-    deleteProjectMessage: "Its tasks, views, and Chat history are deleted, while its notes, Calendar events, and working folder stay without the project.",
+    deleteProjectMessage: (notes: number | null) => {
+      const owned = notes === null
+        ? "tasks, views, notes, and Chat history"
+        : notes === 0
+          ? "tasks, views, and Chat history"
+          : `tasks, views, ${notes} ${pluralCategory("en", notes) === "one" ? "note" : "notes"}, and Chat history`;
+      return `Its ${owned} are deleted, while its Calendar events and working folder stay without the project.`;
+    },
+    deleteProjectFailed: "Could not delete the project.",
     deleteProjectConfirm: "Delete project",
-    identityLocked: "Built-in projects keep their name and group.",
-    noOtherGroup: "There is no other group to move to.",
     noViews: "This project has no views yet.",
-    expandProject: (name: string) => `Expand ${name}`,
-    collapseProject: (name: string) => `Collapse ${name}`,
     addView: "Add view",
-    addViewTo: (name: string) => `Add a view to ${name}`,
     viewAlreadyAdded: "This project already has this view.",
     viewActions: (name: string) => `View actions: ${name}`,
     viewName: "View name",
     renameView: "Rename view",
-    moveViewUp: "Move up",
-    moveViewDown: "Move down",
     removeView: "Remove view",
     removeViewTitle: (name: string) => `Remove ${name}?`,
     removeTaskViewMessage: "The view and its saved filters and sort are removed. Tasks stay in the project.",
@@ -99,7 +93,6 @@ export const shell = {
     noGroup: "No group",
     groupColor: "Group color",
     selectGroupColor: "Select group color",
-    selectGroupIcon: (icon: string) => `Select ${icon} group icon`,
     groupNameRequired: "Group name is required.",
     groupSaveFailed: "Could not save group.",
     projectCreateFailed: "Could not create project.",
@@ -169,7 +162,7 @@ export const shell = {
     colorRed: "Red",
   },
   tabs: {
-    list: "List",
+    list: "Tasks",
     kanban: "Kanban",
     calendar: "Calendar",
     gantt: "Gantt",

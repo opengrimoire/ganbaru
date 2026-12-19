@@ -5,6 +5,8 @@ import type {
   ChatChannelId,
   ChatConversationId,
   ChatChannelRead,
+  ChatConversationPersonRead,
+  ChatReferenceItemsRead,
   ChatParticipantId,
   ChatReplyThreadId,
   ChatWorkAssignmentId,
@@ -47,11 +49,14 @@ import type {
   ChatDirectConversationPageRead,
   ChatMessageRead,
   PostDirectMessageRequest,
+  EditChatMessageRequest,
+  ChatConversationItemId,
   ChatReplyThreadPageRead,
   ChatMessageSearchResultRead,
   PostChatMessageRequest,
   PostChatMessageResult,
   ScheduleChatMessageRequest,
+  ScheduleDirectMessageRequest,
   UpdateScheduledChatMessageRequest,
   ChatScheduledMessageDispatchRead,
   ChatScheduledMessageId,
@@ -66,6 +71,7 @@ import {
   parseChatChannel,
   parseChatAgentUsageDay,
   parseChatChannels,
+  parseChatReferenceItems,
   parseChatAiAgent,
   parseChatAiAgents,
   parseChatCustomAgentRemoval,
@@ -86,6 +92,7 @@ import {
   parseChatProjectPrimaryWorkingFolder,
   parseChatChannelPage,
   parseChatDirectConversationPage,
+  parseChatConversationPeople,
   parseChatMessage,
   parseChatReplyThreadPage,
   parseChatMessageSearchResults,
@@ -114,6 +121,18 @@ export async function listChatChannels(projectId: string, archived = false): Pro
 export async function listChatNavigationChannels(): Promise<ChatChannelRead[]> {
   return parseChatChannels(await invoke<unknown>("chat_list_navigation_channels", {
     dbUrl: await ensureDbUrl(),
+  }));
+}
+
+/**
+ * Lists the open tasks and Notes pages of a project whose titles contain the query, for `#` links.
+ *
+ * @param projectId The project the message is written in.
+ * @param query The typed `#` query; an empty query lists the most recent items.
+ */
+export async function searchChatReferenceItems(projectId: string, query: string): Promise<ChatReferenceItemsRead> {
+  return parseChatReferenceItems(await invoke<unknown>("chat_search_reference_items", {
+    dbUrl: await ensureDbUrl(), projectId, query,
   }));
 }
 
@@ -160,6 +179,18 @@ export async function restoreChatChannel(
   return parseChatChannel(await invoke<unknown>("chat_restore_channel", {
     dbUrl: await ensureDbUrl(), channelId, expectedRevision,
   }));
+}
+
+/**
+ * Deletes an archived channel and everything posted in it, on every device.
+ *
+ * @param channelId The archived channel; the default channel and one shared on its own are refused.
+ * @param expectedRevision The revision the person saw.
+ */
+export async function deleteChatChannel(channelId: ChatChannelId, expectedRevision: number): Promise<void> {
+  await invoke<unknown>("chat_delete_channel", {
+    dbUrl: await ensureDbUrl(), channelId, expectedRevision,
+  });
 }
 
 export async function setChatChannelRead(channelId: ChatChannelId, read: boolean): Promise<ChatChannelRead> {
@@ -327,7 +358,7 @@ export async function readChatChannelRoster(channelId: ChatChannelId): Promise<C
 }
 
 /**
- * Reads one page of the live execution of work a linked desktop runs, from that desktop over the LAN. With `wait`, the
+ * Reads one page of the live execution of work an enrolled desktop runs, from that desktop over the LAN. With `wait`, the
  * desktop holds the answer until the execution changes or a short bound passes. Only phones register the command.
  */
 export async function readChatLiveExecution(
@@ -341,7 +372,7 @@ export async function readChatLiveExecution(
 }
 
 /**
- * Answers an approval that work a linked desktop runs holds open, on that desktop over the LAN. `commandId` names the
+ * Answers an approval that work an enrolled desktop runs holds open, on that desktop over the LAN. `commandId` names the
  * answer, so sending it again never resolves twice. Only phones register the command.
  */
 export async function resolveChatRemoteApproval(request: {
@@ -542,6 +573,82 @@ export async function readChatDirectConversationPage(
 export async function postChatDirectMessage(request: PostDirectMessageRequest): Promise<ChatMessageRead> {
   return parseChatMessage(await invoke<unknown>("chat_post_direct_message", {
     dbUrl: await ensureDbUrl(), request,
+  }));
+}
+
+/**
+ * Replaces the content of a message this person posted with a new revision; it starts no agent work.
+ *
+ * @param request - The message, the revision the edit started from, and its new content.
+ */
+export async function editChatMessage(request: EditChatMessageRequest): Promise<ChatMessageRead> {
+  return parseChatMessage(await invoke<unknown>("chat_edit_message", {
+    dbUrl: await ensureDbUrl(), request,
+  }));
+}
+
+/**
+ * Deletes a message this person posted, leaving a placeholder that keeps its place and reply thread.
+ *
+ * @param itemId - The message to delete.
+ */
+export async function deleteChatMessage(itemId: ChatConversationItemId): Promise<ChatMessageRead> {
+  return parseChatMessage(await invoke<unknown>("chat_delete_message", {
+    dbUrl: await ensureDbUrl(), itemId,
+  }));
+}
+
+/**
+ * Adds this person's reaction to a posted message, or removes it when they already left it.
+ *
+ * @param itemId - The message to react to.
+ * @param reaction - The reaction value, `emoji:` or `custom-emoji:` followed by its name.
+ */
+export async function toggleChatMessageReaction(
+  itemId: ChatConversationItemId,
+  reaction: string,
+): Promise<ChatMessageRead> {
+  return parseChatMessage(await invoke<unknown>("chat_toggle_message_reaction", {
+    dbUrl: await ensureDbUrl(), itemId, reaction,
+  }));
+}
+
+/**
+ * Lists the people who can read a conversation and so can be mentioned in it, this person first.
+ *
+ * @param conversationId - The channel, reply thread, or direct message conversation.
+ */
+export async function listChatConversationPeople(
+  conversationId: ChatConversationId,
+): Promise<ChatConversationPersonRead[]> {
+  return parseChatConversationPeople(await invoke<unknown>("chat_list_conversation_people", {
+    dbUrl: await ensureDbUrl(), conversationId,
+  }));
+}
+
+/**
+ * Schedules a direct message to post later from this device. The other person sees nothing until it posts.
+ *
+ * @param request - The message, its delivery time, and its repeat rule.
+ */
+export async function scheduleChatDirectMessage(
+  request: ScheduleDirectMessageRequest,
+): Promise<ChatScheduledMessageRead> {
+  return parseChatScheduledMessage(await invoke<unknown>("chat_schedule_direct_message", {
+    dbUrl: await ensureDbUrl(), request,
+  }));
+}
+
+/**
+ * Lists the messages waiting to be sent to a direct conversation, soonest first.
+ *
+ * @param conversationId - The direct conversation, which must be of the direct message kind.
+ */
+export async function listScheduledChatDirectMessages(
+  conversationId: ChatConversationId,
+): Promise<ChatScheduledMessageRead[]> {
+  return parseChatScheduledMessages(await invoke<unknown>("chat_list_scheduled_direct_messages", {
+    dbUrl: await ensureDbUrl(), conversationId,
   }));
 }
 

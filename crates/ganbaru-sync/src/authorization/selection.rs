@@ -5,11 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-#[cfg(test)]
-use ganbaru_sync_contracts::AuthorizationRecord;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, DevicePublicKey, DeviceRole, Digest32, Entry, ResolveLate, Seq, SetRole,
-    SignedCharter, SignedProposal, SpaceId, WriterId,
+    AdminPublicKey, AuthorizationRecord, ChildAnchor, DevicePublicKey, DeviceRole, Digest32, Entry,
+    ResolveLate, Seq, SetRole, SignedCharter, SignedProposal, SpaceId, WriterId,
 };
 use sqlx::SqliteConnection;
 
@@ -1445,4 +1443,58 @@ fn stored_records(
         provable: forks,
         others: Vec::new(),
     }
+}
+
+/// What a device that anchors a member child space shows its parent's anchor so the parent's
+/// log points the child at it: the pointer, the child's charter, and the child's selected chain
+/// from the charter through the handover that opened the selected epoch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildAnchorProof {
+    /// The pointer the parent's log records.
+    pub pointer: ChildAnchor,
+    /// The child's charter.
+    pub charter: SignedCharter,
+    /// The child's records in revision order, the last one the handover the pointer names.
+    pub records: Vec<AuthorizationRecord>,
+}
+
+/// The proof that the selected epoch of `space` hands its anchor to the device it names, `None`
+/// without a charter, while the charter's own epoch is selected, or when the chain does not
+/// reach the handover that opened the epoch.
+pub(super) async fn child_anchor_proof(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<Option<ChildAnchorProof>> {
+    let Some(stored) = Stored::load(conn, space).await? else {
+        return Ok(None);
+    };
+    let state = Resolution::new(&stored).selected().state;
+    if state.epoch == 0 {
+        return Ok(None);
+    }
+    let by_hash: BTreeMap<&Digest32, &Node> =
+        stored.nodes.iter().map(|node| (&node.hash, node)).collect();
+    let mut records = Vec::new();
+    let mut at = by_hash.get(&state.epoch_root).copied();
+    while let Some(node) = at {
+        records.push(node.record.clone());
+        at = by_hash.get(&node.record.previous_entry_hash).copied();
+    }
+    records.reverse();
+    let reaches_charter = records.first().is_some_and(|first| {
+        first.revision == 1 && first.previous_entry_hash == stored.charter.hash()
+    });
+    if !reaches_charter || records.len() > ganbaru_sync_contracts::MAX_CLAIM_RECORDS {
+        return Ok(None);
+    }
+    Ok(Some(ChildAnchorProof {
+        pointer: ChildAnchor {
+            space,
+            device_id: state.anchor_device_id.clone(),
+            epoch: state.epoch,
+            handover_hash: state.epoch_root,
+        },
+        charter: stored.charter,
+        records,
+    }))
 }

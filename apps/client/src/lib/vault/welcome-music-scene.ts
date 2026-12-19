@@ -1,7 +1,8 @@
 /**
  * Timing for the welcome scene on Music. In the playlist builder's review, a local track is added to the Work (focus)
- * playlist and saved, then a YouTube video to Break (calm). The builder's way back turns the Music panel to its player,
- * with nothing loaded, and the bar's Music button closes it. Then in the Calendar, an event is dragged out on the day
+ * playlist and saved, then a YouTube video to Break (calm). A desktop checks each playlist beside the folder tree, and a
+ * phone in the sheet that Add to playlist opens. The builder's way back leaves the Music panel on its player, with
+ * nothing loaded, and the bar's Music button closes it, or the bar's Calendar on a phone. Then in the Calendar, an event is dragged out on the day
  * and its panel opens, where the Thesis project is picked, which has no music of its own, its title is typed, and the
  * Music section opens, where the Focus picker sets Work (focus) and the short break picker sets Break (calm). Once the
  * event is saved, its Focus starts on its own, and the app's notification says the work playlist's track autoplays,
@@ -13,11 +14,20 @@ import type {
   WelcomeEventPanelMusicPhase,
   WelcomeEventPanelMusicPicker,
 } from "./welcome-event-panel";
-import { cursorClick, cursorRest, WELCOME_CURSOR_REST_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import {
+  cursorClick,
+  cursorKeyboard,
+  cursorRest,
+  cursorRise,
+  WELCOME_CURSOR_MIN_REST_MS,
+  WELCOME_CURSOR_REST_MS,
+  type WelcomeCursorScript,
+} from "./welcome-cursor";
 import {
   easeInOutCubic,
   FILM_DEFAULT_PRESET,
   FILM_SHEET_RISE_MS,
+  filmBeats,
   filmDayRails,
   filmCaretOn,
   filmSpan,
@@ -103,125 +113,219 @@ export const MUSIC_RAIL: FilmRail = filmDayRails([{ ...MUSIC_EVENT, preset: MUSI
 /** The event's first break, where the player switches playlists. */
 const FIRST_BREAK: FilmBreak = MUSIC_RAIL.breaks[0];
 
-/** Moments of the scene, in milliseconds from its start. A tap's beat is the moment it lands. */
-export const MUSIC_BEATS = {
+/** Moments of the scene that both shells share, in milliseconds from its start. A tap's beat is the moment it lands. */
+export interface MusicSceneBeats {
   /** On the local track, a tap checks Work (focus), and a tap on Save and continue saves it and opens the next track. */
-  localPickTap: 1600,
-  localSaveTap: 2500,
+  localPickTap: number;
+  localSaveTap: number;
   /** On the YouTube video, a tap checks Break (calm), and Save and continue saves it. */
-  youtubePickTap: 3900,
-  youtubeSaveTap: 4800,
-  /** A tap on the builder's way back turns the Music panel to its player, which has nothing loaded yet. */
-  backTap: 5600,
+  youtubePickTap: number;
+  youtubeSaveTap: number;
+  /** A tap on the builder's way back leaves the Music panel on its player, which has nothing loaded yet. */
+  backTap: number;
   /** A tap on Music in the bar closes the panel, leaving the Calendar. */
-  closeTap: 6900,
+  closeTap: number;
   /** A press drags the event out on the empty hour, and letting go opens the event panel on it. */
-  createStart: 8000,
-  createEnd: 8700,
-  panelOpen: 8850,
+  createStart: number;
+  createEnd: number;
+  panelOpen: number;
   /** The project trigger, then the University group, then Thesis, which gives the event its color and Focus rhythm. */
-  projectTap: 9850,
-  groupTap: 10950,
-  projectPick: 12050,
-  /** The title is typed. */
-  typeStart: 12800,
-  typeEnd: 13850,
+  projectTap: number;
+  groupTap: number;
+  projectPick: number;
+  /** The title is focused, with a tap on a phone, and typed once a phone's finger is on its keyboard. */
+  titleTap: number;
+  typeStart: number;
+  typeEnd: number;
   /** On the phone, a drag on the sheet's grabber takes it from its peek to its full height, every section closed. */
-  sheetDragStart: 14600,
-  sheetDragEnd: 15150,
+  sheetDragStart: number;
+  sheetDragEnd: number;
   /** A tap on the Music section's header opens it on its rows, none of which plays anything yet. */
-  musicTap: 16000,
+  musicTap: number;
   /** A tap on the Focus row's trigger opens its playlist picker, and a tap on Work (focus) sets it and closes the picker. */
-  focusPickerTap: 17400,
-  focusOptionTap: 18700,
+  focusPickerTap: number;
+  focusOptionTap: number;
   /** The same for the short break's row, with Break (calm). */
-  breakPickerTap: 19700,
-  breakOptionTap: 21000,
+  breakPickerTap: number;
+  breakOptionTap: number;
   /** Save saves the event and closes the panel. */
-  saveTap: 22100,
+  saveTap: number;
   /** The event's Focus starts on its own, and the app's notification says which work track autoplays. */
-  focusStart: 22900,
-  focusNoticeIn: 23300,
-  focusNoticeOut: 27700,
+  focusStart: number;
+  focusNoticeIn: number;
+  focusNoticeOut: number;
   /**
    * The break starts, and the notification says which break video autoplays. The scene ends as the break does, with
    * the notification still shown, so it starts over instead of resting on an empty Calendar.
    */
-  breakStart: 28500,
-  breakNoticeIn: 28900,
-  end: 33300,
-} as const;
+  breakStart: number;
+  breakNoticeIn: number;
+  end: number;
+}
 
-const B = MUSIC_BEATS;
+/** The scene after the builder, the same on both shells, each beat as the time since the one before. */
+const AFTER_BUILDER = [
+  ["closeTap", 1300],
+  ["createStart", 1100],
+  ["createEnd", 700],
+  ["panelOpen", 150],
+  ["projectTap", 1000],
+  ["groupTap", 1100],
+  ["projectPick", 1100],
+  ["titleTap", 750],
+  ["typeStart", 740],
+  ["typeEnd", 1050],
+  ["sheetDragStart", 850],
+  ["sheetDragEnd", 550],
+  ["musicTap", 750],
+  ["focusPickerTap", 1400],
+  ["focusOptionTap", 1300],
+  ["breakPickerTap", 1000],
+  ["breakOptionTap", 1300],
+  ["saveTap", 1100],
+  ["focusStart", 800],
+  ["focusNoticeIn", 400],
+  ["focusNoticeOut", 4400],
+  ["breakStart", 800],
+  ["breakNoticeIn", 400],
+  ["end", 4400],
+] as const;
+
+/** Moments of the desktop scene, whose review lists the playlists beside its folder tree. */
+export const MUSIC_BEATS = filmBeats([
+  ["localPickTap", 1600],
+  ["localSaveTap", 900],
+  ["youtubePickTap", 1400],
+  ["youtubeSaveTap", 900],
+  ["backTap", 900],
+  ...AFTER_BUILDER,
+] as const);
+
+/**
+ * Moments of a phone's scene. Its review keeps the playlists in a sheet, so for each track a tap on Add to playlist
+ * opens the sheet, and once the playlist is checked, a tap on the sheet's close button leaves the review to save it.
+ */
+export const MUSIC_MOBILE_BEATS = filmBeats([
+  ["localAddTap", 1400],
+  ["localPickTap", 1300],
+  ["localSheetClose", 900],
+  ["localSaveTap", 1000],
+  ["youtubeAddTap", 1300],
+  ["youtubePickTap", 1300],
+  ["youtubeSheetClose", 900],
+  ["youtubeSaveTap", 1000],
+  ["backTap", 1000],
+  ...AFTER_BUILDER,
+] as const);
+
+const D = MUSIC_BEATS;
+const M = MUSIC_MOBILE_BEATS;
+
+/** The shared moments of a phone's or a desktop's scene. */
+export function musicSceneBeats(mobile: boolean): MusicSceneBeats {
+  return mobile ? M : D;
+}
 
 /** How long the last frame rests before the scene starts over: just long enough to read the break running out. */
 export const MUSIC_END_HOLD_MS = 500;
 
-/** The frame shown as a still with reduced motion: the notification on the break's video. */
-export const MUSIC_STILL = B.breakNoticeIn + 900;
+/** How long a run of the scene lasts on a phone or a desktop. */
+export function musicSceneEnd(mobile: boolean): number {
+  return musicSceneBeats(mobile).end;
+}
 
-/** The review's two saves, in the order they happen, with the playlist each track joins. */
-const REVIEW_STEPS: readonly (MusicSceneItem & { playlist: MusicScenePlaylist; pickTap: number; saveTap: number })[] = [
-  { source: "local", row: 2, playlist: "workFocus", pickTap: B.localPickTap, saveTap: B.localSaveTap },
-  { source: "youtube", row: 1, playlist: "breakCalm", pickTap: B.youtubePickTap, saveTap: B.youtubeSaveTap },
+/** The frame shown as a still with reduced motion: the notification on the break's video. */
+export function musicSceneStill(mobile: boolean): number {
+  return musicSceneBeats(mobile).breakNoticeIn + 900;
+}
+
+/** One of the review's saves, with the playlist its track joins, and a phone's taps that open and close the playlist sheet. */
+interface ReviewStep extends MusicSceneItem {
+  playlist: MusicScenePlaylist;
+  pickTap: number;
+  saveTap: number;
+  sheet: { openTap: number; closeTap: number } | null;
+}
+
+/** The review's two saves on each shell, in the order they happen. */
+const DESKTOP_REVIEW_STEPS: readonly ReviewStep[] = [
+  { source: "local", row: 2, playlist: "workFocus", pickTap: D.localPickTap, saveTap: D.localSaveTap, sheet: null },
+  { source: "youtube", row: 1, playlist: "breakCalm", pickTap: D.youtubePickTap, saveTap: D.youtubeSaveTap, sheet: null },
 ];
+const MOBILE_REVIEW_STEPS: readonly ReviewStep[] = [
+  {
+    source: "local",
+    row: 2,
+    playlist: "workFocus",
+    pickTap: M.localPickTap,
+    saveTap: M.localSaveTap,
+    sheet: { openTap: M.localAddTap, closeTap: M.localSheetClose },
+  },
+  {
+    source: "youtube",
+    row: 1,
+    playlist: "breakCalm",
+    pickTap: M.youtubePickTap,
+    saveTap: M.youtubeSaveTap,
+    sheet: { openTap: M.youtubeAddTap, closeTap: M.youtubeSheetClose },
+  },
+];
+
+function reviewSteps(mobile: boolean): readonly ReviewStep[] {
+  return mobile ? MOBILE_REVIEW_STEPS : DESKTOP_REVIEW_STEPS;
+}
 
 /** The track the review opens on after the scene's two saves. */
 const LAST_ITEM: MusicSceneItem = { source: "youtube", row: 2 };
 
-const BUMP_MS = 520;
-const ITEM_SWAP_MS = 260;
+/** How long the phone's playlist sheet takes to rise, and to leave, as the app's bottom sheet moves. */
+export const MUSIC_SHEET_RISE_MS = 320;
+const SHEET_LEAVE_MS = 220;
+
 /**
  * How long the Music section takes to open, as the event sheet slides a section open. The panel's body scrolls it into
  * view over the same time and curve, so the two read as one motion.
  */
 const SECTION_OPEN_MS = 360;
-/** When the event panel's body has scrolled the opened Music section into view. */
-const PANEL_SCROLL_END = B.musicTap + SECTION_OPEN_MS;
-/** How long a row's trigger takes to cross from none to the playlist its picker sets. */
-const ROW_FILL_MS = 220;
 /** How long the press that draws the event is held before the event follows it. */
 export const MUSIC_CREATE_PRESS_MS = 140;
 /** How long the finger rests on the grabber before the sheet follows it. */
 const DRAG_LAND_MS = 160;
+
 /**
  * The Music section's playlist pickers, each open from the tap on its row's trigger to the tap on the playlist it
  * sets.
  */
-const PICKER_STEPS: readonly { phase: WelcomeEventPanelMusicPhase; openTap: number; closeTap: number }[] = [
-  { phase: "focus", openTap: B.focusPickerTap, closeTap: B.focusOptionTap },
-  { phase: "short-break", openTap: B.breakPickerTap, closeTap: B.breakOptionTap },
-];
+function pickerSteps(
+  beats: MusicSceneBeats,
+): readonly { phase: WelcomeEventPanelMusicPhase; openTap: number; closeTap: number }[] {
+  return [
+    { phase: "focus", openTap: beats.focusPickerTap, closeTap: beats.focusOptionTap },
+    { phase: "short-break", openTap: beats.breakPickerTap, closeTap: beats.breakOptionTap },
+  ];
+}
 
 /** The playlist the event's Music section sets for `phase`, or null for a phase it leaves on none. */
 function eventPlaylist(phase: WelcomeEventPanelMusicPhase): MusicScenePlaylist | null {
   return MUSIC_EVENT_PLAYLISTS.find((entry) => entry.phase === phase)?.playlist ?? null;
 }
 
-/** How far `phase`'s row has crossed from none to the playlist its picker sets, from 0 to 1. */
-function rowFill(elapsed: number, phase: WelcomeEventPanelMusicPhase): number {
-  const step = PICKER_STEPS.find((entry) => entry.phase === phase);
-  return step ? easeInOutCubic(filmSpan(elapsed, step.closeTap, step.closeTap + ROW_FILL_MS)) : 0;
-}
 /** How long the music notification takes to slide in, and to slide away, as the Calendar film's notification does. */
 const NOTICE_IN_MS = 280;
 const NOTICE_OUT_MS = 220;
-/** The music notification's visits, one per phase that starts with music; the last stays until the scene ends. */
-const NOTICES: readonly { in: number; out: number | null }[] = [
-  { in: B.focusNoticeIn, out: B.focusNoticeOut },
-  { in: B.breakNoticeIn, out: null },
-];
 /** How far a track plays per millisecond of scene time, as a fraction of its length, slow enough to read as listening. */
 const TRACK_PROGRESS_PER_MS = 1 / 24000;
 
 /** The current time against scene time, in minutes of the day: it reaches the event, then crosses its first break. */
-const CLOCK: readonly FilmKeyframe[] = [
-  [B.closeTap, MUSIC_EVENT.start - 9],
-  [B.saveTap, MUSIC_EVENT.start - 2],
-  [B.focusStart, MUSIC_EVENT.start],
-  [B.breakStart, FIRST_BREAK.start],
-  [B.end, FIRST_BREAK.end],
-];
+function clockKeyframes(beats: MusicSceneBeats): readonly FilmKeyframe[] {
+  return [
+    [beats.closeTap, MUSIC_EVENT.start - 9],
+    [beats.saveTap, MUSIC_EVENT.start - 2],
+    [beats.focusStart, MUSIC_EVENT.start],
+    [beats.breakStart, FIRST_BREAK.start],
+    [beats.end, FIRST_BREAK.end],
+  ];
+}
 
 /** The tracks of `source`'s folder. */
 export function musicTracks(source: MusicSceneSource): readonly MusicSceneTrack[] {
@@ -232,119 +336,140 @@ export function musicTracks(source: MusicSceneSource): readonly MusicSceneTrack[
 export type MusicScenePanelPage = "builder" | "player";
 
 /**
- * The Music panel's page over the Calendar, or null once the panel is closed. The app turns the page and closes the
- * panel at once, so neither fades.
+ * What the open Music panel shows, or null once it is closed. A desktop opens the builder as a window over the player,
+ * and a phone as a page in its place. The app changes between them and closes the panel at once, so neither fades.
  */
-export function musicPlayerPanelPage(elapsed: number): MusicScenePanelPage | null {
-  if (elapsed < B.backTap) return "builder";
-  return elapsed < B.closeTap ? "player" : null;
+export function musicPlayerPanelPage(elapsed: number, mobile: boolean): MusicScenePanelPage | null {
+  const beats = musicSceneBeats(mobile);
+  if (elapsed < beats.backTap) return "builder";
+  return elapsed < beats.closeTap ? "player" : null;
 }
 
 /** The track the review is on. */
-export function musicReviewItem(elapsed: number): MusicSceneItem {
-  const step = REVIEW_STEPS.find((entry) => elapsed < entry.saveTap);
+export function musicReviewItem(elapsed: number, mobile: boolean): MusicSceneItem {
+  const step = reviewSteps(mobile).find((entry) => elapsed < entry.saveTap);
   return step ? { source: step.source, row: step.row } : LAST_ITEM;
 }
 
-/** How far the review's player has faded in on its track after Save and continue, from 0 to 1. */
-export function musicReviewItemIn(elapsed: number): number {
-  const save = [...REVIEW_STEPS].reverse().find((entry) => elapsed >= entry.saveTap);
-  return save ? easeInOutCubic(filmSpan(elapsed, save.saveTap, save.saveTap + ITEM_SWAP_MS)) : 1;
-}
-
 /** Whether the track at `row` of `source` has been reviewed. */
-export function musicItemReviewed(elapsed: number, source: MusicSceneSource, row: number): boolean {
+export function musicItemReviewed(elapsed: number, source: MusicSceneSource, row: number, mobile: boolean): boolean {
   if (musicTracks(source)[row]?.reviewed) return true;
-  return REVIEW_STEPS.some((step) => step.source === source && step.row === row && elapsed >= step.saveTap);
+  return reviewSteps(mobile).some((step) => step.source === source && step.row === row && elapsed >= step.saveTap);
 }
 
 /** How many tracks across both folders have been reviewed, and how many there are. */
-export function musicReviewProgress(elapsed: number): { reviewed: number; total: number } {
+export function musicReviewProgress(elapsed: number, mobile: boolean): { reviewed: number; total: number } {
   const sources: readonly MusicSceneSource[] = ["local", "youtube"];
-  const rows = sources.flatMap((source) => musicTracks(source).map((_, row) => musicItemReviewed(elapsed, source, row)));
+  const rows = sources.flatMap((source) => musicTracks(source).map((_, row) => musicItemReviewed(elapsed, source, row, mobile)));
   return { reviewed: rows.filter(Boolean).length, total: rows.length };
 }
 
-/** Whether `playlist`'s card is checked for the open track, so Save and continue has something to save. */
-export function musicPlaylistChecked(elapsed: number, playlist: MusicScenePlaylist): boolean {
-  return REVIEW_STEPS.some((step) => step.playlist === playlist && elapsed >= step.pickTap && elapsed < step.saveTap);
+/** The playlist checked for the open track, so Save and continue has something to save, or null while none is. */
+export function musicCheckedPlaylist(elapsed: number, mobile: boolean): MusicScenePlaylist | null {
+  return reviewSteps(mobile).find((step) => elapsed >= step.pickTap && elapsed < step.saveTap)?.playlist ?? null;
 }
 
 /** How many tracks `playlist` holds at this moment. */
-export function musicPlaylistCount(elapsed: number, playlist: MusicScenePlaylist): number {
+export function musicPlaylistCount(elapsed: number, playlist: MusicScenePlaylist, mobile: boolean): number {
   const base = MUSIC_PLAYLISTS.find((entry) => entry.key === playlist)?.tracks ?? 0;
-  return base + REVIEW_STEPS.filter((step) => step.playlist === playlist && elapsed >= step.saveTap).length;
+  return base + reviewSteps(mobile).filter((step) => step.playlist === playlist && elapsed >= step.saveTap).length;
 }
 
-/** How far `playlist`'s count has bumped after a track is saved to it, from 0 to 1; 0 when it is not bumping. */
-export function musicPlaylistBump(elapsed: number, playlist: MusicScenePlaylist): number {
-  for (const step of REVIEW_STEPS) {
-    if (step.playlist !== playlist) continue;
-    const progress = filmSpan(elapsed, step.saveTap, step.saveTap + BUMP_MS);
-    if (progress > 0 && progress < 1) return progress;
+/** The playlist sheet over a phone's review at one moment. */
+export interface MusicPlaylistSheetFrame {
+  /** How far the sheet has risen to its peek, from 0 to 1. */
+  rise: number;
+  /** How strongly the backdrop behind it shows, from 0 to 1. */
+  backdrop: number;
+}
+
+/** The phone's playlist sheet, rising from each tap on Add to playlist and leaving from the tap that closes it, or null while it is closed. */
+export function musicPlaylistSheet(elapsed: number): MusicPlaylistSheetFrame | null {
+  for (const { sheet } of MOBILE_REVIEW_STEPS) {
+    if (!sheet || elapsed < sheet.openTap || elapsed >= sheet.closeTap + SHEET_LEAVE_MS) continue;
+    const opened = filmSpan(elapsed, sheet.openTap, sheet.openTap + MUSIC_SHEET_RISE_MS);
+    const left = filmSpan(elapsed, sheet.closeTap, sheet.closeTap + SHEET_LEAVE_MS);
+    return { rise: (1 - (1 - opened) ** 5) * (1 - left ** 3), backdrop: opened * (1 - left) };
   }
-  return 0;
+  return null;
 }
 
-/** The Music panel's touches, each from 0 to 1 as it shows: the builder's picks and saves, its way back, and the bar's Music button. */
-export function musicBuilderTouches(elapsed: number): {
-  localPick: number;
-  localSave: number;
-  youtubePick: number;
-  youtubeSave: number;
+/**
+ * The Music panel's taps, each from 0 to 1 as it presses: the review's picks and saves, the taps that open and close a
+ * phone's playlist sheet, the builder's way back, and the bar's Music button.
+ */
+export function musicBuilderTouches(elapsed: number, mobile: boolean): {
+  add: number;
+  pick: number;
+  sheetClose: number;
+  save: number;
   back: number;
   close: number;
 } {
+  const beats = musicSceneBeats(mobile);
+  const steps = reviewSteps(mobile);
+  const tap = (beat: (step: ReviewStep) => number | undefined) =>
+    Math.max(
+      ...steps.map((step) => {
+        const at = beat(step);
+        return at === undefined ? 0 : filmTap(elapsed, at);
+      }),
+    );
   return {
-    localPick: filmTap(elapsed, B.localPickTap),
-    localSave: filmTap(elapsed, B.localSaveTap),
-    youtubePick: filmTap(elapsed, B.youtubePickTap),
-    youtubeSave: filmTap(elapsed, B.youtubeSaveTap),
-    back: filmTap(elapsed, B.backTap),
-    close: filmTap(elapsed, B.closeTap),
+    add: tap((step) => step.sheet?.openTap),
+    pick: tap((step) => step.pickTap),
+    sheetClose: tap((step) => step.sheet?.closeTap),
+    save: tap((step) => step.saveTap),
+    back: filmTap(elapsed, beats.backTap),
+    close: filmTap(elapsed, beats.closeTap),
   };
 }
 
 /** Whether the event is on the day: from the press that starts drawing it. */
-export function musicEventDrawnIn(elapsed: number): boolean {
-  return elapsed >= B.createStart;
+export function musicEventDrawnIn(elapsed: number, mobile: boolean): boolean {
+  return elapsed >= musicSceneBeats(mobile).createStart;
 }
 
 /** How far the event has been dragged out to its full length, from 0 to 1, easing as the press moves. */
-export function musicEventDrawn(elapsed: number): number {
-  return easeInOutCubic(filmSpan(elapsed, B.createStart, B.createEnd));
+export function musicEventDrawn(elapsed: number, mobile: boolean): number {
+  const beats = musicSceneBeats(mobile);
+  return easeInOutCubic(filmSpan(elapsed, beats.createStart, beats.createEnd));
 }
 
 /** Whether the event is still being created: from the press that draws it until Save. */
-export function musicEventCreating(elapsed: number): boolean {
-  return elapsed >= B.createStart && elapsed < B.saveTap;
+export function musicEventCreating(elapsed: number, mobile: boolean): boolean {
+  const beats = musicSceneBeats(mobile);
+  return elapsed >= beats.createStart && elapsed < beats.saveTap;
 }
 
 /** Whether the event panel is open: from letting go of the drawn event until Save is tapped. */
-export function musicPanelOpen(elapsed: number): boolean {
-  return elapsed >= B.panelOpen && elapsed < B.saveTap;
+export function musicPanelOpen(elapsed: number, mobile: boolean): boolean {
+  const beats = musicSceneBeats(mobile);
+  return elapsed >= beats.panelOpen && elapsed < beats.saveTap;
 }
 
 /** As much of `title` as has been typed into the event panel at `elapsed`. */
-export function musicTypedTitle(elapsed: number, title: string): string {
-  return filmTyped(elapsed, title, B.typeStart, B.typeEnd);
+export function musicTypedTitle(elapsed: number, title: string, mobile: boolean): string {
+  const beats = musicSceneBeats(mobile);
+  return filmTyped(elapsed, title, beats.typeStart, beats.typeEnd);
 }
 
 /** Whether the event has the Thesis project, with its color and Focus rhythm; the project has no music of its own. */
-export function musicProjectPicked(elapsed: number): boolean {
-  return elapsed >= B.projectPick;
+export function musicProjectPicked(elapsed: number, mobile: boolean): boolean {
+  return elapsed >= musicSceneBeats(mobile).projectPick;
 }
 
 /** The project picker's open pane: the groups after the project trigger is tapped, then the group's projects. */
-function projectPane(elapsed: number): "groups" | "projects" | null {
-  if (elapsed >= B.groupTap && elapsed < B.projectPick) return "projects";
-  if (elapsed >= B.projectTap && elapsed < B.groupTap) return "groups";
+function projectPane(elapsed: number, beats: MusicSceneBeats): "groups" | "projects" | null {
+  if (elapsed >= beats.groupTap && elapsed < beats.projectPick) return "projects";
+  if (elapsed >= beats.projectTap && elapsed < beats.groupTap) return "groups";
   return null;
 }
 
 /** How far the Music section has opened, from 0 to 1. */
-export function musicSectionOpen(elapsed: number): number {
-  return easeInOutCubic(filmSpan(elapsed, B.musicTap, B.musicTap + SECTION_OPEN_MS));
+export function musicSectionOpen(elapsed: number, mobile: boolean): number {
+  const { musicTap } = musicSceneBeats(mobile);
+  return easeInOutCubic(filmSpan(elapsed, musicTap, musicTap + SECTION_OPEN_MS));
 }
 
 /** The event panel at `elapsed`, with the event's `title` and `playlist`'s icon and localized name for each phase. */
@@ -352,65 +477,71 @@ export function musicEventPanelFrame(
   elapsed: number,
   title: string,
   playlist: (key: MusicScenePlaylist) => { icon: string; name: string },
+  mobile: boolean,
 ): WelcomeEventPanelFrame {
-  const picked = musicProjectPicked(elapsed);
-  const opened = musicSectionOpen(elapsed);
+  const beats = musicSceneBeats(mobile);
+  const steps = pickerSteps(beats);
+  const picked = musicProjectPicked(elapsed, mobile);
+  const opened = musicSectionOpen(elapsed, mobile);
   return {
-    sheetRise: 1 - (1 - filmSpan(elapsed, B.panelOpen, B.panelOpen + FILM_SHEET_RISE_MS)) ** 3,
-    sheetExpand: easeInOutCubic(filmSpan(elapsed, B.sheetDragStart, B.sheetDragEnd)),
-    pane: projectPane(elapsed),
+    sheetRise: 1 - (1 - filmSpan(elapsed, beats.panelOpen, beats.panelOpen + FILM_SHEET_RISE_MS)) ** 3,
+    sheetExpand: easeInOutCubic(filmSpan(elapsed, beats.sheetDragStart, beats.sheetDragEnd)),
+    pane: projectPane(elapsed, beats),
     picked,
-    typed: musicTypedTitle(elapsed, title),
-    typing: elapsed >= B.typeStart && elapsed < B.musicTap,
-    caretOn: filmCaretOn(elapsed, B.typeEnd),
+    typed: musicTypedTitle(elapsed, title, mobile),
+    typing: elapsed >= beats.titleTap && elapsed < beats.musicTap,
+    caretOn: filmCaretOn(elapsed, beats.typeEnd),
     touches: {
-      project: filmTap(elapsed, B.projectTap),
-      group: filmTap(elapsed, B.groupTap),
-      projectPick: filmTap(elapsed, B.projectPick),
-      title: filmTap(elapsed, B.typeStart),
-      sheetDrag: filmPress(elapsed, B.sheetDragStart - DRAG_LAND_MS, B.sheetDragEnd),
-      music: filmTap(elapsed, B.musicTap),
-      save: filmTap(elapsed, B.saveTap),
+      project: filmTap(elapsed, beats.projectTap),
+      group: filmTap(elapsed, beats.groupTap),
+      projectPick: filmTap(elapsed, beats.projectPick),
+      title: filmTap(elapsed, beats.titleTap),
+      sheetDrag: filmPress(elapsed, beats.sheetDragStart - DRAG_LAND_MS, beats.sheetDragEnd),
+      music: filmTap(elapsed, beats.musicTap),
+      save: filmTap(elapsed, beats.saveTap),
     },
     preset: picked ? MUSIC_PROJECT_PRESET : FILM_DEFAULT_PRESET,
     music: {
-      enabled: PICKER_STEPS.some((step) => elapsed >= step.closeTap),
+      enabled: steps.some((step) => elapsed >= step.closeTap),
       expanded: opened,
       rows: MUSIC_PHASES.map((phase) => {
         const key = eventPlaylist(phase);
         const { icon, name } = key ? playlist(key) : { icon: "", name: "" };
-        const step = PICKER_STEPS.find((entry) => entry.phase === phase);
+        const step = steps.find((entry) => entry.phase === phase);
         return {
           phase,
           playlistIcon: icon,
           playlistName: name,
-          fill: rowFill(elapsed, phase),
+          // A row takes the playlist its picker sets from the tap that closes the picker.
+          chosen: step !== undefined && elapsed >= step.closeTap,
           touch: step ? filmTap(elapsed, step.openTap) : 0,
         };
       }),
-      picker: musicPlaylistPicker(elapsed, playlist),
+      picker: musicPlaylistPicker(elapsed, playlist, mobile),
     },
     scroll: opened,
   };
 }
 
 /** The phase whose playlist picker is open, or null while every picker is closed. */
-export function musicPickerPhase(elapsed: number): WelcomeEventPanelMusicPhase | null {
-  return PICKER_STEPS.find((step) => elapsed >= step.openTap && elapsed < step.closeTap)?.phase ?? null;
+export function musicPickerPhase(elapsed: number, mobile: boolean): WelcomeEventPanelMusicPhase | null {
+  const steps = pickerSteps(musicSceneBeats(mobile));
+  return steps.find((step) => elapsed >= step.openTap && elapsed < step.closeTap)?.phase ?? null;
 }
 
 /** The open playlist picker, listing every playlist with its count, with none checked and the tap on the one it sets. */
 function musicPlaylistPicker(
   elapsed: number,
   playlist: (key: MusicScenePlaylist) => { icon: string; name: string },
+  mobile: boolean,
 ): WelcomeEventPanelMusicPicker | null {
-  const phase = musicPickerPhase(elapsed);
-  const step = PICKER_STEPS.find((entry) => entry.phase === phase);
+  const phase = musicPickerPhase(elapsed, mobile);
+  const step = pickerSteps(musicSceneBeats(mobile)).find((entry) => entry.phase === phase);
   const target = phase ? eventPlaylist(phase) : null;
   if (!phase || !step || !target) return null;
   return {
     phase,
-    options: MUSIC_PLAYLISTS.map(({ key }) => ({ key, ...playlist(key), count: musicPlaylistCount(elapsed, key) })),
+    options: MUSIC_PLAYLISTS.map(({ key }) => ({ key, ...playlist(key), count: musicPlaylistCount(elapsed, key, mobile) })),
     selected: null,
     target,
     touch: filmTap(elapsed, step.closeTap),
@@ -421,40 +552,41 @@ function musicPlaylistPicker(
  * The event's rail at this moment: none while it is still being drawn, then its default rhythm once the panel opens on
  * it, then the project's once the project is picked.
  */
-export function musicEventRail(elapsed: number): FilmRail | null {
-  if (elapsed < B.panelOpen) return null;
-  return musicProjectPicked(elapsed) ? MUSIC_RAIL : MUSIC_DEFAULT_RAIL;
+export function musicEventRail(elapsed: number, mobile: boolean): FilmRail | null {
+  if (elapsed < musicSceneBeats(mobile).panelOpen) return null;
+  return musicProjectPicked(elapsed, mobile) ? MUSIC_RAIL : MUSIC_DEFAULT_RAIL;
 }
 
 /** The current time, in minutes of the day. */
-export function musicClock(elapsed: number): number {
-  return monotoneCurve(CLOCK, elapsed);
+export function musicClock(elapsed: number, mobile: boolean): number {
+  return monotoneCurve(clockKeyframes(musicSceneBeats(mobile)), elapsed);
 }
 
 /**
  * The Focus phase at `elapsed`, or null before the event's Focus starts: its first focus, then its first break, which
  * lasts to the scene's end so the last frame shows the break running out.
  */
-export function musicPhase(elapsed: number): WelcomeEventPanelMusicPhase | null {
-  if (elapsed < B.focusStart) return null;
-  if (elapsed < B.breakStart) return "focus";
+export function musicPhase(elapsed: number, mobile: boolean): WelcomeEventPanelMusicPhase | null {
+  const beats = musicSceneBeats(mobile);
+  if (elapsed < beats.focusStart) return null;
+  if (elapsed < beats.breakStart) return "focus";
   return FIRST_BREAK.long ? "long-break" : "short-break";
 }
 
 /** The current phase's remaining and total seconds, as the Focus ring counts them; zeros outside the event's Focus. */
-export function musicPhaseSeconds(elapsed: number): { remaining: number; total: number } {
-  const phase = musicPhase(elapsed);
+export function musicPhaseSeconds(elapsed: number, mobile: boolean): { remaining: number; total: number } {
+  const phase = musicPhase(elapsed, mobile);
   if (!phase) return { remaining: 0, total: 0 };
   const span = phase === "focus" ? MUSIC_RAIL.focus[0] : FIRST_BREAK;
   if (!span) return { remaining: 0, total: 0 };
-  const remaining = Math.max(0, Math.round((span.end - musicClock(elapsed)) * 60));
+  const remaining = Math.max(0, Math.round((span.end - musicClock(elapsed, mobile)) * 60));
   return { remaining, total: Math.round((span.end - span.start) * 60) };
 }
 
 /** The focus the rail has recorded up to the current time, in minutes of the day, once the event's Focus runs. */
-export function musicRailRecorded(elapsed: number): FilmSpan[] {
-  if (elapsed < B.focusStart) return [];
-  const now = Math.min(musicClock(elapsed), MUSIC_RAIL.end);
+export function musicRailRecorded(elapsed: number, mobile: boolean): FilmSpan[] {
+  if (elapsed < musicSceneBeats(mobile).focusStart) return [];
+  const now = Math.min(musicClock(elapsed, mobile), MUSIC_RAIL.end);
   return MUSIC_RAIL.focus.filter((span) => span.start < now).map((span) => ({ start: span.start, end: Math.min(span.end, now) }));
 }
 
@@ -463,8 +595,13 @@ export function musicRailRecorded(elapsed: number): FilmSpan[] {
  * after the event's Focus starts and slides away before the break, then slides in again after the break starts and
  * stays until the scene ends.
  */
-export function musicNotification(elapsed: number): number {
-  for (const notice of NOTICES) {
+export function musicNotification(elapsed: number, mobile: boolean): number {
+  const beats = musicSceneBeats(mobile);
+  const visits: readonly { in: number; out: number | null }[] = [
+    { in: beats.focusNoticeIn, out: beats.focusNoticeOut },
+    { in: beats.breakNoticeIn, out: null },
+  ];
+  for (const notice of visits) {
     if (elapsed < notice.in || (notice.out !== null && elapsed >= notice.out + NOTICE_OUT_MS)) continue;
     const shown = filmSpan(elapsed, notice.in, notice.in + NOTICE_IN_MS);
     const gone = notice.out === null ? 0 : filmSpan(elapsed, notice.out, notice.out + NOTICE_OUT_MS);
@@ -481,70 +618,144 @@ export interface MusicNowPlaying extends MusicSceneItem {
 }
 
 /** The track that plays at this moment, or null before the event's Focus starts. A fresh track starts at each phase. */
-export function musicNowPlaying(elapsed: number): MusicNowPlaying | null {
-  if (elapsed < B.focusStart) return null;
+export function musicNowPlaying(elapsed: number, mobile: boolean): MusicNowPlaying | null {
+  const { focusStart, breakStart } = musicSceneBeats(mobile);
+  if (elapsed < focusStart) return null;
   const [since, source, row, playlist]: [number, MusicSceneSource, number, MusicScenePlaylist] =
-    elapsed >= B.breakStart ? [B.breakStart, "youtube", 1, "breakCalm"] : [B.focusStart, "local", 2, "workFocus"];
+    elapsed >= breakStart ? [breakStart, "youtube", 1, "breakCalm"] : [focusStart, "local", 2, "workFocus"];
   return { source, row, playlist, progress: Math.min(1, (elapsed - since) * TRACK_PROGRESS_PER_MS) };
 }
 
 /** How far the review's open track has played, from 0 to 1, as its autoplay runs from the moment it opens. */
-export function musicReviewProgressOfTrack(elapsed: number): number {
-  const save = [...REVIEW_STEPS].reverse().find((entry) => elapsed >= entry.saveTap);
+export function musicReviewProgressOfTrack(elapsed: number, mobile: boolean): number {
+  const save = [...reviewSteps(mobile)].reverse().find((entry) => elapsed >= entry.saveTap);
   return Math.min(1, (elapsed - (save?.saveTap ?? 0)) * TRACK_PROGRESS_PER_MS);
 }
 
 /** The desktop pointer's resting place as the scene starts: the review's artwork. */
 const CURSOR_START = "music-review-media";
 
-/** The desktop pointer's target on the playlist card the open track joins, at its checkbox. */
+/** The target on the playlist card the open track joins, at its checkbox. */
 export function musicCursorCard(playlist: MusicScenePlaylist): string {
   return `music-card-${playlist}`;
 }
 
-/** The desktop pointer's target on the builder's way back to the player. */
+/** The target on the review's Save and continue. */
+export const MUSIC_SAVE_TARGET = "music-save";
+
+/** The target on the builder's way back to the player: the window's close button, or a phone page's back button. */
 export const MUSIC_BACK_TARGET = "music-back";
 
 /** The desktop pointer's target on the title bar's Music button. */
 export const MUSIC_TITLE_BUTTON_TARGET = "music-title-button";
 
+/** The touch's targets on a phone review's Add to playlist and on the close button of the sheet it opens. */
+export const MUSIC_ADD_TARGET = "music-add-to-playlist";
+export const MUSIC_SHEET_CLOSE_TARGET = "music-sheet-close";
+
+/** The phone bottom bar's Calendar item, which the touch taps to close the Music page and go back to the Calendar. */
+export const MUSIC_PHONE_CALENDAR_TARGET = "phone-music-calendar";
+
+/** The builder's part of the scene: each track's playlist, from a phone's sheet, and its save, then the way back. */
+function builderStops(mobile: boolean): WelcomeCursorScript {
+  const steps = reviewSteps(mobile);
+  return [
+    cursorRest(CURSOR_START, 0),
+    ...steps.flatMap(({ playlist, pickTap, saveTap, sheet }, index) => {
+      const opened = index > 0 ? steps[index - 1].saveTap : undefined;
+      const card = musicCursorCard(playlist);
+      if (!sheet) {
+        return [
+          cursorClick(card, pickTap, { glyph: "pointer", after: opened }),
+          cursorClick(MUSIC_SAVE_TARGET, saveTap, { after: pickTap }),
+        ];
+      }
+      return [
+        cursorClick(MUSIC_ADD_TARGET, sheet.openTap, { after: opened }),
+        cursorClick(card, pickTap, { after: sheet.openTap + MUSIC_SHEET_RISE_MS }),
+        cursorClick(MUSIC_SHEET_CLOSE_TARGET, sheet.closeTap, { after: pickTap }),
+        cursorClick(MUSIC_SAVE_TARGET, saveTap, { after: sheet.closeTap }),
+      ];
+    }),
+    cursorClick(MUSIC_BACK_TARGET, musicSceneBeats(mobile).backTap, { after: steps[steps.length - 1].saveTap }),
+  ];
+}
+
+/** The press that drags the event out by its growing bottom edge, resting on the empty hour before it goes down. */
+function createStops({ createStart, createEnd }: MusicSceneBeats): WelcomeCursorScript {
+  return [
+    cursorRest("music-create-edge", createStart - MUSIC_CREATE_PRESS_MS - WELCOME_CURSOR_REST_MS),
+    {
+      target: "music-create-edge",
+      depart: createStart,
+      arrive: createStart,
+      follow: true,
+      press: { start: createStart - MUSIC_CREATE_PRESS_MS, end: createEnd },
+    },
+  ];
+}
+
+/** The Music section's pickers once the panel has scrolled it into view, and Save, after which the pointer hides. */
+function pickerStops(beats: MusicSceneBeats): WelcomeCursorScript {
+  const steps = pickerSteps(beats);
+  return [
+    ...steps.flatMap((step, index) => [
+      cursorClick(`panel-playlist-${step.phase}`, step.openTap, {
+        after: index > 0 ? steps[index - 1].closeTap : beats.musicTap + SECTION_OPEN_MS,
+      }),
+      cursorClick("panel-playlist-option", step.closeTap, { after: step.openTap }),
+    ]),
+    cursorClick("panel-save", beats.saveTap, { after: steps[steps.length - 1].closeTap, hides: true }),
+  ];
+}
+
 /**
- * The desktop pointer's path through the scene, landing each click on the beat its touch lands on a phone. It checks
- * each track's playlist card and clicks Save and continue, goes back to the player and closes the Music panel from the
- * title bar, drags the event out by its growing bottom edge, then in the
- * event panel picks the project, opens Music and each picker after the panel scrolls it into view, and clicks Save.
- * The panel focuses its title on its own, so the title is typed without a click. Playlist cards are labels, so the
- * pointer shows its hand over them; every other control keeps the arrow.
+ * The desktop pointer's path through the scene. It checks each track's playlist card and clicks Save and continue,
+ * closes the builder onto the player and the Music panel from the title bar, drags the event out by its growing bottom
+ * edge, then in the event panel picks the project, opens Music and each picker after the panel scrolls it into view,
+ * and clicks Save. The panel focuses its title on its own, so the title is typed without a click, where a phone taps
+ * it. Playlist cards are labels, so the pointer shows its hand over them; every other control keeps the arrow.
  */
 export const MUSIC_CURSOR_SCRIPT: WelcomeCursorScript = [
-  cursorRest(CURSOR_START, 0),
-  ...REVIEW_STEPS.flatMap((step, index) => [
-    cursorClick(musicCursorCard(step.playlist), step.pickTap, {
-      glyph: "pointer",
-      after: index > 0 ? REVIEW_STEPS[index - 1].saveTap : undefined,
-    }),
-    cursorClick("music-save", step.saveTap, { after: step.pickTap }),
-  ]),
-  cursorClick(MUSIC_BACK_TARGET, B.backTap, { after: B.youtubeSaveTap }),
-  cursorClick(MUSIC_TITLE_BUTTON_TARGET, B.closeTap, { after: B.backTap }),
-  cursorRest("music-create-edge", B.createStart - MUSIC_CREATE_PRESS_MS - WELCOME_CURSOR_REST_MS),
+  ...builderStops(false),
+  cursorClick(MUSIC_TITLE_BUTTON_TARGET, D.closeTap, { after: D.backTap }),
+  ...createStops(D),
+  cursorClick("panel-project", D.projectTap, { after: D.createEnd }),
+  cursorRest("panel-group", D.groupTap),
+  cursorClick("panel-project-pick", D.projectPick, { after: D.groupTap }),
+  cursorClick("panel-title", D.titleTap, { after: D.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
+  cursorClick("panel-music", D.musicTap, { anchor: [0.25, 0.5], after: D.typeEnd }),
+  ...pickerStops(D),
+];
+
+/** The phone finger's way down to the keyboard once it taps the title, while the title is typed. */
+const MUSIC_TITLE_KEYBOARD = cursorKeyboard(M.titleTap, M.typeEnd);
+
+/**
+ * The phone's touch through the scene: the builder with each track's playlist checked in the sheet that Add to playlist
+ * opens, then the Calendar in the bottom bar, which closes the Music page, the same drag that draws the event, and in
+ * the event sheet once it has risen, the project trigger, the group, the project, and the title, which a phone taps
+ * before it types, dropping out of view to the keyboard while the title is typed. Once it is, it comes back up to hold
+ * the sheet's grabber and drags the sheet to its full height, following the grabber up, before it opens Music, the
+ * pickers, and Save.
+ */
+export const MUSIC_TOUCH_SCRIPT: WelcomeCursorScript = [
+  ...builderStops(true),
+  cursorClick(MUSIC_PHONE_CALENDAR_TARGET, M.closeTap, { after: M.backTap }),
+  ...createStops(M),
+  cursorClick("panel-project", M.projectTap, { after: M.panelOpen + FILM_SHEET_RISE_MS }),
+  cursorClick("panel-group", M.groupTap, { after: M.projectTap, anchor: [0.4, 0.5] }),
+  cursorClick("panel-project-pick", M.projectPick, { after: M.groupTap, anchor: [0.4, 0.5] }),
+  cursorClick("panel-title", M.titleTap, { after: M.projectPick, anchor: [0.25, 0.5] }),
+  MUSIC_TITLE_KEYBOARD,
+  cursorRest("panel-grabber", M.sheetDragStart - DRAG_LAND_MS - WELCOME_CURSOR_MIN_REST_MS, cursorRise(MUSIC_TITLE_KEYBOARD)),
   {
-    target: "music-create-edge",
-    depart: B.createStart,
-    arrive: B.createStart,
+    target: "panel-grabber",
+    depart: M.sheetDragStart,
+    arrive: M.sheetDragStart,
     follow: true,
-    press: { start: B.createStart - MUSIC_CREATE_PRESS_MS, end: B.createEnd },
+    press: { start: M.sheetDragStart - DRAG_LAND_MS, end: M.sheetDragEnd },
   },
-  cursorClick("panel-project", B.projectTap, { after: B.createEnd }),
-  cursorRest("panel-group", B.groupTap),
-  cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap }),
-  cursorClick("panel-title", B.typeStart, { after: B.projectPick, anchor: [0.9, 0.5], glyph: "text" }),
-  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5], after: B.typeEnd }),
-  ...PICKER_STEPS.flatMap((step, index) => [
-    cursorClick(`panel-playlist-${step.phase}`, step.openTap, {
-      after: index > 0 ? PICKER_STEPS[index - 1].closeTap : PANEL_SCROLL_END,
-    }),
-    cursorClick("panel-playlist-option", step.closeTap, { after: step.openTap }),
-  ]),
-  cursorClick("panel-save", B.saveTap, { after: PICKER_STEPS[PICKER_STEPS.length - 1].closeTap, hides: true }),
+  cursorClick("panel-music", M.musicTap, { anchor: [0.25, 0.5], after: M.sheetDragEnd }),
+  ...pickerStops(M),
 ];

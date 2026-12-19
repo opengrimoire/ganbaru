@@ -2,16 +2,16 @@
 
 use super::{ContactsError, IdentityView};
 #[cfg(desktop)]
-use crate::vault::handoff::coordinator::CoordinatorResponse;
-use crate::vault::handoff::pairing::PairingManager;
-use crate::vault::handoff::protocol::ControlMessage;
+use crate::sync::lan::coordinator::CoordinatorResponse;
+use crate::sync::lan::pairing::PairingManager;
+use crate::sync::lan::protocol::ControlMessage;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ganbaru_contacts::{
     CARD_NONCE_BYTES, PersonKeyPair, PersonPublicKey, decode_nonce, encode_nonce, random_bytes,
 };
 #[cfg(any(mobile, test))]
-use ganbaru_handoff::key_wrap::{self, KeyWrapper};
+use ganbaru_sync_network::key_wrap::{self, KeyWrapper};
 use sqlx::{FromRow, SqlitePool};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Runtime};
@@ -483,7 +483,7 @@ fn key_release_response(
     })
 }
 
-/// Linked device side: fetches the key from the coordinator when the replica carries an
+/// Enrolled device side: fetches the key from the coordinator when the replica carries an
 /// identity row but this device has no key copy that matches it. Returns true when a matching
 /// copy is present.
 pub(crate) async fn try_release<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -506,7 +506,7 @@ pub(crate) async fn try_release<R: Runtime>(app: &AppHandle<R>) -> bool {
     }
     let manager = app.state::<PairingManager>().inner().clone();
     let fetch = || async move {
-        match crate::vault::handoff::transport::request_person_key(&manager).await {
+        match crate::sync::lan::transport::request_person_key(&manager).await {
             Ok(ControlMessage::PersonKeyRelease {
                 public_key,
                 private_key_pkcs8,

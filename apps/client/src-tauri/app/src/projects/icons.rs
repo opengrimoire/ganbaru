@@ -36,7 +36,7 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 #[cfg(desktop)]
-use crate::native_dialogs::on_dialog_thread;
+use crate::native_dialogs::on_file_dialog_thread;
 use crate::{db::connect_vault, vault};
 
 /// Project icon files this process created. A discarded upload may delete only these, so a
@@ -611,16 +611,17 @@ async fn download_project_icon_url(url: &str) -> Result<Vec<u8>, String> {
 #[tauri::command]
 pub async fn projects_icon_pick_image_file<R: Runtime>(
     app: AppHandle<R>,
+    title: String,
 ) -> Result<Option<ProjectIconAsset>, String> {
     let mut picker = app
         .dialog()
         .file()
-        .set_title("Upload project icon")
+        .set_title(title)
         .add_filter("Image", PROJECT_ICON_ALLOWED_EXTENSIONS);
     if let Some(directory) = project_icon_start_directory(&app) {
         picker = picker.set_directory(directory);
     }
-    let picked = on_dialog_thread(move || picker.blocking_pick_file()).await?;
+    let picked = on_file_dialog_thread(move || picker.blocking_pick_file()).await?;
     let Some(path) = picked.map(dialog_path).transpose()? else {
         return Ok(None);
     };

@@ -761,7 +761,8 @@ async fn check_needs(
     Ok(())
 }
 
-async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String> {
+/// This device's person key, or `None` before a person identity exists.
+pub(crate) async fn own_person(pool: &SqlitePool) -> Result<Option<PersonPublicKey>, String> {
     let key: Option<String> =
         sqlx::query_scalar("SELECT public_key FROM contacts_local_identity WHERE singleton = 1")
             .fetch_optional(pool)

@@ -45,7 +45,8 @@ import {
 import { projectCalendarEventRootId } from "$lib/projects/scheduling/schedule";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { LocalizedError, userErrorMessage } from "$lib/i18n/user-errors";
-import type { ProjectCustomFieldValue } from "$lib/projects/types";
+import type { ProjectCustomFieldValue, ProjectDashboardSlices } from "$lib/projects/types";
+import { loadedRangePageSize } from "$lib/projects/tasks/kept-pages";
 import { defaultProjectListPresentation, parseProjectListPresentation, projectListPresentationForView, type ProjectListPresentation } from "$lib/projects/list/presentation";
 import type { ProjectCustomField, ProjectCustomFieldType } from "$lib/projects/types";
 import {
@@ -85,6 +86,10 @@ export class ProjectTaskQueryController {
   #calculationRequestKey = $state<string | null>(null);
   #calculationRequestGeneration = 0;
   #lastTaskViewLoadKey: string | null = null;
+  /** The project whose task page was last asked for, so coming back to another one can show its kept page. */
+  #lastTaskViewProjectId: string | null = null;
+  /** The query last asked for, so a reload of the same query after a change can read every loaded row at once. */
+  #lastTaskViewQuery: string | null = null;
   #presentationWriteGeneration = 0;
   #presentationWriteViewId = $state<string | null>(null);
   #presentationWriteError = $state<{ viewId: string; message: string } | null>(null);
@@ -118,7 +123,7 @@ export class ProjectTaskQueryController {
   dependencyFilter = $state<ProjectTaskDependencyFilter>("all");
   tagFilter = $state<ProjectTaskTagFilter>("all");
   customFieldFilters = $state<ProjectCustomFieldFilter[]>([]);
-  groupBy = $state<ProjectTaskGroupMode>("section");
+  groupBy = $state<ProjectTaskGroupMode>(PROJECT_TASK_FILTER_DEFAULTS.groupBy);
   sortMode = $state<ProjectTaskSortMode>("manual");
   sortDirection = $state<ProjectTaskSortDirection>("asc");
   listColumns = $state<ProjectTaskListColumn[]>([...DEFAULT_TASK_LIST_COLUMNS]);
@@ -126,7 +131,11 @@ export class ProjectTaskQueryController {
   listPresentation = $state<ProjectListPresentation>(defaultProjectListPresentation());
   /** Saved span of a Calendar view; null keeps the platform default. */
   calendarMode = $state<CalendarViewMode | null>(null);
+  /** Dashboard cross-filters and the project they belong to, so another project starts unsliced. */
+  #dashboardSlices = $state<{ projectId: string; slices: ProjectDashboardSlices } | null>(null);
   readonly today = Temporal.Now.plainDateISO().toString();
+  /** Minutes local time is ahead of UTC today, for the dashboard's local dates. */
+  readonly utcOffsetMinutes = Math.round(Temporal.Now.zonedDateTimeISO().offsetNanoseconds / 60_000_000_000);
 
   constructor(input: ProjectTaskQueryControllerInput) {
     this.#projects = input.projects;
@@ -388,7 +397,7 @@ export class ProjectTaskQueryController {
   }
 
   get groupingActive(): boolean {
-    return this.groupBy !== "section";
+    return this.groupBy !== PROJECT_TASK_FILTER_DEFAULTS.groupBy;
   }
 
   get customizeActive(): boolean {
@@ -440,6 +449,18 @@ export class ProjectTaskQueryController {
     return this.#translate("projects.columns.status");
   }
 
+  /** The open project's dashboard cross-filters. */
+  get dashboardSlices(): ProjectDashboardSlices {
+    const projectId = this.projectId;
+    return projectId && this.#dashboardSlices?.projectId === projectId ? this.#dashboardSlices.slices : {};
+  }
+
+  /** Replaces the open project's dashboard cross-filters; the dashboard reloads through the changed request. */
+  setDashboardSlices(slices: ProjectDashboardSlices): void {
+    const projectId = this.projectId;
+    if (projectId) this.#dashboardSlices = { projectId, slices };
+  }
+
   request(): ProjectTaskViewRequest | null {
     const projectId = this.projectId;
     const view = this.#projects.activeTaskView;
@@ -466,7 +487,9 @@ export class ProjectTaskQueryController {
       sortDirection: this.sortDirection,
       today: this.today,
       weekEnd: this.weekEnd,
+      utcOffsetMinutes: this.utcOffsetMinutes,
       candidateEventIds: view === "calendar" ? this.allEvents.map((event) => event.id) : [],
+      ...(view === "dashboard" ? { dashboardSlices: { ...this.dashboardSlices } } : {}),
     };
   }
 
@@ -475,7 +498,10 @@ export class ProjectTaskQueryController {
     return JSON.stringify([request, this.#projects.taskMutationRevision ?? 0]);
   }
 
-  /** Reload changed queries and committed mutations once while keeping selected details retained. */
+  /**
+   * Reload changed queries and committed mutations once while keeping selected details retained. A project that comes
+   * back with its page still in memory shows it without a read.
+   */
   loadCurrent(selectedTaskIds: readonly string[], selectedTaskId: string | null): void {
     const request = this.request();
     if (!request || !this.queryReady || !this.#projects.isProjectDataLoaded(request.projectId)) return;
@@ -485,7 +511,21 @@ export class ProjectTaskQueryController {
     if (this.#lastTaskViewLoadKey === loadKey) return;
     this.#lastTaskViewLoadKey = loadKey;
     const generation = ++this.#calculationRequestGeneration;
-    void this.#projects.loadTaskView(request, false, retained).then(() => {
+    const projectChanged = this.#lastTaskViewProjectId !== request.projectId;
+    this.#lastTaskViewProjectId = request.projectId;
+    const query = JSON.stringify(request);
+    const sameQuery = this.#lastTaskViewQuery === query;
+    this.#lastTaskViewQuery = query;
+    if (projectChanged && this.#projects.restoreTaskView(request)) {
+      this.#calculationRequestKey = queryKey;
+      return;
+    }
+    // A change reloads the same List query with every row already loaded, so the pages scrolled to stay.
+    const page = untrack(() => this.#projects.taskViewPage);
+    const loadRequest = request.view === "list" && sameQuery && page?.projectId === request.projectId
+      ? { ...request, pageSize: loadedRangePageSize(page.tasks.length, request.pageSize) }
+      : request;
+    void this.#projects.loadTaskView(loadRequest, false, retained).then(() => {
       if (generation === this.#calculationRequestGeneration) this.#calculationRequestKey = queryKey;
     }).catch((error) => {
       if (generation === this.#calculationRequestGeneration) this.#lastTaskViewLoadKey = null;

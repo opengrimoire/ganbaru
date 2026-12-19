@@ -7,8 +7,8 @@
 //! nobody it does not list.
 
 use super::*;
-use ganbaru_handoff::protocol::SyncAdoptedChild;
 use ganbaru_sync_contracts::SpaceParent;
+use ganbaru_sync_network::protocol::SyncAdoptedChild;
 
 /// A notes folder Alice shares on its own before the project and never adopts into it.
 const APART: &str = "folder-apart";

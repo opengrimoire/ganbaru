@@ -258,6 +258,7 @@ function taskCustomFieldHasValue(
   if (field.fieldType === "number") return value.numberValue !== undefined;
   if (field.fieldType === "date") return Boolean(value.dateValue);
   if (field.fieldType === "checkbox") return value.checkboxValue !== undefined;
+  if (field.fieldType === "person") return value.personEntries.length > 0;
   return Boolean(value.textValue?.trim());
 }
 
@@ -356,6 +357,14 @@ function customFieldSortText(
   const value = taskCustomFieldValue(input, task.id, field.id);
   if (!value) return undefined;
   if (field.fieldType === "date") return value.dateValue || undefined;
+  if (field.fieldType === "person") {
+    // The first entry orders the task, as the native task view sorts it.
+    const first = value.personEntries[0];
+    if (first === undefined) return undefined;
+    if (first.kind === "member") return first.personId.toLowerCase();
+    if (first.kind === "agent") return first.agentId.toLowerCase();
+    return first.name.toLowerCase();
+  }
   return value.textValue?.trim() || undefined;
 }
 

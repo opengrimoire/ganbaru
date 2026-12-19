@@ -1,7 +1,7 @@
 /**
  * Stable ID identifying a theme. Built-in IDs are "light" and "dark".
  * User themes use random lowercase UUIDs (see `generateThemeId`), so
- * themes created or imported on different linked devices never collide.
+ * themes created or imported on different enrolled devices never collide.
  */
 export type ThemeId = string;
 
@@ -86,7 +86,7 @@ export type CalendarColorDefaultMode =
  * a stored theme's stamp and this constant to render an opt-in "rebake"
  * banner so non-pinned colors do not silently drift across app updates.
  */
-export const DERIVATION_ENGINE_VERSION = 7;
+export const DERIVATION_ENGINE_VERSION = 1;
 
 /**
  * A built-in theme ships with the app, never persists to SQLite, and paints

@@ -1,4 +1,4 @@
-//! The authorization log: the space charter, kind 4 entries in the anchor's writer chain, chain
+//! The authorization log: the space charter, authorization entries in the anchor's writer chain, chain
 //! selection, and the device and writer state derived from the selected chain.
 //!
 //! Every authorization record envelope, writer certificate, and fork evidence envelope that
@@ -26,11 +26,11 @@ use std::sync::Arc;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::bounds::DISCOVERY_KEY_BYTES;
 use ganbaru_sync_contracts::{
-    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, Content, DeviceCertificate,
-    DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey, Entry, Envelope,
-    KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeRoot, Seq, Sequencing, Server,
-    SetRole, SignedCharter, SpaceId, SpaceKind, SpaceMembership, SpaceParent, VersionVector,
-    WriterId, device_id_matches,
+    AdminPublicKey, AuthorizationRecord, Capabilities, ChainLink, ChildAnchor, ChildSpace, Content,
+    DeviceCertificate, DeviceKind, DevicePublicKey, DeviceRole, Digest32, EncryptionPublicKey,
+    Entry, Envelope, KeyEnvelope, KeyEpoch, KeyId, Proposal, ProposalRejection, ScopeKind,
+    ScopeRoot, Seq, Sequencing, Server, SetRole, SignedCharter, SignedProposal, SpaceId, SpaceKind,
+    SpaceMembership, SpaceParent, VersionVector, WriterId, device_id_matches,
 };
 use sqlx::SqliteConnection;
 
@@ -56,8 +56,8 @@ pub use contest_view::{
 };
 #[cfg(test)]
 pub(crate) use engine::MAX_COVERED_AHEAD;
-pub(crate) use engine::record_charter;
 use engine::{follow_with_rotation, removal_cutoffs};
+pub(crate) use engine::{orphaned_channel, record_charter};
 pub use exchange::{
     AuthorizationStorage, AuthorizationTotals, ForkedWriter, LaneBounds, LaneItem, LaneTier,
     RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage,
@@ -65,7 +65,7 @@ pub use exchange::{
 };
 pub use key_epoch::KeyEpochStanding;
 pub(crate) use key_epoch::key_epoch_standing;
-pub use selection::HandoverPoint;
+pub use selection::{ChildAnchorProof, HandoverPoint};
 pub(crate) use selection::{EnrolledCache, Selection, enrolled_on_any_chain, select};
 use selection::{Outcome, Resolution, Stored, Walk};
 #[cfg(test)]
@@ -76,7 +76,7 @@ pub(crate) use selection::{
 /// An enrolled device as the selected chain leaves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnrolledDevice {
-    /// Handoff device id.
+    /// Device id.
     pub device_id: String,
     /// Key that certifies the device's writers.
     pub device_key: DevicePublicKey,
@@ -130,6 +130,10 @@ pub struct AuthorizationView {
     /// a role change replaced, and recovery and kit keys a rotation or kit handover replaced. A
     /// key stays here when a later entry names it again, so readers subtract the live set.
     pub retired_admin_keys: BTreeSet<AdminPublicKey>,
+    /// Admin keys the live desktops of a Chat channel space offered for a take. A candidate's
+    /// desktop signs the relay's admin commands with its key once it takes the anchor, so the
+    /// anchor keeps these keys in the relay's admin set ahead of a take.
+    pub offered_admin_keys: BTreeSet<AdminPublicKey>,
     /// The discovery key devices advertise under now: the charter's, replaced by each removal.
     pub discovery_key: [u8; DISCOVERY_KEY_BYTES],
     /// The key the latest removal replaced, which devices that have not applied it yet still
@@ -171,6 +175,36 @@ pub struct PersonAccessView {
     pub devices: Vec<String>,
 }
 
+/// The admins of a Chat channel space as the selected chain leaves it: the owner and every
+/// live person whose direct grant holds [`Capabilities::CHANNEL_ADMIN`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelAdmins {
+    /// The owner, who anchors the channel.
+    pub owner: PersonPublicKey,
+    /// Every admin, the owner included, in key order.
+    pub admins: Vec<PersonPublicKey>,
+    /// The admins who may take the anchor: those whose admin grant never ends.
+    pub candidates: Vec<PersonPublicKey>,
+    /// The admin key each live desktop offered for a take, with its person, by device id.
+    pub offered: BTreeMap<String, OfferedKey>,
+    /// The desktop that takes the anchor while the channel is orphaned: of the first candidate
+    /// in key order with a live desktop that offered a key, that person's first such desktop
+    /// in device id order.
+    pub successor: Option<String>,
+    /// Whether the owner left the parent: the parent removed them and they do not own it.
+    /// Unknown, so `false`, while the parent is not held here.
+    pub orphaned: bool,
+}
+
+/// An admin key a live desktop of a Chat channel space offered for a take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfferedKey {
+    /// The person the desktop belongs to.
+    pub person: PersonPublicKey,
+    /// The admin key the desktop offered.
+    pub key: AdminPublicKey,
+}
+
 /// The deadline by which a person admitted directly must enroll a device, tied to the
 /// admission it was issued for. A deadline of an earlier admission never removes a person
 /// admitted again, and a person who enrolled any device under this admission is never removed
@@ -208,6 +242,9 @@ struct DeviceState {
     narrowed: BTreeMap<WriterId, Narrowed>,
     /// The encryption key its latest device key entry published.
     encryption_key: Option<EncryptionPublicKey>,
+    /// The admin key its latest device key entry offered for a take of a Chat channel space,
+    /// see [`AuthState::offered_take`].
+    offered_admin_key: Option<AdminPublicKey>,
     /// The encryption key the person certificate of a person device names, which a checkpoint
     /// for the device is sealed to before the device publishes a device key entry.
     certified_encryption_key: Option<EncryptionPublicKey>,
@@ -244,6 +281,7 @@ impl DeviceState {
             by_owner,
             narrowed: BTreeMap::new(),
             encryption_key: None,
+            offered_admin_key: None,
             certified_encryption_key: None,
             person,
         }
@@ -358,6 +396,30 @@ pub(crate) struct BindState {
     pub(crate) cutoffs: BTreeMap<WriterId, Seq>,
     /// When the proposal was created.
     pub(crate) created_at_ms: i64,
+    /// The member whose device founded and anchors a member child space, with that device;
+    /// `None` for a child space the log's anchor founded and for a scope bind.
+    pub(crate) founder: Option<BindFounder>,
+    /// The device a child anchor entry last pointed the member child space at, with the
+    /// child's epoch it names; `None` while the founding device anchors it.
+    pub(crate) anchor: Option<ChildAnchorPointer>,
+}
+
+/// The device that anchors a member child space after a handover in the child's own log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChildAnchorPointer {
+    /// The anchoring device.
+    pub(crate) device_id: String,
+    /// The child's epoch its handover opened.
+    pub(crate) epoch: u32,
+}
+
+/// The person and device that founded a member child space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BindFounder {
+    /// The founding member.
+    pub(crate) person: PersonPublicKey,
+    /// The founding device, which the child's charter names as its anchor.
+    pub(crate) device_id: String,
 }
 
 /// A space key rotation the anchor seals as the entry right after the one that needs it: a
@@ -454,6 +516,9 @@ pub(crate) struct AuthState {
     owners: Arc<Vec<(u64, PersonPublicKey)>>,
     /// Whether the space is the personal space, whose ownership never moves.
     personal: bool,
+    /// Whether the space hangs from a Chat channel, whose admins hold
+    /// [`Capabilities::CHANNEL_ADMIN`] and may take its anchor, see [`Self::offered_take`].
+    channel: bool,
     /// Every other person the chain names, removed people included.
     people: Arc<BTreeMap<PersonPublicKey, PersonState>>,
     /// Admin keys the chain took away without removing a device, see
@@ -566,6 +631,7 @@ impl AuthState {
             owner: body.founder,
             owners: Arc::new(vec![(0, body.founder)]),
             personal: matches!(body.kind, SpaceKind::Personal),
+            channel: matches!(&body.kind, SpaceKind::Shared { root, .. } if root.kind == ScopeKind::ChatChannel),
             people: Arc::default(),
             retired_admin_keys: Arc::default(),
             frozen_at: None,
@@ -663,15 +729,42 @@ impl AuthState {
 
     /// Whether `person` may receive the space's ownership: in a shared space, a live person
     /// other than the owner whose direct grant holds every capability this build knows and
-    /// never ends. An inherited grant mirrors another space's decision, so it never qualifies.
+    /// never ends. In a Chat channel space the channel's own authority is enough, see
+    /// [`Self::candidate_grant`]. An inherited grant mirrors another space's decision, so it
+    /// never qualifies.
     fn transfer_candidate(&self, person: &PersonPublicKey) -> bool {
         !self.personal
             && *person != self.owner
             && self.people.get(person).is_some_and(|held| {
                 held.direct.is_some_and(|grant| {
-                    Capabilities::ALL.within(grant.capabilities) && grant.expires_at_ms.is_none()
+                    self.candidate_grant(grant.capabilities, grant.expires_at_ms)
                 })
             })
+    }
+
+    /// Whether a direct grant of `capabilities` ending at `expires_at_ms` makes its person a
+    /// transfer candidate: every capability this build knows, or in a Chat channel space
+    /// [`Capabilities::CHANNEL_ADMIN`], with no end.
+    fn candidate_grant(&self, capabilities: Capabilities, expires_at_ms: Option<i64>) -> bool {
+        let required = if self.channel {
+            Capabilities::CHANNEL_ADMIN
+        } else {
+            Capabilities::ALL
+        };
+        required.within(capabilities) && expires_at_ms.is_none()
+    }
+
+    /// Whether `author` signs a take of `target` with the admin key the target offered in its
+    /// device key entry. Only a Chat channel space admits such a take, and only to a live
+    /// desktop of a transfer candidate: any admin of a channel may take its anchor without an
+    /// offer the current anchor sequences, so the channel outlives a founder who left the
+    /// project or lost every desktop.
+    fn offered_take(&self, target: &DeviceState, author: &AdminPublicKey) -> bool {
+        self.channel
+            && target.removed.is_none()
+            && target.kind.may_be_admin()
+            && target.offered_admin_key == Some(*author)
+            && self.transfer_candidate(&target.person)
     }
 
     /// The person a take in `record` transfers the space's ownership to: the target's person,
@@ -739,7 +832,7 @@ impl AuthState {
             return Some(Signer::Kit);
         }
         let target = self.devices.get(&handover.new_anchor_device_id)?;
-        if target.role == DeviceRole::Admin(author) {
+        if target.role == DeviceRole::Admin(author) || self.offered_take(target, &author) {
             return Some(Signer::Take);
         }
         self.recovery_admits(&author).then_some(Signer::Recovery)
@@ -908,6 +1001,9 @@ impl AuthState {
             | Entry::PersonDeviceRemove(_) => self.check_person(record)?,
             Entry::SpaceClose => self.check_close(record)?,
             Entry::SpaceParent(link) => self.check_parent(record, link)?,
+            Entry::ChildAnchor(pointer) => self.check_child_anchor(record, pointer)?,
+            // A claim carries a child anchor to the anchor, which sequences the child anchor.
+            Entry::ChildAnchorClaim(_) => return Err(ProposalRejection::Malformed),
             Entry::ResolveLate(resolve) => {
                 if !self.excludes_with(resolve.removal_revision) {
                     return Err(ProposalRejection::UnknownRemoval);
@@ -918,6 +1014,9 @@ impl AuthState {
                 let device = self.live_device(&device_key.device_id)?;
                 if proposal.device_author() != Some(device.device_key) {
                     return Err(ProposalRejection::NotAdmin);
+                }
+                if let Some(key) = &device_key.admin_key {
+                    self.check_offered_key(&device_key.device_id, device, key)?;
                 }
                 // In a space with a key epoch the anchor seals the current key to the new
                 // encryption key; before the first one there is nothing to seal.
@@ -940,7 +1039,10 @@ impl AuthState {
             Entry::ServerConfig(_) => {}
             // A space hangs from one root, a root belongs to one space, and a log never binds a
             // root of its own space to itself.
-            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+            Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_) => {
+                if let Entry::MemberChild(child) = &proposal.entry {
+                    self.check_member_child(record, child)?;
+                }
                 let Some((space, root)) = proposal.entry.binding() else {
                     return Err(ProposalRejection::Malformed);
                 };
@@ -953,6 +1055,35 @@ impl AuthState {
                     return Err(ProposalRejection::ScopeTaken);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Whether the desktop `device_id` may offer `key` for a take: only in a Chat channel space,
+    /// and only a key that no other device holds or offered, that is no kit or recovery key,
+    /// and that the chain never retired, so the offer names a key of the desktop's own.
+    fn check_offered_key(
+        &self,
+        device_id: &str,
+        device: &DeviceState,
+        key: &AdminPublicKey,
+    ) -> Result<(), ProposalRejection> {
+        if !self.channel {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if !device.kind.may_be_admin() {
+            return Err(ProposalRejection::AdminNotDesktop);
+        }
+        let named_elsewhere = self.devices.iter().any(|(other_id, other)| {
+            other_id != device_id
+                && (other.role == DeviceRole::Admin(*key) || other.offered_admin_key == Some(*key))
+        });
+        if named_elsewhere
+            || *key == self.kit_key
+            || *key == self.recovery_admin_key
+            || self.retired_admin_keys.contains(key)
+        {
+            return Err(ProposalRejection::NotPermitted);
         }
         Ok(())
     }
@@ -1036,7 +1167,8 @@ impl AuthState {
     /// the grant narrowed to it: the capabilities both hold and the earlier of the two ends, a
     /// grant that never ends yielding to one that does. The owner here, the parent's owner, and
     /// people the parent names without a grant or not at all are left out, as nothing in the
-    /// parent bounds them or [`Self::removed_people_in`] ends them instead.
+    /// parent bounds them or [`Self::removed_people_in`] ends them instead. In a Chat channel
+    /// space the parent never bounds [`Capabilities::CHANNEL_ADMIN`], which the channel grants.
     pub(crate) fn narrowed_to(&self, parent: &AuthState) -> Vec<(PersonPublicKey, Grant)> {
         self.people
             .iter()
@@ -1044,8 +1176,14 @@ impl AuthState {
             .filter_map(|(person, held)| {
                 let direct = held.direct?;
                 let there = parent.people.get(person).filter(|there| there.live())?;
+                // A channel's admins hold its authority whatever they hold in the parent.
+                let bound = if self.channel {
+                    there.capabilities().union(Capabilities::CHANNEL_ADMIN)
+                } else {
+                    there.capabilities()
+                };
                 let narrowed = Grant {
-                    capabilities: direct.capabilities.intersection(there.capabilities()),
+                    capabilities: direct.capabilities.intersection(bound),
                     expires_at_ms: earlier_end(direct.expires_at_ms, there.access_end()),
                 };
                 (narrowed != direct).then_some((*person, narrowed))
@@ -1137,6 +1275,67 @@ impl AuthState {
         self.enrolled_device(device_id)?;
         let device = self.devices.get(device_id)?;
         device.encryption_key.or(device.certified_encryption_key)
+    }
+
+    /// The admins of a Chat channel space, `None` for any other space. `parent` is the selected
+    /// state of the space's effective parent, when held here.
+    pub(crate) fn channel_admins(&self, parent: Option<&AuthState>) -> Option<ChannelAdmins> {
+        if !self.channel {
+            return None;
+        }
+        let mut admins: Vec<PersonPublicKey> = self
+            .people
+            .iter()
+            .filter(|(_, held)| {
+                held.direct
+                    .is_some_and(|grant| Capabilities::CHANNEL_ADMIN.within(grant.capabilities))
+            })
+            .map(|(person, _)| *person)
+            .chain(std::iter::once(self.owner))
+            .collect();
+        admins.sort();
+        admins.dedup();
+        let candidates: Vec<PersonPublicKey> = admins
+            .iter()
+            .filter(|person| self.transfer_candidate(person))
+            .copied()
+            .collect();
+        let offered: BTreeMap<String, OfferedKey> = self
+            .devices
+            .iter()
+            .filter(|(_, device)| device.removed.is_none() && device.kind.may_be_admin())
+            .filter_map(|(id, device)| {
+                let key = device.offered_admin_key?;
+                Some((
+                    id.clone(),
+                    OfferedKey {
+                        person: device.person,
+                        key,
+                    },
+                ))
+            })
+            .collect();
+        let successor = candidates.iter().find_map(|person| {
+            offered
+                .iter()
+                .find(|(_, offer)| offer.person == *person)
+                .map(|(id, _)| id.clone())
+        });
+        let orphaned = parent.is_some_and(|parent| {
+            parent.owner != self.owner
+                && parent
+                    .people
+                    .get(&self.owner)
+                    .is_some_and(|there| !there.live() && there.removed.is_some())
+        });
+        Some(ChannelAdmins {
+            owner: self.owner,
+            admins,
+            candidates,
+            offered,
+            successor,
+            orphaned,
+        })
     }
 
     /// What `person` holds here and which of their devices are enrolled.
@@ -1430,6 +1629,90 @@ impl AuthState {
         Ok(())
     }
 
+    /// Whether `record`, a member child space entry, follows from what its signing device's
+    /// person holds: a live device of a live member founds a restricted child of a shared space,
+    /// a channel only with `manage_channels`, and a direct conversation as any member. Other
+    /// roots stay with the anchor's child space entry.
+    fn check_member_child(
+        &self,
+        record: &AuthorizationRecord,
+        child: &ChildSpace,
+    ) -> Result<(), ProposalRejection> {
+        if self.personal {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        if child.membership != SpaceMembership::Explicit {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (device_id, signer) = self.signing_device(&record.proposal.proposal)?;
+        if self
+            .pending_removal_devices()
+            .iter()
+            .any(|pending| pending == device_id)
+        {
+            return Err(ProposalRejection::DeviceRemoved);
+        }
+        let needed = match child.root.kind {
+            ScopeKind::ChatChannel => Capabilities::MANAGE_CHANNELS,
+            ScopeKind::ChatConversation => Capabilities::NONE,
+            ScopeKind::Project | ScopeKind::NotesFolder | ScopeKind::NotesPage => {
+                return Err(ProposalRejection::NotPermitted);
+            }
+        };
+        if !self.capabilities_of(&signer.person).grants(needed) {
+            return Err(ProposalRejection::NotPermitted);
+        }
+        Ok(())
+    }
+
+    /// Whether `record`, a child anchor entry, follows: a live device of a live member points a
+    /// member child space this log binds at itself, for a child epoch above the one the bind
+    /// points at. Whether the child's log hands its anchor to that device is the anchor's
+    /// question when it sequences the entry, see [`verify_child_anchor_claim`].
+    fn check_child_anchor(
+        &self,
+        record: &AuthorizationRecord,
+        pointer: &ChildAnchor,
+    ) -> Result<(), ProposalRejection> {
+        if record.sequencing != Sequencing::Empty {
+            return Err(ProposalRejection::Malformed);
+        }
+        let (device_id, _) = self.signing_device(&record.proposal.proposal)?;
+        if device_id != pointer.device_id {
+            return Err(ProposalRejection::NotOwnDevice);
+        }
+        let bind = self
+            .member_child_bind(&pointer.space)
+            .ok_or(ProposalRejection::ChildNotBound)?;
+        if bind
+            .anchor
+            .as_ref()
+            .is_some_and(|current| current.epoch >= pointer.epoch)
+        {
+            return Err(ProposalRejection::HandoverConflict);
+        }
+        Ok(())
+    }
+
+    /// The bind of the member child space `space`, `None` when the log binds no such child.
+    pub(crate) fn member_child_bind(&self, space: &SpaceId) -> Option<&BindState> {
+        self.binds
+            .values()
+            .find(|bind| bind.space == *space && bind.founder.is_some())
+    }
+
+    /// The person and device whose device key signed `proposal`, enrolled or removed since.
+    pub(crate) fn bind_founder(&self, proposal: &Proposal) -> Option<BindFounder> {
+        let key = proposal.device_author()?;
+        self.devices
+            .iter()
+            .find(|(_, device)| device.device_key == key)
+            .map(|(device_id, device)| BindFounder {
+                person: device.person,
+                device_id: device_id.clone(),
+            })
+    }
+
     /// The parent a space parent entry named, which the anchor mirrors people from in place of
     /// the charter's parent.
     pub(crate) fn parent_link(&self) -> Option<&SpaceParent> {
@@ -1624,7 +1907,12 @@ impl AuthState {
                     _ => {}
                 }
                 if let Some(owner) = transfer {
-                    self.transfer(owner, &handover.new_anchor_device_id, record.revision);
+                    self.transfer(
+                        owner,
+                        &handover.new_anchor_device_id,
+                        author,
+                        record.revision,
+                    );
                 }
             }
             Entry::Enroll(enroll) => {
@@ -1749,14 +2037,15 @@ impl AuthState {
             Entry::DeviceKey(device_key) => {
                 if let Some(device) = self.devices.get_mut(&device_key.device_id) {
                     device.encryption_key = Some(device_key.encryption_key);
+                    device.offered_admin_key = device_key.admin_key;
                 }
             }
             Entry::ServerConfig(config) => self.server = config.server.clone(),
-            Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+            Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_) => {
                 let proposal = &record.proposal.proposal;
                 if let Some((space, root)) = proposal.entry.binding() {
                     let (membership, charter_digest) = match &proposal.entry {
-                        Entry::ChildSpace(child) => {
+                        Entry::ChildSpace(child) | Entry::MemberChild(child) => {
                             (Some(child.membership), Some(child.charter_digest))
                         }
                         _ => (None, None),
@@ -1764,6 +2053,10 @@ impl AuthState {
                     let cutoffs = match &record.sequencing {
                         Sequencing::Bind { cutoffs } => cutoffs.iter().copied().collect(),
                         _ => BTreeMap::new(),
+                    };
+                    let founder = match &proposal.entry {
+                        Entry::MemberChild(_) => self.bind_founder(proposal),
+                        _ => None,
                     };
                     Arc::make_mut(&mut self.binds).insert(
                         record.revision,
@@ -1774,12 +2067,24 @@ impl AuthState {
                             charter_digest,
                             cutoffs,
                             created_at_ms: proposal.created_at_ms,
+                            founder,
+                            anchor: None,
                         },
                     );
                 }
             }
             Entry::ResolveLate(_) | Entry::Yield(_) | Entry::Unknown { .. } => {}
             Entry::SpaceParent(link) => self.parent_link = Some(link.clone()),
+            Entry::ChildAnchor(pointer) => {
+                let binds = Arc::make_mut(&mut self.binds);
+                if let Some(bind) = binds.values_mut().find(|bind| bind.space == pointer.space) {
+                    bind.anchor = Some(ChildAnchorPointer {
+                        device_id: pointer.device_id.clone(),
+                        epoch: pointer.epoch,
+                    });
+                }
+            }
+            Entry::ChildAnchorClaim(_) => {}
             Entry::SpaceClose => self.closed = Some(record.revision),
         }
     }
@@ -1793,19 +2098,31 @@ impl AuthState {
         self.retire((replaced != self.kit_key).then_some(replaced));
     }
 
-    /// Moves the space's ownership to `owner` with the take of their device `target` at
-    /// `revision`. The target's admin key becomes the only admin key and the kit key, until the
+    /// Moves the space's ownership to `owner` with the take of their device `target`, signed with
+    /// `target_key`, at `revision`. That key becomes the only admin key and the kit key, until the
     /// new anchor rotates the kit to the new owner's own; every other admin is demoted and the
     /// previous kit and recovery keys retire, so nothing of the previous owner's authority
     /// signs again. The previous recovery encryption key receives no later key epoch, and the
     /// previous owner keeps a direct full access grant that never ends.
-    fn transfer(&mut self, owner: PersonPublicKey, target: &str, revision: u64) {
-        let Some(DeviceRole::Admin(target_key)) =
-            self.devices.get(target).map(|device| device.role)
-        else {
+    fn transfer(
+        &mut self,
+        owner: PersonPublicKey,
+        target: &str,
+        target_key: AdminPublicKey,
+        revision: u64,
+    ) {
+        // The take's own key becomes the target's role, which a take with an offered key, see
+        // `offered_take`, names for the first time.
+        let Some(device) = self.devices.get_mut(target) else {
             return;
         };
+        let previous_role = std::mem::replace(&mut device.role, DeviceRole::Admin(target_key));
         let mut retired = vec![self.kit_key, self.recovery_admin_key];
+        if let DeviceRole::Admin(key) = previous_role
+            && key != target_key
+        {
+            retired.push(key);
+        }
         for (device_id, device) in &mut self.devices {
             if device_id != target && device.removed.is_none() {
                 if let DeviceRole::Admin(key) = device.role {
@@ -1858,8 +2175,9 @@ impl AuthState {
     }
 
     /// The admin keys of the live devices of a transfer candidate whose direct grant `record`
-    /// narrows, ends, or gives an end date, so it no longer holds every capability without an
-    /// end. Such a record objects to a concurrent take signed with a key offered to that
+    /// narrows, ends, or gives an end date, so it no longer makes a candidate, see
+    /// [`Self::candidate_grant`], with the keys those devices offered in a Chat channel space.
+    /// Such a record objects to a concurrent take signed with a key offered to that
     /// person, as a removal does, so the narrowing is never lost to the take's higher epoch.
     /// An inherited grant never makes a candidate, so a mirrored entry changes nothing here, and
     /// a candidate's direct grant is live, so no admission replaces it.
@@ -1873,17 +2191,22 @@ impl AuthState {
             _ => return Vec::new(),
         };
         let keeps = grant.is_some_and(|(capabilities, expires_at_ms)| {
-            Capabilities::ALL.within(capabilities) && expires_at_ms.is_none()
+            self.candidate_grant(capabilities, expires_at_ms)
         });
         if record.sequencing.inherited() || keeps || !self.transfer_candidate(&person) {
             return Vec::new();
         }
+        // In a Chat channel space the keys the person's devices offered sign a take too.
         self.devices
             .values()
             .filter(|device| device.removed.is_none() && device.person == person)
-            .filter_map(|device| match device.role {
-                DeviceRole::Admin(key) => Some(Revocation::Key(key)),
-                DeviceRole::Member => None,
+            .flat_map(|device| {
+                let role = match device.role {
+                    DeviceRole::Admin(key) => Some(key),
+                    DeviceRole::Member => None,
+                };
+                let offered = device.offered_admin_key.filter(|_| self.channel);
+                role.into_iter().chain(offered).map(Revocation::Key)
             })
             .collect()
     }
@@ -1983,6 +2306,12 @@ impl AuthState {
             recovery_admin_key: self.recovery_admin_key,
             kit_admin_key: self.kit_key,
             retired_admin_keys: (*self.retired_admin_keys).clone(),
+            offered_admin_keys: self
+                .devices
+                .values()
+                .filter(|device| device.removed.is_none())
+                .filter_map(|device| device.offered_admin_key)
+                .collect(),
             devices: self
                 .devices
                 .iter()
@@ -2093,7 +2422,68 @@ fn kind_text(kind: DeviceKind) -> &'static str {
     }
 }
 
-/// The record of a kind 4 envelope.
+/// Verifies the proof a child anchor claim carries against `parent`, the state the anchor
+/// sequences in, and returns the child anchor proposal to sequence. The claim and the proposal
+/// share one space, charter, and author; the proof's charter is the one the member child bind
+/// names; every record follows from that charter under the child's own rules; and the last one
+/// is the handover the pointer names, to a device the child holds with the key that signs the
+/// pointer. The proof is read here and kept nowhere, so the log never names the child's people.
+pub(crate) fn verify_child_anchor_claim<'a>(
+    parent: &AuthState,
+    claim: &'a SignedProposal,
+) -> Result<&'a SignedProposal, ProposalRejection> {
+    let Entry::ChildAnchorClaim(carried) = &claim.proposal.entry else {
+        return Err(ProposalRejection::Malformed);
+    };
+    let anchor = carried.anchor.as_ref();
+    let Entry::ChildAnchor(pointer) = &anchor.proposal.entry else {
+        return Err(ProposalRejection::Malformed);
+    };
+    if claim.proposal.space != anchor.proposal.space
+        || claim.proposal.charter != anchor.proposal.charter
+        || claim.proposal.author != anchor.proposal.author
+    {
+        return Err(ProposalRejection::Malformed);
+    }
+    if anchor.proposal.space != parent.space || anchor.proposal.charter != parent.charter {
+        return Err(ProposalRejection::WrongSpace);
+    }
+    let bind = parent
+        .member_child_bind(&pointer.space)
+        .ok_or(ProposalRejection::ChildNotBound)?;
+    if bind.charter_digest != Some(carried.charter.hash())
+        || carried.charter.charter.space != pointer.space
+    {
+        return Err(ProposalRejection::Malformed);
+    }
+    let mut child = AuthState::from_charter(&carried.charter, Arc::default());
+    for record in &carried.records {
+        child
+            .check(record)
+            .map_err(|_| ProposalRejection::NotPermitted)?;
+        child.advance(record, record.hash());
+    }
+    let handover = carried.records.last().ok_or(ProposalRejection::Malformed)?;
+    let Entry::Handover(moved) = &handover.proposal.proposal.entry else {
+        return Err(ProposalRejection::NotPermitted);
+    };
+    if moved.new_anchor_device_id != pointer.device_id
+        || handover.epoch != pointer.epoch
+        || handover.hash() != pointer.handover_hash
+    {
+        return Err(ProposalRejection::NotPermitted);
+    }
+    let held = child
+        .devices
+        .get(&pointer.device_id)
+        .is_some_and(|device| Some(device.device_key) == anchor.proposal.device_author());
+    if !held {
+        return Err(ProposalRejection::NotOwnDevice);
+    }
+    Ok(anchor)
+}
+
+/// The record of an authorization envelope.
 pub(crate) fn record_of(bytes: &[u8]) -> Option<AuthorizationRecord> {
     let operation = Envelope::decode(bytes).ok()?.operation().ok()?;
     match operation.content {
@@ -2492,43 +2882,68 @@ async fn write_people(
     Ok(())
 }
 
+/// One `sync_space_keys` row: epoch, wrapped previous key, own envelope, and sequenced revision.
+type SpaceKeyRow = (i64, Option<Vec<u8>>, Option<Vec<u8>>, i64);
+
 /// Rewrites `sync_space_keys` from the key epochs of `selection`: each epoch's chain link and
 /// the latest envelope to the encryption key the local device published, so a reselection drops
-/// what a superseded chain sealed.
+/// what a superseded chain sealed. Rows that already match are left alone, so a pass that reads
+/// the keys of an unchanged log writes nothing and its commit does not wake the sync service.
 pub(crate) async fn write_space_keys(
     conn: &mut SqliteConnection,
     space: SpaceId,
     selection: &Selection,
 ) -> SyncResult<()> {
-    sqlx::query("DELETE FROM sync_space_keys WHERE space_id = ?")
-        .bind(space.as_bytes().as_slice())
-        .execute(&mut *conn)
-        .await?;
     let own_key = exclusion::local_device(conn, space)
         .await?
         .and_then(|device_id| selection.state.devices.get(&device_id)?.encryption_key)
         .map(|key| key.key_id());
-    for keys in &selection.key_epochs {
-        let own_envelope = own_key.and_then(|id| {
-            keys.envelopes
-                .iter()
-                .rev()
-                .find(|envelope| envelope.recipient == id)
-        });
+    let mut wanted: Vec<SpaceKeyRow> = selection
+        .key_epochs
+        .iter()
+        .map(|keys| {
+            let own_envelope = own_key.and_then(|id| {
+                keys.envelopes
+                    .iter()
+                    .rev()
+                    .find(|envelope| envelope.recipient == id)
+            });
+            Ok((
+                i64::from(keys.epoch),
+                keys.wrapped_previous
+                    .as_ref()
+                    .map(|link| link.to_bytes().to_vec()),
+                own_envelope.map(|envelope| envelope.to_bytes().to_vec()),
+                seq_i64(keys.revision)?,
+            ))
+        })
+        .collect::<SyncResult<_>>()?;
+    wanted.sort_by_key(|row| row.0);
+    let stored: Vec<SpaceKeyRow> = sqlx::query_as(
+        "SELECT epoch, wrapped_previous, own_envelope, sequenced_revision
+         FROM sync_space_keys WHERE space_id = ? ORDER BY epoch",
+    )
+    .bind(space.as_bytes().as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    if stored == wanted {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM sync_space_keys WHERE space_id = ?")
+        .bind(space.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await?;
+    for (epoch, wrapped_previous, own_envelope, revision) in wanted {
         sqlx::query(
             "INSERT INTO sync_space_keys
                  (space_id, epoch, wrapped_previous, own_envelope, sequenced_revision)
              VALUES (?, ?, ?, ?, ?)",
         )
         .bind(space.as_bytes().as_slice())
-        .bind(i64::from(keys.epoch))
-        .bind(
-            keys.wrapped_previous
-                .as_ref()
-                .map(|link| link.to_bytes().to_vec()),
-        )
-        .bind(own_envelope.map(|envelope| envelope.to_bytes().to_vec()))
-        .bind(seq_i64(keys.revision)?)
+        .bind(epoch)
+        .bind(wrapped_previous)
+        .bind(own_envelope)
+        .bind(revision)
         .execute(&mut *conn)
         .await?;
     }
@@ -2540,8 +2955,7 @@ async fn stored_space_keys(
     conn: &mut SqliteConnection,
     space: SpaceId,
 ) -> SyncResult<Vec<StoredSpaceKey>> {
-    type Row = (i64, Option<Vec<u8>>, Option<Vec<u8>>, i64);
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<SpaceKeyRow> = sqlx::query_as(
         "SELECT epoch, wrapped_previous, own_envelope, sequenced_revision
          FROM sync_space_keys WHERE space_id = ? ORDER BY epoch",
     )
@@ -2710,21 +3124,12 @@ pub(crate) async fn writer_floor(
         .transpose()
 }
 
-/// Fails with [`SyncError::ResetRequired`] when the space holds writers but no charter, or a
-/// writer certificate this build cannot read: state from before the authorization log.
-pub(crate) async fn refuse_legacy(conn: &mut SqliteConnection, space: SpaceId) -> SyncResult<()> {
-    let (charter, writers): (Option<i64>, i64) = sqlx::query_as(
-        "SELECT (SELECT 1 FROM sync_spaces WHERE space_id = ?1 AND charter IS NOT NULL),
-            (SELECT COUNT(*) FROM sync_writers WHERE space_id = ?1)",
-    )
-    .bind(space.as_bytes().as_slice())
-    .fetch_one(&mut *conn)
-    .await?;
-    if charter.is_none() && writers > 0 {
-        return Err(SyncError::ResetRequired(
-            "the space has writers but no charter",
-        ));
-    }
+/// Fails with [`SyncError::ResetRequired`] when the space holds a writer certificate in a format
+/// this build cannot read.
+pub(crate) async fn refuse_unreadable_writers(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<()> {
     let certificates: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT certificate FROM sync_writers WHERE space_id = ?")
             .bind(space.as_bytes().as_slice())

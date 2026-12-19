@@ -13,9 +13,9 @@ use crate::service::host::SyncHost;
 use crate::service::relay_pass::relay_target;
 use crate::service::{ProposalOrigin, RuntimeState, Session, acquire, blocking};
 use ganbaru_collaboration::ChildEnrollRequest;
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{Engine, SpaceContext};
 use ganbaru_sync_contracts::{Entry, SpaceId, SpaceKind};
+use ganbaru_sync_network::pairing::PairingManager;
 
 /// What the anchor checks a relay step against in this pass.
 pub(super) struct Serving<'a> {
@@ -69,15 +69,19 @@ fn held_ctx(serving: &Serving<'_>, space: SpaceId) -> Option<SpaceContext> {
 }
 
 /// Whether this device serves `device_id` in the shared space `ctx` as its hub serves a
-/// checkpoint or child enrollment: the anchor may sequence and anchors the space, the device
-/// is not quarantined, and the hub's serving gate admits it without holding it in a contest.
+/// checkpoint or child enrollment: this device may sequence, anchors the space when
+/// `anchoring` asks it to, the device is not quarantined, and the hub's serving gate admits
+/// it without holding it in a contest. A parent is served without anchoring it, since a
+/// member child space is anchored by the member who founded it rather than by the parent's
+/// anchor, and the child gate checks the child's anchor.
 async fn serves<H: SyncHost>(
     session: &Session<'_, H>,
     manager: &PairingManager,
     serving: &Serving<'_>,
     device_id: &str,
+    anchoring: bool,
 ) -> Result<bool, String> {
-    if !serving.may_sequence || !session.anchors_here(manager).await? {
+    if !serving.may_sequence || (anchoring && !session.anchors_here(manager).await?) {
         return Ok(false);
     }
     let path = session.files.quarantine_path();
@@ -124,7 +128,7 @@ async fn admit<H: SyncHost>(
         return Ok(ChildAdmission::Refused);
     };
     let session = shared_session(personal, parent.clone())?;
-    if !serves(&session, manager, serving, &requester).await? {
+    if !serves(&session, manager, serving, &requester, false).await? {
         return Ok(ChildAdmission::Refused);
     }
     let engine = Engine::vault();
@@ -189,8 +193,8 @@ async fn upload<H: SyncHost>(
     }
     let parent_session = shared_session(personal, parent.clone())?;
     let child_session = shared_session(personal, child.clone())?;
-    if !serves(&parent_session, manager, serving, device_id).await?
-        || !serves(&child_session, manager, serving, device_id).await?
+    if !serves(&parent_session, manager, serving, device_id, false).await?
+        || !serves(&child_session, manager, serving, device_id, true).await?
     {
         return Ok(None);
     }

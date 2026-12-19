@@ -1,9 +1,9 @@
 import { compareProjectOrder } from "./order";
 import {
-  PROJECT_HOSTED_VIEW_TYPES,
+  PROJECT_CONTENT_VIEW_TYPES,
   PROJECT_VIEW_IDS,
   PROJECT_VIEW_TYPES,
-  type ProjectHostedViewType,
+  type ProjectContentViewType,
   type ProjectView,
   type ProjectViewId,
   type ProjectViewType,
@@ -18,9 +18,9 @@ export function isProjectTaskViewType(value: unknown): value is ProjectViewId {
   return typeof value === "string" && PROJECT_VIEW_IDS.includes(value as ProjectViewId);
 }
 
-/** Hosted views open another feature's workspace scoped to the project and appear at most once per project. */
-export function isProjectHostedViewType(value: unknown): value is ProjectHostedViewType {
-  return typeof value === "string" && PROJECT_HOSTED_VIEW_TYPES.includes(value as ProjectHostedViewType);
+/** Content views show the project's notes or chat and appear at most once per project. */
+export function isProjectContentViewType(value: unknown): value is ProjectContentViewType {
+  return typeof value === "string" && PROJECT_CONTENT_VIEW_TYPES.includes(value as ProjectContentViewType);
 }
 
 function compareViews(first: ProjectView, second: ProjectView): number {
@@ -28,18 +28,18 @@ function compareViews(first: ProjectView, second: ProjectView): number {
 }
 
 /**
- * Returns one project's views in sidebar order. Hosted views are kept only when the window can host their feature,
- * so a window without a Notes tab never lists the project's Notes view.
+ * Returns one project's views in sidebar order. Content views are kept only when their type is in `contentTypes`,
+ * so a window that cannot show Notes never lists the project's Notes view.
  */
 export function projectViewsFor(
   views: readonly ProjectView[],
   projectId: string | null | undefined,
-  hostableTypes: readonly ProjectHostedViewType[],
+  contentTypes: readonly ProjectContentViewType[],
 ): ProjectView[] {
   if (!projectId) return [];
   return views
     .filter((view) => view.projectId === projectId
-      && (!isProjectHostedViewType(view.viewType) || hostableTypes.includes(view.viewType)))
+      && (!isProjectContentViewType(view.viewType) || contentTypes.includes(view.viewType)))
     .sort(compareViews);
 }
 
@@ -61,34 +61,34 @@ export function projectViewForType(
   return projectViews.find((view) => view.viewType === viewType);
 }
 
-/** Task views can repeat; hosted views can be added only while the project has none of that type. */
+/** Task views can repeat; content views can be added only while the project has none of that type. */
 export function canAddProjectViewType(projectViews: readonly ProjectView[], viewType: ProjectViewType): boolean {
   return isProjectTaskViewType(viewType) || !projectViews.some((view) => view.viewType === viewType);
 }
 
-/** One entry of the add view menu; an unavailable type is a hosted view the project already has. */
+/** One entry of the add view menu; an unavailable type is a content view the project already has. */
 export interface ProjectViewAddOption {
   viewType: ProjectViewType;
   available: boolean;
 }
 
 /**
- * Lists the view types the add view menu offers for one project, in menu order. Hosted types this window cannot host
+ * Lists the view types the add view menu offers for one project, in menu order. Content types this window cannot show
  * are left out, since a view added there would never show in this window's sidebar.
- * @param projectViews Every view of the project, including hosted views this window cannot open.
+ * @param projectViews Every view of the project, including content views this window cannot show.
  */
 export function projectViewAddOptions(
   projectViews: readonly ProjectView[],
-  hostableTypes: readonly ProjectHostedViewType[],
+  contentTypes: readonly ProjectContentViewType[],
 ): ProjectViewAddOption[] {
   return PROJECT_VIEW_TYPES
-    .filter((viewType) => !isProjectHostedViewType(viewType) || hostableTypes.includes(viewType))
+    .filter((viewType) => !isProjectContentViewType(viewType) || contentTypes.includes(viewType))
     .map((viewType) => ({ viewType, available: canAddProjectViewType(projectViews, viewType) }));
 }
 
 /**
  * Returns the complete view order of a project after placing one view before or after another, or null when nothing
- * changes. The order lists every view of the project, including hosted views this window hides, because a reorder
+ * changes. The order lists every view of the project, including content views this window hides, because a reorder
  * must name each of them once.
  */
 export function reorderedProjectViewIds(
@@ -99,7 +99,7 @@ export function reorderedProjectViewIds(
   placement: "before" | "after",
 ): string[] | null {
   if (viewId === targetId) return null;
-  const current = projectViewsFor(views, projectId, PROJECT_HOSTED_VIEW_TYPES).map((view) => view.id);
+  const current = projectViewsFor(views, projectId, PROJECT_CONTENT_VIEW_TYPES).map((view) => view.id);
   if (!current.includes(viewId) || !current.includes(targetId)) return null;
   const remaining = current.filter((id) => id !== viewId);
   const targetIndex = remaining.indexOf(targetId) + (placement === "after" ? 1 : 0);

@@ -69,7 +69,7 @@ fn published() -> String {
 
 async fn publish(pool: &SqlitePool) {
     sqlx::query(
-        "INSERT INTO collab_space_agents
+        "INSERT INTO collaboration_space_agents
             (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES (?1, ?2, ?3, 'Helper', 200, 'Codex', 'space-agent:' || ?3)",
     )
@@ -126,7 +126,7 @@ async fn another_persons_publication_of_the_same_space_is_not_this_agents() {
     let pool = pool().await;
     let other = "person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     sqlx::query(
-        "INSERT INTO collab_space_agents
+        "INSERT INTO collaboration_space_agents
             (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES (?1, ?2, ?3, 'Helper', 200, 'Codex', 'space-agent:' || ?3)",
     )

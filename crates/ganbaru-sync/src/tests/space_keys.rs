@@ -79,6 +79,7 @@ fn device_key_proposal(
         entry: Entry::DeviceKey(DeviceKey {
             device_id: device_id.to_owned(),
             encryption_key,
+            admin_key: None,
         }),
     };
     sign_device_proposal(&proposal, signer).unwrap()

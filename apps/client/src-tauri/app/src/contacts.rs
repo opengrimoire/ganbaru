@@ -1,5 +1,5 @@
 //! Contacts: the local person identity, signed contact cards, contacts with trust scopes,
-//! blocked contacts, and contact requests exchanged over the LAN handoff transport or a relay
+//! blocked contacts, and contact requests exchanged over the LAN sync transport or a relay
 //! mailbox.
 //!
 //! The person's private key never enters the vault; it lives in native credential storage on
@@ -15,7 +15,7 @@ pub(crate) mod store;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::vault::handoff::protocol::QrMatrix;
+use crate::sync::lan::protocol::QrMatrix;
 use ganbaru_contacts::TrustKind;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -111,6 +111,8 @@ pub struct LocalCardView {
 #[serde(rename_all = "camelCase")]
 pub struct ParsedCardView {
     pub display_name: String,
+    /// The full name the card shares, absent when the person shares none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub verification_code: String,
     pub public_key: String,
@@ -127,6 +129,8 @@ pub struct ContactView {
     pub id: String,
     pub public_key: String,
     pub display_name: String,
+    /// The full name the contact's card shares, absent when they share none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub state: ContactState,
     pub invite_trust: TrustKind,
@@ -148,6 +152,8 @@ pub struct ContactRequestView {
     pub public_key: String,
     pub contact_id: String,
     pub display_name: String,
+    /// The full name the request's card shares, absent when the person shares none.
+    pub full_name: Option<String>,
     pub color: u8,
     pub verification_code: String,
     pub invite_trust: TrustKind,
@@ -173,6 +179,15 @@ pub struct ContactsSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct SendContactRequest {
     pub card_text: String,
+    pub invite_trust: TrustKind,
+    pub message_trust: TrustKind,
+}
+
+/// A contact request to a person this person shares a space with, by their person key.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMemberContactRequest {
+    pub public_key: String,
     pub invite_trust: TrustKind,
     pub message_trust: TrustKind,
 }
@@ -235,7 +250,7 @@ pub(crate) async fn person_identity_exists<R: Runtime>(app: &AppHandle<R>) -> bo
 /// coordinates its own devices. Without a LAN address the card stays unreachable, as before.
 async fn ensure_card_endpoint<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(desktop)]
-    if let Err(error) = crate::vault::handoff::ensure_desktop_coordinator(app).await {
+    if let Err(error) = crate::sync::lan::ensure_desktop_coordinator(app).await {
         eprintln!("contact card delivery listener is unavailable: {error}");
     }
     #[cfg(not(desktop))]
@@ -332,6 +347,7 @@ pub async fn contacts_parse_card<R: Runtime>(
             .is_some();
     Ok(ParsedCardView {
         display_name: signed.card.display_name.clone(),
+        full_name: Some(signed.card.full_name.clone()).filter(|name| !name.is_empty()),
         color: signed.card.color,
         verification_code: signed.verification_code(),
         contact_id: signed.card.public_key.contact_id(),
@@ -339,7 +355,7 @@ pub async fn contacts_parse_card<R: Runtime>(
         has_endpoint: (cfg!(desktop) && signed.card.mailbox.is_some())
             || (signed.card.coordinator_fingerprint.is_some()
                 && signed.card.endpoint_hint.parse().is_ok_and(|endpoint| {
-                    ganbaru_handoff::dial::validate_dial_endpoint(endpoint).is_ok()
+                    ganbaru_sync_network::dial::validate_dial_endpoint(endpoint).is_ok()
                 })),
         is_self: identity.is_some_and(|identity| identity.public_key == signed.card.public_key),
         existing_state: existing.and_then(|row| ContactState::parse(&row.state)),
@@ -370,6 +386,39 @@ pub async fn contacts_send_request<R: Runtime>(
         &pool,
         &identity,
         &request.card_text,
+        request.invite_trust,
+        request.message_trust,
+    )
+    .await?;
+    snapshot(&app, &pool).await
+}
+
+/// Sends a contact request to a person this person shares a space with, from the signed card
+/// they publish in that space's member directory. The request then follows the same path as one
+/// sent from a pasted card.
+#[tauri::command]
+pub async fn contacts_send_member_request<R: Runtime>(
+    app: AppHandle<R>,
+    request: SendMemberContactRequest,
+) -> Result<ContactsSnapshot, ContactsError> {
+    let person = ganbaru_contacts::PersonPublicKey::from_text(&request.public_key)
+        .map_err(|error| ContactsError::InvalidCard(format!("person key: {error}")))?;
+    ensure_card_endpoint(&app).await;
+    let pool = contacts_pool(&app).await?;
+    let identity = identity::ensure_identity(&app, &pool).await?;
+    let now_ms = crate::vault::now_utc().timestamp_millis();
+    let card = crate::collaboration::member_cards::member_card_of(&pool, &person, now_ms)
+        .await?
+        .ok_or_else(|| {
+            ContactsError::InvalidCard(
+                "this person publishes no contact card in a space you share".to_string(),
+            )
+        })?;
+    requests::send_request(
+        &app,
+        &pool,
+        &identity,
+        &card.text(),
         request.invite_trust,
         request.message_trust,
     )

@@ -5,8 +5,9 @@
   import { BLOCKER_APP_HOSTS, BLOCKER_APP_NAMES } from "$lib/vault/welcome-blocker";
   import {
     LIMITS_BUDGET_MINUTES,
+    LIMITS_CURSOR,
+    LIMITS_TOUCH,
     limitsBrowser,
-    limitsEgogramTouch,
     limitsNotice,
     limitsPan,
     limitsPhoneApp,
@@ -14,7 +15,7 @@
   } from "$lib/vault/welcome-limits-scene";
   import WelcomeBlockerBrowser from "./WelcomeBlockerBrowser.svelte";
   import WelcomeBlockerPhone from "./WelcomeBlockerPhone.svelte";
-  import WelcomeBlockerStage from "./WelcomeBlockerStage.svelte";
+  import WelcomeBlockerStage, { BLOCKER_HEADER_H } from "./WelcomeBlockerStage.svelte";
 
   /**
    * One frame of the welcome scene on daily limits: a social media limit, drawn as Settings draws it, above a laptop's
@@ -27,8 +28,6 @@
   const { t } = getLocalization();
   const theme = getTheme();
 
-  /** The header's height, which holds the limit card's fixed rows, its padding, and its border with room to spare. */
-  const HEADER_H = 76;
   /**
    * Palette slots for the limit's entries, so the drawing follows the active theme's event colors: a violet for Y, a
    * cyan for Bluedit, and a pink for Egogram.
@@ -56,9 +55,9 @@
   }
 </script>
 
-<WelcomeBlockerStage {width} {height} headerHeight={HEADER_H} pan={limitsPan(elapsed)}>
+<WelcomeBlockerStage {width} {height} headerHeight={BLOCKER_HEADER_H} pan={limitsPan(elapsed)}>
   {#snippet header()}
-    <div class="flex w-full max-w-80 flex-col gap-1.5 rounded-xl border border-border bg-background px-3 py-2">
+    <div class="flex h-18 w-full max-w-80 flex-col gap-1.5 rounded-xl border border-border bg-background px-3 py-2">
       <div class="flex h-4 min-w-0 items-center gap-2">
         <span class="truncate text-[12px] font-medium">{t("vaultSetup.limits.limitName")}</span>
         <span class="ml-auto shrink-0 text-[10.5px] text-muted-foreground tabular-nums">
@@ -84,8 +83,8 @@
       </div>
     </div>
   {/snippet}
-  {#snippet browser()}
-    <WelcomeBlockerBrowser frame={limitsBrowser(elapsed)} />
+  {#snippet browser(browserWidth)}
+    <WelcomeBlockerBrowser frame={limitsBrowser(elapsed)} width={browserWidth} cursor={LIMITS_CURSOR} {elapsed} />
   {/snippet}
   {#snippet phone(phoneWidth, phoneHeight)}
     <WelcomeBlockerPhone
@@ -93,7 +92,8 @@
       height={phoneHeight}
       app={limitsPhoneApp(elapsed)}
       notice={limitsNotice(elapsed)}
-      touches={{ egogram: limitsEgogramTouch(elapsed) }}
+      touch={LIMITS_TOUCH}
+      {elapsed}
     />
   {/snippet}
 </WelcomeBlockerStage>

@@ -6,7 +6,6 @@ import {
   projectCalendarEventRootId,
   projectDefaultScheduleStart,
   projectEventDurationMinutes,
-  projectEventDurationMinutesInDateRange,
   projectScheduleWindowFor,
 } from "./schedule";
 import type { Project } from "$lib/projects/types";
@@ -16,7 +15,6 @@ function project(overrides: Partial<Project> = {}): Project {
     id: "project-a",
     groupId: "group-a",
     name: "Launch",
-    icon: "lucide:folder",
     color: 2,
     orderKey: "1000",
     status: "active",
@@ -119,25 +117,6 @@ describe("project scheduling helpers", () => {
     });
   });
 
-  it("uses the localized built-in project name as its untouched event title", () => {
-    const defaults = projectCalendarCreateDefaults({
-      project: project({
-        id: "project-routine-eat",
-        name: "Comer",
-        defaultEventName: null,
-      }),
-      start: "2026-06-21 10:00",
-      end: "2026-06-21 11:00",
-      allDay: false,
-      globalIdleDefaults: {
-        idlePauseEnabled: true,
-        idleThresholdMinutes: 5,
-      },
-    });
-
-    expect(defaults.title).toBe("Comer");
-  });
-
   it("builds all-day calendar defaults without Pomodoro config", () => {
     expect(projectCalendarCreateDefaults({
       project: project({
@@ -160,14 +139,5 @@ describe("project scheduling helpers", () => {
   it("derives recurrence root ids for project event filtering", () => {
     expect(projectCalendarEventRootId({ id: "event-a::2026-06-21", recurringParentId: undefined })).toBe("event-a");
     expect(projectCalendarEventRootId({ id: "override-a", recurringParentId: "event-a" })).toBe("event-a");
-  });
-
-  it("sums scheduled event durations inside a date range", () => {
-    expect(projectEventDurationMinutesInDateRange([
-      { start: "2026-06-20 09:00", end: "2026-06-20 10:00" },
-      { start: "2026-06-21 09:00", end: "2026-06-21 10:30" },
-      { start: "2026-06-22 09:00", end: "2026-06-22 09:45" },
-      { start: "2026-06-23 09:00", end: "2026-06-23 10:00" },
-    ], "2026-06-21", "2026-06-22")).toBe(135);
   });
 });

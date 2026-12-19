@@ -6,6 +6,8 @@ import {
   projectNavigatorPanelGeometry,
   projectToolbarPanelGeometry,
   projectToolbarPanelsForView,
+  projectToolbarPanelSettingsScope,
+  projectToolbarPanelSettingsSection,
   toggleProjectListColumn,
 } from "./toolbar";
 import type { ProjectCustomFieldFilter, ProjectTaskListColumn } from "./types";
@@ -168,10 +170,21 @@ describe("project toolbar", () => {
   });
 
   it("offers grouping, columns, and sorting only where the view honors them", () => {
-    expect(projectToolbarPanelsForView("list")).toEqual(["filters", "sort", "customize", "group", "settings"]);
-    expect(projectToolbarPanelsForView("kanban")).toEqual(["filters", "sort", "settings"]);
-    expect(projectToolbarPanelsForView("gantt")).toEqual(["filters", "settings"]);
-    expect(projectToolbarPanelsForView("calendar")).toEqual(["filters", "settings"]);
-    expect(projectToolbarPanelsForView("dashboard")).toEqual(["filters", "settings"]);
+    expect(projectToolbarPanelsForView("list")).toEqual(["filters", "sort", "customize", "group", "taskSettings"]);
+    expect(projectToolbarPanelsForView("kanban")).toEqual(["filters", "sort", "taskSettings"]);
+    expect(projectToolbarPanelsForView("gantt")).toEqual(["filters", "taskSettings"]);
+    expect(projectToolbarPanelsForView("calendar")).toEqual(["filters", "taskSettings"]);
+    expect(projectToolbarPanelsForView("dashboard")).toEqual(["filters", "taskSettings"]);
+  });
+
+  it("opens the project settings draft at the members from the Share button", () => {
+    expect(projectToolbarPanelSettingsScope("members")).toBe("project");
+    expect(projectToolbarPanelSettingsSection("members")).toBe("members");
+    expect(projectToolbarPanelSettingsScope("settings")).toBe("project");
+    expect(projectToolbarPanelSettingsSection("settings")).toBeNull();
+    expect(projectToolbarPanelSettingsScope("taskSettings")).toBe("tasks");
+    expect(projectToolbarPanelSettingsSection("taskSettings")).toBeNull();
+    expect(projectToolbarPanelSettingsScope("filters")).toBeNull();
+    expect(projectToolbarPanelSettingsSection(null)).toBeNull();
   });
 });

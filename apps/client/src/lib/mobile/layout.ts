@@ -1,25 +1,3 @@
-export const MOBILE_NAVIGATION_RAIL_MIN_WIDTH = 600;
-
-/** The widest the phone's Music panel grows. */
-export const MOBILE_MUSIC_PANEL_MAX_WIDTH = 1000;
-/** The height of the Music player's header and controls around its media, in pixels. */
-const MOBILE_MUSIC_PLAYER_CHROME_HEIGHT = 132;
-/** The Music player's media area, as a height for its width. */
-const MOBILE_MUSIC_MEDIA_HEIGHT_RATIO = 9 / 16;
-/** The share of the stacked layout's media and playlist that the media keeps. */
-const MOBILE_MUSIC_STACKED_MEDIA_SHARE = 0.65;
-
-/**
- * The height the phone's Music player panel asks for at `panelWidth`: its header and controls around a 16:9 media
- * area, with room for the playlist stacked under the media when `playlistVisible`.
- */
-export function mobileMusicPlayerPanelHeight(panelWidth: number, playlistVisible = false): number {
-  const mediaHeight = panelWidth * MOBILE_MUSIC_MEDIA_HEIGHT_RATIO;
-  return MOBILE_MUSIC_PLAYER_CHROME_HEIGHT + (playlistVisible ? mediaHeight / MOBILE_MUSIC_STACKED_MEDIA_SHARE : mediaHeight);
-}
-
-export type MobileNavigationPresentation = "bottom" | "rail";
-
 export interface MobileCenteredPanelGeometryInput {
   anchorLeft: number;
   anchorWidth: number;
@@ -56,14 +34,6 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
 
-/** Select primary navigation from stable layout width, independent of the input method. */
-export function mobileNavigationPresentation(
-  layoutWidth: number,
-): MobileNavigationPresentation {
-  return Number.isFinite(layoutWidth) && layoutWidth >= MOBILE_NAVIGATION_RAIL_MIN_WIDTH
-    ? "rail"
-    : "bottom";
-}
 
 /** Center a mobile floating panel on its trigger, then keep it inside the visible viewport. */
 export function mobileCenteredPanelGeometry({
@@ -115,5 +85,74 @@ export function mobileTopBarPanelGeometry({
     ...horizontal,
     top,
     height: Math.min(finiteNonNegative(desiredHeight), Math.max(0, bottomBound - top)),
+  };
+}
+
+export interface MobileSidePanelGeometryInput {
+  /** Viewport coordinate of the trigger's left edge; the panel ends just before it. */
+  anchorLeft: number;
+  /** Viewport coordinate of the trigger's top edge. */
+  anchorTop: number;
+  anchorHeight: number;
+  desiredWidth: number;
+  /** The panel's rendered height, which centers it on the trigger; 0 before it is measured. */
+  panelHeight: number;
+  viewportLeft: number;
+  viewportWidth: number;
+  viewportTop: number;
+  viewportHeight: number;
+  inset?: number;
+  gap?: number;
+}
+
+export interface MobileSidePanelGeometry {
+  left: number;
+  width: number;
+  top: number;
+  /** The most height the panel may take inside the viewport. */
+  maxHeight: number;
+}
+
+/**
+ * Place a mobile utility panel at the left of its trigger, centered on it vertically and shifted only as far as the
+ * viewport needs.
+ */
+export function mobileSidePanelGeometry({
+  anchorLeft,
+  anchorTop,
+  anchorHeight,
+  desiredWidth,
+  panelHeight,
+  viewportLeft,
+  viewportWidth,
+  viewportTop,
+  viewportHeight,
+  inset = 8,
+  gap = 8,
+}: MobileSidePanelGeometryInput): MobileSidePanelGeometry {
+  const safeViewportLeft = Number.isFinite(viewportLeft) ? viewportLeft : 0;
+  const safeViewportWidth = finiteNonNegative(viewportWidth);
+  const safeViewportTop = Number.isFinite(viewportTop) ? viewportTop : 0;
+  const safeViewportHeight = finiteNonNegative(viewportHeight);
+  const horizontalInset = Math.min(finiteNonNegative(inset), safeViewportWidth / 2);
+  const verticalInset = Math.min(finiteNonNegative(inset), safeViewportHeight / 2);
+  const leftBound = safeViewportLeft + horizontalInset;
+  const rightBound = safeViewportLeft + safeViewportWidth - horizontalInset;
+  const topBound = safeViewportTop + verticalInset;
+  const bottomBound = safeViewportTop + safeViewportHeight - verticalInset;
+  const safeAnchorLeft = Number.isFinite(anchorLeft) ? anchorLeft : rightBound;
+  const right = clamp(safeAnchorLeft - finiteNonNegative(gap), leftBound, rightBound);
+  const width = Math.min(finiteNonNegative(desiredWidth), right - leftBound);
+  const maxHeight = Math.max(0, bottomBound - topBound);
+  const height = Math.min(finiteNonNegative(panelHeight), maxHeight);
+  const anchorCenter = Number.isFinite(anchorTop)
+    ? anchorTop + finiteNonNegative(anchorHeight) / 2
+    : (topBound + bottomBound) / 2;
+
+  return {
+    left: right - width,
+    width,
+    top: clamp(anchorCenter - height / 2, topBound, bottomBound - height),
+    maxHeight,
   };
 }

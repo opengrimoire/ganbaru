@@ -129,8 +129,8 @@ export function taskMoveAudience(source: ScopeAccess, destination: ScopeAccess, 
   };
 }
 
-/** The assignees of the original the destination cannot take, sorted and once each, as the copy reports them. */
-export function predictedDroppedAssignees(assigneeIds: readonly string[], assignableIds: readonly string[]): string[] {
+/** The people of one role on the original the destination cannot take, sorted and once each, as the copy reports them. */
+export function predictedDroppedPeople(personIds: readonly string[], assignableIds: readonly string[]): string[] {
   const assignable = new Set(assignableIds);
-  return [...new Set(assigneeIds.filter((personId) => !assignable.has(personId)))].sort();
+  return [...new Set(personIds.filter((personId) => !assignable.has(personId)))].sort();
 }

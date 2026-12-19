@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import {
     getLocalTimezone,
     getTimezoneInfo,
@@ -272,10 +273,13 @@
     }
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   // Escape closes the whole portaled popover from any control within it.
   $effect(() => {
     if (!open) return;
     function onKeydown(e: KeyboardEvent) {
+      if (!paneShown()) return;
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
@@ -341,7 +345,7 @@
 <button
   bind:this={triggerEl}
   type="button"
-  class="timezone-trigger relative grid cursor-pointer self-stretch rounded text-[0.866667rem] transition-colors hover:bg-accent"
+  class="timezone-trigger relative z-1 grid cursor-pointer self-stretch rounded bg-(--cal-bg) text-[0.866667rem] transition-colors hover:bg-accent"
   style="color: var(--foreground); grid-column: span {timezoneCount}; grid-template-columns: subgrid;"
   onclick={toggleOpen}
   aria-haspopup="dialog"

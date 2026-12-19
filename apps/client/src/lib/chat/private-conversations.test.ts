@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { PrivateConversation, ScopeMember } from "$lib/api/collaboration";
+import type { PrivateConversation, PrivateStart, ScopeMember } from "$lib/api/collaboration";
 import type { ChatMessageRead } from "$lib/chat/contracts";
 import {
   directReadWait,
   directConversationReach,
   directConversationStanding,
+  directPartnerBlocked,
+  directPartnerKey,
   listedNames,
   listsAmongProjectChannels,
   mergeDirectConversationPage,
@@ -13,8 +15,11 @@ import {
   privateCandidates,
   privateConversationRow,
   privateConversationRows,
+  privateStartRows,
   setupUnfinished,
-  togglePicked,
+  startsOnEnrolledDesktop,
+  directStartWaiting,
+  canStartPrivateConversation,
 } from "./private-conversations";
 
 const UNKNOWN = "Someone";
@@ -29,6 +34,7 @@ function conversation(overrides: Partial<PrivateConversation> = {}): PrivateConv
     createdBySelf: true,
     people: [{ personKey: "bob", name: "Bob", admitted: true }],
     unreadCount: 0,
+    partnerLeft: false,
     ...overrides,
   };
 }
@@ -47,6 +53,8 @@ function member(overrides: Partial<ScopeMember>): ScopeMember {
     capabilities: ["comment"],
     accessEndsAt: null,
     isSelf: false,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
     ...overrides,
   };
 }
@@ -101,6 +109,8 @@ describe("private conversation rows", () => {
       {
         projectShared: true,
         block: null,
+        route: "here",
+        starts: [],
         conversations: [
           conversation({ kind: "direct", conversationId: "d1", channelId: null, name: null, people: [{ personKey: "z", name: "Zoe", admitted: true }] }),
           conversation({ conversationId: "c2", channelId: "channel:two", name: "ops" }),
@@ -128,6 +138,7 @@ describe("private candidates", () => {
       ],
       UNKNOWN,
       "en",
+      new Set(),
     );
     expect(candidates.map((person) => [person.personKey, person.name])).toEqual([
       ["amy", "amy"],
@@ -135,16 +146,24 @@ describe("private candidates", () => {
       ["zed", "Zed"],
     ]);
   });
+
+  it("leaves out the people the reader blocked", () => {
+    const candidates = privateCandidates(
+      [member({ personKey: "zed", name: "Zed" }), member({ personKey: "amy", name: "Amy" })],
+      UNKNOWN,
+      "en",
+      new Set(["zed"]),
+    );
+    expect(candidates.map((person) => person.personKey)).toEqual(["amy"]);
+  });
 });
 
-describe("picking people", () => {
-  it("toggles a person and refuses to pass the bound", () => {
-    const one = togglePicked(new Set(), "a", 2);
-    const two = togglePicked(one, "b", 2);
-    expect([...togglePicked(two, "c", 2)]).toEqual(["a", "b"]);
-    expect([...togglePicked(two, "a", 2)]).toEqual(["b"]);
+describe("canStartPrivateConversation", () => {
+  it("allows a start only in a shared project whose device has no block", () => {
+    expect(canStartPrivateConversation({ projectShared: true, block: null })).toBe(true);
+    expect(canStartPrivateConversation({ projectShared: false, block: null })).toBe(false);
+    expect(canStartPrivateConversation({ projectShared: true, block: "desktop_only" })).toBe(false);
   });
-
 });
 
 describe("notAddedGroups", () => {
@@ -187,13 +206,13 @@ describe("notAddedGroups", () => {
 
 describe("direct conversation reach", () => {
   it("says nothing once the conversation reaches the other person", () => {
-    expect(directConversationReach({ state: "active", partnerAdmitted: true, canFinish: false })).toBeNull();
+    expect(directConversationReach({ state: "active", partnerAdmitted: true, canFinish: false, partnerKey: "bob", partnerLeft: false })).toBeNull();
   });
 
   it("names a held, pending, or unadmitted conversation before anyone types into it", () => {
-    expect(directConversationReach({ state: "held", partnerAdmitted: true, canFinish: true })).toBe("only_this_device");
-    expect(directConversationReach({ state: "pending", partnerAdmitted: false, canFinish: true })).toBe("setting_up");
-    expect(directConversationReach({ state: "active", partnerAdmitted: false, canFinish: true })).toBe("not_added");
+    expect(directConversationReach({ state: "held", partnerAdmitted: true, canFinish: true, partnerKey: "bob", partnerLeft: false })).toBe("only_this_device");
+    expect(directConversationReach({ state: "pending", partnerAdmitted: false, canFinish: true, partnerKey: "bob", partnerLeft: false })).toBe("setting_up");
+    expect(directConversationReach({ state: "active", partnerAdmitted: false, canFinish: true, partnerKey: "bob", partnerLeft: false })).toBe("not_added");
   });
 
   it("reads the standing from a direct row, waiting on a person who is not admitted", () => {
@@ -202,8 +221,35 @@ describe("direct conversation reach", () => {
       UNKNOWN,
       true,
     );
-    expect(directConversationStanding(row)).toEqual({ state: "active", partnerAdmitted: false, canFinish: row.canFinish });
+    expect(directConversationStanding(row)).toEqual({
+      state: "active",
+      partnerAdmitted: false,
+      canFinish: row.canFinish,
+      partnerKey: "bob",
+      partnerLeft: false,
+    });
     expect(directConversationReach(directConversationStanding(row))).toBe("not_added");
+  });
+
+  it("reads a direct conversation whose other person left the project as such", () => {
+    const row = privateConversationRow(
+      conversation({ kind: "direct", channelId: null, name: null, partnerLeft: true }),
+      UNKNOWN,
+      true,
+    );
+    expect(directConversationStanding(row)).toMatchObject({ partnerKey: "bob", partnerLeft: true });
+    expect(row.title).toBe("Bob");
+  });
+
+  it("names the other person of a direct conversation only, and whether the reader blocked them", () => {
+    const direct = { kind: "direct" as const, people: [{ personKey: "bob", name: "Bob", admitted: true }] };
+    const channel = { kind: "channel" as const, people: direct.people };
+    expect(directPartnerKey(direct)).toBe("bob");
+    expect(directPartnerKey(channel)).toBeNull();
+    expect(directPartnerKey({ kind: "direct", people: [] })).toBeNull();
+    expect(directPartnerBlocked(direct, new Set(["bob"]))).toBe(true);
+    expect(directPartnerBlocked(direct, new Set(["eve"]))).toBe(false);
+    expect(directPartnerBlocked(channel, new Set(["bob"]))).toBe(false);
   });
 });
 
@@ -231,7 +277,10 @@ function directMessage(itemId: string): ChatMessageRead {
     replyThread: null,
     orderKey: itemId,
     awaitingDelivery: false,
+    reactions: [],
+    referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: "2026-08-04T19:00:00.000Z",
   };
 }
@@ -292,5 +341,54 @@ describe("direct conversation read", () => {
   it("waits for the reader to reach the end when they scrolled up, focused or not", () => {
     expect(directReadWait({ focused: true, latestInView: false })).toBe("end");
     expect(directReadWait({ focused: false, latestInView: false })).toBe("end");
+  });
+});
+
+describe("private starts", () => {
+  function start(overrides: Partial<PrivateStart> = {}): PrivateStart {
+    return {
+      startId: "0".repeat(32),
+      kind: "direct",
+      name: null,
+      people: [{ personKey: "bob", name: "Bob", admitted: false }],
+      founded: false,
+      failure: null,
+      ...overrides,
+    };
+  }
+
+  it("names a start after its channel or the other person, keeping the list order", () => {
+    const rows = privateStartRows(
+      {
+        starts: [
+          start(),
+          start({ startId: "1".repeat(32), kind: "channel", name: "design", failure: "key_unavailable" }),
+          start({ startId: "2".repeat(32), people: [{ personKey: "cy", name: " ", admitted: false }] }),
+          start({ startId: "3".repeat(32), kind: "channel", name: "", people: [] }),
+        ],
+      },
+      UNKNOWN,
+    );
+    expect(rows.map((row) => row.title)).toEqual(["Bob", "design", UNKNOWN, UNKNOWN]);
+    expect(rows[1]?.start.failure).toBe("key_unavailable");
+  });
+
+  it("starts through an enrolled computer only where the list routes there", () => {
+    expect(startsOnEnrolledDesktop({ route: "enrolled_desktop" })).toBe(true);
+    expect(startsOnEnrolledDesktop({ route: "here" })).toBe(false);
+    expect(startsOnEnrolledDesktop({ route: null })).toBe(false);
+  });
+
+  it("finds a waiting or founded direct start for one person, ignoring failed starts and channels", () => {
+    const starts = [
+      start(),
+      start({ startId: "4".repeat(32), people: [{ personKey: "ed", name: "Ed", admitted: false }], founded: true }),
+      start({ startId: "1".repeat(32), people: [{ personKey: "cy", name: "Cy", admitted: false }], failure: "failed" }),
+      start({ startId: "2".repeat(32), kind: "channel", name: "design", people: [{ personKey: "di", name: "Di", admitted: false }] }),
+    ];
+    expect(directStartWaiting({ starts }, "bob")).toBe(true);
+    expect(directStartWaiting({ starts }, "cy")).toBe(false);
+    expect(directStartWaiting({ starts }, "di")).toBe(false);
+    expect(directStartWaiting({ starts }, "ed")).toBe(true);
   });
 });

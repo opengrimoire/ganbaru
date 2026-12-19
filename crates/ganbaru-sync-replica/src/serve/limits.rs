@@ -1,12 +1,12 @@
 //! Connection admission bounds for the coordinator, member, and server listeners.
 //!
-//! A connection is pending from accept until its TLS handshake shows a linked, unrevoked device
+//! A connection is pending from accept until its TLS handshake shows an enrolled, unrevoked device
 //! certificate. Pending connections (handshakes, enrollment, contact requests, revoked devices)
 //! have a small global budget and a smaller per-source budget, so one LAN host cannot exhaust
-//! file descriptors or crowd out linked devices. Authenticated connections draw from their own
+//! file descriptors or crowd out enrolled devices. Authenticated connections draw from their own
 //! larger budget, again bounded per source. Contact messages, which reach the vault database
 //! without authentication, also spend a per-source token bucket. Every bound sits far above what
-//! a household of linked devices uses.
+//! a household of enrolled devices uses.
 //!
 //! An Internet-facing listener can also keep part of the pending budget for sources that
 //! authenticated recently, so a flood from unknown addresses does not lock out enrolled devices,
@@ -19,13 +19,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(desktop)]
 use std::time::{Duration, Instant};
 
-/// Connections still in the handshake or without a linked certificate, across all sources.
+/// Connections still in the handshake or without an enrolled certificate, across all sources.
 pub const MAX_PENDING_CONNECTIONS: usize = 32;
 /// Pending connections from one IPv4 address or one IPv6 /64 prefix.
 pub const MAX_PENDING_CONNECTIONS_PER_SOURCE: usize = 8;
-/// Concurrent connections from linked devices, which are capped at 32 per vault.
+/// Concurrent connections from enrolled devices, which are capped at 32 per vault.
 pub const MAX_AUTHENTICATED_CONNECTIONS: usize = 64;
-/// Authenticated connections from one IPv4 address or one IPv6 /64 prefix, so one linked device
+/// Authenticated connections from one IPv4 address or one IPv6 /64 prefix, so one enrolled device
 /// cannot hold the whole authenticated budget. A device needs only a few at once.
 pub const MAX_AUTHENTICATED_CONNECTIONS_PER_SOURCE: usize = 16;
 /// Contact messages one source may send at once. A requester sends one request and then polls

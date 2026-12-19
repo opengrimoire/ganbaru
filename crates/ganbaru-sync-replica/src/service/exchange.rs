@@ -17,9 +17,9 @@ use crate::now_ms;
 use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
 use crate::writer::ActiveWriter;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::SyncRefusalCode;
 use ganbaru_sync_contracts::VersionVector;
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::{self, SyncRefusalCode};
 use std::collections::BTreeSet;
 
 fn asset_session<'s, H: SyncHost>(
@@ -48,6 +48,7 @@ impl ServiceState {
         let quarantine = blocking(move || Quarantine::load(&path)).await?;
         let listening = session.host.serve_members().await;
         self.anchor_link = None;
+        let own_build = session.host.build();
         // The coordinator's device id names it for record exchange windows and cursors.
         let coordinator = wait
             .transport
@@ -76,6 +77,7 @@ impl ServiceState {
                     state: &self.records,
                     peer,
                 }),
+                build: own_build.as_ref(),
             };
             match client.exchange().await {
                 Err(error) => {
@@ -92,6 +94,12 @@ impl ServiceState {
                 }
                 Ok(Exchange::Done(done)) => {
                     view.last_exchange_at_ms = Some(now_ms()?);
+                    if let Some(peer) = coordinator.as_deref() {
+                        view.version_notes.note_reach(peer, true);
+                    }
+                    if let (Some(build), Some(peer)) = (&done.peer_build, coordinator.as_deref()) {
+                        view.version_notes.note_build(peer, build.clone());
+                    }
                     if let Err(error) = peers::record_reported_peers(
                         session.files.peers_path(),
                         &session.engine,
@@ -162,6 +170,7 @@ impl ServiceState {
                     let members = self
                         .exchange_members(session, &wait, quarantine.devices(), &listening, true)
                         .await;
+                    note_member_gaps(view, &members);
                     self.anchor_link = members.anchor;
                     if members.pulled > 0 {
                         // Apply what members brought, then exchange it with the coordinator.
@@ -223,6 +232,15 @@ impl ServiceState {
         let members = self
             .exchange_members(session, &wait, quarantined, listening, false)
             .await;
+        note_member_gaps(view, &members);
+        if let Ok(Some(pin)) = wait.transport.manager.coordinator_pin() {
+            let refusal = protocol::version_refusal(&error);
+            view.version_notes
+                .note_reach(&pin.device_id, refusal.is_some());
+            if let Some(side) = refusal {
+                view.version_notes.note_device(&pin.device_id, side);
+            }
+        }
         view.set_phase(SyncPhase::offline(error));
         self.anchor_link = members.anchor;
         let (Some(anchor), Some(known)) = (self.anchor_link.as_ref(), members.anchor_known) else {
@@ -282,6 +300,7 @@ impl ServiceState {
                 state: &self.records,
                 peer,
             }),
+            build: None,
         }
         .exchange_records_only()
         .await;
@@ -389,5 +408,19 @@ impl ServiceState {
             Next::Online(_) if transfer.more => Next::Continue,
             next => next,
         }
+    }
+}
+
+/// Notes the members that refused an exchange over a protocol version, and the builds
+/// the ones that answered reported.
+fn note_member_gaps(view: &mut SyncStatusView, members: &peers::MemberPassOutcome) {
+    for (device_id, side) in &members.version_gaps {
+        view.version_notes.note_device(device_id, *side);
+    }
+    for (device_id, build) in &members.builds {
+        view.version_notes.note_build(device_id, build.clone());
+    }
+    for (device_id, answered) in &members.reach {
+        view.version_notes.note_reach(device_id, *answered);
     }
 }

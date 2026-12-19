@@ -1,18 +1,20 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import type { EventColor } from "$lib/calendar/types";
+  import ProjectPicturePicker from "$lib/components/projects/ProjectPicturePicker.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { userErrorMessage } from "$lib/i18n/user-errors";
-  import { ROUTINE_GROUP_ID, systemProjectGroupName } from "$lib/projects/system-defaults";
   import { normalizeProjectName } from "$lib/projects/text";
+  import type { ProjectPicture } from "$lib/projects/image";
   import type { ProjectGroup } from "$lib/projects/types";
   import { getProjects } from "$lib/stores/projects.svelte";
 
   /**
-   * Visible project groups in sidebar order, each renamed in place or deleted after a confirmation that names how many
-   * projects move outside every group. The built-in Routine group keeps its name and cannot be deleted.
+   * Visible project groups in sidebar order, each with its picture, renamed in place or deleted after a confirmation
+   * that names how many projects move outside every group.
    */
   const { t } = getLocalization();
   const projects = getProjects();
@@ -40,15 +42,10 @@
     pendingGroupIds = next;
   }
 
-  function displayName(group: ProjectGroup): string {
-    return systemProjectGroupName(group.id, group.name, t);
-  }
-
   /** Counts every project of the group, including hidden and archived ones, since all of them leave the group. */
   function projectCount(group: ProjectGroup): number {
     return projects.projectsForGroupIncludingInactive(group.id).length;
   }
-
 
   function beginRename(group: ProjectGroup): void {
     renamingGroupId = group.id;
@@ -75,6 +72,22 @@
       await projects.updateGroup(group, { name });
     } catch (error: unknown) {
       actionError = userErrorMessage(error, t("projects.navigator.groupSaveFailed"));
+    } finally {
+      setGroupPending(group.id, false);
+    }
+  }
+
+  /** Saves a new picture as soon as it changes. */
+  async function savePicture(
+    group: ProjectGroup,
+    picture: ProjectPicture & { color: EventColor | null },
+  ): Promise<void> {
+    setGroupPending(group.id, true);
+    actionError = null;
+    try {
+      await projects.updateGroup(group, { color: picture.color ?? undefined, image: picture.image, icon: picture.icon });
+    } catch (error: unknown) {
+      actionError = userErrorMessage(error, t("projects.picture.updateFailed"));
     } finally {
       setGroupPending(group.id, false);
     }
@@ -123,9 +136,19 @@
   {:else}
     <ul class="flex flex-col gap-3">
       {#each groups as group (group.id)}
-        {@const builtIn = group.id === ROUTINE_GROUP_ID}
         {@const count = projectCount(group)}
         <li class="flex items-center justify-between gap-4 px-1 py-1">
+          <ProjectPicturePicker
+            name={group.name}
+            color={group.color ?? null}
+            image={group.image}
+            icon={group.icon}
+            label={t("projects.picture.edit", group.name)}
+            size={32}
+            saving={pendingGroupIds.has(group.id)}
+            onChange={(picture) => void savePicture(group, picture)}
+            onError={(message) => { actionError = message; }}
+          />
           <div class="min-w-0 flex-1">
             {#if renamingGroupId === group.id}
               <input
@@ -138,19 +161,19 @@
                 onblur={() => void commitRename(group)}
               />
             {:else}
-              <div class="truncate text-[0.866667rem] text-foreground">{displayName(group)}</div>
+              <div class="truncate text-[0.866667rem] text-foreground">{group.name}</div>
               <div class="mt-0.5 truncate text-[0.8rem] text-muted-foreground">
-                {builtIn ? t("settings.projectsGroups.builtIn") : t("settings.projectsGroups.projectCount", count)}
+                {t("settings.projectsGroups.projectCount", count)}
               </div>
             {/if}
           </div>
-          {#if !builtIn && renamingGroupId !== group.id}
+          {#if renamingGroupId !== group.id}
             <div class="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 class="inline-flex h-(--control-height) items-center justify-center rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50 dark:bg-transparent"
                 disabled={pendingGroupIds.has(group.id)}
-                aria-label={t("settings.projectsGroups.renameGroup", displayName(group))}
+                aria-label={t("settings.projectsGroups.renameGroup", group.name)}
                 onclick={() => beginRename(group)}
               >
                 {t("projects.sidebar.rename")}
@@ -159,7 +182,7 @@
                 type="button"
                 class="inline-flex h-(--control-height) items-center justify-center rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-destructive transition-colors hover:bg-accent disabled:cursor-wait disabled:opacity-50 dark:bg-transparent"
                 disabled={pendingGroupIds.has(group.id)}
-                aria-label={t("projects.navigator.deleteGroup", displayName(group))}
+                aria-label={t("projects.navigator.deleteGroup", group.name)}
                 onclick={() => { deleteCandidate = group; }}
               >
                 {t("common.delete")}
@@ -174,8 +197,8 @@
 
 {#if deleteCandidate}
   <ConfirmDialog
-    title={t("projects.navigator.deleteGroupTitle", displayName(deleteCandidate))}
-    message={t("projects.navigator.deleteGroupMessage", displayName(deleteCandidate), projectCount(deleteCandidate))}
+    title={t("projects.navigator.deleteGroupTitle", deleteCandidate.name)}
+    message={t("projects.navigator.deleteGroupMessage", deleteCandidate.name, projectCount(deleteCandidate))}
     confirmLabel={t("projects.navigator.deleteGroupConfirm")}
     cancelLabel={t("common.cancel")}
     onConfirm={() => void confirmDelete()}

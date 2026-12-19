@@ -2,32 +2,43 @@
   import { untrack } from "svelte";
   import {
     WELCOME_CURSOR_SIZE_PX,
+    WELCOME_TOUCH_SIZE_PX,
     welcomeCursorFrame,
+    welcomeTouchLook,
+    type WelcomeCursorKind,
     type WelcomeCursorPoint,
     type WelcomeCursorScript,
     type WelcomeCursorStop,
   } from "$lib/vault/welcome-cursor";
 
   /**
-   * The desktop welcome scenes' mouse pointer. It covers the scene's drawing, finds each place of `script` by the
-   * `data-cursor` names inside the drawing, and glides between them, so it lands on a control wherever the drawing lays
-   * it out. Once it lands it stays put while the drawing scrolls or changes under it, unless its place follows an element
-   * it drags. Elements laid out but hidden are not places it can go. A held button shows as a ring under a slightly
-   * smaller pointer, and the pointer fades away while it rests idle for a while. It keeps the system's black arrow with a
-   * white edge in every theme, as the real one does.
+   * The welcome scenes' pointer. It covers the scene's drawing, finds each place of `script` by the `data-cursor` names
+   * inside the drawing, and glides between them, so it lands on a control wherever the drawing lays it out. Once it
+   * lands it stays put while the drawing scrolls or changes under it, unless its place follows an element it drags.
+   * Elements laid out but hidden are not places it can go, and it fades away while it rests idle for a while. A place
+   * below the drawing is straight under where it leaves from, past the bottom edge, where the layer clips it.
+   *
+   * As a mouse pointer, a held button shows as a ring under a slightly smaller pointer, and it keeps the system's black
+   * arrow with a white edge in every theme, as the real one does. As a phone's touch, it is a fingertip's soft circle
+   * centered on its place, in the theme's foreground with an edge in its background, so it shows over surfaces of either
+   * color, that presses deeper while it is held. A finger that swipes content moves with the content's element while it
+   * holds it, kept within the drawing, and stays where it lets go.
    */
   let {
     script,
     elapsed,
     width,
-    size = WELCOME_CURSOR_SIZE_PX,
+    kind = "pointer",
+    size = kind === "touch" ? WELCOME_TOUCH_SIZE_PX : WELCOME_CURSOR_SIZE_PX,
     position = $bindable(null),
   }: {
     script: WelcomeCursorScript;
     elapsed: number;
     /** The drawing's width in logical pixels, which maps measured positions back into the zoomed drawing. */
     width: number;
-    /** The pointer's drawn size in logical pixels. */
+    /** Whether it draws as a mouse pointer or as a phone's touch. */
+    kind?: WelcomeCursorKind;
+    /** The pointer's drawn size, or the touch's diameter, in logical pixels. */
     size?: number;
     /** Where the pointer is, or null before it first finds its place, so a scene can draw what it hovers. */
     position?: Point | null;
@@ -46,6 +57,8 @@
   let heading: WelcomeCursorStop | null = null;
   /** The drawing's width when the pointer landed on its place, after which it stays put until the drawing resizes. */
   let landedWidth: number | null = null;
+  /** Where the content a finger holds was when it took hold, and where the finger was then, so it moves as the content does. */
+  let grip: { content: Point; finger: Point } | null = null;
 
   /** Where `stop` lands in the drawing, or null while its element is not drawn or is laid out but hidden. */
   function locate(stop: WelcomeCursorStop, root: Element, layerRect: DOMRect, scale: number): Point | null {
@@ -59,20 +72,56 @@
     return null;
   }
 
+  /** The top left corner of the first drawn element named `name`, or null while none is drawn. */
+  function corner(name: string, root: Element, layerRect: DOMRect, scale: number): Point | null {
+    for (const element of root.querySelectorAll(`[data-cursor~="${CSS.escape(name)}"]`)) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      return { x: (rect.left - layerRect.left) * scale, y: (rect.top - layerRect.top) * scale };
+    }
+    return null;
+  }
+
+  /** `point` kept within the drawing, so a finger dragging content never leaves the screen it drags on. */
+  function inside(point: Point, layerRect: DOMRect, scale: number): Point {
+    const radius = size / 2;
+    const clamp = (value: number, end: number) => Math.min(Math.max(value, radius), Math.max(radius, end - radius));
+    return { x: clamp(point.x, width), y: clamp(point.y, layerRect.height * scale) };
+  }
+
+  /** The point straight below where the pointer left from, far enough under the drawing that the layer clips all of it. */
+  function below(layerRect: DOMRect, scale: number): Point {
+    return { x: origin?.x ?? width / 2, y: layerRect.height * scale + size };
+  }
+
   $effect(() => {
-    const { to, progress } = frame;
+    const { to, progress, held } = frame;
     const root = layer?.parentElement;
     if (!layer || !root) return;
     if (heading !== to) {
       heading = to;
       origin = untrack(() => position);
       landedWidth = null;
+      grip = null;
     }
-    // A landed pointer stays put, as a mouse does while the drawing changes or scrolls under it.
-    if (landedWidth === width && !to.follow) return;
+    const finger = untrack(() => position);
+    const holding = held !== null && landedWidth === width && finger !== null;
+    // A landed pointer stays put, as a mouse does while the drawing changes or scrolls under it, and a finger that has
+    // let go of the content it swiped stays where it lifted while the content glides on.
+    if (!holding && (grip !== null || (landedWidth === width && !to.follow))) return;
     const layerRect = layer.getBoundingClientRect();
     if (layerRect.width === 0) return;
-    const target = locate(to, root, layerRect, width / layerRect.width);
+    const scale = width / layerRect.width;
+    if (holding) {
+      // A finger holding content moves with it, keeping the point it pressed on under itself.
+      const content = corner(held, root, layerRect, scale);
+      if (content === null) return;
+      grip ??= { content, finger };
+      position = inside({ x: grip.finger.x + content.x - grip.content.x, y: grip.finger.y + content.y - grip.content.y }, layerRect, scale);
+      return;
+    }
+    grip = null;
+    const target = to.below ? below(layerRect, scale) : locate(to, root, layerRect, scale);
     if (target === null) return;
     const moving = origin !== null && !to.follow && progress < 1;
     position = moving && origin ? { x: origin.x + (target.x - origin.x) * progress, y: origin.y + (target.y - origin.y) * progress } : target;
@@ -81,10 +130,23 @@
 
   const hotspot = $derived(HOTSPOTS[frame.glyph]);
   const scale = $derived(1 - 0.12 * frame.pressed);
+  const touch = $derived(welcomeTouchLook(frame.pressed));
 </script>
 
 <div bind:this={layer} class="pointer-events-none absolute inset-0 z-100 overflow-hidden" aria-hidden="true">
-  {#if position && frame.shown > 0}
+  {#if position && frame.shown > 0 && kind === "touch"}
+    <span
+      class="absolute -translate-1/2 rounded-full"
+      style:left={`${position.x}px`}
+      style:top={`${position.y}px`}
+      style:width={`${size}px`}
+      style:height={`${size}px`}
+      style:opacity={frame.shown < 1 ? frame.shown : undefined}
+      style:transform={`scale(${touch.scale})`}
+      style:background-color={`color-mix(in srgb, var(--foreground) ${touch.fill * 100}%, transparent)`}
+      style:box-shadow={`0 0 0 ${touch.ringWidth}px color-mix(in srgb, var(--foreground) ${touch.ring * 100}%, transparent), 0 0 0 ${touch.ringWidth + touch.edgeWidth}px color-mix(in srgb, var(--background) ${touch.edge * 100}%, transparent)`}
+    ></span>
+  {:else if position && frame.shown > 0}
     {#if frame.pressed > 0}
       <span
         class="absolute -translate-1/2 rounded-full bg-foreground/15 ring-1 ring-foreground/30"

@@ -108,7 +108,7 @@ async fn a_replicated_agent_row_past_the_cap_counts_as_unpublished_whatever_its_
     // A client that skips the publish command seals a ninth row, which arrives first here.
     for (index, (published, _)) in agents.iter().enumerate().rev() {
         sqlx::query(
-            "INSERT INTO collab_space_agents
+            "INSERT INTO collaboration_space_agents
                (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
              VALUES (?, ?, ?, 'Helper', 10, 'Codex', ?)",
         )
@@ -136,7 +136,7 @@ async fn a_replicated_agent_row_past_the_cap_counts_as_unpublished_whatever_its_
         "the row past the cap takes no grant"
     );
     let within: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT agent_id FROM collab_space_agents agent WHERE {} ORDER BY agent_id",
+        "SELECT agent_id FROM collaboration_space_agents agent WHERE {} ORDER BY agent_id",
         published_agent_within_cap_sql("agent")
     )))
     .fetch_all(&pool)
@@ -169,7 +169,7 @@ async fn an_agent_publishes_under_its_owners_id_and_its_name_follows_a_rename() 
         .await
         .unwrap();
     let rows: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT agent_id, name, sync_key FROM collab_space_agents")
+        sqlx::query_as("SELECT agent_id, name, sync_key FROM collaboration_space_agents")
             .fetch_all(&pool)
             .await
             .unwrap();
@@ -287,7 +287,7 @@ async fn a_grant_names_a_member_or_everyone_and_a_revoke_keeps_the_row() {
     .await
     .unwrap();
     let revoked: i64 =
-        sqlx::query_scalar("SELECT revoked FROM collab_agent_grants WHERE grantee = ?")
+        sqlx::query_scalar("SELECT revoked FROM collaboration_agent_grants WHERE grantee = ?")
             .bind(person(2).contact_id())
             .fetch_one(&pool)
             .await
@@ -390,7 +390,7 @@ async fn grants_of_own_to_the_owner_or_to_non_members_are_refused() {
         ),
         "refused"
     );
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM collab_agent_grants")
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM collaboration_agent_grants")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -444,4 +444,95 @@ async fn agent_access_lists_every_listed_person_with_their_standing_and_own_gran
         .unwrap();
     assert!(!removed.can_manage);
     assert!(removed.published.is_empty());
+}
+
+#[test]
+fn an_agent_published_while_sharing_takes_the_hue_the_interface_draws_its_key_with() {
+    assert_eq!(key_hue("agent:local-helper"), 125);
+    assert_eq!(key_hue("agent:fedcba9876543210fedcba9876543210"), 149);
+    assert_eq!(key_hue("é😀"), 252, "the hue folds UTF-16 code units");
+}
+
+/// The local agent id numbered `n`, in the shape a roster accepts.
+fn roster_agent(n: u32) -> String {
+    format!("agent:{n:032x}")
+}
+
+#[tokio::test]
+async fn sharing_publishes_the_sharers_roster_agents_up_to_the_cap() {
+    let pool = migrated_memory_pool().await;
+    shared_space(&pool).await;
+    sqlx::query(
+        "INSERT INTO projects (id, name, created_at, updated_at)
+         VALUES ('p', 'p', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let owner = person(1);
+    let total = u32::try_from(MAX_PUBLISHED_AGENTS_PER_PERSON).unwrap() + 2;
+    for n in 0..total {
+        let id = roster_agent(n);
+        local_agent(&pool, &id).await;
+        ganbaru_projects::agents::add_project_agent(&pool, "p", &id, None)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE chat_participants SET archived_at = '2026-01-02T00:00:00Z' WHERE id = ?")
+        .bind(roster_agent(0))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let chosen = roster_agents_to_publish(&pool, &owner, "p").await.unwrap();
+    let expected: Vec<String> = (1..=8).map(roster_agent).collect();
+    assert_eq!(
+        chosen, expected,
+        "an archived agent stays out and the cap keeps the oldest on the roster"
+    );
+    let mut conn = pool.acquire().await.unwrap();
+    ganbaru_projects::carry_agents_into_space(&mut conn, "p", &owner.contact_id(), &chosen)
+        .await
+        .unwrap();
+    drop(conn);
+    assert!(
+        roster_agents_to_publish(&pool, &owner, "p")
+            .await
+            .unwrap()
+            .is_empty(),
+        "agents already carried fill the cap"
+    );
+
+    for _ in 0..2 {
+        let published = publish_founded_project_agents(&pool, &space(), &owner, "p")
+            .await
+            .unwrap();
+        assert_eq!(published, chosen.len());
+    }
+    let mut rows: Vec<(String, String, i64, String, String)> = sqlx::query_as(
+        "SELECT agent_id, name, hue, provider_label, person_id FROM collaboration_space_agents",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    rows.sort();
+    let mut expected: Vec<(String, String, i64, String, String)> = chosen
+        .iter()
+        .map(|local| {
+            (
+                published_agent_key(&owner.contact_id(), local).unwrap(),
+                "Helper".to_string(),
+                key_hue(local),
+                "Codex CLI".to_string(),
+                owner.contact_id(),
+            )
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(rows, expected, "publishing again changes nothing");
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM collaboration_agent_grants")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(grants, 0, "a share publishes with no grants");
 }

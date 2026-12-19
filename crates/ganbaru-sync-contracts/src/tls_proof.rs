@@ -8,7 +8,7 @@
 //! member cannot claim another device's fingerprint.
 //!
 //! Device TLS identities are ECDSA P-256 keys in self-signed certificates, the key type the
-//! handoff pairing identity and the server identity generate. A certificate with any other key
+//! pairing identity and the server identity generate. A certificate with any other key
 //! type is refused rather than read loosely.
 
 use crate::bounds::{MAX_TLS_CERTIFICATE_BYTES, MAX_TLS_PROOF_SIGNATURE_BYTES};

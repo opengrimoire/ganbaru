@@ -11,6 +11,7 @@ pub mod process;
 
 pub mod agent_preferences;
 mod claude;
+mod cli_changelog;
 mod cli_install;
 pub mod cli_updates;
 mod codex;

@@ -12,9 +12,14 @@ export function orderedGeneratedSounds(definitions: readonly MusicSoundscapeDefi
 
 /**
  * Compact option for soundscapes and layers: icon at the left and only as wide as its name, in the surrounding text
- * size. Pair it with `bg-primary/10` while the option is playing or picked.
+ * size. Pair it with {@link soundscapeChipBackground}.
  */
-export const SOUNDSCAPE_CHIP_CLASS = "inline-flex h-8 min-w-0 max-w-full items-center gap-2 rounded-floating-item px-2 transition-colors hover:bg-accent/70 disabled:opacity-50";
+export const SOUNDSCAPE_CHIP_CLASS = "inline-flex h-8 min-w-0 max-w-full items-center gap-2 rounded-floating-item px-2 transition-colors disabled:opacity-50";
+
+/** Background of a soundscape option: a steady tint while it is playing or picked, and a hover highlight otherwise. */
+export function soundscapeChipBackground(selected: boolean): string {
+  return selected ? "bg-primary/10" : "hover:bg-accent/70";
+}
 
 /** Icon a layer added from a file starts with until the listener picks another. */
 export const NEW_LAYER_ICON = "lucide:file-music";

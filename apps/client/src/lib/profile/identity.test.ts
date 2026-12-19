@@ -6,6 +6,7 @@ import {
   PROFILE_IMAGE_DEFAULT_CROP,
   PROFILE_IMAGE_MAX_ZOOM,
   profileImageCropFromDrag,
+  profileImageCropFromPinch,
   profileImageCropLayout,
   profileImageCropsEqual,
   profileImageCropWithZoom,
@@ -102,6 +103,46 @@ describe("profile image crop", () => {
     expect(profileImageCropWithZoom(PROFILE_IMAGE_DEFAULT_CROP, 0.2, SQUARE).zoom).toBe(1);
     expect(profileImageCropWithZoom(PROFILE_IMAGE_DEFAULT_CROP, 99, SQUARE).zoom).toBe(PROFILE_IMAGE_MAX_ZOOM);
     expect(profileImageCropWithZoom({ x: 0.85, y: 0.15, zoom: 4 }, 2, SQUARE)).toEqual({ x: 0.75, y: 0.25, zoom: 2 });
+  });
+
+  it("zooms around the point between two fingers", () => {
+    const start = [{ x: 0.65, y: 0.75 }, { x: 0.85, y: 0.75 }] as const;
+    const spread = [{ x: 0.55, y: 0.75 }, { x: 0.95, y: 0.75 }] as const;
+    const zoomed = profileImageCropFromPinch(PROFILE_IMAGE_DEFAULT_CROP, start, spread, SQUARE);
+    expect(zoomed.zoom).toBeCloseTo(2);
+    expect(zoomed.x).toBeCloseTo(0.625);
+    expect(zoomed.y).toBeCloseTo(0.625);
+
+    const back = profileImageCropFromPinch(zoomed, spread, start, SQUARE);
+    expect(back.zoom).toBeCloseTo(1);
+    expect(back.x).toBeCloseTo(0.5);
+    expect(back.y).toBeCloseTo(0.5);
+  });
+
+  it("moves the image with two fingers that keep their distance", () => {
+    const moved = profileImageCropFromPinch(
+      { x: 0.5, y: 0.5, zoom: 2 },
+      [{ x: 0.2, y: 0.5 }, { x: 0.6, y: 0.5 }],
+      [{ x: 0.4, y: 0.3 }, { x: 0.8, y: 0.3 }],
+      SQUARE,
+    );
+    expect(moved.zoom).toBeCloseTo(2);
+    expect(moved.x).toBeCloseTo(0.4);
+    expect(moved.y).toBeCloseTo(0.6);
+  });
+
+  it("keeps a pinch inside the zoom range and the image edges", () => {
+    const near = [{ x: 0.45, y: 0.5 }, { x: 0.55, y: 0.5 }] as const;
+    const far = [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }] as const;
+    expect(profileImageCropFromPinch(PROFILE_IMAGE_DEFAULT_CROP, near, far, SQUARE))
+      .toEqual({ x: 0.5, y: 0.5, zoom: PROFILE_IMAGE_MAX_ZOOM });
+    expect(profileImageCropFromPinch({ x: 0.8, y: 0.2, zoom: 2 }, far, near, SQUARE)).toEqual({ x: 0.5, y: 0.5, zoom: 1 });
+  });
+
+  it("keeps the zoom when both fingers start on the same point", () => {
+    const point = { x: 0.5, y: 0.5 };
+    expect(profileImageCropFromPinch(PROFILE_IMAGE_DEFAULT_CROP, [point, point], [{ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }], SQUARE))
+      .toEqual(PROFILE_IMAGE_DEFAULT_CROP);
   });
 
   it("recognizes the default crop", () => {

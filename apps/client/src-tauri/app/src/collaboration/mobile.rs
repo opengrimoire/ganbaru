@@ -9,8 +9,10 @@
 //!   the accepting device drives or leaves the join.
 //! - Access changes, removal, withdrawal, sharing, stopping, and ownership transfer queue a
 //!   space proposal, and only the desktop sync service takes space proposals.
-//! - Creating a private channel or opening a direct conversation founds a child space and
-//!   signs admissions with the desktop device key that anchors the project's space.
+//! - Creating a private channel or opening a direct conversation directly founds a child space
+//!   and signs admissions with a desktop device key, and finishing or discarding a setup acts on
+//!   rows held on that desktop. A phone records a start instead, which one of the person's
+//!   desktops founds.
 //! - Invitation notices are claimed and shown only on a desktop. The phone receives no
 //!   invitation itself, and claiming here would mark invitations announced that no
 //!   notification showed.
@@ -41,10 +43,17 @@ fn refusal(command: &str) -> CollaborationError {
 desktop_only!(
     /// Creating the person mailbox.
     collaboration_create_mailbox,
+    /// Creating the person mailbox on the vault's relay.
+    collaboration_create_mailbox_on_vault_relay,
+    /// Reading whether the vault's relay can hold the person mailbox, which only the desktop
+    /// mailbox setup asks.
+    collaboration_vault_relay,
     /// Accepting a received invitation.
     collaboration_accept,
     /// Leaving a joined space.
     collaboration_leave,
+    /// Sending a lapsed people change again.
+    collaboration_send_lapsed_again,
     /// Changing a member's access.
     collaboration_set_access,
     /// Founding a restricted child space.
@@ -63,6 +72,13 @@ desktop_only!(
     collaboration_stop_sharing,
     /// Creating a private channel, which founds a child space and signs admissions.
     collaboration_create_private_channel,
+    /// Making a person of a private channel an admin or taking admin away.
+    collaboration_set_channel_admin,
+    /// Leaving a private channel, which may name its next admin.
+    collaboration_leave_private_channel,
+    /// Listing the private channels whose last admin leaving the project would leave without
+    /// one, which only matters to a leave this build refuses.
+    collaboration_leave_blockers,
     /// Opening a direct conversation, which may found a child space and sign an admission.
     collaboration_open_direct_conversation,
     /// Finishing a private conversation's setup, which may found a child space and sign admissions.
@@ -87,6 +103,10 @@ desktop_only!(
     collaboration_scope_codes,
     /// Revoking a code, which only the issuing desktop may do.
     collaboration_revoke_code,
+    /// Changing what a code offers, which only the issuing desktop keeps.
+    collaboration_set_code_access,
+    /// Changing when a code stops working, which only the issuing desktop keeps.
+    collaboration_set_code_expiry,
     /// Withdrawing an ownership offer, which only a desktop sends.
     collaboration_withdraw_transfer,
     /// Listing redeemed codes that wait, which only a desktop redeems.

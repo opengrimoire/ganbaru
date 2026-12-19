@@ -5,12 +5,12 @@ use super::{Client, Relay, issue_token, refusal, start_relay};
 use crate::server::ConnectionLimits;
 use crate::store::RetentionPolicy;
 use crate::tests::{access, admin, space_id};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_ADMIN_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN, RelayAdminCommand,
     RelayAuthorizedClaim, RelayBinding, RelayRefusalCode, RelayRequest, RelayResponse,
     encode_relay_bytes,
 };
-use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, SpaceId};
 
 const VAULT: u8 = 1;
 const SHARED: u8 = 2;

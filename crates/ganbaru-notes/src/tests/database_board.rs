@@ -200,6 +200,7 @@ fn board_database_view_groups_filters_sorts_and_moves_rows() {
             None,
             None,
             NoteDataSourceBoardViewUpdate {
+                people_names: Default::default(),
                 filter: vec![
                     serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                         "property_id": "title", "condition": "contains", "value": "a"

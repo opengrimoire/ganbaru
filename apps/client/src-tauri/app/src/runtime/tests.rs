@@ -45,12 +45,14 @@ fn mobile_runtime_registers_portable_core_commands() {
         "notes::conflicts::notes_preview_mismatched_value",
         "notes::conflicts::notes_settle_mismatched_value",
         "notes::notes_load_workspace_shell",
+        "notes::notes_count_project_pages",
         "notes::notes_toggle_comment_reaction",
         "notes::notes_set_comment_thread_muted",
         "notes::notes_get_page_notification_settings",
         "notes::notes_set_page_notification_level",
         "notes::notes_get_data_source_row_page_context",
         "notes::notes_list_mention_scope",
+        "notes::notes_list_recent_mentions",
         "pomodoro::focus_device_activity",
         "pomodoro::native_runtime::focus_snapshot",
         "pomodoro::native_runtime::focus_command",
@@ -67,6 +69,10 @@ fn mobile_runtime_registers_portable_core_commands() {
         "music::session::runtime::music_session_unsubscribe",
         "quick_notes::quick_notes_list",
         "quick_notes::quick_notes_purge_expired_trash",
+        "quick_notes::quick_notes_save_checklist",
+        "quick_notes::quick_notes_add_reminder",
+        "quick_notes::quick_notes_remove_reminder",
+        "quick_notes::quick_notes_upcoming_reminders",
         "quick_notes::quick_notes_update_tag",
         "quick_notes::quick_notes_reorder_tag",
         "quick_notes::quick_notes_delete_tag",
@@ -74,12 +80,15 @@ fn mobile_runtime_registers_portable_core_commands() {
         "quick_notes::quick_notes_resolve_conflict",
         "quick_notes::quick_notes_import_image",
         "quick_notes::quick_notes_read_image",
+        "quick_notes::quick_notes_import_recording",
+        "quick_notes::quick_notes_read_recording",
         "quick_notes::quick_notes_download_image",
         "crate::sync::commands::sync_status",
         "crate::sync::commands::sync_subscribe",
         "crate::sync::commands::sync_unsubscribe",
         "crate::sync::commands::sync_now",
         "crate::sync::commands::sync_set_foreground",
+        "notifications::notifications_save_phone_labels",
         "crate::sync::commands::sync_set_paused",
         "crate::sync::commands::sync_recovery_list",
         "crate::sync::commands::sync_recovery_restore",
@@ -100,10 +109,12 @@ fn mobile_runtime_registers_portable_core_commands() {
         "vault::vault_pick_and_write_recovery_kit",
         "contacts::contacts_list",
         "contacts::contacts_decode_card_qr",
+        "crate::view_snapshot::view_snapshot",
         "themes::themes_load_all",
         "music::session::runtime::music_session_command",
         "music::library::commands::music_library_playlist_summaries",
         "music::root_bindings::music_local_root_bindings",
+        "music::root_bindings::music_local_root_devices",
         "music::path_authority::music_confirm_local_sources",
         "profile_images::profile_image_asset_data_url",
         "profile_images::profile_image_save_data_url",
@@ -133,7 +144,12 @@ fn mobile_runtime_registers_portable_core_commands() {
         "crate::sync::server_join::sync_decode_server_qr",
         "crate::sync::server_join::sync_join_through_server",
         "crate::sync::server_join::sync_recover_through_server",
+        "navigation::navigation_search_open",
+        "navigation::navigation_search_update",
+        "navigation::navigation_search_query",
+        "navigation::navigation_search_close",
         "chat::channels::chat_list_navigation_channels",
+        "chat::channels::chat_search_reference_items",
         "chat::conflicts::chat_conflicts",
         "chat::conflicts::chat_resolve_conflict",
         "chat::provenance::chat_message_provenance",
@@ -146,10 +162,17 @@ fn mobile_runtime_registers_portable_core_commands() {
         "chat::organization::chat_read_channel_page",
         "chat::organization::direct::chat_read_direct_conversation_page",
         "chat::organization::direct::chat_post_direct_message",
+        "chat::organization::direct::chat_schedule_direct_message",
+        "chat::organization::direct::chat_list_scheduled_direct_messages",
         "chat::organization::direct::chat_set_direct_conversation_read",
+        "chat::organization::message_edits::chat_edit_message",
+        "chat::organization::message_edits::chat_delete_message",
+        "chat::organization::reactions::chat_toggle_message_reaction",
+        "chat::organization::people::chat_list_conversation_people",
         "chat::organization::chat_read_reply_thread_page",
         "chat::organization::chat_cancel_assignment",
         "chat::organization::chat_list_assignment_inputs",
+        "chat::organization::notices::chat_list_personal_notices",
         "chat::organization::chat_list_review_queue",
         "chat::organization::chat_edit_assignment_input",
         "chat::organization::chat_cancel_assignment_input",
@@ -163,6 +186,36 @@ fn mobile_runtime_registers_portable_core_commands() {
         assert!(
             MOBILE_RUNTIME.contains(command),
             "missing mobile command {command}"
+        );
+    }
+}
+
+#[test]
+fn mobile_runtime_answers_every_soundscape_command() {
+    for command in [
+        "music::music_pick_soundscape_file",
+        "music::library::commands::music_library_soundscapes",
+        "music::library::commands::music_library_soundscape_presets",
+        "music::library::commands::music_library_upsert_soundscape_preset",
+        "music::library::commands::music_library_remove_soundscape_preset",
+        "music::library::commands::music_library_set_soundscape_preset_level",
+        "music::library::commands::music_library_upsert_soundscape",
+        "music::library::commands::music_library_remove_soundscape",
+        "music::library::commands::music_library_soundscape_state",
+        "music::library::commands::music_library_update_soundscape_state",
+        "music::soundscape::music_soundscape_start",
+        "music::soundscape::music_soundscape_pause",
+        "music::soundscape::music_soundscape_resume",
+        "music::soundscape::music_soundscape_stop",
+        "music::soundscape::music_soundscape_set_preset_level",
+        "music::soundscape::music_soundscape_set_levels",
+        "music::soundscape::music_soundscape_recover",
+        "music::soundscape::music_soundscape_snapshot",
+        "music::soundscape_service::music_soundscape_watch",
+    ] {
+        assert!(
+            MOBILE_RUNTIME.contains(command),
+            "missing mobile soundscape command {command}"
         );
     }
 }
@@ -201,15 +254,19 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "distractions::android::distractions_mobile_list_usage_samples",
         "notifications::desktop::show_chat_notification",
         "notifications::desktop::show_event_notification",
+        "notifications::desktop::show_list_notification",
         "notifications::desktop::show_project_task_notification",
+        "notifications::desktop::show_quick_note_notification",
         "projects::task_commands::projects_list_upcoming_task_reminders",
-        "soundscape::",
         "contacts::contacts_save_card_image",
         "tray::",
-        "updates::",
+        "updates::updater_install_context",
+        "updates::updates_check",
+        "updates::updates_install",
+        "updates::updates_install_package",
         "benchmark::",
         "vault::vault_pick_create",
-        "vault::handoff::handoff_respond_enrollment",
+        "sync::lan::sync_respond_enrollment",
         "notes::notes_pick_",
         "notes::working_markdown::",
         "notes::notes_import_notion_export_folder",
@@ -220,16 +277,10 @@ fn mobile_runtime_excludes_desktop_only_commands() {
         "projects::icons::projects_icon_pick_image_file",
         "projects::icons::projects_icon_download_image_url",
         "projects::icons::projects_icon_asset_path",
-        "music::music_pick_soundscape_file",
-        "music::media_server::music_register_artwork_asset",
+        "music::media_server::music_register_track_artwork",
         "music::music_reveal_local_file",
         "music::library::commands::music_library_create_relink_plan",
         "music::library::commands::music_library_preview_item_repair",
-        "music::library::commands::music_library_soundscapes",
-        "music::library::commands::music_library_soundscape_presets",
-        "music::library::commands::music_library_upsert_soundscape_preset",
-        "music::library::commands::music_library_remove_soundscape_preset",
-        "music::library::commands::music_library_set_soundscape_preset_level",
     ] {
         assert!(
             !MOBILE_RUNTIME.contains(command),
@@ -240,7 +291,7 @@ fn mobile_runtime_excludes_desktop_only_commands() {
 
 #[test]
 fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_only_ones() {
-    const ON_MOBILE: [&str; 13] = [
+    const ON_MOBILE: [&str; 17] = [
         "crate::collaboration::commands::collaboration_mailbox",
         "crate::collaboration::commands::collaboration_invitations",
         "crate::collaboration::commands::collaboration_decline",
@@ -248,6 +299,10 @@ fn mobile_runtime_answers_every_collaboration_command_and_refuses_the_desktop_on
         "crate::collaboration::scoped::collaboration_scope_access",
         "crate::collaboration::scoped::collaboration_share_summary",
         "crate::collaboration::private_chat::collaboration_private_conversations",
+        "crate::collaboration::private_chat::starts::collaboration_start_direct_conversation",
+        "crate::collaboration::private_chat::starts::collaboration_start_private_channel",
+        "crate::collaboration::private_chat::starts::collaboration_retry_private_start",
+        "crate::collaboration::private_chat::starts::collaboration_discard_private_start",
         "crate::collaboration::agent_grants::collaboration_agent_access",
         "crate::collaboration::agent_grants::collaboration_agent_grants",
         "crate::collaboration::agent_grants::collaboration_publish_agent",
@@ -582,6 +637,6 @@ fn desktop_runtime_starts_the_chat_usage_summary_flush() {
 fn desktop_runtime_starts_the_chat_provider_status_publisher() {
     assert!(
         DESKTOP_RUNTIME.contains("chat::provider_status::start(app.handle());"),
-        "linked phones see this desktop's providers only while the publish loop runs"
+        "enrolled phones see this desktop's providers only while the publish loop runs"
     );
 }

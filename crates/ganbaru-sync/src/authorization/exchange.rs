@@ -1,5 +1,5 @@
 //! Record exchange: the pages, lookups, and admissions that move the authorization record store
-//! between linked devices ahead of the operation lanes.
+//! between enrolled devices ahead of the operation lanes.
 //!
 //! Which envelopes a page carries first, and how fast a peer may send them, is device-local
 //! transport policy: it reads the local selection, but no authority rule reads it back. A page
@@ -75,7 +75,7 @@ impl RecordClass {
 /// What a stored envelope is to the record store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordRole {
-    /// A kind 4 authorization record.
+    /// An authorization record.
     Record,
     /// A genesis envelope, which carries a writer certificate.
     Certificate,

@@ -103,69 +103,68 @@ fn schema_creates_project_custom_emojis() {
 }
 
 #[test]
-fn project_icons_require_their_size_only_for_managed_files() {
+fn project_images_need_a_managed_file_with_its_size_and_a_bounded_crop() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let reference = format!("asset:project-icons/{ICON_FILE}");
-        sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, icon_byte_size, order_key)
-             VALUES ('group-1', 'Work', ?, 64, 'a0')",
-        )
-        .bind(&reference)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        for (icon, size) in [
-            (reference.as_str(), None),
-            (reference.as_str(), Some(0)),
-            (reference.as_str(), Some(3_145_729)),
-            ("lucide:folder", Some(64)),
+        let path = format!("project-icons/{ICON_FILE}");
+        for (table, columns, values) in [
+            (
+                "project_groups",
+                "id, name, order_key",
+                "'row-1', 'Work', 'a0'",
+            ),
+            ("projects", "id, name", "'row-1', 'Work'"),
         ] {
-            let result = sqlx::query(
-                "UPDATE project_groups SET icon = ?, icon_byte_size = ? WHERE id = 'group-1'",
-            )
-            .bind(icon)
-            .bind(size)
-            .execute(&pool)
-            .await;
-            assert!(result.is_err(), "{icon} {size:?}");
-        }
-        for (icon, size) in [
-            (reference.as_str(), Some(3_145_728)),
-            ("lucide:folder", None),
-        ] {
-            sqlx::query(
-                "UPDATE project_groups SET icon = ?, icon_byte_size = ? WHERE id = 'group-1'",
-            )
-            .bind(icon)
-            .bind(size)
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO {table} ({columns}) VALUES ({values})"
+            )))
             .execute(&pool)
             .await
             .unwrap();
+            let update = |set: String| {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE {table} SET {set} WHERE id = 'row-1'"
+                )))
+            };
+            for refused in [
+                format!("image_path = '{path}'"),
+                format!("image_path = '{path}', image_byte_size = 0"),
+                format!("image_path = '{path}', image_byte_size = 3145729"),
+                format!("image_path = 'asset:{path}', image_byte_size = 64"),
+                "image_byte_size = 64".to_string(),
+                "image_center_x = -1".to_string(),
+                "image_center_y = 10001".to_string(),
+                "image_zoom = 9999".to_string(),
+                "image_zoom = 40001".to_string(),
+                "image_enabled = 2".to_string(),
+                "icon_enabled = 2".to_string(),
+                "icon_enabled = NULL".to_string(),
+                format!("icon_name = '{}'", "a".repeat(65)),
+            ] {
+                let message = format!("{table} {refused}");
+                assert!(update(refused).execute(&pool).await.is_err(), "{message}");
+            }
+            for accepted in [
+                format!(
+                    "image_path = '{path}', image_byte_size = 3145728, image_center_x = 0,
+                     image_center_y = 10000, image_zoom = 40000, image_enabled = 0"
+                ),
+                "image_path = NULL, image_byte_size = NULL".to_string(),
+                "icon_name = 'rocket', icon_enabled = 1, image_enabled = 1".to_string(),
+            ] {
+                update(accepted).execute(&pool).await.unwrap();
+            }
         }
-
-        let missing_size = sqlx::query(
-            "INSERT INTO projects (id, name, icon)
-             VALUES ('project-1', 'Launch', ?)",
-        )
-        .bind(&reference)
-        .execute(&pool)
-        .await;
-        assert!(
-            missing_size.is_err(),
-            "a managed project icon needs its size"
-        );
     });
 }
 
 #[test]
-fn project_views_allow_merged_hosted_views_and_cascade_their_preferences() {
+fn project_views_allow_merged_content_views_and_cascade_their_preferences() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
-            "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group-1', 'Work', 'lucide:folder', 'a0');
-             INSERT INTO projects (id, name, icon) VALUES ('project-1', 'Launch', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
+            "INSERT INTO project_groups (id, name, order_key) VALUES ('group-1', 'Work', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
              INSERT INTO project_views (id, project_id, view_type, order_key) VALUES
                 ('view-list-a', 'project-1', 'list', 'a0'),
                 ('view-list-b', 'project-1', 'list', 'a1'),
@@ -223,50 +222,23 @@ fn project_views_allow_merged_hosted_views_and_cascade_their_preferences() {
 }
 
 #[test]
-fn migration_gives_seeded_projects_the_default_views_in_order_key_order() {
-    super::block_on(async {
-        let pool = migrated_memory_pool().await;
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, view_type FROM project_views
-             WHERE project_id = 'project-routine-learning'
-             ORDER BY order_key, id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            rows,
-            [
-                ("view-project-routine-learning-dashboard", "dashboard"),
-                ("view-project-routine-learning-list", "list"),
-                ("view-project-routine-learning-notes", "notes"),
-                ("view-project-routine-learning-chat", "chat"),
-            ]
-            .map(|(id, view_type)| (id.to_string(), view_type.to_string())),
-        );
-    });
-}
-
-#[test]
-fn fresh_vault_plans_the_seeded_learning_project_with_the_balanced_preset() {
+fn a_fresh_vault_holds_no_groups_and_no_projects() {
     super::block_on(async {
         let pool = unseeded_memory_pool().await;
-        let row: (String, Option<String>) = sqlx::query_as(
-            "SELECT default_pomodoro_mode, default_pomodoro_preset_key FROM projects
-             WHERE id = 'project-routine-learning'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(row, ("preset".to_string(), Some("balanced".to_string())));
-        let captures: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_capture")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(
-            captures, 0,
-            "an unseeded vault publishes the row when projects are seeded"
-        );
+        for table in [
+            "project_groups",
+            "projects",
+            "collaboration_placements",
+            "project_working_folders",
+            "chat_execution_environments",
+        ] {
+            let rows: i64 =
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(rows, 0, "{table}");
+        }
     });
 }
 
@@ -301,22 +273,21 @@ fn select_values_own_their_options_through_the_value_sync_key() {
              INSERT INTO project_custom_field_options (id, field_id, name, order_key)
              VALUES ('option-a', 'field-select', 'A', 'a0'), ('option-b', 'field-select', 'B', 'a1');
              INSERT INTO project_custom_field_values (task_id, field_id, sync_key)
-             VALUES ('task-1', 'field-select', 'pending:1');
+             VALUES ('task-1', 'field-select', 'value:final');
              INSERT INTO project_custom_field_option_values (value_key, ordinal, option_id)
-             VALUES ('pending:1', 0, 'option-b'), ('pending:1', 1, 'option-a');
-             UPDATE project_custom_field_values SET sync_key = 'value:final' WHERE sync_key = 'pending:1';",
+             VALUES ('value:final', 0, 'option-b'), ('value:final', 1, 'option-a');",
         )
         .execute(&pool)
         .await
         .unwrap();
-        let carried: Vec<(String, i64, String)> = sqlx::query_as(
+        let options: Vec<(String, i64, String)> = sqlx::query_as(
             "SELECT value_key, ordinal, option_id FROM project_custom_field_option_values ORDER BY ordinal",
         )
         .fetch_all(&pool)
         .await
         .unwrap();
         assert_eq!(
-            carried,
+            options,
             vec![
                 ("value:final".to_string(), 0, "option-b".to_string()),
                 ("value:final".to_string(), 1, "option-a".to_string()),
@@ -358,6 +329,55 @@ fn select_values_own_their_options_through_the_value_sync_key() {
 }
 
 #[test]
+fn person_values_own_their_entries_through_the_value_sync_key() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_project_with_task(&pool).await;
+        sqlx::raw_sql(
+            "INSERT INTO project_custom_fields (id, project_id, name, field_type, order_key)
+             VALUES ('field-person', 'project-1', 'Owner', 'person', 'a0');
+             INSERT INTO project_custom_field_values (task_id, field_id, sync_key)
+             VALUES ('task-1', 'field-person', 'value:final');
+             INSERT INTO project_custom_field_person_values (value_key, ordinal, person_id, name)
+             VALUES ('value:final', 0, NULL, 'Dana'), ('value:final', 1, 'person:x', NULL);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let entries: Vec<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT value_key, ordinal, person_id, name FROM project_custom_field_person_values
+             ORDER BY ordinal",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                ("value:final".to_string(), 0, None, Some("Dana".to_string())),
+                (
+                    "value:final".to_string(),
+                    1,
+                    Some("person:x".to_string()),
+                    None
+                ),
+            ]
+        );
+
+        sqlx::query("DELETE FROM project_custom_field_values WHERE sync_key = 'value:final'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let owned: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM project_custom_field_person_values")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(owned, 0);
+    });
+}
+
+#[test]
 fn project_tables_store_order_keys_and_exact_numbers() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
@@ -385,8 +405,8 @@ fn project_tables_store_order_keys_and_exact_numbers() {
 
 async fn insert_project_with_task(pool: &sqlx::SqlitePool) {
     sqlx::raw_sql(
-        "INSERT INTO project_groups (id, name, icon, order_key) VALUES ('group-1', 'Work', 'lucide:folder', 'a0');
-         INSERT INTO projects (id, name, icon) VALUES ('project-1', 'Launch', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
+        "INSERT INTO project_groups (id, name, order_key) VALUES ('group-1', 'Work', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-1', 'Launch'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0');
          INSERT INTO project_sections (id, project_id, name, order_key)
          VALUES ('section-1', 'project-1', 'Now', 'a0');
          INSERT INTO project_statuses (id, project_id, name, category, order_key)
@@ -426,7 +446,7 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
         let pool = migrated_memory_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group-folders', 'Folders', 'a0');
-             INSERT INTO projects (id, name) VALUES ('project-folders', 'Folders'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-folders', 'group-folders', 'a0');
+             INSERT INTO projects (id, name) VALUES ('project-folders', 'Folders'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-folders', 'group-folders', 'a0');
              INSERT INTO project_working_folders
                  (id, project_id, display_name, kind, managed_relative_path)
              VALUES ('working-folder:project-folders', 'project-folders', 'Folders', 'managed',
@@ -464,7 +484,7 @@ fn primary_working_folders_only_reference_projects_and_create_no_chat_rows() {
 
         let chat_rows_before = chat_row_count(&pool).await;
         sqlx::raw_sql(
-            "INSERT INTO projects (id, name) VALUES ('project-replicated', 'Replicated'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-replicated', 'group-folders', 'a1');
+            "INSERT INTO projects (id, name) VALUES ('project-replicated', 'Replicated'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-replicated', 'group-folders', 'a1');
              INSERT INTO project_primary_working_folders
                  (project_id, working_folder_id, created_at, updated_at)
              VALUES ('project-replicated', 'working-folder:not-yet-arrived',

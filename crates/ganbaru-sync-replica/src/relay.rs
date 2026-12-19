@@ -14,6 +14,7 @@ mod checkpoint;
 mod connection;
 pub(crate) mod epoch;
 pub mod head;
+mod hold;
 pub mod mailbox;
 pub(crate) mod proposal;
 mod settle;
@@ -24,18 +25,12 @@ pub use checkpoint::{RelayCheckpoint, fetch_relay_checkpoint};
 pub use connection::{
     Claimant, Connection, claim_space, claim_space_authorized, probe, remove_space,
 };
+pub use hold::{INCOMPATIBLE_HOLD_MS, RelayHold};
 
 use self::epoch::{CatchUpRead, CaughtUp, Registrable, RelayAdmins};
 use self::settle::{Settled, Unexplained};
 use crate::assets::AssetStore;
 use crate::records::RecordExchange;
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::SyncSeq;
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_AUTH_DOMAIN,
-    RELAY_EPOCH_DOMAIN, RELAY_PAGE_BYTES, RelayAdminCommand, RelayPushOutcome, RelayRefusalCode,
-    RelayRequest, RelayResponse, RelayWriterRange, decode_relay_bytes, encode_relay_bytes,
-};
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
     AuthorizationView, Engine, RelayKeys, SpaceContext, SpaceKeyHolder, StoreOutcome, StoreRefusal,
@@ -45,8 +40,16 @@ use ganbaru_sync_contracts::bounds::MAX_RELAY_ASSET_BYTES;
 use ganbaru_sync_contracts::ids::parse_hex;
 use ganbaru_sync_contracts::relay::MAX_RELAY_RECORD_BYTES;
 use ganbaru_sync_contracts::{
-    AdminKeyPair, AdminPublicKey, DeviceRole, Envelope, RelayAccessKeyPair, RelayAssetId,
-    ServerMode, SignedCertificate, SpaceId, VersionVector, WriterId,
+    AdminKeyPair, AdminPublicKey, DeviceRole, Envelope, OlderSide, RelayAccessKeyPair,
+    RelayAssetId, ServerMode, SignedCertificate, SpaceId, VersionVector, WriterId,
+};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::SyncSeq;
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_ADMIN_KEYS, MAX_RELAY_EPOCH_ENTRY_BYTES, MAX_RELAY_PAGE_RECORDS, RELAY_AUTH_DOMAIN,
+    RELAY_EPOCH_DOMAIN, RELAY_PAGE_BYTES, RelayAdminCommand, RelayPushOutcome, RelayRefusalCode,
+    RelayRequest, RelayResponse, RelayVersions, RelayWriterRange, check_relay_version,
+    decode_relay_bytes, encode_relay_bytes, relay_refusal_side,
 };
 use serde::Serialize;
 use sqlx::{Connection as _, SqliteConnection, SqlitePool};
@@ -158,6 +161,8 @@ pub struct RelayPass {
     pub problem: Option<RelayProblem>,
     /// The log text behind [`Self::problem`].
     pub detail: Option<String>,
+    /// The release version the relay reported when it accepted this pass, when it reported one.
+    pub server_version: Option<String>,
 }
 
 impl RelayPass {
@@ -177,8 +182,12 @@ pub enum RelayProblem {
     /// No relay address answered, the pinned certificate did not match, or the relay did not
     /// answer in time.
     Unreachable,
-    /// The relay speaks another protocol version; one side needs an update.
-    Incompatible,
+    /// The relay speaks an older protocol version than this build reads, so the relay needs an
+    /// update.
+    RelayNeedsUpdate,
+    /// The relay speaks a newer protocol version than this build reads, so this device needs an
+    /// update.
+    DeviceNeedsUpdate,
     /// The relay holds no space or mailbox with this id: it was never claimed or created, or it
     /// was removed.
     NotClaimed,
@@ -232,10 +241,12 @@ pub enum RelayProblem {
 }
 
 impl RelayProblem {
-    /// The problem a relay refusal reports.
+    /// The problem a relay refusal reports. A version refusal carries the relay's window and
+    /// maps through [`Self::of_version_refusal`]; its bare code says nothing about which side
+    /// needs an update.
     fn of_refusal(code: RelayRefusalCode) -> Self {
         match code {
-            RelayRefusalCode::Version => Self::Incompatible,
+            RelayRefusalCode::Version => Self::Refused,
             RelayRefusalCode::UnknownSpace | RelayRefusalCode::UnknownMailbox => Self::NotClaimed,
             RelayRefusalCode::SpaceExists | RelayRefusalCode::MailboxExists => Self::AlreadyClaimed,
             RelayRefusalCode::Token => Self::SetupCodeRefused,
@@ -261,12 +272,40 @@ impl RelayProblem {
         }
     }
 
+    /// The problem of a version refusal from a relay that reads `supported`.
+    pub fn of_version_refusal(supported: RelayVersions) -> Self {
+        match relay_refusal_side(supported) {
+            OlderSide::Local => Self::DeviceNeedsUpdate,
+            OlderSide::Remote => Self::RelayNeedsUpdate,
+        }
+    }
+
+    /// The problem of a relay that answered with `version`, `None` when this build reads it.
+    pub fn of_answered_version(version: u16) -> Option<Self> {
+        check_relay_version(version)
+            .err()
+            .map(|gap| match gap.older() {
+                OlderSide::Local => Self::DeviceNeedsUpdate,
+                OlderSide::Remote => Self::RelayNeedsUpdate,
+            })
+    }
+
+    /// Which side a version problem asks to update, `None` for any other problem.
+    pub fn older_side(self) -> Option<OlderSide> {
+        match self {
+            Self::DeviceNeedsUpdate => Some(OlderSide::Local),
+            Self::RelayNeedsUpdate => Some(OlderSide::Remote),
+            _ => None,
+        }
+    }
+
     /// Whether a fault reporting this problem means the relay answered, so it counts as
     /// contact with the relay.
     pub fn relay_answered(self) -> bool {
         matches!(
             self,
-            Self::Incompatible
+            Self::RelayNeedsUpdate
+                | Self::DeviceNeedsUpdate
                 | Self::NotClaimed
                 | Self::AlreadyClaimed
                 | Self::SetupCodeRefused
@@ -427,6 +466,7 @@ impl RelaySession<'_> {
             }
         };
         pass.epoch = current;
+        pass.server_version = connection.server_version().map(str::to_string);
         self.pull_authorization(&mut connection, &keys, &relay, pass)
             .await?;
         // A removed device still holds the current credential until the rotation, so nothing new
@@ -1086,11 +1126,15 @@ async fn authenticate(
         RelayResponse::Authenticated {
             epoch: accepted,
             current_epoch,
+            server_version,
             ..
-        } if accepted == epoch => Ok(Authenticated::Session {
-            connection: Box::new(connection),
-            current: current_epoch,
-        }),
+        } if accepted == epoch => {
+            connection.server_version = server_version;
+            Ok(Authenticated::Session {
+                connection: Box::new(connection),
+                current: current_epoch,
+            })
+        }
         RelayResponse::Refused {
             code: RelayRefusalCode::UnknownEpoch,
             ..
@@ -1171,11 +1215,12 @@ async fn relay_admins(
     }
 }
 
-/// The admin set the relay keeps for the space: every live admin device's key and the recovery
-/// kit's admin key.
+/// The admin set the relay keeps for the space: every live admin device's key, the recovery
+/// kit's admin key, and the keys Chat channel desktops offered for a take.
 pub fn relay_admin_set(view: &AuthorizationView) -> BTreeSet<AdminPublicKey> {
     let mut keys = live_admin_keys(view);
     keys.insert(view.recovery_admin_key);
+    keys.extend(view.offered_admin_keys.iter().copied());
     keys
 }
 
@@ -1224,6 +1269,15 @@ fn vector_to_relay(vector: &VersionVector) -> Vec<SyncSeq> {
 
 fn unexpected(expected: &str, response: &RelayResponse) -> RelayError {
     match response {
+        RelayResponse::Refused {
+            code: RelayRefusalCode::Version,
+            message,
+            supported: Some(supported),
+            ..
+        } => RelayError::new(
+            RelayProblem::of_version_refusal(*supported),
+            format!("the relay refused this build's protocol version: {message}"),
+        ),
         RelayResponse::Refused { code, message, .. } => RelayError::new(
             RelayProblem::of_refusal(*code),
             format!("the relay refused the request ({code:?}): {message}"),
@@ -1284,6 +1338,7 @@ async fn begin(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+    use ganbaru_sync_network::protocol::relay::RELAY_PROTOCOL_VERSION;
 
     fn writer(byte: u8) -> WriterId {
         WriterId::from_bytes([byte; ganbaru_sync_contracts::ids::ID_BYTES])
@@ -1321,9 +1376,29 @@ mod unit_tests {
 
     #[test]
     fn relay_refusals_map_to_problems_and_count_as_contact() {
+        let newer_relay = RelayVersions {
+            minimum: RELAY_PROTOCOL_VERSION + 1,
+            current: RELAY_PROTOCOL_VERSION + 1,
+        };
         assert_eq!(
-            RelayProblem::of_refusal(RelayRefusalCode::Version),
-            RelayProblem::Incompatible
+            RelayProblem::of_version_refusal(newer_relay),
+            RelayProblem::DeviceNeedsUpdate
+        );
+        let older_relay = RelayVersions {
+            minimum: RELAY_PROTOCOL_VERSION - 1,
+            current: RELAY_PROTOCOL_VERSION - 1,
+        };
+        assert_eq!(
+            RelayProblem::of_version_refusal(older_relay),
+            RelayProblem::RelayNeedsUpdate
+        );
+        assert_eq!(
+            RelayProblem::of_answered_version(RELAY_PROTOCOL_VERSION + 1),
+            Some(RelayProblem::DeviceNeedsUpdate)
+        );
+        assert_eq!(
+            RelayProblem::of_answered_version(RELAY_PROTOCOL_VERSION),
+            None
         );
         assert_eq!(
             RelayProblem::of_refusal(RelayRefusalCode::Token),

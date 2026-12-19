@@ -5,8 +5,9 @@ export interface ProjectIconAsset {
   relativePath: string;
 }
 
-export async function pickProjectIconImageFile(): Promise<ProjectIconAsset | null> {
-  return invoke<ProjectIconAsset | null>("projects_icon_pick_image_file");
+/** Open the desktop image picker under `title` and copy the selection into managed project icons. */
+export async function pickProjectIconImageFile(title: string): Promise<ProjectIconAsset | null> {
+  return invoke<ProjectIconAsset | null>("projects_icon_pick_image_file", { title });
 }
 
 export async function saveProjectIconImageDataUrl(dataUrl: string): Promise<ProjectIconAsset> {

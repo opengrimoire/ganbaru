@@ -1,9 +1,41 @@
 use super::helpers::{
-    insert_default_channel, load_project_chat_graph, migrated_memory_pool, unseeded_memory_pool,
+    insert_default_channel, insert_learning_project, load_project_chat_graph, migrated_memory_pool,
+    unseeded_memory_pool,
 };
 use sqlx::{AssertSqlSafe, Row};
 
 const NOW: &str = "2026-07-20T12:00:00Z";
+
+#[test]
+fn the_default_channel_archives_but_keeps_its_name_and_flag() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        let (_, channel_id) = insert_default_channel(&pool).await;
+        for archived_at in [Some(NOW), None] {
+            sqlx::query("UPDATE chat_channels SET archived_at = ? WHERE id = ?")
+                .bind(archived_at)
+                .bind(&channel_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for change in ["name = 'lobby'", "is_default = 0"] {
+            let error = sqlx::query(AssertSqlSafe(format!(
+                "UPDATE chat_channels SET {change} WHERE id = ?"
+            )))
+            .bind(&channel_id)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("The default Chat channel is protected"),
+                "{change}: {error}"
+            );
+        }
+    });
+}
 
 async fn insert_project(pool: &sqlx::SqlitePool) {
     sqlx::query(
@@ -13,7 +45,7 @@ async fn insert_project(pool: &sqlx::SqlitePool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, name) VALUES ('project-1', 'Ganbaru'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
+        "INSERT INTO projects (id, name) VALUES ('project-1', 'Ganbaru'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a0')",
     )
     .execute(pool)
     .await
@@ -75,41 +107,19 @@ async fn insert_thread(
 }
 
 #[test]
-fn built_in_projects_have_one_protected_managed_working_folder() {
+fn the_managed_working_folder_of_a_project_is_protected() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let projects: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let managed: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM project_working_folders WHERE kind = 'managed' AND archived_at IS NULL",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(managed, projects);
-        let invalid_paths: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM project_working_folders AS folders
-             LEFT JOIN project_managed_folder_locations AS locations
-                 ON locations.working_folder_id = folders.id
-             WHERE folders.kind = 'managed'
-               AND (locations.folder_name IS NULL
-                    OR folders.managed_relative_path != ('projects/' || locations.folder_name))",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(invalid_paths, 0);
+        insert_learning_project(&pool).await;
         let archive = sqlx::query(
-            "UPDATE project_working_folders SET archived_at = ? WHERE id = 'working-folder-routine-learning'",
+            "UPDATE project_working_folders SET archived_at = ? WHERE id = 'working-folder:project-learning'",
         )
         .bind(NOW)
         .execute(&pool)
         .await;
         assert!(archive.is_err());
         let delete = sqlx::query(
-            "DELETE FROM project_working_folders WHERE id = 'working-folder-routine-learning'",
+            "DELETE FROM project_working_folders WHERE id = 'working-folder:project-learning'",
         )
         .execute(&pool)
         .await;
@@ -212,6 +222,7 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
             "chat_scheduled_message_references",
             "project_primary_working_folders",
             "chat_communication_search_fts",
+            "chat_communication_search_rows",
             "idx_chat_threads_active_project",
             "idx_chat_threads_active_working_folder",
             "idx_chat_threads_archived",
@@ -276,6 +287,7 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
             "idx_chat_assignment_dispatch_jobs_ready",
             "idx_chat_scheduled_messages_device",
             "idx_chat_scheduled_messages_destination",
+            "idx_chat_scheduled_messages_direct_destination",
             "idx_chat_scheduled_message_attachment_references_attachment",
             "idx_chat_scheduled_message_attachment_references_digest",
             "idx_chat_communication_attachment_references_attachment",
@@ -343,30 +355,6 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
             }));
         }
 
-        let channel_columns = sqlx::query("SELECT name FROM pragma_table_info('chat_channels')")
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|row| row.get::<String, _>("name"))
-            .collect::<Vec<_>>();
-        for removed in [
-            "working_folder_id",
-            "provider_instance_id",
-            "model_selection_data",
-        ] {
-            assert!(
-                !channel_columns.iter().any(|column| column == removed),
-                "chat_channels.{removed} should not exist"
-            );
-        }
-        let legacy_sessions: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM sqlite_schema WHERE name = 'chat_channel_sessions'")
-                .fetch_optional(&pool)
-                .await
-                .unwrap();
-        assert_eq!(legacy_sessions, None);
-
         let promotion_columns = sqlx::query(
             "SELECT name, \"notnull\" AS required
              FROM pragma_table_info('chat_scratch_promotions')",
@@ -388,20 +376,9 @@ fn schema_creates_chat_tables_indexes_and_no_device_paths() {
 }
 
 #[test]
-fn fresh_vaults_seed_primary_folders_but_no_chat_conversations_or_pending_keys() {
+fn fresh_vaults_seed_no_chat_conversations() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let primary_folders: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM project_primary_working_folders")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(projects > 0);
-        assert_eq!(primary_folders, projects);
         // Default channels are created on demand with derived ids, so a fresh vault holds no
         // conversation rows whose random ids would duplicate across devices.
         for table in [
@@ -416,22 +393,6 @@ fn fresh_vaults_seed_primary_folders_but_no_chat_conversations_or_pending_keys()
                     .await
                     .unwrap();
             assert_eq!(rows, 0, "{table}");
-        }
-        for table in [
-            "chat_conversation_memberships",
-            "chat_agent_channel_memberships",
-            "chat_push_approvals",
-            "chat_remembered_approvals",
-            "chat_conversation_read_cursors",
-            "chat_reply_thread_read_cursors",
-        ] {
-            let pending: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
-                "SELECT count(*) FROM {table} WHERE sync_key GLOB 'pending:*'"
-            )))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(pending, 0, "{table}");
         }
     });
 }
@@ -526,15 +487,6 @@ fn standalone_agent_identity_is_inert_until_a_channel_adds_it() {
             ],
             "access and instructions live on the vault, project, and channel, not the agent"
         );
-        let access_state: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema WHERE name IN (
-                 'chat_agent_access_state', 'chat_agent_working_folder_grants'
-             )",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(access_state, None);
     });
 }
 
@@ -542,32 +494,6 @@ fn standalone_agent_identity_is_inert_until_a_channel_adds_it() {
 fn organizational_access_schema_has_one_authority_path_and_optional_native_targets() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
-        let legacy_authorization: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_schema
-             WHERE type = 'table' AND name = 'chat_assignment_authorization_decisions'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        let legacy_reference_tables: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM sqlite_schema
-             WHERE type = 'table' AND name IN (
-               'chat_participant_mentions',
-               'chat_communication_resource_references',
-               'chat_scheduled_message_resource_references'
-             )",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let membership_columns =
-            sqlx::query("SELECT name FROM pragma_table_info('chat_conversation_memberships')")
-                .fetch_all(&pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|row| row.get::<String, _>("name"))
-                .collect::<Vec<_>>();
         let thread_sql: String = sqlx::query_scalar(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'chat_threads'",
         )
@@ -581,18 +507,6 @@ fn organizational_access_schema_has_one_authority_path_and_optional_native_targe
         .await
         .unwrap();
 
-        assert_eq!(legacy_authorization, None);
-        assert_eq!(legacy_reference_tables, 0);
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "addressable")
-        );
-        assert!(
-            !membership_columns
-                .iter()
-                .any(|column| column == "approval_policy")
-        );
         assert!(thread_sql.contains("scratch_generation_id"));
         assert!(
             thread_sql.contains("working_folder_id IS NULL AND execution_environment_id IS NULL")
@@ -882,6 +796,74 @@ fn a_failed_scheduled_message_carries_its_error_for_local_writes() {
 }
 
 #[test]
+fn a_scheduled_message_names_one_channel_or_one_direct_conversation() {
+    super::block_on(async {
+        let pool = migrated_memory_pool().await;
+        insert_default_channel(&pool).await;
+        let (channel_id, project_id): (String, String) =
+            sqlx::query_as("SELECT id, project_id FROM chat_channels WHERE is_default = 1 LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        sqlx::query(
+            "INSERT INTO chat_conversations
+                (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+             VALUES ('direct-1', NULL, 'direct_message', ?1, ?1, ?1),
+                    ('discussion-1', ?2, 'task_discussion', ?1, ?1, ?1)",
+        )
+        .bind(NOW)
+        .bind(&project_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let insert = |id: &'static str, channel: Option<&str>, direct: Option<&'static str>| {
+            sqlx::query(
+                "INSERT INTO chat_scheduled_messages
+                    (id, client_command_id, channel_id, direct_conversation_id, request_data,
+                     scheduled_for, created_at, updated_at)
+                 VALUES (?1, ?1, ?2, ?3, '{}', ?4, ?5, ?5)",
+            )
+            .bind(id)
+            .bind(channel.map(str::to_string))
+            .bind(direct)
+            .bind("2026-08-03T15:00:00Z")
+            .bind(NOW)
+            .execute(&pool)
+        };
+
+        insert("to-channel", Some(&channel_id), None).await.unwrap();
+        insert("to-direct", None, Some("direct-1")).await.unwrap();
+        assert!(
+            insert("to-both", Some(&channel_id), Some("direct-1"))
+                .await
+                .is_err()
+        );
+        assert!(insert("to-neither", None, None).await.is_err());
+        let error = insert("to-discussion", None, Some("discussion-1"))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Scheduled direct message needs a direct conversation"),
+            "{error}"
+        );
+
+        sqlx::query("DELETE FROM chat_conversations WHERE id = 'direct-1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM chat_scheduled_messages WHERE id = 'to-direct'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(remaining, 0, "a removed conversation removes its schedules");
+    });
+}
+
+#[test]
 fn chat_workspace_schema_preserves_attachments_and_scopes_resources_to_threads() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
@@ -1036,9 +1018,10 @@ fn chat_workspace_schema_records_forks_worktrees_reviews_and_cleanup_failures() 
 fn chat_draft_schema_supports_plain_text_and_validates_rich_content() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
+        insert_learning_project(&pool).await;
         sqlx::query(
             "INSERT INTO chat_drafts (id, working_folder_id, text, updated_at)
-             VALUES ('draft-1', 'working-folder-routine-learning', 'Keep this', ?)",
+             VALUES ('draft-1', 'working-folder:project-learning', 'Keep this', ?)",
         )
         .bind(NOW)
         .execute(&pool)
@@ -1168,21 +1151,16 @@ fn chat_permission_columns_accept_only_current_modes() {
             .fetch_one(&pool)
             .await
             .unwrap();
-            for mode in [
-                "ask_for_approval",
-                "approve_for_me",
-                "full_access",
-                "custom",
-            ] {
-                assert!(sql.contains(mode), "{table} should accept {mode}");
-            }
-            assert!(
-                !sql.contains("supervised"),
-                "{table} should reject legacy modes"
+            assert_eq!(
+                sql.matches("safety_mode IN (").count(),
+                1,
+                "{table} should check its mode against one list"
             );
             assert!(
-                !sql.contains("auto_accept_edits"),
-                "{table} should reject legacy modes"
+                sql.contains(
+                    "safety_mode IN ('ask_for_approval', 'approve_for_me', 'full_access', 'custom')"
+                ),
+                "{table} should accept exactly the current modes"
             );
         }
     });
@@ -2255,7 +2233,7 @@ fn terminal_layouts_are_keyed_by_channel_and_folder_and_follow_both() {
     super::block_on(async {
         let pool = migrated_memory_pool().await;
         let (_, channel_id) = insert_default_channel(&pool).await;
-        insert_working_folder(&pool, "folder-docs", "project-routine-learning").await;
+        insert_working_folder(&pool, "folder-docs", "project-learning").await;
         let insert = |folder: &'static str| {
             sqlx::query(
                 "INSERT INTO chat_terminal_layouts (channel_id, working_folder_id, updated_at)
@@ -2265,7 +2243,7 @@ fn terminal_layouts_are_keyed_by_channel_and_folder_and_follow_both() {
             .bind(folder)
             .bind(NOW)
         };
-        insert("working-folder-routine-learning")
+        insert("working-folder:project-learning")
             .execute(&pool)
             .await
             .unwrap();
@@ -2316,7 +2294,7 @@ fn app_agent_settings_are_one_seeded_row_working_on_their_own_with_empty_instruc
         assert_eq!(row[0].get::<String, _>("id"), "vault");
         assert_eq!(row[0].get::<String, _>("agent_access"), "own");
         assert_eq!(row[0].get::<String, _>("agent_instructions"), "");
-        assert_eq!(row[0].get::<i64, _>("revision"), 2);
+        assert_eq!(row[0].get::<i64, _>("revision"), 1);
 
         assert!(
             sqlx::query(
@@ -2335,73 +2313,6 @@ fn app_agent_settings_are_one_seeded_row_working_on_their_own_with_empty_instruc
                 .is_err(),
             "the app scope always names a level"
         );
-    });
-}
-
-/// Version of the migration that moves an unsaved app access from ask to own.
-const OWN_BY_DEFAULT_MIGRATION: i64 = 20261120213144;
-
-#[test]
-fn the_own_default_moves_only_an_app_access_nobody_saved() {
-    super::block_on(async {
-        for (access, revision, seeded, expected, expected_revision, captures) in [
-            ("ask", 1, true, "own", 2, 1),
-            ("ask", 1, false, "own", 2, 0),
-            ("ask", 2, true, "ask", 2, 0),
-            ("read", 3, true, "read", 3, 0),
-            ("talk", 1, true, "talk", 1, 0),
-        ] {
-            let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect("sqlite::memory:")
-                .await
-                .unwrap();
-            crate::MIGRATOR
-                .run_to(OWN_BY_DEFAULT_MIGRATION - 1, &pool)
-                .await
-                .unwrap();
-            sqlx::query(
-                "UPDATE chat_agent_app_settings SET agent_access = ?, revision = ?
-                 WHERE id = 'vault'",
-            )
-            .bind(access)
-            .bind(revision)
-            .execute(&pool)
-            .await
-            .unwrap();
-            sqlx::query("DELETE FROM sync_capture")
-                .execute(&pool)
-                .await
-                .unwrap();
-            if seeded {
-                sqlx::query("INSERT INTO sync_seeded_tables (table_id) VALUES (357)")
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-            }
-            crate::run_migrations(&pool).await.unwrap();
-            let captured: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM sync_capture WHERE table_id = 357 AND row_key = 'vault'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                captured, captures,
-                "{access} at revision {revision}, seeded {seeded}"
-            );
-            let (stored, stored_revision): (String, i64) = sqlx::query_as(
-                "SELECT agent_access, revision FROM chat_agent_app_settings WHERE id = 'vault'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                (stored.as_str(), stored_revision),
-                (expected, expected_revision),
-                "{access} at revision {revision}"
-            );
-        }
     });
 }
 

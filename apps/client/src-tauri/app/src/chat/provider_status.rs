@@ -1,4 +1,4 @@
-//! Publishes what this desktop can run for its linked devices.
+//! Publishes what this desktop can run for its enrolled devices.
 //!
 //! The loop writes the shared status of each provider family configured here to the replicated
 //! provider status table every [`PROVIDER_STATUS_PUBLISH_SECONDS`], and shortly after the Chat

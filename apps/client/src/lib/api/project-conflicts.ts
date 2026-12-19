@@ -164,7 +164,7 @@ export async function loadProjectConflicts(projectId: string): Promise<ProjectCo
   }
 }
 
-/** Resolves a conflict on every linked device and returns the rows it changed. */
+/** Resolves a conflict on every enrolled device and returns the rows it changed. */
 export async function resolveProjectConflict(resolution: ProjectConflictResolution): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
   try {

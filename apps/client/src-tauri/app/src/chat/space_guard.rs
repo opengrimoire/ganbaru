@@ -13,9 +13,10 @@ use ganbaru_sync::Engine;
 use ganbaru_sync::manifest::scopes::Capability;
 use ganbaru_sync::manifest::vault::{
     chat::{CHANNELS_TABLE, CONVERSATIONS_TABLE},
-    projects::PROJECTS_TABLE,
+    notes::PAGES_TABLE,
+    projects::{PROJECTS_TABLE, TASKS_TABLE},
 };
-use ganbaru_sync::scope::{Home, Resolver, Unresolved};
+use ganbaru_sync::scope::{Home, Resolver, Unresolved, shared_ancestors};
 use ganbaru_sync_contracts::{SpaceId, TableId, chat_agents::participant_person};
 use sqlx::{SqliteConnection, SqlitePool};
 
@@ -205,9 +206,10 @@ pub(crate) async fn require_project_capability(
 
 /// Refuses a post into a shared space that names what no other person of the space can
 /// resolve or may read: a device-local or built-in agent, an execution environment of this
-/// device, or a channel outside the space. A person, a published agent, a channel of the same
-/// space, and working folder and workspace path references are allowed, as the write rules of
-/// the space allow them.
+/// device, or a channel, task, or Notes page outside the space and the spaces it descends from. A
+/// person, a published agent, a channel, task, or page of the same space or of an ancestor (the project channels a private channel
+/// or direct conversation sits under), and working folder and workspace path references are
+/// allowed, as the write rules of the space allow them.
 pub(crate) async fn require_shareable_references(
     pool: &SqlitePool,
     home: ConversationHome,
@@ -234,14 +236,35 @@ pub(crate) async fn require_shareable_references(
                     false,
                 ));
             }
-            ChatMessageReference::Channel { channel_id, .. }
-                if channel_home(pool, channel_id.as_str()).await? != Home::Space(space) =>
-            {
-                return Err(ChatError::new(
-                    ChatErrorCode::Permission,
-                    "Only channels of this shared space can be referenced here",
-                    false,
-                ));
+            ChatMessageReference::Channel { channel_id, .. } => {
+                require_reached_row(
+                    pool,
+                    space,
+                    CHANNELS_TABLE,
+                    channel_id.as_str(),
+                    "Only channels of this shared space or its project can be referenced here",
+                )
+                .await?;
+            }
+            ChatMessageReference::Task { task_id, .. } => {
+                require_reached_row(
+                    pool,
+                    space,
+                    TASKS_TABLE,
+                    task_id.as_str(),
+                    "Only tasks of this shared space or its project can be referenced here",
+                )
+                .await?;
+            }
+            ChatMessageReference::NotesPage { page_id, .. } => {
+                require_reached_row(
+                    pool,
+                    space,
+                    PAGES_TABLE,
+                    page_id.as_str(),
+                    "Only pages of this shared space or its project can be referenced here",
+                )
+                .await?;
             }
             _ => {}
         }
@@ -249,18 +272,86 @@ pub(crate) async fn require_shareable_references(
     Ok(())
 }
 
-/// The home of channel `channel_id`, or the personal space for a channel with no merge state.
-async fn channel_home(pool: &SqlitePool, channel_id: &str) -> ChatResult<Home> {
+/// Whether every person of shared space `space` may read rows homed in `target`: rows of the
+/// space itself or of a shared space it descends from, since a child space admits only people
+/// its parent admits and loses them when the parent removes them. A personal, pending, or
+/// unresolved home is never readable from a shared space.
+async fn space_reaches(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    target: Home,
+) -> ChatResult<bool> {
+    let Home::Space(target) = target else {
+        return Ok(false);
+    };
+    if target == space {
+        return Ok(true);
+    }
+    Ok(shared_ancestors(conn, space)
+        .await
+        .map_err(guard_error)?
+        .contains(&target))
+}
+
+/// Who may read a channel a message references, as judged from where the message is posted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReferenceAudience {
+    /// The message is posted in the personal space, so the referenced channel's memberships
+    /// decide who may read it.
+    Personal,
+    /// The channel lives in the message's shared space or one it descends from, so every person
+    /// who reads the message may read the channel.
+    Reached,
+    /// The channel lives outside the message's shared space and the spaces it descends from.
+    Outside,
+}
+
+/// Who may read conversation `source_conversation_id` when a message posted to conversation
+/// `destination_conversation_id` references it, read on `conn` so a caller inside a transaction
+/// reads its own snapshot.
+pub(crate) async fn reference_audience_on(
+    conn: &mut SqliteConnection,
+    destination_conversation_id: &str,
+    source_conversation_id: &str,
+) -> ChatResult<ReferenceAudience> {
+    let ConversationHome::Shared(space) =
+        conversation_home_on(conn, destination_conversation_id).await?
+    else {
+        return Ok(ReferenceAudience::Personal);
+    };
+    let source = match conversation_home_on(conn, source_conversation_id).await? {
+        ConversationHome::Personal => Home::Personal,
+        ConversationHome::Shared(source) => Home::Space(source),
+    };
+    Ok(if space_reaches(conn, space, source).await? {
+        ReferenceAudience::Reached
+    } else {
+        ReferenceAudience::Outside
+    })
+}
+
+/// The home of row `key` of table `table`, or the personal space for a row with no merge state.
+async fn row_home(pool: &SqlitePool, table: TableId, key: &str) -> ChatResult<Home> {
     let engine = Engine::vault();
     let mut conn = pool.acquire().await.map_err(guard_error)?;
-    resolve_unsealed(
-        &engine,
-        &mut conn,
-        &mut Resolver::new(),
-        CHANNELS_TABLE,
-        channel_id,
-    )
-    .await
+    resolve_unsealed(&engine, &mut conn, &mut Resolver::new(), table, key).await
+}
+
+/// Refuses a reference to row `key` of table `table` unless every person of shared space
+/// `space` may read it, with `refusal` as the error message.
+async fn require_reached_row(
+    pool: &SqlitePool,
+    space: SpaceId,
+    table: TableId,
+    key: &str,
+    refusal: &'static str,
+) -> ChatResult<()> {
+    let target = row_home(pool, table, key).await?;
+    let mut conn = pool.acquire().await.map_err(guard_error)?;
+    if space_reaches(&mut conn, space, target).await? {
+        return Ok(());
+    }
+    Err(ChatError::new(ChatErrorCode::Permission, refusal, false))
 }
 
 /// Refuses adding agent `agent_id` to a conversation in a shared space, where only people and

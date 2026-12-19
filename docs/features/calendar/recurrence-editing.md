@@ -1,8 +1,8 @@
 # Calendar recurrence editing
 
-**Status: Implemented.** Native preview, reviewed Save, creation, and Project bulk scheduling share one Rust boundary on desktop and Android; installed-app acceptance remains pending.
+**Status: Implemented.** Native preview, reviewed Save, creation, and Project bulk scheduling share one Rust boundary on desktop and Android. Installed-app acceptance is tracked in the [Calendar overview](README.md).
 
-Recurrence preview is a non-mutating projection of what Save would produce. It shows the visible calendar as it will look if the current draft and scope are saved, but never detaches, splits, deletes, archives, transfers sessions, or writes data before Save. The scope semantics themselves (`Only this`, `Following`, `All`, protection) are defined in [Recurrence model](recurrence.md).
+Recurrence preview shows the visible calendar as it will look if the user saves the current draft and scope. It never detaches, splits, deletes, archives, transfers sessions, or writes data before Save. [Recurrence model](recurrence.md) defines the scopes `Only this`, `Following`, and `All`, and protection.
 
 ## Product contract
 
@@ -12,15 +12,15 @@ Recurrence preview is a non-mutating projection of what Save would produce. It s
 - The selected occurrence stays visible unless the operation truly removes it.
 - Save commits the Calendar mutation and Pomodoro reference changes atomically.
 - After Save, the visible window refreshes from canonical persisted expansion. A preview or cache never becomes a second source of truth.
-- Preview contours refer only to rendered events and always clear on close or completion. A visually absent block never keeps an invisible hit area.
+- Preview contours refer only to rendered events and always clear on close or completion. A Calendar occurrence that is not visible never keeps an invisible hit area.
 
 ## Ownership
 
-The frontend owns the draft, immediate pointer feedback, and rendering. While native review runs, the selected card moves immediately over cached occurrences; this overlay makes no recurrence or protection decisions.
+The frontend owns the draft, immediate pointer feedback, and rendering. Its instant feedback during native review makes no recurrence or protection decisions.
 
-Rust owns expansion, scope and protection decisions, draft validation, the visible preview, and the atomic write. It accepts no frontend clock or execution evidence: acceptance time, the device date, and Focus history are read natively. Typed civil times carry their display zone separately from the event's home zone, and Rust resolves them without changing the home zone.
+Rust owns expansion, scope and protection decisions, draft validation, the visible preview, and the atomic write. It accepts no frontend clock or execution evidence, and reads acceptance time, the device date, and Focus history natively. Civil times from the editor carry their display zone, and Rust resolves them without changing the event's home zone.
 
-Why: protection decisions depend on recorded Focus history and the current time. Letting the frontend decide would allow a stale view or skewed clock to rewrite history.
+Why: protection decisions depend on recorded Focus history and the current time. A frontend decision would let a stale view or skewed clock rewrite history.
 
 ## Field operations
 
@@ -38,7 +38,9 @@ The selector appears only when the event belonged to a saved recurring series wh
 
 ## Preview
 
-Changes that affect recurrence meaning request a debounced native preview tagged with the edit generation; a stale result cannot replace a newer draft. Because previews never write, a failed preview retries silently a few times while its draft is current, and only a persistent failure shows a short notice with copyable details. The preview projects only the affected series and leaves other cached events untouched. Preview and committed results keep stable identities, and the selected occurrence is tracked by identity rather than geometry, since two overrides can share a displayed time.
+A change that affects recurrence meaning requests a debounced native preview, tagged with the edit generation. A stale result cannot replace a newer draft. Previews never write, so a failed preview retries silently a few times while its draft is current. Only a persistent failure shows a short notice with copyable details.
+
+The preview projects only the affected series and leaves other cached events untouched. Preview and committed results keep stable identities. The app tracks the selected occurrence by identity, not geometry, because two overrides can share a displayed time.
 
 Delete and archive previews use the same affected-set model: protected rows can keep their geometry while a contour explains that they will be archived.
 
@@ -50,17 +52,23 @@ Detach and split copy the complete event: alarms, attendees, categories, extende
 
 ## Retry and lost replies
 
-Every Save carries a retry identity bound to the complete request. A retry returns the recorded result without re-executing; reusing the identity with different intent fails. If the outcome is uncertain (lost reply, uncertain commit), the request stays unresolved and the UI offers Retry with the exact original request, even across panel close and Calendar remounts. Only an authorized receipt lookup can conclude that a request was never accepted; this lookup also works after the vault becomes read-only. A failed visible-window refresh after a confirmed Save does not repeat the write.
+Every Save carries a retry identity bound to the complete request. A retry returns the recorded result without running again, and reuse of the identity with different intent fails. When the outcome is uncertain, such as after a lost reply, the request stays unresolved. The UI then offers Retry with the exact original request, even after the panel closes or Calendar remounts. Only an authorized receipt lookup can conclude that a request was never accepted. This lookup also works after the vault becomes read-only. A failed refresh of the visible window after a confirmed Save does not repeat the write.
 
 ## Creation
 
-Panel creation uses the same preview, Save, and receipt recovery. Rust validates the draft, canonicalizes recurrence, and assigns the event identity. The frontend shows one immediate card while review is pending; its temporary ID is presentation-only and never authorizes a write.
+Panel creation uses the same preview, Save, and receipt recovery. Rust validates the draft, canonicalizes recurrence, and assigns the event identity. The card the frontend shows during review never authorizes a write.
 
 ## Active Pomodoro sessions
 
 A continuing active run keeps its identity through recurrence edits. When its occurrence receives a new event identity, current references transfer atomically while the original run identity, timestamps, and segment facts stay unchanged. Removing Focus configuration stops the owned run in the same transaction.
 
-`End now` applies to one ongoing timed occurrence: it keeps the recorded start, ends at the native acceptance time, and completes the run, including an open pause, without starting a later phase. `Enable Focus` applies to an ongoing standalone event without Focus configuration and starts a run only when no other run is active.
+`End now` applies to one ongoing timed occurrence:
+
+- It keeps the recorded start.
+- It ends the occurrence at the start of the current minute. When the occurrence began within that minute, it ends at the exact acceptance time.
+- It completes the run at the native acceptance time, including an open pause, and starts no later phase.
+
+`Enable Focus` applies to an ongoing standalone event without Focus configuration. It starts a run only when no other run is active.
 
 An earlier closed run also protects an ongoing occurrence: its start and date kind cannot change, its end cannot move before the current time, and its repeat chain cannot change.
 

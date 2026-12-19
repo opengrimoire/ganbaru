@@ -21,7 +21,7 @@ base64 = { workspace = true }
 ganbaru-atomic-files = { workspace = true }
 ganbaru-collaboration = { workspace = true }
 ganbaru-db = { workspace = true }
-ganbaru-handoff = { workspace = true }
+ganbaru-sync-network = { workspace = true }
 ganbaru-contacts = { workspace = true }
 ganbaru-sync = { workspace = true }
 ganbaru-sync-contracts = { workspace = true }
@@ -46,7 +46,7 @@ rustix = { workspace = true }
 ganbaru-calendar = { workspace = true }
 ganbaru-collaboration = { workspace = true, features = ["test-shareable-scopes"] }
 ganbaru-db = { workspace = true, features = ["test-support"] }
-ganbaru-handoff = { workspace = true, features = ["test-support"] }
+ganbaru-sync-network = { workspace = true, features = ["test-support"] }
 ganbaru-sync = { workspace = true, features = ["test-support"] }
 ganbaru-music-library = { workspace = true }
 ganbaru-notes = { workspace = true }

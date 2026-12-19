@@ -9,7 +9,7 @@ describe("remoteWorkStatus", () => {
     expect(remoteWorkStatus("queued", { rowsShown: true, claimExpected: true })).toBeNull();
   });
 
-  it("reads queued work as starting while a linked desktop is about to claim it", () => {
+  it("reads queued work as starting while an enrolled desktop is about to claim it", () => {
     expect(remoteWorkStatus("queued", { rowsShown: false, claimExpected: true })).toBe("starting");
     expect(remoteWorkStatus("queued", noRows)).toBe("queued");
   });

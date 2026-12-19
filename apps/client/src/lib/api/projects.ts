@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ensureDbUrl } from "$lib/api/db";
+import { isPersonId } from "$lib/contacts/person-id";
+import { isAgentParticipantId } from "$lib/chat/agents/agent-participant-id";
 import { normalizeEventColor } from "$lib/calendar/utils";
 import { FALLBACK_COLOR_INDEX } from "$lib/calendar/types";
 import { getLocalTimezone } from "$lib/calendar/timezone-utils";
@@ -32,6 +34,8 @@ import type {
   ProjectCustomFieldOptionUpdate,
   ProjectCustomFieldOptionValue,
   ProjectCustomFieldUpdate,
+  ProjectCustomFieldPersonEntry,
+  ProjectParticipantKind,
   ProjectCustomFieldValue,
   ProjectCustomFieldValueUpdate,
   ProjectGroup,
@@ -67,9 +71,15 @@ import type {
   ProjectTaskEventLink,
   ProjectTaskEventLinkCreate,
   ProjectTaskTagLink,
-  ProjectTaskAssignee,
+  ProjectTaskPerson,
+  ProjectTaskAgent,
+  ProjectTaskPersonRole,
   ProjectTaskTagLinkCreate,
   ProjectTaskUpdate,
+  ProjectDashboardDailyFlow,
+  ProjectDashboardDimension,
+  ProjectDashboardDueDay,
+  ProjectDashboardTaskAggregates,
   ProjectTaskViewRequest,
   ProjectTaskViewPage,
   ProjectTaskListColumn,
@@ -80,19 +90,19 @@ import type {
   ProjectView,
   ProjectViewCreate,
 } from "$lib/projects/types";
+import {
+  projectIconFromRow,
+  projectImageFromRow,
+  type ProjectIconColumns,
+  type ProjectImageColumns,
+} from "$lib/projects/image";
 import { isProjectViewType } from "$lib/projects/views";
-import { translate } from "$lib/i18n/translator.svelte";
 import { PROJECT_CUSTOM_FIELD_TYPES } from "$lib/projects/types";
 import { withLocalizedProjectsRefusal } from "$lib/projects/refusals";
-import {
-  systemProjectGroupName,
-  systemProjectName,
-} from "$lib/projects/system-defaults";
 
-interface ProjectGroupRow {
+interface ProjectGroupRow extends ProjectImageColumns, ProjectIconColumns {
   id: string;
   name: string;
-  icon: string;
   color: number | null;
   order_key: string;
   collapsed: number;
@@ -100,11 +110,10 @@ interface ProjectGroupRow {
   updated_at: string;
 }
 
-interface ProjectRow {
+interface ProjectRow extends ProjectImageColumns, ProjectIconColumns {
   id: string;
   group_id: string | null;
   name: string;
-  icon: string;
   color: number | null;
   order_key: string;
   placed: boolean;
@@ -227,9 +236,11 @@ interface ProjectTaskTagLinkRow {
   created_at: string;
 }
 
-interface ProjectTaskAssigneeRow {
+interface ProjectTaskPersonRow {
   task_id: string;
-  person_id: string;
+  role: ProjectTaskPersonRole;
+  kind: ProjectParticipantKind;
+  participant_id: string;
   created_at: string;
 }
 
@@ -262,7 +273,7 @@ interface ProjectCustomFieldValueRow {
   number_value: string | null;
   date_value: string | null;
   checkbox_value: number | null;
-  person_id: string | null;
+  person_entries: unknown[];
   updated_at: string;
 }
 
@@ -356,7 +367,7 @@ interface ProjectsSnapshotRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_people: ProjectTaskPersonRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -390,13 +401,24 @@ interface ProjectTaskViewPageRows {
     open_estimate_minutes: number;
     blocked: number;
     overdue: number;
+    due_this_week: number;
     unscheduled_due: number;
     missing_estimate: number;
-    status_counts: Record<string, number>;
+    unassigned: number;
+    stalled: number;
+    breakdowns: Array<{ dimension: ProjectDashboardDimension; key: string; open: number; completed: number; overdue: number; open_estimate_minutes: number }>;
+    overdue_task_ids: string[];
+    blocked_task_ids: string[];
+    stalled_task_ids: string[];
+    unscheduled_task_ids: string[];
+    due_days: ProjectDashboardDueDay[];
+    due_task_ids: string[];
+    daily_flow: ProjectDashboardDailyFlow[];
+    lead_times: Array<{ task_id: string; completed_date: string; days: number }>;
   };
   matched_event_ids: string[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_people: ProjectTaskPersonRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
   custom_field_option_values: ProjectCustomFieldOptionValueRow[];
   dependencies: ProjectTaskDependencyRow[];
@@ -412,7 +434,7 @@ interface ProjectTaskDetailDataRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_people: ProjectTaskPersonRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -428,7 +450,7 @@ interface ProjectsOptionalDataRows {
   checklist_items: ProjectChecklistItemRow[];
   tags: ProjectTagRow[];
   task_tag_links: ProjectTaskTagLinkRow[];
-  task_assignees: ProjectTaskAssigneeRow[];
+  task_people: ProjectTaskPersonRow[];
   custom_fields: ProjectCustomFieldRow[];
   custom_field_options: ProjectCustomFieldOptionRow[];
   custom_field_values: ProjectCustomFieldValueRow[];
@@ -448,7 +470,7 @@ type ProjectMutationRemovalRow =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; task_id: string; tag_id: string }
-  | { kind: "task_assignee"; task_id: string; person_id: string }
+  | { kind: "task_person"; task_id: string; role: ProjectTaskPersonRole; participant_id: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; task_id: string; field_id: string }
@@ -487,13 +509,11 @@ function mapFocusIdleThresholdMinutes(value: number): FocusIdleThresholdMinutes 
 }
 
 function mapGroup(row: ProjectGroupRow): ProjectGroup {
-  const storedName = row.name;
   return {
     id: row.id,
-    get name() {
-      return systemProjectGroupName(row.id, storedName, translate);
-    },
-    icon: row.icon,
+    name: row.name,
+    image: projectImageFromRow(row),
+    icon: projectIconFromRow(row),
     color: optionalNumber(row.color),
     orderKey: row.order_key,
     collapsed: row.collapsed !== 0,
@@ -503,14 +523,12 @@ function mapGroup(row: ProjectGroupRow): ProjectGroup {
 }
 
 function mapProject(row: ProjectRow): Project {
-  const storedName = row.name;
   return {
     id: row.id,
     groupId: row.group_id,
-    get name() {
-      return systemProjectName(row.id, storedName, translate);
-    },
-    icon: row.icon,
+    name: row.name,
+    image: projectImageFromRow(row),
+    icon: projectIconFromRow(row),
     color: optionalNumber(row.color),
     orderKey: row.order_key,
     placed: row.placed,
@@ -660,10 +678,12 @@ function mapTaskTagLink(row: ProjectTaskTagLinkRow): ProjectTaskTagLink {
   };
 }
 
-function mapTaskAssignee(row: ProjectTaskAssigneeRow): ProjectTaskAssignee {
+function mapTaskPerson(row: ProjectTaskPersonRow): ProjectTaskPerson {
   return {
     taskId: row.task_id,
-    personId: row.person_id,
+    role: row.role,
+    kind: row.kind,
+    participantId: row.participant_id,
     createdAt: row.created_at,
   };
 }
@@ -702,9 +722,30 @@ function mapCustomFieldValue(row: ProjectCustomFieldValueRow): ProjectCustomFiel
     numberValue: optionalText(row.number_value),
     dateValue: optionalText(row.date_value),
     checkboxValue: row.checkbox_value === null ? undefined : row.checkbox_value !== 0,
-    personId: optionalText(row.person_id),
+    personEntries: row.person_entries.map((entry, index) => readCustomFieldPersonEntry(entry, `person_entries[${index}]`)),
     updatedAt: row.updated_at,
   };
+}
+
+/**
+ * Reads one entry of a person field value: a project member by person id, a Chat agent by participant id, or an
+ * outside name.
+ *
+ * @throws {Error} When the entry is none of these shapes.
+ */
+function readCustomFieldPersonEntry(entry: unknown, label: string): ProjectCustomFieldPersonEntry {
+  if (typeof entry === "object" && entry !== null && "kind" in entry) {
+    if (entry.kind === "member" && "personId" in entry && isPersonId(entry.personId)) {
+      return { kind: "member", personId: entry.personId };
+    }
+    if (entry.kind === "agent" && "agentId" in entry && isAgentParticipantId(entry.agentId)) {
+      return { kind: "agent", agentId: entry.agentId };
+    }
+    if (entry.kind === "outside" && "name" in entry && typeof entry.name === "string" && entry.name.trim() !== "") {
+      return { kind: "outside", name: entry.name };
+    }
+  }
+  throw new Error(`${label} must be a member, an agent, or an outside name`);
 }
 
 function mapCustomFieldOptionValue(row: ProjectCustomFieldOptionValueRow): ProjectCustomFieldOptionValue {
@@ -821,7 +862,7 @@ function mapSnapshot(rows: ProjectsSnapshotRows): ProjectsSnapshot {
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskPeople: rows.task_people.map(mapTaskPerson),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -839,6 +880,39 @@ function mapWorkspaceSnapshot(rows: ProjectsWorkspaceSnapshotRows): ProjectsWork
   return {
     resolvedProjectId: rows.resolved_project_id,
     snapshot: mapSnapshot(rows.snapshot),
+  };
+}
+
+function mapDashboardAggregates(
+  rows: NonNullable<ProjectTaskViewPageRows["aggregates"]>,
+): ProjectDashboardTaskAggregates {
+  return {
+    total: rows.total,
+    completed: rows.completed,
+    openEstimateMinutes: rows.open_estimate_minutes,
+    blocked: rows.blocked,
+    overdue: rows.overdue,
+    dueThisWeek: rows.due_this_week,
+    unscheduledDue: rows.unscheduled_due,
+    missingEstimate: rows.missing_estimate,
+    unassigned: rows.unassigned,
+    stalled: rows.stalled,
+    breakdowns: rows.breakdowns.map((row) => ({
+      dimension: row.dimension,
+      key: row.key,
+      open: row.open,
+      completed: row.completed,
+      overdue: row.overdue,
+      openEstimateMinutes: row.open_estimate_minutes,
+    })),
+    overdueTaskIds: rows.overdue_task_ids,
+    blockedTaskIds: rows.blocked_task_ids,
+    stalledTaskIds: rows.stalled_task_ids,
+    unscheduledTaskIds: rows.unscheduled_task_ids,
+    dueDays: rows.due_days,
+    dueTaskIds: rows.due_task_ids,
+    dailyFlow: rows.daily_flow,
+    leadTimes: rows.lead_times.map((row) => ({ taskId: row.task_id, completedDate: row.completed_date, days: row.days })),
   };
 }
 
@@ -861,19 +935,10 @@ function mapTaskViewPage(rows: ProjectTaskViewPageRows): ProjectTaskViewPage {
       count: column.count,
       nextCursor: optionalText(column.next_cursor),
     })),
-    aggregates: rows.aggregates ? {
-      total: rows.aggregates.total,
-      completed: rows.aggregates.completed,
-      openEstimateMinutes: rows.aggregates.open_estimate_minutes,
-      blocked: rows.aggregates.blocked,
-      overdue: rows.aggregates.overdue,
-      unscheduledDue: rows.aggregates.unscheduled_due,
-      missingEstimate: rows.aggregates.missing_estimate,
-      statusCounts: rows.aggregates.status_counts,
-    } : undefined,
+    aggregates: rows.aggregates ? mapDashboardAggregates(rows.aggregates) : undefined,
     matchedEventIds: rows.matched_event_ids,
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskPeople: rows.task_people.map(mapTaskPerson),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
     customFieldOptionValues: rows.custom_field_option_values.map(mapCustomFieldOptionValue),
     dependencies: rows.dependencies.map(mapDependency),
@@ -891,7 +956,7 @@ function mapTaskDetailData(rows: ProjectTaskDetailDataRows): ProjectTaskDetailDa
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskPeople: rows.task_people.map(mapTaskPerson),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -909,7 +974,7 @@ function mapOptionalData(rows: ProjectsOptionalDataRows): ProjectsOptionalData {
     checklistItems: rows.checklist_items.map(mapChecklistItem),
     tags: rows.tags.map(mapTag),
     taskTagLinks: rows.task_tag_links.map(mapTaskTagLink),
-    taskAssignees: rows.task_assignees.map(mapTaskAssignee),
+    taskPeople: rows.task_people.map(mapTaskPerson),
     customFields: rows.custom_fields.map(mapCustomField),
     customFieldOptions: rows.custom_field_options.map(mapCustomFieldOption),
     customFieldValues: rows.custom_field_values.map(mapCustomFieldValue),
@@ -926,8 +991,8 @@ function mapMutationRemoval(row: ProjectMutationRemovalRow): ProjectMutationRemo
   switch (row.kind) {
     case "task_tag_link":
       return { kind: row.kind, taskId: row.task_id, tagId: row.tag_id };
-    case "task_assignee":
-      return { kind: row.kind, taskId: row.task_id, personId: row.person_id };
+    case "task_person":
+      return { kind: row.kind, taskId: row.task_id, role: row.role, participantId: row.participant_id };
     case "custom_field_value":
       return { kind: row.kind, taskId: row.task_id, fieldId: row.field_id };
     case "event_link":
@@ -1021,8 +1086,8 @@ export async function updateProjectGroup(group: ProjectGroupUpdate): Promise<Pro
 }
 
 /**
- * Delete a project with its tasks, structure, working folders, and Chat history; its Notes pages and Calendar events
- * stay without a project. Built-in Routine projects are refused.
+ * Delete a project with its tasks, structure, working folders, Notes pages, and Chat history; its Calendar events stay
+ * without a project.
  */
 export async function deleteProject(projectId: string): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
@@ -1176,18 +1241,72 @@ export async function unlinkProjectTaskTag(taskId: string, tagId: string): Promi
 }
 
 /**
- * Assigns a person, named by person id, to a task. The native side refuses a person without
- * access to the task's project.
+ * Names a person, by person id, or a Chat agent, by participant id, on a task in `role`. The native side refuses a
+ * person without access to the task's project and an agent the project cannot use.
  */
-export async function assignProjectTaskPerson(taskId: string, personId: string): Promise<ProjectMutation> {
+export async function addProjectTaskPerson(
+  taskId: string,
+  role: ProjectTaskPersonRole,
+  participantId: string,
+): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  return invokeProjectMutation("projects_assign_task_person", { dbUrl, taskId, personId });
+  return invokeProjectMutation("projects_add_task_person", { dbUrl, taskId, role, participantId });
 }
 
-/** Takes a person off a task. */
-export async function unassignProjectTaskPerson(taskId: string, personId: string): Promise<ProjectMutation> {
+/** Takes a person or an agent out of `role` on a task. */
+export async function removeProjectTaskPerson(
+  taskId: string,
+  role: ProjectTaskPersonRole,
+  participantId: string,
+): Promise<ProjectMutation> {
   const dbUrl = await ensureDbUrl();
-  return invokeProjectMutation("projects_unassign_task_person", { dbUrl, taskId, personId });
+  return invokeProjectMutation("projects_remove_task_person", { dbUrl, taskId, role, participantId });
+}
+
+/**
+ * The Chat agents a task of project `projectId` can name, then the agents its tasks name that it no longer offers.
+ *
+ * @throws {Error} When the native answer is not a list of agents.
+ */
+export async function loadProjectTaskAgents(projectId: string): Promise<ProjectTaskAgent[]> {
+  const dbUrl = await ensureDbUrl();
+  const rows = await invoke<unknown>("projects_task_agents", { dbUrl, projectId });
+  if (!Array.isArray(rows)) throw new Error("projects_task_agents must answer a list");
+  return rows.map((row, index) => readProjectTaskAgent(row, `projects_task_agents[${index}]`));
+}
+
+/**
+ * Reads one agent of the project agent listing.
+ *
+ * @throws {Error} When the row does not have the shape of a listed agent.
+ */
+export function readProjectTaskAgent(row: unknown, label: string): ProjectTaskAgent {
+  if (typeof row !== "object" || row === null) throw new Error(`${label} must be an object`);
+  const record = row as Record<string, unknown>;
+  if (!isAgentParticipantId(record.participantId)) throw new Error(`${label}.participantId must be an agent id`);
+  return {
+    participantId: record.participantId,
+    name: readAgentName(record.name, label),
+    hue: readAgentHue(record.hue, label),
+    assignable: readAgentAssignable(record.assignable, label),
+  };
+}
+
+function readAgentName(value: unknown, label: string): string | null {
+  if (value === null) return null;
+  if (typeof value === "string" && value.trim() !== "") return value;
+  throw new Error(`${label}.name must be a name or null`);
+}
+
+function readAgentHue(value: unknown, label: string): number | null {
+  if (value === null) return null;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 359) return value;
+  throw new Error(`${label}.hue must be a hue or null`);
+}
+
+function readAgentAssignable(value: unknown, label: string): boolean {
+  if (typeof value === "boolean") return value;
+  throw new Error(`${label}.assignable must be a boolean`);
 }
 
 export async function createProjectCustomField(field: ProjectCustomFieldCreate): Promise<ProjectMutation> {
@@ -1410,7 +1529,7 @@ function parseCompoundProjectRows(
   }
   const emptyCollections: Omit<ProjectsMutationRows, "tasks" | "task_change_events" | "custom_fields" | "custom_field_options"> = {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], checklist_items: [],
-    tags: [], task_tag_links: [], task_assignees: [], custom_field_values: [],
+    tags: [], task_tag_links: [], task_people: [], custom_field_values: [],
     custom_field_option_values: [], dependencies: [], event_links: [], view_preferences: [], views: [], custom_emojis: [],
     removals: [], calendar_event_project_assignments: [],
   };

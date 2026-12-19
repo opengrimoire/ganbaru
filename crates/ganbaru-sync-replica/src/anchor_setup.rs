@@ -10,18 +10,18 @@
 use crate::anchor_link::{
     DialError, ServerStream, ServerTarget, dial_server, local_compatibility, request_on,
 };
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::pairing::PinnedCharter;
-use ganbaru_handoff::protocol::anchor::{
+use ganbaru_sync_contracts::{
+    AdminPublicKey, DevicePublicKey, ProposalRejection, Server, ServerMode, SignedProposal,
+};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::pairing::PinnedCharter;
+use ganbaru_sync_network::protocol::anchor::{
     self, AnchorSetupCode, AnchorSpace, DEVICE_NEEDS_UPDATE_CODE, NO_VAULT_CODE,
     SERVER_NEEDS_UPDATE_CODE, SETUP_REFUSED_CODE,
 };
-use ganbaru_handoff::protocol::{
+use ganbaru_sync_network::protocol::{
     self, BundleMetadata, ControlMessage, decode_sync_admin_key, decode_sync_device_key,
     read_control, relay, write_control,
-};
-use ganbaru_sync_contracts::{
-    AdminPublicKey, DevicePublicKey, ProposalRejection, Server, ServerMode, SignedProposal,
 };
 use std::fmt;
 use std::path::Path;

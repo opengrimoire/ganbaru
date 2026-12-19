@@ -39,8 +39,9 @@
 
 <style>
   .weekday-toggles { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:0.15rem; }
-  .weekday { min-width:0; overflow:hidden; border-radius:var(--floating-item-radius); padding:0.2rem 0; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); text-overflow:ellipsis; white-space:nowrap; }
+  .weekday { min-width:0; height:var(--control-height); overflow:hidden; border-radius:var(--floating-item-radius); color:var(--muted-foreground); font-size:var(--panel-detail-font-size); text-overflow:ellipsis; white-space:nowrap; }
   .weekday:hover:not(:disabled) { background:var(--accent); color:var(--foreground); }
-  .weekday[aria-pressed="true"] { background:var(--primary); color:var(--primary-foreground); }
+  .weekday[aria-pressed="true"] { background:color-mix(in oklab, var(--primary) 20%, transparent); color:var(--foreground); font-weight:500; }
+  .weekday[aria-pressed="true"]:hover:not(:disabled) { background:color-mix(in oklab, var(--primary) 30%, transparent); }
   .weekday:disabled { opacity:0.45; }
 </style>

@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { applyProjectTaskBulk, reorderProjectItem, type ProjectTaskBulkRequest, type ProjectReorderRequest } from "./projects";
+import {
+  applyProjectTaskBulk,
+  loadProjectTaskAgents,
+  reorderProjectItem,
+  updateProjectCustomFieldValue,
+  type ProjectTaskBulkRequest,
+  type ProjectReorderRequest,
+} from "./projects";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("$lib/api/db", () => ({ ensureDbUrl: vi.fn(async () => "sqlite:test") }));
@@ -13,7 +20,7 @@ const request: ProjectTaskBulkRequest = {
 function result() {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], checklist_items: [],
-    tags: [], task_tag_links: [], task_assignees: [], custom_fields: [], custom_field_options: [], custom_field_values: [],
+    tags: [], task_tag_links: [], task_people: [], custom_fields: [], custom_field_options: [], custom_field_values: [],
     custom_field_option_values: [], dependencies: [], event_links: [], view_preferences: [], views: [], custom_emojis: [],
     removals: [], calendar_event_project_assignments: [], task_change_events: [],
     tasks: [{
@@ -85,5 +92,71 @@ describe("reorderProjectItem", () => {
     await expect(reorderProjectItem(reorder)).rejects.toThrow();
     vi.mocked(invoke).mockResolvedValue({ ...result(), tasks: [], custom_field_options: [option, option] });
     await expect(reorderProjectItem(reorder)).rejects.toThrow("Duplicate");
+  });
+});
+
+describe("person field value entries", () => {
+  const personId = `person:${"a".repeat(32)}`;
+  const agentId = `agent:${"0f".repeat(16)}`;
+  const update = {
+    taskId: "task-1", fieldId: "field-1", textValue: null, numberValue: null, dateValue: null, checkboxValue: null,
+    personEntries: [], optionIds: [],
+  };
+  function valueRow(person_entries: unknown[]) {
+    return {
+      task_id: "task-1", field_id: "field-1", text_value: null, number_value: null, date_value: null,
+      checkbox_value: null, person_entries, updated_at: "updated",
+    };
+  }
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("maps members, agents, and outside names in their stored order", async () => {
+    const entries = [{ kind: "outside", name: "Dana" }, { kind: "member", personId }, { kind: "agent", agentId }];
+    vi.mocked(invoke).mockResolvedValue({ ...result(), custom_field_values: [valueRow(entries)] });
+    const mutation = await updateProjectCustomFieldValue(update);
+    expect(mutation.changed.customFieldValues[0]?.personEntries).toEqual(entries);
+  });
+
+  it.each([
+    { kind: "member", personId: "person:short" }, { kind: "agent", agentId: "agent:short" }, { kind: "agent", agentId: personId },
+    { kind: "outside", name: "  " }, { kind: "outside" },
+    { kind: "role", name: "Dana" }, "Dana", null,
+  ])("rejects a malformed entry: %j", async (entry) => {
+    vi.mocked(invoke).mockResolvedValue({ ...result(), custom_field_values: [valueRow([entry])] });
+    await expect(updateProjectCustomFieldValue(update)).rejects.toThrow("person_entries[0]");
+  });
+});
+
+describe("project task agents", () => {
+  const agentId = `agent:${"0f".repeat(16)}`;
+  const publishedId = `agent-of:${"A".repeat(32)}:${"1e".repeat(16)}`;
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("reads offered agents and named agents the project no longer offers", async () => {
+    const rows = [
+      { participantId: publishedId, name: "Helper", hue: 120, assignable: true },
+      { participantId: agentId, name: null, hue: null, assignable: false },
+    ];
+    vi.mocked(invoke).mockResolvedValue(rows);
+    await expect(loadProjectTaskAgents("project-1")).resolves.toEqual(rows);
+    expect(invoke).toHaveBeenCalledWith("projects_task_agents", { dbUrl: "sqlite:test", projectId: "project-1" });
+  });
+
+  it.each([
+    { participantId: `person:${"a".repeat(32)}`, name: "Ana", hue: null, assignable: true },
+    { participantId: agentId, name: "  ", hue: null, assignable: true },
+    { participantId: agentId, name: "Builder", hue: 360, assignable: true },
+    { participantId: agentId, name: "Builder", hue: null, assignable: "yes" },
+    null,
+  ])("rejects a malformed agent: %j", async (row) => {
+    vi.mocked(invoke).mockResolvedValue([row]);
+    await expect(loadProjectTaskAgents("project-1")).rejects.toThrow("projects_task_agents[0]");
+  });
+
+  it("rejects an answer that is not a list", async () => {
+    vi.mocked(invoke).mockResolvedValue({});
+    await expect(loadProjectTaskAgents("project-1")).rejects.toThrow("must answer a list");
   });
 });

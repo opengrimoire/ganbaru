@@ -84,17 +84,17 @@ describe("shared confirmation service", () => {
 
     const confirmed = requestConfirmation({ ...request, cancelLabel: "Keep" });
     flushSync();
-    expect(target.querySelector("[role='dialog']")?.textContent).toContain("Discard the draft?");
-    const buttons = Array.from(target.querySelectorAll("button"));
+    expect(document.body.querySelector("[role='dialog']")?.textContent).toContain("Discard the draft?");
+    const buttons = Array.from(document.body.querySelectorAll("button"));
     expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Keep (Esc)", "Discard (Enter)"]);
     buttons[1]?.click();
     await expect(confirmed).resolves.toBe(true);
     flushSync();
-    expect(target.querySelector("[role='dialog']")).toBeNull();
+    expect(document.body.querySelector("[role='dialog']")).toBeNull();
 
     const dismissed = requestConfirmation(request);
     flushSync();
-    target.querySelector<HTMLElement>("[role='dialog']")
+    document.body.querySelector<HTMLElement>("[role='dialog']")
       ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await expect(dismissed).resolves.toBe(false);
   });

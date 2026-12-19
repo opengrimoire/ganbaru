@@ -136,7 +136,7 @@ pub(crate) fn read_peer_book<R: Runtime>(app: &AppHandle<R>, vault_id: &str) -> 
     replica::peers::read_peer_book(&AppHost::of(app), vault_id)
 }
 
-/// The linked devices a new member can copy the vault from besides the coordinator.
+/// The enrolled devices a new member can copy the vault from besides the coordinator.
 pub(crate) async fn bootstrap_members<R: Runtime>(
     app: &AppHandle<R>,
     vault_id: &str,
@@ -192,25 +192,27 @@ pub(crate) fn member_hub<R: Runtime>(app: &AppHandle<R>) -> SyncHub {
 }
 
 /// Stops the service before a vault transition, letting a running pass finish first.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    replica::stop_for_vault_handoff(&AppHost::of(app), app.state::<SyncRuntime>().inner()).await
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(), String> {
+    replica::stop_for_vault_replacement(&AppHost::of(app), app.state::<SyncRuntime>().inner()).await
 }
 
 /// Restarts the service after a vault transition.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    replica::resume_after_vault_handoff(
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    replica::resume_after_vault_replacement(
         &AppHost::of(app),
         app.state::<SyncRuntime>().inner(),
         &service_start(),
     )
 }
 
-/// Seals the enrollment of a device the coordinator just linked by running a pass of the app
-/// service and waiting for it, which reconciles linked devices with the space.
+/// Seals the enrollment of a device the coordinator just enrolled by running a pass of the app
+/// service and waiting for it, which reconciles enrolled devices with the space.
 #[cfg(desktop)]
 pub(crate) fn enrollment_sealer<R: Runtime>(
     app: &AppHandle<R>,
-) -> crate::vault::handoff::transport::EnrollmentSealer {
+) -> crate::sync::lan::transport::EnrollmentSealer {
     let runtime = app.state::<SyncRuntime>().inner().clone();
     Arc::new(move || {
         let runtime = runtime.clone();
@@ -227,4 +229,4 @@ pub(crate) async fn headless_pass(config_dir: PathBuf) -> Result<HeadlessPass, S
 }
 
 #[cfg(all(test, desktop))]
-mod headless_tests;
+pub(super) mod headless_tests;

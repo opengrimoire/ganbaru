@@ -1,5 +1,13 @@
-use super::{LOCAL_PARTICIPANT_ID, mark_conversation_read, read_channel, timestamp};
+use super::{
+    CHANNEL_SHARED_REASON, LOCAL_PARTICIPANT_ID, delete_channel_and_wake, mark_conversation_read,
+    read_channel, timestamp,
+};
+use crate::chat::revocation::tests::RecordingWake;
+use ganbaru_chat_contracts::models::ChatErrorCode;
 use ganbaru_chat_contracts::models::{ChatChannelId, ChatConversationId};
+
+mod listing;
+mod memberships;
 
 const NOW: &str = "2026-10-20T12:00:00.000Z";
 const LATER: &str = "2026-10-20T12:05:00.000Z";
@@ -630,4 +638,196 @@ mod attention {
             "the default channel and the two busy channels"
         );
     }
+}
+
+#[test]
+fn channel_names_are_lowercase_with_dashes_for_spaces() {
+    use super::normalized_channel_name;
+    assert_eq!(normalized_channel_name("Test").unwrap(), "test");
+    assert_eq!(
+        normalized_channel_name("Test channel").unwrap(),
+        "test-channel"
+    );
+    assert_eq!(
+        normalized_channel_name(" # Release - notes ").unwrap(),
+        "release-notes"
+    );
+    assert_eq!(
+        normalized_channel_name("first\n\tsecond").unwrap(),
+        "first-second"
+    );
+    assert_eq!(normalized_channel_name("a--b").unwrap(), "a--b");
+    assert_eq!(normalized_channel_name("-launch-").unwrap(), "launch");
+    assert_eq!(
+        normalized_channel_name("Ñandú Équipe").unwrap(),
+        "ñandú-équipe"
+    );
+}
+
+#[test]
+fn channel_names_turn_punctuation_and_symbols_into_dashes() {
+    use super::normalized_channel_name;
+    assert_eq!(normalized_channel_name("v1.2").unwrap(), "v1-2");
+    assert_eq!(normalized_channel_name("Q&A").unwrap(), "q-a");
+    assert_eq!(normalized_channel_name("a/b\\c|d").unwrap(), "a-b-c-d");
+    assert_eq!(
+        normalized_channel_name("rocket 🚀 launch").unwrap(),
+        "rocket-launch"
+    );
+    assert_eq!(normalized_channel_name("🔊｜lounge").unwrap(), "lounge");
+    assert_eq!(
+        normalized_channel_name("design_review").unwrap(),
+        "design_review"
+    );
+}
+
+#[test]
+fn channel_names_drop_apostrophes_and_invisible_characters() {
+    use super::normalized_channel_name;
+    assert_eq!(
+        normalized_channel_name("Don't panic").unwrap(),
+        "dont-panic"
+    );
+    assert_eq!(normalized_channel_name("team’s").unwrap(), "teams");
+    assert_eq!(normalized_channel_name("a\u{7}b\u{200B}c").unwrap(), "abc");
+    assert_eq!(normalized_channel_name("ok\u{FE0F}").unwrap(), "ok");
+}
+
+#[test]
+fn channel_names_keep_letters_and_marks_of_every_script() {
+    use super::normalized_channel_name;
+    assert_eq!(normalized_channel_name("週次 計画").unwrap(), "週次-計画");
+    assert_eq!(normalized_channel_name("ภาษาไทย").unwrap(), "ภาษาไทย");
+    assert_eq!(normalized_channel_name("हिन्दी चैनल").unwrap(), "हिन्दी-चैनल");
+    assert_eq!(normalized_channel_name("ΣΟΦΙΑ").unwrap(), "σοφια");
+}
+
+#[test]
+fn channel_names_compose_accents_typed_either_way() {
+    use super::normalized_channel_name;
+    assert_eq!(
+        normalized_channel_name("cafe\u{301}").unwrap(),
+        normalized_channel_name("caf\u{E9}").unwrap()
+    );
+}
+
+#[test]
+fn channel_names_refuse_empty_and_overlong_text() {
+    use super::normalized_channel_name;
+    assert!(normalized_channel_name(" # - ").is_err());
+    assert!(normalized_channel_name("🚀 ✨").is_err());
+    assert!(normalized_channel_name(&"a".repeat(81)).is_err());
+    assert!(normalized_channel_name(&"a".repeat(80)).is_ok());
+}
+
+/// Adds channel `design` with one message to the seeded project, archived when `archived` holds.
+async fn design_channel(pool: &sqlx::SqlitePool, archived: bool) -> ChatChannelId {
+    let archived_at = if archived {
+        format!("'{NOW}'")
+    } else {
+        "NULL".to_string()
+    };
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO chat_conversations
+            (id, project_id, conversation_kind, archived_at, last_activity_at, created_at,
+             updated_at)
+         VALUES ('conversation:design', 'project-chat', 'channel', {archived_at}, '{NOW}',
+                 '{NOW}', '{NOW}');
+         INSERT INTO chat_channels
+            (id, project_id, conversation_id, name, archived_at, created_at, updated_at)
+         VALUES ('channel:design', 'project-chat', 'conversation:design', 'design', {archived_at},
+                 '{NOW}', '{NOW}');"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    seed_agent_messages(
+        pool,
+        &ChatConversationId::new("conversation:design").unwrap(),
+        &[("item:design", "a1", false)],
+    )
+    .await;
+    ChatChannelId::new("channel:design").unwrap()
+}
+
+#[tokio::test]
+async fn deleting_an_archived_channel_takes_its_messages_and_wakes_the_drain() {
+    let pool = crate::chat::tests::repository::pool_with_thread().await;
+    let channel_id = design_channel(&pool, true).await;
+    let wake = RecordingWake::default();
+
+    delete_channel_and_wake(&pool, &channel_id, 1, &wake)
+        .await
+        .unwrap();
+
+    assert!(wake.woken());
+    assert_eq!(
+        read_channel(&pool, &channel_id).await.unwrap_err().code,
+        ChatErrorCode::NotFound
+    );
+    let messages: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_communication_messages WHERE item_id = 'item:design'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(messages, 0);
+    project_channel(&pool).await;
+}
+
+#[tokio::test]
+async fn a_channel_that_is_active_changed_or_shared_on_its_own_is_not_deleted() {
+    let wake = RecordingWake::default();
+
+    let pool = crate::chat::tests::repository::pool_with_thread().await;
+    let active = design_channel(&pool, false).await;
+    let error = delete_channel_and_wake(&pool, &active, 1, &wake)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::StaleRevision);
+
+    let pool = crate::chat::tests::repository::pool_with_thread().await;
+    let archived = design_channel(&pool, true).await;
+    let error = delete_channel_and_wake(&pool, &archived, 2, &wake)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::StaleRevision);
+
+    sqlx::query("INSERT INTO sync_held_roots (scope_kind, root_key, held_at_ms) VALUES ('chat_channel', ?, 0)")
+        .bind(archived.as_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = delete_channel_and_wake(&pool, &archived, 1, &wake)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::Conflict);
+    assert_eq!(
+        error.details.unwrap()["reason"].as_str(),
+        Some(CHANNEL_SHARED_REASON)
+    );
+
+    read_channel(&pool, &archived).await.unwrap();
+    assert!(!wake.woken());
+}
+
+#[tokio::test]
+async fn the_default_channel_is_not_deleted_even_when_archived() {
+    let pool = crate::chat::tests::repository::pool_with_thread().await;
+    let (channel_id, _) = project_channel(&pool).await;
+    sqlx::query("UPDATE chat_channels SET archived_at = ? WHERE id = ?")
+        .bind(NOW)
+        .bind(channel_id.as_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let revision = read_channel(&pool, &channel_id).await.unwrap().revision;
+    let wake = RecordingWake::default();
+
+    let error = delete_channel_and_wake(&pool, &channel_id, revision, &wake)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, ChatErrorCode::Conflict);
+    assert!(!wake.woken());
 }

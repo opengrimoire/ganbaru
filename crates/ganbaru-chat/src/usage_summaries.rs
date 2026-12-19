@@ -1,4 +1,4 @@
-//! Daily usage summaries per agent, which every linked device reads.
+//! Daily usage summaries per agent, which every enrolled device reads.
 //!
 //! The executing device adds what its runs used since the last flush to its own row for each
 //! agent and local date, at the date of the flush. Each run remembers what it already added,

@@ -121,3 +121,52 @@ async fn native_music_calendar_consumes_canonical_recurrence_without_reintroduci
             .is_none()
     );
 }
+
+#[test]
+fn native_music_calendar_check_sleeps_without_an_assignment_until_a_wake() {
+    let midnight = instant("2026-10-05T00:00:00Z");
+    let now = instant("2026-10-04T09:00:00Z");
+    assert_eq!(
+        settled_wake(
+            AssignmentPresence::Absent,
+            Some(now + 60_000),
+            midnight,
+            now
+        ),
+        CalendarWake::Settled
+    );
+    let mut state = CalendarActivationState::default();
+    assert!(state.due(now));
+    state.wake = CalendarWake::Settled;
+    for minute in 0..60 {
+        assert!(!state.due(now + minute * 60_000));
+    }
+    state.observe_focus(true);
+    assert!(state.due(now + 3_600_000));
+    assert_eq!(state.presence, AssignmentPresence::Unknown);
+}
+
+#[test]
+fn native_music_calendar_check_with_an_assignment_wakes_at_the_boundary_or_midnight() {
+    let midnight = instant("2026-10-05T00:00:00Z");
+    let now = instant("2026-10-04T09:00:00Z");
+    let boundary = instant("2026-10-04T10:00:00Z");
+    let mut state = CalendarActivationState::default();
+    state.due(now);
+    state.wake = settled_wake(AssignmentPresence::Present, Some(boundary), midnight, now);
+    assert!(!state.due(boundary - 1));
+    assert!(state.due(boundary));
+    state.wake = settled_wake(AssignmentPresence::Present, None, midnight, now);
+    assert!(!state.due(midnight - 1));
+    assert!(state.due(midnight));
+}
+
+#[test]
+fn native_music_calendar_check_wakes_when_the_wall_clock_jumps_back() {
+    let now = instant("2026-10-04T09:00:00Z");
+    let mut state = CalendarActivationState::default();
+    state.due(now);
+    state.wake = CalendarWake::Settled;
+    assert!(!state.due(now + 1_000));
+    assert!(state.due(now - 3_600_000));
+}

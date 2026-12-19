@@ -1,5 +1,5 @@
 export const QUICK_NOTE_MASONRY_MIN_CARD_WIDTH = 210;
-/** Mobile cards leave their actions to the editor, so two fit side by side on common phones. */
+/** Mobile cards leave their actions to the selection bar, so two fit side by side on common phones. */
 export const QUICK_NOTE_MOBILE_MASONRY_MIN_CARD_WIDTH = 140;
 export const QUICK_NOTE_MASONRY_GAP = 12;
 export const QUICK_NOTE_MOBILE_WIDE_MIN_WIDTH = 900;

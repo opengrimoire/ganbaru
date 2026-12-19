@@ -14,7 +14,7 @@
     type MusicSoundscapePreset,
     type MusicSoundscapePresetSound,
   } from "$lib/music/soundscape/contracts";
-  import { orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS } from "$lib/music/soundscape/presentation";
+  import { orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import {
     formatPresetLevelAdjustment,
     PRESET_LEVEL_ADJUSTMENT_RANGE,
@@ -164,10 +164,10 @@
       <IconPicker value={icon} onChange={(value) => icon = value} ariaLabel={t("music.soundscape.preset.icon")} showUpload={false} showRemove={false}>
         {#snippet trigger({ open, toggle, panelId })}<button type="button" class="grid size-(--control-height) shrink-0 place-items-center rounded-lg bg-secondary/40 text-foreground hover:bg-accent" aria-label={t("music.soundscape.preset.icon")} aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId} onclick={toggle}><MusicSoundscapeIcon {icon} /></button>{/snippet}
       </IconPicker>
-      <input data-dialog-autofocus class="field min-w-0 flex-1 px-3 text-xs" bind:value={name} aria-label={t("music.soundscape.preset.name")} placeholder={t("music.soundscape.preset.name")} maxlength={MAX_PRESET_NAME_CHARS} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); void save(); } }} />
+      <input data-dialog-autofocus class="field min-w-0 flex-1 px-3 text-sm" bind:value={name} aria-label={t("music.soundscape.preset.name")} placeholder={t("music.soundscape.preset.name")} maxlength={MAX_PRESET_NAME_CHARS} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); void save(); } }} />
     </div>
 
-    <div class="text-xs">
+    <div class="text-sm">
       <MusicSoundscapeRelativeLevel id="soundscape-preset-level" title={t("music.soundscape.levelHint")} label={t("music.soundscape.preset.level")} adjustment={presetLevelAdjustment(level)} onchange={(value) => level = presetLevelFromAdjustment(value)} />
       <p id="soundscape-preset-layer-levels" class="mt-5 truncate">{t("music.soundscape.preset.layerLevels")}</p>
       <!-- The list and its empty hint share one cell, so swapping them changes the height once instead of stacking both. -->
@@ -195,16 +195,16 @@
 
     <section aria-labelledby="soundscape-preset-sounds">
       <div class="flex h-8 items-center gap-2">
-        <h3 id="soundscape-preset-sounds" class="min-w-0 flex-1 truncate text-xs font-semibold">{t("music.soundscape.preset.sounds")}</h3>
+        <h3 id="soundscape-preset-sounds" class="min-w-0 flex-1 truncate text-sm font-semibold">{t("music.soundscape.preset.sounds")}</h3>
         <span class="min-w-0 truncate text-xs text-muted-foreground" aria-hidden="true">{t("music.soundscape.preset.listen")}</span>
         <Switch size="compact" checked={listening} ariaLabel={t("music.soundscape.preset.listen")} onChange={(value) => listening = value} />
       </div>
-      {#if atLimit}<div transition:growThenFade={rowMotion} class="pt-2"><Notice class="text-xs" tone="warning" role="status" copy={false} message={t("music.soundscape.preset.limitReached", MAX_SOUNDSCAPE_LAYERS)} /></div>{/if}
+      {#if atLimit}<div transition:growThenFade={rowMotion} class="pt-2"><Notice class="text-sm" tone="warning" role="status" copy={false} message={t("music.soundscape.preset.limitReached", MAX_SOUNDSCAPE_LAYERS)} /></div>{/if}
 
-      <div class="mt-2 flex flex-wrap gap-1.5 text-xs">
+      <div class="mt-2 flex flex-wrap gap-1.5 text-sm">
         {#each layers as definition (definition.id)}
           {@const picked = sounds.some((sound) => sound.soundscapeId === definition.id)}
-          <button type="button" aria-pressed={picked} disabled={!picked && atLimit} title={definition.availability === "available" ? undefined : t("music.soundscape.needsRepair")} class={[SOUNDSCAPE_CHIP_CLASS, picked && "bg-primary/10", definition.availability !== "available" && "text-muted-foreground"]} onclick={() => sounds = togglePresetDraftSound(sounds, definition.id)}><MusicSoundscapeIcon icon={definition.icon} size={14} /><span class="truncate">{soundDisplayName(definition, t)}</span></button>
+          <button type="button" aria-pressed={picked} disabled={!picked && atLimit} title={definition.availability === "available" ? undefined : t("music.soundscape.needsRepair")} class={[SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground(picked), definition.availability !== "available" && "text-muted-foreground"]} onclick={() => sounds = togglePresetDraftSound(sounds, definition.id)}><MusicSoundscapeIcon icon={definition.icon} size={14} /><span class="truncate">{soundDisplayName(definition, t)}</span></button>
         {/each}
       </div>
     </section>

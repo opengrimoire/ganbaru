@@ -3,7 +3,7 @@ use std::path::Path;
 
 use sqlx::{AssertSqlSafe, SqlitePool};
 
-use super::icons::required_icon_byte_size;
+use super::icons::stored_image_byte_size;
 use super::keys::priority_key;
 use super::models::{
     GroupProjectReorder, ProjectGroupCreate, ProjectGroupReorder, ProjectGroupRow,
@@ -18,7 +18,6 @@ use super::mutations::{
 };
 use super::order::{OrderGroup, OrderPlacement};
 use super::placement::{PROJECT_ROW_SELECT, materialize_missing, project_order};
-use super::routine::ROUTINE_GROUP_ID;
 use super::task_completion::move_status_task_completion;
 use super::validation::{
     require_non_empty, validate_group_create, validate_group_update, validate_optional_group_id,
@@ -65,14 +64,12 @@ async fn move_if_placed(
     Ok(())
 }
 
-/// Creates a group; an icon file under `vault_root` is sized.
+/// Creates a group, which shows its initials on its color.
 pub async fn create_group(
     pool: &SqlitePool,
-    vault_root: &Path,
     group: ProjectGroupCreate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_group_create(&group)?;
-    let icon_byte_size = required_icon_byte_size(vault_root, &group.icon)?;
     let mut tx = pool
         .begin()
         .await
@@ -80,56 +77,65 @@ pub async fn create_group(
     let order_key = group_order()
         .place(&mut tx, &group.id, &group.placement)
         .await?;
-    sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, icon_byte_size, color, order_key)
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&group.id)
-    .bind(group.name.trim())
-    .bind(group.icon.trim())
-    .bind(icon_byte_size)
-    .bind(group.color)
-    .bind(order_key.as_str())
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| format!("create project group: {e}"))?;
+    sqlx::query("INSERT INTO project_groups (id, name, color, order_key) VALUES (?, ?, ?, ?)")
+        .bind(&group.id)
+        .bind(group.name.trim())
+        .bind(group.color)
+        .bind(order_key.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("create project group: {e}"))?;
     tx.commit()
         .await
         .map_err(|e| format!("commit project group create: {e}"))?;
     group_mutation(pool, &group.id).await
 }
 
-/// Updates a group. The built-in Routine group keeps its name; an icon file under `vault_root` is sized.
+/// Updates a group; an image file under `vault_root` is sized.
 pub async fn update_group(
     pool: &SqlitePool,
     vault_root: &Path,
     group: ProjectGroupUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_group_update(&group)?;
-    let group_name = if group.id == ROUTINE_GROUP_ID {
-        "Routine"
-    } else {
-        group.name.trim()
-    };
-    let icon_byte_size = required_icon_byte_size(vault_root, &group.icon)?;
     let mut tx = pool
-        .begin()
+        .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|e| format!("begin project group update: {e}"))?;
+    let image_byte_size = stored_image_byte_size(
+        &mut tx,
+        "project_groups",
+        &group.id,
+        vault_root,
+        &group.image,
+    )
+    .await?;
     let result = sqlx::query(
         "UPDATE project_groups
          SET name = ?,
-             icon = ?,
-             icon_byte_size = ?,
              color = ?,
+             image_path = ?,
+             image_byte_size = ?,
+             image_center_x = ?,
+             image_center_y = ?,
+             image_zoom = ?,
+             image_enabled = ?,
+             icon_name = ?,
+             icon_enabled = ?,
              collapsed = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?",
     )
-    .bind(group_name)
-    .bind(group.icon.trim())
-    .bind(icon_byte_size)
+    .bind(group.name.trim())
     .bind(group.color)
+    .bind(&group.image.path)
+    .bind(image_byte_size)
+    .bind(group.image.center_x)
+    .bind(group.image.center_y)
+    .bind(group.image.zoom)
+    .bind(i64::from(group.image.enabled))
+    .bind(&group.icon.name)
+    .bind(i64::from(group.icon.enabled))
     .bind(if group.collapsed { 1_i64 } else { 0_i64 })
     .bind(&group.id)
     .execute(&mut *tx)
@@ -153,15 +159,12 @@ pub async fn delete_group(
 ) -> Result<ProjectsMutationRows, String> {
     let group_id = group_id.trim();
     require_non_empty(group_id, "group_id")?;
-    if group_id == ROUTINE_GROUP_ID {
-        return Err("built-in Routine group cannot be deleted".to_string());
-    }
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|e| format!("begin project group delete: {e}"))?;
     let project_ids: Vec<String> = sqlx::query_scalar(
-        "SELECT pl.id FROM collab_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id = ?",
+        "SELECT pl.id FROM collaboration_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id = ?",
     )
         .bind(group_id)
         .fetch_all(&mut *tx)
@@ -279,7 +282,7 @@ pub async fn reorder_group_projects(
     }
     materialize_missing(&mut tx).await?;
     let current: Vec<String> = sqlx::query_scalar(
-        "SELECT pl.id FROM collab_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id IS ?",
+        "SELECT pl.id FROM collaboration_placements pl JOIN projects p ON p.id = pl.id WHERE pl.group_id IS ?",
     )
         .bind(group_id)
         .fetch_all(&mut *tx)

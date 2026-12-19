@@ -140,7 +140,7 @@ fn write_hint(path: &Path, hint: &TransferHint) -> Result<(), String> {
         ganbaru_atomic_files::create_private_directories(parent)
             .map_err(|error| format!("create the space sync directory: {error}"))?;
     }
-    ganbaru_handoff::pairing::write_private_file_atomically(path, &bytes)
+    ganbaru_sync_network::pairing::write_private_file_atomically(path, &bytes)
 }
 
 #[cfg(desktop)]
@@ -345,7 +345,7 @@ impl<H: SyncHost> SpacePass<'_, '_, H> {
     }
 
     /// Signs `entry` with this anchor's admin key and sequences it through the space's writer.
-    async fn sequence_entry(
+    pub(super) async fn sequence_entry(
         &self,
         state: &mut SpaceState,
         admin: &ganbaru_sync_contracts::AdminKeyPair,

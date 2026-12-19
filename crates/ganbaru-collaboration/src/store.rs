@@ -1,5 +1,6 @@
 //! The stored form of a person's collaboration records: issued invitations, issued codes,
-//! received invitations, and joins, as the rows of the personal `collaboration_records` table.
+//! received invitations, joins, and private conversation starts, as the rows of the personal
+//! `collaboration_records` table.
 //!
 //! A row is a key, a kind, a record written once, and a state. Records and states are lowercase
 //! hex of the encodings below; every state leads with its merge rank, so when two devices of the
@@ -20,6 +21,7 @@ use crate::invitation::{INVITATION_ID_BYTES, InvitationId, SignedInvitation};
 use crate::join::{Join, JoinEnd, JoinRecord, JoinStatus, LogAnchor};
 use crate::ledger::{InvitationLedger, IssuedInvitation, IssuedState};
 use crate::message::acceptance_message;
+use crate::private_start::{PrivateStart, PrivateStartId};
 use crate::wire::{read_presence, write_presence};
 use ganbaru_contacts::{PUBLIC_KEY_BYTES, PersonKeyPair, PersonPublicKey};
 use ganbaru_sync_contracts::bounds::{
@@ -57,11 +59,19 @@ pub enum RecordKind {
     Received,
     /// A join of a shared space, the registry entry once joined.
     Join,
+    /// A private conversation start one of the person's desktops acts on.
+    Start,
 }
 
 impl RecordKind {
     /// Every kind.
-    pub const ALL: [Self; 4] = [Self::Issued, Self::Code, Self::Received, Self::Join];
+    pub const ALL: [Self; 5] = [
+        Self::Issued,
+        Self::Code,
+        Self::Received,
+        Self::Join,
+        Self::Start,
+    ];
 
     /// The stored kind, also the prefix of the row key before `:`.
     pub fn as_str(self) -> &'static str {
@@ -70,6 +80,7 @@ impl RecordKind {
             Self::Code => "code",
             Self::Received => "received",
             Self::Join => "join",
+            Self::Start => "start",
         }
     }
 
@@ -99,7 +110,7 @@ pub struct StoredRecord {
 /// An issued code with the device that issued it, the only device that honors its redemption.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredCode {
-    /// The handoff device id of the issuing device.
+    /// The device id of the issuing device.
     pub issuer_device: String,
     /// The code and its state.
     pub code: IssuedCode,
@@ -119,6 +130,8 @@ pub struct CollaborationRecords {
     pub inbox: InvitationInbox,
     /// Joins and the joined-spaces registry, by invitation.
     pub joins: BTreeMap<InvitationId, JoinRecord>,
+    /// Private conversation starts, by id.
+    pub starts: BTreeMap<PrivateStartId, PrivateStart>,
     /// Keys of rows that did not decode and were left out.
     pub undecodable: Vec<String>,
 }
@@ -132,6 +145,7 @@ impl CollaborationRecords {
         let mut codes = Vec::new();
         let mut received = Vec::new();
         let mut joins = BTreeMap::new();
+        let mut starts = BTreeMap::new();
         let mut undecodable = Vec::new();
         for row in rows {
             let decoded = match row.kind {
@@ -140,6 +154,9 @@ impl CollaborationRecords {
                 RecordKind::Received => decode_received(&row).map(|record| received.push(record)),
                 RecordKind::Join => decode_join(&row).map(|record| {
                     joins.insert(record.invitation, record);
+                }),
+                RecordKind::Start => decode_start(&row).map(|start| {
+                    starts.insert(start.id, start);
                 }),
             };
             if decoded.is_err() {
@@ -157,6 +174,7 @@ impl CollaborationRecords {
             code_issuers,
             inbox: InvitationInbox::from_entries(received).unwrap_or_default(),
             joins,
+            starts,
             undecodable,
         }
     }
@@ -228,8 +246,25 @@ impl CollaborationRecords {
         }));
         rows.extend(self.inbox.entries().map(received_row));
         rows.extend(self.joins.values().map(join_row));
+        rows.extend(self.starts.values().map(start_row));
         rows
     }
+}
+
+/// The row of a private conversation start.
+pub fn start_row(start: &PrivateStart) -> StoredRecord {
+    StoredRecord {
+        key: RecordKind::Start.key(start.id.as_bytes()),
+        kind: RecordKind::Start,
+        record: hex(&start.encode_record()),
+        state: hex(&start.encode_state()),
+    }
+}
+
+fn decode_start(row: &StoredRecord) -> Result<PrivateStart, CollaborationError> {
+    let start = PrivateStart::decode(&record_bytes(row)?, &state_bytes(row)?)?;
+    check_key(row, start.id.as_bytes())?;
+    Ok(start)
 }
 
 /// The row of an issued invitation.

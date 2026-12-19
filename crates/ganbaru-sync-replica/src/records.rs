@@ -9,19 +9,19 @@ mod proposal;
 
 use super::client::{PeerIds, SyncTransport, answer};
 use super::wire::{hash_from_wire, hash_to_wire, ops_from_wire, ops_to_wire, writer_from_wire};
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_POSITION,
-    MAX_RELAY_AUTHORIZATION_RECORDS, MAX_RELAY_PROPOSAL_PAGE,
-};
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SYNC_RECORD_CLASSES,
-};
 use ganbaru_sync::{
     AuthorizationStorage, Engine, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor,
     RecordWants, SpaceContext, SyncError,
 };
 use ganbaru_sync_contracts::{
     Content, Digest32, Envelope, OperationKind, RelayAuthorizationId, SpaceId, WriterId,
+};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_AUTHORIZATION_LANE_BYTES, MAX_RELAY_AUTHORIZATION_POSITION,
+    MAX_RELAY_AUTHORIZATION_RECORDS, MAX_RELAY_PROPOSAL_PAGE,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_RECORDS, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SYNC_RECORD_CLASSES,
 };
 use sqlx::SqliteConnection;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};

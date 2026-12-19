@@ -36,7 +36,7 @@ vi.mock("$lib/api/project-cascade", () => ({ applyProjectDependencyCascade: vi.f
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -386,12 +386,12 @@ describe("project identity and lifecycle actions", () => {
   const dates = { createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" };
 
   function group(id: string, orderKey: string): ProjectGroup {
-    return { id, name: id, icon: "lucide:folder", orderKey, collapsed: false, ...dates };
+    return { id, name: id, orderKey, collapsed: false, ...dates };
   }
 
   function project(overrides: Partial<Project> = {}): Project {
     return {
-      id: "project-1", groupId: "work", name: "Launch", icon: "lucide:folder", color: 8, orderKey: "a1",
+      id: "project-1", groupId: "work", name: "Launch", color: 8, orderKey: "a1",
       status: "active", defaultEventName: null, defaultEventTimeMode: "timed", defaultEventDurationMinutes: 60,
       defaultPomodoroMode: "preset", defaultPomodoroPresetKey: "adaptive", defaultIdleSettingsSource: "global",
       defaultIdlePauseEnabled: true, defaultIdleThresholdMinutes: 5, ...dates, ...overrides,
@@ -462,17 +462,6 @@ describe("project identity and lifecycle actions", () => {
     const launch = project();
     const { actions } = setup([launch]);
     await expect(actions.moveProjectToGroup(launch, "removed")).rejects.toThrow("not available");
-    expect(updateProject).not.toHaveBeenCalled();
-  });
-
-  it("keeps the name and group of built-in projects but lets their lifecycle change", async () => {
-    const sleep = project({ id: "project-routine-sleep", name: "Sleep" });
-    const { actions } = setup([sleep]);
-    await expect(actions.renameProject(sleep, "Nap")).rejects.toThrow("keeps its name and group");
-    await expect(actions.moveProjectToGroup(sleep, "home")).rejects.toThrow("keeps its name and group");
-    expect(updateProject).not.toHaveBeenCalled();
-    await actions.setProjectStatus(sleep, "hidden");
-    expect(setProjectLifecycle).toHaveBeenCalledExactlyOnceWith({ projectId: "project-routine-sleep", expected: "active", next: "hidden" });
     expect(updateProject).not.toHaveBeenCalled();
   });
 

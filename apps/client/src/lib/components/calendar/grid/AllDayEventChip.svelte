@@ -193,7 +193,9 @@
     outline-offset: 0;
   }
 
-  .mobile-allday-chip {
+  /* A resting chip lets the grid scroll under the finger; the touch hold blocks scrolling once a
+     drag starts. */
+  .mobile-allday-chip.chip-editing {
     touch-action: none;
   }
 </style>

@@ -7,7 +7,8 @@ import type {
 } from "$lib/api/collaboration";
 import { Temporal } from "@js-temporal/polyfill";
 import type { UtcTimestamp } from "$lib/chat/contracts";
-import { GRANTABLE_ACCESS_LEVELS, capabilitiesForLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
+import { DEFAULT_INVITE_LEVEL, GRANTABLE_ACCESS_LEVELS, capabilitiesForLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
+import { NO_REQUESTED_CHANGES, memberWithAccess, type RequestedChange, type RequestedChanges } from "./requested-changes";
 
 /**
  * How a person appears in the access list, in display order: the owner, people added here, invitations waiting to be
@@ -52,8 +53,15 @@ export interface AccessRow {
   expiresAt: UtcTimestamp | null;
   /** Title of the parent space an inherited person comes through; null when unknown or not inherited. */
   parentTitle: string | null;
+  /** How many private channels of the project the person started, as the viewer may know it; 0 otherwise. */
+  foundedPrivateChannels: number;
   /** Set for an invitation row. */
   invitationId: string | null;
+  /**
+   * A change the viewer asked for that the space's anchor has not applied yet: the row already shows a new access, or
+   * the person is on the way out. Null when nothing waits.
+   */
+  waiting: RequestedChange["kind"] | null;
   actions: AccessRowActions;
 }
 
@@ -94,6 +102,17 @@ const NO_ACTIONS: AccessRowActions = {
 };
 
 /**
+ * Whether a member change asked for here still waits for another computer: the scope's anchor applies it, so it waits
+ * while that computer is off. On the anchor itself a change applies within the pass and needs no word.
+ *
+ * @param view The access view, built with the changes asked for.
+ * @returns True while some row shows a change the anchor elsewhere has not applied.
+ */
+export function memberChangesWait(view: AccessView): boolean {
+  return !view.anchoredHere && view.rows.some((row) => row.waiting !== null);
+}
+
+/**
  * The row without any change it could offer, for a platform that only shows who has access.
  *
  * @param row The row to show.
@@ -109,6 +128,20 @@ export function grantableLevelsFor(access: ScopeAccess): GrantableAccessLevel[] 
   return GRANTABLE_ACCESS_LEVELS.filter(
     (level) => access.isOwner || capabilitiesForLevel(level).every((capability) => access.ownCapabilities.includes(capability)),
   );
+}
+
+/**
+ * The level an invite made without choosing one offers: the default level, or the highest level below it the viewer
+ * may grant, or the lowest level the viewer may grant when none is below it.
+ *
+ * @param grantable The levels the viewer may grant, lowest first.
+ * @returns The level to invite at, `null` when the viewer may grant none.
+ */
+export function inviteLevelFor(grantable: readonly GrantableAccessLevel[]): GrantableAccessLevel | null {
+  if (grantable.includes(DEFAULT_INVITE_LEVEL)) return DEFAULT_INVITE_LEVEL;
+  const ceiling = GRANTABLE_ACCESS_LEVELS.indexOf(DEFAULT_INVITE_LEVEL);
+  const below = grantable.filter((level) => GRANTABLE_ACCESS_LEVELS.indexOf(level) < ceiling);
+  return below.at(-1) ?? grantable[0] ?? null;
 }
 
 /**
@@ -152,7 +185,8 @@ function memberActions(member: ScopeMember, kind: AccessRowKind, canManage: bool
   };
 }
 
-function memberRow(member: ScopeMember, canManage: boolean, canTransfer: boolean): AccessRow {
+function memberRow(read: ScopeMember, canManage: boolean, canTransfer: boolean, requested: RequestedChange | undefined, nowMs: number): AccessRow {
+  const member = requested?.kind === "access" ? memberWithAccess(read, requested, nowMs) : read;
   const kind = memberKind(member);
   return {
     key: `member:${member.personKey}`,
@@ -166,8 +200,10 @@ function memberRow(member: ScopeMember, canManage: boolean, canTransfer: boolean
     accessEndsAt: member.accessEndsAt,
     expiresAt: null,
     parentTitle: kind === "inherited" ? member.parentTitle : null,
+    foundedPrivateChannels: member.foundedPrivateChannels,
     invitationId: null,
-    actions: memberActions(member, kind, canManage, canTransfer),
+    waiting: requested?.kind ?? null,
+    actions: requested?.kind === "remove" ? NO_ACTIONS : memberActions(member, kind, canManage, canTransfer),
   };
 }
 
@@ -184,7 +220,9 @@ function invitationRow(invitation: ScopeInvitation, canInvite: boolean): AccessR
     accessEndsAt: null,
     expiresAt: invitation.expiresAt,
     parentTitle: null,
+    foundedPrivateChannels: 0,
     invitationId: invitation.id,
+    waiting: null,
     actions: { ...NO_ACTIONS, withdraw: canInvite },
   };
 }
@@ -192,9 +230,14 @@ function invitationRow(invitation: ScopeInvitation, canInvite: boolean): AccessR
 /**
  * The rows and permissions the dialog shows for a scope. Removed people are omitted. An invitation that is not
  * pending, or whose person already appears as a member, is omitted so nobody is listed twice. Within a kind the
- * order the backend returns is kept.
+ * order the backend returns is kept. A member with a `requested` change shows it as if applied and says it waits; a
+ * person on the way out offers no further change.
+ *
+ * @param access The access list as read.
+ * @param requested The member changes asked for that the list may not reflect yet.
+ * @param nowMs The current time in Unix milliseconds, which decides whether a restored member is active again.
  */
-export function buildAccessView(access: ScopeAccess): AccessView {
+export function buildAccessView(access: ScopeAccess, requested: RequestedChanges = NO_REQUESTED_CHANGES, nowMs: number = Date.now()): AccessView {
   const shared = access.sharing === "shared";
   const isPrivate = access.sharing === "private";
   const canManageMembers = holds(access, "manage_members");
@@ -202,7 +245,7 @@ export function buildAccessView(access: ScopeAccess): AccessView {
   const canTransfer = access.isOwner && shared;
   const memberKeys = new Set(access.members.map((member) => member.personKey));
   const rows = [
-    ...access.members.filter((member) => member.status !== "removed").map((member) => memberRow(member, canManageMembers, canTransfer)),
+    ...access.members.filter((member) => member.status !== "removed").map((member) => memberRow(member, canManageMembers, canTransfer, requested[member.personKey], nowMs)),
     ...access.invitations
       .filter((invitation) => invitation.state === "pending" && !memberKeys.has(invitation.inviteeKey))
       .map((invitation) => invitationRow(invitation, mayInvite)),

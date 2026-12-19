@@ -19,12 +19,14 @@ use super::replica::{
     Replica, START_MS, VAULT_ID, converge, device_id, forge_change, mint_writers, pair, person,
     rank, spread_devices,
 };
+use crate::domains::{vault_adapters, vault_hooks};
 use crate::error::failpoints;
+use crate::manifest::Manifest;
 use crate::manifest::group_id;
 use crate::manifest::vault::chat::{CONVERSATIONS_TABLE, conversation_group};
 use crate::manifest::vault::quick_notes::{NOTES_TABLE, TAGS_TABLE, note_group};
 use crate::provenance::row_creating_devices;
-use crate::{ConflictRow, HoldReason, StoreOutcome, StoreRefusal, SyncError, SyncResult};
+use crate::{ConflictRow, Engine, HoldReason, StoreOutcome, StoreRefusal, SyncError, SyncResult};
 
 const STORED: StoreOutcome = StoreOutcome::Stored { held: None };
 
@@ -752,17 +754,25 @@ fn a_reseal_past_operations_another_writer_saw_keeps_that_writers_operations() {
 fn operations_with_a_newer_manifest_are_held_until_an_update_can_read_them() {
     block_on(async {
         let mut replicas = replicas(2).await;
+        // The first replica runs a build one manifest version ahead.
+        replicas[0].engine = upgraded_engine();
         seed_note(&mut replicas[0]).await;
         replicas[0].seal().await.unwrap();
         let (a, b) = replicas.split_at_mut(1);
         let (a, b) = (&mut a[0], &mut b[0]);
         let ops = a.own_ops().await;
-        let mut newer = Envelope::decode(&ops[1]).unwrap().operation().unwrap();
-        newer.header.manifest_version += 1;
-        let newer = newer.seal(&a.identity.key).unwrap().into_bytes();
+        assert_eq!(
+            Envelope::decode(&ops[1])
+                .unwrap()
+                .operation()
+                .unwrap()
+                .header
+                .manifest_version,
+            u32::from(Engine::vault().manifest().version) + 1
+        );
         assert_eq!(b.receive(&ops[..1]).await, vec![STORED]);
         assert_eq!(
-            b.receive(&[newer]).await,
+            b.receive(&ops[1..2]).await,
             vec![StoreOutcome::Stored {
                 held: Some(HoldReason::NewerManifest)
             }]
@@ -781,7 +791,51 @@ fn operations_with_a_newer_manifest_are_held_until_an_update_can_read_them() {
         );
         assert_eq!(b.count("SELECT count(*) FROM quick_notes").await, 0);
         assert_eq!(b.applied_vector().await.get(&a.writer()), 1);
+
+        // The writer's later operation, sealed under the current manifest, waits behind the
+        // held one.
+        a.engine = Engine::vault();
+        a.exec("UPDATE quick_notes SET title = 'Later' WHERE id = 'note-1'")
+            .await;
+        a.seal().await.unwrap();
+        let later = a.own_ops().await;
+        assert_eq!(b.receive(&later[2..]).await, vec![STORED]);
+        b.apply_all().await.unwrap();
+        assert_eq!(b.applied_vector().await.get(&a.writer()), 1);
+
+        // An updated build reads the newer manifest, releases the operation, and resumes the
+        // writer's lane.
+        b.engine = upgraded_engine();
+        assert_eq!(
+            b.engine.reevaluate_held(&mut b.conn, &b.ctx).await.unwrap(),
+            1
+        );
+        b.apply_all().await.unwrap();
+        let status = b.engine.status(&mut b.conn, &b.ctx).await.unwrap();
+        assert_eq!(status.held.total(), 0);
+        assert_eq!(b.applied_vector().await.get(&a.writer()), 3);
+        assert_eq!(
+            b.count("SELECT count(*) FROM quick_notes WHERE title = 'Later'")
+                .await,
+            1
+        );
+        assert_eq!(
+            b.engine.reevaluate_held(&mut b.conn, &b.ctx).await.unwrap(),
+            0,
+            "a second release finds nothing"
+        );
+        b.check_invariants().await;
     });
+}
+
+/// The vault engine of a build one manifest version ahead of this one.
+fn upgraded_engine() -> Engine {
+    let current = *Engine::vault().manifest();
+    let upgraded: &'static Manifest = Box::leak(Box::new(Manifest {
+        version: current.version + 1,
+        ..current
+    }));
+    Engine::with(upgraded, vault_adapters(), vault_hooks()).unwrap()
 }
 
 /// Arms `name`, checks that `call` fails at it without changing the database, then checks
@@ -1208,37 +1262,20 @@ fn a_derived_key_row_is_hidden_while_its_identity_target_is_a_hidden_duplicate()
 }
 
 #[test]
-fn derived_key_pending_placeholders_are_refused_at_startup_and_rekeyed_once() {
+fn a_derived_key_row_keeps_its_key_locally() {
     block_on(async {
         let mut replicas = replicas(2).await;
-        replicas[0].exec(MEMBERSHIP_PARENTS).await;
         replicas[0]
-            .exec(
-                "INSERT INTO fixture_memberships (item_id, end_id, sync_key, created_at, role)
-                 VALUES ('item-1', 'a-1', 'pending:1', '2027-01-01T00:00:00.000Z', 'member')",
-            )
+            .exec(&format!(
+                "{MEMBERSHIP_PARENTS} {};",
+                add_membership("item-1", "a-1", "member")
+            ))
             .await;
-        let replica = &mut replicas[0];
-        let refused = replica
-            .engine
-            .init_space(&mut replica.conn, VAULT_ID, START_MS)
-            .await;
-        assert!(
-            matches!(refused, Err(SyncError::PendingKey("fixture_memberships"))),
-            "{refused:?}"
-        );
-        let report = replica.seal().await.unwrap();
-        assert_eq!(
-            report
-                .invalid_rows
-                .iter()
-                .map(|row| (row.row_key.as_str(), row.reason))
-                .collect::<Vec<_>>(),
-            [("pending:1", "pending key")]
-        );
-        for refused in ["pending:2", ""] {
+        let key = membership_key("item-1", "a-1");
+        let other = membership_key("item-1", "a-2");
+        for refused in [other.as_str(), ""] {
             assert!(
-                !replica
+                !replicas[0]
                     .try_exec(&format!(
                         "UPDATE fixture_memberships SET sync_key = '{refused}'"
                     ))
@@ -1246,23 +1283,6 @@ fn derived_key_pending_placeholders_are_refused_at_startup_and_rekeyed_once() {
                 "{refused}"
             );
         }
-
-        let key = membership_key("item-1", "a-1");
-        replica
-            .exec(&format!(
-                "UPDATE fixture_memberships SET sync_key = '{key}'"
-            ))
-            .await;
-        replica
-            .engine
-            .init_space(&mut replica.conn, VAULT_ID, START_MS)
-            .await
-            .unwrap();
-        assert!(
-            !replica
-                .try_exec("UPDATE fixture_memberships SET sync_key = 'pending:3'")
-                .await
-        );
         converge(&mut replicas).await;
         assert_converged(&mut replicas).await;
         for replica in &mut replicas {
@@ -1412,7 +1432,7 @@ fn asset_tables_name_the_rows_that_hold_a_class() {
     let engine = crate::Engine::vault();
     assert_eq!(
         engine.asset_tables(&crate::manifest::vault::quick_notes::IMAGES_CLASS),
-        ["quick_note_images"]
+        ["quick_note_images", "quick_note_recordings"]
     );
     let unregistered = crate::assets::AssetClass {
         name: "unregistered",
@@ -1655,8 +1675,8 @@ async fn assert_item_keeps_created_at(
 
 #[test]
 fn create_covering_an_immutable_version_keeps_it() {
-    const FIRST_PROJECT: &str = "project-routine-learning";
-    const OTHER_PROJECT: &str = "project-routine-reading";
+    const FIRST_PROJECT: &str = "project-learning";
+    const OTHER_PROJECT: &str = "project-reading";
     const CONVERSATION: &str = "conversation:design";
     const CREATED_AT: &str = "2027-01-01T00:00:00.000Z";
     const FORGED_CREATED_AT: &str = "2026-12-01T00:00:00.000Z";
@@ -1664,6 +1684,11 @@ fn create_covering_an_immutable_version_keeps_it() {
     block_on(async {
         let mut replicas = replicas(3).await;
         for replica in &mut replicas {
+            for (id, name) in [(FIRST_PROJECT, "Learning"), (OTHER_PROJECT, "Reading")] {
+                replica
+                    .exec(&ganbaru_db::test_support::test_project_sql(id, name))
+                    .await;
+            }
             let now = replica.now_ms;
             replica
                 .engine

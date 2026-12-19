@@ -1,9 +1,9 @@
 //! Encrypted vault backups: creating a backup file, inspecting a picked one, and restoring it.
 //!
 //! A backup is the snapshot another installation starts from, encrypted to the vault's recovery
-//! kit and, once the vault is linked, to its current key epoch. A restore lands in one of two
+//! kit and, once the vault is enrolled, to its current key epoch. A restore lands in one of two
 //! ways. It replaces the vault in place only when the backup belongs to the active space,
-//! neither log enrolled another device, so no linked device holds acknowledgements the restore
+//! neither log enrolled another device, so no enrolled device holds acknowledgements the restore
 //! could rewind, and the backup names the full recovery keys (admin and encryption) and
 //! charter of the active vault and of the kit that opened it. A backup file has no origin authentication, since anyone holding the
 //! recovery public key can write one the kit opens, so restore treats it as content: its
@@ -26,7 +26,7 @@ use super::{
     FileAccess, VaultInfo, VaultManifest, database_path, manifest_path, new_vault_id, now_utc,
     read_vault_manifest, vault_info_from_path, write_text_file_atomically,
 };
-use crate::sync::backup_keys::{self, LinkSummary, RestoreKeys};
+use crate::sync::backup_keys::{self, EnrollmentSummary, RestoreKeys};
 use chrono::SecondsFormat;
 use ganbaru_sync_contracts::backup::{BackupError, BackupHeader, FileKey};
 use ganbaru_sync_contracts::{
@@ -91,8 +91,8 @@ pub enum BackupRefusal {
     WrongKit,
     /// The recovery kit code is mistyped.
     InvalidKit,
-    /// This Android device is linked, so a restore would replace a vault other devices share.
-    LinkedAndroid,
+    /// This Android device is enrolled, so a restore would replace a vault other devices share.
+    EnrolledAndroid,
     /// The inspected backup is no longer held; pick it again.
     Expired,
 }
@@ -176,43 +176,45 @@ pub(super) const PLATFORM: RestorePlatform = RestorePlatform::Desktop;
 #[cfg(mobile)]
 pub(super) const PLATFORM: RestorePlatform = RestorePlatform::Android;
 
-/// Refuses a restore on an Android device that is `linked` now, as the link status reports it.
-/// Devices a sync log once enrolled and later removed do not count, so a phone that unlinked
+/// Refuses a restore on an Android device that is `enrolled` now, as the device status reports it.
+/// Devices a sync log once enrolled and later removed do not count, so a phone that left sync
 /// can restore.
-fn refuse_linked(platform: RestorePlatform, linked: bool) -> Result<(), BackupRefusal> {
-    if platform == RestorePlatform::Android && linked {
-        return Err(BackupRefusal::LinkedAndroid);
+fn refuse_enrolled(platform: RestorePlatform, enrolled: bool) -> Result<(), BackupRefusal> {
+    if platform == RestorePlatform::Android && enrolled {
+        return Err(BackupRefusal::EnrolledAndroid);
     }
     Ok(())
 }
 
-/// Whether this device is linked now: it pins a coordinator or coordinates linked peers.
-pub(super) fn device_linked(app: &tauri::AppHandle) -> Result<bool, String> {
-    super::handoff::receiver::is_linked(&app.state::<super::handoff::pairing::PairingManager>())
+/// Whether this device is enrolled now: it pins a coordinator or coordinates enrolled peers.
+pub(super) fn device_enrolled(app: &tauri::AppHandle) -> Result<bool, String> {
+    crate::sync::lan::receiver::is_enrolled(
+        &app.state::<crate::sync::lan::pairing::PairingManager>(),
+    )
 }
 
-/// Error of a restore that would put another vault in place of one linked on Android. The
-/// Settings error formatter recognizes it and asks the user to unlink first.
-pub(super) const LINKED_ANDROID_RESTORE_ERROR: &str =
-    "this phone is linked to other devices; unlink it before restoring another vault";
+/// Error of a restore that would put another vault in place of one enrolled on Android. The
+/// Settings error formatter recognizes it and asks the user to leave sync first.
+pub(super) const ENROLLED_ANDROID_RESTORE_ERROR: &str =
+    "this phone syncs with other devices; remove it from sync before restoring another vault";
 
-/// Refuses restoring another vault while this Android device is `linked`, with
-/// [`LINKED_ANDROID_RESTORE_ERROR`].
-pub(super) fn refuse_other_vault_while_linked(
+/// Refuses restoring another vault while this Android device is `enrolled`, with
+/// [`ENROLLED_ANDROID_RESTORE_ERROR`].
+pub(super) fn refuse_other_vault_while_enrolled(
     platform: RestorePlatform,
-    linked: bool,
+    enrolled: bool,
 ) -> Result<(), String> {
-    refuse_linked(platform, linked).map_err(|_| LINKED_ANDROID_RESTORE_ERROR.to_string())
+    refuse_enrolled(platform, enrolled).map_err(|_| ENROLLED_ANDROID_RESTORE_ERROR.to_string())
 }
 
 /// Chooses how a backup whose staged vault is summarized by `backup` restores over the active
 /// vault `active`, or `None` when nothing is active. Any device a log ever enrolled, removed
 /// ones included, makes an independent copy, so a restore never rewinds a space another device
 /// may have acknowledged. Only a `trusted` staged vault, one whose authority restore may keep,
-/// restores in place. A device that is linked now is refused before this.
+/// restores in place. A device that is enrolled now is refused before this.
 fn plan_restore(
-    active: Option<&LinkSummary>,
-    backup: &LinkSummary,
+    active: Option<&EnrollmentSummary>,
+    backup: &EnrollmentSummary,
     trusted: bool,
 ) -> RestorePlacement {
     match active {
@@ -631,8 +633,8 @@ pub(super) async fn blocking<T: Send + 'static>(
 /// The active vault as a restore sees it.
 struct ActiveVault {
     root: PathBuf,
-    /// Whether this device is linked now, as the link status reports it.
-    linked: bool,
+    /// Whether this device is enrolled now, as the device status reports it.
+    enrolled: bool,
     database: ActiveDatabase,
 }
 
@@ -658,7 +660,7 @@ enum ActiveDatabase {
 
 /// The sync state read from an active vault whose database opened.
 struct OpenedVault {
-    summary: LinkSummary,
+    summary: EnrollmentSummary,
     /// The recovery key and charter its sync state names.
     keys: RestoreKeys,
     /// The active space's key of the backup's epoch, when this installation holds it.
@@ -676,7 +678,7 @@ fn opened_or_lost<T>(opened: Result<T, String>) -> Result<Option<T>, String> {
     }
 }
 
-/// Reads the active vault's link summary and, for a backup of its space, the epoch key.
+/// Reads the active vault's enrollment summary and, for a backup of its space, the epoch key.
 /// `None` when no vault is selected yet, as during first-run setup.
 async fn active_vault_for(
     app: &tauri::AppHandle,
@@ -696,11 +698,11 @@ async fn active_vault_with(
     let root = super::active_vault_path(app)?;
     let vault_id = super::active_vault_id(app)?;
     let device_id = super::ensure_device_id(app)?;
-    let linked = device_linked(app)?;
+    let enrolled = device_enrolled(app)?;
     let Some(pool) = opened_or_lost(crate::db::connect_vault(app).await)? else {
         return Ok(Some(ActiveVault {
             root,
-            linked,
+            enrolled,
             database: ActiveDatabase::Lost,
         }));
     };
@@ -708,7 +710,7 @@ async fn active_vault_with(
         .acquire()
         .await
         .map_err(|error| format!("open the vault database: {error}"))?;
-    let summary = backup_keys::link_summary(&mut conn, &vault_id, &device_id).await?;
+    let summary = backup_keys::enrollment_summary(&mut conn, &vault_id, &device_id).await?;
     let keys = backup_keys::restore_keys(&mut conn, &vault_id).await?;
     let epoch_key = match header {
         Some(header) => {
@@ -719,7 +721,7 @@ async fn active_vault_with(
     };
     Ok(Some(ActiveVault {
         root,
-        linked,
+        enrolled,
         database: ActiveDatabase::Open(Box::new(OpenedVault {
             summary,
             keys,
@@ -728,9 +730,9 @@ async fn active_vault_with(
     }))
 }
 
-/// Refuses a restore on an Android device that is linked now while a vault is active.
-fn refuse_linked_active(active: Option<&ActiveVault>) -> Result<(), BackupRefusal> {
-    refuse_linked(PLATFORM, active.is_some_and(|active| active.linked))
+/// Refuses a restore on an Android device that is enrolled now while a vault is active.
+fn refuse_enrolled_active(active: Option<&ActiveVault>) -> Result<(), BackupRefusal> {
+    refuse_enrolled(PLATFORM, active.is_some_and(|active| active.enrolled))
 }
 
 /// The keys a backup of the active vault is sealed to, `None` without a recovery kit.
@@ -1000,7 +1002,7 @@ pub async fn vault_inspect_backup(app: tauri::AppHandle) -> Result<BackupInspect
             }
         };
         let active = active_vault_for(&app, &header).await?;
-        if let Err(reason) = refuse_linked_active(active.as_ref()) {
+        if let Err(reason) = refuse_enrolled_active(active.as_ref()) {
             return Ok(BackupInspection::Refused { reason });
         }
         let needs_kit = active
@@ -1064,7 +1066,7 @@ fn restore_outcome(
 
 /// Restores the copy of a vault this phone replaced, named by `id` inside the private
 /// replaced-vault folder. It is placed like a restored backup, so the active vault is kept as a
-/// rollback copy, and a phone linked to other devices refuses.
+/// rollback copy, and a phone synced with other devices refuses.
 #[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn vault_restore_replaced_backup(
@@ -1076,7 +1078,7 @@ pub async fn vault_restore_replaced_backup(
     let archive = super::replaced_vaults::replaced_vault_backup_path(&root, &id)?;
     let result = async {
         let active = active_vault_with(&app, None).await?;
-        refuse_linked_active(active.as_ref())?;
+        refuse_enrolled_active(active.as_ref())?;
         place_restored_backup(
             &app,
             transition,
@@ -1110,7 +1112,7 @@ async fn restore_pending(
         .await?
         .map_err(|error| RestoreError::from_file(error, false))?;
     let active = active_vault_for(app, &header).await?;
-    refuse_linked_active(active.as_ref())?;
+    refuse_enrolled_active(active.as_ref())?;
     let epoch_key = active
         .as_ref()
         .and_then(ActiveVault::opened)
@@ -1203,13 +1205,13 @@ async fn stage_and_plan(
     Ok((info, placement))
 }
 
-/// The link summary of the staged vault at `staging` seen from the device `device_id`, and
+/// The enrollment summary of the staged vault at `staging` seen from the device `device_id`, and
 /// the authority it names.
 async fn read_staged_state(
     staging: &Path,
     vault_id: &str,
     device_id: &str,
-) -> Result<(LinkSummary, RestoreKeys), String> {
+) -> Result<(EnrollmentSummary, RestoreKeys), String> {
     let registry = ganbaru_db::DatabasePoolRegistry::default();
     let pool = registry
         .connect_path_read_only(database_path(staging))
@@ -1219,7 +1221,7 @@ async fn read_staged_state(
             .acquire()
             .await
             .map_err(|error| format!("open the restored database: {error}"))?;
-        let summary = backup_keys::link_summary(&mut conn, vault_id, device_id).await?;
+        let summary = backup_keys::enrollment_summary(&mut conn, vault_id, device_id).await?;
         let keys = backup_keys::restore_keys(&mut conn, vault_id).await?;
         Ok::<_, String>((summary, keys))
     }
@@ -1414,7 +1416,7 @@ async fn restore_in_new_folder(
     archive: &Path,
     origin: ArchiveOrigin,
 ) -> Result<VaultInfo, RestoreError> {
-    use super::backup::{is_free_folder, resolve_link_folder, vault_folder_name};
+    use super::backup::{is_free_folder, resolve_join_folder, vault_folder_name};
     let start_directory = super::existing_documents_directory(app);
     let Some(chosen) = super::pick_folder(
         app,
@@ -1429,7 +1431,7 @@ async fn restore_in_new_folder(
         chosen
     } else {
         let default = chosen.join(vault_folder_name("", super::default_vault_name()));
-        resolve_link_folder(None, &default, super::default_vault_name())?
+        resolve_join_folder(None, &default, super::default_vault_name())?
     };
     let parent = target
         .parent()

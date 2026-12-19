@@ -6,6 +6,8 @@ import { mapSyncDeviceRef } from "$lib/api/sync";
 import { encodeBase64 } from "$lib/utils/base64";
 import type {
   QuickNote,
+  QuickNoteBackground,
+  QuickNoteChecklistItem,
   QuickNoteConflict,
   QuickNoteConflictField,
   QuickNoteConflictGroup,
@@ -17,6 +19,10 @@ import type {
   QuickNoteImageContentType,
   QuickNoteImageErrorCode,
   QuickNoteImagePick,
+  QuickNoteRecording,
+  QuickNoteRecordingContentType,
+  QuickNoteRecordingErrorCode,
+  QuickNoteRecordingFile,
   QuickNoteRevisionRequest,
   QuickNoteReorderRequest,
   QuickNotesCollection,
@@ -26,11 +32,17 @@ import type {
   QuickNoteTag,
   QuickNoteTagReorderRequest,
   QuickNoteUpdate,
+  QuickNoteUpcomingReminder,
 } from "$lib/quick-notes/types";
 import {
+  QUICK_NOTE_BACKGROUNDS,
   QUICK_NOTE_IMAGE_CONTENT_TYPES,
   QUICK_NOTE_IMAGE_LIMIT,
+  QUICK_NOTE_MAX_REMINDER_MS,
   QUICK_NOTE_ORDER_KEY_MAX_CHARS,
+  QUICK_NOTE_RECORDING_CONTENT_TYPES,
+  QUICK_NOTE_RECORDING_MAX_BYTES,
+  QUICK_NOTE_RECORDING_MAX_DURATION_MS,
   QUICK_NOTE_TAG_NAME_MAX_CHARS,
 } from "$lib/quick-notes/types";
 
@@ -64,18 +76,32 @@ function integer(value: unknown, label: string): number {
 
 function mapRun(value: unknown, label: string): QuickNoteTextRun {
   const row = record(value, label);
-  return {
+  const run: QuickNoteTextRun = {
     content: string(row.content, `${label}.content`),
     bold: boolean(row.bold, `${label}.bold`),
     italic: boolean(row.italic, `${label}.italic`),
     underline: boolean(row.underline, `${label}.underline`),
   };
+  const heading = row.heading === undefined ? 0 : integer(row.heading, `${label}.heading`);
+  if (heading === 1 || heading === 2) run.heading = heading;
+  else if (heading !== 0) throw new Error(`${label}.heading must be 0, 1, or 2`);
+  return run;
 }
 
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/u;
 
 function isImageContentType(value: unknown): value is QuickNoteImageContentType {
   return QUICK_NOTE_IMAGE_CONTENT_TYPES.some((type) => type === value);
+}
+
+/**
+ * Reads a stored background design. A name this version cannot draw, written by a newer device,
+ * reads as no background so the note still opens.
+ */
+export function mapQuickNoteBackground(value: unknown, label: string): QuickNoteBackground | null {
+  const name = nullableString(value, label);
+  if (name === null) return null;
+  return QUICK_NOTE_BACKGROUNDS.find((design) => design === name) ?? null;
 }
 
 function positiveInteger(value: unknown, label: string): number {
@@ -104,6 +130,82 @@ function mapImages(value: unknown, label: string): QuickNoteImage[] {
   return value.map((image, index) => mapQuickNoteImage(image, `${label}[${index}]`));
 }
 
+function isRecordingContentType(value: unknown): value is QuickNoteRecordingContentType {
+  return QUICK_NOTE_RECORDING_CONTENT_TYPES.some((type) => type === value);
+}
+
+/** Validates one stored recording file from the native side. */
+export function mapQuickNoteRecordingFile(value: unknown, label = "quick note recording file"): QuickNoteRecordingFile {
+  const row = record(value, label);
+  const sha256 = string(row.sha256, `${label}.sha256`);
+  if (!DIGEST_PATTERN.test(sha256)) throw new Error(`${label}.sha256 is invalid`);
+  if (!isRecordingContentType(row.contentType)) throw new Error(`${label}.contentType is invalid`);
+  const byteSize = positiveInteger(row.byteSize, `${label}.byteSize`);
+  if (byteSize > QUICK_NOTE_RECORDING_MAX_BYTES) throw new Error(`${label}.byteSize is invalid`);
+  return { sha256, contentType: row.contentType, byteSize };
+}
+
+/** Validates one recording reference from the native side. */
+export function mapQuickNoteRecording(value: unknown, label = "quick note recording"): QuickNoteRecording {
+  const file = mapQuickNoteRecordingFile(value, label);
+  const durationMs = positiveInteger(record(value, label).durationMs, `${label}.durationMs`);
+  if (durationMs > QUICK_NOTE_RECORDING_MAX_DURATION_MS) throw new Error(`${label}.durationMs is invalid`);
+  return { ...file, durationMs };
+}
+
+function mapRecordings(value: unknown, label: string): QuickNoteRecording[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+  return value.map((recording, index) => mapQuickNoteRecording(recording, `${label}[${index}]`));
+}
+
+/** Validates one checklist item from the native side. */
+export function mapQuickNoteChecklistItem(value: unknown, label = "quick note checklist item"): QuickNoteChecklistItem {
+  const row = record(value, label);
+  return {
+    id: string(row.id, `${label}.id`),
+    text: string(row.text, `${label}.text`),
+    checked: boolean(row.checked, `${label}.checked`),
+  };
+}
+
+function mapChecklist(value: unknown, label: string): QuickNoteChecklistItem[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+  return value.map((item, index) => mapQuickNoteChecklistItem(item, `${label}[${index}]`));
+}
+
+
+function reminderTime(value: unknown, label: string): number {
+  const time = positiveInteger(value, label);
+  if (time > QUICK_NOTE_MAX_REMINDER_MS) throw new Error(`${label} is out of range`);
+  return time;
+}
+
+/** Validates a note's reminder times from the native side. */
+export function mapQuickNoteReminders(value: unknown, label = "quick note reminders"): number[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
+  return value.map((time, index) => reminderTime(time, `${label}[${index}]`));
+}
+
+/** Validates one upcoming reminder from the native side. */
+export function mapQuickNoteUpcomingReminder(
+  value: unknown,
+  label = "quick note upcoming reminder",
+): QuickNoteUpcomingReminder {
+  const row = record(value, label);
+  return {
+    noteId: string(row.noteId, `${label}.noteId`),
+    remindAtMs: reminderTime(row.remindAtMs, `${label}.remindAtMs`),
+    title: string(row.title, `${label}.title`),
+    preview: string(row.preview, `${label}.preview`),
+  };
+}
+
+function count(value: unknown, label: string): number {
+  const number = integer(value, label);
+  if (number < 0) throw new Error(`${label} must not be negative`);
+  return number;
+}
+
 export function mapQuickNote(value: unknown): QuickNote {
   const row = record(value, "quick note");
   if (!Array.isArray(row.runs)) throw new Error("quick note.runs must be an array");
@@ -116,7 +218,13 @@ export function mapQuickNote(value: unknown): QuickNote {
     runs: row.runs.map((run, index) => mapRun(run, `quick note.runs[${index}]`)),
     previewTruncated: boolean(row.previewTruncated, "quick note.previewTruncated"),
     images: mapImages(row.images, "quick note.images"),
+    recordings: mapRecordings(row.recordings, "quick note.recordings"),
+    checklist: mapChecklist(row.checklist, "quick note.checklist"),
+    checklistSize: count(row.checklistSize, "quick note.checklistSize"),
+    checklistChecked: count(row.checklistChecked, "quick note.checklistChecked"),
+    reminders: mapQuickNoteReminders(row.reminders),
     color,
+    background: mapQuickNoteBackground(row.background, "quick note.background"),
     tagId: nullableString(row.tagId, "quick note.tagId"),
     pinned: boolean(row.pinned, "quick note.pinned"),
     archived: boolean(row.archived, "quick note.archived"),
@@ -128,15 +236,26 @@ export function mapQuickNote(value: unknown): QuickNote {
   };
 }
 
+/** Notes in one page as the view scrolls. */
+export const QUICK_NOTES_PAGE_SIZE = 60;
+/** The most notes one read returns, so a reload of the loaded notes is one request; Rust holds the same bound. */
+export const QUICK_NOTES_PAGE_SIZE_MAX = 1_000;
+
+/**
+ * Reads one page of a collection in display order.
+ *
+ * @param pageSize - Notes to read, from 1 to {@link QUICK_NOTES_PAGE_SIZE_MAX}.
+ */
 export async function listQuickNotes(
   collection: QuickNotesCollection,
   query: string,
   tagId: string | null = null,
   cursor: string | null = null,
+  pageSize = QUICK_NOTES_PAGE_SIZE,
 ): Promise<QuickNotesWindow> {
   const value = await invoke<unknown>("quick_notes_list", {
     dbUrl: await ensureDbUrl(),
-    request: { collection, query: query || null, tagId, cursor, pageSize: 60 },
+    request: { collection, query: query || null, tagId, cursor, pageSize },
   });
   const result = record(value, "quick notes window");
   if (!Array.isArray(result.notes)) throw new Error("quick notes window.notes must be an array");
@@ -178,8 +297,55 @@ export function updateQuickNote(note: QuickNoteUpdate): Promise<QuickNote> {
   return invokeNote("quick_notes_update", { note });
 }
 
+/**
+ * Merges an editor's checklist change, from the items it last read to the items it shows, into
+ * the stored items and returns them as stored.
+ */
+export async function saveQuickNoteChecklist(
+  noteId: string,
+  base: readonly QuickNoteChecklistItem[],
+  items: readonly QuickNoteChecklistItem[],
+): Promise<QuickNoteChecklistItem[]> {
+  const value = await invoke<unknown>("quick_notes_save_checklist", {
+    dbUrl: await ensureDbUrl(),
+    request: { noteId, base, items },
+  });
+  return mapChecklist(value, "quick note checklist");
+}
+
 export function setQuickNotePinned(request: QuickNoteRevisionRequest, pinned: boolean): Promise<QuickNote> {
   return invokeNote("quick_notes_set_pinned", { request: { ...request, pinned } });
+}
+
+/** Adds a reminder to a note and returns the note's reminder times. */
+export async function addQuickNoteReminder(noteId: string, remindAtMs: number): Promise<number[]> {
+  const value = await invoke<unknown>("quick_notes_add_reminder", {
+    dbUrl: await ensureDbUrl(),
+    change: { noteId, remindAtMs },
+  });
+  return mapQuickNoteReminders(value);
+}
+
+/** Removes a note's reminder at one time and returns the note's remaining reminder times. */
+export async function removeQuickNoteReminder(noteId: string, remindAtMs: number): Promise<number[]> {
+  const value = await invoke<unknown>("quick_notes_remove_reminder", {
+    dbUrl: await ensureDbUrl(),
+    change: { noteId, remindAtMs },
+  });
+  return mapQuickNoteReminders(value);
+}
+
+/** Reminders at or after `fromMs` of notes outside the Trash, earliest first. */
+export async function listUpcomingQuickNoteReminders(fromMs: number): Promise<QuickNoteUpcomingReminder[]> {
+  const value = await invoke<unknown>("quick_notes_upcoming_reminders", {
+    dbUrl: await ensureDbUrl(),
+    fromMs,
+  });
+  if (!Array.isArray(value)) throw new Error("quick note upcoming reminders must be an array");
+  return value.map((reminder, index) => mapQuickNoteUpcomingReminder(
+    reminder,
+    `quick note upcoming reminders[${index}]`,
+  ));
 }
 
 export async function reorderQuickNote(request: QuickNoteReorderRequest): Promise<void> {
@@ -262,6 +428,47 @@ export async function readQuickNoteImage(image: QuickNoteImage): Promise<ArrayBu
   return bytes;
 }
 
+const QUICK_NOTE_RECORDING_ERROR_CODES = ["unsupported", "too_large", "unavailable", "failed"] as const;
+
+function isQuickNoteRecordingErrorCode(value: unknown): value is QuickNoteRecordingErrorCode {
+  return QUICK_NOTE_RECORDING_ERROR_CODES.some((code) => code === value);
+}
+
+/** A native recording file failure with a stable code for user-facing messages. */
+export class QuickNoteRecordingError extends Error {
+  constructor(readonly code: QuickNoteRecordingErrorCode, message: string) {
+    super(message);
+    this.name = "QuickNoteRecordingError";
+  }
+}
+
+async function invokeRecording<T>(command: string, args?: Parameters<typeof invoke>[1]): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error: unknown) {
+    if (typeof error === "object" && error !== null && "code" in error
+      && isQuickNoteRecordingErrorCode(error.code)) {
+      const message = "message" in error && typeof error.message === "string" ? error.message : error.code;
+      throw new QuickNoteRecordingError(error.code, message);
+    }
+    throw error;
+  }
+}
+
+/** Stores recorded audio in the vault and returns the file a note references with its length. */
+export async function importQuickNoteRecording(bytes: Uint8Array): Promise<QuickNoteRecordingFile> {
+  const body = sendsBase64Bodies() ? { base64: encodeBase64(bytes) } : bytes;
+  return mapQuickNoteRecordingFile(await invokeRecording<unknown>("quick_notes_import_recording", body));
+}
+
+/** Reads the verified bytes of a recording; `unavailable` means this device does not hold them. */
+export async function readQuickNoteRecording(recording: QuickNoteRecordingFile): Promise<ArrayBuffer> {
+  const file = { sha256: recording.sha256, contentType: recording.contentType, byteSize: recording.byteSize };
+  const bytes = await invokeRecording<unknown>("quick_notes_read_recording", { file });
+  if (!(bytes instanceof ArrayBuffer)) throw new Error("quick note recording bytes must be an ArrayBuffer");
+  return bytes;
+}
+
 /** Validates a picker result from the native side. */
 export function mapQuickNoteImagePick(value: unknown): QuickNoteImagePick {
   const row = record(value, "quick note image pick");
@@ -330,6 +537,7 @@ export function mapQuickNoteTag(value: unknown): QuickNoteTag {
     id,
     name,
     color,
+    background: mapQuickNoteBackground(row.background, "quick note tag.background"),
     orderKey,
     createdAt: string(row.createdAt, "quick note tag.createdAt"),
     updatedAt: string(row.updatedAt, "quick note tag.updatedAt"),
@@ -370,13 +578,23 @@ export async function listQuickNoteTags(): Promise<QuickNoteTag[]> {
   return value.map(mapQuickNoteTag);
 }
 
-export async function createQuickNoteTag(id: string, name: string, color: EventColor): Promise<QuickNoteTag> {
-  return mapQuickNoteTag(await invokeTagWrite("quick_notes_create_tag", { tag: { id, name, color } }));
+export async function createQuickNoteTag(
+  id: string,
+  name: string,
+  color: EventColor,
+  background: QuickNoteBackground | null,
+): Promise<QuickNoteTag> {
+  return mapQuickNoteTag(await invokeTagWrite("quick_notes_create_tag", { tag: { id, name, color, background } }));
 }
 
-/** Renames and recolors a tag; notes keep the color they already have. */
-export async function updateQuickNoteTag(id: string, name: string, color: EventColor): Promise<QuickNoteTag> {
-  return mapQuickNoteTag(await invokeTagWrite("quick_notes_update_tag", { tag: { id, name, color } }));
+/** Renames a tag and changes its color and background; notes keep the ones they already have. */
+export async function updateQuickNoteTag(
+  id: string,
+  name: string,
+  color: EventColor,
+  background: QuickNoteBackground | null,
+): Promise<QuickNoteTag> {
+  return mapQuickNoteTag(await invokeTagWrite("quick_notes_update_tag", { tag: { id, name, color, background } }));
 }
 
 /** Moves a tag between two adjacent neighbors; a null anchor means the start or the end. */
@@ -427,7 +645,9 @@ async function invokeConflict(command: string, args: Record<string, unknown>): P
 }
 
 function conflictField(value: unknown, label: string): QuickNoteConflictField {
-  if (value !== "title" && value !== "body" && value !== "images") throw new Error(`${label} is invalid`);
+  if (value !== "title" && value !== "body" && value !== "images" && value !== "recordings") {
+    throw new Error(`${label} is invalid`);
+  }
   return value;
 }
 
@@ -442,8 +662,9 @@ function mapConflictVersion(value: unknown, label: string, field: QuickNoteConfl
     runs = row.runs.map((run, index) => mapRun(run, `${label}.runs[${index}]`));
   }
   const images = row.images === null ? null : mapImages(row.images, `${label}.images`);
+  const recordings = row.recordings === null ? null : mapRecordings(row.recordings, `${label}.recordings`);
   if ((field === "title") !== (title !== null) || (field === "body") !== (runs !== null)
-    || (field === "images") !== (images !== null)) {
+    || (field === "images") !== (images !== null) || (field === "recordings") !== (recordings !== null)) {
     throw new Error(`${label} does not match its field`);
   }
   return {
@@ -454,6 +675,7 @@ function mapConflictVersion(value: unknown, label: string, field: QuickNoteConfl
     title,
     runs,
     images,
+    recordings,
   };
 }
 
@@ -480,7 +702,7 @@ export async function getQuickNoteConflict(id: string): Promise<QuickNoteConflic
   return mapQuickNoteConflict(await invokeConflict("quick_notes_conflict", { id }));
 }
 
-/** Resolves one conflicted field on every linked device. */
+/** Resolves one conflicted field on every enrolled device. */
 export async function resolveQuickNoteConflict(
   resolution: QuickNoteConflictResolution,
 ): Promise<QuickNoteConflictResolved> {

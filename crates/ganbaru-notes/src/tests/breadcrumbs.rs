@@ -248,11 +248,13 @@ fn page_breadcrumb_stops_at_a_shared_root_held_without_its_parent() {
             .await
             .unwrap();
         }
-        sqlx::query("INSERT INTO collab_shells (root_id, root_kind) VALUES (?, 'notes_page')")
-            .bind(PAGE_B)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO collaboration_shells (root_id, root_kind) VALUES (?, 'notes_page')",
+        )
+        .bind(PAGE_B)
+        .execute(&pool)
+        .await
+        .unwrap();
 
         let breadcrumb =
             serde_json::to_value(reads::page_breadcrumb(&pool, PAGE_C).await.unwrap()).unwrap();
@@ -346,6 +348,64 @@ fn page_breadcrumb_marks_unavailable_ancestors() {
 }
 
 #[test]
+fn page_breadcrumb_stops_where_a_parent_repeats() {
+    crate::test_block_on(async {
+        let pool = migrated_memory_pool().await;
+        create_page(&pool, PAGE_A, BLOCK_A).await;
+        for (page_id, parent_id, block_id) in [(PAGE_B, PAGE_A, BLOCK_B), (PAGE_C, PAGE_B, BLOCK_C)]
+        {
+            writes::create_page(
+                &pool,
+                NotePageCreate {
+                    id: page_id.to_string(),
+                    title: page_id.to_string(),
+                    parent: page_parent(parent_id),
+                    folder_id: None,
+                    project_id: None,
+                    first_block_id: block_id.to_string(),
+                    after_block_id: None,
+                    properties: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        // Two devices that each move a page under the other leave such a loop until it is repaired,
+        // so the loop is written as sync apply writes it.
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("UPDATE sync_apply_state SET applying = 1")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE notes_pages SET parent_type = 'page_id', parent_page_id = ? WHERE id = ?",
+        )
+        .bind(PAGE_C)
+        .bind(PAGE_A)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE sync_apply_state SET applying = 0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let breadcrumb =
+            serde_json::to_value(reads::page_breadcrumb(&pool, PAGE_C).await.unwrap()).unwrap();
+        let ids: Vec<&str> = breadcrumb
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|crumb| crumb["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [PAGE_A, PAGE_B, PAGE_C]);
+        let opened = serde_json::to_value(reads::open_page(&pool, PAGE_C).await.unwrap()).unwrap();
+        assert_eq!(opened["breadcrumb"], breadcrumb);
+    });
+}
+
+#[test]
 fn page_breadcrumb_marks_missing_ancestor_rows() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
@@ -391,7 +451,7 @@ fn page_location_follows_project_folder_and_page_ancestry_through_the_page_itsel
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project', 'Project'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project', 'group', 'a1')",
         )
         .execute(&pool)
         .await
@@ -439,7 +499,7 @@ fn page_location_follows_project_folder_and_page_ancestry_through_the_page_itsel
             reads::page_location(&pool, PAGE_A).await.unwrap(),
             ["Group", "Project", "Folder", "Root"]
         );
-        sqlx::query("UPDATE collab_placements SET group_id = NULL WHERE id = 'project'")
+        sqlx::query("UPDATE collaboration_placements SET group_id = NULL WHERE id = 'project'")
             .execute(&pool)
             .await
             .unwrap();
@@ -490,7 +550,7 @@ fn page_project_group_lists_the_page_project_and_its_active_peers() {
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO collab_placements (id, group_id, order_key, hidden) VALUES (?, ?, ?, ?)",
+                "INSERT INTO collaboration_placements (id, group_id, order_key, hidden) VALUES (?, ?, ?, ?)",
             )
             .bind(id)
             .bind(group)

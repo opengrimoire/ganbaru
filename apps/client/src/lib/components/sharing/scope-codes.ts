@@ -1,9 +1,11 @@
-import type { CollaborationErrorCode, ScopeCode, ScopeRef } from "$lib/api/collaboration";
+import type { UtcTimestamp } from "$lib/chat/contracts";
+import type { CollaborationCapability, CollaborationErrorCode, ScopeCode, ScopeRef } from "$lib/api/collaboration";
+import { keptCodeExpiry } from "./code-expiry";
 
 /**
- * The outstanding invitation codes this device issued for the item the Share dialog shows, and the one revoke that can
- * run on them. Every read and revoke carries the token it started with, so a late answer for an earlier item, an
- * earlier read, or an earlier revoke changes nothing.
+ * The outstanding invitation codes this device issued for the item a sharing surface shows, and the one change that
+ * can run on them. Every read and change carries the token it started with, so a late answer for an earlier item, an
+ * earlier read, or an earlier change changes nothing.
  */
 
 /** The list read: the first load, a loaded list that may be quietly refreshing, or a first load that failed. */
@@ -12,15 +14,30 @@ export type ScopeCodeList =
   | { kind: "loaded"; codes: readonly ScopeCode[]; refreshToken: number | null }
   | { kind: "failed"; error: CollaborationErrorCode };
 
-/** The revoke for one code: none, running, or failed on that code's row. */
-export type ScopeCodeRevoke =
+/**
+ * What a change does to one code: revoke it, or change the access it offers or when it expires. Both are kept on the
+ * issuing device, so the code stays the same. A change of access names the expiry that follows the new level when the
+ * code still has its old level's default, and null when its expiry stays.
+ */
+export type ScopeCodeAction =
+  | { kind: "revoke" }
+  | { kind: "setAccess"; capabilities: readonly CollaborationCapability[]; expiresAt: UtcTimestamp | null }
+  | { kind: "setExpiry"; expiresAt: UtcTimestamp | null };
+
+/** The change on one code: none, running, or failed on that code's row. */
+export type ScopeCodeChange =
   | { kind: "idle" }
-  | { kind: "revoking"; token: number; codeId: string }
-  | { kind: "failed"; codeId: string; error: CollaborationErrorCode };
+  | { kind: "running"; token: number; codeId: string; action: ScopeCodeAction }
+  | { kind: "failed"; codeId: string; action: ScopeCodeAction; error: CollaborationErrorCode };
 
 export type ScopeCodesState =
   | { phase: "closed" }
-  | { phase: "open"; scope: ScopeRef; list: ScopeCodeList; revoke: ScopeCodeRevoke };
+  | {
+    phase: "open";
+    scope: ScopeRef;
+    list: ScopeCodeList;
+    change: ScopeCodeChange;
+  };
 
 export const CLOSED_SCOPE_CODES: ScopeCodesState = { phase: "closed" };
 
@@ -30,10 +47,10 @@ export type ScopeCodesEvent =
   | { type: "refresh"; token: number }
   | { type: "listed"; token: number; codes: readonly ScopeCode[] }
   | { type: "listFailed"; token: number; error: CollaborationErrorCode }
-  | { type: "revokeStarted"; token: number; codeId: string }
-  | { type: "revoked"; token: number }
-  | { type: "revokeFailed"; token: number; error: CollaborationErrorCode }
-  | { type: "dismissRevoke" };
+  | { type: "changeStarted"; token: number; codeId: string; action: ScopeCodeAction }
+  | { type: "changed"; token: number }
+  | { type: "changeFailed"; token: number; error: CollaborationErrorCode }
+  | { type: "dismissChange" };
 
 /** Whether two scope references name the same item. */
 export function sameScope(a: ScopeRef, b: ScopeRef): boolean {
@@ -63,28 +80,58 @@ function nextList(list: ScopeCodeList, event: ScopeCodesEvent): ScopeCodeList {
   }
 }
 
-function nextRevoke(revoke: ScopeCodeRevoke, list: ScopeCodeList, event: ScopeCodesEvent): ScopeCodeRevoke {
+/** The listed codes after a change landed, so the row shows it before the next read returns. */
+function listAfterChange(list: ScopeCodeList, codeId: string, action: ScopeCodeAction): ScopeCodeList {
+  if (list.kind !== "loaded") return list;
+  switch (action.kind) {
+    case "revoke":
+      return { ...list, codes: list.codes.filter((code) => code.id !== codeId) };
+    case "setAccess":
+      return {
+        ...list,
+        codes: list.codes.map((code) => {
+          if (code.id !== codeId) return code;
+          const changed = { ...code, capabilities: [...action.capabilities] };
+          return action.expiresAt === null ? changed : { ...changed, expiresAt: keptCodeExpiry(code, action.expiresAt) };
+        }),
+      };
+    case "setExpiry":
+      return { ...list, codes: list.codes.map((code) => (code.id === codeId ? { ...code, expiresAt: keptCodeExpiry(code, action.expiresAt) } : code)) };
+  }
+}
+
+function startChange(state: Extract<ScopeCodesState, { phase: "open" }>, event: Extract<ScopeCodesEvent, { type: "changeStarted" }>): ScopeCodesState {
+  if (state.change.kind === "running" || state.list.kind !== "loaded") return state;
+  const code = state.list.codes.find((entry) => entry.id === event.codeId);
+  // Only an unused code changes its access or expiry; a code someone used can still be revoked.
+  if (code === undefined || (event.action.kind !== "revoke" && code.state !== "issued")) return state;
+  return { ...state, change: { kind: "running", token: event.token, codeId: event.codeId, action: event.action } };
+}
+
+function nextChange(state: Extract<ScopeCodesState, { phase: "open" }>, event: ScopeCodesEvent): ScopeCodesState {
+  const change = state.change;
   switch (event.type) {
-    case "revokeStarted": {
-      if (revoke.kind === "revoking" || list.kind !== "loaded") return revoke;
-      const listed = list.codes.some((code) => code.id === event.codeId);
-      return listed ? { kind: "revoking", token: event.token, codeId: event.codeId } : revoke;
-    }
-    case "revoked":
-      return revoke.kind === "revoking" && revoke.token === event.token ? { kind: "idle" } : revoke;
-    case "revokeFailed":
-      return revoke.kind === "revoking" && revoke.token === event.token
-        ? { kind: "failed", codeId: revoke.codeId, error: event.error }
-        : revoke;
-    case "dismissRevoke":
-      return revoke.kind === "failed" ? { kind: "idle" } : revoke;
+    case "changeStarted":
+      return startChange(state, event);
+    case "changed":
+      if (change.kind !== "running" || change.token !== event.token) return state;
+      return {
+        ...state,
+        list: listAfterChange(state.list, change.codeId, change.action),
+        change: { kind: "idle" },
+      };
+    case "changeFailed":
+      if (change.kind !== "running" || change.token !== event.token) return state;
+      return { ...state, change: { kind: "failed", codeId: change.codeId, action: change.action, error: event.error } };
+    case "dismissChange":
+      return change.kind === "failed" ? { ...state, change: { kind: "idle" } } : state;
     default:
-      return revoke;
+      return state;
   }
 }
 
 /**
- * The next state for an event. Opening another item starts over; every other event applies only while the dialog
+ * The next state for an event. Opening another item starts over; every other event applies only while the surface
  * shows codes, and only when its token is the one in flight.
  *
  * @param state The current state.
@@ -94,17 +141,35 @@ function nextRevoke(revoke: ScopeCodeRevoke, list: ScopeCodeList, event: ScopeCo
 export function scopeCodesReducer(state: ScopeCodesState, event: ScopeCodesEvent): ScopeCodesState {
   if (event.type === "open") {
     if (state.phase === "open" && sameScope(state.scope, event.scope)) return state;
-    return { phase: "open", scope: event.scope, list: { kind: "loading", token: event.token }, revoke: { kind: "idle" } };
+    return { phase: "open", scope: event.scope, list: { kind: "loading", token: event.token }, change: { kind: "idle" } };
   }
   if (event.type === "close") return CLOSED_SCOPE_CODES;
   if (state.phase !== "open") return state;
   const list = nextList(state.list, event);
-  const revoke = nextRevoke(state.revoke, state.list, event);
-  if (list === state.list && revoke === state.revoke) return state;
-  return { ...state, list, revoke };
+  const next = list === state.list ? state : { ...state, list };
+  return nextChange(next, event);
 }
 
 /** The codes to show, empty until the first read lands. */
 export function listedScopeCodes(state: ScopeCodesState): readonly ScopeCode[] {
   return state.phase === "open" && state.list.kind === "loaded" ? state.list.codes : [];
+}
+
+/**
+ * The access a code's row shows: the access a running change asks for, so the picker does not jump back while the
+ * change runs, or the access the code offers.
+ *
+ * @param state The open codes.
+ * @param code The listed code.
+ * @returns The capabilities to show for the code.
+ */
+export function shownCodeAccess(state: Extract<ScopeCodesState, { phase: "open" }>, code: ScopeCode): readonly CollaborationCapability[] {
+  const change = state.change;
+  if (change.kind === "running" && change.codeId === code.id && change.action.kind === "setAccess") return change.action.capabilities;
+  return code.capabilities;
+}
+
+/** The row key a code's menu uses in a sharing surface's row editor state, apart from every person's row key. */
+export function codeRowKey(codeId: string): string {
+  return `code:${codeId}`;
 }

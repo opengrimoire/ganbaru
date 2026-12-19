@@ -59,11 +59,11 @@ fn locate(table: &TableSpec, columns: &[&str]) -> SyncResult<Vec<Location>> {
 }
 
 /// Domain of a class key digest.
-const CLASS_KEY_DOMAIN: &[u8] = b"ganbaru-sync/unique-class/v2";
+const CLASS_KEY_DOMAIN: &[u8] = b"ganbaru-sync/unique-class/v1";
 
 /// Domain of the duplicate rule fingerprint. Its version changes with the derivation of
 /// [`class_key`], so a changed derivation rebuilds every class index.
-const CLASS_RULES_DOMAIN: &[u8] = b"ganbaru-sync/unique-class-rules/v2";
+const CLASS_RULES_DOMAIN: &[u8] = b"ganbaru-sync/unique-class-rules/v1";
 
 /// Text whose fold under each collation enters the rule fingerprint, so a changed fold of
 /// ASCII or non-ASCII letters rebuilds the class index.

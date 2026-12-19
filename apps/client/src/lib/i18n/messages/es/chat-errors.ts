@@ -37,6 +37,9 @@ export const chatErrors = {
     assignmentRepositoryChanged: "El repositorio de la carpeta cambió durante este trabajo, así que sus cambios no se pueden comparar.",
     agentNotGranted: (name: string) => `Pídele a ${name} que permita su agente aquí.`,
     agentNotGrantedUnknownOwner: "Pídele a la persona dueña del agente que lo permita aquí.",
+    partnerBlocked: "Desbloquea a esta persona para volver a escribirle.",
+    partnerLeft: "Esta persona ya no está en el proyecto, así que la conversación es de solo lectura.",
+    channelShared: "Un canal compartido por separado solo puede quedarse archivado.",
   },
   actions: {
     loadChat: "No se pudo cargar el chat.",
@@ -68,6 +71,7 @@ export const chatErrors = {
     accessAction: "No se pudo actualizar la configuración de acceso.",
     membersAction: "No se pudieron actualizar los miembros del canal.",
     scheduleAction: "No se pudo actualizar el mensaje programado.",
+    messageAction: "No se pudo actualizar el mensaje.",
     secretAction: "No se pudo responder a la solicitud de secreto.",
   },
 } as const satisfies MessageShape<typeof enChatErrors>;

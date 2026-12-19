@@ -1,8 +1,7 @@
 <script lang="ts">
   import HardDrive from "@lucide/svelte/icons/hard-drive";
   import BackupKitPrompt from "$lib/components/vault/BackupKitPrompt.svelte";
-  import DatabaseRollbacks from "$lib/components/vault/DatabaseRollbacks.svelte";
-  import KeptVaultFolders from "$lib/components/vault/KeptVaultFolders.svelte";
+  import EarlierData from "$lib/components/vault/EarlierData.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -92,8 +91,7 @@
       {#if restoreError}
         <Notice message={restoreError} />
       {/if}
-      <DatabaseRollbacks onRestored={onRetry} />
-      <KeptVaultFolders onRestored={onRetry} />
+      <EarlierData kept onRestored={onRetry} />
     </div>
   {:else}
     <Notice layout="fill" class="text-base" icon={HardDrive} title={t("mobile.startupFailed")} {message} {onRetry} />

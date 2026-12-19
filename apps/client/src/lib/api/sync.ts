@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { parseQrMatrix, type PairingQrMatrix } from "$lib/api/vault-handoff";
+import { parseQrMatrix, type PairingQrMatrix } from "$lib/api/sync-devices";
 import {
   readArray,
   readBoolean,
@@ -22,31 +22,32 @@ export const SYNC_ERROR_CODES = [
   "bootstrapRequired",
   "coordinatorRemoved",
   "serverNeedsUpdate",
+  "deviceNeedsUpdate",
   "forkClaimUnproven",
 ] as const;
 export type SyncErrorCode = (typeof SYNC_ERROR_CODES)[number];
 
 /**
- * Why the coordinator does not count a linked device toward stability: it stored nothing for
- * long enough, or its link record has no valid time and it must be linked again.
+ * Why the coordinator does not count an enrolled device toward stability: it stored nothing for
+ * long enough, or its enrollment record has no valid time and it must be added again.
  */
 export const SYNC_DEVICE_STANDINGS = ["dormant", "relinkRequired"] as const;
 export type SyncDeviceStanding = (typeof SYNC_DEVICE_STANDINGS)[number];
 
-/** A linked device the coordinator does not count, with the reason. */
+/** An enrolled device the coordinator does not count, with the reason. */
 export interface SyncUncountedDevice {
   device: SyncDeviceRef;
   standing: SyncDeviceStanding;
 }
 
-/** When the coordinator last stored an acknowledgement from a linked device. */
+/** When the coordinator last stored an acknowledgement from an enrolled device. */
 export interface SyncDeviceAcknowledgement {
   device: SyncDeviceRef;
   /** Unix milliseconds; null while the device has acknowledged nothing. */
   lastAcknowledgedAtMs: number | null;
 }
 
-/** The kind of network a linked device reached its coordinator over. */
+/** The kind of network an enrolled device reached its coordinator over. */
 export const SYNC_CONNECTION_NETWORKS = ["lan", "overlay"] as const;
 export type SyncConnectionNetwork = (typeof SYNC_CONNECTION_NETWORKS)[number];
 
@@ -60,7 +61,7 @@ export const SYNC_DEGRADED_REASONS = [
 ] as const;
 export type SyncDegradedReason = (typeof SYNC_DEGRADED_REASONS)[number];
 
-/** How a linked device last reached its coordinator in this app run. */
+/** How an enrolled device last reached its coordinator in this app run. */
 export interface SyncConnectionView {
   network: SyncConnectionNetwork;
   /** The coordinator endpoint, as `address:port`. */
@@ -70,7 +71,8 @@ export interface SyncConnectionView {
 /** Why a relay pass, a relay probe, or a relay command stopped; the interface explains each. */
 export const SYNC_RELAY_PROBLEMS = [
   "unreachable",
-  "incompatible",
+  "relayNeedsUpdate",
+  "deviceNeedsUpdate",
   "notClaimed",
   "alreadyClaimed",
   "setupCodeRefused",
@@ -154,9 +156,9 @@ export interface SyncStatusView {
   recovery: SyncTableCount[];
   /** Devices whose edits carry clocks far ahead of this device, so they win concurrent edits. */
   clockAheadDevices: SyncDeviceRef[];
-  /** On the coordinator, linked devices it does not count toward stability, in device id order. */
+  /** On the coordinator, enrolled devices it does not count toward stability, in device id order. */
   uncountedDevices: SyncUncountedDevice[];
-  /** On the coordinator, the last acknowledgement of every other linked device, in device id order. */
+  /** On the coordinator, the last acknowledgement of every other enrolled device, in device id order. */
   deviceAcknowledgements: SyncDeviceAcknowledgement[];
   /** Kept after a failed dial, so it describes the current link only while idle or syncing. */
   connection: SyncConnectionView | null;
@@ -169,13 +171,81 @@ export interface SyncStatusView {
   /** Superseded versions kept until the anchor confirms storing the changes that superseded them. */
   displacedVersions: number;
   /**
-   * On a linked device, since when no pass in this app run reached the anchor, in Unix
+   * On an enrolled device, since when no pass in this app run reached the anchor, in Unix
    * milliseconds. Null while the anchor answers, on the coordinator, and before the first pass.
    */
   anchorUnreachableSinceMs: number | null;
   /** The last relay pass of this app run, or null when the vault syncs without a relay or none ran yet. */
   relay: SyncRelayDelivery | null;
+  /** Who needs an update because two sides speak versions the other does not read. */
+  versions: SyncVersionProblems;
+  /** The builds of the user's own devices and relay, for the updates panel. */
+  builds: SyncPeerBuilds;
 }
+
+/** What reached this device in a version newer than it reads, so this device needs an update. */
+export const SYNC_NEWER_SOURCES = ["enrolledDevice", "anchorServer", "relay", "heldOperations", "mailboxMessages"] as const;
+export type SyncNewerSource = (typeof SYNC_NEWER_SOURCES)[number];
+
+/** Who needs an update, projected by the native sync service at the end of each pass. */
+export interface SyncVersionProblems {
+  /** What this device met in a newer version; any entry means this device needs an update. */
+  thisDevice: SyncNewerSource[];
+  /** Enrolled devices older than this one, in device id order. */
+  olderDevices: SyncDeviceRef[];
+  serverNeedsUpdate: boolean;
+  relayNeedsUpdate: boolean;
+}
+
+/** A projection without version problems. */
+export const NO_SYNC_VERSION_PROBLEMS: SyncVersionProblems = {
+  thisDevice: [],
+  olderDevices: [],
+  serverNeedsUpdate: false,
+  relayNeedsUpdate: false,
+};
+
+/** The platform a build runs on; `other` is a platform this build does not know. */
+export const SYNC_BUILD_PLATFORMS = ["desktop", "android", "server", "other"] as const;
+export type SyncBuildPlatform = (typeof SYNC_BUILD_PLATFORMS)[number];
+
+/** An application version and the platform it runs on. */
+export interface SyncBuild {
+  appVersion: string;
+  platform: SyncBuildPlatform;
+}
+
+/** The build an enrolled device of the own vault last reported. */
+export interface SyncDeviceBuild extends SyncBuild {
+  device: SyncDeviceRef;
+  /** When this device last heard from the device, in Unix milliseconds. */
+  observedAtMs: number;
+  /** Whether the device answers this one, or null when nothing was heard from it since the app started. */
+  reachable: boolean | null;
+}
+
+/** The release version the vault's relay last reported. */
+export interface SyncRelayBuild {
+  version: string;
+  /** When this device last saw the version, in Unix milliseconds. */
+  observedAtMs: number;
+}
+
+/** The builds the user's own devices and relay last reported, settled at the end of each pass. */
+export interface SyncPeerBuilds {
+  /** The build this device runs, or null when the native side reports none. */
+  thisDevice: SyncBuild | null;
+  /** Enrolled devices the vault still holds whose build this device saw; a device never seen is absent. */
+  devices: SyncDeviceBuild[];
+  relay: SyncRelayBuild | null;
+}
+
+/** A projection without observed builds. */
+export const NO_SYNC_PEER_BUILDS: SyncPeerBuilds = {
+  thisDevice: null,
+  devices: [],
+  relay: null,
+};
 
 export interface SyncDeviceRef {
   deviceId: string;
@@ -237,6 +307,8 @@ export const OFF_SYNC_STATUS: SyncStatusView = {
   displacedVersions: 0,
   anchorUnreachableSinceMs: null,
   relay: null,
+  versions: NO_SYNC_VERSION_PROBLEMS,
+  builds: NO_SYNC_PEER_BUILDS,
 };
 
 export const SYNC_DEVICE_KINDS = ["desktop", "mobile", "server"] as const;
@@ -279,12 +351,13 @@ export const SYNC_PROPOSAL_CHANGES = [
   "replaceRecoveryKit",
   "resolveLate",
   "handover",
+  "serverConfig",
   "unknown",
 ] as const;
 export type SyncProposalChange = (typeof SYNC_PROPOSAL_CHANGES)[number];
 
-export const SYNC_OUTBOX_STATES = ["pending", "held", "rejected", "lapsed"] as const;
-export type SyncOutboxState= (typeof SYNC_OUTBOX_STATES)[number];
+export const SYNC_OUTBOX_STATES = ["pending", "awaitingUpdate", "held", "rejected", "lapsed"] as const;
+export type SyncOutboxState = (typeof SYNC_OUTBOX_STATES)[number];
 
 /** Why the anchor refused a proposal, by the stable names the native side reports. */
 export const SYNC_PROPOSAL_REJECTIONS = [
@@ -308,6 +381,19 @@ export const SYNC_PROPOSAL_REJECTIONS = [
   "anchor_only",
   "rotation_pending",
   "scope_taken",
+  "unknown_person",
+  "person_admitted",
+  "not_permitted",
+  "above_own_access",
+  "names_owner",
+  "space_closed",
+  "people_remain",
+  "not_parent_member",
+  "not_own_device",
+  "author_not_device",
+  "child_not_bound",
+  "not_listed",
+  "newer_entry",
 ] as const;
 export type SyncProposalRejection = (typeof SYNC_PROPOSAL_REJECTIONS)[number];
 
@@ -556,6 +642,53 @@ function readRelayProblem(value: unknown, label: string): SyncRelayProblem {
   return readEnum(value, SYNC_RELAY_PROBLEMS, label);
 }
 
+function readVersionProblems(value: unknown, label: string): SyncVersionProblems {
+  const row = readRecord(value, label);
+  return {
+    thisDevice: readArray(row.thisDevice, `${label}.thisDevice`, (source, sourceLabel) =>
+      readEnum(source, SYNC_NEWER_SOURCES, sourceLabel),
+    ),
+    olderDevices: readArray(row.olderDevices, `${label}.olderDevices`, mapSyncDeviceRef),
+    serverNeedsUpdate: readBoolean(row.serverNeedsUpdate, `${label}.serverNeedsUpdate`),
+    relayNeedsUpdate: readBoolean(row.relayNeedsUpdate, `${label}.relayNeedsUpdate`),
+  };
+}
+
+function readBuild(value: unknown, label: string): SyncBuild {
+  const row = readRecord(value, label);
+  return {
+    appVersion: readString(row.appVersion, `${label}.appVersion`),
+    platform: readEnum(row.platform, SYNC_BUILD_PLATFORMS, `${label}.platform`),
+  };
+}
+
+function readDeviceBuild(value: unknown, label: string): SyncDeviceBuild {
+  const row = readRecord(value, label);
+  return {
+    ...readBuild(row, label),
+    device: mapSyncDeviceRef(row.device, `${label}.device`),
+    observedAtMs: readNonNegativeSafeInteger(row.observedAtMs, `${label}.observedAtMs`),
+    reachable: readNullable(row.reachable, `${label}.reachable`, readBoolean),
+  };
+}
+
+function readRelayBuild(value: unknown, label: string): SyncRelayBuild {
+  const row = readRecord(value, label);
+  return {
+    version: readString(row.version, `${label}.version`),
+    observedAtMs: readNonNegativeSafeInteger(row.observedAtMs, `${label}.observedAtMs`),
+  };
+}
+
+function readPeerBuilds(value: unknown, label: string): SyncPeerBuilds {
+  const row = readRecord(value, label);
+  return {
+    thisDevice: readNullable(row.thisDevice, `${label}.thisDevice`, readBuild),
+    devices: readArray(row.devices, `${label}.devices`, readDeviceBuild),
+    relay: readNullable(row.relay, `${label}.relay`, readRelayBuild),
+  };
+}
+
 function readUncountedDevice(value: unknown, label: string): SyncUncountedDevice {
   const row = readRecord(value, label);
   return {
@@ -607,6 +740,8 @@ export function mapSyncStatus(value: unknown): SyncStatusView {
       readNonNegativeSafeInteger,
     ),
     relay: readNullable(row.relay, "sync status.relay", readRelayDelivery),
+    versions: readVersionProblems(row.versions, "sync status.versions"),
+    builds: readPeerBuilds(row.builds, "sync status.builds"),
   };
 }
 
@@ -901,15 +1036,19 @@ function readRecoveryText(value: unknown, label: string): SyncRecoveryText {
 }
 
 /** A notice the sync service sends to subscribed WebViews. */
-export type SyncNotice = { kind: "status"; status: SyncStatusView } | { kind: "applied"; tables: string[] };
+export type SyncNotice =
+  | { kind: "status"; status: SyncStatusView }
+  | { kind: "applied"; tables: string[] }
+  | { kind: "collaboration" };
 
-const SYNC_NOTICE_KINDS = ["status", "applied"] as const;
+const SYNC_NOTICE_KINDS = ["status", "applied", "collaboration"] as const;
 
 /** Validates a notice from the sync subscription channel. */
 export function mapSyncNotice(value: unknown): SyncNotice {
   const row = readRecord(value, "sync notice");
   const kind = readEnum(row.kind, SYNC_NOTICE_KINDS, "sync notice.kind");
   if (kind === "status") return { kind, status: mapSyncStatus(row.status) };
+  if (kind === "collaboration") return { kind };
   return { kind, tables: readArray(row.tables, "sync notice.tables", readString) };
 }
 
@@ -923,12 +1062,15 @@ export async function syncNow(): Promise<void> {
 }
 
 /**
- * Tells the phone's sync service whether the app is visible. A phone serves other linked
- * members only while it is in the foreground; hiding the app stops that listener.
+ * Tells the phone's sync service whether the app is visible. A phone serves other enrolled
+ * members only while it is in the foreground; hiding the app stops that listener. Coming to the
+ * foreground also removes the system notifications for rows of the notifications list.
  * @param visible Whether the app is in the foreground.
+ * @returns Whether one of those notifications opened the app, so it shows the notifications list.
  */
-export async function setSyncForeground(visible: boolean): Promise<void> {
-  await invoke("sync_set_foreground", { visible });
+export async function setSyncForeground(visible: boolean): Promise<{ openNotifications: boolean }> {
+  const report = readRecord(await invoke<unknown>("sync_set_foreground", { visible }), "foreground report");
+  return { openNotifications: readBoolean(report.openNotifications, "foreground report.openNotifications") };
 }
 
 export async function setSyncPaused(paused: boolean): Promise<void> {
@@ -997,12 +1139,12 @@ export async function liftSyncQuarantine(deviceId: string): Promise<void> {
   await invoke("sync_quarantine_lift", { deviceId });
 }
 
-/** On a linked admin desktop, takes the anchor in a planned handover and returns its revision. */
+/** On an enrolled admin desktop, takes the anchor in a planned handover and returns its revision. */
 export async function takeSyncAnchor(): Promise<number> {
   return readNonNegativeSafeInteger(await invoke<unknown>("sync_take_anchor"), "handover revision");
 }
 
-/** On the coordinating desktop, proposes making a linked desktop an admin. */
+/** On the coordinating desktop, proposes making an enrolled desktop an admin. */
 export async function promoteSyncDevice(deviceId: string): Promise<void> {
   await invoke("sync_promote_device", { deviceId });
 }
@@ -1017,7 +1159,7 @@ export async function regenerateSyncRecoveryKit(): Promise<void> {
 }
 
 /**
- * Replaces the printed recovery kit with a new one, signed by the current kit, from any linked
+ * Replaces the printed recovery kit with a new one, signed by the current kit, from any enrolled
  * desktop. Once the anchor sequences it, the old code no longer signs. The new kit then waits
  * to be saved, as {@link getSyncRecoveryKitState} shows.
  *
@@ -1177,7 +1319,7 @@ export async function removeSyncServer(): Promise<SyncServerRemoval> {
   return mapSyncServerRemoval(await invokeServerCommand("sync_remove_server"));
 }
 
-/** Creates or replaces the recovery kit of a desktop vault that is not linked yet. */
+/** Creates or replaces the recovery kit of a desktop vault that does not sync yet. */
 export async function createSyncRecoveryKit(): Promise<void> {
   await invoke("sync_create_recovery_kit");
 }
@@ -1221,7 +1363,7 @@ export function mapSyncForceAnchorOutcome(value: unknown): SyncForceAnchorOutcom
 }
 
 /**
- * On a linked desktop whose anchor stopped answering or whose vault is contested, makes this
+ * On an enrolled desktop whose anchor stopped answering or whose vault is contested, makes this
  * desktop the anchor without it, signed with its admin key or, with a kit code, with the
  * recovery key, which also makes it an admin. Returns the revision of the last entry it sealed
  * and how many of the device changes after the handover are still waiting.
@@ -1361,4 +1503,20 @@ export function listenSyncApplied(onApplied: (tables: string[]) => void): Promis
   return listenSyncNotices((notice) => {
     if (notice.kind === "applied") onApplied(notice.tables);
   });
+}
+
+/**
+ * Runs `onChange` when collaboration state may have changed: the Android shell's collaboration notice, or replicated
+ * changes to collaboration or contact tables.
+ */
+export function listenSyncCollaboration(onChange: () => void): Promise<() => void> {
+  return listenSyncNotices((notice) => {
+    if (notice.kind === "collaboration") onChange();
+    else if (notice.kind === "applied" && notice.tables.some(isCollaborationTable)) onChange();
+  });
+}
+
+/** Whether a replicated table holds collaboration records, shared space rows, or contacts. */
+function isCollaborationTable(table: string): boolean {
+  return table.startsWith("collab") || table.startsWith("contact");
 }

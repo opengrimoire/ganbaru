@@ -305,6 +305,11 @@ async fn record_snapshot_tx(
             | "copy_history_blocks"
     );
     crate::project_history::mark_page_dirty_tx(tx, &page_id, &page.title, force_checkpoint).await?;
+    // An edit inside a session keeps the session's snapshot whatever the page holds, so the page is
+    // read only when this edit may record a snapshot of its own.
+    if recent_edit_session_snapshot_exists(tx, &page.id, &reason).await? {
+        return Ok(None);
+    }
     let mut blocks =
         load_page_block_subtree_rows(tx, &page_id, set_aside.as_ref().map(|b| b.block_id)).await?;
     if let Some(set_aside) = &set_aside {
@@ -318,9 +323,6 @@ async fn record_snapshot_tx(
     }
     let blocks_payload = serialize_snapshot_blocks(&blocks)?;
     if latest_snapshot_matches(tx, &page, &blocks_payload).await? {
-        return Ok(None);
-    }
-    if recent_edit_session_snapshot_exists(tx, &page.id, &reason).await? {
         return Ok(None);
     }
     let created_by = match author {
@@ -823,7 +825,7 @@ fn parse_snapshot_blocks(
     snapshot: &NotePageHistorySnapshotRow,
 ) -> Result<Vec<NoteBlockRow>, String> {
     let blocks: Vec<NoteBlockRow> = serde_json::from_str(&snapshot.blocks)
-        .map_err(|_| crate::project_history::OLDER_NOTES_FORMAT_ERROR.to_string())?;
+        .map_err(|e| format!("parse notes page history snapshot blocks: {e}"))?;
     for block in &blocks {
         validate_order_key(&block.order_key)?;
         let payload: Value = serde_json::from_str(&block.payload)

@@ -72,19 +72,10 @@ export const calendar = {
   },
   notification: {
     titleFallback: "Calendar event",
-    startingNow: "Starting now",
-    startsInMinutes: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "minute" : "minutes"}`,
-    startsInHours: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "hour" : "hours"}`,
-    startsInDays: (count: number) =>
-      `Starts in ${count} ${count === 1 ? "day" : "days"}`,
-    startsInHoursMinutes: (hours: number, minutes: number) =>
-      `Starts in ${hours} ${hours === 1 ? "hour" : "hours"} ${minutes} ${minutes === 1 ? "minute" : "minutes"
-      }`,
     allDay: "All day",
     allDayOn: (date: string) => `All day on ${date}`,
     datedTimeRange: (date: string, range: string) => `${date} ${range}`,
+    dateTime: (date: string, time: string) => `${date}, ${time}`,
   },
   notifications: {
     title: "Notifications",
@@ -284,10 +275,10 @@ export const calendar = {
     deleteArchive: "Archive",
     deleteDelete: "Delete",
     deleteRemove: "Remove",
-    pressAgainToEndEvent: (shortcut: string) => `Press again to end event (${shortcut})`,
-    pressAgainToArchive: (shortcut: string) => `Press again to archive (${shortcut})`,
-    pressAgainToDelete: (shortcut: string) => `Press again to delete (${shortcut})`,
-    pressAgainToRemove: (shortcut: string) => `Press again to remove (${shortcut})`,
+    pressAgainToEndEvent: (shortcut?: string) => (shortcut ? `Press again to end event (${shortcut})` : "Press again to end event"),
+    pressAgainToArchive: (shortcut?: string) => (shortcut ? `Press again to archive (${shortcut})` : "Press again to archive"),
+    pressAgainToDelete: (shortcut?: string) => (shortcut ? `Press again to delete (${shortcut})` : "Press again to delete"),
+    pressAgainToRemove: (shortcut?: string) => (shortcut ? `Press again to remove (${shortcut})` : "Press again to remove"),
     deleteShortcut: (label: string, shortcut: string) => `${label} (${shortcut})`,
     readOnlyShortcut: (shortcut: string, action: string) =>
       `Read-only (${shortcut} to ${action})`,

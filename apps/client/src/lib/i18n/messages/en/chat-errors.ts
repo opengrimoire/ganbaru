@@ -37,6 +37,9 @@ export const chatErrors = {
     assignmentRepositoryChanged: "The folder's repository changed during this work, so its changes cannot be compared.",
     agentNotGranted: (name: string) => `Ask ${name} to allow their agent here.`,
     agentNotGrantedUnknownOwner: "Ask the agent's owner to allow their agent here.",
+    partnerBlocked: "Unblock this person to write to them again.",
+    partnerLeft: "This person is no longer in the project, so the conversation is read only.",
+    channelShared: "A channel shared on its own can only stay archived.",
   },
   actions: {
     loadChat: "Chat could not be loaded.",
@@ -68,6 +71,7 @@ export const chatErrors = {
     accessAction: "The access settings could not be updated.",
     membersAction: "The channel members could not be updated.",
     scheduleAction: "The scheduled message could not be updated.",
+    messageAction: "The message could not be updated.",
     secretAction: "The secret request could not be answered.",
   },
 };

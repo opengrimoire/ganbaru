@@ -192,9 +192,12 @@ mod tests {
     #[test]
     fn committed_snapshot_matches_the_migration_chain() {
         let built = block_on(async {
-            crate::build_reference_catalog(crate::latest_migration_version().unwrap())
-                .await
-                .unwrap()
+            crate::build_reference_catalog(
+                &crate::MIGRATOR,
+                crate::latest_migration_version().unwrap(),
+            )
+            .await
+            .unwrap()
         });
         let rendered = render(&built);
         if std::env::var_os(REGENERATE_VARIABLE).is_some() {

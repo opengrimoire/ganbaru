@@ -1,22 +1,21 @@
-import * as chatApi from "$lib/api/chat";
-import type { ChatChannelId, ChatReviewQueueRead, ChatWorkAssignmentId } from "$lib/chat/contracts";
-import { chatErrorCode, chatErrorMessage } from "$lib/chat/error-presentation";
-import { translate } from "$lib/i18n/translator.svelte";
+import type { ChatReviewQueueRead } from "$lib/chat/contracts";
+import { chatErrorMessage } from "$lib/chat/error-presentation";
 import {
-  batchAcceptCandidates,
-  summarizeBatchAccept,
-  type ChatBatchAcceptOutcome,
-  type ChatBatchAcceptSummary,
-} from "$lib/chat/review-queue/model";
+  chatReviewQueueReads,
+  type ChatReadClaim,
+  type CoalescedRead,
+} from "$lib/chat/notifications/background-reads";
+import { translate } from "$lib/i18n/translator.svelte";
 
+/** How a review queue controller reads. */
 export interface ChatReviewQueueControllerOptions {
-  /** Called after a batch accept recorded at least one outcome, with the channels it touched. */
-  onReviewed: (channelIds: ChatChannelId[]) => void;
+  /** The queue reads to share; the window's shared reads by default. */
+  reads?: CoalescedRead<ChatReviewQueueRead>;
 }
 
 /**
  * Owns the vault-wide review queue: the assignments that wait for the person across every
- * project. It always reads every project, because the rail and the notification gate both need
+ * project. It always reads every project, because the notifications list and the notification gate both need
  * the whole queue.
  */
 export class ChatReviewQueueController {
@@ -26,80 +25,38 @@ export class ChatReviewQueueController {
   error = $state<string | null>(null);
 
   private generation = 0;
-  private inFlight: Promise<void> | null = null;
-  private queued: Promise<void> | null = null;
+  /** The read `queue` holds, so callers that shared a read apply it once. */
+  private appliedRead: ChatReviewQueueRead | null = null;
+  private readonly reads: CoalescedRead<ChatReviewQueueRead>;
 
-  constructor(private readonly options: ChatReviewQueueControllerOptions) {}
+  constructor(options: ChatReviewQueueControllerOptions = {}) {
+    this.reads = options.reads ?? chatReviewQueueReads;
+  }
 
   /** Forgets the queue of the previous vault and drops pending reads. */
   reset(): void {
     this.generation += 1;
     this.queue = null;
+    this.appliedRead = null;
     this.error = null;
-    this.inFlight = null;
-    this.queued = null;
   }
 
   /**
-   * Rereads the queue. One read runs at a time and at most one more waits behind it, so a burst
-   * of changes costs two reads. A failed read keeps the previous queue and sets `error`.
+   * Rereads the queue through the shared reads, so every reader of one change shares a read and a
+   * burst of changes costs two reads. Shared reads settle in the order they started, so each
+   * result is newer than the one before. A failed read keeps the previous queue and sets `error`.
+   *
+   * @param claim The reader and native change notice that asked for the read, when a notice did.
    */
-  refresh(): Promise<void> {
-    if (this.queued) return this.queued;
-    const running = this.inFlight;
-    if (!running) return this.startRefresh();
+  async refresh(claim: ChatReadClaim | null = null): Promise<void> {
     const generation = this.generation;
-    const queued = running.then(() => {
-      if (generation !== this.generation) return;
-      this.queued = null;
-      return this.startRefresh();
-    });
-    this.queued = queued;
-    return queued;
-  }
-
-  /**
-   * Accepts the selected reviews one at a time, each against the revision the queue showed, then
-   * rereads the queue once. Every accept is its own transaction, so a partial batch keeps what
-   * was recorded.
-   */
-  async acceptReviewItems(ids: readonly ChatWorkAssignmentId[]): Promise<ChatBatchAcceptSummary> {
-    const candidates = batchAcceptCandidates(this.queue?.items ?? [], new Set(ids));
-    const results: ChatBatchAcceptOutcome[] = [];
-    const reviewedChannelIds = new Set<ChatChannelId>();
-    for (const item of candidates) {
-      try {
-        await chatApi.reviewChatAssignment(item.assignmentId, item.revision, { kind: "accept" });
-        results.push("accepted");
-        reviewedChannelIds.add(item.channelId);
-      } catch (error: unknown) {
-        if (chatErrorCode(error) === "stale_revision") {
-          results.push("stale");
-        } else {
-          console.error("Chat review could not be accepted", error);
-          results.push("failed");
-        }
-      }
-    }
-    if (reviewedChannelIds.size > 0) this.options.onReviewed([...reviewedChannelIds]);
-    await this.refresh();
-    return summarizeBatchAccept(results);
-  }
-
-  private startRefresh(): Promise<void> {
-    const generation = this.generation;
-    const read = this.read(generation).finally(() => {
-      if (this.inFlight === read) this.inFlight = null;
-    });
-    this.inFlight = read;
-    return read;
-  }
-
-  private async read(generation: number): Promise<void> {
     try {
-      const queue = await chatApi.listChatReviewQueue(null);
+      const queue = await this.reads.request(claim);
       if (generation !== this.generation) return;
-      this.queue = queue;
+      if (queue !== this.appliedRead) {
+        this.appliedRead = queue;
+        this.queue = queue;
+      }
       this.error = null;
     } catch (error: unknown) {
       if (generation !== this.generation) return;

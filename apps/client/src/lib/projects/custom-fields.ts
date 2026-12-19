@@ -59,7 +59,6 @@ const TEXT_BACKED_CUSTOM_FIELD_TYPES = new Set<ProjectCustomFieldType>([
   "url",
   "phone",
   "email",
-  "person",
   "files",
 ]);
 

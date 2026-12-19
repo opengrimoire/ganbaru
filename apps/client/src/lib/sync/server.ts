@@ -32,16 +32,10 @@ export function syncServerLines(t: Translate, server: SyncServerView): string[] 
   }
   const probe = server.probe;
   if (probe === null) return lines;
-  if (probe.protocolVersion === null) {
-    lines.push(
-      probe.problem === "incompatible" ? syncRelayProblemLabel(t, probe.problem) : t("sync.server.unreachable"),
-    );
-  } else if (probe.compatible) {
-    lines.push(t("sync.server.reachable", probe.protocolVersion));
-  } else {
-    lines.push(t("sync.server.incompatible", probe.protocolVersion));
-  }
-  if (probe.problem !== null && probe.problem !== "incompatible") lines.push(syncRelayProblemLabel(t, probe.problem));
+  const versionProblem = probe.problem === "relayNeedsUpdate" || probe.problem === "deviceNeedsUpdate";
+  if (probe.protocolVersion !== null) lines.push(t("sync.server.reachable", probe.protocolVersion));
+  else if (!versionProblem) lines.push(t("sync.server.unreachable"));
+  if (probe.problem !== null) lines.push(syncRelayProblemLabel(t, probe.problem));
   return lines;
 }
 

@@ -9,7 +9,7 @@
   import ChatRemoteWorkRow from "./ChatRemoteWorkRow.svelte";
 
   /**
-   * Shows the run of work a linked desktop executes, read from that desktop over the LAN while this thread is open and
+   * Shows the run of work an enrolled desktop executes, read from that desktop over the LAN while this thread is open and
    * the app is in the foreground: rows render read-only as they happen and stay once the run settles. While the work
    * is active, the work row below keeps Stop, and its state while the rows do not already show it; while no row arrives, such as off the LAN, the work row
    * stands alone and the replies arrive by sync.

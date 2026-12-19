@@ -1,5 +1,5 @@
 use super::{ChatLiveFollowRead, interpret};
-use crate::vault::handoff::protocol::{
+use crate::sync::lan::protocol::{
     CHAT_LIVE_NOT_HERE_CODE, CHAT_LIVE_UNAVAILABLE_CODE, ControlMessage,
     MAX_CHAT_LIVE_PAYLOAD_BYTES,
 };

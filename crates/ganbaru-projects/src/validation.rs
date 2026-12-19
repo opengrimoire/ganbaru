@@ -1,4 +1,7 @@
 use super::models::*;
+use ganbaru_sync::domains::projects::{
+    IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_ICON_NAME_CHARS, MAX_PERSON_ENTRIES, MAX_PERSON_NAME_CHARS,
+};
 
 const PALETTE_SIZE: i64 = 32;
 const MAX_PROJECT_EVENT_DURATION_MINUTES: i64 = 24 * 60;
@@ -52,14 +55,57 @@ pub fn validate_project_icon(icon: &str) -> Result<(), String> {
     if valid {
         Ok(())
     } else {
-        Err("icon must use a canonical project icon encoding".to_string())
+        Err("icon must use a canonical icon encoding".to_string())
     }
+}
+
+/// Checks an image: a path must name a managed file exactly, since sync transfers the file it names.
+fn validate_image(image: &ProjectImage) -> Result<(), String> {
+    if let Some(path) = &image.path
+        && !crate::icons::is_project_icon_path(path)
+    {
+        return Err("image path must name a managed image file".to_string());
+    }
+    if ![image.center_x, image.center_y]
+        .iter()
+        .all(|center| (0..=IMAGE_UNIT).contains(center))
+    {
+        return Err("image center must be inside the image".to_string());
+    }
+    if !(IMAGE_UNIT..=IMAGE_MAX_ZOOM).contains(&image.zoom) {
+        return Err("image zoom is out of range".to_string());
+    }
+    Ok(())
+}
+
+/// Returns true for text shaped like an emoji: not only ASCII, since keycaps start with a digit, and without letters,
+/// spaces, or control characters.
+fn is_emoji_like(value: &str) -> bool {
+    !value.is_ascii()
+        && !value.chars().any(|character| {
+            character.is_ascii_alphabetic() || character.is_whitespace() || character.is_control()
+        })
+}
+
+/// Checks a picture icon: a name must have the form of a Lucide icon name or be `emoji:` followed by an emoji. The
+/// interface shows the initials for a name it cannot draw.
+fn validate_picture_icon(icon: &ProjectPictureIcon) -> Result<(), String> {
+    let Some(name) = icon.name.as_deref() else {
+        return Ok(());
+    };
+    let drawable = match name.strip_prefix("emoji:") {
+        Some(emoji) => is_emoji_like(emoji),
+        None => is_valid_lucide_slug(name),
+    };
+    if !drawable || name.chars().count() > MAX_ICON_NAME_CHARS {
+        return Err("icon name must be a Lucide icon name or an emoji".to_string());
+    }
+    Ok(())
 }
 
 pub(super) fn validate_group_create(group: &ProjectGroupCreate) -> Result<(), String> {
     require_non_empty(&group.id, "id")?;
     require_non_empty(&group.name, "name")?;
-    validate_project_icon(&group.icon)?;
     validate_color(group.color)?;
     Ok(())
 }
@@ -67,8 +113,9 @@ pub(super) fn validate_group_create(group: &ProjectGroupCreate) -> Result<(), St
 pub(super) fn validate_group_update(group: &ProjectGroupUpdate) -> Result<(), String> {
     require_non_empty(&group.id, "id")?;
     require_non_empty(&group.name, "name")?;
-    validate_project_icon(&group.icon)?;
     validate_color(group.color)?;
+    validate_image(&group.image)?;
+    validate_picture_icon(&group.icon)?;
     Ok(())
 }
 
@@ -77,7 +124,6 @@ pub(super) fn validate_project_create(project: &ProjectCreate) -> Result<(), Str
     ganbaru_working_folders::validate_managed_folder_name(&project.id)?;
     validate_optional_group_id(project.group_id.as_deref())?;
     require_non_empty(&project.name, "name")?;
-    validate_project_icon(&project.icon)?;
     validate_color(project.color)?;
     validate_optional_text(&project.default_event_name, "default_event_name")?;
     validate_project_event_time_defaults(
@@ -103,8 +149,9 @@ pub(super) fn validate_project_update(project: &ProjectUpdate) -> Result<(), Str
     require_non_empty(&project.id, "id")?;
     validate_optional_group_id(project.group_id.as_deref())?;
     require_non_empty(&project.name, "name")?;
-    validate_project_icon(&project.icon)?;
     validate_color(project.color)?;
+    validate_image(&project.image)?;
+    validate_picture_icon(&project.icon)?;
     validate_optional_text(&project.default_event_name, "default_event_name")?;
     validate_project_event_time_defaults(
         &project.default_event_time_mode,
@@ -436,12 +483,28 @@ pub(super) fn validate_custom_field_value_update(
     if let Some(date_value) = &value.date_value {
         validate_date(date_value, "date_value")?;
     }
-    if let Some(person_id) = value
-        .person_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())
-    {
-        crate::person::validate_person_id(person_id, "person_id")?;
+    if value.person_entries.len() > MAX_PERSON_ENTRIES {
+        return Err(format!(
+            "a person field holds at most {MAX_PERSON_ENTRIES} entries"
+        ));
+    }
+    for entry in &value.person_entries {
+        match entry {
+            ProjectCustomFieldPersonEntry::Member { person_id } => {
+                crate::person::validate_person_id(person_id, "person_id")?;
+            }
+            ProjectCustomFieldPersonEntry::Agent { agent_id } => {
+                crate::person::validate_agent_id(agent_id, "agent_id")?;
+            }
+            ProjectCustomFieldPersonEntry::Outside { name } => {
+                require_non_empty(name, "name")?;
+                if name.trim().chars().count() > MAX_PERSON_NAME_CHARS {
+                    return Err(format!(
+                        "an outside name holds at most {MAX_PERSON_NAME_CHARS} characters"
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }

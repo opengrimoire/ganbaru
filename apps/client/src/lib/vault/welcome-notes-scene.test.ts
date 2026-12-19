@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectScrollFollowsDrags, expectSwipes, expectTouchLeavesForTyping, type WelcomeSwipeExpectation } from "./welcome-cursor.test-helpers";
 import { notesSlashMenuCatalog, notesSlashMenuGroups } from "$lib/components/notes/blocks/slash-menu-presentation";
 import { translateFromPartialCatalog, type Translate } from "$lib/i18n/translator.svelte";
 import { en } from "$lib/i18n/messages/en";
@@ -6,13 +7,26 @@ import { es } from "$lib/i18n/messages/es";
 import { blockTypeForTextShortcut } from "$lib/notes/blocks/shortcuts";
 import { sectionNotesSlashCommandItems } from "$lib/notes/editor/slash-commands";
 import { SUBMENU_OPEN_DELAY_MS } from "$lib/utils/menu-aim";
-import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
-import { FILM_TAP_MS } from "./welcome-film";
+import {
+  WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  welcomeCursorFrame,
+  welcomeCursorHovered,
+  welcomeCursorScriptOrdered,
+  welcomeSwipeLength,
+} from "./welcome-cursor";
+import { FILM_TAP_MS, filmPress } from "./welcome-film";
 import { PROJECTS_HOVER_LEAD_MS } from "./welcome-projects-scene";
 import {
   NOTES_BEATS,
   NOTES_CAST,
   NOTES_CURSOR,
+  NOTES_BOARD_TRACK_TARGET,
+  NOTES_PAGE_CONTENT_TARGET,
+  NOTES_PHONE_NAVIGATOR_TARGET,
+  NOTES_SLASH_CALLOUT_TARGET,
+  NOTES_SUBMENU_LIST_TARGET,
+  NOTES_SUBMENU_TARGET,
+  NOTES_TOUCH,
   NOTES_HEADING_SHORTCUT,
   NOTES_HEADING_TYPE,
   NOTES_NEW_CHARACTER,
@@ -27,6 +41,10 @@ import {
   NOTES_VIEW_FADE_MS,
   notesBoardActive,
   notesBoardScroll,
+  NOTES_BOARD_SCROLL,
+  NOTES_PAGE_BACK_SCROLL,
+  NOTES_PAGE_DOWN_SCROLL,
+  NOTES_SUBMENU_SCROLL,
   notesBoardShown,
   notesHeadingAdded,
   notesHeadingCaretOn,
@@ -65,14 +83,18 @@ import {
   notesQuoteWordSelected,
   notesSubmenuScroll,
   notesTouches,
+  NOTES_SWIPE_ANCHORS,
+  notesTimeline,
+  type NotesScrollKey,
 } from "./welcome-notes-scene";
+import { welcomeSwipePlay, welcomeTimelineBase, welcomeTimelineReal, welcomeTimelineScript, welcomeTimelineSlot } from "./welcome-timeline";
 
 const B = NOTES_BEATS;
-const NAME = "Mateo";
+const NAME = "Finnar V. Llain";
 const QUERY = "call";
-const CALLOUT = "Decide what Mateo saw at the station.";
-const HEADING = "Mateo's secret";
-const PARAGRAPH = "Clara and Tomás grew up on the same street, and only Mateo knows why they stopped talking.";
+const CALLOUT = "Decide what Llain saw at the station.";
+const HEADING = "Llain's secret";
+const PARAGRAPH = "Unnde and Dr. Moore grew up on the same street, and only Llain knows why they stopped talking.";
 
 /** Every step of the scene, for properties that must hold throughout. */
 function moments(step = 10): number[] {
@@ -92,7 +114,14 @@ describe("welcome notes scene", () => {
 
   it("keeps every fraction between 0 and 1", () => {
     for (const elapsed of moments()) {
-      const values = [notesPageScroll(elapsed), notesBoardShown(elapsed), notesBoardScroll(elapsed), ...Object.values(notesTouches(elapsed))];
+      const values = [
+        notesPageScroll(elapsed),
+        notesPageScroll(elapsed, true),
+        notesBoardShown(elapsed),
+        notesBoardScroll(elapsed),
+        notesBoardScroll(elapsed, true),
+        notesSubmenuScroll(elapsed, true),
+        ...Object.values(notesTouches(elapsed))];
       for (const value of values) {
         expect(value).toBeGreaterThanOrEqual(0);
         expect(value).toBeLessThanOrEqual(1);
@@ -189,6 +218,24 @@ describe("welcome notes scene", () => {
     expect(notesPageScroll((B.scrollBackStart + B.scrollBackEnd) / 2)).toBeGreaterThan(0);
     expect(notesPageScroll(B.scrollBackEnd)).toBe(0);
     expect(notesPageScroll(B.end)).toBe(0);
+  });
+
+  it("drags each scroll once on a phone, moving only while the finger does, while the desktop wheel scrolls as the drag starts", () => {
+    const scrolls = [
+      [NOTES_PAGE_DOWN_SCROLL, B.scrollStart, B.scrollEnd, (elapsed: number) => notesPageScroll(elapsed, true)],
+      [NOTES_BOARD_SCROLL, B.boardScrollStart, B.boardScrollEnd, (elapsed: number) => notesBoardScroll(elapsed, true)],
+      [NOTES_PAGE_BACK_SCROLL, B.scrollBackStart, B.scrollBackEnd, (elapsed: number) => 1 - notesPageScroll(Math.max(elapsed, B.scrollBackStart), true)],
+      [NOTES_SUBMENU_SCROLL, B.quoteScrollStart, B.quoteScrollEnd, (elapsed: number) => notesSubmenuScroll(elapsed, true)],
+    ] as const;
+    for (const [scroll, start, end, scrolled] of scrolls) {
+      expect(scroll.drags).toHaveLength(1);
+      expect(scroll.drags[0]?.press).toEqual({ start, end });
+      expect(end - start).toBe(welcomeSwipeLength(1));
+      expect(scroll.wheel.start).toBe(scroll.drags[0]?.move.start);
+      expect(scroll.wheel.end).toBeLessThanOrEqual(end);
+      expect(scrolled(end)).toBe(1);
+      expectScrollFollowsDrags(scroll.drags, scrolled);
+    }
   });
 
   it("selects the pressed word before the first line's context menu opens once the page is back at its top, opens Paragraph, and turns the line into a quote with Quote", () => {
@@ -330,13 +377,14 @@ describe("welcome notes scene", () => {
     }
   });
 
-  it("leaves Callout to the keyboard, hides on the line while the page is written, shows in place for the scroll, and waits for the scroll before the new row", () => {
+  it("leaves Callout to the keyboard, stays in sight on the line while the page is written and for the scroll, and waits for the scroll before the new row", () => {
     expect(NOTES_CURSOR.some((stop) => stop.target === "notes-slash-pick")).toBe(false);
     expect(NOTES_CURSOR[2]?.target).toBe("notes-new-row");
-    expect(welcomeCursorFrame(NOTES_CURSOR, B.headingTypeStart).away).toBe(true);
-    expect(welcomeCursorFrame(NOTES_CURSOR, B.calloutTypeEnd).away).toBe(true);
+    expect(welcomeCursorFrame(NOTES_CURSOR, B.headingTypeStart).shown).toBe(1);
+    expect(welcomeCursorFrame(NOTES_CURSOR, B.calloutTypeEnd).shown).toBe(1);
     for (let elapsed = B.lineTap; elapsed <= B.calloutTypeEnd; elapsed += 10) expect(welcomeCursorFrame(NOTES_CURSOR, elapsed).to.target).toBe("notes-line");
-    for (let elapsed = B.scrollStart; elapsed <= B.scrollEnd; elapsed += 10) expect(welcomeCursorFrame(NOTES_CURSOR, elapsed).shown).toBe(1);
+    const { wheel } = NOTES_PAGE_DOWN_SCROLL;
+    for (let elapsed = wheel.start; elapsed <= wheel.end; elapsed += 10) expect(welcomeCursorFrame(NOTES_CURSOR, elapsed).shown).toBe(1);
     expect(NOTES_CURSOR.find((stop) => stop.target === "notes-new-row")?.depart).toBeGreaterThan(B.scrollStart);
     expect(NOTES_CURSOR.find((stop) => stop.target === "notes-role")?.depart).toBeGreaterThanOrEqual(B.nameSubmit);
   });
@@ -345,11 +393,8 @@ describe("welcome notes scene", () => {
     const board = NOTES_CURSOR.find((stop) => stop.target === "notes-board");
     expect(board?.depart).toBeGreaterThanOrEqual(B.boardTap);
     expect(board?.arrive).toBeLessThanOrEqual(B.boardScrollStart);
-    expect(board?.busy).toEqual([
-      { start: B.boardScrollStart, end: B.boardScrollEnd },
-      { start: B.scrollBackStart, end: B.scrollBackEnd },
-    ]);
-    for (let elapsed = B.boardScrollStart; elapsed <= B.boardScrollEnd; elapsed += 10) {
+    expect(board?.busy).toEqual([NOTES_BOARD_SCROLL.wheel, NOTES_PAGE_BACK_SCROLL.wheel]);
+    for (let elapsed = NOTES_BOARD_SCROLL.wheel.start; elapsed <= NOTES_BOARD_SCROLL.wheel.end; elapsed += 10) {
       expect(welcomeCursorHovered(NOTES_CURSOR, elapsed)).toBe("notes-board");
       expect(welcomeCursorFrame(NOTES_CURSOR, elapsed).away).toBe(false);
     }
@@ -403,5 +448,100 @@ describe("welcome notes scene", () => {
     expect(folder?.depart).toBeGreaterThanOrEqual(B.navOpen);
     expect(folder?.arrive).toBeLessThanOrEqual(B.folderOpen);
     expect(welcomeCursorHovered(NOTES_CURSOR, B.end)).toBe("notes-nav-folder");
+  });
+
+  describe("phone touch", () => {
+    /** Each place the touch taps, with when its press goes down and lets go, and the beat that draws the place. */
+    const PRESSES: readonly [target: string, start: number, end: number, shown: number][] = [
+      ["notes-line", B.lineTap - FILM_TAP_MS, B.lineTap, 0],
+      [NOTES_SLASH_CALLOUT_TARGET, B.pick - FILM_TAP_MS, B.pick, B.queryTypeEnd],
+      ["notes-new-row", B.newRowTap - FILM_TAP_MS, B.newRowTap, B.scrollEnd],
+      ["notes-role", B.roleTap - FILM_TAP_MS, B.roleTap, B.newRowTap],
+      ["notes-role-option", B.rolePick - FILM_TAP_MS, B.rolePick, B.roleTap],
+      ["notes-board-tab", B.boardTap - FILM_TAP_MS, B.boardTap, B.rolePick],
+      ["notes-quote-word", B.quotePress, B.quoteLift, B.scrollBackEnd],
+      ["notes-context-paragraph", B.submenuOpen - FILM_TAP_MS, B.submenuOpen, B.quoteMenuOpen],
+      ["notes-context-quote", B.quotePick - FILM_TAP_MS, B.quotePick, B.quoteScrollEnd],
+      [NOTES_PHONE_NAVIGATOR_TARGET, B.navOpen - FILM_TAP_MS, B.navOpen, B.navStart],
+      ["notes-nav-folder", B.folderOpen - FILM_TAP_MS, B.folderOpen, B.navOpen],
+    ];
+    /** The page dragged down and back up, the board dragged sideways, and the submenu dragged up until Quote shows. */
+    const SWIPES: readonly WelcomeSwipeExpectation[] = [
+      { content: NOTES_PAGE_CONTENT_TARGET, drags: NOTES_PAGE_DOWN_SCROLL.drags, scrolled: (elapsed) => (elapsed < B.scrollBackStart ? notesPageScroll(elapsed, true) : 1) },
+      { content: NOTES_BOARD_TRACK_TARGET, drags: NOTES_BOARD_SCROLL.drags, scrolled: (elapsed) => notesBoardScroll(elapsed, true) },
+      { content: NOTES_PAGE_CONTENT_TARGET, drags: NOTES_PAGE_BACK_SCROLL.drags, scrolled: (elapsed) => (elapsed < B.scrollBackStart ? 0 : 1 - notesPageScroll(elapsed, true)) },
+      { content: NOTES_SUBMENU_LIST_TARGET, drags: NOTES_SUBMENU_SCROLL.drags, scrolled: (elapsed) => notesSubmenuScroll(elapsed, true) },
+    ];
+
+    it("moves from place to place in order", () => {
+      expect(welcomeCursorScriptOrdered(NOTES_TOUCH)).toBe(true);
+    });
+
+    it("drops out of view to the keyboard while text is typed, and comes back up for each tap or swipe once the typing has finished", () => {
+      expectTouchLeavesForTyping(NOTES_TOUCH, [
+        { start: B.shortcutTypeStart, end: B.queryTypeEnd },
+        { start: B.calloutTypeStart, end: B.calloutTypeEnd },
+        { start: B.nameTypeStart, end: B.nameSubmit },
+      ]);
+    });
+
+    it("taps each place on its phone beats, leaving for it only once it is drawn, and rests there through the press", () => {
+      const presses = NOTES_TOUCH.filter((stop) => stop.press && !stop.holds);
+      expect(presses.map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual(PRESSES.map(([target, start, end]) => [target, start, end]));
+      presses.forEach((stop, index) => {
+        expect(stop.depart).toBeGreaterThanOrEqual(PRESSES[index][3]);
+        expect(stop.arrive).toBeLessThanOrEqual(PRESSES[index][1]);
+      });
+    });
+
+    it("swipes the page, the board, and the submenu where a person scrolls them, in place of the desktop pointer's wheel", () => {
+      expectSwipes(NOTES_TOUCH, SWIPES);
+      expect(NOTES_TOUCH.filter((stop) => stop.holds).map((stop) => stop.target)).toEqual(["notes-page", "notes-board", "notes-page", NOTES_SUBMENU_TARGET]);
+    });
+
+    it("presses exactly as the phone's taps, long press, and swipes show, with no two presses at once", () => {
+      const swipes = expectSwipes(NOTES_TOUCH, SWIPES);
+      const spans = NOTES_TOUCH.flatMap((stop) => (stop.press ? [stop.press] : [])).sort((a, b) => a.start - b.start);
+      spans.slice(1).forEach((span, index) => expect(span.start).toBeGreaterThanOrEqual(spans[index].end));
+      for (const elapsed of moments()) {
+        const expected = Math.max(...Object.values(notesTouches(elapsed)), ...swipes.map((press) => filmPress(elapsed, press.start, press.end)));
+        expect(welcomeCursorFrame(NOTES_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(expected);
+      }
+    });
+
+    describe("on a layout whose scrolls need more drags", () => {
+      const room = (anchor: number, forward: boolean) => ({ extent: 300, anchor, forward });
+      const timeline = notesTimeline({
+        pageDown: welcomeSwipePlay(600, room(NOTES_SWIPE_ANCHORS.pageDown[1], true)),
+        board: welcomeSwipePlay(500, room(NOTES_SWIPE_ANCHORS.board[0], true)),
+        pageBack: welcomeSwipePlay(600, room(NOTES_SWIPE_ANCHORS.pageBack[1], false)),
+        submenu: { kind: "skip" },
+      });
+      const script = welcomeTimelineScript(timeline, NOTES_TOUCH);
+      const slot = (key: NotesScrollKey) => welcomeTimelineSlot(timeline, key);
+      const back = (elapsed: number) => elapsed >= (slot("pageBack")?.real.start ?? 0);
+      const swipes: readonly WelcomeSwipeExpectation[] = [
+        { content: NOTES_PAGE_CONTENT_TARGET, drags: slot("pageDown")?.drags ?? [], scrolled: (elapsed) => (back(elapsed) ? 1 : notesPageScroll(elapsed, true, timeline)) },
+        { content: NOTES_BOARD_TRACK_TARGET, drags: slot("board")?.drags ?? [], scrolled: (elapsed) => notesBoardScroll(elapsed, true, timeline) },
+        { content: NOTES_PAGE_CONTENT_TARGET, drags: slot("pageBack")?.drags ?? [], scrolled: (elapsed) => (back(elapsed) ? 1 - notesPageScroll(elapsed, true, timeline) : 0) },
+      ];
+
+      it("splits each scroll into the drags its layout needs, and drops the submenu's when Quote already shows", () => {
+        expect(slot("pageDown")?.drags.length).toBeGreaterThan(1);
+        expect(slot("board")?.drags.length).toBeGreaterThan(1);
+        expect(welcomeCursorScriptOrdered(script)).toBe(true);
+        expectSwipes(script, swipes);
+        expect(notesSubmenuScroll(slot("submenu")?.real.start ?? 0, true, timeline)).toBe(1);
+      });
+
+      it("shifts the rest of the scene by the time its scrolls gain or lose", () => {
+        const shift = timeline.end - B.end;
+        expect(shift).toBe((slot("submenu")?.real.end ?? 0) - NOTES_SUBMENU_SCROLL.drags[0].press.end);
+        expect(welcomeTimelineBase(timeline, B.navStart + shift)).toBe(B.navStart);
+        const taps = script.filter((stop) => stop.press && !stop.holds).map((stop) => stop.press?.end);
+        const baseTaps = NOTES_TOUCH.filter((stop) => stop.press && !stop.holds).map((stop) => stop.press?.end ?? 0);
+        expect(taps).toEqual(baseTaps.map((tap) => welcomeTimelineReal(timeline, tap)));
+      });
+    });
   });
 });

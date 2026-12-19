@@ -1,8 +1,8 @@
 //! The sync service of the active vault: it imports carried operations, keeps the local writer
 //! current, seals local captures after commits, and exchanges operations and managed asset
 //! files with the hub. On the coordinator, the anchor of the vault's sync space, it founds the
-//! space at first link, applies what linked devices push, and enrolls and removes devices as
-//! they are linked and unlinked.
+//! space at first enrollment, applies what enrolled devices push, and enrolls and removes devices as
+//! they are enrolled and removed.
 //!
 //! A pass runs through a [`SyncHost`], so the app service and a headless pass share it. Passes
 //! of one process run one at a time behind a gate, and a headless pass hands its work to the
@@ -14,6 +14,7 @@ pub mod asset_collection;
 #[cfg(desktop)]
 mod checkpoint_upload;
 mod child_relay;
+pub(crate) mod commit_wake;
 pub mod connectivity;
 pub mod devices;
 pub mod dial_report;
@@ -51,10 +52,8 @@ pub use hubs::{member_admission_source, member_hub};
 #[cfg(desktop)]
 pub use space_pass::RelayNamingProblem;
 pub use space_pass::SpaceStatus;
-#[cfg(all(desktop, any(test, feature = "test-support")))]
-pub use space_pass::install_shared_charter;
 pub use space_pass::{MAX_TRANSFER_ENDPOINTS, TAKE_GRACE_MS, TransferProgress, TransferRequest};
-use status::{DegradedReasons, SyncPhase, SyncRole, SyncState, SyncStatusView};
+use status::{DegradedReasons, PeerBuildsView, SyncPhase, SyncRole, SyncState, SyncStatusView};
 use transport::PairedTransport;
 
 use crate::assets::{AssetMemory, AssetStore, AssetTransfer};
@@ -66,6 +65,8 @@ use crate::client::{PeerIds, SyncTransport};
 use crate::hub::HubStability;
 use crate::now_ms;
 use crate::outbox::Outbox;
+use crate::peer_builds::{BuildBook, update_build_book};
+use crate::peer_reach::ReachBook;
 use crate::quarantine::{PullSkips, Quarantine};
 use crate::records::{FreeSpace, RecordExchange};
 use crate::recovery::RecoveryChoice;
@@ -77,22 +78,26 @@ use crate::writer::{
 #[cfg(desktop)]
 use crate::writer::{RestorePhase, SequencedCheck, restore_phase};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::PairingManager;
-#[cfg(desktop)]
-use ganbaru_handoff::pairing::PinnedCharter;
-use ganbaru_sync::{ChangeNotice, Engine, SealReport, SpaceContext, compaction_limit, hold, local};
-use ganbaru_sync_contracts::{DevicePublicKey, Seq, SpaceId, VersionVector, WriterId};
+use ganbaru_sync::{
+    ChangeMark, ChangeNotice, ClockWarning, DomainChanges, Engine, SealReport, SpaceContext,
+    SyncStatus, compaction_limit, hold, local,
+};
+use ganbaru_sync_contracts::{
+    DevicePublicKey, OlderSide, Seq, SpaceId, VersionVector, WriterId, hlc,
+};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{Digest32, ProposalRejection, SignedProposal};
-use sqlx::SqlitePool;
+use ganbaru_sync_network::pairing::PairingManager;
 #[cfg(desktop)]
+use ganbaru_sync_network::pairing::PinnedCharter;
+use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -103,7 +108,7 @@ pub struct RecoveryRequest {
     pub reply: oneshot::Sender<Result<Option<String>, String>>,
 }
 
-/// The vault and device ids a sync exchange presents, or `None` on a device that is not linked
+/// The vault and device ids a sync exchange presents, or `None` on a device that is not enrolled
 /// to a coordinator.
 pub fn sync_peer(manager: &PairingManager) -> Result<Option<(String, String)>, String> {
     let Some(coordinator) = manager.coordinator_pin()? else {
@@ -137,17 +142,17 @@ const MAX_SEAL_ROUNDS: usize = 10_000;
 pub const MAX_DELIVERED_GRANTS: usize = 16;
 /// Fork recoveries one pass may run before it reports an error.
 const MAX_FORK_RECOVERIES: usize = 3;
-/// How long an anchor whose database was restored behind its own log waits for linked devices
+/// How long an anchor whose database was restored behind its own log waits for enrolled devices
 /// to push back the entries it lost before it hands over to itself, which supersedes them.
 #[cfg(desktop)]
 const RESTORE_CATCH_UP_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// Whether relay and server dials reach loopback: debug builds allow a server on this computer for
 /// development, release builds refuse it.
-pub const RELAY_LOOPBACK: ganbaru_handoff::dial::LoopbackPolicy = if cfg!(debug_assertions) {
-    ganbaru_handoff::dial::LoopbackPolicy::Allow
+pub const RELAY_LOOPBACK: ganbaru_sync_network::dial::LoopbackPolicy = if cfg!(debug_assertions) {
+    ganbaru_sync_network::dial::LoopbackPolicy::Allow
 } else {
-    ganbaru_handoff::dial::LoopbackPolicy::Reject
+    ganbaru_sync_network::dial::LoopbackPolicy::Reject
 };
 
 /// Lets one sync pass of this process run at a time, whether the app service, a headless pass,
@@ -179,6 +184,17 @@ pub struct RuntimeState {
     /// Record exchange windows, cursors, and backstop that this device's hubs and sessions
     /// share.
     records: RecordExchange,
+    /// Where the desktops that anchor member-founded child spaces listen, as this device's hubs
+    /// heard them in hellos of the parent spaces.
+    child_anchors: crate::hub::child_anchors::ChildAnchors,
+    /// Version gaps of enrolled devices that dialed this device's listeners.
+    version_gaps: crate::version_gaps::ServedVersionGaps,
+    /// Builds the own vault's enrolled devices reported to this device's hubs.
+    hub_builds: crate::peer_builds::HubBuildNotes,
+    /// When the own vault's enrolled devices last contacted this device's hubs.
+    hub_contacts: crate::peer_reach::HubContactNotes,
+    /// Whether the other enrolled devices answered this app run.
+    reach: Mutex<crate::peer_reach::ReachBook>,
     /// The root of the vault the service last ran for, whose volume the record backstop reads
     /// free space from.
     vault_root: Arc<Mutex<Option<PathBuf>>>,
@@ -189,10 +205,10 @@ pub struct RuntimeState {
     /// them, for the pairing reply.
     #[cfg(desktop)]
     pairing_charter: Mutex<Option<PinnedCharter>>,
-    /// Proposals linked devices sent, waiting for the anchor pass.
+    /// Proposals enrolled devices sent, waiting for the anchor pass.
     #[cfg(desktop)]
     proposals: Mutex<Vec<ProposalRequest>>,
-    /// Forward requests of a linked desktop that anchors, waiting for the next pass.
+    /// Forward requests of an enrolled desktop that anchors, waiting for the next pass.
     #[cfg(desktop)]
     forwards: Mutex<Vec<ForwardRequest>>,
     /// Authority actions a person asked this desktop for, waiting for the next pass.
@@ -247,6 +263,9 @@ pub struct RuntimeState {
     /// Whether the app is in the foreground, which a phone's member listener requires. False
     /// until the frontend reports it is visible.
     foreground: std::sync::atomic::AtomicBool,
+    /// Whether the app left the foreground, which parks the service loop until a pass is
+    /// requested. False until the frontend reports the app hidden, so desktop never parks.
+    background: watch::Sender<bool>,
     /// Recovery actions waiting for the next pass.
     recovery: Mutex<Vec<RecoveryRequest>>,
     /// Reset sync state requests waiting for the next pass, with where each answer goes.
@@ -271,6 +290,11 @@ impl Default for RuntimeState {
             now: Arc::default(),
             changes: watch::Sender::new(0),
             records: RecordExchange::default().with_free_space(free_space),
+            child_anchors: crate::hub::child_anchors::ChildAnchors::default(),
+            version_gaps: crate::version_gaps::ServedVersionGaps::default(),
+            hub_builds: crate::peer_builds::HubBuildNotes::default(),
+            hub_contacts: crate::peer_reach::HubContactNotes::default(),
+            reach: Mutex::default(),
             vault_root,
             #[cfg(desktop)]
             stability: HubStability::default(),
@@ -306,6 +330,7 @@ impl Default for RuntimeState {
             #[cfg(desktop)]
             child_requests_served: Mutex::default(),
             foreground: std::sync::atomic::AtomicBool::new(false),
+            background: watch::Sender::new(false),
             recovery: Mutex::default(),
             resets: Mutex::default(),
             status: Mutex::default(),
@@ -359,9 +384,12 @@ impl RuntimeState {
     }
 
     /// Records whether the app is in the foreground. A pass serves the member listener only
-    /// while it is.
+    /// while it is. Leaving the foreground parks the service loop after the pass in flight: it
+    /// then runs a pass only when one is requested, and background sync belongs to the
+    /// platform's scheduled work.
     pub fn set_foreground(&self, visible: bool) {
         self.foreground.store(visible, Ordering::SeqCst);
+        self.background.send_replace(!visible);
     }
 
     /// Whether the app is in the foreground.
@@ -384,8 +412,9 @@ impl RuntimeState {
     }
 
     /// A receiver that sees a change whenever the join pass changes a join record or purges
-    /// the space of an ended join, or a space pass stores new authorization records, so the
-    /// invitation list and the admissions it shows can refresh.
+    /// the space of an ended join, a space pass stores new authorization records, or a scope
+    /// starts or finishes being bound, so the invitation list, the admissions it shows, and
+    /// how a scope is shared can refresh.
     pub fn collaboration_changes(&self) -> watch::Receiver<u64> {
         self.collaboration_changes.subscribe()
     }
@@ -488,7 +517,7 @@ impl RuntimeState {
     }
 
     /// Asks the anchor pass of the coordinator to found a shared space rooted at `root`,
-    /// anchored by this device, with every linked device enrolled, and wakes the service. The
+    /// anchored by this device, with every enrolled device enrolled, and wakes the service. The
     /// answer is the charter of the space. A device whose pass cannot found one, because it
     /// does not coordinate or its personal writer is not ready, answers with an error. The
     /// caller checks that the build opens the root's kind; the founding refuses a root whose
@@ -776,7 +805,7 @@ impl RuntimeState {
             .unwrap_or_default()
     }
 
-    /// Queues a proposal for the anchor pass and wakes the service: one a linked device sent
+    /// Queues a proposal for the anchor pass and wakes the service: one an enrolled device sent
     /// through the hub, or the enrollment an invitee's acceptance carries. A device that does
     /// not anchor the proposal's space answers [`ProposalRejection::NotAnchor`].
     #[cfg(desktop)]
@@ -798,6 +827,28 @@ impl RuntimeState {
         Ok(receiver)
     }
 
+    /// Applies this pass's dial outcomes, at `now_ms`, and the hub contacts since the last pass to
+    /// the reachability of the other devices, with whether this device is the coordinator, and
+    /// returns it. Dials go first, so a device still syncing through this device's hub stays
+    /// reachable.
+    fn note_reach(
+        &self,
+        dials: BTreeMap<String, bool>,
+        coordinator: bool,
+        now_ms: u64,
+    ) -> ReachBook {
+        let contacts = self.hub_contacts.take();
+        let mut reach = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
+        reach.coordinating(coordinator, now_ms);
+        for (device_id, answered) in dials {
+            reach.dialed(&device_id, answered, now_ms);
+        }
+        for (device_id, at_ms) in contacts {
+            reach.contacted(&device_id, at_ms);
+        }
+        reach.clone()
+    }
+
     /// Takes the queued proposals whose space `wanted` accepts and leaves the others queued.
     #[cfg(desktop)]
     fn take_proposal_requests(&self, wanted: impl Fn(&SpaceId) -> bool) -> Vec<ProposalRequest> {
@@ -813,7 +864,7 @@ impl RuntimeState {
             .unwrap_or_default()
     }
 
-    /// Queues a forward request of a linked device for the next pass and wakes the service.
+    /// Queues a forward request of an enrolled device for the next pass and wakes the service.
     #[cfg(desktop)]
     fn request_forward(
         &self,
@@ -1037,10 +1088,18 @@ impl ServiceTask {
 /// Runtime internals that headless pass tests of a host drive.
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    use super::{RuntimeState, ServiceState, ServiceTask, SyncHost, SyncRuntime, SyncStatusView};
+    use super::{
+        Next, RuntimeState, ServiceState, ServiceTask, SyncHost, SyncRuntime, SyncStatusView,
+        asset_collection,
+    };
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Weak};
     use tokio::sync::Notify;
+
+    /// Quiet time after a commit before the service loop runs a pass.
+    pub const COMMIT_DEBOUNCE: std::time::Duration = super::COMMIT_DEBOUNCE;
+    /// Interval of service loop passes without commits.
+    pub const FALLBACK_INTERVAL: std::time::Duration = super::FALLBACK_INTERVAL;
 
     /// A live runtime whose task finishes each requested pass, or ignores requests when
     /// `answer` is false.
@@ -1087,6 +1146,58 @@ pub mod test_support {
             .await;
         runtime.status()
     }
+
+    /// What the service loop waits for after a pass.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PassEnd {
+        /// Commits, a request, or the fallback interval.
+        Idle,
+        /// The retry delay after a failed exchange.
+        Retry,
+        /// Commits, a request, or news from the hub's long poll.
+        Online,
+        /// Nothing: the next pass runs at once.
+        Continue,
+    }
+
+    /// Consecutive passes of one service run, which keep the loop's state between them. The
+    /// caller owns the waits, so a test can account for an hour of passes without sleeping it.
+    /// They keep their own last asset collection, which other vaults of the process do not touch.
+    pub struct ServicePasses {
+        state: ServiceState,
+        gate: tokio::sync::Mutex<()>,
+        last_collection: asset_collection::LastCollection,
+    }
+
+    impl ServicePasses {
+        /// The passes of a service run of `runtime` that has not run one yet.
+        pub fn new(runtime: &SyncRuntime) -> Self {
+            Self {
+                state: ServiceState::for_runtime(runtime),
+                gate: tokio::sync::Mutex::new(()),
+                last_collection: std::sync::Mutex::new(None),
+            }
+        }
+
+        /// Runs the next pass and returns what the service loop would wait for.
+        pub async fn pass<H: SyncHost>(&mut self, host: &H, runtime: &SyncRuntime) -> PassEnd {
+            let pass = self
+                .state
+                .pass_collecting(host, runtime, &self.gate, &self.last_collection);
+            match pass.await {
+                Next::Idle => PassEnd::Idle,
+                Next::Retry => PassEnd::Retry,
+                Next::Online(_) => PassEnd::Online,
+                Next::Continue => PassEnd::Continue,
+            }
+        }
+
+        /// Whether a commit after the last pass leaves the service loop waiting, the check
+        /// the loop runs once a commit's debounce ends.
+        pub async fn commit_quiet<H: SyncHost>(&self, host: &H) -> bool {
+            self.state.commit_quiet(host).await
+        }
+    }
 }
 
 /// What starts the service: the notice the vault database signals after each commit, and the
@@ -1110,6 +1221,16 @@ pub fn setup<H: SyncHost>(host: &H, runtime: &SyncRuntime, start_with: &ServiceS
     }
 }
 
+/// Whether the app service of this process runs with the app in the foreground. False when no
+/// app service runs, as in a process WorkManager started for a background pass.
+pub fn app_in_foreground() -> bool {
+    LIVE_RUNTIME
+        .lock()
+        .ok()
+        .and_then(|live| live.upgrade())
+        .is_some_and(|runtime| runtime.in_foreground())
+}
+
 /// Forgets the running app service, so a later headless pass in this process runs its own
 /// pass. Runs when the app exits.
 pub fn release_runtime_handle() {
@@ -1121,7 +1242,7 @@ pub fn release_runtime_handle() {
 
 /// Stops the service before a vault transition, letting a running pass finish first. A pass
 /// of this process that does not finish in time fails the stop, which keeps the vault.
-pub async fn stop_for_vault_handoff<H: SyncHost>(
+pub async fn stop_for_vault_replacement<H: SyncHost>(
     host: &H,
     runtime: &SyncRuntime,
 ) -> Result<(), String> {
@@ -1151,7 +1272,7 @@ pub async fn stop_for_vault_handoff<H: SyncHost>(
 }
 
 /// Restarts the service after a vault transition.
-pub fn resume_after_vault_handoff<H: SyncHost>(
+pub fn resume_after_vault_replacement<H: SyncHost>(
     host: &H,
     runtime: &SyncRuntime,
     start_with: &ServiceStart,
@@ -1176,6 +1297,7 @@ fn start<H: SyncHost>(
         stop: stop.clone(),
         commits: start_with.commits.clone(),
         now: runtime.now.clone(),
+        background: runtime.background.subscribe(),
     };
     let handle = start_with
         .spawner
@@ -1262,11 +1384,11 @@ async fn delegate_pass(runtime: &RuntimeState, wait: Duration) -> Result<SyncSta
 /// What ends a wait between passes.
 enum Wake {
     Stop,
-    /// A commit, debounced before the next pass.
-    Commit,
     Pass,
     /// The long poll failed; the next pass waits for the retry delay.
     WaitFailed,
+    /// The app left the foreground; the loop parks until a pass is requested.
+    Background,
 }
 
 /// What the service waits for after a pass.
@@ -1275,7 +1397,7 @@ enum Next {
     Idle,
     /// The retry delay after a failed exchange.
     Retry,
-    /// Linked and current with the hub: its changes, through a long poll.
+    /// Enrolled and current with the hub: its changes, through a long poll.
     Online(Box<OnlineWait>),
     /// An exchange stopped at its byte bound: the next pass continues it right away.
     Continue,
@@ -1299,41 +1421,144 @@ struct Signals {
     stop: Arc<Notify>,
     commits: Arc<Notify>,
     now: Arc<Notify>,
+    /// Whether the app left the foreground.
+    background: watch::Receiver<bool>,
+}
+
+/// Answers, after a commit's debounce, whether a pass would find nothing to do. A plain closure
+/// returning a `Send` future stands in for an async closure, whose future the service task
+/// cannot prove `Send`.
+trait QuietCheck {
+    fn check(&self) -> impl Future<Output = bool> + Send;
+}
+
+impl<F, C> QuietCheck for F
+where
+    F: Fn() -> C,
+    C: Future<Output = bool> + Send,
+{
+    fn check(&self) -> impl Future<Output = bool> + Send {
+        self()
+    }
+}
+
+/// The commits of one wait: one waiting out the debounce, and how long commits that gave a pass
+/// nothing to do may keep the wait going.
+#[derive(Default)]
+struct CommitWait {
+    debounce: Option<tokio::time::Instant>,
+    deferred: Option<tokio::time::Instant>,
+}
+
+impl CommitWait {
+    fn start(&mut self) {
+        self.debounce = Some(tokio::time::Instant::now() + COMMIT_DEBOUNCE);
+    }
+
+    /// Ends the debounce and returns whether the wait goes on because `quiet` found nothing
+    /// for a pass to do. Such a wait ends by the fallback interval after its first quiet
+    /// commit, so a local write the check does not read still reaches a pass.
+    async fn settle(&mut self, quiet: &impl QuietCheck) -> bool {
+        self.debounce = None;
+        if !quiet.check().await {
+            return false;
+        }
+        self.deferred
+            .get_or_insert_with(|| tokio::time::Instant::now() + FALLBACK_INTERVAL);
+        true
+    }
+
+    /// `deadline`, moved earlier to the end of deferred commits.
+    fn bound(&self, deadline: Option<tokio::time::Instant>) -> Option<tokio::time::Instant> {
+        match (deadline, self.deferred) {
+            (Some(deadline), Some(deferred)) => Some(deadline.min(deferred)),
+            (deadline, deferred) => deadline.or(deferred),
+        }
+    }
 }
 
 impl Signals {
-    async fn idle(&self, delay: Duration) -> Wake {
-        tokio::select! {
-            () = self.stop.notified() => Wake::Stop,
-            () = self.commits.notified() => Wake::Commit,
-            () = self.now.notified() => Wake::Pass,
-            () = tokio::time::sleep(delay) => Wake::Pass,
+    /// Whether the app is out of the foreground now.
+    fn in_background(&self) -> bool {
+        *self.background.borrow()
+    }
+
+    /// Resolves once the app leaves the foreground, and never while it stays there.
+    async fn left_foreground(&self) {
+        let mut background = self.background.clone();
+        if background.wait_for(|hidden| *hidden).await.is_err() {
+            std::future::pending::<()>().await;
         }
     }
 
-    /// Long polls the hub until it holds operations this replica lacks, a local commit, a
-    /// request, or `hold` elapses. A wait the hub answers without news is repeated. A wait on
-    /// the anchor while the coordinator is away also ends at the fallback interval, so the
-    /// coordinator is dialed again.
-    async fn online(&self, wait: &OnlineWait, hold: Option<Duration>) -> Wake {
+    /// Waits in the background for a requested pass or a stop. Commits wait for the next pass,
+    /// which a return to the foreground or the platform's scheduled work requests.
+    async fn parked(&self) -> Wake {
+        tokio::select! {
+            () = self.stop.notified() => Wake::Stop,
+            () = self.now.notified() => Wake::Pass,
+        }
+    }
+
+    /// Waits for `delay`, a request, leaving the foreground, or a commit that gives a pass
+    /// something to do, which `quiet` checks after the debounce.
+    async fn idle(&self, delay: Duration, quiet: &impl QuietCheck) -> Wake {
+        let deadline = Some(tokio::time::Instant::now() + delay);
+        let mut commit = CommitWait::default();
+        loop {
+            tokio::select! {
+                () = self.stop.notified() => return Wake::Stop,
+                () = self.now.notified() => return Wake::Pass,
+                () = self.left_foreground() => return Wake::Background,
+                () = sleep_until(commit.bound(deadline)) => return Wake::Pass,
+                () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
+                () = sleep_until(commit.debounce) => {
+                    if !commit.settle(quiet).await {
+                        return Wake::Pass;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Long polls the hub until it holds operations this replica lacks, a local commit that
+    /// gives a pass something to do, a request, or `hold` elapses. A wait the hub answers
+    /// without news is repeated, and a commit `quiet` finds nothing for leaves the poll
+    /// running. A wait on the anchor while the coordinator is away also ends at the fallback
+    /// interval, so the coordinator is dialed again.
+    async fn online(
+        &self,
+        wait: &OnlineWait,
+        hold: Option<Duration>,
+        quiet: &impl QuietCheck,
+    ) -> Wake {
         let hold = match wait.poll {
             Some(_) => Some(capped(FALLBACK_INTERVAL, hold)),
             None => hold,
         };
         let hold_expiry = hold.map(|delay| tokio::time::Instant::now() + delay);
+        let mut commit = CommitWait::default();
         loop {
-            let poll = async {
+            let mut poll = std::pin::pin!(async {
                 match &wait.poll {
                     Some(anchor) => crate::client::wait(anchor, &wait.ids, &wait.known).await,
                     None => crate::client::wait(&wait.transport, &wait.ids, &wait.known).await,
                 }
-            };
-            let result = tokio::select! {
-                () = self.stop.notified() => return Wake::Stop,
-                () = self.commits.notified() => return Wake::Commit,
-                () = self.now.notified() => return Wake::Pass,
-                () = sleep_until(hold_expiry) => return Wake::Pass,
-                result = poll => result,
+            });
+            let result = loop {
+                tokio::select! {
+                    () = self.stop.notified() => return Wake::Stop,
+                    () = self.now.notified() => return Wake::Pass,
+                    () = self.left_foreground() => return Wake::Background,
+                    () = sleep_until(commit.bound(hold_expiry)) => return Wake::Pass,
+                    () = self.commits.notified(), if commit.debounce.is_none() => commit.start(),
+                    () = sleep_until(commit.debounce) => {
+                        if !commit.settle(quiet).await {
+                            return Wake::Pass;
+                        }
+                    }
+                    result = &mut poll => break result,
+                }
             };
             match result {
                 Ok(hub) if !wait.known.dominates(&hub) => return Wake::Pass,
@@ -1361,50 +1586,63 @@ async fn run<H: SyncHost>(host: H, runtime: SyncRuntime, signals: Signals) {
     loop {
         let next = state.pass(&host, &runtime, &PASS_GATE).await;
         let hold = state.until_hold_expiry();
-        let wake = match next {
-            Next::Idle => {
-                failures = 0;
-                signals.idle(capped(FALLBACK_INTERVAL, hold)).await
-            }
-            Next::Retry => {
-                failures += 1;
-                signals.idle(capped(retry_delay(failures), hold)).await
-            }
-            Next::Online(wait) => {
-                failures = 0;
-                // The long poll watches the personal space alone, so shared spaces bound it.
-                let hold = if state.spaces.any() {
-                    Some(capped(FALLBACK_INTERVAL, hold))
-                } else {
-                    hold
-                };
-                signals.online(&wait, hold).await
-            }
-            Next::Continue => {
-                failures = 0;
-                Wake::Pass
+        let (state_ref, host_ref) = (&state, &host);
+        let quiet = move || state_ref.commit_quiet(host_ref);
+        let wake = if signals.in_background() {
+            Wake::Background
+        } else {
+            match next {
+                Next::Idle => {
+                    failures = 0;
+                    signals.idle(capped(FALLBACK_INTERVAL, hold), &quiet).await
+                }
+                Next::Retry => {
+                    failures += 1;
+                    signals
+                        .idle(capped(retry_delay(failures), hold), &quiet)
+                        .await
+                }
+                Next::Online(wait) => {
+                    failures = 0;
+                    // The long poll watches the personal space alone, so shared spaces bound it.
+                    let hold = if state.spaces.any() {
+                        Some(capped(FALLBACK_INTERVAL, hold))
+                    } else {
+                        hold
+                    };
+                    signals.online(&wait, hold, &quiet).await
+                }
+                Next::Continue => {
+                    failures = 0;
+                    Wake::Pass
+                }
             }
         };
         match wake {
             Wake::Stop => return,
-            Wake::Commit => {
-                tokio::select! {
-                    () = signals.stop.notified() => return,
-                    () = tokio::time::sleep(COMMIT_DEBOUNCE) => {}
+            Wake::Background => {
+                if let Wake::Stop = signals.parked().await {
+                    return;
                 }
             }
             Wake::Pass => {}
             Wake::WaitFailed => {
                 failures += 1;
-                if let Wake::Stop = signals.idle(retry_delay(failures)).await {
-                    return;
+                match signals.idle(retry_delay(failures), &quiet).await {
+                    Wake::Stop => return,
+                    Wake::Background => {
+                        if let Wake::Stop = signals.parked().await {
+                            return;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
     }
 }
 
-/// Whether a linked device reached the anchor in this pass: it anchors itself, the anchor is
+/// Whether an enrolled device reached the anchor in this pass: it anchors itself, the anchor is
 /// the coordinator and the coordinator answered, or a direct exchange with the anchor
 /// completed. A space without a log has no anchor to reach.
 fn anchor_reachable(
@@ -1445,6 +1683,11 @@ struct ServiceState {
     hold_expiry: Option<u64>,
     /// When the last apply ran, so the next one waits for something to change.
     applied: ApplyMark,
+    /// The pass inputs at the start of the last pass that reached a session and did not fail,
+    /// so a commit that moved none of them starts no pass.
+    inputs: Option<commit_wake::PassInputs>,
+    /// The engine counts of the personal space, read again only after the vault changed.
+    counts: Option<Counts>,
     /// Which managed assets the hub holds or lacks, so passes do not ask again.
     assets: AssetMemory,
     /// Which managed assets an anchor server holds or lacks.
@@ -1463,20 +1706,24 @@ struct ServiceState {
     /// forward request reports to the server.
     #[cfg(desktop)]
     server_settled: Vec<(Digest32, ProposalRejection)>,
-    /// Final rejections this desktop, anchoring as a linked device, gave forwarded proposals,
+    /// Final rejections this desktop, anchoring as an enrolled device, gave forwarded proposals,
     /// which the next forward request reports to the coordinator.
     #[cfg(desktop)]
     settled: Vec<(Digest32, ProposalRejection)>,
     /// The stored vector the coordinator last reported, quarantined writers included. A
-    /// linked anchor's removal cutoffs cover at least it, since the coordinator and members
+    /// enrolled anchor's removal cutoffs cover at least it, since the coordinator and members
     /// may hold operations of a device the anchor quarantined and never stored.
     #[cfg(desktop)]
     hub_reported: VersionVector,
     view: SyncStatusView,
+    /// The personal space's relay while passes leave it alone.
+    relay_hold: crate::relay::RelayHold,
     /// Record exchange state shared with this device's hubs.
     records: RecordExchange,
     /// The shared spaces of the vault, which the pass runs after the personal space.
     spaces: space_pass::Spaces,
+    /// The scope bindings the last pass left, see [`space_pass::ScopeMark`].
+    scope_mark: Option<space_pass::ScopeMark>,
     /// The joins this device drives and their checkpoint grants.
     joins: join_pass::Joins,
 }
@@ -1527,6 +1774,63 @@ impl ApplyMark {
     }
 }
 
+/// The engine counts and clock warnings of a space with the state they were read at.
+struct Counts {
+    mark: ChangeMark,
+    read_at_ms: u64,
+    status: SyncStatus,
+    clocks: Vec<ClockWarning>,
+}
+
+impl Counts {
+    async fn read(session: &Session<'_, impl SyncHost>) -> Result<Self, String> {
+        let read_at_ms = now_ms()?;
+        let mut conn = acquire(&session.pool).await?;
+        // The pool has one connection, so nothing commits between the mark and the counts.
+        let mark = ChangeMark::read(&mut conn)
+            .await
+            .map_err(|error| format!("read the vault change mark: {error}"))?;
+        let status = session
+            .engine
+            .status(&mut conn, &session.ctx)
+            .await
+            .map_err(|error| format!("read sync status: {error}"))?;
+        let clocks = session
+            .engine
+            .far_ahead_writers(&mut conn, &session.ctx, read_at_ms)
+            .await
+            .map_err(|error| format!("read sync clocks: {error}"))?;
+        Ok(Self {
+            mark,
+            read_at_ms,
+            status,
+            clocks,
+        })
+    }
+
+    /// Whether reading again would give the same counts. Time only ends a clock warning, unless
+    /// the local clock was set back, which can make a merged version far ahead.
+    async fn holds(&self, pool: &SqlitePool) -> Result<bool, String> {
+        if now_ms()? < self.read_at_ms {
+            return Ok(false);
+        }
+        let mut conn = acquire(pool).await?;
+        ChangeMark::read(&mut conn)
+            .await
+            .map(|mark| mark == self.mark)
+            .map_err(|error| format!("read the vault change mark: {error}"))
+    }
+
+    /// The clock warnings that still stand at `now_ms`.
+    fn clock_warnings(&self, now_ms: u64) -> Vec<ClockWarning> {
+        self.clocks
+            .iter()
+            .filter(|warning| hlc::is_far_ahead(warning.clock, now_ms))
+            .copied()
+            .collect()
+    }
+}
+
 /// What [`Session::apply_ready`] did.
 struct Applied {
     /// Tables whose rows changed.
@@ -1547,6 +1851,21 @@ struct AssetPeer {
 impl ServiceState {
     /// Time left until the earliest delete hold expires. A hold that already expired was
     /// offered to the pass's seal, so it waits for the usual schedule instead of spinning.
+    /// Whether a commit gives a pass nothing to do: the last pass reached a session without
+    /// failing, and no pass input moved since it started apart from the captures its seals
+    /// left. Any failure to tell answers no, so the commit starts a pass.
+    async fn commit_quiet<H: SyncHost>(&self, host: &H) -> bool {
+        let Some(before) = self.inputs.as_ref() else {
+            return false;
+        };
+        let Ok(pool) = host.connect_for_sync().await else {
+            return false;
+        };
+        commit_wake::PassInputs::read(&pool)
+            .await
+            .is_ok_and(|now| now.quiet_since(before, self.spaces.leftover()))
+    }
+
     fn until_hold_expiry(&self) -> Option<Duration> {
         let expiry = self.hold_expiry?;
         let now = now_ms().ok()?;
@@ -1560,7 +1879,7 @@ impl ServiceState {
     /// members push back what it lost. Once the catch-up window, counted from the restore the
     /// writer record keeps, passes, or at once when `members_reachable` is false, it seals a
     /// handover to itself so the next epoch supersedes the entries it never got back. The
-    /// coordinator passes whether it has linked devices; a linked desktop that anchors always
+    /// coordinator passes whether it has enrolled devices; an enrolled desktop that anchors always
     /// has the coordinator. A device that is not the anchor is always ready, since it sequences
     /// nothing.
     #[cfg(desktop)]
@@ -1614,7 +1933,7 @@ impl ServiceState {
                 RestorePhase::CatchingUp { recorded, .. } => {
                     eprintln!(
                         "sync: the database was restored behind authorization revision \
-                         {recorded}; waiting for linked devices to return the log"
+                         {recorded}; waiting for enrolled devices to return the log"
                     );
                     return Ok(false);
                 }
@@ -1639,7 +1958,7 @@ impl ServiceState {
             .map_or(0, |view| view.revision);
         if head == 0 {
             // A handover continues from an entry, so a log holding only its charter stays
-            // unsequenced while content keeps syncing; linking the devices again founds anew.
+            // unsequenced while content keeps syncing; enrolling the devices again founds anew.
             eprintln!(
                 "sync: the database was restored to its bare charter behind authorization \
                  revision {recorded}; link the devices again to sequence authorization"
@@ -1688,6 +2007,18 @@ impl ServiceState {
         runtime: &RuntimeState,
         gate: &tokio::sync::Mutex<()>,
     ) -> Next {
+        self.pass_collecting(host, runtime, gate, &asset_collection::LAST_COLLECTION)
+            .await
+    }
+
+    /// [`Self::pass`] that collects unreferenced assets when `last_collection` is due.
+    async fn pass_collecting<H: SyncHost>(
+        &mut self,
+        host: &H,
+        runtime: &RuntimeState,
+        gate: &tokio::sync::Mutex<()>,
+        last_collection: &asset_collection::LastCollection,
+    ) -> Next {
         let _gate = gate.lock().await;
         let number = runtime.pass_started();
         let mut view = SyncStatusView::default();
@@ -1698,8 +2029,16 @@ impl ServiceState {
         let mut recovery = runtime.take_recovery_requests();
         let mut resets = runtime.take_reset_requests();
         let mut succeeded = false;
+        let mut took_turns = false;
         let next = match self
-            .pass_inner(host, runtime, &mut view, &mut recovery, &mut resets)
+            .pass_inner(
+                host,
+                runtime,
+                &mut view,
+                &mut recovery,
+                &mut resets,
+                &mut took_turns,
+            )
             .await
         {
             Ok(next) => {
@@ -1708,12 +2047,20 @@ impl ServiceState {
             }
             Err(error) => {
                 eprintln!("sync: {error}");
+                self.inputs = None;
                 host.recover_lost_keys().await;
                 view.set_phase(SyncPhase::error(error, None));
                 Next::Retry
             }
         };
         set_connectivity(host, &mut view).await;
+        if succeeded {
+            settle_versions(host, runtime, &mut view).await;
+            settle_builds(host, runtime, &self.view.builds, &mut view).await;
+        } else {
+            view.versions = self.view.versions.clone();
+            view.builds = self.view.builds.clone();
+        }
         for request in recovery {
             let _ = request
                 .reply
@@ -1722,11 +2069,12 @@ impl ServiceState {
         for reply in resets {
             let _ = reply.send(Err("sync is not ready on this device".to_string()));
         }
-        // A pass that ended before the anchor step leaves hub proposal, forward, and authority
-        // requests queued; each is answered so no one waits, and a sender keeps its proposal in
-        // its outbox.
+        // A pass that failed or ended before the steps that take hub proposal, forward,
+        // authority, and founding requests leaves them queued; each is answered so no one waits,
+        // and a sender keeps its proposal in its outbox. After a whole pass, a request still
+        // queued arrived after its step, and the wake it sent runs the next pass at once.
         #[cfg(desktop)]
-        {
+        if !(succeeded && took_turns) {
             for request in runtime.take_proposal_requests(|_| true) {
                 let _ = request
                     .reply
@@ -1749,7 +2097,7 @@ impl ServiceState {
         runtime.pass_done(number);
         if succeeded {
             // Compaction ran in the pass, so retained versions no longer hold what it dropped.
-            asset_collection::collect_if_due(host).await;
+            asset_collection::collect_if_due(host, last_collection).await;
         }
         next
     }
@@ -1761,22 +2109,28 @@ impl ServiceState {
         view: &mut SyncStatusView,
         recovery: &mut Vec<RecoveryRequest>,
         resets: &mut Vec<ResetReply>,
+        took_turns: &mut bool,
     ) -> Result<Next, String> {
+        self.inputs = None;
         let enabled = host.sync_enabled()?;
         if !enabled {
             host.stop_serving_members().await;
-            // A device that lost its linking key resets after it was unlinked.
+            // A device that lost its sync network key resets after it was removed.
             if resets.is_empty() {
                 return Ok(Next::Idle);
             }
         }
         let pool = host.connect_for_sync().await?;
+        let inputs = commit_wake::PassInputs::read(&pool).await.ok();
         let vault_id = host.active_vault_id()?;
         if self.vault_id.as_deref() != Some(vault_id.as_str()) {
             self.enter_vault(vault_id.clone(), runtime, host.active_vault_path()?);
         }
+        if self.scope_mark.is_none() {
+            self.scope_mark = Some(space_pass::ScopeMark::read(&pool).await?);
+        }
         let manager = host.pairing();
-        let peer = sync_peer(&manager)?.filter(|(linked_vault, _)| *linked_vault == vault_id);
+        let peer = sync_peer(&manager)?.filter(|(enrolled_vault, _)| *enrolled_vault == vault_id);
         view.role = Some(if peer.is_some() {
             SyncRole::Client
         } else {
@@ -1837,6 +2191,9 @@ impl ServiceState {
             view.set_phase(SyncPhase::WaitingForIdentity);
             return Ok(Next::Idle);
         };
+        // Every step that takes queued requests runs from here unless the pass fails.
+        *took_turns = true;
+        self.inputs = inputs;
         if peer.is_none() {
             let charter = session.found_space(&manager).await?;
             #[cfg(desktop)]
@@ -1869,7 +2226,7 @@ impl ServiceState {
         let is_hub = peer.is_none();
         let mut asset_peer = None;
         // The coordinator ids of this pass, also when only record exchange reaches it.
-        let mut linked_ids = None;
+        let mut enrolled_ids = None;
         match peer {
             None => {}
             Some(_) if view.paused => view.set_phase(SyncPhase::Paused),
@@ -1878,20 +2235,19 @@ impl ServiceState {
                     "this device quarantined the coordinator",
                 ));
             }
-            Some((linked_vault, device_id)) if session.coordinator_removed(&manager).await? => {
+            Some((enrolled_vault, device_id)) if session.coordinator_removed(&manager).await? => {
                 let ids = PeerIds {
                     space_id: session.ctx.space.to_hex(),
-                    vault_id: linked_vault,
+                    vault_id: enrolled_vault,
                     device_id,
                 };
-                linked_ids = Some(ids.clone());
+                enrolled_ids = Some(ids.clone());
                 next = self
                     .removed_coordinator_pass(&session, &manager, ids, view)
                     .await?;
             }
-            Some((linked_vault, device_id)) => {
-                let mut syncing = view.clone();
-                syncing.set_phase(SyncPhase::Syncing);
+            Some((enrolled_vault, device_id)) => {
+                let syncing = SyncStatusView::syncing(&self.view, view);
                 self.publish(host, runtime, syncing);
                 let assets = AssetPeer {
                     transport: PairedTransport {
@@ -1900,7 +2256,7 @@ impl ServiceState {
                     },
                     ids: PeerIds {
                         space_id: session.ctx.space.to_hex(),
-                        vault_id: linked_vault,
+                        vault_id: enrolled_vault,
                         device_id,
                     },
                     assets: host.asset_store(&vault_id)?,
@@ -1934,7 +2290,7 @@ impl ServiceState {
                     }
                     Ok(()) => self.exchange(&session, wait, view).await?,
                 };
-                linked_ids = Some(assets.ids.clone());
+                enrolled_ids = Some(assets.ids.clone());
                 asset_peer = Some((assets, transfer));
             }
         }
@@ -1987,9 +2343,9 @@ impl ServiceState {
                 })
             };
         }
-        // Whether this linked desktop anchors and may sequence, once the pass checked it.
+        // Whether this enrolled desktop anchors and may sequence, once the pass checked it.
         #[cfg(desktop)]
-        let mut linked_anchor_ready: Option<bool> = None;
+        let mut enrolled_anchor_ready: Option<bool> = None;
         #[cfg(desktop)]
         let mut take_anchor = {
             // The large steps of a pass are boxed so `pass_inner` does not hold their futures
@@ -2053,14 +2409,14 @@ impl ServiceState {
                     }
                     request.answer(outcome);
                 }
-                // A linked desktop that anchors checks for a restore as the coordinator does;
+                // An enrolled desktop that anchors checks for a restore as the coordinator does;
                 // members return lost entries through the coordinator's exchange.
                 // A restored anchor sequences nothing while it waits.
                 let anchors_here = session.anchors_here(&manager).await?;
-                linked_anchor_ready =
+                enrolled_anchor_ready =
                     Some(anchors_here && self.anchor_ready(&session, &manager, true).await?);
                 if anchors_here {
-                    if linked_anchor_ready == Some(true) {
+                    if enrolled_anchor_ready == Some(true) {
                         match session
                             .anchor_as_member(
                                 &assets.transport,
@@ -2094,7 +2450,7 @@ impl ServiceState {
         }
         // An anchor that is not the coordinator and answered this pass takes the proposals
         // directly, also while the coordinator is away.
-        if let (Some(link), Some(ids)) = (anchor_link.as_ref(), linked_ids.as_ref()) {
+        if let (Some(link), Some(ids)) = (anchor_link.as_ref(), enrolled_ids.as_ref()) {
             session.replay_outbox(link, ids, &link.device_id).await;
         }
         #[cfg(desktop)]
@@ -2152,15 +2508,15 @@ impl ServiceState {
         }
         let acknowledged = session.acknowledge(&mut self.writer).await?;
         // The shared spaces this device anchors sequence only while the personal space finds
-        // this anchor ready, on the hub and on a linked desktop alike.
+        // this anchor ready, on the hub and on an enrolled desktop alike.
         let spaces_may_sequence;
         if is_hub {
             #[cfg(desktop)]
-            session.unlink_removed_devices(&manager, &vault_id).await?;
+            session.forget_removed_devices(&manager, &vault_id).await?;
             #[cfg(desktop)]
             let anchor_ready = {
                 let members_reachable =
-                    host.is_server() || !manager.linked_peers_for(&vault_id)?.is_empty();
+                    host.is_server() || !manager.enrolled_peers_for(&vault_id)?.is_empty();
                 self.anchor_ready(&session, &manager, members_reachable)
                     .await?
             };
@@ -2184,7 +2540,7 @@ impl ServiceState {
                     )
                     .await;
                 #[cfg(desktop)]
-                Box::pin(self.spaces.found_requested(
+                let founded = Box::pin(self.spaces.found_requested(
                     &session,
                     &manager,
                     &mut self.writer,
@@ -2192,6 +2548,11 @@ impl ServiceState {
                     runtime.take_founding_requests(|request| request.child_of.is_none()),
                 ))
                 .await;
+                #[cfg(desktop)]
+                if founded && matches!(next, Next::Idle | Next::Online(_)) {
+                    // The next pass applies the binds, which make the scopes shared.
+                    next = Next::Continue;
+                }
             } else {
                 if let Err(error) = session.maintain_space_keys(&mut self.writer, false).await {
                     eprintln!("sync: maintain space keys: {error}");
@@ -2220,9 +2581,9 @@ impl ServiceState {
                 runtime.refuse_shared_space_requests(
                     "a shared space is founded on the device that coordinates the vault",
                 );
-                // A linked anchor sequences what members proposed to its listener directly,
+                // An enrolled anchor sequences what members proposed to its listener directly,
                 // also while the coordinator is away.
-                let ready = match linked_anchor_ready {
+                let ready = match enrolled_anchor_ready {
                     Some(ready) => ready,
                     None => {
                         session.anchors_here(&manager).await?
@@ -2250,9 +2611,9 @@ impl ServiceState {
                         }
                     }
                 }
-                // While the coordinator is away, a linked anchor still sequences its own
+                // While the coordinator is away, an enrolled anchor still sequences its own
                 // proposals, such as removing the anchor a forced handover replaced.
-                if linked_anchor_ready.is_none()
+                if enrolled_anchor_ready.is_none()
                     && ready
                     && let Some(active) = self.writer.as_mut()
                 {
@@ -2268,7 +2629,7 @@ impl ServiceState {
                 // The shared spaces this desktop anchors sequence here too, unless the personal
                 // space holds this anchor back while a restored database catches up.
                 spaces_may_sequence = ready || !session.anchors_here(&manager).await?;
-                let may_sequence = linked_anchor_ready.is_none() && ready;
+                let may_sequence = enrolled_anchor_ready.is_none() && ready;
                 match session
                     .maintain_space_keys(&mut self.writer, may_sequence)
                     .await
@@ -2292,30 +2653,25 @@ impl ServiceState {
             let limit = self.client_compaction_limit(&session).await?;
             next = Self::compact(&session, &limit, next).await?;
         }
-        let (status, clock_warnings) = {
-            let mut conn = acquire(&session.pool).await?;
-            let status = session
-                .engine
-                .status(&mut conn, &session.ctx)
-                .await
-                .map_err(|error| format!("read sync status: {error}"))?;
-            let clock_warnings = session
-                .engine
-                .far_ahead_writers(&mut conn, &session.ctx, now_ms()?)
-                .await
-                .map_err(|error| format!("read sync clocks: {error}"))?;
-            (status, clock_warnings)
+        let counts = match self.counts.take() {
+            Some(counts) if counts.holds(&session.pool).await? => counts,
+            _ => Counts::read(&session).await?,
         };
-        view.set_counts(&status);
+        view.set_counts(&counts.status);
+        if let Err(error) = session.note_anchor_awaiting_update(view).await {
+            eprintln!("sync: read proposals waiting for the anchor: {error}");
+        }
+        let clock_warnings = counts.clock_warnings(now_ms()?);
         if clock_warnings.is_empty() {
             view.clock_ahead_devices.clear();
         } else {
             let names = devices::read_with(host.device_id()?, &manager);
-            view.set_clock_ahead(&status, &clock_warnings, &names);
+            view.set_clock_ahead(&counts.status, &clock_warnings, &names);
         }
+        self.counts = Some(counts);
         let coordinator = manager.coordinator_pin()?.map(|pin| pin.device_id);
         let mut links = Vec::new();
-        if let (Some(ids), Some(device_id)) = (linked_ids, coordinator)
+        if let (Some(ids), Some(device_id)) = (enrolled_ids, coordinator)
             && coordinator_answered
             && !view.paused
         {
@@ -2332,7 +2688,7 @@ impl ServiceState {
         let mut unreachable_anchors = BTreeSet::new();
         if !view.paused {
             // The coordinator is reached through its pin, never as a member link.
-            let linked: BTreeSet<String> = links
+            let enrolled: BTreeSet<String> = links
                 .iter()
                 .map(|link| link.device_id.clone())
                 .chain(manager.coordinator_pin()?.map(|pin| pin.device_id))
@@ -2341,7 +2697,7 @@ impl ServiceState {
                 &session,
                 &manager,
                 &manager.device_id()?,
-                &linked,
+                (&enrolled, &runtime.child_anchors),
             )
             .await
             {
@@ -2369,6 +2725,15 @@ impl ServiceState {
             view,
         ))
         .await?;
+        // A scope whose bind settled reads as shared without any new authorization record.
+        let scope_mark = space_pass::ScopeMark::read(&session.pool).await?;
+        if self
+            .scope_mark
+            .replace(scope_mark)
+            .is_some_and(|before| before != scope_mark)
+        {
+            runtime.note_collaboration_change();
+        }
         let next = if more && matches!(next, Next::Idle | Next::Online(_)) {
             Next::Continue
         } else {
@@ -2448,13 +2813,13 @@ impl ServiceState {
         }
     }
 
-    /// Reset sync state on the coordinator or an unlinked device: unlinks every device linked for
+    /// Reset sync state on the coordinator or a removed device: removes every device enrolled for
     /// the vault, because each pinned the charter the reset discards, clears the engine tables of
     /// every space, and removes this installation's writer state of every space. On a desktop
-    /// that syncs and holds its linking key, the rest of the pass founds a new personal space
-    /// with a new charter and republishes every current row, and unlinked devices pair again. A
+    /// that syncs and holds its sync network key, the rest of the pass founds a new personal space
+    /// with a new charter and republishes every current row, and removed devices pair again. A
     /// device that lost its key founds nothing until it has a new id. Shared spaces are left to their other members: this device takes part in one
-    /// again once it is enrolled again. A pending handoff refuses the reset before anything
+    /// again once it is enrolled again. A pending snapshot transfer refuses the reset before anything
     /// changes.
     async fn reset_sync_state<H: SyncHost>(
         &mut self,
@@ -2463,9 +2828,9 @@ impl ServiceState {
         manager: &PairingManager,
         vault_id: &str,
     ) -> Result<(), String> {
-        manager.ensure_can_unlink()?;
-        for peer in manager.linked_peers_for(vault_id)? {
-            manager.unlink_device(&peer.device_id)?;
+        manager.ensure_can_leave()?;
+        for peer in manager.enrolled_peers_for(vault_id)? {
+            manager.remove_device(&peer.device_id)?;
         }
         self.clear_sync_state(host, pool, vault_id).await?;
         // A server marker alone would keep a phone syncing a space it no longer holds.
@@ -2557,7 +2922,7 @@ impl ServiceState {
         })
     }
 
-    /// On a linked device, the compaction limit: the stable vector the hub last reported, with
+    /// On an enrolled device, the compaction limit: the stable vector the hub last reported, with
     /// this installation's writers capped at the head the hub last confirmed.
     async fn client_compaction_limit<H: SyncHost>(
         &self,
@@ -2659,6 +3024,102 @@ impl ServiceState {
     }
 }
 
+/// Names who needs an update: the gaps the pass met, those this device's listeners met
+/// recently, and contact mailbox messages that wait for an update.
+async fn settle_versions<H: SyncHost>(host: &H, runtime: &RuntimeState, view: &mut SyncStatusView) {
+    if let Ok(now) = now_ms() {
+        for (device_id, side) in runtime.version_gaps.recent(now) {
+            view.version_notes.note_device(&device_id, side);
+        }
+    }
+    let manager = host.pairing();
+    let names = devices::read_with(host.device_id().unwrap_or_default(), &manager);
+    view.settle_versions(&names, host.mailbox_awaits_update().await);
+}
+
+/// Records the builds the pass and this device's hubs saw in the vault's build book, drops
+/// devices the selected log no longer holds, and shows the book in `view`. Builds are recorded
+/// only for the own vault, so other people's devices never appear. When the book cannot be
+/// read, `view` keeps `previous`.
+async fn settle_builds<H: SyncHost>(
+    host: &H,
+    runtime: &RuntimeState,
+    previous: &PeerBuildsView,
+    view: &mut SyncStatusView,
+) {
+    let (passed, relay) = view.version_notes.take_builds();
+    let served = runtime.hub_builds.take();
+    let now = now_ms().unwrap_or(0);
+    let reach = runtime.note_reach(
+        view.version_notes.take_reach(),
+        view.role == Some(SyncRole::Hub),
+        now,
+    );
+    let own_build = host.build();
+    let own_device_id = host.device_id().unwrap_or_default();
+    let (vault_id, authorization) = match peers::selected_authorization(host).await {
+        Ok(Some(selected)) => selected,
+        Ok(None) => {
+            view.builds = PeerBuildsView::of(
+                &BuildBook::default(),
+                &devices::read_with(own_device_id, &host.pairing()),
+                own_build.as_ref(),
+                &reach,
+                now,
+            );
+            return;
+        }
+        Err(error) => {
+            eprintln!("sync: read members for builds: {error}");
+            view.builds = previous.clone();
+            return;
+        }
+    };
+    let files = match host.sync_files(&vault_id) {
+        Ok(files) => files,
+        Err(error) => {
+            eprintln!("sync: {error}");
+            view.builds = previous.clone();
+            return;
+        }
+    };
+    let quarantine_path = files.quarantine_path();
+    let book_path = files.builds_path();
+    let enrolled: Vec<(String, String)> = authorization
+        .devices
+        .iter()
+        .filter_map(|device| Some((device.device_id.clone(), device.label.clone()?)))
+        .collect();
+    let own = own_device_id.clone();
+    let book = blocking(move || {
+        let quarantine = Quarantine::load(&quarantine_path)?;
+        let members = peers::live_members(&authorization, quarantine.devices());
+        update_build_book(&book_path, |book| {
+            let mut changed = false;
+            for (device_id, (build, received_ms)) in &served {
+                changed |= book.observe(device_id, build, *received_ms);
+            }
+            for (device_id, build) in &passed {
+                changed |= book.observe(device_id, build, now);
+            }
+            changed |= book.observe_relay(&relay, now);
+            changed |= book.retain_members(&members, &own);
+            changed
+        })
+    })
+    .await;
+    match book {
+        Ok(book) => {
+            let names = devices::read_with_enrolled(own_device_id, &host.pairing(), enrolled);
+            view.builds = PeerBuildsView::of(&book, &names, own_build.as_ref(), &reach, now);
+        }
+        Err(error) => {
+            eprintln!("sync: {error}");
+            view.builds = previous.clone();
+        }
+    }
+}
+
 /// Sets how the device reached its coordinator and why connectivity is degraded, from the
 /// latest coordinator dial and the host's platform probes. A device without a role syncs with
 /// nobody, so it reports neither.
@@ -2684,7 +3145,7 @@ pub struct QuiescedSync {
 }
 
 /// Decides, before a vault transition fences writes, whether the vault must be sealed once its
-/// pools close, which it must while this device is linked in it.
+/// pools close, which it must while this device is enrolled in it.
 pub fn quiesced_sync<H: SyncHost>(host: &H) -> Option<QuiescedSync> {
     if !host.sync_enabled().ok()? {
         return None;
@@ -2794,18 +3255,27 @@ impl<'a, H: SyncHost> Session<'a, H> {
         self.host.report_changes(tables, notices).await;
     }
 
+    /// Tells the host what an import or a purge changed, if anything.
+    async fn report_changes(&self, changes: DomainChanges) {
+        if changes.is_empty() {
+            return;
+        }
+        let tables: Vec<&str> = changes.tables.into_iter().collect();
+        let notices: Vec<ChangeNotice> = changes.notices.into_iter().collect();
+        self.report(table_names(&tables), &notices).await;
+    }
+
     /// Tells the host what one seal changed.
     async fn report_seal(&self, seal: &SealReport) {
         self.report(table_names(&seal.changed_tables), &seal.notices)
             .await;
     }
 
-    /// Start order: refuse Projects, Calendar, Notes, and Chat placeholder keys, clear a stale
-    /// apply flag, refuse sync state from before the authorization log, seed captures of tables
-    /// that start to replicate, import a carry bundle a failed replacement left, check the
-    /// writer, and apply what the import could not apply before local captures were sealed.
+    /// Start order: clear a stale apply flag, refuse writer certificates this build cannot read,
+    /// seed captures of tables that start to replicate, import a carry bundle a failed
+    /// replacement left, check the writer, and apply what the import could not apply before
+    /// local captures were sealed.
     async fn start(&self, writer: &mut Option<ActiveWriter>) -> Result<(), String> {
-        self.host.assert_converted(&self.pool).await?;
         let imported = {
             let mut conn = acquire(&self.pool).await?;
             local::reset_applying(&mut conn)
@@ -2813,7 +3283,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
                 .map_err(|error| format!("reset sync apply state: {error}"))?;
             self.init_space(&mut conn).await?;
             self.engine
-                .refuse_legacy_state(&mut conn, &self.ctx)
+                .refuse_unreadable_writers(&mut conn, &self.ctx)
                 .await
                 .map_err(|error| format!("open sync space: {error}"))?;
             self.engine
@@ -2829,6 +3299,7 @@ impl<'a, H: SyncHost> Session<'a, H> {
             )
             .await?
         };
+        self.release_held().await?;
         if !self.ensure_writer(writer).await? {
             return Ok(());
         }
@@ -2838,6 +3309,17 @@ impl<'a, H: SyncHost> Session<'a, H> {
         }
         self.repair_notes().await;
         Ok(())
+    }
+
+    /// Classifies operations held for a newer format or manifest again, once per service run of
+    /// the space, so an update releases what this build now reads and resumes their writers'
+    /// lanes. Returns how many became waiting.
+    async fn release_held(&self) -> Result<usize, String> {
+        let mut conn = acquire(&self.pool).await?;
+        self.engine
+            .reevaluate_held(&mut conn, &self.ctx)
+            .await
+            .map_err(|error| format!("release held sync operations: {error}"))
     }
 
     /// Repairs the Notes structure around the Notes rows that applies changed. The changed keys
@@ -2865,6 +3347,36 @@ impl<'a, H: SyncHost> Session<'a, H> {
         if let Err(error) = self.replay_outbox_inner(transport, ids, answering).await {
             eprintln!("sync: send waiting proposals: {error}");
         }
+    }
+
+    /// Notes the anchor as older than this device while a waiting proposal of a newer entry
+    /// kind waits for its update: the anchor server when one anchors, otherwise its device.
+    async fn note_anchor_awaiting_update(&self, view: &mut SyncStatusView) -> Result<(), String> {
+        let path = self.space_files.outbox_path();
+        let outbox = blocking(move || Outbox::load(&path)).await?;
+        if !outbox
+            .entries()
+            .iter()
+            .any(crate::outbox::OutboxEntry::awaits_anchor_update)
+        {
+            return Ok(());
+        }
+        let mut conn = acquire(&self.pool).await?;
+        let Some(authorization) = self
+            .engine
+            .authorization(&mut conn, &self.ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+        else {
+            return Ok(());
+        };
+        if crate::anchor_link::ServerTarget::of(&authorization).is_some() {
+            view.version_notes.note_server(OlderSide::Remote);
+        } else {
+            view.version_notes
+                .note_device(&authorization.anchor_device_id, OlderSide::Remote);
+        }
+        Ok(())
     }
 
     async fn replay_outbox_inner<T: SyncTransport>(
@@ -2910,15 +3422,15 @@ impl<'a, H: SyncHost> Session<'a, H> {
     }
 }
 
-/// What enrolling a linked device records in the space.
+/// What enrolling an enrolled device records in the space.
 #[cfg(desktop)]
-fn linked_enrollment(
-    peer: &ganbaru_handoff::pairing::LinkedPeer,
+fn peer_enrollment(
+    peer: &ganbaru_sync_network::pairing::EnrolledPeer,
 ) -> Result<authority::Enrollment, String> {
-    let certificate = ganbaru_handoff::pairing::decode_certificate(&peer.certificate)?;
+    let certificate = ganbaru_sync_network::pairing::decode_certificate(&peer.certificate)?;
     Ok(authority::Enrollment {
         device_id: peer.device_id.clone(),
-        device_key: ganbaru_handoff::protocol::decode_sync_device_key(&peer.sync_device_key)?,
+        device_key: ganbaru_sync_network::protocol::decode_sync_device_key(&peer.sync_device_key)?,
         tls_fingerprint: tls_fingerprint(certificate.as_ref()),
         label: peer.device_label.clone(),
         device_kind: authority::device_kind(peer.device_kind),
@@ -2995,8 +3507,8 @@ pub async fn stored_admin_key<H: SyncHost>(
     .await
 }
 
-/// Seals the enrollment of a device the coordinator just linked by running a pass of the
-/// service and waiting for it, which reconciles linked devices with the space. Returns the
+/// Seals the enrollment of a device the coordinator just enrolled by running a pass of the
+/// service and waiting for it, which reconciles enrolled devices with the space. Returns the
 /// charter the pairing reply pins.
 #[cfg(desktop)]
 pub async fn seal_enrollment(runtime: &SyncRuntime) -> Result<Option<PinnedCharter>, String> {
@@ -3058,6 +3570,92 @@ where
 mod tests {
     use super::*;
     use ganbaru_sync_contracts::WriterId;
+
+    fn signals() -> Signals {
+        Signals {
+            stop: Arc::new(Notify::new()),
+            commits: Arc::new(Notify::new()),
+            now: Arc::new(Notify::new()),
+            background: watch::channel(false).1,
+        }
+    }
+
+    /// Passes the idle wait starts over `span` while a commit lands every `every`, as a Focus
+    /// heartbeat does, with `quiet` answering every check.
+    async fn passes_under_commits(quiet: bool, span: Duration, every: Duration) -> usize {
+        let signals = signals();
+        let commits = signals.commits.clone();
+        let heartbeat = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                commits.notify_one();
+            }
+        });
+        let end = tokio::time::Instant::now() + span;
+        let mut passes = 0;
+        while tokio::time::Instant::now() < end {
+            match signals
+                .idle(FALLBACK_INTERVAL, &move || std::future::ready(quiet))
+                .await
+            {
+                Wake::Pass if tokio::time::Instant::now() <= end => passes += 1,
+                Wake::Pass => {}
+                Wake::Stop | Wake::WaitFailed | Wake::Background => break,
+            }
+        }
+        heartbeat.abort();
+        passes
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commits_that_give_a_pass_nothing_to_do_start_no_more_passes_than_the_fallback() {
+        let hour = Duration::from_secs(3600);
+        let heartbeat = Duration::from_secs(15);
+        let busy = passes_under_commits(false, hour, heartbeat).await;
+        let quiet = passes_under_commits(true, hour, heartbeat).await;
+        // One pass per heartbeat, but the last heartbeat's pass lands after its debounce, past the hour.
+        assert_eq!(busy, 239);
+        assert!(quiet <= 60, "{quiet} passes");
+        assert!(
+            quiet >= 59,
+            "the fallback interval still runs passes: {quiet}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_with_something_to_do_starts_a_pass_after_the_debounce() {
+        let signals = signals();
+        signals.commits.notify_one();
+        let started = tokio::time::Instant::now();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(false))
+            .await;
+        assert!(matches!(wake, Wake::Pass));
+        assert_eq!(started.elapsed(), COMMIT_DEBOUNCE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_commit_leaves_requests_and_stops_waking_at_once() {
+        let signals = signals();
+        signals.commits.notify_one();
+        let now = signals.now.clone();
+        let request = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            now.notify_one();
+        });
+        let started = tokio::time::Instant::now();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(true))
+            .await;
+        assert!(matches!(wake, Wake::Pass));
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+        request.await.expect("request task");
+        signals.stop.notify_one();
+        let wake = signals
+            .idle(FALLBACK_INTERVAL, &|| std::future::ready(true))
+            .await;
+        assert!(matches!(wake, Wake::Stop));
+    }
 
     fn grant_from(
         sender: &ganbaru_contacts::PersonKeyPair,

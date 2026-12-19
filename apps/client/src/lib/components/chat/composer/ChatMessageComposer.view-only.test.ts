@@ -33,6 +33,7 @@ function access(sharing: ScopeAccess["sharing"], ownCapabilities: CollaborationC
     childSpacesOpen: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
   };
 }
 
@@ -65,6 +66,7 @@ function scheduledMessage(channelId: string): ChatScheduledMessageRead {
   return {
     id: "scheduled-1",
     channelId,
+    directConversationId: null,
     replyThreadId: null,
     normalizedMarkdown: "Ship the notes",
     richContent: { schemaVersion: 1, value: {} },

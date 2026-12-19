@@ -1,6 +1,6 @@
 //! Keys, bounds, and canonical payloads of the provider status each desktop shares.
 //!
-//! A desktop that runs Chat agents tells its linked devices, one row per provider family,
+//! A desktop that runs Chat agents tells its enrolled devices, one row per provider family,
 //! whether it can run that family now, the model names and option labels its catalog lists,
 //! and the plan limits the provider last reported. Sync admission and the Chat writer both read
 //! this module, so a status one replica writes is a status every replica accepts.

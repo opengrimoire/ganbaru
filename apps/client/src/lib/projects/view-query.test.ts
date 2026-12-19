@@ -62,7 +62,7 @@ describe("project view query", () => {
       dueRangeEnd: "2026-10-31",
       sortMode: "manual",
       sortDirection: "desc",
-      groupBy: "section",
+      groupBy: "status",
       sectionFilter: "section-1",
     });
     expect(parsed.filters.customFieldFilters).toEqual(customized().filters.customFieldFilters);

@@ -3,11 +3,11 @@
 use super::super::head::{head_id, lane_head};
 use super::{Client, access, admin, issue_token, refusal, space_id, start_relay};
 use crate::server::ConnectionLimits;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_HEAD_PUT_DOMAIN, RELAY_PROPOSAL_DEPOSIT_DOMAIN, RelayAdminProof, RelayRefusalCode,
     RelayRequest, RelayResponse, encode_relay_bytes,
 };
-use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
 
 /// A request to store `record` whose signature under `domain` covers `signed` on the client's
 /// connection.

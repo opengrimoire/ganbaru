@@ -6,12 +6,10 @@
     isToday,
   } from "$lib/calendar/utils";
   import { getCalendars } from "$lib/stores/calendars.svelte";
-  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { onMount, tick } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Check from "@lucide/svelte/icons/check";
   import Settings from "@lucide/svelte/icons/settings";
@@ -26,11 +24,12 @@
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
+  import CalendarDaysIcon from "$lib/components/ui/CalendarDaysIcon.svelte";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
 
   const calendarsStore = getCalendars();
   const settingsLauncher = getSettingsLauncher();
   const calendarZoom = useCalendarZoom();
-  const mobileBackStack = getMobileBackStack();
   const localization = getLocalization();
   const { t } = localization;
   const locale = $derived(localization.locale);
@@ -66,20 +65,23 @@
     const options: {
       mode: CalendarViewMode;
       label: string;
+      days: number;
       title: string;
       shortcuts: string[];
     }[] = [
-      { mode: "day", label: "1d", title: t("calendar.toolbar.dayView"), shortcuts: ["1"] },
+      { mode: "day", label: "1d", days: 1, title: t("calendar.toolbar.dayView"), shortcuts: ["1"] },
       {
         mode: "workweek",
         label: "5d",
+        days: 5,
         title: t("calendar.toolbar.workCycleView"),
         shortcuts: ["2"],
       },
-      { mode: "week", label: "7d", title: t("calendar.toolbar.weekView"), shortcuts: ["3"] },
+      { mode: "week", label: "7d", days: 7, title: t("calendar.toolbar.weekView"), shortcuts: ["3"] },
       {
         mode: "month",
         label: "31d",
+        days: 31,
         title: t("calendar.toolbar.monthView"),
         shortcuts: ["4"],
       },
@@ -98,24 +100,6 @@
     if (labels.length === 1) return labels[0];
     return formatList(locale, labels, { type: "disjunction" });
   }
-
-  $effect(() => {
-    if (!mobileLayout || !showAccountPicker) return;
-    return mobileBackStack.activate({
-      handle: () => {
-        showAccountPicker = false;
-      },
-    });
-  });
-
-  $effect(() => {
-    if (!mobileLayout || !showViewPicker) return;
-    return mobileBackStack.activate({
-      handle: () => {
-        showViewPicker = false;
-      },
-    });
-  });
 
   // Keyboard shortcuts for view switching and "today". CalendarView owns arrow-key
   // navigation so target readiness gating and stale-event drops apply uniformly.
@@ -284,7 +268,7 @@
       <button
         bind:this={miniCalendarButton}
         onclick={toggleMiniCalendar}
-        class="relative flex items-center px-1.5 text-identity {embedded ? 'font-normal' : 'font-medium'} leading-none text-foreground transition-colors {mobileLayout ? 'mobile-chrome-button justify-start' : 'h-7 rounded-md'} {showMiniCalendar ? 'bg-accent' : 'hover:bg-accent'}"
+        class="relative flex items-center px-1.5 {mobileLayout ? 'font-semibold' : embedded ? 'text-identity font-normal' : 'text-identity font-medium'} leading-none text-foreground transition-colors {mobileLayout ? 'mobile-chrome-button justify-start' : 'h-7 rounded-md'} {showMiniCalendar ? 'bg-accent' : 'hover:bg-accent'}"
       >
         <span bind:this={monthYearMeasure} aria-hidden="true" class="pointer-events-none absolute invisible whitespace-nowrap">
           {fullMonthYear}
@@ -335,12 +319,26 @@
     <div class="flex-1"></div>
   {/if}
 
-  <!-- View selector -->
+  <!-- Today button: before the view selector on phones, after the views on desktop -->
+  {#snippet todayButton()}
+  <button
+    data-calendar-mobile-fixed={mobileLayout || undefined}
+    onclick={() => onNavigate("today")}
+    disabled={isOnToday}
+    class="flex shrink-0 items-center justify-center transition-colors {mobileLayout ? 'mobile-chrome-button w-(--mobile-chrome-column)' : 'ml-1 h-7 w-7 rounded-md'} {isOnToday
+      ? 'text-muted-foreground/30 cursor-default'
+      : 'text-foreground hover:bg-accent'}"
+    title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
+  >
+    <RotateCcw size={13} />
+  </button>
+  {/snippet}
   {#if mobileLayout}
+  {@render todayButton()}
   <div data-calendar-mobile-fixed class="relative shrink-0">
     <button
       type="button"
-      class="mobile-chrome-button flex w-(--mobile-chrome-column) items-center justify-center text-xs font-medium text-foreground transition-colors hover:bg-accent {showViewPicker ? 'bg-accent' : ''}"
+      class="mobile-chrome-button flex w-(--mobile-chrome-column) items-center justify-center text-foreground transition-colors hover:bg-accent {showViewPicker ? 'bg-accent' : ''}"
       aria-label={activeViewOption.title}
       title={activeViewOption.title}
       aria-haspopup="menu"
@@ -351,19 +349,10 @@
         showViewPicker = !showViewPicker;
       }}
     >
-      <span>{activeViewOption.label}</span>
-      <ChevronDown size={11} aria-hidden="true" />
+      <CalendarDaysIcon days={activeViewOption.days} />
     </button>
     {#if showViewPicker}
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div data-calendar-edit-close-ignore class="fixed inset-0 z-40" onclick={() => (showViewPicker = false)}></div>
-      <div
-        data-calendar-edit-close-ignore
-        class="surface-floating surface-floating-body absolute right-0 top-full z-50 mt-1 w-floating-sm"
-        role="menu"
-        aria-label={t("calendar.toolbar.views")}
-      >
+      <ActionSheet title={t("calendar.toolbar.views")} onClose={() => (showViewPicker = false)}>
         {#each viewOptions as option}
           <button
             type="button"
@@ -400,7 +389,7 @@
             <Plus size={15} />
           </button>
         </div>
-      </div>
+      </ActionSheet>
     {/if}
   </div>
   {:else}
@@ -441,18 +430,7 @@
   </div>
   {/if}
 
-  <!-- Today button -->
-  <button
-    data-calendar-mobile-fixed={mobileLayout || undefined}
-    onclick={() => onNavigate("today")}
-    disabled={isOnToday}
-    class="flex shrink-0 items-center justify-center transition-colors {mobileLayout ? 'mobile-chrome-button w-(--mobile-chrome-column)' : 'ml-1 h-7 w-7 rounded-md'} {isOnToday
-      ? 'text-muted-foreground/30 cursor-default'
-      : 'text-foreground hover:bg-accent'}"
-    title={t("calendar.toolbar.goToToday", shortcutTitle(todayShortcuts))}
-  >
-    <RotateCcw size={13} />
-  </button>
+  {#if !mobileLayout}{@render todayButton()}{/if}
 
   <!-- Calendar account picker -->
   <div data-calendar-mobile-fixed={mobileLayout || undefined} class="relative shrink-0 {mobileLayout ? '' : 'ml-1'}">
@@ -469,12 +447,7 @@
       <Layers size={13} />
     </button>
 
-    {#if showAccountPicker}
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div data-calendar-edit-close-ignore class="fixed inset-0 z-40" onclick={() => (showAccountPicker = false)}></div>
-      <div data-calendar-edit-close-ignore class="surface-floating surface-floating-body absolute right-0 top-full z-50 mt-1 w-floating-sm" style="--foreground: var(--popover-foreground);">
-        <p class="menu-label">{t("calendar.toolbar.calendars")}</p>
+    {#snippet accountRows()}
         {#each calendarsStore.list as calendar}
           {@const displayName = calendarDisplayName(calendar)}
           <label class="menu-item cursor-pointer">
@@ -498,6 +471,16 @@
           <Settings size={14} />
           <span>{t("calendar.toolbar.settings")}</span>
         </button>
+    {/snippet}
+    {#if showAccountPicker && mobileLayout}
+      <ActionSheet title={t("calendar.toolbar.calendars")} onClose={() => (showAccountPicker = false)}>{@render accountRows()}</ActionSheet>
+    {:else if showAccountPicker}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div data-calendar-edit-close-ignore class="fixed inset-0 z-40" onclick={() => (showAccountPicker = false)}></div>
+      <div data-calendar-edit-close-ignore class="surface-floating surface-floating-body absolute right-0 top-full z-50 mt-1 w-floating-sm" style="--foreground: var(--popover-foreground);">
+        <p class="menu-label">{t("calendar.toolbar.calendars")}</p>
+        {@render accountRows()}
       </div>
     {/if}
   </div>

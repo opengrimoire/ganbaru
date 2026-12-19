@@ -16,11 +16,10 @@ function loadedAdapter(): WorkspaceLocationAdapter {
 }
 
 describe("createDeferredWorkspaceLocationAdapter", () => {
-  it("reads nothing for store-backed kinds until a restore loads the stores", async () => {
+  it("reads nothing until a restore loads the stores", async () => {
     const inner = loadedAdapter();
     const adapter = createDeferredWorkspaceLocationAdapter(() => Promise.resolve(inner));
 
-    expect(adapter.read("calendar")).toEqual({ kind: "calendar", projectId: null, item: null });
     expect(adapter.read("projects")).toBeNull();
     expect(adapter.itemTitle(notesPage)).toBeNull();
     expect(adapter.projectName("project-1")).toBeNull();
@@ -31,15 +30,6 @@ describe("createDeferredWorkspaceLocationAdapter", () => {
     expect(adapter.read("projects")).toEqual({ kind: "projects", projectId: "project-1", item: null });
     expect(adapter.itemTitle(notesPage)).toBe("Roadmap");
     expect(adapter.projectName("project-1")).toBe("Alpha");
-  });
-
-  it("restores Calendar without loading the stores", async () => {
-    const load = vi.fn(() => Promise.resolve(loadedAdapter()));
-    const adapter = createDeferredWorkspaceLocationAdapter(load);
-
-    await adapter.apply({ kind: "calendar", projectId: null, item: null }, () => true);
-
-    expect(load).not.toHaveBeenCalled();
   });
 
   it("loads once for overlapping restores and skips a restore that went stale while loading", async () => {

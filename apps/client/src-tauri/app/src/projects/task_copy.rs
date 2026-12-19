@@ -20,7 +20,8 @@ pub async fn projects_copy_task<R: Runtime>(
 }
 
 /// Refuses unless this person may change the original, which the copy replaces, and add tasks
-/// to the destination, then copies it keeping only the assignees the destination allows.
+/// to the destination, then copies it keeping only the assignees and reviewers the destination
+/// allows.
 pub(crate) async fn copy_task(
     pool: &SqlitePool,
     request: &ProjectTaskCopyRequest,

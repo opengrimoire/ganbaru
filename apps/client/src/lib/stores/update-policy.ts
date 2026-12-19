@@ -24,12 +24,14 @@ export type UpdatePackageManager =
 
 export interface UpdateInstallContext {
   selfUpdater: boolean;
+  /** Whether the system package manager can upgrade the app from an in-app button after the system password prompt. */
+  packageUpdate: boolean;
   packageManager: UpdatePackageManager | null;
   copyCommand: string | null;
   releasePageUrl: string;
 }
 
-export type UpdatePrimaryAction = "self-updater" | "copy-command" | "release-page";
+export type UpdatePrimaryAction = "self-updater" | "package-update" | "copy-command" | "release-page";
 export type AutomaticUpdateCheckKind = "startup" | "periodic";
 
 /**
@@ -46,10 +48,25 @@ export function parseStoredUpdateCheckAt(value: unknown): string | null {
 }
 
 /**
+ * Format a check time as `YYYY-MM-DD HH:MM` on a 24-hour clock in local time.
+ *
+ * @param value ISO timestamp of the check.
+ * @returns The formatted time, or null when the timestamp is unusable.
+ */
+export function formatUpdateCheckTime(value: string): string | null {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return null;
+  const date = new Date(timestamp);
+  const pad = (part: number): string => String(part).padStart(2, "0");
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
  * Decide whether the automatic update check can run.
  *
  * @param enabled User preference for automatic update notifications.
- * @param lastCheckAt Last attempted automatic check timestamp.
+ * @param lastCheckAt Last attempted check timestamp, automatic or on request.
  * @param nowMs Current wall-clock timestamp.
  * @param kind Startup checks run once per app launch. Periodic checks use the
  * daily timestamp gate for long-running sessions.
@@ -118,6 +135,7 @@ export function parseUpdateInstallContext(
   if (!isRecord(value)) return fallback;
 
   const selfUpdater = value.selfUpdater === true;
+  const packageUpdate = !selfUpdater && value.packageUpdate === true;
   const packageManager = parsePackageManager(value.packageManager);
   const copyCommand =
     typeof value.copyCommand === "string" && value.copyCommand.trim().length > 0
@@ -128,6 +146,7 @@ export function parseUpdateInstallContext(
 
   return {
     selfUpdater,
+    packageUpdate,
     packageManager,
     copyCommand: selfUpdater ? null : copyCommand,
     releasePageUrl: releasePage,
@@ -144,6 +163,7 @@ export function updatePrimaryAction(
   context: UpdateInstallContext | null,
 ): UpdatePrimaryAction {
   if (context?.selfUpdater) return "self-updater";
+  if (context?.packageUpdate) return "package-update";
   if (context?.copyCommand) return "copy-command";
   return "release-page";
 }
@@ -151,6 +171,7 @@ export function updatePrimaryAction(
 function fallbackUpdateInstallContext(repository: string): UpdateInstallContext {
   return {
     selfUpdater: false,
+    packageUpdate: false,
     packageManager: "fallback",
     copyCommand: null,
     releasePageUrl: latestReleasePageUrl(repository)
@@ -250,4 +271,32 @@ export function parseUpdateDownloadEvent(value: unknown): UpdateDownloadEvent | 
 
 function isByteCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "current"
+  | "available"
+  | "downloading"
+  | "installing"
+  | "installed"
+  | "error";
+
+/** Whether an update is being downloaded, installed, or applied, which no new check or install may interrupt. */
+export function updateInProgress(status: UpdateStatus): boolean {
+  return status === "downloading" || status === "installing" || status === "installed";
+}
+
+/** The `updates_install_package` error when the system password prompt is dismissed or refused. */
+const PACKAGE_AUTHORIZATION_DISMISSED = "administrator authentication was cancelled or denied";
+
+/**
+ * Whether a package update ended because the person dismissed or refused the system password prompt, which needs no
+ * error message since they chose it.
+ *
+ * @param error The rejection from `updates_install_package`.
+ */
+export function packageAuthorizationDismissed(error: unknown): boolean {
+  return typeof error === "string" && error.trim() === PACKAGE_AUTHORIZATION_DISMISSED;
 }

@@ -15,6 +15,8 @@ import { NOTES_DATA_SOURCE_NUMBER_FORMATS } from "$lib/notes/types";
 import { notesDatabaseDateValue, type NotesDatabaseDateValue } from "./date";
 import type { NotesDatabasePropertyDisplayFormat } from "./property-display";
 import { notesDataSourcePropertyIcon } from "./data-source-schema";
+import { notesPeopleWire, readNotesPeopleEntries, type NotesPersonWireEntry } from "./people";
+import { notesPeopleNames } from "./people-names.svelte";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -45,7 +47,8 @@ export interface NotesDatabaseTableRelationItem {
   title: string;
 }
 
-export type NotesDatabaseTableEditValue = string | boolean | string[] | NotesDatabaseDateValue | null;
+/** An edited cell value; a People cell edits its whole list of stored entries. */
+export type NotesDatabaseTableEditValue = string | boolean | string[] | NotesPersonWireEntry[] | NotesDatabaseDateValue | null;
 
 /** Width of a table column the user has not resized, in pixels. */
 export const NOTES_DATABASE_DEFAULT_COLUMN_WIDTH = 180;
@@ -241,8 +244,9 @@ export function notesDatabaseTableCellText(
     case "created_by":
     case "last_edited_by":
       return isRecord(payload) ? readString(payload.name) || readString(payload.id) : "";
-    case "files":
     case "people":
+      return notesPeopleNames(payload).join(", ");
+    case "files":
       return Array.isArray(payload) ? payload.filter(isRecord).map((item) => readString(item.name) || readString(item.id)).filter(Boolean).join(", ") : "";
   }
 }
@@ -285,6 +289,7 @@ export function notesDatabaseTableCellEditValue(
     return notesDatabaseTableRelationItems(page, column).map((item) => item.id);
   }
   if (column.type === "date") return notesDatabaseTableDateValue(page, column);
+  if (column.type === "people") return notesPeopleWire(readNotesPeopleEntries(notesDatabaseMatchingPayload(page, column)));
   return notesDatabaseTableCellText(page, column);
 }
 
@@ -297,7 +302,6 @@ export function notesDatabaseTableDateValue(page: NotesPage, column: NotesDataba
 export function notesDatabaseTableColumnCanEdit(column: NotesDatabaseTableColumn): boolean {
   return ![
     "files",
-    "people",
     "created_time",
     "created_by",
     "last_edited_time",
@@ -339,13 +343,23 @@ export function notesDatabaseTableEditValuesEqual(
   if (Array.isArray(left) || Array.isArray(right)) {
     if (!Array.isArray(left) || !Array.isArray(right)) return false;
     if (left.length !== right.length) return false;
-    return left.every((item, index) => item === right[index]);
+    return left.every((item, index) => sameEditItem(item, right[index]));
   }
   if (typeof left === "object" && left !== null || typeof right === "object" && right !== null) {
     if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
     return left.start === right.start && left.end === right.end && left.time_zone === right.time_zone;
   }
   return left === right;
+}
+
+/** Whether two items of edited list values match: equal ids, or equal People entries. */
+function sameEditItem(left: string | NotesPersonWireEntry, right: string | NotesPersonWireEntry | undefined): boolean {
+  if (typeof left === "string" || typeof right === "string" || right === undefined) return left === right;
+  const leftId = "id" in left ? left.id : null;
+  const rightId = "id" in right ? right.id : null;
+  const leftName = "name" in left ? left.name : null;
+  const rightName = "name" in right ? right.name : null;
+  return leftId === rightId && leftName === rightName;
 }
 
 function numberFormat(property: UnknownRecord, type: NotesDataSourcePropertyType): NotesDataSourceNumberFormat {
@@ -483,9 +497,10 @@ function propertyPlainText(value: unknown): string {
     case "status":
     case "place":
       return isRecord(payload) ? readString(payload.name) : "";
+    case "people":
+      return notesPeopleNames(payload).join(", ");
     case "multi_select":
     case "files":
-    case "people":
     case "relation":
       return Array.isArray(payload)
         ? payload

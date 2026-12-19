@@ -72,6 +72,28 @@ pub struct ChangeNotice {
     pub key: String,
 }
 
+/// The domain changes of work that spans several engine calls, for the app to refresh.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DomainChanges {
+    /// Domain tables that changed.
+    pub tables: BTreeSet<&'static str>,
+    /// Changes the registered hooks reported.
+    pub notices: BTreeSet<ChangeNotice>,
+}
+
+impl DomainChanges {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.tables.is_empty() && self.notices.is_empty()
+    }
+
+    /// Adds what `other` changed.
+    pub fn merge(&mut self, other: Self) {
+        self.tables.extend(other.tables);
+        self.notices.extend(other.notices);
+    }
+}
+
 /// Collects the changes hooks report.
 pub trait ChangeSink: Send {
     /// Reports that `key` of `topic` changed.

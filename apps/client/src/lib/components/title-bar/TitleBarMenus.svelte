@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { View } from "$lib/navigation";
+  import type { EventColor } from "$lib/calendar/types";
   import type { WorkspaceSplitOrientation } from "$lib/workspace-tabs/model";
 
   /**
@@ -8,50 +8,62 @@
    */
   export type TabSplitMenu =
     | { kind: "open" }
-    | { kind: "open-new"; kinds: readonly View[]; blockReason: string | null }
+    | { kind: "open-new"; blockReason: string | null }
     | { kind: "arrange"; orientation: WorkspaceSplitOrientation; turnBlockReason: string | null };
+
+  /** The tab a context menu opened on, as far as the menu needs to know it. */
+  export interface TabMenuTarget {
+    pinned: boolean;
+    /** Whether the tab belongs to a group. */
+    grouped: boolean;
+    /** Whether the tab shows a place it can reload, which a new tab does not. */
+    canReload: boolean;
+    /** Whether the window can hold another tab. */
+    canAddTab: boolean;
+    canCloseOthers: boolean;
+    canCloseToRight: boolean;
+    /** Groups the tab can join, in strip order. */
+    otherGroups: ReadonlyArray<{ id: string; label: string; color: EventColor }>;
+  }
 </script>
 
 <script lang="ts">
-  import ArrowLeftRight from "@lucide/svelte/icons/arrow-left-right";
-  import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import Check from "@lucide/svelte/icons/check";
-  import Columns2 from "@lucide/svelte/icons/columns-2";
-  import Lock from "@lucide/svelte/icons/lock";
-  import LockOpen from "@lucide/svelte/icons/lock-open";
-  import PanelBottomClose from "@lucide/svelte/icons/panel-bottom-close";
-  import PanelLeftClose from "@lucide/svelte/icons/panel-left-close";
-  import PanelRightClose from "@lucide/svelte/icons/panel-right-close";
-  import PanelTopClose from "@lucide/svelte/icons/panel-top-close";
-  import RectangleHorizontal from "@lucide/svelte/icons/rectangle-horizontal";
-  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
-  import Rows2 from "@lucide/svelte/icons/rows-2";
-  import X from "@lucide/svelte/icons/x";
-  import SquareArrowUpRight from "@lucide/svelte/icons/square-arrow-up-right";
+  import { getEventColor } from "$lib/calendar/utils";
+  import MenuSubmenu from "$lib/components/ui/MenuSubmenu.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getTheme } from "$lib/stores/theme.svelte";
+  import type { WorkspaceTabDetachBlock } from "$lib/stores/workspace-tabs.svelte";
+  import { keepInViewport } from "$lib/utils/keep-in-viewport";
   import type { TitleBarControlId } from "$lib/stores/preference-options";
-  import { workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
-  import TitleBarSubmenu from "./TitleBarSubmenu.svelte";
 
   let {
     showTabContextMenu = $bindable(),
     tabContextId = $bindable(),
     tabContextMenuStyle,
-    moveToNewWindowBlockReason,
+    tabTarget,
+    moveToNewWindowBlock,
     canReopenTab,
-    lockAction,
     splitMenu,
     showTitleBarMenu = $bindable(),
     titleBarMenuStyle,
     controls,
+    onNewTabToRight,
+    onAddToNewGroup,
+    onAddToGroup,
+    onRemoveFromGroup,
     onMoveToNewWindow,
+    onReload,
+    onDuplicate,
+    onTogglePin,
     onCloseTab,
+    onCloseOtherTabs,
+    onCloseTabsToRight,
     onReopenTab,
-    onToggleLock,
     onOpenInSplit,
-    onOpenKindInSplit,
+    onOpenNewInSplit,
     onUnsplit,
     onCloseSplitSide,
     onTurnSplit,
@@ -61,22 +73,30 @@
     showTabContextMenu: boolean;
     tabContextId: string | null;
     tabContextMenuStyle: string;
-    /** Why the tab cannot move to a new window, or null when it can. */
-    moveToNewWindowBlockReason: string | null;
+    /** The tab the menu opened on, or null while no tab menu is open. */
+    tabTarget: TabMenuTarget | null;
+    /** Why the tab cannot move to a new window, or null when it can. A lone tab is plain to see, so only the other reason gets a tooltip. */
+    moveToNewWindowBlock: WorkspaceTabDetachBlock | null;
     canReopenTab: boolean;
-    /** Whether the tab can be locked or unlocked, or null when it shows nothing to lock to. */
-    lockAction: "lock" | "unlock" | null;
     /** Split view actions for the tab, or null when this window offers none. */
     splitMenu: TabSplitMenu | null;
     showTitleBarMenu: boolean;
     titleBarMenuStyle: string;
-    controls: Array<{ id: TitleBarControlId; label: string }>;
+    controls: Array<{ id: TitleBarControlId; label: string; shortcut?: string }>;
+    onNewTabToRight: () => void;
+    onAddToNewGroup: () => void;
+    onAddToGroup: (groupId: string) => void;
+    onRemoveFromGroup: () => void;
     onMoveToNewWindow: () => void;
+    onReload: () => void;
+    onDuplicate: () => void;
+    onTogglePin: () => void;
     onCloseTab: () => void;
+    onCloseOtherTabs: () => void;
+    onCloseTabsToRight: () => void;
     onReopenTab: () => void;
-    onToggleLock: () => void;
     onOpenInSplit: () => void;
-    onOpenKindInSplit: (kind: View) => void;
+    onOpenNewInSplit: () => void;
     onUnsplit: () => void;
     /** Close the first (left or top) or second side of the tab's split. */
     onCloseSplitSide: (side: 0 | 1) => void;
@@ -87,10 +107,16 @@
   } = $props();
 
   const preferences = getPreferences();
+  const theme = getTheme();
   const { t } = getLocalization();
 </script>
 
-{#if showTabContextMenu && tabContextId}
+{#snippet labeled(label: string, shortcut: string | null = null)}
+  <span class="min-w-0 flex-1 truncate">{label}</span>
+  {#if shortcut}<span class="ms-6 shrink-0 text-panel-detail text-muted-foreground">{formatShortcut(shortcut)}</span>{/if}
+{/snippet}
+
+{#if showTabContextMenu && tabContextId && tabTarget}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -99,69 +125,76 @@
     oncontextmenu={(e) => { e.preventDefault(); showTabContextMenu = false; tabContextId = null; }}
   ></div>
   <div
-    class="surface-floating fixed z-50 overflow-hidden"
+    use:keepInViewport
+    class="surface-floating surface-floating-square fixed z-50 overflow-y-auto"
     style={tabContextMenuStyle}
     role="menu"
   >
     <div class="surface-floating-body">
-      <button role="menuitem" onclick={onCloseTab} class="menu-item">
-        <X size={15} strokeWidth={2.2} />
-        <span class="shrink-0 whitespace-nowrap">{t("titleBar.tab.closeTab")}</span>
+      <button role="menuitem" disabled={!tabTarget.canAddTab} onclick={onNewTabToRight} class="menu-item">
+        {@render labeled(t("titleBar.tab.newTabToRight"))}
       </button>
-      <button role="menuitem" disabled={!canReopenTab} onclick={onReopenTab} class="menu-item">
-        <RotateCcw size={15} strokeWidth={2.2} />
-        <span class="shrink-0 whitespace-nowrap">{t("titleBar.tab.withShortcut", t("titleBar.tab.reopenClosedTab"), formatShortcut("Mod + Shift + T"))}</span>
-      </button>
-      {#if lockAction}
-        <button role="menuitem" onclick={onToggleLock} class="menu-item">
-          {#if lockAction === "lock"}
-            <Lock size={15} strokeWidth={2.2} />
-            <span class="shrink-0 whitespace-nowrap">{t("titleBar.tab.lockTab")}</span>
-          {:else}
-            <LockOpen size={15} strokeWidth={2.2} />
-            <span class="shrink-0 whitespace-nowrap">{t("titleBar.tab.unlockTab")}</span>
-          {/if}
+      {#if tabTarget.otherGroups.length === 0}
+        <button role="menuitem" onclick={onAddToNewGroup} class="menu-item">
+          {@render labeled(t("titleBar.tab.addToNewGroup"))}
         </button>
-      {/if}
-      <div role="separator" class="menu-separator"></div>
-      {#if splitMenu?.kind === "open"}
-        <button
-          role="menuitem"
-          onclick={onOpenInSplit}
-          class="menu-item"
-        >
-          <Columns2 size={15} strokeWidth={2.2} />
-          <span class="shrink-0 whitespace-nowrap">{t("titleBar.split.openInSplit")}</span>
-        </button>
-      {:else if splitMenu?.kind === "open-new"}
-        <TitleBarSubmenu
-          label={t("titleBar.split.openNewInSplit")}
-          icon={Columns2}
-          disabled={splitMenu.kinds.length === 0}
-          title={splitMenu.blockReason ?? undefined}
-        >
-          {#each splitMenu.kinds as kind (kind)}
-            {@const Icon = workspaceTabKindIcon(kind)}
-            <button role="menuitem" onclick={() => onOpenKindInSplit(kind)} class="menu-item">
-              <Icon size={15} strokeWidth={2.2} />
-              <span class="shrink-0 whitespace-nowrap">{workspaceTabKindLabel(kind, t)}</span>
+      {:else}
+        <MenuSubmenu square label={t("titleBar.tab.addToGroup")}>
+          <button role="menuitem" onclick={onAddToNewGroup} class="menu-item">
+            {@render labeled(t("titleBar.tab.newGroup"))}
+          </button>
+          <div role="separator" class="menu-separator"></div>
+          {#each tabTarget.otherGroups as group (group.id)}
+            <button role="menuitem" onclick={() => onAddToGroup(group.id)} class="menu-item">
+              <span
+                class="size-2.5 shrink-0 rounded-full"
+                style:background-color={getEventColor(group.color, theme.current).bg}
+                aria-hidden="true"
+              ></span>
+              {@render labeled(group.label)}
             </button>
           {/each}
-        </TitleBarSubmenu>
+        </MenuSubmenu>
+      {/if}
+      {#if tabTarget.grouped}
+        <button role="menuitem" onclick={onRemoveFromGroup} class="menu-item">
+          {@render labeled(t("titleBar.tab.removeFromGroup"))}
+        </button>
+      {/if}
+      <button
+        role="menuitem"
+        disabled={moveToNewWindowBlock !== null}
+        title={moveToNewWindowBlock === "unsupported" ? t("titleBar.moveToNewWindowUnavailable") : undefined}
+        onclick={onMoveToNewWindow}
+        class="menu-item"
+      >
+        {@render labeled(t("titleBar.moveToNewWindow"))}
+      </button>
+      {#if splitMenu?.kind === "open"}
+        <button role="menuitem" onclick={onOpenInSplit} class="menu-item">
+          {@render labeled(t("titleBar.split.addToNewSplit"))}
+        </button>
+      {:else if splitMenu?.kind === "open-new"}
+        <button
+          role="menuitem"
+          onclick={onOpenNewInSplit}
+          disabled={splitMenu.blockReason !== null}
+          title={splitMenu.blockReason ?? undefined}
+          class="menu-item"
+        >
+          {@render labeled(t("titleBar.split.addToNewSplit"))}
+        </button>
       {:else if splitMenu?.kind === "arrange"}
         {@const sideBySide = splitMenu.orientation === "side-by-side"}
-        <TitleBarSubmenu label={t("titleBar.split.arrange")} icon={Columns2}>
+        <MenuSubmenu square label={t("titleBar.split.arrange")}>
           <button role="menuitem" onclick={onUnsplit} class="menu-item">
-            <RectangleHorizontal size={15} strokeWidth={2.2} />
-            <span class="shrink-0 whitespace-nowrap">{t("titleBar.split.unsplit")}</span>
+            {@render labeled(t("titleBar.split.unsplit"))}
           </button>
           <button role="menuitem" onclick={() => onCloseSplitSide(0)} class="menu-item">
-            {#if sideBySide}<PanelLeftClose size={15} strokeWidth={2.2} />{:else}<PanelTopClose size={15} strokeWidth={2.2} />{/if}
-            <span class="shrink-0 whitespace-nowrap">{t(sideBySide ? "titleBar.split.closeLeft" : "titleBar.split.closeTop")}</span>
+            {@render labeled(t(sideBySide ? "titleBar.split.closeLeft" : "titleBar.split.closeTop"))}
           </button>
           <button role="menuitem" onclick={() => onCloseSplitSide(1)} class="menu-item">
-            {#if sideBySide}<PanelRightClose size={15} strokeWidth={2.2} />{:else}<PanelBottomClose size={15} strokeWidth={2.2} />{/if}
-            <span class="shrink-0 whitespace-nowrap">{t(sideBySide ? "titleBar.split.closeRight" : "titleBar.split.closeBottom")}</span>
+            {@render labeled(t(sideBySide ? "titleBar.split.closeRight" : "titleBar.split.closeBottom"))}
           </button>
           <div role="separator" class="menu-separator"></div>
           <button
@@ -171,24 +204,35 @@
             onclick={onTurnSplit}
             class="menu-item"
           >
-            {#if sideBySide}<Rows2 size={15} strokeWidth={2.2} />{:else}<Columns2 size={15} strokeWidth={2.2} />{/if}
-            <span class="shrink-0 whitespace-nowrap">{t(sideBySide ? "titleBar.split.showStacked" : "titleBar.split.showSideBySide")}</span>
+            {@render labeled(t(sideBySide ? "titleBar.split.showStacked" : "titleBar.split.showSideBySide"))}
           </button>
           <button role="menuitem" onclick={onSwapSplit} class="menu-item">
-            {#if sideBySide}<ArrowLeftRight size={15} strokeWidth={2.2} />{:else}<ArrowUpDown size={15} strokeWidth={2.2} />{/if}
-            <span class="shrink-0 whitespace-nowrap">{t("titleBar.split.swap")}</span>
+            {@render labeled(t("titleBar.split.swap"))}
           </button>
-        </TitleBarSubmenu>
+        </MenuSubmenu>
       {/if}
-      <button
-        role="menuitem"
-        disabled={moveToNewWindowBlockReason !== null}
-        title={moveToNewWindowBlockReason ?? undefined}
-        onclick={onMoveToNewWindow}
-        class="menu-item"
-      >
-        <SquareArrowUpRight size={15} strokeWidth={2.2} />
-        <span class="shrink-0 whitespace-nowrap">{t("titleBar.moveToNewWindow")}</span>
+      <div role="separator" class="menu-separator"></div>
+      <button role="menuitem" disabled={!tabTarget.canReload} onclick={onReload} class="menu-item">
+        {@render labeled(t("titleBar.tab.reload"), "Mod + R")}
+      </button>
+      <button role="menuitem" disabled={!tabTarget.canAddTab} onclick={onDuplicate} class="menu-item">
+        {@render labeled(t("titleBar.tab.duplicate"))}
+      </button>
+      <button role="menuitem" onclick={onTogglePin} class="menu-item">
+        {@render labeled(t(tabTarget.pinned ? "titleBar.tab.unpin" : "titleBar.tab.pin"))}
+      </button>
+      <div role="separator" class="menu-separator"></div>
+      <button role="menuitem" onclick={onCloseTab} class="menu-item">
+        {@render labeled(t("titleBar.tab.closeTab"), "Mod + W")}
+      </button>
+      <button role="menuitem" disabled={!tabTarget.canCloseOthers} onclick={onCloseOtherTabs} class="menu-item">
+        {@render labeled(t("titleBar.tab.closeOtherTabs"))}
+      </button>
+      <button role="menuitem" disabled={!tabTarget.canCloseToRight} onclick={onCloseTabsToRight} class="menu-item">
+        {@render labeled(t("titleBar.tab.closeTabsToRight"))}
+      </button>
+      <button role="menuitem" disabled={!canReopenTab} onclick={onReopenTab} class="menu-item">
+        {@render labeled(t("titleBar.tab.reopenClosedTab"), "Mod + Shift + T")}
       </button>
     </div>
   </div>
@@ -203,7 +247,8 @@
     oncontextmenu={(e) => { e.preventDefault(); showTitleBarMenu = false; }}
   ></div>
   <div
-    class="surface-floating fixed z-50 overflow-hidden"
+    use:keepInViewport
+    class="surface-floating surface-floating-square fixed z-50 overflow-y-auto"
     style={titleBarMenuStyle}
     role="menu"
   >
@@ -216,7 +261,11 @@
           onclick={() => onToggleControl(control.id)}
           class="menu-item"
         >
-          <span class="min-w-0 flex-1 truncate">{control.label}</span>
+          <span class="min-w-0 flex-1 truncate">
+            {control.shortcut
+              ? t("titleBar.tab.withShortcut", control.label, formatShortcut(control.shortcut))
+              : control.label}
+          </span>
           {#if checked}<Check class="size-3.5 shrink-0" aria-hidden="true" />{/if}
         </button>
       {/each}

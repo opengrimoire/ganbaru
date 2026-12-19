@@ -8,14 +8,14 @@ import { CHAT_LOCAL_EXECUTION } from "./agent-setup";
 
 /**
  * Whether an agent can take work, as its identity card shows it with one dot and one line of text: available, archived,
- * waiting for provider setup on this device, or with no linked desktop that can run it.
+ * waiting for provider setup on this device, or with no enrolled desktop that can run it.
  */
-export type AgentCardAvailability = "available" | "archived" | "needs_setup" | "no_linked_desktop";
+export type AgentCardAvailability = "available" | "archived" | "needs_setup" | "no_enrolled_desktop";
 
 /** Where an agent's card reads its model catalog and plan limits from, and whether the agent can take work. */
 export interface AgentCardStatus {
   availability: AgentCardAvailability;
-  /** The models of the provider that runs the agent: this device's catalog, or what the linked desktop shares. */
+  /** The models of the provider that runs the agent: this device's catalog, or what the enrolled desktop shares. */
   models: readonly ProviderModel[];
   /** The newest plan limits of that provider, null when none were seen. */
   usageLimits: ProviderUsageLimitsObservation | null;
@@ -24,7 +24,7 @@ export interface AgentCardStatus {
 /**
  * Derives what an agent's identity card shows from the provider that runs the agent. A device with local execution
  * reads its own provider installation, so the agent is available only when that installation is healthy. A device
- * without it, such as a phone, reads what the linked desktop that would run the agent shares, so the agent is
+ * without it, such as a phone, reads what the enrolled desktop that would run the agent shares, so the agent is
  * available when that desktop can run the provider.
  *
  * @param agent - The agent, or null for a participant whose agent read has not loaded.
@@ -46,10 +46,10 @@ export function agentCardStatus(
       usageLimits: localProvider?.usageLimits ?? null,
     };
   }
-  const linked = agent?.linkedProviderStatus ?? null;
+  const device = agent?.deviceProviderStatus ?? null;
   return {
-    availability: archived ? "archived" : linked?.available ? "available" : "no_linked_desktop",
-    models: linked?.models ?? [],
-    usageLimits: linked?.usageLimits ?? null,
+    availability: archived ? "archived" : device?.available ? "available" : "no_enrolled_desktop",
+    models: device?.models ?? [],
+    usageLimits: device?.usageLimits ?? null,
   };
 }

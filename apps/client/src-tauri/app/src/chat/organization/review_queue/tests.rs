@@ -6,7 +6,9 @@ use crate::chat::tests::attention::{
 };
 use crate::chat::tests::repository::pool_with_thread;
 use chrono::Utc;
-use ganbaru_chat_contracts::models::{ChatReviewQueueKind, ChatReviewQueueRead};
+use ganbaru_chat_contracts::models::{
+    ChatProjectImageRead, ChatReviewQueueKind, ChatReviewQueueRead,
+};
 
 const AGENT: &str = "participant:queue-agent";
 const THIS_DEVICE: &str = "device:desk";
@@ -334,5 +336,39 @@ async fn review_queue_clips_reasons_at_a_character_boundary() {
         queue.items[1].state_reason.as_deref(),
         Some(exact_reason.as_str()),
         "a reason at the limit is kept whole"
+    );
+}
+
+#[tokio::test]
+async fn items_carry_the_project_picture() {
+    let pool = pool_with_channel(&["t:1"]).await;
+    seed_assignment(
+        &pool,
+        &SeedAssignment::new("assignment:review", "t:1", AGENT, "ready_for_review", 1),
+    )
+    .await;
+    sqlx::query(
+        "UPDATE projects SET color = 4, icon_name = 'rocket', icon_enabled = 1,
+                image_path = 'project-icons/a.png', image_byte_size = 1024, image_center_x = 2500,
+                image_center_y = 5000, image_zoom = 20000, image_enabled = 0
+         WHERE id = 'project-chat'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let picture = &queue(&pool).await.items[0].project_picture;
+    assert_eq!(picture.color, Some(4));
+    assert_eq!(picture.icon_name.as_deref(), Some("rocket"));
+    assert!(picture.icon_shown);
+    assert_eq!(
+        picture.image,
+        Some(ChatProjectImageRead {
+            path: "project-icons/a.png".to_owned(),
+            center_x: 2500,
+            center_y: 5000,
+            zoom: 20000,
+            shown: false,
+        })
     );
 }

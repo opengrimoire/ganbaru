@@ -75,11 +75,8 @@ pub struct DistractionsLimitState {
     /// When the native owner last confirmed these totals still bind to the current rules and date
     /// after a failed read. Close authorization ages from this instant, or from `updated_at`
     /// without one.
-    #[serde(default)]
     pub confirmed_at: Option<String>,
-    #[serde(default)]
     pub database_path: Option<String>,
-    #[serde(default)]
     pub configuration_digest: Option<String>,
     pub limits: Vec<DistractionsLimitStateItem>,
 }
@@ -116,7 +113,6 @@ pub struct DistractionsForegroundDesktopAppExpectation {
     pub app_name: Option<String>,
     pub process_name: Option<String>,
     pub process_id: Option<u32>,
-    #[serde(default)]
     pub process_identity: Option<String>,
     pub match_names: Vec<String>,
 }

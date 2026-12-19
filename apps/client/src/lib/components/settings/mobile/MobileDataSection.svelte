@@ -1,11 +1,9 @@
 <script lang="ts">
   import AutomaticBackupRows from "$lib/components/vault/AutomaticBackupRows.svelte";
-  import DatabaseRollbacks from "$lib/components/vault/DatabaseRollbacks.svelte";
-  import KeptVaultFolders from "$lib/components/vault/KeptVaultFolders.svelte";
-  import ReplacedVaultBackups from "$lib/components/vault/ReplacedVaultBackups.svelte";
+  import EarlierData from "$lib/components/vault/EarlierData.svelte";
   import VaultBackupRows from "$lib/components/vault/VaultBackupRows.svelte";
   import VaultLockWarning from "$lib/components/vault/VaultLockWarning.svelte";
-  import VaultHandoffPanel from "$lib/components/vault/handoff/VaultHandoffPanel.svelte";
+  import SyncDevicesPanel from "$lib/components/sync/devices/SyncDevicesPanel.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
   const { t } = getLocalization();
@@ -16,7 +14,7 @@
 <div class="flex flex-col gap-6">
   <VaultLockWarning class="px-1 text-[0.8rem]" />
 
-  <VaultHandoffPanel platform="android" onActivated={() => window.location.reload()} />
+  <SyncDevicesPanel platform="android" onActivated={() => window.location.reload()} />
 
   <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
@@ -34,9 +32,5 @@
     />
   </section>
 
-  <DatabaseRollbacks onRestored={() => window.location.reload()} />
-
-  <ReplacedVaultBackups onRestored={() => window.location.reload()} />
-
-  <KeptVaultFolders onRestored={() => window.location.reload()} />
+  <EarlierData replaced kept onRestored={() => window.location.reload()} />
 </div>

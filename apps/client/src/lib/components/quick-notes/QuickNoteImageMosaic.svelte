@@ -37,17 +37,17 @@
   const lastShown = $derived(preview.shown.length - 1);
 </script>
 
-<div class="flex flex-col gap-0.5" data-quick-note-images>
+<div class="flex flex-col gap-1.5" data-quick-note-images>
   {#each rows as row, rowIndex (rowIndex)}
-    <div class="mx-auto flex gap-0.5" style:width={`${row.width * 100}%`}>
+    <div class="mx-auto flex gap-1.5" style:width={`${row.width * 100}%`}>
       {#each row.tiles as tile (preview.shown[tile.index]?.sha256 ?? tile.index)}
         {@const image = preview.shown[tile.index]}
         {#if image}
-          <div class="quick-note-mosaic-tile relative min-w-0" style:flex={`${tile.share} ${tile.share} 0%`} style:aspect-ratio={tile.aspect}>
+          <div class="quick-note-mosaic-tile relative min-w-0 overflow-hidden rounded-lg" style:flex={`${tile.share} ${tile.share} 0%`} style:aspect-ratio={tile.aspect}>
             {#if variant === "editor"}
               <button
                 type="button"
-                class="block size-full cursor-zoom-in outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
+                class="block size-full cursor-zoom-in rounded-lg outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
                 aria-label={t("quickNotes.images.open", tile.index + 1, images.length)}
                 data-quick-note-image-index={tile.index}
                 onclick={() => onOpen?.(tile.index)}
@@ -70,7 +70,6 @@
               {#if preview.hidden > 0 && tile.index === lastShown}
                 <span
                   class="absolute inset-0 flex items-center justify-center bg-black/45 text-lg font-semibold text-white"
-                  title={t("quickNotes.images.moreLabel", preview.hidden)}
                 >
                   <span aria-hidden="true">{t("quickNotes.images.more", preview.hidden)}</span>
                   <span class="sr-only">{t("quickNotes.images.moreLabel", preview.hidden)}</span>

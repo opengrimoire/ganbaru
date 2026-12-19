@@ -54,12 +54,55 @@ describe("ChatChannelArchive", () => {
     vi.restoreAllMocks();
   });
 
-  /** The restore button of the row whose channel has the given name. */
-  function restoreButton(root: HTMLElement, name: string): HTMLButtonElement | null {
+  /** The buttons of the row whose channel has the given name: restore, then delete when it can be deleted. */
+  function rowButtons(root: HTMLElement, name: string): HTMLButtonElement[] {
     const row = [...root.querySelectorAll<HTMLElement>(".max-w-3xl > div")]
       .find((candidate) => candidate.textContent?.includes(name));
-    return row?.querySelector<HTMLButtonElement>("button") ?? null;
+    return [...row?.querySelectorAll<HTMLButtonElement>("button") ?? []];
   }
+
+  function restoreButton(root: HTMLElement, name: string): HTMLButtonElement | null {
+    return rowButtons(root, name)[0] ?? null;
+  }
+
+  it("deletes a channel only after the confirmation", async () => {
+    const remove = vi.spyOn(chat, "deleteChannel").mockResolvedValue();
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatChannelArchive, { target });
+    await tick();
+    const dialogButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button, [role='alertdialog'] button")]
+      .find((button) => button.textContent?.trim().startsWith(label));
+
+    rowButtons(target, "first")[1]?.click();
+    await tick();
+    expect(document.body.textContent).toContain("Delete #first?");
+    dialogButton("Cancel")?.click();
+    await tick();
+    expect(document.body.textContent).not.toContain("Delete #first?");
+    expect(remove).not.toHaveBeenCalled();
+
+    rowButtons(target, "second")[1]?.click();
+    await tick();
+    dialogButton("Delete channel")?.click();
+    await tick();
+    expect(remove.mock.calls.map(([channel]) => channel.id)).toEqual(["second"]);
+  });
+
+  it("offers no delete for the default channel or a private one", async () => {
+    chat.archivedChannels = [
+      { ...archivedChannel("general"), isDefault: true },
+      { ...archivedChannel("secret"), audience: "private" },
+      archivedChannel("design"),
+    ];
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatChannelArchive, { target });
+    await tick();
+    const root = target;
+
+    expect(["general", "secret", "design"].map((name) => rowButtons(root, name).length)).toEqual([1, 1, 2]);
+  });
 
   it("keeps a channel's restore busy while an earlier restore of another channel finishes", async () => {
     const settle = new Map<string, () => void>();

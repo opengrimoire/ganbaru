@@ -21,12 +21,12 @@ use super::wire::{DEVICE_HELD, asset_key, asset_to_wire, bytes_from_wire, bytes_
 use ganbaru_atomic_files::{
     FileAccess, StagedFile, create_directories_within, is_temporary_file_name,
 };
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_ASSETS, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey,
-};
 use ganbaru_sync::Engine;
 use ganbaru_sync::assets::{AssetClass, AssetRef};
 use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_ASSETS, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey,
+};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -863,7 +863,7 @@ mod tests {
     fn assets_bound_matches_the_sync_wire_bound() {
         assert_eq!(
             MAX_ASSET_BYTES,
-            ganbaru_handoff::protocol::MAX_SYNC_ASSET_BYTES
+            ganbaru_sync_network::protocol::MAX_SYNC_ASSET_BYTES
         );
     }
 }

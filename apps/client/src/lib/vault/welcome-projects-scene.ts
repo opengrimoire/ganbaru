@@ -1,19 +1,31 @@
 /**
  * Timing for the welcome scene on Projects, and the Novel project the welcome scenes on Projects and on tasks share. From
- * the project's List view, Project settings open on Event defaults, where an event name is typed, a color, a duration,
- * and a Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, the settings
+ * the project's List view, Project settings open on Event defaults, where an event name is typed, a duration and a
+ * Pomodoro are picked, a playlist is picked for each phase, and the settings are saved and closed, the settings
  * scrolling each control into view before its tap. Then in the Calendar, an event is dragged out and its panel opens,
  * where picking the Novel project gives the event every default just set: its name, color, length, Pomodoro, and
- * playlists. The Music section opens on them, and the event is saved.
+ * playlists, and the event is saved.
  */
 
 import {
   cursorClick,
+  cursorKeyboard,
   cursorRest,
+  cursorRise,
+  cursorSwipes,
   WELCOME_CURSOR_REST_MS,
   WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  welcomeSwipeDrags,
+  welcomeSwipeLength,
+  welcomeWheelSpan,
+  type WelcomeCursorClickOptions,
   type WelcomeCursorScript,
   type WelcomeCursorStop,
+  type WelcomeCursorSpan,
+  type WelcomeKeyboardStop,
+  type WelcomeSwipeDrag,
+  type WelcomeSwipeOptions,
+  type WelcomeSwipeStop,
 } from "./welcome-cursor";
 import type { WelcomeEventPanelFrame } from "./welcome-event-panel";
 import {
@@ -22,13 +34,20 @@ import {
   FILM_SHEET_RISE_MS,
   filmCaretOn,
   filmDayRails,
-  filmPress,
   filmSpan,
   filmTap,
   filmTyped,
   type FilmRail,
 } from "./welcome-film";
 import type { MusicScenePlaylist } from "./welcome-music-scene";
+import {
+  welcomeTimeline,
+  welcomeTimelineBase,
+  welcomeTimelineSwiped,
+  type WelcomeScrollPlay,
+  type WelcomeTimeline,
+  type WelcomeTimelineScroll,
+} from "./welcome-timeline";
 import type { PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 
 /** The default task statuses, by their localized name's key, in the order a new project seeds them. */
@@ -51,7 +70,7 @@ export type ProjectsSceneTask =
 export type ProjectsScenePhase = "focus" | "short-break" | "long-break";
 
 /** The Event defaults pickers the scene opens in the settings. */
-export type ProjectsScenePicker = "color" | "duration" | "pomodoro" | ProjectsScenePhase;
+export type ProjectsScenePicker = "duration" | "pomodoro" | ProjectsScenePhase;
 
 /** The Event defaults controls the settings scroll into view, one at a time, before their taps. */
 export type ProjectsSettingsTarget = "name" | ProjectsScenePicker;
@@ -59,7 +78,6 @@ export type ProjectsSettingsTarget = "name" | ProjectsScenePicker;
 /** The settings controls in the order the scene uses them, which is their order in Event defaults. */
 export const PROJECTS_SETTINGS_TARGETS: readonly ProjectsSettingsTarget[] = [
   "name",
-  "color",
   "duration",
   "pomodoro",
   "focus",
@@ -108,7 +126,7 @@ export const PROJECTS_TASKS: readonly ProjectsSceneTaskEntry[] = [
   { key: "researchSetting", status: "backlog", priority: "low", start: null, due: 9 },
 ];
 
-/** The project's event color once it is picked, a palette slot. */
+/** The project's color, a palette slot, which its events take. */
 export const PROJECTS_COLOR = 14;
 
 /** The project's default duration once it is picked, in minutes. */
@@ -130,64 +148,55 @@ export const PROJECTS_PLAYLISTS: Readonly<Record<ProjectsScenePhase, MusicSceneP
 /** Moments of the scene, in milliseconds from its start. A tap's beat is the moment it lands. */
 export const PROJECTS_BEATS = {
   /** A tap on the header's settings button opens Project settings, which scroll to Event defaults. */
-  settingsTap: 800,
-  nameScrollStart: 1600,
-  nameScrollEnd: 2300,
-  /** A tap on the event name field focuses it, and the name is typed. */
-  nameTap: 2800,
-  nameTypeStart: 3000,
-  nameTypeEnd: 3900,
+  settingsTap: 1500,
   /**
-   * The settings scroll the color into view with room for its palette, a tap opens the palette, a tap picks a swatch,
-   * which closes the palette.
+   * Each scroll of the settings starts as a phone's finger presses to swipe it and has settled on both platforms by its
+   * end.
    */
-  colorScrollStart: 4100,
-  colorScrollEnd: 4500,
-  colorTap: 4900,
-  colorPick: 6200,
-  /** Each of the other pickers is scrolled into view, opens with a tap, and a tap picks an option. */
-  durationScrollStart: 6900,
-  durationScrollEnd: 7300,
-  durationTap: 7700,
-  durationPick: 8900,
-  pomodoroScrollStart: 9100,
-  pomodoroScrollEnd: 9500,
-  pomodoroTap: 9900,
-  pomodoroPick: 11100,
-  focusScrollStart: 11400,
-  focusScrollEnd: 11900,
-  focusTap: 12300,
-  focusPick: 13600,
-  shortBreakScrollStart: 13800,
-  shortBreakScrollEnd: 14200,
-  shortBreakTap: 14600,
-  shortBreakPick: 15800,
-  longBreakScrollStart: 16000,
-  longBreakScrollEnd: 16400,
-  longBreakTap: 16800,
-  longBreakPick: 18000,
+  nameScrollStart: 2300,
+  nameScrollEnd: 3570,
+  /** A tap on the event name field focuses it, and the name is typed. */
+  nameTap: 4270,
+  nameTypeStart: 5010,
+  nameTypeEnd: 5910,
+  /** Each picker is scrolled into view, opens with a tap, and a tap picks an option. */
+  durationScrollStart: 6660,
+  durationScrollEnd: 7930,
+  durationTap: 8630,
+  durationPick: 9830,
+  pomodoroScrollStart: 10230,
+  pomodoroScrollEnd: 11500,
+  pomodoroTap: 12200,
+  pomodoroPick: 13400,
+  focusScrollStart: 13800,
+  focusScrollEnd: 15070,
+  focusTap: 15770,
+  focusPick: 17070,
+  shortBreakScrollStart: 17470,
+  shortBreakScrollEnd: 18740,
+  shortBreakTap: 19440,
+  shortBreakPick: 20640,
+  longBreakScrollStart: 21040,
+  longBreakScrollEnd: 22310,
+  longBreakTap: 23010,
+  longBreakPick: 24210,
   /** Save settings saves the defaults and turns back to its idle color, and the close button then closes the panel. */
-  settingsSaveTap: 18800,
-  settingsCloseTap: 20200,
-  /** A click on the Calendar's tab, or a tap on it in the phone's tab bar, and the list gives way to the Calendar. */
-  calendarTap: 21300,
-  calendarIn: 21600,
+  settingsSaveTap: 25510,
+  settingsCloseTap: 26910,
+  /** A click on the Calendar's tab, or a switch to it from the phone's tab count, and the list gives way to the Calendar. */
+  calendarTap: 28010,
+  calendarIn: 28310,
   /** A press drags an event out over the empty hour, and letting go opens the event panel on it. */
-  createStart: 22500,
-  createEnd: 23200,
-  panelOpen: 23350,
+  createStart: 29210,
+  createEnd: 29910,
+  panelOpen: 30060,
   /** The project trigger, then the Personal group, then Novel, which gives the event the project's defaults. */
-  projectTap: 24350,
-  groupTap: 25450,
-  projectPick: 26550,
-  /** On the phone, a drag on the sheet's grabber takes it from its peek to its full height. */
-  sheetDragStart: 27500,
-  sheetDragEnd: 28050,
-  /** A tap on the Music section's header opens it on the project's playlists. */
-  musicTap: 28800,
-  /** Save saves the event and closes the panel. */
-  eventSaveTap: 30500,
-  end: 31900,
+  projectTap: 31060,
+  groupTap: 32160,
+  projectPick: 33260,
+  /** Once the event shows the project's defaults, Save saves the event and closes the panel. */
+  eventSaveTap: 35060,
+  end: 36460,
 } as const;
 
 const B = PROJECTS_BEATS;
@@ -195,8 +204,8 @@ const B = PROJECTS_BEATS;
 /** How long the last frame rests before the scene starts over. */
 export const PROJECTS_END_HOLD_MS = 900;
 
-/** The frame shown as a still with reduced motion: the event with every project default, its Music section open. */
-export const PROJECTS_STILL = B.musicTap + 1200;
+/** The frame shown as a still with reduced motion: the event with every project default, before Save. */
+export const PROJECTS_STILL = B.projectPick + 1000;
 
 /** The Calendar event, in minutes of the day: the length it is dragged out to, before the project's default replaces it. */
 export const PROJECTS_EVENT = { start: 10 * 60, drawnEnd: 11 * 60 } as const;
@@ -211,32 +220,65 @@ export const PROJECTS_RAIL: FilmRail = filmDayRails([
 
 /** The current time in the Calendar, in minutes of the day, shortly before the event. */
 export const PROJECTS_CLOCK = PROJECTS_EVENT.start - 20;
-/** How long the settings panel takes to show, and to go once Save is tapped. */
-const PANEL_FADE_MS = 140;
 /** How long a list cell or a picked option shows as hovered before its tap lands, as the pointer rests on it. */
 export const PROJECTS_HOVER_LEAD_MS = 420;
+
+/** A scroll of the settings that brings a control into view: the drags a phone's finger makes, and the desktop wheel's span. */
+export interface ProjectsSettingsScroll {
+  target: ProjectsSettingsTarget;
+  drags: readonly WelcomeSwipeDrag[];
+  wheel: WelcomeCursorSpan;
+}
+
+/** One scroll of the settings, which a phone's finger drags once from `start` and the desktop wheel scrolls over `wheelMs`. */
+function settingsScrollAt(target: ProjectsSettingsTarget, start: number, wheelMs: number): ProjectsSettingsScroll {
+  const drags = welcomeSwipeDrags(start, 1);
+  return { target, drags, wheel: welcomeWheelSpan(drags, wheelMs) };
+}
+
+/** How long the desktop wheel takes to scroll the settings to the Defaults heading, to Focus's playlist, and to the other controls. */
+const NAME_WHEEL_MS = 1100;
+const FOCUS_WHEEL_MS = 500;
+const CONTROL_WHEEL_MS = 400;
+
 /**
- * How long the Music section takes to open, as the event sheet slides a section open. The panel's body scrolls it into
- * view over the same time and curve, so the two read as one motion.
+ * How long the desktop wheel turns for its first scroll, the longest, down to the Defaults heading. The beats leave it
+ * only the finger's drag, so a desktop stretches that scroll's beats until the wheel turns this long.
  */
-const SECTION_OPEN_MS = 360;
-/** How long the finger rests on the grabber before the sheet follows it. */
-const DRAG_LAND_MS = 160;
+const NAME_WHEEL_PLAYED_MS = 1500;
+
+/** How a desktop plays each settings scroll that has somewhere to go, where it differs from the beats. */
+export const PROJECTS_DESKTOP_SETTINGS_PLAYS: Partial<Record<ProjectsSettingsTarget, WelcomeScrollPlay>> = {
+  name: { kind: "stretch", length: Math.round((welcomeSwipeLength(1) * NAME_WHEEL_PLAYED_MS) / NAME_WHEEL_MS) },
+};
 
 /** The scroll that brings each settings control into view, in the order the scene uses them. */
-const SETTINGS_SCROLLS: readonly { target: ProjectsSettingsTarget; start: number; end: number }[] = [
-  { target: "name", start: B.nameScrollStart, end: B.nameScrollEnd },
-  { target: "color", start: B.colorScrollStart, end: B.colorScrollEnd },
-  { target: "duration", start: B.durationScrollStart, end: B.durationScrollEnd },
-  { target: "pomodoro", start: B.pomodoroScrollStart, end: B.pomodoroScrollEnd },
-  { target: "focus", start: B.focusScrollStart, end: B.focusScrollEnd },
-  { target: "short-break", start: B.shortBreakScrollStart, end: B.shortBreakScrollEnd },
-  { target: "long-break", start: B.longBreakScrollStart, end: B.longBreakScrollEnd },
+export const PROJECTS_SETTINGS_SCROLLS: readonly ProjectsSettingsScroll[] = [
+  settingsScrollAt("name", B.nameScrollStart, NAME_WHEEL_MS),
+  settingsScrollAt("duration", B.durationScrollStart, CONTROL_WHEEL_MS),
+  settingsScrollAt("pomodoro", B.pomodoroScrollStart, CONTROL_WHEEL_MS),
+  settingsScrollAt("focus", B.focusScrollStart, FOCUS_WHEEL_MS),
+  settingsScrollAt("short-break", B.shortBreakScrollStart, CONTROL_WHEEL_MS),
+  settingsScrollAt("long-break", B.longBreakScrollStart, CONTROL_WHEEL_MS),
 ];
+
+/** The scrolls of the settings, each spanning its one drag in the beats, which a layout plays as it needs. */
+export const PROJECTS_SETTINGS_TIMELINE_SCROLLS: readonly WelcomeTimelineScroll<ProjectsSettingsTarget>[] = PROJECTS_SETTINGS_SCROLLS.map(
+  ({ target, drags }) => ({ key: target, span: drags[0].press }),
+);
+
+/** The scene's timeline as its beats lay it out; see {@link projectsTimeline}. */
+export const PROJECTS_TIMELINE: WelcomeTimeline<ProjectsSettingsTarget> = welcomeTimeline(B.end, PROJECTS_SETTINGS_TIMELINE_SCROLLS);
+
+/** The scene's timeline with each settings scroll played as `plays` says, as the scene's measured layout needs. */
+export function projectsTimeline(
+  plays: Partial<Record<ProjectsSettingsTarget, WelcomeScrollPlay>>,
+): WelcomeTimeline<ProjectsSettingsTarget> {
+  return welcomeTimeline(B.end, PROJECTS_SETTINGS_TIMELINE_SCROLLS, plays);
+}
 
 /** The tap that opens each picker and the tap that picks its option. */
 const PICKER_TAPS: Readonly<Record<ProjectsScenePicker, { tap: number; pick: number }>> = {
-  color: { tap: B.colorTap, pick: B.colorPick },
   duration: { tap: B.durationTap, pick: B.durationPick },
   pomodoro: { tap: B.pomodoroTap, pick: B.pomodoroPick },
   focus: { tap: B.focusTap, pick: B.focusPick },
@@ -250,14 +292,7 @@ export function projectsOptionHovered(elapsed: number, picker: ProjectsScenePick
   return elapsed >= pick - PROJECTS_HOVER_LEAD_MS && elapsed < pick;
 }
 
-/** How far Project settings show, from 0 to 1: they open with the settings tap and close with the close button. */
-export function projectsSettingsShown(elapsed: number): number {
-  const shown = filmSpan(elapsed, B.settingsTap, B.settingsTap + PANEL_FADE_MS);
-  const gone = filmSpan(elapsed, B.settingsCloseTap, B.settingsCloseTap + PANEL_FADE_MS);
-  return shown * (1 - gone);
-}
-
-/** Whether Project settings are open, which marks the header's settings button as active. */
+/** Whether Project settings are open: they open with the settings tap and close with the close button, both at once, and mark the header's settings button as active. */
 export function projectsSettingsOpen(elapsed: number): boolean {
   return elapsed >= B.settingsTap && elapsed < B.settingsCloseTap;
 }
@@ -265,26 +300,35 @@ export function projectsSettingsOpen(elapsed: number): boolean {
 /**
  * Where the settings are scrolling: from the control the last scroll brought into view, or from the top when `from` is
  * null, to the control the current scroll brings into view, `progress` of the way from 0 to 1. Both are null before the
- * first scroll starts. The scene measures each control to turn this into pixels.
+ * first scroll starts. The scene measures each control to turn this into pixels. With `touch`, a phone's finger drags
+ * the settings, so they move only while the finger does; otherwise the desktop wheel scrolls them. `elapsed` is the time
+ * `timeline` plays the scene at.
  */
-export function projectsSettingsScroll(elapsed: number): {
+export function projectsSettingsScroll(
+  elapsed: number,
+  touch = false,
+  timeline: WelcomeTimeline<ProjectsSettingsTarget> = PROJECTS_TIMELINE,
+): {
   from: ProjectsSettingsTarget | null;
   to: ProjectsSettingsTarget | null;
   progress: number;
 } {
-  const started = SETTINGS_SCROLLS.filter((scroll) => elapsed >= scroll.start);
+  const base = welcomeTimelineBase(timeline, elapsed);
+  const started = PROJECTS_SETTINGS_SCROLLS.filter((scroll) => base >= (scroll.drags[0]?.press.start ?? 0));
   const current = started.at(-1);
   if (!current) return { from: null, to: null, progress: 0 };
   return {
     from: started.at(-2)?.target ?? null,
     to: current.target,
-    progress: easeInOutCubic(filmSpan(elapsed, current.start, current.end)),
+    progress: touch
+      ? welcomeTimelineSwiped(timeline, current.target, elapsed)
+      : easeInOutCubic(filmSpan(base, current.wheel.start, current.wheel.end)),
   };
 }
 
 /**
- * The Event defaults picker that is open, or null while all are closed. Each picker, the color palette included,
- * closes as its option is picked.
+ * The Event defaults picker that is open, or null while all are closed. Each picker closes as its
+ * option is picked.
  */
 export function projectsSettingsPicker(elapsed: number): ProjectsScenePicker | null {
   for (const picker of Object.keys(PICKER_TAPS) as ProjectsScenePicker[]) {
@@ -294,9 +338,9 @@ export function projectsSettingsPicker(elapsed: number): ProjectsScenePicker | n
   return null;
 }
 
-/** Whether the event name field has focus: from its tap until the tap on the color moves on. */
+/** Whether the event name field has focus: from its tap until the tap on the duration moves on. */
 export function projectsEventNameFocused(elapsed: number): boolean {
-  return elapsed >= B.nameTap && elapsed < B.colorTap;
+  return elapsed >= B.nameTap && elapsed < B.durationTap;
 }
 
 /** As much of `name` as has been typed into the event name field. */
@@ -307,11 +351,6 @@ export function projectsEventName(elapsed: number, name: string): string {
 /** Whether the event name field's caret shows: steady while typing, then blinking while the field has focus. */
 export function projectsEventNameCaretOn(elapsed: number): boolean {
   return projectsEventNameFocused(elapsed) && filmCaretOn(elapsed, B.nameTypeEnd);
-}
-
-/** The project's event color, or null before one is picked. */
-export function projectsDefaultColor(elapsed: number): number | null {
-  return elapsed >= B.colorPick ? PROJECTS_COLOR : null;
 }
 
 /** The project's default duration in minutes, or null before one is picked. */
@@ -339,12 +378,12 @@ export function projectsListShown(elapsed: number): number {
   return 1 - projectsCalendarShown(elapsed);
 }
 
-/** How far the Calendar shows, from 0 to 1, fading in from the tap on its tab. */
+/** How far the Calendar shows, from 0 to 1, fading in from the click on its tab, or the tap on it in a phone's bottom bar. */
 export function projectsCalendarShown(elapsed: number): number {
   return easeInOutCubic(filmSpan(elapsed, B.calendarTap, B.calendarIn));
 }
 
-/** Whether the Calendar's tab is the one showing: from the tap on it. */
+/** Whether the Calendar is the place on screen: from the click or the tap on it. */
 export function projectsCalendarTabActive(elapsed: number): boolean {
   return elapsed >= B.calendarTap;
 }
@@ -409,10 +448,9 @@ export function projectsEventPanelFrame(
   playlist: (key: MusicScenePlaylist) => { icon: string; name: string },
 ): WelcomeEventPanelFrame {
   const picked = projectsEventPicked(elapsed);
-  const opened = easeInOutCubic(filmSpan(elapsed, B.musicTap, B.musicTap + SECTION_OPEN_MS));
   return {
     sheetRise: 1 - (1 - filmSpan(elapsed, B.panelOpen, B.panelOpen + FILM_SHEET_RISE_MS)) ** 3,
-    sheetExpand: easeInOutCubic(filmSpan(elapsed, B.sheetDragStart, B.sheetDragEnd)),
+    sheetExpand: 0,
     pane: projectPane(elapsed),
     picked,
     typed: picked ? eventName : "",
@@ -423,59 +461,21 @@ export function projectsEventPanelFrame(
       group: filmTap(elapsed, B.groupTap),
       projectPick: filmTap(elapsed, B.projectPick),
       title: 0,
-      sheetDrag: filmPress(elapsed, B.sheetDragStart - DRAG_LAND_MS, B.sheetDragEnd),
-      music: filmTap(elapsed, B.musicTap),
+      sheetDrag: 0,
+      music: 0,
       save: filmTap(elapsed, B.eventSaveTap),
     },
     preset: picked ? PROJECTS_PRESET : FILM_DEFAULT_PRESET,
     music: {
       enabled: picked,
-      expanded: opened,
+      expanded: 0,
       rows: PROJECTS_PHASES.map((phase) => {
         const { icon, name } = playlist(PROJECTS_PLAYLISTS[phase]);
-        return { phase, playlistIcon: icon, playlistName: name, fill: picked ? 1 : 0, touch: 0 };
+        return { phase, playlistIcon: icon, playlistName: name, chosen: picked, touch: 0 };
       }),
       picker: null,
     },
-    scroll: opened,
-  };
-}
-
-/** The scene's touches, each from 0 to 1 as it shows. */
-export interface ProjectsSceneTouches {
-  settings: number;
-  name: number;
-  color: number;
-  colorOption: number;
-  duration: number;
-  durationOption: number;
-  pomodoro: number;
-  pomodoroOption: number;
-  playlist: Record<ProjectsScenePhase, number>;
-  playlistOption: Record<ProjectsScenePhase, number>;
-  save: number;
-  close: number;
-  calendarTab: number;
-}
-
-/** The scene's touches at `elapsed`. */
-export function projectsTouches(elapsed: number): ProjectsSceneTouches {
-  const byPhase = (beat: "tap" | "pick") =>
-    Object.fromEntries(PROJECTS_PHASES.map((phase) => [phase, filmTap(elapsed, PICKER_TAPS[phase][beat])])) as Record<ProjectsScenePhase, number>;
-  return {
-    settings: filmTap(elapsed, B.settingsTap),
-    name: filmTap(elapsed, B.nameTap),
-    color: filmTap(elapsed, B.colorTap),
-    colorOption: filmTap(elapsed, B.colorPick),
-    duration: filmTap(elapsed, B.durationTap),
-    durationOption: filmTap(elapsed, B.durationPick),
-    pomodoro: filmTap(elapsed, B.pomodoroTap),
-    pomodoroOption: filmTap(elapsed, B.pomodoroPick),
-    playlist: byPhase("tap"),
-    playlistOption: byPhase("pick"),
-    save: filmTap(elapsed, B.settingsSaveTap),
-    close: filmTap(elapsed, B.settingsCloseTap),
-    calendarTab: filmTap(elapsed, B.calendarTap),
+    scroll: 0,
   };
 }
 
@@ -485,35 +485,97 @@ export const PROJECTS_CREATE_PRESS_MS = 140;
 /** The name the desktop pointer finds the Calendar's tab by. */
 export const PROJECTS_CALENDAR_TAB_TARGET = "projects-calendar-tab";
 
-/** Where the desktop pointer rests on the list as the welcome scenes on Projects and on tasks start. */
+/**
+ * The `data-cursor` names of the list's and the settings' content, which move as they scroll, for the phone's finger that
+ * swipes them.
+ */
+export const PROJECTS_LIST_CONTENT_TARGET = "projects-list-content";
+export const PROJECTS_SETTINGS_CONTENT_TARGET = "projects-settings-content";
+
+/** Where the pointer rests on the list as the welcome scenes on Projects and on tasks start. */
 export const PROJECTS_CURSOR_REST_ANCHOR = [0.6, 0.3] as const;
 
-/** The desktop pointer opening `picker`'s control once its scroll brings it into view, then picking its option. */
-function pickerClicks(picker: ProjectsScenePicker): WelcomeCursorStop[] {
-  const scroll = SETTINGS_SCROLLS.find((entry) => entry.target === picker);
-  const after = scroll ? scroll.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS : undefined;
-  return [cursorClick(`projects-${picker}`, PICKER_TAPS[picker].tap, { after }), cursorClick(`projects-${picker}-option`, PICKER_TAPS[picker].pick)];
+/** The phone finger's way down to the keyboard once it taps into the event name, while the name is typed. */
+const NAME_KEYBOARD = cursorKeyboard(B.nameTap, B.nameTypeEnd);
+
+/**
+ * How the desktop pointer reaches a picker's control once the wheel brings it into view: it leaves this long before
+ * the scroll ends, chasing the control as it settles, and travels slower than a default move, as the control is further
+ * from the option it last picked than that option was from its own control.
+ */
+const PROJECTS_PICKER_CHASE_MS = 600;
+const PROJECTS_PICKER_REACH = { travel: 820, rest: 180 } as const satisfies Pick<WelcomeCursorClickOptions, "travel" | "rest">;
+
+/** How long the pointer travels from the last option it picks down to Save settings, a long way across the panel. */
+const PROJECTS_SAVE_TRAVEL_MS = 700;
+
+/** The pickers in the order the scene opens them. */
+const PICKERS = ["duration", "pomodoro", ...PROJECTS_PHASES] as const satisfies readonly ProjectsScenePicker[];
+
+/** Where on the settings a phone's finger presses to swipe them: low, so the settings it drags up stay under it. */
+export const PROJECTS_SETTINGS_SWIPE_ANCHOR: readonly [number, number] = [0.6, 0.75];
+
+/** The settings' scroll that brings `target` into view. */
+function settingsScroll(target: ProjectsSettingsTarget): ProjectsSettingsScroll {
+  const scroll = PROJECTS_SETTINGS_SCROLLS.find((entry) => entry.target === target);
+  if (!scroll) throw new Error(`No settings scroll brings ${target} into view`);
+  return scroll;
+}
+
+/** A phone finger's drags of the settings up through the scroll that brings `target` into view, leaving for the first as `wait` allows. */
+function settingsSwipe(target: ProjectsSettingsTarget, wait: Pick<WelcomeSwipeOptions, "after" | "minTravel">): WelcomeSwipeStop[] {
+  return cursorSwipes("projects-settings-scroll", PROJECTS_SETTINGS_CONTENT_TARGET, settingsScroll(target).drags, {
+    anchor: PROJECTS_SETTINGS_SWIPE_ANCHOR,
+    ...wait,
+  });
 }
 
 /**
- * The desktop pointer's path through the scene: it opens the settings and moves into them before they scroll, clicks
- * into the event name, opens each picker and picks its option, saves and closes the settings, clicks the Calendar's tab, drags the event out
- * in the Calendar, picks Novel in its panel, hovering Personal to show its projects as the desktop picker does, opens its
- * Music section, and saves it.
+ * The pointer opening `picker`'s control once its scroll brings it into view, then picking its option. A phone's
+ * finger, given `touch`, drags the settings up to the control first, once the previous picker's option is picked or,
+ * when it comes back up from `touch.keyboard`, once the typing there has finished, and taps the control once it has lifted.
  */
-export const PROJECTS_CURSOR: WelcomeCursorScript = [
-  cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("projects-settings", B.settingsTap, { after: 0 }),
-  // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll.
-  cursorRest("projects-settings-scroll", B.nameScrollStart - WELCOME_CURSOR_REST_MS, {
-    anchor: [0.6, 0.5],
-    busy: [{ start: B.nameScrollStart, end: B.nameScrollEnd }],
-  }),
-  cursorClick("projects-name", B.nameTap, { glyph: "text", after: B.nameScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  ...(["color", "duration", "pomodoro", ...PROJECTS_PHASES] as const).flatMap(pickerClicks),
-  cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick }),
-  cursorClick("projects-close", B.settingsCloseTap),
-  cursorClick(PROJECTS_CALENDAR_TAB_TARGET, B.calendarTap),
+function pickerClicks(picker: ProjectsScenePicker, touch?: { keyboard?: WelcomeKeyboardStop }): WelcomeCursorStop[] {
+  const { tap, pick } = PICKER_TAPS[picker];
+  const clicks = (after: number, reach: Pick<WelcomeCursorClickOptions, "travel" | "rest"> = {}) => [
+    cursorClick(`projects-${picker}`, tap, { after, ...reach }),
+    cursorClick(`projects-${picker}-option`, pick),
+  ];
+  if (!touch) return clicks(settingsScroll(picker).wheel.end - PROJECTS_PICKER_CHASE_MS, PROJECTS_PICKER_REACH);
+  const previous = PICKERS[PICKERS.indexOf(picker) - 1];
+  const swipe = settingsSwipe(picker, touch.keyboard ? cursorRise(touch.keyboard) : { after: previous ? PICKER_TAPS[previous].pick : undefined });
+  return [...swipe, ...clicks(swipe.at(-1)?.press.end ?? settingsScroll(picker).wheel.end)];
+}
+
+/**
+ * The pointer opening the settings and moving into them before they scroll, clicking into the event name, opening each
+ * picker and picking its option, then saving and closing the settings. A phone's finger, given its `keyboard`, drags
+ * the settings up to each control instead of resting while they scroll, and drops out of view to the keyboard once it
+ * taps into the event name, while the name is typed, coming back up for the duration once the typing has finished.
+ */
+function settingsStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
+  const nameWheel = settingsScroll("name").wheel;
+  const nameSwipe = keyboard ? settingsSwipe("name", { after: B.settingsTap }) : [];
+  return [
+    // It starts in the header's empty space, off the rows, so it visibly moves over to the settings button.
+    cursorRest("projects-header-space", 0, { anchor: [0.5, 0.5] }),
+    cursorClick("projects-settings", B.settingsTap, { after: 0 }),
+    // A wheel scrolls what is under the pointer, so it moves into the settings before they scroll; a finger drags them.
+    ...(keyboard ? nameSwipe : [cursorRest("projects-settings-scroll", nameWheel.start - WELCOME_CURSOR_REST_MS, { anchor: [0.6, 0.5], busy: [nameWheel] })]),
+    cursorClick("projects-name", B.nameTap, { glyph: "text", after: nameSwipe.at(-1)?.press.end ?? nameWheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS, stays: true }),
+    ...(keyboard ? [keyboard] : []),
+    ...PICKERS.flatMap((picker, index) => pickerClicks(picker, keyboard ? { keyboard: index === 0 ? keyboard : undefined } : undefined)),
+    cursorClick("projects-save", B.settingsSaveTap, { after: B.longBreakPick, travel: PROJECTS_SAVE_TRAVEL_MS }),
+    cursorClick("projects-close", B.settingsCloseTap),
+  ];
+}
+
+/** The settings for the desktop pointer and for the phone's touch. */
+const SETTINGS_STOPS = settingsStops();
+const SETTINGS_TOUCH_STOPS = settingsStops(NAME_KEYBOARD);
+
+/** The pointer pressing on the empty hour once the Calendar shows, and dragging the event out until it lets go. */
+const CREATE_STOPS: readonly WelcomeCursorStop[] = [
   {
     target: "projects-drag",
     anchor: [0.6, 1],
@@ -528,9 +590,38 @@ export const PROJECTS_CURSOR: WelcomeCursorScript = [
     press: { start: B.createStart - PROJECTS_CREATE_PRESS_MS, end: B.createEnd },
     follow: true,
   },
+];
+
+/**
+ * The desktop pointer's path through the scene: it goes through the settings, clicks the Calendar's tab, drags the
+ * event out in the Calendar, picks Novel in its panel, hovering Personal to show its projects as the desktop picker
+ * does, and saves it.
+ */
+export const PROJECTS_CURSOR: WelcomeCursorScript = [
+  ...SETTINGS_STOPS,
+  cursorClick(PROJECTS_CALENDAR_TAB_TARGET, B.calendarTap),
+  ...CREATE_STOPS,
   cursorClick("panel-project", B.projectTap, { after: B.panelOpen }),
   cursorRest("panel-group", B.groupTap),
   cursorClick("panel-project-pick", B.projectPick),
-  cursorClick("panel-music", B.musicTap, { anchor: [0.25, 0.5] }),
+  cursorClick("panel-save", B.eventSaveTap),
+];
+
+/** The name the phone's touch finds the bottom bar's Calendar by, which it taps to leave the Projects section. */
+export const PROJECTS_PHONE_CALENDAR_TARGET = "phone-calendar";
+
+/**
+ * The phone's touch, which moves, rests, and presses as the desktop pointer does: it goes through the settings, out of
+ * view at the keyboard while the event name is typed, opens the Calendar from the bottom bar, drags the event out, and
+ * once the event sheet has risen taps the project trigger, the Personal group, and Novel, and saves the event from the
+ * sheet at its peek.
+ */
+export const PROJECTS_TOUCH: WelcomeCursorScript = [
+  ...SETTINGS_TOUCH_STOPS,
+  cursorClick(PROJECTS_PHONE_CALENDAR_TARGET, B.calendarTap),
+  ...CREATE_STOPS,
+  cursorClick("panel-project", B.projectTap, { after: B.panelOpen + FILM_SHEET_RISE_MS }),
+  cursorClick("panel-group", B.groupTap, { after: B.projectTap, anchor: [0.4, 0.5] }),
+  cursorClick("panel-project-pick", B.projectPick, { after: B.groupTap, anchor: [0.4, 0.5] }),
   cursorClick("panel-save", B.eventSaveTap),
 ];

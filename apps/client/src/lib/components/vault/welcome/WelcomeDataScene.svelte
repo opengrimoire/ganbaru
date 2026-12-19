@@ -139,7 +139,7 @@
   </span>
 {/snippet}
 
-<div class="rounded-3xl bg-foreground/6 p-1.5" style:width={`${width}px`} style:height={`${height}px`}>
+<div class="rounded-3xl bg-foreground/6" style:padding={`${BEZEL}px`} style:width={`${width}px`} style:height={`${height}px`}>
   <div
     class="relative flex flex-col overflow-hidden rounded-2xl bg-background text-foreground"
     style:width={`${canvasW}px`}

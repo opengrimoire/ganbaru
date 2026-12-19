@@ -7,6 +7,7 @@
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import AppWindow from "@lucide/svelte/icons/app-window";
   import Archive from "@lucide/svelte/icons/archive";
+  import Ban from "@lucide/svelte/icons/ban";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
@@ -19,14 +20,16 @@
   import Hash from "@lucide/svelte/icons/hash";
   import Lock from "@lucide/svelte/icons/lock";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import MessageSquarePlus from "@lucide/svelte/icons/message-square-plus";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
+  import UserRound from "@lucide/svelte/icons/user-round";
   import X from "@lucide/svelte/icons/x";
   import type { ChatChannelRead, ChatMessageSearchResultRead } from "$lib/chat/contracts";
-  import { listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
-  import { channelAttentionMarker, channelUnreadBadge, reviewQueueCount } from "$lib/chat/review-queue/model";
+  import { canStartPrivateConversation, listsAmongProjectChannels, type PrivateSetupReport } from "$lib/chat/private-conversations";
+  import { channelAttentionMarker, channelUnreadBadge } from "$lib/chat/review-queue/model";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import {
     moveChatChannelToSection,
@@ -39,12 +42,14 @@
     type ChatSidebarSection,
   } from "$lib/chat/channel-sections";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { formatShortcut, SIDEBAR_TOGGLE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
@@ -55,18 +60,22 @@
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ExplorerRowStar from "$lib/components/ui/ExplorerRowStar.svelte";
+  import ChatNewDirectPicker from "./ChatNewDirectPicker.svelte";
   import ChatPrivateConversationsSection from "./ChatPrivateConversationsSection.svelte";
-  import type { PrivateChannelRowArgs } from "./ChatPrivateConversationsSection.svelte";
-  import ChatReviewQueueSection from "./ChatReviewQueueSection.svelte";
+  import type { PrivateChannelRowArgs, PrivateRowAction, PrivateRowArgs } from "./ChatPrivateConversationsSection.svelte";
+  import { getPrivateConversations, privateConversationsView } from "$lib/stores/private-conversations.svelte";
   import MoveStepMenuItems from "$lib/components/ui/MoveStepMenuItems.svelte";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
+  import { TOUCH_MENUS } from "$lib/components/ui/picker-presentation";
   import { placedNextTo, starredSiblingGroups, steppedBy, type SidebarDropPlacement } from "$lib/utils/sidebar-order";
   import { createSidebarOrderDrag } from "$lib/utils/sidebar-order-drag.svelte";
   import { suppressClickAfterRelease } from "$lib/utils/click-suppression";
-  import { TouchHoldArbiter } from "$lib/utils/touch-hold";
+  import { TouchHoldArbiter, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
 
-  /** Which header opened the section menu: the default Channels group or a custom section. */
+  /** Which header opened the section menu: the default Channels group, Direct messages, or a custom section. */
   type SectionMenuTarget =
     | { kind: "channels" }
+    | { kind: "direct" }
     | { kind: "section"; section: ChatSidebarSection };
   type ChatChannelSetupDialogComponent = typeof import("./ChatChannelSetupDialog.svelte").default;
   /** A pending custom order drop: the dragged channel lands before or after `targetId`. */
@@ -75,10 +84,16 @@
     placement: SidebarDropPlacement;
     orderedIds: string[];
   }
-  /** A touch press on a channel row that lifts the channel once the touch holds still. */
+  /**
+   * One touch on a channel row: `pending` until the hold activates, `held` while the finger rests on the lifted row,
+   * and `dragging` once it moves past the slop. A release while `held` opens the row actions instead of dropping.
+   */
   interface ChannelTouchPress {
     pointerId: number;
     channelId: string;
+    startX: number;
+    startY: number;
+    phase: "pending" | "held" | "dragging";
   }
 
   let {
@@ -95,7 +110,7 @@
     onCollapse: () => void;
   } = $props();
 
-  /** The phone shell opens the rail as a floating panel that closes after a channel opens. */
+  /** The phone shell keeps the rail as a side drawer under the view, which closes after a channel opens. */
   const panel = $derived(presentation === "panel");
   const chat = useChat();
   const paneEvents = useChatPaneEvents();
@@ -130,8 +145,27 @@
   let moveMenuHoverTimer: ReturnType<typeof setTimeout> | null = null;
   let setupChannel = $state<ChatChannelRead | null | undefined>(undefined);
   let setupSectionId = $state<string | null>(null);
-  /** Who the last private channel created here left out, which the Private section names next to it. */
+  /** Who the last private channel created here left out, named next to its row among the channels. */
   let privateSetupReport = $state.raw<PrivateSetupReport | null>(null);
+  const privateConversations = getPrivateConversations();
+  let directCollapsed = $state(false);
+  /** The trigger the picker of people to start a direct conversation with is anchored to while it is open. */
+  let directPickerAnchor = $state<HTMLElement | null>(null);
+  let directAddButton = $state<HTMLButtonElement | null>(null);
+  /** Who the direct conversation this device last set up left out, named next to its row. */
+  let directSetupReport = $state.raw<PrivateSetupReport | null>(null);
+  const directUnavailableId = `direct-unavailable-${crypto.randomUUID()}`;
+  /** The actions menu of a direct conversation or pending start row, with the actions it offered when opened. */
+  let privateRowMenu = $state.raw<{ key: string; title: string; actions: PrivateRowAction[]; x: number; y: number } | null>(null);
+  let privateRowMenuElement = $state<HTMLElement | null>(null);
+  let privateRowMenuTrigger: HTMLButtonElement | null = null;
+  const directView = $derived(projects.selectedProjectId
+    ? privateConversationsView(privateConversations.read(projects.selectedProjectId))
+    : null);
+  /** Whether this device can start a direct conversation in the selected project. */
+  const canStartDirect = $derived(directView !== null && canStartPrivateConversation(directView));
+  /** Whether the selected project is not shared, which the start button's tooltip says in place of its action. */
+  const directNotShared = $derived(directView !== null && !directView.projectShared);
   let SetupDialog = $state<ChatChannelSetupDialogComponent | null>(null);
   let setupDialogLoad: Promise<void> | null = null;
   let sections = $state<ChatSidebarSection[]>([]);
@@ -139,9 +173,6 @@
   let newSectionName = $state("");
   let creatingSection = $state(false);
   let channelsCollapsed = $state(false);
-  let reviewQueueCollapsed = $state(false);
-  /** Answers, approvals, and reviews waiting across every project; failures are marked on channels instead. */
-  const reviewQueueTotal = $derived(reviewQueueCount(chat.reviewQueue));
   let archiveCandidate = $state<ChatChannelRead | null>(null);
   let deleteSectionCandidate = $state<ChatSidebarSection | null>(null);
   let railError = $state<string | null>(null);
@@ -183,6 +214,13 @@
     isStarred: (sectionId) => sections.some((section) => section.id === sectionId && section.starred === true),
     save: async (orderedIds) => persist(reorderChatSidebarSections(sections, orderedIds)),
     description: "chat sidebar sections",
+    onHoldRelease: (sectionId) => {
+      const section = sections.find((candidate) => candidate.id === sectionId);
+      const sectionElement = [...railElement?.querySelectorAll<HTMLElement>("[data-chat-section-drop]") ?? []]
+        .find((element) => element.dataset.chatSectionDrop === sectionId);
+      const trigger = sectionElement?.querySelector<HTMLButtonElement>(":scope > .section-heading .explorer-row-action");
+      if (section && trigger) void openSectionContextMenu(trigger, { kind: "section", section });
+    },
   });
   $effect(() => sectionDrag.reset);
   $effect(() => endChannelTouchDrag);
@@ -356,6 +394,13 @@
     window.setTimeout(() => { sectionRenameControlPointerActive = false; }, 0);
   }
 
+  /** Title of a section actions sheet: the section name, or the built-in heading it belongs to. */
+  function sectionMenuTitle(target: SectionMenuTarget): string {
+    if (target.kind === "channels") return t("chat.channels.defaultSection");
+    if (target.kind === "direct") return t("collaboration.privateChat.section");
+    return target.section.name;
+  }
+
   function closeSectionContextMenu(): void {
     sectionContextMenu = null;
   }
@@ -367,7 +412,23 @@
       closeSectionContextMenu();
       return;
     }
+    await openSectionContextMenu(trigger, menuTarget);
+  }
+
+  /** Opens a section's actions from a right click or a long press on its heading. */
+  function openSectionMenuFromHeading(event: MouseEvent, menuTarget: SectionMenuTarget): void {
+    const trigger = event.currentTarget instanceof HTMLElement
+      ? event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".explorer-row-action")
+      : null;
+    if (!trigger) return;
+    event.preventDefault();
+    void openSectionContextMenu(trigger, menuTarget);
+  }
+
+  /** Opens the actions of a section heading below its actions button. */
+  async function openSectionContextMenu(trigger: HTMLButtonElement, menuTarget: SectionMenuTarget): Promise<void> {
     closeChannelContextMenu();
+    closePrivateRowMenu();
     sectionMenuTrigger = trigger;
     const bounds = trigger.getBoundingClientRect();
     const initialX = bounds.left;
@@ -488,28 +549,32 @@
   }
 
   /**
-   * A touch on a channel row lifts the channel after a stationary hold, while a swipe keeps scrolling the rail. The
-   * lifted channel then follows the same drops as a mouse drag: a reorder among its siblings, or a move into a section.
+   * A touch on a channel row lifts the channel after a stationary hold, while a swipe keeps scrolling the rail. Moving
+   * the lifted channel follows the same drops as a mouse drag, a reorder among its siblings or a move into a section,
+   * and releasing it without moving opens its actions.
    */
   function handleChannelPointerDown(event: PointerEvent, channelId: string): void {
     if (event.pointerType !== "touch" || event.button !== 0 || !event.isPrimary || channelTouchPress) return;
     if (event.target instanceof Element && event.target.closest(".explorer-row-action")) return;
-    const press: ChannelTouchPress = { pointerId: event.pointerId, channelId };
+    const press: ChannelTouchPress = { pointerId: event.pointerId, channelId, startX: event.clientX, startY: event.clientY, phase: "pending" };
     channelTouchPress = press;
     window.addEventListener("pointermove", handleChannelTouchMove);
     window.addEventListener("pointerup", handleChannelTouchUp);
     window.addEventListener("pointercancel", endChannelTouchDrag);
-    const startX = event.clientX;
-    const startY = event.clientY;
     channelTouchHold.begin(event, () => {
       if (channelTouchPress !== press) return;
+      channelTouchPress = { ...press, phase: "held" };
       draggedChannelId = channelId;
-      updateChannelTouchTarget(startX, startY);
     });
   }
 
   function handleChannelTouchMove(event: PointerEvent): void {
-    if (event.pointerId !== channelTouchPress?.pointerId || !draggedChannelId) return;
+    const press = channelTouchPress;
+    if (event.pointerId !== press?.pointerId || !draggedChannelId || press.phase === "pending") return;
+    if (press.phase === "held") {
+      if (!touchMovedBeyondSlop(event.clientX - press.startX, event.clientY - press.startY)) return;
+      channelTouchPress = { ...press, phase: "dragging" };
+    }
     updateChannelTouchTarget(event.clientX, event.clientY);
   }
 
@@ -536,13 +601,19 @@
   }
 
   function handleChannelTouchUp(event: PointerEvent): void {
-    if (event.pointerId !== channelTouchPress?.pointerId) return;
+    const press = channelTouchPress;
+    if (event.pointerId !== press?.pointerId) return;
     const channelId = draggedChannelId;
     const reorder = railReorder;
     const sectionId = touchDropSectionId;
     endChannelTouchDrag();
     if (!channelId) return;
     suppressClickAfterRelease();
+    if (press.phase === "held") {
+      const channel = chat.activeChannels.find((candidate) => candidate.id === channelId);
+      if (channel) void openChannelContextMenu(event, channel);
+      return;
+    }
     if (reorder && loadedProjectId) {
       chatSidebarOrder.setCustomSiblingOrder(loadedProjectId, reorder.orderedIds);
       return;
@@ -578,6 +649,7 @@
       return;
     }
     closeSectionContextMenu();
+    closePrivateRowMenu();
     hideMoveMenu();
     channelMenuTrigger = trigger;
     const triggerBounds = trigger?.getBoundingClientRect();
@@ -769,18 +841,68 @@
     if (panel) onCollapse();
   }
 
-  /** Moves the timeline off a conversation discarded from the Private section, whether a channel or direct. */
+  /** Moves the timeline off a discarded private conversation, whether a channel or direct. */
   function leaveDiscarded(conversationId: string, channelId: string | null): void {
     if (channelId !== null) void chat.leaveDiscardedChannel(channelId);
     else void chat.leaveDirectConversation(conversationId);
   }
 
+  /** Opens the picker of people to start a direct conversation with, anchored to the trigger that asked for it. */
+  function openNewDirect(anchor: HTMLElement | null): void {
+    closeSectionContextMenu();
+    directCollapsed = false;
+    directPickerAnchor = anchor ?? directAddButton;
+  }
+
+  /** Opens the direct conversation a pick reached and keeps who its setup left out for its row. */
+  function openPickedDirect(target: ChatDirectConversationTarget, report: PrivateSetupReport | null): void {
+    directPickerAnchor = null;
+    if (report) directSetupReport = report;
+    openDirect(target);
+  }
+
+  function closePrivateRowMenu(): void {
+    privateRowMenu = null;
+  }
+
+  /** Opens or closes the actions menu of a direct conversation or pending start row, next to its trigger or pointer. */
+  async function openPrivateRowMenu(event: MouseEvent, key: string, title: string, actions: PrivateRowAction[]): Promise<void> {
+    event.preventDefault();
+    const trigger = event.currentTarget instanceof HTMLButtonElement && event.currentTarget.classList.contains("explorer-row-action")
+      ? event.currentTarget
+      : null;
+    if (trigger && privateRowMenu?.key === key) {
+      closePrivateRowMenu();
+      return;
+    }
+    if (actions.length === 0) return;
+    closeSectionContextMenu();
+    closeChannelContextMenu();
+    privateRowMenuTrigger = trigger;
+    const bounds = trigger?.getBoundingClientRect();
+    const initialX = bounds ? bounds.left : event.clientX;
+    const initialY = bounds ? bounds.bottom : event.clientY;
+    privateRowMenu = { key, title, actions, x: initialX, y: initialY };
+    await tick();
+    if (privateRowMenu?.key !== key || !privateRowMenuElement) return;
+    const menuBounds = privateRowMenuElement.getBoundingClientRect();
+    privateRowMenu = {
+      key,
+      title,
+      actions,
+      x: Math.min(Math.max(menuViewportGap, initialX), Math.max(menuViewportGap, window.innerWidth - menuBounds.width - menuViewportGap)),
+      y: Math.min(Math.max(menuViewportGap, initialY), Math.max(menuViewportGap, window.innerHeight - menuBounds.height - menuViewportGap)),
+    };
+    (privateRowMenuElement.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? privateRowMenuElement).focus();
+  }
+
+  function runPrivateRowAction(action: PrivateRowAction): void {
+    closePrivateRowMenu();
+    action.run();
+  }
+
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", {
-      kind: "chat",
-      projectId: channel.projectId,
-      item: { type: "chat-channel", id: channel.id },
-    }, intent);
+    openPlaceInTab("chat", channel.projectId, { type: "chat-channel", id: channel.id }, intent);
   }
 
   /** Route a row click to a new tab when the gesture asks for one, else open the channel here. */
@@ -826,6 +948,8 @@
       openSearch();
     };
     const closeOpenMenus = (event: PointerEvent) => {
+      // Sheets portal outside the rail; their backdrop, Back, and Escape own dismissal.
+      if (TOUCH_MENUS) return;
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (sectionContextMenu && !sectionContextMenuElement?.contains(target)
@@ -833,6 +957,9 @@
       if (channelContextMenu && !channelContextMenuElement?.contains(target)
         && !(channelMenuTrigger?.classList.contains("explorer-row-action") && channelMenuTrigger.contains(target))) {
         closeChannelContextMenu();
+      }
+      if (privateRowMenu && !privateRowMenuElement?.contains(target) && !privateRowMenuTrigger?.contains(target)) {
+        closePrivateRowMenu();
       }
     };
     paneEvents.addEventListener("ganbaru:chat-new-channel", createChannel);
@@ -857,21 +984,24 @@
 </script>
 
 {#if panel}
-  {#if expanded}
-    <MobileSidebarPanel
-      title={t("chat.channels.explorerLabel")}
-      searchLabel={t("chat.channels.search")}
-      clearSearchLabel={t("chat.channels.clearSearch")}
-      bind:query
-      onClose={onCollapse}
-    >
-      <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" role="group" aria-label={t("chat.channels.explorerLabel")}>
-        {@render railBody("hide-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2")}
-      </div>
+  <MobileSidebarPanel
+    open={expanded}
+    title={t("chat.channels.explorerLabel")}
+    searchLabel={t("chat.channels.search")}
+    clearSearchLabel={t("chat.channels.clearSearch")}
+    bind:query
+    onOpen={onExpand}
+    onClose={onCollapse}
+  >
+    <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" role="group" aria-label={t("chat.channels.explorerLabel")}>
+      {@render railBody("hide-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2")}
+    </div>
+    {#if expanded}
       {@render railMenus()}
       {@render railDialogs()}
-    </MobileSidebarPanel>
-  {:else}
+    {/if}
+  </MobileSidebarPanel>
+  {#if !expanded}
     {@render railMenus()}
     {@render railDialogs()}
   {/if}
@@ -880,13 +1010,13 @@
     <aside bind:this={railElement} class="explorer-sidebar flex h-full min-h-0 flex-col" class:explorer-dock={showCollapsedStrip} class:explorer-dock-collapsed={showCollapsedStrip && !expanded} aria-label={t("chat.channels.explorerLabel")}>
       {#if showCollapsedStrip}
         <div class="explorer-dock-rail" aria-hidden={expanded} inert={expanded}>
-          <div class="explorer-toolbar justify-center"><button bind:this={expandButton} type="button" class="explorer-icon" aria-expanded="false" data-app-tooltip={t("chat.openRail")} aria-label={t("chat.openRail")} onclick={expandFromStrip}><ChevronsRight size={16} /></button></div>
+          <div class="explorer-toolbar justify-center"><button bind:this={expandButton} type="button" class="explorer-icon" aria-expanded="false" data-app-tooltip={t("common.withShortcut", t("chat.openRail"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))} aria-label={t("chat.openRail")} onclick={expandFromStrip}><ChevronsRight size={16} /></button></div>
         </div>
       {/if}
       <div class="flex h-full min-h-0 flex-col" class:explorer-dock-content={showCollapsedStrip} inert={!expanded}>
         <div class="explorer-toolbar">
           <SearchField bind:value={query} label={t("chat.channels.search")} clearLabel={t("chat.channels.clearSearch")} inline focusOnMount={false} />
-          <button bind:this={collapseButton} type="button" class="explorer-icon" data-chat-rail-close aria-label={t("chat.collapseRail")} aria-expanded="true" data-app-tooltip={t("chat.collapseRail")} onclick={collapseToStrip}><ChevronsLeft size={16} /></button>
+          <button bind:this={collapseButton} type="button" class="explorer-icon" data-chat-rail-close aria-label={t("chat.collapseRail")} aria-expanded="true" data-app-tooltip={t("common.withShortcut", t("chat.collapseRail"), formatShortcut(SIDEBAR_TOGGLE_SHORTCUT))} onclick={collapseToStrip}><ChevronsLeft size={16} /></button>
         </div>
         {@render railBody("explorer-list min-h-0 flex-1 pb-2")}
       </div>
@@ -919,24 +1049,10 @@
             {#if messageSearch.status === "failed"}<Notice class="mx-2 mb-1 px-2 py-1 text-xs" message={messageSearch.error} />
             {:else if messageSearch.status === "ready" && messageSearchResults.length === 0}<p class="px-2 py-1 text-xs text-muted-foreground">{t("chat.organization.noMessageSearchResults")}</p>{/if}
           </section>
-        {:else}
-          {#if reviewQueueTotal > 0}
-            <section class="channel-section" aria-label={t("chat.reviewQueue.label", reviewQueueTotal)} data-chat-review-queue>
-              <div class="section-heading">
-                <button type="button" class="section-toggle" class:collapsed={reviewQueueCollapsed} aria-label={sectionToggleLabel(t("chat.reviewQueue.heading"), reviewQueueCollapsed)} aria-expanded={!reviewQueueCollapsed} onclick={() => { reviewQueueCollapsed = !reviewQueueCollapsed; }}>
-                  <span use:overflowTooltip={t("chat.reviewQueue.heading")}>{t("chat.reviewQueue.heading")}</span>
-                  {#if reviewQueueCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
-                </button>
-              </div>
-              {#if !reviewQueueCollapsed}
-                <ChatReviewQueueSection {panel} onOpened={() => { if (panel) onCollapse(); }} />
-              {/if}
-            </section>
-          {/if}
         {/if}
         <section class="channel-section" role="group" data-chat-section-drop="" class:rail-drop-section={touchDropSectionId === null} ondragover={handleSectionDragOver} ondrop={(event) => handleDrop(event, null)}>
           <div class="section-heading">
-            <button type="button" class="section-toggle" class:collapsed={channelsCollapsed} aria-label={sectionToggleLabel(t("chat.channels.defaultSection"), channelsCollapsed)} aria-expanded={!channelsCollapsed} onclick={() => { channelsCollapsed = !channelsCollapsed; }}>
+            <button type="button" class="section-toggle" class:collapsed={channelsCollapsed} aria-label={sectionToggleLabel(t("chat.channels.defaultSection"), channelsCollapsed)} aria-expanded={!channelsCollapsed} onclick={() => { channelsCollapsed = !channelsCollapsed; }} oncontextmenu={(event) => openSectionMenuFromHeading(event, { kind: "channels" })}>
               <span use:overflowTooltip={t("chat.channels.defaultSection")}>{t("chat.channels.defaultSection")}</span>
               {#if channelsCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
             </button>
@@ -957,11 +1073,10 @@
               {#if unsectionedChannels.length === 0 && query}<p class="px-2 py-1 text-xs text-muted-foreground">{t("chat.channels.noResults")}</p>{/if}
             {/if}
           {/if}
+          {#if projects.selectedProjectId && !query.trim() && !channelsCollapsed}
+            <ChatPrivateConversationsSection part="channels" projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} setupReport={privateSetupReport} onSetupReportUsed={() => { privateSetupReport = null; }} channelRow={privateChannelRow} privateRow={PrivateRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
+          {/if}
         </section>
-
-        {#if projects.selectedProjectId && !query.trim()}
-          <ChatPrivateConversationsSection projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} setupReport={privateSetupReport} onSetupReportUsed={() => { privateSetupReport = null; }} channelRow={privateChannelRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
-        {/if}
 
         {#each orderedSections as section (section.id)}
           <section
@@ -992,7 +1107,7 @@
                 <button type="button" class="explorer-icon section-rename-control" aria-label={t("chat.save")} disabled={!sectionNameDraft.trim() || [...sectionNameDraft.trim()].length > 80} data-app-tooltip-disabled="true" onpointerdown={() => { sectionRenameControlPointerActive = true; }} onpointerup={releaseSectionRenameControlPointer} onpointercancel={() => { sectionRenameControlPointerActive = false; }} onkeydown={handleSectionRenameControlKeydown} onclick={(event) => finishSectionRenameAndFocus(event, true)}><Check size={14} /></button>
                 <button type="button" class="explorer-icon section-rename-control" aria-label={t("chat.cancel")} data-app-tooltip-disabled="true" onpointerdown={() => { sectionRenameControlPointerActive = true; }} onpointerup={releaseSectionRenameControlPointer} onpointercancel={() => { sectionRenameControlPointerActive = false; }} onkeydown={handleSectionRenameControlKeydown} onclick={(event) => finishSectionRenameAndFocus(event, false)}><X size={14} /></button>
               {:else}
-                <button type="button" class="section-toggle" class:collapsed={section.collapsed} aria-label={sectionToggleLabel(section.name, section.collapsed)} aria-expanded={!section.collapsed} onpointerdown={(event) => sectionDrag.pointerDown(event, section.id)} onclick={() => toggleSection(section.id)}>
+                <button type="button" class="section-toggle" class:collapsed={section.collapsed} aria-label={sectionToggleLabel(section.name, section.collapsed)} aria-expanded={!section.collapsed} onpointerdown={(event) => sectionDrag.pointerDown(event, section.id)} onclick={() => toggleSection(section.id)} oncontextmenu={(event) => openSectionMenuFromHeading(event, { kind: "section", section })}>
                   {#if section.starred}<Star class="section-star size-2.5 shrink-0 translate-y-[-0.05em] fill-current text-primary" aria-hidden="true" />{/if}
                   <span use:overflowTooltip={section.name}>{section.name}</span>
                   {#if section.collapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
@@ -1006,6 +1121,20 @@
             {/if}
           </section>
         {/each}
+        {#if projects.selectedProjectId && !query.trim()}
+          <section class="channel-section" aria-label={t("collaboration.privateChat.section")} data-chat-direct-section>
+            <div class="section-heading">
+              <button type="button" class="section-toggle" class:collapsed={directCollapsed} aria-label={sectionToggleLabel(t("collaboration.privateChat.section"), directCollapsed)} aria-expanded={!directCollapsed} onclick={() => { directCollapsed = !directCollapsed; }} oncontextmenu={(event) => openSectionMenuFromHeading(event, { kind: "direct" })}>
+                <span use:overflowTooltip={t("collaboration.privateChat.section")}>{t("collaboration.privateChat.section")}</span>
+                {#if directCollapsed}<ChevronRight class="section-chevron" size={13} />{:else}<ChevronDown class="section-chevron" size={13} />{/if}
+              </button>
+              <button bind:this={directAddButton} type="button" class="section-create-action" class:cursor-not-allowed={directNotShared} aria-label={t("collaboration.privateChat.openDirect")} aria-haspopup="dialog" aria-describedby={canStartDirect ? undefined : directUnavailableId} data-app-tooltip={t(directNotShared ? "collaboration.privateChat.notShared" : "collaboration.privateChat.openDirect")} aria-expanded={canStartDirect ? directPickerAnchor !== null : undefined} aria-disabled={directNotShared || undefined} disabled={!canStartDirect && !directNotShared} onclick={(event) => { if (!canStartDirect) return; if (directPickerAnchor) directPickerAnchor = null; else openNewDirect(event.currentTarget); }}><Plus size={13} /></button>
+              {#if directNotShared}<span id={directUnavailableId} class="sr-only">{t("collaboration.privateChat.notShared")}</span>{/if}
+              <button type="button" class="explorer-icon explorer-row-action" aria-label={`${t("chat.moreActions")}: ${t("collaboration.privateChat.section")}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={sectionContextMenu?.target.kind === "direct"} onclick={(event) => void toggleSectionContextMenu(event, { kind: "direct" })}><EllipsisVertical size={14} /></button>
+            </div>
+            <ChatPrivateConversationsSection part="direct" projectId={projects.selectedProjectId} selectedChannelId={chat.channelArchiveOpen ? null : chat.selectedChannelId} selectedDirectConversationId={chat.directConversation?.conversationId ?? null} collapsed={directCollapsed} setupReport={directSetupReport} onSetupReportUsed={() => { directSetupReport = null; }} unavailableId={directUnavailableId} privateRow={PrivateRow} onOpenChannel={(channelId) => void selectChannel(channelId)} onOpenDirect={openDirect} onDiscarded={leaveDiscarded} />
+          </section>
+        {/if}
         {#if !query}
           <SharedWithMeSection kinds={["chat_channel"]} isHere={(row) => chat.activeChannels.some((channel) => channel.id === row.rootKey)} onOpen={(row) => void selectChannel(row.rootKey)} />
         {/if}
@@ -1013,7 +1142,9 @@
 {/snippet}
 
 {#snippet railMenus()}
-{#if sectionContextMenu}
+{#if sectionContextMenu && TOUCH_MENUS}
+  <ActionSheet title={sectionMenuTitle(sectionContextMenu.target)} onClose={closeSectionContextMenu} class="section-context-menu">{@render sectionMenuRows(sectionContextMenu.target)}</ActionSheet>
+{:else if sectionContextMenu}
   <div
     bind:this={sectionContextMenuElement}
     class="section-context-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
@@ -1030,28 +1161,15 @@
       }
     }}
   >
-    {#if sectionContextMenu.target.kind === "channels"}
-      <button type="button" role="menuitem" disabled={!projects.selectedProjectId} class="menu-item" onclick={createSectionFromContextMenu}><FolderPlus class="size-4" /><span>{t("chat.channels.newSection")}</span></button>
-    {:else}
-      {@const sectionStarred = sectionContextMenu.target.section.starred === true}
-      <button type="button" role="menuitem" class="menu-item" onclick={renameSectionFromContextMenu}><Pencil class="size-4" /><span>{t("chat.rename")}</span></button>
-      <button type="button" role="menuitem" class="menu-item" onclick={toggleSectionStarFromContextMenu}><Star class={sectionStarred ? "size-4 fill-current text-primary" : "size-4"} /><span>{sectionStarred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span></button>
-      {#if customOrderActive}
-        {@const sectionId = sectionContextMenu.target.section.id}
-        <MoveStepMenuItems
-          canMoveUp={sectionDrag.canMove(sectionId, -1)}
-          canMoveDown={sectionDrag.canMove(sectionId, 1)}
-          onMove={(step) => sectionDrag.move(sectionId, step)}
-          onClose={closeSectionContextMenu}
-        />
-      {/if}
-      <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={deleteSectionFromContextMenu}><Trash2 class="size-4" /><span>{t("chat.channels.deleteSectionConfirm")}</span></button>
-    {/if}
+    {@render sectionMenuRows(sectionContextMenu.target)}
   </div>
 {/if}
 
-{#if channelContextMenu}
-  {@const channelStarred = chatSidebarOrder.isChannelStarred(channelContextMenu.channel.id)}
+{#if channelContextMenu && TOUCH_MENUS}
+  <ActionSheet title={moveMenuOpen ? t("chat.channels.moveTo") : channelContextMenu.channel.name} onClose={closeChannelContextMenu} onBack={moveMenuOpen ? hideMoveMenu : undefined} class="channel-context-menu">
+    {#if moveMenuOpen}{@render moveTargetRows()}{:else}{@render channelMenuRows(channelContextMenu.channel)}{/if}
+  </ActionSheet>
+{:else if channelContextMenu}
   <div
     bind:this={channelContextMenuElement}
     class="channel-context-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
@@ -1069,9 +1187,67 @@
     }}
     onscroll={hideMoveMenu}
   >
+    {@render channelMenuRows(channelContextMenu.channel)}
+  </div>
+{/if}
+
+{#if directPickerAnchor && canStartDirect && projects.selectedProjectId}
+  <ChatNewDirectPicker projectId={projects.selectedProjectId} anchor={directPickerAnchor} onOpened={openPickedDirect} onClose={() => { directPickerAnchor = null; }} />
+{/if}
+
+{#if privateRowMenu && TOUCH_MENUS}
+  <ActionSheet title={privateRowMenu.title} onClose={closePrivateRowMenu} class="private-row-menu">{@render privateRowMenuRows(privateRowMenu.actions)}</ActionSheet>
+{:else if privateRowMenu}
+  <div
+    bind:this={privateRowMenuElement}
+    class="private-row-menu surface-floating surface-floating-body fixed z-90 w-floating-sm"
+    class:explorer-touch={panel}
+    role="menu"
+    tabindex="-1"
+    style={`left:${privateRowMenu.x}px;top:${privateRowMenu.y}px`}
+    data-app-floating-surface
+    onkeydown={(event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closePrivateRowMenu();
+        privateRowMenuTrigger?.focus();
+      }
+    }}
+  >
+    {@render privateRowMenuRows(privateRowMenu.actions)}
+  </div>
+{/if}
+{/snippet}
+
+{#snippet sectionMenuRows(target: SectionMenuTarget)}
+    {#if target.kind === "channels"}
+      <button type="button" role="menuitem" disabled={!projects.selectedProjectId} class="menu-item" onclick={createSectionFromContextMenu}><FolderPlus class="size-4" /><span>{t("chat.channels.newSection")}</span></button>
+    {:else if target.kind === "direct"}
+      <button type="button" role="menuitem" disabled={!canStartDirect} class="menu-item" onclick={() => openNewDirect(sectionMenuTrigger)}><MessageSquarePlus class="size-4" /><span>{t("collaboration.privateChat.openDirect")}</span></button>
+    {:else}
+      {@const sectionStarred = target.section.starred === true}
+      <button type="button" role="menuitem" class="menu-item" onclick={renameSectionFromContextMenu}><Pencil class="size-4" /><span>{t("chat.rename")}</span></button>
+      <button type="button" role="menuitem" class="menu-item" onclick={toggleSectionStarFromContextMenu}><Star class={sectionStarred ? "size-4 fill-current text-primary" : "size-4"} /><span>{sectionStarred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span></button>
+      {#if customOrderActive}
+        {@const sectionId = target.section.id}
+        <MoveStepMenuItems
+          canMoveUp={sectionDrag.canMove(sectionId, -1)}
+          canMoveDown={sectionDrag.canMove(sectionId, 1)}
+          onMove={(step) => sectionDrag.move(sectionId, step)}
+          onClose={closeSectionContextMenu}
+        />
+      {/if}
+      <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={deleteSectionFromContextMenu}><Trash2 class="size-4" /><span>{t("chat.channels.deleteSectionConfirm")}</span></button>
+    {/if}
+{/snippet}
+
+{#snippet channelMenuRows(channel: ChatChannelRead)}
+    {@const channelStarred = chatSidebarOrder.isChannelStarred(channel.id)}
     {#if canOpenChannelTabs}<button type="button" role="menuitem" class="menu-item" onclick={openChannelInNewTabFromContextMenu}><AppWindow class="size-4" /><span>{t("titleBar.tab.openInNewTab")}</span></button>{/if}
     <button type="button" role="menuitem" class="menu-item" onclick={editChannelFromContextMenu}><Pencil class="size-4" /><span>{t("chat.channels.edit")}</span></button>
-    {#if listsAmongProjectChannels(channelContextMenu.channel)}
+    {#if listsAmongProjectChannels(channel) && TOUCH_MENUS}
+      <button type="button" role="menuitem" class="menu-item" onclick={() => { moveMenuOpen = true; }}><FolderInput class="size-4" /><span class="min-w-0 flex-1 truncate">{t("chat.channels.moveTo")}</span><ChevronRight class="size-4" /></button>
+    {:else if listsAmongProjectChannels(channel)}
     <div
       role="group"
       aria-label={t("chat.channels.moveTo")}
@@ -1092,16 +1268,15 @@
           onkeydown={(event) => { if (event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); hideMoveMenu(); moveMenuTrigger?.focus(); } }}
         >
           <div class="surface-floating-body min-h-0 flex-1 overflow-y-auto" use:scrollEdgeFadeAction>
-            <button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(null)}><Hash class="size-4" /><span class="min-w-0 truncate">{t("chat.channels.defaultSection")}</span></button>
-            {#each orderedSections as section (section.id)}<button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(section.id)}><Folder class="size-4" /><span class="min-w-0 truncate">{section.name}</span></button>{/each}
+            {@render moveTargetRows()}
           </div>
         </div>
       {/if}
     </div>
     {/if}
     <button type="button" role="menuitem" class="menu-item" onclick={toggleChannelStarFromContextMenu}><Star class={channelStarred ? "size-4 fill-current text-primary" : "size-4"} /><span>{channelStarred ? t("common.removeFromFavorites") : t("common.addToFavorites")}</span></button>
-    {#if customOrderActive && listsAmongProjectChannels(channelContextMenu.channel)}
-      {@const channelId = channelContextMenu.channel.id}
+    {#if customOrderActive && listsAmongProjectChannels(channel)}
+      {@const channelId = channel.id}
       <MoveStepMenuItems
         canMoveUp={steppedBy(channelSiblings.get(channelId) ?? [], channelId, -1) !== null}
         canMoveDown={steppedBy(channelSiblings.get(channelId) ?? [], channelId, 1) !== null}
@@ -1109,9 +1284,52 @@
         onClose={closeChannelContextMenu}
       />
     {/if}
-    {#if !channelContextMenu.channel.isDefault}<button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={archiveChannelFromContextMenu}><Archive class="size-4" /><span>{t("chat.archive")}</span></button>{/if}
+    <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={archiveChannelFromContextMenu}><Archive class="size-4" /><span>{t("chat.archive")}</span></button>
+{/snippet}
+
+{#snippet moveTargetRows()}
+  <button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(null)}><Hash class="size-4" /><span class="min-w-0 truncate">{t("chat.channels.defaultSection")}</span></button>
+  {#each orderedSections as section (section.id)}<button type="button" role="menuitem" class="menu-item" onclick={() => moveChannelFromContextMenu(section.id)}><Folder class="size-4" /><span class="min-w-0 truncate">{section.name}</span></button>{/each}
+{/snippet}
+
+{#snippet privateRowMenuRows(actions: PrivateRowAction[])}
+    {#each actions as action (action.kind)}
+      <button type="button" role="menuitem" class="menu-item" class:menu-item-destructive={action.kind === "discard"} onclick={() => runPrivateRowAction(action)}>
+        {#if action.kind === "block" || action.kind === "unblock"}<Ban class="size-4" />{:else if action.kind === "dismiss"}<X class="size-4" />{:else}<Trash2 class="size-4" />{/if}
+        <span>{action.label}</span>
+      </button>
+    {/each}
+{/snippet}
+
+{#snippet PrivateRow(row: PrivateRowArgs)}
+  {@const menuKey = row.conversationId ?? `start:${row.startId ?? ""}`}
+  <div class="channel-row-group explorer-row" class:explorer-selected={row.selected} role="group" aria-label={row.title} data-private-conversation-id={row.conversationId ?? undefined} data-private-start-id={row.startId ?? undefined}>
+    {#snippet rowContent()}
+      {#if row.kind === "channel"}
+        <Lock size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.channel")} />
+      {:else}
+        <UserRound size={COMPACT_IDENTITY_ICON_SIZE} strokeWidth={COMPACT_IDENTITY_ICON_STROKE_WIDTH} class="explorer-row-icon" aria-label={t("collaboration.privateChat.kind.direct")} />
+      {/if}
+      <span class="min-w-0 flex-1 truncate" use:overflowTooltip={row.title}>{row.title}</span>
+      {#if row.blocked}
+        <span class="blocked-mark" title={t("collaboration.privateChat.blocked")} data-direct-blocked><Ban size={12} aria-label={t("collaboration.privateChat.blocked")} /></span>
+      {:else if row.unreadCount > 0}
+        <span class="unread-count" aria-label={t("chat.channels.unreadCount", row.unreadCount)} data-direct-unread>{row.unreadCount}</span>
+      {/if}
+    {/snippet}
+    {#if row.onOpen}
+      {@const open = row.onOpen}
+      <button type="button" class="channel-row explorer-row-label" aria-current={row.selected ? "page" : undefined} onclick={open} oncontextmenu={(event) => void openPrivateRowMenu(event, menuKey, row.title, row.actions)}>{@render rowContent()}</button>
+    {:else}
+      <span class="channel-row explorer-row-label">{@render rowContent()}</span>
+    {/if}
+    {#if row.extra}<span class="channel-row-extra">{@render row.extra()}</span>{/if}
+    {#if row.actions.length > 0}
+      <span class="explorer-row-trailing">
+        <button type="button" class="explorer-icon explorer-row-action" aria-label={`${row.kind === "channel" ? t("chat.channels.actions") : t("collaboration.privateChat.directActions")}: ${row.title}`} data-app-tooltip-disabled="true" aria-haspopup="menu" aria-expanded={privateRowMenu?.key === menuKey} onclick={(event) => void openPrivateRowMenu(event, menuKey, row.title, row.actions)}><EllipsisVertical size={14} /></button>
+      </span>
+    {/if}
   </div>
-{/if}
 {/snippet}
 
 {#snippet ChannelRow({ channel, extra }: { channel: ChatChannelRead; extra?: Snippet })}
@@ -1162,17 +1380,17 @@
   .message-result > span:last-child { display:-webkit-box; overflow:hidden; color:var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); line-height: calc(1rem * var(--type-scale)); -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; }
   .section-heading { --section-heading-gap: 0.2rem; --section-heading-inset: 0.5rem; display: flex; min-height: var(--explorer-row-height); align-items: center; gap: var(--section-heading-gap); padding-inline: var(--section-heading-inset); color: var(--muted-foreground); }
   .channel-section > .section-heading { padding-inline-end: 0; }
-  .section-heading.section-renaming { border-radius: 0.375rem; background: var(--explorer-row-hover, color-mix(in oklab, var(--accent) 50%, transparent)); }
+  .section-heading.section-renaming { border-radius: var(--explorer-row-radius); background: var(--explorer-row-hover, color-mix(in oklab, var(--accent) 50%, transparent)); }
   .section-rename-input { min-width: 0; width: 0; flex: 1; min-height: var(--explorer-action-size); border: 0; background: transparent; color: var(--foreground); caret-color: var(--primary); font: inherit; outline: none; }
   .section-rename-control { color: var(--foreground); }
   .section-heading > .section-rename-control:last-child { margin-inline-end: var(--explorer-row-action-end-inset); }
-  .section-heading > button { display: flex; min-width: var(--explorer-action-size); min-height: var(--explorer-action-size); align-items: center; justify-content: center; gap: 0.2rem; border-radius: 0.3rem; }
+  .section-heading > button { display: flex; min-width: var(--explorer-action-size); min-height: var(--explorer-action-size); align-items: center; justify-content: center; gap: 0.2rem; border-radius: var(--explorer-row-radius); }
   .section-heading > .section-create-action { margin-inline-end: calc(-1 * var(--section-heading-gap)); }
   .section-heading > .section-create-action:is(:hover, :focus-visible) { background: transparent; color: var(--foreground); }
   .channel-section > .section-heading > .explorer-row-action { margin-inline-end: 0; opacity: 1; }
   .section-heading > :is(.section-toggle, .section-rename-control):active { background: var(--explorer-icon-hover, var(--accent)); color: var(--foreground); }
   @media (hover: hover) { .section-heading > :is(.section-toggle, .section-rename-control):hover { background: var(--explorer-icon-hover, var(--accent)); color: var(--foreground); } }
-  .section-heading > .section-toggle { min-width: 0; flex: 1; justify-content: flex-start; margin-inline-start: calc(-1 * var(--section-heading-inset)); padding-inline: var(--section-heading-inset); border-radius: 0.375rem; }
+  .section-heading > .section-toggle { min-width: 0; flex: 1; justify-content: flex-start; margin-inline-start: calc(-1 * var(--section-heading-inset)); padding-inline: var(--section-heading-inset); border-radius: var(--explorer-row-radius); }
   .section-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .section-toggle :global(.section-chevron) { flex: 0 0 auto; transition: opacity 120ms ease; }
   .section-context-menu, .channel-context-menu { max-height: min(22rem, calc(100vh - 4rem)); overflow-y: auto; }
@@ -1184,10 +1402,10 @@
   .channel-row-group.rail-reorder-before::before { top: -1px; }
   .channel-row-group.rail-reorder-after::after { bottom: -1px; }
   .rail-touch-dragged { opacity: 0.5; }
-  .rail-drop-section > .section-heading { border-radius: 0.375rem; background: var(--explorer-row-highlight); }
-  .channel-row { display: flex; width: 100%; min-width: 0; min-height: var(--explorer-row-height); align-items: center; gap: 0.375rem; border-radius: 0.35rem; padding: var(--explorer-row-padding) 0.5rem; color: var(--foreground); text-align: left; }
+  .rail-drop-section > .section-heading { border-radius: var(--explorer-row-radius); background: var(--explorer-row-highlight); }
+  .channel-row { display: flex; width: 100%; min-width: 0; min-height: var(--explorer-row-height); align-items: center; gap: 0.375rem; border-radius: var(--explorer-row-radius); padding: var(--explorer-row-padding) 0.5rem; color: var(--foreground); text-align: left; }
   .channel-row-group .channel-row { flex: 1; }
-  .explorer-touch .section-heading > button { min-width: var(--touch-target-min); min-height: var(--touch-target-min); }
+  .explorer-touch .section-heading > button { min-width: var(--explorer-row-height); min-height: var(--explorer-row-height); }
   .explorer-touch .section-heading > .section-toggle { min-width: 0; }
   /* Touch headings keep the row action end inset, so their actions line up with the channel rows below. */
   .explorer-touch .channel-section > .section-heading > .explorer-row-action { margin-inline-end: var(--explorer-row-action-end-inset); }
@@ -1195,4 +1413,5 @@
   .attention-marker { flex: 0 0 auto; width: 0.45rem; height: 0.45rem; border-radius: 999px; background: var(--primary); }
   .unread-count { flex: 0 0 auto; color: var(--muted-foreground); font-size: calc(0.68rem * var(--type-scale)); font-variant-numeric: tabular-nums; }
   .failure-marker { flex: 0 0 auto; width: 0.45rem; height: 0.45rem; border-radius: 999px; background: var(--destructive); }
+  .blocked-mark { display: flex; flex: 0 0 auto; color: var(--muted-foreground); }
 </style>

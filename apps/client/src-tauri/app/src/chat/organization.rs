@@ -51,15 +51,18 @@ mod dispatch;
 mod inputs;
 #[cfg(desktop)]
 mod instruction_files;
+pub mod message_edits;
+mod message_reads;
 mod model_choice;
-#[cfg(desktop)]
 pub mod notices;
+pub mod people;
 mod primary_folder;
 #[cfg(desktop)]
 mod provider_agents;
 mod push_approvals;
 #[cfg(desktop)]
 mod push_requests;
+pub mod reactions;
 mod reads;
 mod remembered_approvals;
 mod remote_requests;
@@ -92,17 +95,17 @@ pub(crate) use delegation::{
 };
 #[cfg(desktop)]
 use dispatch::{deliver_assignment_input, dispatch_assignment_job};
+#[cfg(test)]
+pub(crate) use message_reads::read_reply_thread_summary;
+use message_reads::{read_message, read_messages};
 #[cfg(desktop)]
 pub(crate) use provider_agents::DeviceProviders;
 #[cfg(desktop)]
 pub(crate) use push_requests::push_standing_requests_after_turn;
-pub(crate) use reads::read_memberships_for_conversation;
-#[cfg(test)]
-pub(crate) use reads::read_reply_thread_summary;
 use reads::{
-    read_active_or_latest_assignment, read_agent, read_assignment, read_message,
-    read_reply_thread_page,
+    read_active_or_latest_assignment, read_agent, read_assignment, read_reply_thread_page,
 };
+pub(crate) use reads::{read_memberships_by_conversation, read_memberships_for_conversation};
 #[cfg(desktop)]
 pub(crate) use scheduling::validate_proposed_schedule;
 pub(crate) use shared_revocation::revoke_uncovered_shared_work;
@@ -178,7 +181,7 @@ pub async fn chat_read_agent(
 }
 
 /// The provider instance of each family on this device. Android runs no provider, so it has
-/// none and reads what the linked desktop that would run each agent shares instead.
+/// none and reads what the enrolled desktop that would run each agent shares instead.
 fn local_provider_instances(app: &tauri::AppHandle) -> reads::LocalProviderInstances {
     #[cfg(desktop)]
     {
@@ -187,10 +190,10 @@ fn local_provider_instances(app: &tauri::AppHandle) -> reads::LocalProviderInsta
     #[cfg(mobile)]
     {
         match common::this_device_id(app) {
-            Ok(device_id) => reads::LocalProviderInstances::linked_reader(device_id),
+            Ok(device_id) => reads::LocalProviderInstances::peer_reader(device_id),
             Err(error) => {
                 eprintln!(
-                    "Chat could not read linked provider status: {}",
+                    "Chat could not read device provider status: {}",
                     error.message
                 );
                 reads::LocalProviderInstances::new()
@@ -425,14 +428,80 @@ impl ScheduledSend<'_> {
     /// Command id the post of this send records its receipt under: the stored request's id for
     /// a one-time message, and one derived from it and the occurrence for a repeating message,
     /// so each occurrence posts once.
-    fn receipt_command_id(&self, request: &PostChatMessageCommand) -> ChatResult<ChatCommandId> {
+    fn receipt_command_id(&self, client_command_id: &ChatCommandId) -> ChatResult<ChatCommandId> {
         match self.occurrence {
-            None => Ok(request.client_command_id.clone()),
+            None => Ok(client_command_id.clone()),
             Some(occurrence) => ChatCommandId::new(ganbaru_chat::ids::derived_id(
                 ganbaru_chat::ids::SCHEDULED_OCCURRENCE_COMMAND_ID_PREFIX,
-                &[request.client_command_id.as_str(), occurrence.key],
+                &[client_command_id.as_str(), occurrence.key],
             )?)
             .map_err(identifier_error),
+        }
+    }
+
+    /// Settles the claim of a send whose post already landed: a repeating message advances
+    /// past the occurrence, and a one-time message is deleted.
+    async fn settle_already_posted(&self, pool: &SqlitePool) -> ChatResult<()> {
+        match self.occurrence {
+            Some(occurrence) => {
+                scheduling::finish_posted_occurrence(
+                    pool,
+                    self.scheduled_message_id,
+                    self.claim_token,
+                    occurrence,
+                )
+                .await
+            }
+            None => {
+                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
+                    .bind(self.scheduled_message_id.as_str())
+                    .bind(self.claim_token)
+                    .execute(pool)
+                    .await
+                    .map_err(persistence_error)?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Finishes the send in `transaction`, the one that posts it: a repeating message advances
+    /// past the occurrence, and a one-time message is deleted. A lost claim or a series that
+    /// moved, as after a cancel, refuses the post so it rolls back.
+    async fn finish_in(
+        &self,
+        transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        now: &UtcTimestamp,
+    ) -> ChatResult<()> {
+        let finished = match self.occurrence {
+            Some(occurrence) => {
+                scheduling::advance_claimed_series(
+                    transaction,
+                    self.scheduled_message_id,
+                    self.claim_token,
+                    occurrence,
+                    now,
+                )
+                .await?
+            }
+            None => {
+                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
+                    .bind(self.scheduled_message_id.as_str())
+                    .bind(self.claim_token)
+                    .execute(&mut **transaction)
+                    .await
+                    .map_err(persistence_error)?
+                    .rows_affected()
+                    == 1
+            }
+        };
+        if finished {
+            Ok(())
+        } else {
+            Err(ChatError::new(
+                ChatErrorCode::Conflict,
+                "The scheduled message changed before it was sent",
+                true,
+            ))
         }
     }
 }
@@ -592,34 +661,12 @@ async fn persist_post_with(
     device: PostingDevice<'_>,
 ) -> ChatResult<PersistedPost> {
     let receipt_command_id = match scheduled {
-        Some(scheduled) => scheduled.receipt_command_id(request)?,
+        Some(scheduled) => scheduled.receipt_command_id(&request.client_command_id)?,
         None => request.client_command_id.clone(),
     };
     if let Some(result) = read_post_receipt(pool, &receipt_command_id).await? {
-        match scheduled {
-            Some(ScheduledSend {
-                occurrence: Some(occurrence),
-                scheduled_message_id,
-                claim_token,
-                ..
-            }) => {
-                scheduling::finish_posted_occurrence(
-                    pool,
-                    scheduled_message_id,
-                    claim_token,
-                    occurrence,
-                )
-                .await?;
-            }
-            Some(scheduled) => {
-                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
-                    .bind(scheduled.scheduled_message_id.as_str())
-                    .bind(scheduled.claim_token)
-                    .execute(pool)
-                    .await
-                    .map_err(persistence_error)?;
-            }
-            None => {}
+        if let Some(scheduled) = scheduled {
+            scheduled.settle_already_posted(pool).await?;
         }
         return Ok(PersistedPost {
             item_id: result.message.item_id.clone(),
@@ -835,35 +882,7 @@ async fn persist_post_with(
         .await?;
     }
     if let Some(scheduled) = scheduled {
-        let finished = match scheduled.occurrence {
-            Some(occurrence) => {
-                scheduling::advance_claimed_series(
-                    &mut transaction,
-                    scheduled.scheduled_message_id,
-                    scheduled.claim_token,
-                    occurrence,
-                    &now,
-                )
-                .await?
-            }
-            None => {
-                sqlx::query(DELETE_CLAIMED_SCHEDULED_MESSAGE)
-                    .bind(scheduled.scheduled_message_id.as_str())
-                    .bind(scheduled.claim_token)
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(persistence_error)?
-                    .rows_affected()
-                    == 1
-            }
-        };
-        if !finished {
-            return Err(ChatError::new(
-                ChatErrorCode::Conflict,
-                "The scheduled message changed before it was sent",
-                true,
-            ));
-        }
+        scheduled.finish_in(&mut transaction, &now).await?;
     }
     let receipt_locator = StoredPostMessageReceipt::Locator {
         message_item_id: item_id.clone(),
@@ -1132,7 +1151,7 @@ pub async fn chat_dismiss_note_proposal(
     channel_notes::dismiss_note_proposal(&pool, &request).await
 }
 
-/// Reads whether each note proposal is pending, saved, or dismissed on every linked device.
+/// Reads whether each note proposal is pending, saved, or dismissed on every enrolled device.
 #[tauri::command]
 pub async fn chat_read_note_proposal_states(
     app: tauri::AppHandle,
@@ -1218,6 +1237,51 @@ pub async fn chat_read_channel_page(
     read_channel_page(&pool, channel_id, cursor.as_deref(), limit).await
 }
 
+/// Posts `request` from device `device_id` as `chat_post_message` does for a device with no
+/// provider configured, for the action contracts. It starts no work.
+#[cfg(test)]
+pub(crate) async fn post_message_for_scale_guards(
+    pool: &SqlitePool,
+    device_id: &str,
+    request: &PostChatMessageCommand,
+) -> ChatResult<PostChatMessageResult> {
+    let home = space_guard::require_channel_capability(
+        pool,
+        device_id,
+        request.channel_id.as_str(),
+        Capability::Comment,
+    )
+    .await?;
+    space_guard::require_shareable_references(pool, home, &request.references).await?;
+    let enrolled = common::active_writer_devices(pool).await?;
+    let writers =
+        workflow::ChatWriters::new(std::iter::once(device_id.to_string()).chain(enrolled));
+    let device = PostingDevice::this_device(device_id, &writers);
+    match write_post(pool, request, None, None, device).await? {
+        PostOutcome::Posted(posted) => Ok(posted.result),
+        PostOutcome::Refused(refusal) => Err(refusal),
+    }
+}
+
+/// Reads the newest channel page as `chat_read_channel_page` does, for the query plan guard.
+#[cfg(test)]
+pub(crate) async fn read_channel_page_for_plan_guard(
+    pool: &sqlx::SqlitePool,
+    channel_id: ChatChannelId,
+) -> ChatResult<ChatChannelPageRead> {
+    read_channel_page(pool, channel_id, None, None).await
+}
+
+/// Reads the newest reply thread page as `chat_read_reply_thread_page` does, for the query plan
+/// guard.
+#[cfg(test)]
+pub(crate) async fn read_reply_thread_page_for_plan_guard(
+    pool: &sqlx::SqlitePool,
+    reply_thread_id: &ChatReplyThreadId,
+) -> ChatResult<ChatReplyThreadPageRead> {
+    read_reply_thread_page(pool, reply_thread_id, None, DEFAULT_PAGE_SIZE).await
+}
+
 /// Reads one page of a channel's root messages ending at `cursor`, oldest first.
 async fn read_channel_page(
     pool: &sqlx::SqlitePool,
@@ -1283,14 +1347,16 @@ async fn read_root_message_page(
         })
         .transpose()
         .map_err(persistence_error)?;
-    let mut messages = Vec::with_capacity(rows.len());
-    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
-    for row in rows.into_iter().rev() {
-        let item_id =
+    let item_ids = rows
+        .iter()
+        .rev()
+        .map(|row| {
             ChatConversationItemId::new(row.try_get::<String, _>("id").map_err(persistence_error)?)
-                .map_err(identifier_error)?;
-        messages.push(reads::read_message_with(pool, &item_id, &mut authors).await?);
-    }
+                .map_err(identifier_error)
+        })
+        .collect::<ChatResult<Vec<_>>>()?;
+    let mut authors = crate::chat::shared_authors::SharedAuthors::default();
+    let messages = read_messages(pool, &item_ids, &mut authors).await?;
     Ok(RootMessagePage {
         messages,
         previous_cursor,
@@ -1444,7 +1510,7 @@ async fn search_messages(
     Ok(results)
 }
 
-/// Cancels active work from any linked device. The settled state replicates, and the executing
+/// Cancels active work from any enrolled device. The settled state replicates, and the executing
 /// device stops the run when it applies it; a desktop also stops what it runs itself.
 #[tauri::command]
 pub async fn chat_cancel_assignment(

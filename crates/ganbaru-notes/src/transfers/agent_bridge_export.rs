@@ -419,6 +419,7 @@ async fn load_database_views(
                 database_id: database_id.clone(),
                 view_id: view_id.clone(),
                 scope: Some("view".to_string()),
+                people_names: Default::default(),
             },
         )
         .await
@@ -588,7 +589,7 @@ async fn load_projects(
                 project.status,
                 COALESCE(group_row.name, '') AS group_name
          FROM projects project
-         LEFT JOIN collab_placements placement ON placement.id = project.id
+         LEFT JOIN collaboration_placements placement ON placement.id = project.id
          LEFT JOIN project_groups group_row ON group_row.id = placement.group_id
          WHERE project.id IN ({})
          ORDER BY lower(group_row.name) ASC, lower(project.name) ASC, project.id ASC",

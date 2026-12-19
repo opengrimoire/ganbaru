@@ -1,6 +1,8 @@
 <script lang="ts" module>
+  import { WELCOME_MIN_CANVAS_W } from "$lib/vault/welcome-canvas";
+
   /** Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. */
-  const MIN_CANVAS_W = 360;
+  const MIN_CANVAS_W = WELCOME_MIN_CANVAS_W;
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;
@@ -25,12 +27,10 @@
   import Copy from "@lucide/svelte/icons/copy";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Eye from "@lucide/svelte/icons/eye";
-  import Feather from "@lucide/svelte/icons/feather";
   import FileText from "@lucide/svelte/icons/file-text";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderPlus from "@lucide/svelte/icons/folder-plus";
   import GripVertical from "@lucide/svelte/icons/grip-vertical";
-  import Heart from "@lucide/svelte/icons/heart";
   import LinkIcon from "@lucide/svelte/icons/link";
   import List from "@lucide/svelte/icons/list";
   import MessageSquare from "@lucide/svelte/icons/message-square";
@@ -59,21 +59,26 @@
     notesSlashMenuCatalog,
     notesSlashMenuGroups,
   } from "$lib/components/notes/blocks/slash-menu-presentation";
+  import { NOTES_TABLE_ROW_GUTTER, notesTableRowTemplate } from "$lib/components/notes/database/table-layout";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import { NOTES_TEXT_CONTEXT_PARAGRAPH_ITEMS } from "$lib/components/notes/rich-text/text-context-menu-items";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
+  import WelcomePhoneBottomBar from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { NotesCalloutLayer } from "$lib/notes/block-types/callout-layout";
   import { notesBlockColorStyle, notesBlockColorSwatchStyle } from "$lib/notes/blocks/color";
   import { notesBlockMarker, notesRichTextPreviewClass } from "$lib/notes/blocks/editor-ui";
   import { createCalloutPayload, DEFAULT_COLOR } from "$lib/notes/blocks/payloads";
+  import { NOTES_DATABASE_DEFAULT_COLUMN_WIDTH, NOTES_DATABASE_TITLE_COLUMN_WIDTH } from "$lib/notes/database/table";
   import {
     NOTES_HIERARCHY_PANEL_LIST_PADDING,
     NOTES_HIERARCHY_PANEL_ROW_HEIGHT,
@@ -95,11 +100,17 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { pickSelectPopoverGeometry } from "$lib/utils/select-popover-position";
   import { compareSidebarNames } from "$lib/utils/sidebar-order";
-  import { welcomeCursorFrame, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
+  import { welcomeCursorFrame, welcomeSwipeReach, welcomeSwipeRoom, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
   import { WELCOME_NO_HOVER, welcomeHoverAt, welcomeHoverSame } from "$lib/vault/welcome-hover";
   import {
     NOTES_CAST,
     NOTES_CURSOR,
+    NOTES_BOARD_TRACK_TARGET,
+    NOTES_PAGE_CONTENT_TARGET,
+    NOTES_SLASH_CALLOUT_TARGET,
+    NOTES_SUBMENU_LIST_TARGET,
+    NOTES_SUBMENU_TARGET,
+    NOTES_TOUCH,
     NOTES_HEADING_TYPE,
     NOTES_NAVIGATOR_FOLDER,
     NOTES_NAVIGATOR_FOLDER_ITEMS,
@@ -142,13 +153,24 @@
     notesSlashLineShown,
     notesSlashMenuOpen,
     notesSlashQuery,
+    NOTES_PHONE_NAVIGATOR_TARGET,
+    NOTES_SWIPE_ANCHORS,
+    NOTES_TIMELINE,
+    notesTimeline,
     notesSubmenuScroll,
-    notesTouches,
     type NotesSceneCharacter,
     type NotesSceneNavigatorItem,
     type NotesSceneRole,
     type NotesSceneRow,
+    type NotesScrollKey,
   } from "$lib/vault/welcome-notes-scene";
+  import {
+    welcomeSwipePlay,
+    welcomeTimelineBase,
+    welcomeTimelineScript,
+    type WelcomeScrollPlay,
+    type WelcomeTimeline,
+  } from "$lib/vault/welcome-timeline";
 
   /**
    * One frame of the welcome scene on Notes, drawn with the app's own surfaces: on the Novel project's Characters page,
@@ -158,14 +180,48 @@
    * the database switches to its Board view, which scrolls sideways to the new row's column. Back at the page's top, the
    * text context menu opens on its first line, and Quote under Paragraph turns the line into a quote. Last, the page's
    * place in the header opens the note navigator on the project's notes and folders, and the Worldbuilding folder shows
-   * what it holds. Every style is a function of `elapsed`, with no CSS transitions.
+   * what it holds. Every style is a function of `elapsed`, with no CSS transitions. `timeline` is how this layout plays
+   * the scene: a phone's finger swipes each scroll with as many drags as keep it inside what it scrolls.
    */
-  let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
+  let {
+    elapsed: realElapsed,
+    width,
+    height,
+    timeline = $bindable(NOTES_TIMELINE),
+  }: { elapsed: number; width: number; height: number; timeline?: WelcomeTimeline<NotesScrollKey> } = $props();
 
   const localization = getLocalization();
   const { t } = localization;
   const preferences = getPreferences();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
+
+  /**
+   * How this layout plays the scene. A phone's finger swipes the page, the board, and the submenu as far as each needs
+   * to go, in drags that keep it inside what it scrolls; the desktop wheel keeps the beats.
+   */
+  const played = $derived.by(() => {
+    if (!mobileShell) return NOTES_TIMELINE;
+    const plays: Partial<Record<NotesScrollKey, WelcomeScrollPlay>> = {};
+    if (pageLayout) {
+      const extent = pageLayout.viewport;
+      plays.pageDown = welcomeSwipePlay(pageTargetPx, { extent, anchor: NOTES_SWIPE_ANCHORS.pageDown[1], forward: true });
+      plays.pageBack = welcomeSwipePlay(pageTargetPx, { extent, anchor: NOTES_SWIPE_ANCHORS.pageBack[1], forward: false });
+    }
+    if (boardLayout) {
+      plays.board = welcomeSwipePlay(boardTargetPx, { extent: boardLayout.viewport, anchor: NOTES_SWIPE_ANCHORS.board[0], forward: true });
+    }
+    if (submenuLayout) {
+      plays.submenu = welcomeSwipePlay(submenuTargetPx, { extent: submenuLayout.viewport, anchor: NOTES_SWIPE_ANCHORS.submenu[1], forward: true });
+    }
+    return notesTimeline(plays);
+  });
+  /** The moment of the scene's beats this layout plays at the real `elapsed`. */
+  const elapsed = $derived(welcomeTimelineBase(played, realElapsed));
+  const cursorScript = $derived(welcomeTimelineScript(played, mobileShell ? NOTES_TOUCH : NOTES_CURSOR));
+
+  $effect(() => {
+    timeline = played;
+  });
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
   const TOP_BAR_H = mobileShell ? 48 : 36;
@@ -173,8 +229,9 @@
   const HEADER_H = mobileShell ? 56 : 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
-  /** The title bar's tabs: the Calendar, and the Novel project's, which is showing. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: false }, { kind: "notes", active: true }];
+  const pageName = $derived(t("vaultSetup.notes.page"));
+  /** The title bar's tabs: the Calendar, and the Novel project's page, which is showing. */
+  const titleTabs = $derived<readonly WelcomeTitleTab[]>([{ place: null, active: false }, { place: pageName, active: true }]);
   /** The header's icons, as the breadcrumb and the page actions draw them. */
   const IDENTITY_ICON_SIZE = 14;
   const IDENTITY_ICON_STROKE_WIDTH = 1.5;
@@ -189,9 +246,12 @@
   const EDITOR_WIDE_W = 640;
   const EDITOR_PAD_WIDE = 32;
   const EDITOR_PAD_NARROW = 16;
-  /** The table's tracks: the selection and expand gutter, then Name, Role, and the add-property track, as the table sizes them. */
-  const TABLE_GUTTER = "calc(1.5rem + 1.75rem)";
-  const TABLE_TEMPLATE = "1.5rem 1.75rem minmax(7rem, 220px) minmax(7rem, 180px) minmax(2.25rem, 1fr)";
+  /**
+   * The table's tracks at the widths a new database gives Name and Role, as the table sizes them: a narrow page clips
+   * what does not fit, as the table scrolls it sideways.
+   */
+  const TABLE_GUTTER = NOTES_TABLE_ROW_GUTTER;
+  const TABLE_TEMPLATE = notesTableRowTemplate([NOTES_DATABASE_TITLE_COLUMN_WIDTH, NOTES_DATABASE_DEFAULT_COLUMN_WIDTH]);
   /** How far the table hangs into the page margin, at most the gutter's width, as the table does. */
   const TABLE_HANG_MAX_PX = 56;
   /** Room kept below the database once the page scrolls to it, and above its title at most. */
@@ -251,7 +311,7 @@
   /** The menu highlights its first item, as it does while nothing else is under the pointer. */
   const slashActiveKey = $derived(slashGroups[0]?.items[0]?.key);
 
-  const scroll = $derived(notesPageScroll(elapsed));
+  const scroll = $derived(notesPageScroll(realElapsed, mobileShell, played));
   const rowAdded = $derived(notesRowAdded(elapsed));
   const nameFocused = $derived(notesNameFocused(elapsed));
   const newName = $derived(t(`vaultSetup.notes.characters.${NOTES_NEW_CHARACTER}`));
@@ -261,13 +321,12 @@
   const newRole = $derived(notesNewRole(elapsed));
   const boardActive = $derived(notesBoardActive(elapsed));
   const boardShown = $derived(notesBoardShown(elapsed));
-  const boardScroll = $derived(notesBoardScroll(elapsed));
-  const touches = $derived(notesTouches(elapsed));
+  const boardScroll = $derived(notesBoardScroll(realElapsed, mobileShell, played));
   const quoteParts = $derived(notesQuoteParts(t("vaultSetup.notes.quote"), t("vaultSetup.notes.quoteWord")));
   const quoteLineType = $derived(notesQuoteLineType(elapsed));
   const contextOpen = $derived(notesContextMenuOpen(elapsed));
   const submenuOpen = $derived(notesContextSubmenuOpen(elapsed));
-  const submenuScroll = $derived(notesSubmenuScroll(elapsed));
+  const submenuScroll = $derived(notesSubmenuScroll(realElapsed, mobileShell, played));
   /** A long press selects the word it lands on, so a phone's menu offers what applies to a selection. */
   const contextHasSelection = mobileShell;
   const quoteWordSelected = $derived(mobileShell && notesQuoteWordSelected(elapsed));
@@ -282,8 +341,8 @@
   /** Each role's cards on the board, in row order. */
   const columns = $derived(NOTES_ROLE_ORDER.map((role) => ({ role, cards: rows.filter((row) => row.role === role) })));
 
-  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone has touches and no hover. */
-  const cursorAway = $derived(welcomeCursorFrame(NOTES_CURSOR, elapsed).away);
+  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
+  const cursorAway = $derived(welcomeCursorFrame(cursorScript, realElapsed).away);
   let cursorPoint = $state<WelcomeCursorPoint | null>(null);
   let hover = $state<readonly string[]>(WELCOME_NO_HOVER);
 
@@ -320,7 +379,7 @@
   /** Bumped whenever the canvas or the page resizes, or fonts finish loading, so the layout is measured again. */
   let layoutTick = $state(0);
   /** The page's scroll range down to the database, measured unscrolled. */
-  let pageLayout = $state<{ viewport: number; top: number; bottom: number } | null>(null);
+  let pageLayout = $state<{ viewport: number; content: number; top: number; bottom: number } | null>(null);
   /** The role cell on the canvas and the role menu's size, measured as the menu opens. */
   let menuLayout = $state<{ cell: Box; width: number; height: number } | null>(null);
   /**
@@ -335,8 +394,8 @@
    * within it, and the submenu's size, measured as the menu opens.
    */
   let contextLayout = $state<{ word: Box; height: number; paragraph: Box; submenu: { width: number; height: number } } | null>(null);
-  /** The submenu's visible height, the height of its whole list, and the Quote row's bottom within it, measured unscrolled. */
-  let submenuLayout = $state<{ viewport: number; content: number; quoteBottom: number } | null>(null);
+  /** The submenu's visible height, the height of its whole list, and the Quote row's top and bottom within it, measured unscrolled. */
+  let submenuLayout = $state<{ viewport: number; content: number; quoteTop: number; quoteBottom: number } | null>(null);
   /**
    * The page's place in the header and the Notes view on the canvas, the navigator's height and the folder's row within
    * it, and the folder panel's height, measured as the navigator opens.
@@ -370,7 +429,7 @@
     void navigatorOpen;
     if (pageViewport && pageContent && database) {
       const box = relBox(database, pageContent);
-      pageLayout = { viewport: pageViewport.clientHeight, top: box.top, bottom: box.top + box.height };
+      pageLayout = { viewport: pageViewport.clientHeight, content: pageContent.offsetHeight, top: box.top, bottom: box.top + box.height };
     }
     if (canvas && roleCell && roleMenu) {
       menuLayout = { cell: relBox(roleCell, canvas), width: roleMenu.offsetWidth, height: roleMenu.offsetHeight };
@@ -406,6 +465,7 @@
       submenuLayout = {
         viewport: contextSubmenuBody.clientHeight,
         content: contextSubmenuBody.scrollHeight,
+        quoteTop: quote.top,
         quoteBottom: quote.top + quote.height,
       };
     }
@@ -509,31 +569,53 @@
     return slashOpen ? style : `${style}; visibility: hidden`;
   });
 
-  /** How far the page has scrolled: enough to keep the database in view below, but never past its top. */
-  const scrollPx = $derived.by(() => {
+  /**
+   * How far the page scrolls down: enough to keep the database in view below, but never past its top. A phone's finger
+   * swipes on past the least scroll by its reach of the page's height, while the database's top stays in view and the
+   * page's end stays at or below the viewport's. It stops at one stroke each way when that still shows the whole
+   * database, without the room kept below it.
+   */
+  const pageTargetPx = $derived.by(() => {
     if (!pageLayout) return 0;
-    const target = Math.max(0, pageLayout.bottom + SCROLL_PAD_PX - pageLayout.viewport);
-    return Math.min(target, Math.max(0, pageLayout.top - SCROLL_PAD_PX)) * scroll;
+    const { viewport, content, top, bottom } = pageLayout;
+    const high = Math.max(0, top - SCROLL_PAD_PX);
+    const low = Math.min(high, Math.max(0, bottom + SCROLL_PAD_PX - viewport));
+    if (!mobileShell) return low;
+    const target = welcomeSwipeReach({ low, high: Math.max(low, Math.min(high, content - viewport)) }, 0, viewport);
+    const stroke = Math.min(
+      welcomeSwipeRoom({ extent: viewport, anchor: NOTES_SWIPE_ANCHORS.pageDown[1], forward: true }),
+      welcomeSwipeRoom({ extent: viewport, anchor: NOTES_SWIPE_ANCHORS.pageBack[1], forward: false }),
+    );
+    return target > stroke && Math.min(high, Math.max(0, bottom - viewport)) <= stroke ? stroke : target;
   });
+  const scrollPx = $derived(pageTargetPx * scroll);
 
   /**
-   * How far the board has scrolled sideways: enough to show the new row's column in full, or to its start on a phone,
-   * where a swipe settles on a column, but never past the last column.
+   * How far the board scrolls sideways: enough to show the new row's column in full, or to its start on a phone, where a
+   * swipe settles on a column, but never past the last column.
    */
-  const boardScrollPx = $derived.by(() => {
+  const boardTargetPx = $derived.by(() => {
     if (!boardLayout) return 0;
     const { viewport, content, left, right } = boardLayout;
     const target = mobileShell ? left : Math.max(0, right - viewport);
-    return Math.min(target, Math.max(0, content - viewport)) * boardScroll;
+    return Math.min(target, Math.max(0, content - viewport));
   });
+  const boardScrollPx = $derived(boardTargetPx * boardScroll);
 
-  /** How far the Paragraph submenu has scrolled: enough to show Quote in full with the list's padding below it, and none when it already shows. */
-  const submenuScrollPx = $derived.by(() => {
+  /**
+   * How far the Paragraph submenu scrolls: enough to show Quote in full with the list's padding below it, and none when it
+   * already shows. A phone's finger swipes on past that by its reach of the list's height, while Quote's top stays in view
+   * and the list's end stays at or below the submenu's.
+   */
+  const submenuTargetPx = $derived.by(() => {
     if (!submenuLayout) return 0;
-    const { viewport, content, quoteBottom } = submenuLayout;
-    const target = Math.max(0, quoteBottom + SUBMENU_SCROLL_PAD_PX - viewport);
-    return Math.min(target, Math.max(0, content - viewport)) * submenuScroll;
+    const { viewport, content, quoteTop, quoteBottom } = submenuLayout;
+    const end = Math.max(0, content - viewport);
+    const low = Math.min(Math.max(0, quoteBottom + SUBMENU_SCROLL_PAD_PX - viewport), end);
+    const high = Math.max(low, Math.min(quoteTop - SUBMENU_SCROLL_PAD_PX, end));
+    return mobileShell ? welcomeSwipeReach({ low, high }, 0, viewport) : low;
   });
+  const submenuScrollPx = $derived(submenuTargetPx * submenuScroll);
 
   /** The open role menu's place, below its cell when it fits there and above it otherwise. */
   const menuPlace = $derived.by(() => {
@@ -596,7 +678,7 @@
 
   /** A navigator row's name: the Characters page the scene is on, or one of the project's other notes and folders. */
   function navigatorName(item: NotesSceneNavigatorItem): string {
-    return item.key === "page" ? t("vaultSetup.notes.page") : t(`vaultSetup.notes.navigation.${item.key}`);
+    return item.key === "page" ? pageName : t(`vaultSetup.notes.navigation.${item.key}`);
   }
 
   /** `items` in the navigator's order for a fresh project: folders before notes, then by name. */
@@ -697,14 +779,15 @@
         {#each items as item (item.key)}
           {@const opened = item.key === NOTES_NAVIGATOR_FOLDER}
           {#if mobileShell}
-            <div class={cn("flex min-h-12 items-stretch rounded-floating-item", opened && notesNavigatorFolderHighlighted(elapsed) && "bg-accent text-accent-foreground")}>
+            <div
+              data-cursor={opened ? "notes-nav-folder" : undefined}
+              class={cn("flex min-h-12 items-stretch rounded-floating-item", opened && notesNavigatorFolderHighlighted(elapsed) && "bg-accent text-accent-foreground")}>
               <span class="relative flex min-w-0 flex-1 items-center gap-2 rounded-floating-item px-3 text-left text-sm text-popover-foreground">
                 {@render navigatorIcon(item)}
                 <span class="min-w-0 flex-1 truncate">{navigatorName(item)}</span>
                 {#if item.kind === "folder"}
                   <ChevronRight size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE_WIDTH} class="shrink-0 text-popover-foreground/45" />
                 {/if}
-                {#if opened}<WelcomeTouch opacity={touches.folder} left="2rem" />{/if}
               </span>
               {#if item.kind !== "folder" && item.hasChildren}
                 <span class="flex w-12 shrink-0 items-center justify-center rounded-floating-item text-popover-foreground/60">
@@ -780,19 +863,17 @@
     style:height={`${canvasH}px`}
   >
     {#if mobileShell}
-      <!-- The phone's top bar, with the Novel project's context switcher, which opens the note navigator. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" identityExpanded={navigatorOpen}>
-        {#snippet identityTouch()}<WelcomeTouch opacity={touches.navigator} />{/snippet}
-      </WelcomePhoneTopBar>
+      <!-- The phone's top bar, with the Novel project's address. -->
+      <WelcomePhoneTopBar height={TOP_BAR_H} place={pageName} switcherCursor={NOTES_PHONE_NAVIGATOR_TARGET} switcherOpen={navigatorOpen} />
     {:else}
       <!-- The title bar's tabs, with the project's Notes showing, and its utilities. -->
-      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} />
+      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
     {/if}
 
     <div bind:this={notesArea} class="relative flex min-h-0 flex-1 flex-col bg-(--cal-bg)">
       {#if mobileShell}
         <div class="flex shrink-0 items-center gap-0 px-(--mobile-chrome-inset)" style:height={`${HEADER_H}px`}>
-          <div class="flex h-12 min-w-0 flex-1 items-center">
+          <div class="flex h-12 min-w-0 flex-1 items-center gap-1">
             <span class={MOBILE_CHROME_BUTTON_CLASS}><PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
           </div>
           <span class={MOBILE_CHROME_BUTTON_CLASS}><Share2 size={MOBILE_ICON_SIZE} strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
@@ -803,12 +884,12 @@
         <div class="flex shrink-0 items-center gap-1 px-3" style:height={`${HEADER_H}px`}>
           <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
             <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <Heart size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+              <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
               <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
             </span>
             <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
             <span class="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5">
-              <Feather size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
               <span class="truncate">{t("vaultSetup.projects.project")}</span>
             </span>
             <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
@@ -819,7 +900,7 @@
               class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", (navigatorOpen || hovered("breadcrumb:page")) && "bg-accent")}
             >
               <FileText size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
-              <span class="truncate">{t("vaultSetup.notes.page")}</span>
+              <span class="truncate">{pageName}</span>
               <WorkspaceBreadcrumbTerminalIcon kind="chevron" class="shrink-0 text-muted-foreground" />
             </span>
           </span>
@@ -834,16 +915,16 @@
 
       <!-- The Characters page, scrolled down to its Cast database. -->
       <div bind:this={pageViewport} data-cursor="notes-page" class="relative min-h-0 flex-1 overflow-hidden">
-        <div bind:this={pageContent} style:transform={scrollPx > 0 ? `translateY(${-scrollPx}px)` : undefined}>
+        <div bind:this={pageContent} data-cursor={NOTES_PAGE_CONTENT_TARGET} style:transform={scrollPx > 0 ? `translateY(${-scrollPx}px)` : undefined}>
           <div class="mx-auto flex w-full max-w-208 flex-col pt-3 pb-12" style:padding-inline={`${editorPad}px`}>
             <div class="min-w-0 pb-5">
-              <h1 class="notes-editor-page-title block w-full min-w-0 font-bold leading-[1.2] break-words text-foreground">{t("vaultSetup.notes.page")}</h1>
+              <h1 class="notes-editor-page-title block w-full min-w-0 font-bold leading-[1.2] break-words text-foreground">{pageName}</h1>
             </div>
 
             <!-- The page's first line, a paragraph until Quote in its context menu turns it into a quote. -->
             <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
               <div class="relative min-w-0 flex-1">
-                <div class={cn(notesRichTextPreviewClass(quoteLineType), "overflow-visible")}>{quoteParts.before}<span bind:this={quoteWord} data-cursor="notes-quote-word" class={cn("relative", quoteWordSelected && "bg-(--selection-background)")}>{quoteParts.word}{#if quoteWordSelected}<span aria-hidden="true" class="pointer-events-none absolute top-full left-0 size-3 -translate-x-full rounded-full rounded-tr-none bg-(--selection-handle)"></span><span aria-hidden="true" class="pointer-events-none absolute top-full left-full size-3 rounded-full rounded-tl-none bg-(--selection-handle)"></span>{/if}{#if mobileShell}<WelcomeTouch opacity={touches.quoteWord} />{/if}</span>{quoteParts.after}</div>
+                <div class={cn(notesRichTextPreviewClass(quoteLineType), "overflow-visible")}>{quoteParts.before}<span bind:this={quoteWord} data-cursor="notes-quote-word" class={cn("relative", quoteWordSelected && "bg-(--selection-background)")}>{quoteParts.word}{#if quoteWordSelected}<span aria-hidden="true" class="pointer-events-none absolute top-full left-0 size-3 -translate-x-full rounded-full rounded-tr-none bg-(--selection-handle)"></span><span aria-hidden="true" class="pointer-events-none absolute top-full left-full size-3 rounded-full rounded-tl-none bg-(--selection-handle)"></span>{/if}</span>{quoteParts.after}</div>
               </div>
             </div>
 
@@ -864,7 +945,6 @@
             <div class="flex min-w-0 items-start gap-1 rounded-md py-0.5 pr-2">
               <div class="relative min-w-0 flex-1" data-cursor="notes-line">
                 <div class={notesRichTextPreviewClass(headingAdded ? NOTES_HEADING_TYPE : "paragraph")}>{ZERO_WIDTH_SPACE}{headingText}{#if headingCaretOn}<WelcomeCaret />{/if}</div>
-                {#if mobileShell}<WelcomeTouch opacity={touches.line} />{/if}
               </div>
             </div>
 
@@ -924,7 +1004,6 @@
                   )}
                 >
                   <Columns3 class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} />{t("notes.databaseViewBoard")}
-                  {#if mobileShell}<WelcomeTouch opacity={touches.board} />{/if}
                 </span>
                 <span class="ml-auto flex items-center gap-1">
                   <span class="flex size-8 items-center justify-center rounded-md text-muted-foreground"><SlidersHorizontal class="size-4" strokeWidth={TOOL_ICON_STROKE_WIDTH} /></span>
@@ -939,7 +1018,7 @@
               <!-- The Table and Board views share one place, so the block keeps the taller one's height as they switch. -->
               <div class="grid">
                 <div
-                  class="relative min-w-0 pt-2 [grid-area:1/1]"
+                  class="relative min-w-0 overflow-hidden pt-2 [grid-area:1/1]"
                   style:margin-left={`${-tableHang}px`}
                   style:visibility={boardShown >= 1 ? "hidden" : undefined}
                   style:opacity={boardShown > 0 ? 1 - boardShown : undefined}
@@ -991,7 +1070,6 @@
                           </span>
                           <ChevronDown size={13} strokeWidth={2} class="shrink-0 text-muted-foreground" />
                         </span>
-                        {#if added && mobileShell}<WelcomeTouch opacity={touches.role} left="2rem" />{/if}
                       </CollectionCell>
                       <div></div>
                     </CollectionRow>
@@ -1004,7 +1082,6 @@
                         <Plus class="size-4 shrink-0" />
                         <span class="relative min-w-0" data-cursor="notes-new-row">
                           <span class="block truncate">{t("notes.databaseNewPage")}</span>
-                          {#if mobileShell}<WelcomeTouch opacity={touches.newRow} />{/if}
                         </span>
                       </span>
                     </span>
@@ -1021,7 +1098,7 @@
                   style:visibility={boardShown <= 0 ? "hidden" : undefined}
                   style:opacity={boardShown > 0 && boardShown < 1 ? boardShown : undefined}
                 >
-                  <div bind:this={boardTrack} class="relative flex min-w-0 gap-3 py-2" style:transform={boardScrollPx > 0 ? `translateX(${-boardScrollPx}px)` : undefined}>
+                  <div bind:this={boardTrack} data-cursor={NOTES_BOARD_TRACK_TARGET} class="relative flex min-w-0 gap-3 py-2" style:transform={boardScrollPx > 0 ? `translateX(${-boardScrollPx}px)` : undefined}>
                   {#each columns as column (column.role)}
                     <div
                       bind:this={boardColumns[column.role]}
@@ -1082,7 +1159,6 @@
               <span class="truncate">{roleName(role)}</span>
             </span>
             {#if role === newRole}<Check size={12} strokeWidth={2.5} class="shrink-0" />{/if}
-            {#if picked && mobileShell}<WelcomeTouch opacity={touches.roleOption} left="2.5rem" />{/if}
           </span>
         {/each}
       </div>
@@ -1105,7 +1181,11 @@
               {@const Icon = notesSlashCommandIcon(item.command)}
               {@const hint = notesSlashCommandHint(item.command)}
               {@const picked = item.command.kind === "block" && item.command.blockType === "callout"}
-              <span class="menu-item relative" data-highlighted={item.key === slashActiveKey ? "" : undefined}>
+              <span
+                data-cursor={picked ? NOTES_SLASH_CALLOUT_TARGET : undefined}
+                class="menu-item relative"
+                data-highlighted={item.key === slashActiveKey ? "" : undefined}
+              >
                 {#if item.command.kind === "color"}
                   <span class="notes-color-swatch" style={notesBlockColorSwatchStyle(item.command.color)}>A</span>
                 {:else if Icon}
@@ -1113,7 +1193,6 @@
                 {/if}
                 <span class="min-w-0 flex-1 truncate">{notesSlashCommandLabel(item.command, t)}</span>
                 {#if hint}<span class="text-panel-detail text-muted-foreground">{hint}</span>{/if}
-                {#if picked && mobileShell}<WelcomeTouch opacity={touches.pick} left="2rem" />{/if}
               </span>
             {/each}
           {/each}
@@ -1150,7 +1229,6 @@
           <Pilcrow class="size-4 shrink-0" />
           <span class="flex-1">{t("notes.contextMenuParagraph")}</span>
           <ChevronRight class="size-4 shrink-0" />
-          {#if mobileShell}<WelcomeTouch opacity={touches.paragraph} left="2rem" />{/if}
         </span>
         {@render contextRow("insert", List, t("notes.contextMenuInsert"), true, true)}
         {@render contextRow("comment", MessageSquare, t("notes.inlineComment"), contextHasSelection)}
@@ -1173,8 +1251,8 @@
       style:max-height={`min(26rem, ${Math.max(0, canvasH - 16)}px)`}
       style:visibility={submenuOpen && contextPlace ? undefined : "hidden"}
     >
-      <div bind:this={contextSubmenuBody} class="surface-floating-body min-h-0 flex-1 overflow-y-auto">
-        <div style:transform={submenuScrollPx > 0 ? `translateY(${-submenuScrollPx}px)` : undefined}>
+      <div bind:this={contextSubmenuBody} data-cursor={NOTES_SUBMENU_TARGET} class="surface-floating-body min-h-0 flex-1 overflow-y-auto">
+        <div data-cursor={NOTES_SUBMENU_LIST_TARGET} style:transform={submenuScrollPx > 0 ? `translateY(${-submenuScrollPx}px)` : undefined}>
           {#each NOTES_TEXT_CONTEXT_PARAGRAPH_ITEMS as item (item.type)}
             {@const Icon = item.icon}
             {@const picked = item.type === "quote"}
@@ -1187,12 +1265,16 @@
               <Icon class="size-4 shrink-0" />
               <span class="min-w-0 flex-1 truncate">{t(item.labelKey)}</span>
               {#if item.type === "paragraph"}<Check class="size-3.5 shrink-0" />{/if}
-              {#if picked && mobileShell}<WelcomeTouch opacity={touches.quote} left="2rem" />{/if}
             </span>
           {/each}
         </div>
       </div>
     </div>
+
+    {#if mobileShell}
+      <!-- The phone's bottom bar, in the Projects section. -->
+      <WelcomePhoneBottomBar current="projects" />
+    {/if}
 
     <!--
       The note navigator, as the header opens it on the page's place: below it with the folder's panel beside its row on
@@ -1221,9 +1303,13 @@
       </div>
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={NOTES_CURSOR} {elapsed} width={canvasW} bind:position={cursorPoint} />
-    {/if}
+    <WelcomeCursor
+      script={cursorScript}
+      elapsed={realElapsed}
+      width={canvasW}
+      kind={mobileShell ? "touch" : "pointer"}
+      bind:position={cursorPoint}
+    />
   </div>
 </div>
 

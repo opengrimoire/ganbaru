@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ganbaru_handoff::protocol::{ControlMessage, MemberEndpoint, PROTOCOL_VERSION};
 use ganbaru_sync::{AuthorizationView, EnrolledDevice};
 use ganbaru_sync_contracts::{
     AdminPublicKey, DeviceKind, DevicePublicKey, DeviceRole, SpaceId, device_id_for_fingerprint,
 };
+use ganbaru_sync_network::protocol::{ControlMessage, MemberEndpoint, PROTOCOL_VERSION};
 
 use super::TestDirectory;
 use crate::peers::admission::{MemberAdmission, MemberRefusal, fingerprint_hex};
@@ -61,6 +61,7 @@ fn view(devices: Vec<EnrolledDevice>) -> AuthorizationView {
         recovery_admin_key: AdminPublicKey::from_bytes([9; 32]),
         kit_admin_key: AdminPublicKey::from_bytes([9; 32]),
         retired_admin_keys: BTreeSet::new(),
+        offered_admin_keys: BTreeSet::new(),
         devices,
         discovery_key: [5; 32],
         previous_discovery_key: None,
@@ -82,6 +83,7 @@ fn sync_hello(vault_id: &str, device_id: &str) -> ControlMessage {
         stored: Vec::new(),
         probe: None,
         listening: Vec::new(),
+        build: None,
     }
 }
 
@@ -237,9 +239,10 @@ fn certified_device(
     held: bool,
 ) -> (rustls::pki_types::CertificateDer<'static>, EnrolledDevice) {
     let certificate = rustls::pki_types::CertificateDer::from(vec![index; 48]);
-    let fingerprint = ganbaru_handoff::pairing::certificate_fingerprint(certificate.as_ref());
-    let tls_fingerprint = ganbaru_handoff::protocol::decode_certificate_fingerprint(&fingerprint)
-        .expect("fingerprint");
+    let fingerprint = ganbaru_sync_network::pairing::certificate_fingerprint(certificate.as_ref());
+    let tls_fingerprint =
+        ganbaru_sync_network::protocol::decode_certificate_fingerprint(&fingerprint)
+            .expect("fingerprint");
     let device = EnrolledDevice {
         device_id: device_id_for_fingerprint(&tls_fingerprint).expect("device id"),
         tls_fingerprint,
@@ -251,7 +254,7 @@ fn certified_device(
 
 /// The requests that hand out vault content or the person key, from `device_id`.
 fn vault_material_requests(device_id: &str) -> Vec<ControlMessage> {
-    let compatibility = ganbaru_handoff::protocol::test_compatibility();
+    let compatibility = ganbaru_sync_network::protocol::test_compatibility();
     vec![
         ControlMessage::RequestBundle {
             protocol_version: PROTOCOL_VERSION,
@@ -260,7 +263,7 @@ fn vault_material_requests(device_id: &str) -> Vec<ControlMessage> {
             device_id: device_id.to_string(),
         },
         ControlMessage::DownloadBundle {
-            metadata: ganbaru_handoff::protocol::BundleMetadata {
+            metadata: ganbaru_sync_network::protocol::BundleMetadata {
                 protocol_version: PROTOCOL_VERSION,
                 compatibility,
                 vault_id: VAULT.to_string(),
@@ -310,7 +313,7 @@ fn coordinator_refuses_held_device_vault_material() {
     for request in vault_material_requests(CERTIFIED_1) {
         assert_eq!(refusal(&live_certificate, &request), None, "{request:?}");
     }
-    // A device linked before its enrollment was sequenced is unknown to the log and keeps its
+    // A device enrolled before its enrollment was sequenced is unknown to the log and keeps its
     // first copy and person key, and so does every device of a coordinator without a log.
     for request in vault_material_requests(CERTIFIED_3) {
         assert_eq!(refusal(&unknown_certificate, &request), None, "{request:?}");
@@ -343,7 +346,7 @@ fn coordinator_passes_the_space_handshake_of_removed_and_unsequenced_devices() {
     let handshake = |device_id: &str| ControlMessage::SyncSpaces {
         protocol_version: PROTOCOL_VERSION,
         device_id: device_id.to_string(),
-        spaces: vec![ganbaru_handoff::protocol::SyncSpaceHead {
+        spaces: vec![ganbaru_sync_network::protocol::SyncSpaceHead {
             space_id: SpaceId::personal(VAULT).to_hex(),
             digest: None,
         }],
@@ -394,7 +397,7 @@ async fn recheck_turns_a_removed_member_into_a_refusal() {
 
     // Device 2 starts a copy while admitted; the selected log then removes or holds it.
     let (certificate, admitted) = certified_device(2, false);
-    let fingerprint = ganbaru_handoff::pairing::certificate_fingerprint(certificate.as_ref());
+    let fingerprint = ganbaru_sync_network::pairing::certificate_fingerprint(certificate.as_ref());
     let current = Arc::new(Mutex::new(view(vec![device(1, false), admitted.clone()])));
     let read = current.clone();
     let source: MemberAdmissionSource = Arc::new(move || {
@@ -788,19 +791,19 @@ fn peer_book_refuses_corrupt_oversized_or_unbounded_files() {
 
     std::fs::write(&path, b"{not json").expect("write corrupt");
     assert!(PeerBook::load(&path).is_err());
-    std::fs::write(&path, br#"{"schemaVersion":3,"endpoints":[]}"#).expect("write newer");
+    std::fs::write(&path, br#"{"schemaVersion":2,"endpoints":[]}"#).expect("write newer");
     assert!(PeerBook::load(&path).is_err());
-    std::fs::write(&path, br#"{"schemaVersion":2,"endpoints":[],"extra":true}"#)
+    std::fs::write(&path, br#"{"schemaVersion":1,"endpoints":[],"extra":true}"#)
         .expect("write unknown field");
     assert!(PeerBook::load(&path).is_err());
     std::fs::write(
         &path,
-        br#"{"schemaVersion":2,"endpoints":[{"deviceId":"book-2","endpoint":"8.8.8.8:43821","observedMs":1,"firstHand":true}]}"#,
+        br#"{"schemaVersion":1,"endpoints":[{"deviceId":"book-2","endpoint":"8.8.8.8:43821","observedMs":1,"firstHand":true}]}"#,
     )
     .expect("write public endpoint");
     assert!(PeerBook::load(&path).is_err());
     let repeated = format!(
-        r#"{{"schemaVersion":2,"endpoints":[{entry},{entry}]}}"#,
+        r#"{{"schemaVersion":1,"endpoints":[{entry},{entry}]}}"#,
         entry = r#"{"deviceId":"book-2","endpoint":"192.168.1.20:43821","observedMs":1,"firstHand":true}"#
     );
     std::fs::write(&path, repeated).expect("write repeated");
@@ -815,7 +818,7 @@ fn peer_book_refuses_corrupt_oversized_or_unbounded_files() {
     std::fs::write(
         &path,
         format!(
-            r#"{{"schemaVersion":2,"endpoints":[{}]}}"#,
+            r#"{{"schemaVersion":1,"endpoints":[{}]}}"#,
             crowded.join(",")
         ),
     )

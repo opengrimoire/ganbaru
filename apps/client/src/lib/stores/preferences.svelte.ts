@@ -21,6 +21,7 @@ import {
   DEFAULT_FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES,
   DEFAULT_NOTES_MENTION_NOTIFICATIONS_ENABLED,
   DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
+  DEFAULT_SYNC_NOTIFICATIONS_ENABLED,
   DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
   DEFAULT_COLLABORATION_NOTIFICATION_INCLUDE_CONTENT,
   DEFAULT_NOTES_REMINDER_NOTIFICATIONS_ENABLED,
@@ -41,6 +42,7 @@ import {
   type LanguagePreference,
   type ContactTrustDuration,
   type TitleBarControlId,
+  type TitleBarIconId,
   type TitleBarVisibility,
   clampFocusIdleThresholdMinutes,
   clampFontScale,
@@ -57,6 +59,7 @@ import {
   parseFocusBreakExtensionLimit,
   parseFocusBreakSoundIntervalSeconds,
   parseFocusPauseNotificationIntervalMinutes,
+  parseTitleBarOrder,
   parseTitleBarVisibility,
   normalizeProfileDisplayName,
   normalizeProfileFullName,
@@ -64,6 +67,7 @@ import {
 } from "./preference-options";
 import { configKeyChanged, getConfigKey, onConfigChangedElsewhere, setConfigKey } from "../vault/config";
 import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
+import { QUICK_NOTE_BACKGROUNDS, type QuickNoteBackground } from "$lib/quick-notes/types";
 import {
   isDefaultProfileImageCrop,
   isProfileImageCrop,
@@ -110,6 +114,7 @@ const FOCUS_PAUSE_NOTIFICATION_INTERVAL_MINUTES_CONFIG_KEY =
 const MUSIC_PAUSE_ON_POMODORO_PAUSE_CONFIG_KEY = "preferences.musicPauseOnPomodoroPause";
 const MUSIC_PAUSE_SOUNDSCAPE_WITH_MUSIC_CONFIG_KEY = "preferences.musicPauseSoundscapeWithMusic";
 const QUICK_NOTES_DEFAULT_COLOR_CONFIG_KEY = "preferences.quickNotesDefaultColor";
+const QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY = "preferences.quickNotesDefaultBackground";
 const NOTES_DEFAULT_OPEN_MODE_CONFIG_KEY = "preferences.notesDefaultOpenMode";
 const NOTES_SIDEBAR_ORDER_CONFIG_KEY = "preferences.notesSidebarOrder";
 const PROJECTS_SIDEBAR_ORDER_CONFIG_KEY = "preferences.projectsSidebarOrder";
@@ -124,6 +129,7 @@ const NOTES_TASK_MENTION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
   "preferences.notesTaskMentionNotificationsEnabled";
 const NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
   "preferences.notesNotificationIncludeContent";
+const SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY = "preferences.syncNotificationsEnabled";
 const COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY =
   "preferences.collaborationInvitationNotificationsEnabled";
 const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
@@ -131,6 +137,7 @@ const COLLABORATION_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY =
 const NOTES_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.notesShowPropertyIcons";
 const PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY = "preferences.projectsShowPropertyIcons";
 const TITLE_BAR_VISIBILITY_CONFIG_KEY = "preferences.titleBarVisibility";
+const TITLE_BAR_ORDER_CONFIG_KEY = "preferences.titleBarOrder";
 const CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.invite";
 const CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY = "contacts.trustDefaults.message";
 
@@ -284,6 +291,11 @@ function loadSavedQuickNotesDefaultColor(): EventColor {
   return isProfileColor(saved) ? saved : FALLBACK_COLOR_INDEX;
 }
 
+function loadSavedQuickNotesDefaultBackground(): QuickNoteBackground | null {
+  const saved = getConfigKey<unknown>(QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY, undefined);
+  return QUICK_NOTE_BACKGROUNDS.find((design) => design === saved) ?? null;
+}
+
 function loadSavedBooleanPreference(key: string, fallback: boolean): boolean {
   const saved = getConfigKey<unknown>(key, undefined);
   if (typeof saved === "boolean") return saved;
@@ -304,6 +316,10 @@ function loadSavedNotesDefaultOpenMode(): NotesPageOpenMode {
 function loadSavedContactTrustDuration(key: string): ContactTrustDuration {
   const saved = getConfigKey<unknown>(key, undefined);
   return isContactTrustDuration(saved) ? saved : DEFAULT_CONTACT_TRUST_DURATION;
+}
+
+function loadSavedTitleBarOrder(): TitleBarIconId[] {
+  return parseTitleBarOrder(getConfigKey<unknown>(TITLE_BAR_ORDER_CONFIG_KEY, undefined));
 }
 
 function loadSavedTitleBarVisibility(): TitleBarVisibility {
@@ -344,6 +360,7 @@ let focusPauseNotificationIntervalMinutes = $state<FocusPauseNotificationInterva
 let musicPauseOnPomodoroPause = $state<boolean>(loadSavedMusicPauseOnPomodoroPause());
 let musicPauseSoundscapeWithMusic = $state<boolean>(loadSavedMusicPauseSoundscapeWithMusic());
 let quickNotesDefaultColor = $state<EventColor>(loadSavedQuickNotesDefaultColor());
+let quickNotesDefaultBackground = $state<QuickNoteBackground | null>(loadSavedQuickNotesDefaultBackground());
 let notesDefaultOpenMode = $state<NotesPageOpenMode>(loadSavedNotesDefaultOpenMode());
 let notesSidebarOrder = $state<SidebarSortOrder>(loadSavedSidebarOrder(NOTES_SIDEBAR_ORDER_CONFIG_KEY));
 let projectsSidebarOrder = $state<SidebarSortOrder>(loadSavedSidebarOrder(PROJECTS_SIDEBAR_ORDER_CONFIG_KEY));
@@ -378,6 +395,9 @@ let notesNotificationIncludeContent = $state<boolean>(
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
   ),
 );
+let syncNotificationsEnabled = $state<boolean>(
+  loadSavedBooleanPreference(SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY, DEFAULT_SYNC_NOTIFICATIONS_ENABLED),
+);
 let collaborationInvitationNotificationsEnabled = $state<boolean>(
   loadSavedBooleanPreference(
     COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
@@ -397,6 +417,7 @@ let projectsShowPropertyIcons = $state<boolean>(
   loadSavedBooleanPreference(PROJECTS_SHOW_PROPERTY_ICONS_CONFIG_KEY, DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS),
 );
 let titleBarVisibility = $state<TitleBarVisibility>(loadSavedTitleBarVisibility());
+let titleBarOrder = $state.raw<readonly TitleBarIconId[]>(loadSavedTitleBarOrder());
 let contactsInviteTrustDefault = $state<ContactTrustDuration>(
   loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY),
 );
@@ -421,8 +442,11 @@ if (typeof document !== "undefined") {
 /** Config branches this store reads, so a change another window saved under them reloads it. */
 const PREFERENCE_CONFIG_BRANCHES = ["preferences", "profile", "contacts.trustDefaults"] as const;
 
-/** Reread every preference from the cache after another window saved some of them. */
-function reloadSavedPreferences(): void {
+/**
+ * Reread every preference from the cache, after another window saved some of them or once a vault opened behind a screen
+ * that had already loaded this store.
+ */
+export function reloadSavedPreferences(): void {
   fontFamilyId = loadSavedFontFamilyId();
   fontScale = loadSavedFontScale();
   eventTimezoneDisplay = loadSavedEventTimezoneDisplay();
@@ -446,6 +470,7 @@ function reloadSavedPreferences(): void {
   musicPauseOnPomodoroPause = loadSavedMusicPauseOnPomodoroPause();
   musicPauseSoundscapeWithMusic = loadSavedMusicPauseSoundscapeWithMusic();
   quickNotesDefaultColor = loadSavedQuickNotesDefaultColor();
+  quickNotesDefaultBackground = loadSavedQuickNotesDefaultBackground();
   notesDefaultOpenMode = loadSavedNotesDefaultOpenMode();
   notesSidebarOrder = loadSavedSidebarOrder(NOTES_SIDEBAR_ORDER_CONFIG_KEY);
   projectsSidebarOrder = loadSavedSidebarOrder(PROJECTS_SIDEBAR_ORDER_CONFIG_KEY);
@@ -470,6 +495,10 @@ function reloadSavedPreferences(): void {
     NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY,
     DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT,
   );
+  syncNotificationsEnabled = loadSavedBooleanPreference(
+    SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY,
+    DEFAULT_SYNC_NOTIFICATIONS_ENABLED,
+  );
   collaborationInvitationNotificationsEnabled = loadSavedBooleanPreference(
     COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY,
     DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED,
@@ -484,6 +513,7 @@ function reloadSavedPreferences(): void {
     DEFAULT_PROJECTS_SHOW_PROPERTY_ICONS,
   );
   titleBarVisibility = loadSavedTitleBarVisibility();
+  titleBarOrder = loadSavedTitleBarOrder();
   contactsInviteTrustDefault = loadSavedContactTrustDuration(CONTACTS_INVITE_TRUST_DEFAULT_CONFIG_KEY);
   contactsMessageTrustDefault = loadSavedContactTrustDuration(CONTACTS_MESSAGE_TRUST_DEFAULT_CONFIG_KEY);
   applyPreferencesToDom();
@@ -673,6 +703,12 @@ function setQuickNotesDefaultColor(value: EventColor): void {
   setConfigKey(QUICK_NOTES_DEFAULT_COLOR_CONFIG_KEY, value === FALLBACK_COLOR_INDEX ? undefined : value);
 }
 
+function setQuickNotesDefaultBackground(value: QuickNoteBackground | null): void {
+  if (value !== null && !QUICK_NOTE_BACKGROUNDS.includes(value)) return;
+  quickNotesDefaultBackground = value;
+  setConfigKey(QUICK_NOTES_DEFAULT_BACKGROUND_CONFIG_KEY, value ?? undefined);
+}
+
 function setNotesDefaultOpenMode(value: NotesPageOpenMode): void {
   if (!isNotesPageOpenMode(value)) return;
   notesDefaultOpenMode = value;
@@ -722,6 +758,11 @@ function setNotesNotificationIncludeContent(value: boolean): void {
   setConfigKey(NOTES_NOTIFICATION_INCLUDE_CONTENT_CONFIG_KEY, value);
 }
 
+function setSyncNotificationsEnabled(value: boolean): void {
+  syncNotificationsEnabled = value;
+  setConfigKey(SYNC_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
+}
+
 function setCollaborationInvitationNotificationsEnabled(value: boolean): void {
   collaborationInvitationNotificationsEnabled = value;
   setConfigKey(COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED_CONFIG_KEY, value);
@@ -750,6 +791,12 @@ function setTitleBarControlVisible(id: TitleBarControlId, visible: boolean): voi
 
 function toggleTitleBarControl(id: TitleBarControlId): void {
   setTitleBarControlVisible(id, !titleBarVisibility[id]);
+}
+
+/** Reorder the title bar icons, keeping every icon exactly once. */
+function setTitleBarOrder(order: readonly string[]): void {
+  titleBarOrder = parseTitleBarOrder(order);
+  setConfigKey(TITLE_BAR_ORDER_CONFIG_KEY, [...titleBarOrder]);
 }
 
 function resetTitleBarVisibility(): void {
@@ -792,7 +839,7 @@ export function getPreferences() {
     get profileUseImage(): boolean {
       return profileUseImage;
     },
-    /** Picture the avatar shows, or null when there is none or the color is preferred. */
+    /** Picture the avatar shows, or null when there is none or the person turned it off. */
     get profileAvatarImagePath(): string | null {
       return profileUseImage ? profileImage?.path ?? null : null;
     },
@@ -855,6 +902,10 @@ export function getPreferences() {
     get quickNotesDefaultColor(): EventColor {
       return quickNotesDefaultColor;
     },
+    /** Design new untagged quick notes start with, or null for none; existing notes keep theirs when it changes. */
+    get quickNotesDefaultBackground(): QuickNoteBackground | null {
+      return quickNotesDefaultBackground;
+    },
     get notesDefaultOpenMode(): NotesPageOpenMode {
       return notesDefaultOpenMode;
     },
@@ -884,7 +935,11 @@ export function getPreferences() {
     get notesNotificationIncludeContent(): boolean {
       return notesNotificationIncludeContent;
     },
-    /** Whether a received invitation shows a desktop notification; shared by every linked device. */
+    /** Whether sync, recovery, and backup rows show a desktop notification on this device. */
+    get syncNotificationsEnabled(): boolean {
+      return syncNotificationsEnabled;
+    },
+    /** Whether a received invitation shows a desktop notification; shared by every enrolled device. */
     get collaborationInvitationNotificationsEnabled(): boolean {
       return collaborationInvitationNotificationsEnabled;
     },
@@ -899,6 +954,10 @@ export function getPreferences() {
     /** Whether Projects List column headers show their property type icon. */
     get projectsShowPropertyIcons(): boolean {
       return projectsShowPropertyIcons;
+    },
+    /** Every title bar icon in the order it shows, hidden ones included. */
+    get titleBarOrder(): readonly TitleBarIconId[] {
+      return titleBarOrder;
     },
     get titleBarVisibility(): TitleBarVisibility {
       return titleBarVisibility;
@@ -935,6 +994,7 @@ export function getPreferences() {
     setMusicPauseOnPomodoroPause,
     setMusicPauseSoundscapeWithMusic,
     setQuickNotesDefaultColor,
+    setQuickNotesDefaultBackground,
     setNotesDefaultOpenMode,
     setNotesSidebarOrder,
     setProjectsSidebarOrder,
@@ -944,12 +1004,14 @@ export function getPreferences() {
     setNotesUserMentionNotificationsEnabled,
     setNotesTaskMentionNotificationsEnabled,
     setNotesNotificationIncludeContent,
+    setSyncNotificationsEnabled,
     setCollaborationInvitationNotificationsEnabled,
     setCollaborationNotificationIncludeContent,
     setNotesShowPropertyIcons,
     setProjectsShowPropertyIcons,
     setTitleBarControlVisible,
     toggleTitleBarControl,
+    setTitleBarOrder,
     setContactsInviteTrustDefault,
     setContactsMessageTrustDefault,
     resetFontFamily() {
@@ -1028,6 +1090,9 @@ export function getPreferences() {
     },
     resetNotesNotificationIncludeContent() {
       setNotesNotificationIncludeContent(DEFAULT_NOTES_NOTIFICATION_INCLUDE_CONTENT);
+    },
+    resetSyncNotificationsEnabled() {
+      setSyncNotificationsEnabled(DEFAULT_SYNC_NOTIFICATIONS_ENABLED);
     },
     resetCollaborationInvitationNotificationsEnabled() {
       setCollaborationInvitationNotificationsEnabled(DEFAULT_COLLABORATION_INVITATION_NOTIFICATIONS_ENABLED);

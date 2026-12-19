@@ -64,7 +64,7 @@ pub(super) fn project_sql() -> String {
     format!(
         "INSERT INTO project_groups (id, name, created_at, updated_at, order_key)
          VALUES ({group}, 'Shared', {created}, {created}, {first});
-         INSERT INTO projects (id, name, created_at, updated_at) VALUES ({project}, 'Launch', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ({project}, {group}, {first});
+         INSERT INTO projects (id, name, created_at, updated_at) VALUES ({project}, 'Launch', {created}, {created}); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ({project}, {group}, {first});
          INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
          VALUES ({section_a}, {project}, 'Backlog', {created}, {created}, {first}),
                 ({section_b}, {project}, 'Next', {created}, {created}, {second});
@@ -613,7 +613,7 @@ fn projects_a_deleted_group_leaves_its_projects_and_a_concurrent_task_edit_in_pl
                 texts(
                     replica,
                     "SELECT coalesce(pl.group_id, 'none') || ':' || t.title FROM projects p
-                     LEFT JOIN collab_placements pl ON pl.id = p.id
+                     LEFT JOIN collaboration_placements pl ON pl.id = p.id
                      JOIN project_tasks t ON t.project_id = p.id WHERE t.id = 'task-a'"
                 )
                 .await,
@@ -636,7 +636,7 @@ fn projects_a_project_created_in_a_concurrently_deleted_group_ends_outside_every
             .await;
         replicas[1]
             .exec(&format!(
-                "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('project-late', 'Late', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-late', {}, {});",
+                "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('project-late', 'Late', {created}, {created}); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-late', {}, {});",
                 quoted(GROUP),
                 quoted(&rank(2)),
                 created = quoted(EDITED),
@@ -648,7 +648,7 @@ fn projects_a_project_created_in_a_concurrently_deleted_group_ends_outside_every
             assert_eq!(
                 texts(
                     replica,
-                    "SELECT p.id || ':' || coalesce(pl.group_id, 'none') FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+                    "SELECT p.id || ':' || coalesce(pl.group_id, 'none') FROM projects p LEFT JOIN collaboration_placements pl ON pl.id = p.id
                      WHERE p.id IN ('project-late', 'project-shared') ORDER BY p.id"
                 )
                 .await,
@@ -1589,7 +1589,7 @@ const OTHER_PROJECT: &str = "project-other";
 /// SQL adding a second project to the shared group.
 fn other_project_sql() -> String {
     format!(
-        "INSERT INTO projects (id, name, created_at, updated_at) VALUES ({other}, 'Other', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ({other}, {}, {});",
+        "INSERT INTO projects (id, name, created_at, updated_at) VALUES ({other}, 'Other', {created}, {created}); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ({other}, {}, {});",
         quoted(GROUP),
         quoted(&rank(2)),
         other = quoted(OTHER_PROJECT),
@@ -1740,27 +1740,6 @@ fn a_forged_managed_create_of_another_project_on_a_managed_key_is_held() {
         Field::Integer(0),
         Field::Text(CREATED.to_owned()),
     ]));
-}
-
-#[test]
-fn seeded_managed_folders_are_keyed_by_their_project() {
-    block_on(async {
-        let mut replica = Replica::new(0, 96).await;
-        let rows = texts(
-            &mut replica,
-            "SELECT id || '|' || project_id FROM project_working_folders WHERE kind = 'managed'",
-        )
-        .await;
-        assert!(!rows.is_empty());
-        for row in rows {
-            let (folder, project) = row.split_once('|').unwrap();
-            assert_eq!(
-                ganbaru_working_folders::managed_folder_project(folder).as_deref(),
-                Some(project),
-                "{folder}"
-            );
-        }
-    });
 }
 
 #[test]

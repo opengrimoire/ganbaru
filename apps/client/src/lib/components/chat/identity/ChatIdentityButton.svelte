@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
   import Settings from "@lucide/svelte/icons/settings";
   import Zap from "@lucide/svelte/icons/zap";
   import * as chatApi from "$lib/api/chat";
@@ -17,13 +16,11 @@
   import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
-  import { portal } from "$lib/utils/portal";
   import ChatModelAvatar from "./ChatModelAvatar.svelte";
   import ChatParticipantAvatar from "./ChatParticipantAvatar.svelte";
   import ProviderPlanLimits from "./ProviderPlanLimits.svelte";
-  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
 
-  type IdentityPresentation = "avatar" | "name" | "mention";
+  import ChatIdentityPopover, { type IdentityPresentation } from "./ChatIdentityPopover.svelte";
 
   let {
     participant = null,
@@ -57,22 +54,6 @@
   const chat = useChat();
   const preferences = getPreferences();
   const settings = getSettingsLauncher();
-  const cardId = `chat-identity-${crypto.randomUUID()}`;
-  const previewDelayMs = 180;
-  const closeDelayMs = 140;
-  const viewportInsetPx = 8;
-  const cardGapPx = 7;
-  /** Card height assumed before the card has rendered once. */
-  const fallbackCardHeightPx = 260;
-  const cardWidthPx = FLOATING_WIDTH.lg;
-  let triggerElement = $state<HTMLButtonElement | null>(null);
-  let cardElement = $state<HTMLElement | null>(null);
-  let open = $state(false);
-  let pinned = $state(false);
-  let lastPointerType: string | null = null;
-  let cardStyle = $state("visibility:hidden");
-  let previewTimer: ReturnType<typeof setTimeout> | null = null;
-  let closeTimer: ReturnType<typeof setTimeout> | null = null;
   const agent = $derived(participant?.kind === "ai_agent"
     ? chat.agentIdentities.find((entry) => entry.participant.id === participant.id) ?? null
     : null);
@@ -90,7 +71,7 @@
   const cardProvider = $derived(agentProvider ?? (model
     ? chat.settings?.providerInstances.find((entry) => entry.configuration.familyId === model.providerFamilyId) ?? null
     : null));
-  /** The plan limits the card shows: this device's provider, or what a linked desktop shares for the agent. */
+  /** The plan limits the card shows: this device's provider, or what an enrolled desktop shares for the agent. */
   const planLimitsSource = $derived(cardProvider
     ?? (participant?.kind === "ai_agent" && cardStatus.usageLimits ? { usageLimits: cardStatus.usageLimits } : null));
   const displayName = $derived(participant
@@ -130,6 +111,8 @@
   let usageRequest = 0;
   /** Whether a hover preview is counting down, so context usage can load before the card opens. */
   let previewPending = $state(false);
+  /** Whether the identity card shows. */
+  let open = $state(false);
   const usageWanted = $derived(open || previewPending);
   /** Usage given with the card, shown only when no provider thread is read. */
   const givenUsage = $derived(usageThreadId ? null : usage);
@@ -151,152 +134,15 @@
       });
   });
 
-  onDestroy(() => {
-    cancelPreview();
-    cancelClose();
-  });
-
   $effect(() => {
     if (open && cardProvider) chat.refreshStaleProviderLimits(cardProvider);
   });
-
-  $effect(() => {
-    if (!open) return;
-    const reposition = () => positionCard();
-    const closeFromOutside = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (triggerElement?.contains(target) || cardElement?.contains(target)) return;
-      closeCard();
-    };
-    const closeFromKeyboard = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closeCard();
-      triggerElement?.focus();
-    };
-    void tick().then(reposition);
-    // Context usage and plan limits arrive after the card opens, so a taller card is placed again.
-    const resizeObserver = cardElement && typeof ResizeObserver !== "undefined" ? new ResizeObserver(reposition) : null;
-    if (cardElement) {
-      resizeObserver?.observe(cardElement);
-      for (const child of cardElement.children) resizeObserver?.observe(child);
-    }
-    window.addEventListener("pointerdown", closeFromOutside, true);
-    window.addEventListener("keydown", closeFromKeyboard, true);
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("pointerdown", closeFromOutside, true);
-      window.removeEventListener("keydown", closeFromKeyboard, true);
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
-    };
-  });
-
-  function cancelPreview(): void {
-    if (previewTimer === null) return;
-    clearTimeout(previewTimer);
-    previewTimer = null;
-    previewPending = false;
-  }
-
-  function cancelClose(): void {
-    if (closeTimer === null) return;
-    clearTimeout(closeTimer);
-    closeTimer = null;
-  }
-
-  function schedulePreview(): void {
-    cancelClose();
-    if (open || previewTimer !== null) return;
-    previewPending = true;
-    previewTimer = setTimeout(() => {
-      previewTimer = null;
-      open = true;
-      previewPending = false;
-    }, previewDelayMs);
-  }
-
-  function showFromFocus(): void {
-    cancelPreview();
-    cancelClose();
-    open = true;
-  }
-
-  function scheduleClose(): void {
-    cancelPreview();
-    if (pinned) return;
-    cancelClose();
-    closeTimer = setTimeout(() => {
-      closeTimer = null;
-      open = false;
-    }, closeDelayMs);
-  }
-
-  /**
-   * Opens the card for keyboard and touch activation, which have no hover preview; a mouse click
-   * leaves the hover preview as it is.
-   */
-  function togglePinned(event: MouseEvent): void {
-    if (event.detail > 0 && lastPointerType === "mouse") return;
-    cancelPreview();
-    cancelClose();
-    if (open && pinned) {
-      closeCard();
-      return;
-    }
-    open = true;
-    pinned = true;
-    if (event.detail === 0) {
-      void tick().then(() => {
-        const action = cardElement?.querySelector<HTMLElement>("button");
-        (action ?? cardElement)?.focus();
-      });
-    }
-  }
-
-  function closeCard(): void {
-    cancelPreview();
-    cancelClose();
-    open = false;
-    pinned = false;
-  }
-
-  /**
-   * Opens the card below its trigger when it fits there, above when it fits there, and otherwise
-   * on the roomier side with its height capped to that space. The height is the card's full
-   * content, so a capped card that scrolls still measures what it needs.
-   */
-  function positionCard(): void {
-    if (!open || !triggerElement) return;
-    const triggerBounds = triggerElement.getBoundingClientRect();
-    const cardWidth = cardElement?.getBoundingClientRect().width ?? cardWidthPx;
-    const cardHeight = cardElement
-      ? cardElement.scrollHeight + cardElement.offsetHeight - cardElement.clientHeight
-      : fallbackCardHeightPx;
-    const availableBelow = Math.max(0, window.innerHeight - triggerBounds.bottom - cardGapPx - viewportInsetPx);
-    const availableAbove = Math.max(0, triggerBounds.top - cardGapPx - viewportInsetPx);
-    const openAbove = cardHeight > availableBelow
-      && (cardHeight <= availableAbove || availableAbove > availableBelow);
-    const maxHeight = openAbove ? availableAbove : availableBelow;
-    const top = openAbove
-      ? Math.max(viewportInsetPx, triggerBounds.top - cardGapPx - Math.min(cardHeight, maxHeight))
-      : triggerBounds.bottom + cardGapPx;
-    const idealLeft = triggerBounds.left;
-    const left = Math.min(
-      Math.max(viewportInsetPx, idealLeft),
-      Math.max(viewportInsetPx, window.innerWidth - cardWidth - viewportInsetPx),
-    );
-    cardStyle = `left:${Math.round(left)}px;top:${Math.round(top)}px;max-height:${Math.round(maxHeight)}px;visibility:visible`;
-  }
 
   function agentStatus(): string {
     switch (cardStatus.availability) {
       case "archived": return t("chat.organization.archivedParticipant");
       case "needs_setup": return t("chat.organization.needsSetup");
-      case "no_linked_desktop": return t("chat.organization.unavailableOnLinkedDesktops");
+      case "no_enrolled_desktop": return t("chat.organization.unavailableOnEnrolledDesktops");
       case "available": return t("chat.organization.availableParticipant");
     }
   }
@@ -333,8 +179,9 @@
     return formatNumber(localization.locale, value * 100, { maximumFractionDigits: 0 });
   }
 
-  function openIdentitySettings(): void {
-    closeCard();
+  /** Closes the card with `close` and opens the settings of the identity. */
+  function openIdentitySettings(close: () => void): void {
+    close();
     if (participant?.kind === "local_user") {
       settings.open("profile");
       return;
@@ -345,41 +192,20 @@
   }
 </script>
 
-<button
-  bind:this={triggerElement}
-  type="button"
-  class="identity-trigger"
-  class:avatar-trigger={presentation === "avatar"}
-  class:name-trigger={presentation === "name"}
-  class:mention-trigger={presentation === "mention"}
-  aria-label={presentation === "avatar" ? t("chat.organization.identityDetailsFor", visibleTriggerLabel) : undefined}
-  data-app-tooltip-disabled="true"
-  aria-haspopup="dialog"
-  aria-expanded={open}
-  aria-controls={open ? cardId : undefined}
-  onpointerdown={(event) => { lastPointerType = event.pointerType; }}
-  onpointerenter={schedulePreview}
-  onpointerleave={scheduleClose}
-  onfocus={showFromFocus}
-  onblur={scheduleClose}
-  onclick={togglePinned}
+<ChatIdentityPopover
+  {presentation}
+  triggerAriaLabel={presentation === "avatar" ? t("chat.organization.identityDetailsFor", visibleTriggerLabel) : undefined}
+  cardLabel={t("chat.organization.identityDetailsFor", displayName)}
+  bind:open
+  bind:previewPending
 >
-  {#if presentation === "avatar"}
-    {#if participant}<ChatParticipantAvatar {participant} {size} {shape} />
-    {:else if model}<ChatModelAvatar familyId={model.company.iconFamilyId} label={model.company.name} {size} />{/if}
-  {:else}{visibleTriggerLabel}{/if}</button>{#if open}
-  <div
-    bind:this={cardElement}
-    use:portal
-    id={cardId}
-    class="identity-card surface-floating w-floating-lg"
-    style={cardStyle}
-    role="dialog"
-    tabindex="-1"
-    aria-label={t("chat.organization.identityDetailsFor", displayName)}
-    onpointerenter={() => { cancelClose(); }}
-    onpointerleave={scheduleClose}
-  >
+  {#snippet trigger()}
+    {#if presentation === "avatar"}
+      {#if participant}<ChatParticipantAvatar {participant} {size} {shape} />
+      {:else if model}<ChatModelAvatar familyId={model.company.iconFamilyId} label={model.company.name} {size} />{/if}
+    {:else}{visibleTriggerLabel}{/if}
+  {/snippet}
+  {#snippet card(close)}
     <div class="identity-header">
       {#if participant}<ChatParticipantAvatar {participant} size={40} />
       {:else if model}<ChatModelAvatar familyId={model.company.iconFamilyId} label={model.company.name} size={40} />{/if}
@@ -429,30 +255,15 @@
 
     {#if participant?.kind === "local_user" || participant?.kind === "ai_agent"}
       <footer>
-        <button type="button" onclick={openIdentitySettings}><Settings size={13} />{participant.kind === "local_user" ? t("chat.organization.openProfileSettings") : t("chat.organization.openAgentSettings")}</button>
+        <button type="button" onclick={() => openIdentitySettings(close)}><Settings size={13} />{participant.kind === "local_user" ? t("chat.organization.openProfileSettings") : t("chat.organization.openAgentSettings")}</button>
       </footer>
     {/if}
-  </div>
-{/if}
+  {/snippet}
+</ChatIdentityPopover>
 
 <style>
-  .identity-trigger { min-width:0; color:inherit; text-align:left; }
-  .identity-trigger:focus-visible { border-radius:0.25rem; outline:2px solid var(--ring); outline-offset:2px; }
-  .avatar-trigger { display:grid; border-radius:22%; }
-  .name-trigger { overflow:hidden; font:inherit; font-weight:inherit; text-overflow:ellipsis; white-space:nowrap; }
-  .name-trigger:hover,.name-trigger[aria-expanded="true"] { color:color-mix(in srgb,var(--primary) 72%,var(--foreground)); }
-  .mention-trigger { display:inline; border-radius:0.28rem; background:color-mix(in srgb,var(--primary) 14%,transparent); padding:0.05em 0.22em; color:color-mix(in srgb,var(--primary) 76%,var(--foreground)); font:inherit; font-weight:650; line-height:inherit; box-decoration-break:clone; -webkit-box-decoration-break:clone; }
-  .mention-trigger:hover,.mention-trigger[aria-expanded="true"] { background:color-mix(in srgb,var(--primary) 23%,transparent); color:var(--foreground); }
-  .identity-card { position:fixed; z-index:140; max-height:calc(100vh - 1rem); overflow:auto; overscroll-behavior:contain; }
-  .identity-header { display:grid; grid-template-columns:40px minmax(0,1fr); align-items:center; gap:0.65rem; padding:0.75rem 0.8rem 0.4rem; }
-  .identity-heading { display:grid; min-width:0; }
-  .identity-name-line { display:flex; min-width:0; align-items:center; gap:0.38rem; }
-  .identity-heading strong { overflow:hidden; font-size:calc(0.9rem * var(--type-scale)); font-weight:650; line-height:1.2rem; text-overflow:ellipsis; white-space:nowrap; }
-  .identity-heading small { overflow:hidden; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); text-overflow:ellipsis; white-space:nowrap; }
   .identity-status-dot { width:0.42rem; height:0.42rem; flex:0 0 auto; border-radius:999px; background:var(--status-tentative); }
   .identity-status-dot.available { background:var(--action-confirm-signal); }
-  .identity-body { display:grid; gap:0.65rem; padding:0.3rem 0.8rem 0.7rem; }
-  .identity-description { overflow-wrap:anywhere; font-size:var(--panel-font-size); line-height:1.1rem; }
   .identity-settings-summary { display:grid; min-width:0; gap:0.18rem; }
   .identity-settings-label { color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
   .identity-model-row { display:flex; min-width:0; align-items:center; gap:0.3rem; color:var(--foreground); font-size:var(--panel-font-size); }
@@ -462,8 +273,4 @@
   .identity-context { display:grid; min-width:0; gap:0.22rem; font-size:var(--panel-font-size); }
   .identity-context small { color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
   .identity-context-pending { color:var(--muted-foreground); }
-  footer { display:flex; justify-content:flex-end; padding:0.25rem 0.65rem 0.5rem; }
-  footer button { display:inline-flex; min-height:1.75rem; align-items:center; gap:0.35rem; border-radius:var(--floating-item-radius); padding:0.25rem 0.45rem; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
-  footer button:hover,footer button:focus-visible { background:var(--accent); color:var(--foreground); }
-  @media (forced-colors:active) { .identity-card { border-color:CanvasText; } }
 </style>

@@ -16,12 +16,12 @@ use crate::keys::SpaceKeys;
 use crate::outbox::Outbox;
 use crate::writer::{MemoryKeyStore, SuccessorPlan, SyncKey, SyncKeyStore, create_writer};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::key_wrap::is_envelope;
 use ganbaru_sync::Engine;
 use ganbaru_sync_contracts::{
     DeviceKeyPair, DeviceKind, EncryptionKeyPair, ProposalRejection, RecoverySeed, SpaceId,
     VersionVector,
 };
+use ganbaru_sync_network::key_wrap::is_envelope;
 
 const PHONE_ID: &str = "d-epmsnbnrabc7cgj1hd14bj41dhec769e";
 const PHONE_SEED: u8 = 30;

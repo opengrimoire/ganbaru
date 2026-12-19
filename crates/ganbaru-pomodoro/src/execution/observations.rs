@@ -40,7 +40,6 @@ impl Session {
                     .run
                     .as_ref()
                     .is_some_and(|run| run.ended_at_ms.is_none())
-                    || context.platform != FocusPlatform::Desktop
                     || self.state.automatic_admission_suppressed
                 {
                     return Ok(expired || reconciled);
@@ -49,16 +48,26 @@ impl Session {
                     return Ok(expired || reconciled);
                 };
                 if self.state.dismissed_occurrence_id.as_deref() == Some(&commitment.occurrence_id)
-                    || !is_fresh_observation(activity, now_ms)
                 {
                     return Ok(expired || reconciled);
                 }
-                let boundary = self.state.last_transition_at_ms.max(commitment.start_ms);
-                if !crate::admission::automatic_start_allowed(
-                    boundary,
-                    activity.observed_at_ms,
-                    activity.idle_ms.and_then(|value| u64::try_from(value).ok()),
-                ) {
+                // Desktop needs input after the event began; on Android the open
+                // application is the presence evidence, so a due event starts while
+                // it is in the foreground and never from the background.
+                let present = match context.platform {
+                    FocusPlatform::Desktop => {
+                        is_fresh_observation(activity, now_ms)
+                            && crate::admission::automatic_start_allowed(
+                                self.state.last_transition_at_ms.max(commitment.start_ms),
+                                activity.observed_at_ms,
+                                activity.idle_ms.and_then(|value| u64::try_from(value).ok()),
+                            )
+                    }
+                    FocusPlatform::Android => {
+                        context.foreground && is_recent_observation(activity, now_ms)
+                    }
+                };
+                if !present {
                     return Ok(expired || reconciled);
                 }
                 let continuation = self.adjacent_continuation(commitment, now_ms)?;
@@ -553,9 +562,14 @@ impl Session {
     }
 }
 
-fn is_fresh_observation(activity: &FocusActivityObservation, now_ms: i64) -> bool {
+/// An observation taken no later than now and at most `ACTIVITY_OBSERVATION_MAX_AGE_MS` ago.
+fn is_recent_observation(activity: &FocusActivityObservation, now_ms: i64) -> bool {
     activity.observed_at_ms <= now_ms
         && now_ms.saturating_sub(activity.observed_at_ms) <= ACTIVITY_OBSERVATION_MAX_AGE_MS
+}
+
+fn is_fresh_observation(activity: &FocusActivityObservation, now_ms: i64) -> bool {
+    is_recent_observation(activity, now_ms)
         && activity
             .idle_ms
             .is_some_and(|idle| idle >= 0 && idle <= activity.observed_at_ms)

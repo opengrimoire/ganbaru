@@ -1,19 +1,21 @@
 //! Durable organizational messages: communication messages with their references and channel
-//! copies, and the references and post receipts read back from them.
+//! copies, and the post receipts read back from them.
 
 use super::super::common::{
     AttachmentSource, ScheduledPostIds, conversation_item_id, has_thread_eligible_mention,
-    insert_revision_attachments, json_object, message_revision_id, new_id, parse_participant_kind,
-    reply_thread_id, serialization_error, wire_participant_kind,
+    insert_revision_attachments, json_object, message_revision_id, new_id, reply_thread_id,
+    serialization_error, wire_participant_kind,
 };
-use super::super::reads::{read_active_or_latest_assignment, read_assignment, read_message};
+use super::super::message_reads::read_message;
+use super::super::reads::{read_active_or_latest_assignment, read_assignment};
 use super::super::{
     StoredPostMessageReceipt, i64_value, identifier_error, local_participant_id, persistence_error,
-    u64_value,
 };
+use crate::chat::space_guard::{ReferenceAudience, reference_audience_on};
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::ids::{MESSAGE_REFERENCE_ID_PREFIX, creator_id};
 use ganbaru_chat_contracts::models::*;
+use ganbaru_sync_contracts::chat_agents::is_person_participant_key;
 use ganbaru_sync_contracts::key_commits_to;
 use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
@@ -124,8 +126,14 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     .execute(&mut **transaction)
     .await
     .map_err(persistence_error)?;
+    let destination = ReferenceDestination {
+        revision_id: write.revision_id,
+        conversation_id: write.conversation_id,
+        invoked_agent_id: write.invoked_agent_id,
+        now: write.now,
+    };
     for (index, reference) in write.content.references.iter().enumerate() {
-        insert_message_reference(transaction, &write, &writer_id, reference, index).await?;
+        insert_message_reference(transaction, destination, &writer_id, reference, index).await?;
     }
     insert_revision_attachments(transaction, write.revision_id.as_str(), write.attachments).await?;
     sqlx::query("UPDATE chat_communication_messages SET current_revision_id = ? WHERE item_id = ?")
@@ -137,20 +145,52 @@ pub(in crate::chat::organization) async fn insert_communication_message(
     Ok(())
 }
 
-/// Writes `reference` of the message `write` posts at `ordinal`, under a key that commits to
-/// `writer_id`. A requested id that already commits to the writer is kept; any other id becomes
-/// the unique part of the minted key.
-async fn insert_message_reference(
+/// Records that reference `reference_key` names participant `participant_id`.
+async fn insert_participant_target(
     transaction: &mut Transaction<'_, Sqlite>,
-    write: &CommunicationMessageWrite<'_>,
+    reference_key: &str,
+    participant_id: &ChatParticipantId,
+) -> ChatResult<()> {
+    sqlx::query(
+        "INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
+         VALUES (?, ?)",
+    )
+    .bind(reference_key)
+    .bind(participant_id.as_str())
+    .execute(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    Ok(())
+}
+
+/// The revision a reference belongs to, with what checking its target needs.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::chat::organization) struct ReferenceDestination<'a> {
+    /// Revision that carries the reference.
+    pub(in crate::chat::organization) revision_id: &'a ChatMessageRevisionId,
+    /// Conversation the revision's message lives in.
+    pub(in crate::chat::organization) conversation_id: &'a ChatConversationId,
+    /// Agent the message starts or continues work for, whose reach a channel reference must
+    /// stay within.
+    pub(in crate::chat::organization) invoked_agent_id: Option<&'a ChatParticipantId>,
+    /// When the revision is written.
+    pub(in crate::chat::organization) now: &'a UtcTimestamp,
+}
+
+/// Writes `reference` of the revision `destination` names at `ordinal`, under a key that commits
+/// to `writer_id`. A requested id that already commits to the writer is kept; any other id
+/// becomes the unique part of the minted key.
+pub(in crate::chat::organization) async fn insert_message_reference(
+    transaction: &mut Transaction<'_, Sqlite>,
+    destination: ReferenceDestination<'_>,
     writer_id: &str,
     reference: &ChatMessageReference,
     ordinal: usize,
 ) -> ChatResult<()> {
-    let revision_id = write.revision_id;
-    let destination_conversation_id = write.conversation_id;
-    let invoked_agent_id = write.invoked_agent_id;
-    let now = write.now;
+    let revision_id = destination.revision_id;
+    let destination_conversation_id = destination.conversation_id;
+    let invoked_agent_id = destination.invoked_agent_id;
+    let now = destination.now;
     let metadata = reference.metadata();
     let requested = metadata.reference_id.as_str();
     let reference_key = if key_commits_to(requested, writer_id) {
@@ -164,6 +204,8 @@ async fn insert_message_reference(
         ChatMessageReference::WorkingFolder { .. } => "working_folder",
         ChatMessageReference::WorkspacePath { .. } => "workspace_path",
         ChatMessageReference::ExecutionEnvironment { .. } => "execution_environment",
+        ChatMessageReference::Task { .. } => "task",
+        ChatMessageReference::NotesPage { .. } => "notes_page",
     };
     sqlx::query(
         "INSERT INTO chat_message_references
@@ -189,6 +231,28 @@ async fn insert_message_reference(
             participant_id,
             participant_kind,
             ..
+        } if is_person_participant_key(participant_id.as_str()) => {
+            // A person mention needs no participant row, since people of a shared space are not
+            // participants on each other's devices; it must name someone who reads the
+            // conversation, and never an agent.
+            if *participant_kind == ChatParticipantKind::AiAgent {
+                return Err(ChatError::validation(
+                    "references",
+                    "Referenced participant identity is stale",
+                ));
+            }
+            crate::chat::shared_authors::require_conversation_reader_on(
+                transaction,
+                destination_conversation_id.as_str(),
+                participant_id.as_str(),
+            )
+            .await?;
+            insert_participant_target(transaction, &reference_key, participant_id).await?;
+        }
+        ChatMessageReference::Participant {
+            participant_id,
+            participant_kind,
+            ..
         } => {
             let stored_kind = sqlx::query_scalar::<_, String>(
                 "SELECT participant_kind FROM chat_participants WHERE id = ?",
@@ -206,15 +270,7 @@ async fn insert_message_reference(
                     "Referenced participant identity is stale",
                 ));
             }
-            sqlx::query(
-                "INSERT INTO chat_participant_reference_targets (reference_id, participant_id)
-                 VALUES (?, ?)",
-            )
-            .bind(reference_key.as_str())
-            .bind(participant_id.as_str())
-            .execute(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
+            insert_participant_target(transaction, &reference_key, participant_id).await?;
         }
         ChatMessageReference::Channel { channel_id, .. } => {
             let source = sqlx::query(
@@ -260,8 +316,20 @@ async fn insert_message_reference(
                         "An empty channel cannot be used as an assignment context source",
                     )
                 })?;
-            let audience_gap: i64 = sqlx::query_scalar(
-                "SELECT count(*)
+            // In a shared space every person reads the whole space and the spaces it descends
+            // from, so the space decides who reads the referenced channel. In the personal space
+            // the channel memberships decide.
+            let audience = reference_audience_on(
+                transaction,
+                destination_conversation_id.as_str(),
+                &source_conversation_id,
+            )
+            .await?;
+            let audience_gap: i64 = match audience {
+                ReferenceAudience::Reached => 0,
+                ReferenceAudience::Outside => 1,
+                ReferenceAudience::Personal => sqlx::query_scalar(
+                    "SELECT count(*)
                  FROM chat_conversation_memberships destination
                  JOIN chat_participants participant ON participant.id = destination.participant_id
                  LEFT JOIN chat_agent_channel_memberships destination_ai
@@ -293,12 +361,13 @@ async fn insert_message_reference(
                          )
                        )
                    )",
-            )
-            .bind(destination_conversation_id.as_str())
-            .bind(&source_conversation_id)
-            .fetch_one(&mut **transaction)
-            .await
-            .map_err(persistence_error)?;
+                )
+                .bind(destination_conversation_id.as_str())
+                .bind(&source_conversation_id)
+                .fetch_one(&mut **transaction)
+                .await
+                .map_err(persistence_error)?,
+            };
             if audience_gap > 0 {
                 return Err(ChatError::new(
                     ChatErrorCode::Conflict,
@@ -471,8 +540,78 @@ async fn insert_message_reference(
             .await
             .map_err(persistence_error)?;
         }
+        ChatMessageReference::Task { task_id, .. } => {
+            require_destination_project_row(
+                transaction,
+                destination_conversation_id,
+                "SELECT project_id FROM project_tasks WHERE id = ? AND archived_at IS NULL",
+                task_id.as_str(),
+                "Referenced task was not found in the conversation project",
+            )
+            .await?;
+            sqlx::query(
+                "INSERT INTO chat_task_reference_targets (reference_id, task_id) VALUES (?, ?)",
+            )
+            .bind(reference_key.as_str())
+            .bind(task_id.as_str())
+            .execute(&mut **transaction)
+            .await
+            .map_err(persistence_error)?;
+        }
+        ChatMessageReference::NotesPage { page_id, .. } => {
+            require_destination_project_row(
+                transaction,
+                destination_conversation_id,
+                "SELECT project_id FROM notes_pages WHERE id = ? AND in_trash = 0",
+                page_id.as_str(),
+                "Referenced page was not found in the conversation project",
+            )
+            .await?;
+            sqlx::query(
+                "INSERT INTO chat_notes_page_reference_targets (reference_id, page_id)
+                 VALUES (?, ?)",
+            )
+            .bind(reference_key.as_str())
+            .bind(page_id.as_str())
+            .execute(&mut **transaction)
+            .await
+            .map_err(persistence_error)?;
+        }
     }
     Ok(())
+}
+
+/// Refuses a reference to a project row unless `project_query`, which selects the row's project
+/// by `key`, finds it in the project of `destination_conversation_id`. A conversation with no
+/// project, such as a direct conversation, accepts a row of any project; the space guard
+/// decides whether its readers may see it.
+async fn require_destination_project_row(
+    transaction: &mut Transaction<'_, Sqlite>,
+    destination_conversation_id: &ChatConversationId,
+    project_query: &'static str,
+    key: &str,
+    refusal: &'static str,
+) -> ChatResult<()> {
+    let row_project = sqlx::query_scalar::<_, Option<String>>(project_query)
+        .bind(key)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(persistence_error)?
+        .ok_or_else(|| ChatError::validation("references", refusal))?;
+    let destination_project = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT project_id FROM chat_conversations WHERE id = ?",
+    )
+    .bind(destination_conversation_id.as_str())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(persistence_error)?
+    .flatten();
+    match destination_project {
+        Some(project) if row_project.as_deref() != Some(project.as_str()) => {
+            Err(ChatError::validation("references", refusal))
+        }
+        _ => Ok(()),
+    }
 }
 
 async fn require_destination_project_folder(
@@ -581,160 +720,6 @@ pub(in crate::chat::organization) async fn next_item_order_key(
         reply_thread_id.map(ChatReplyThreadId::as_str),
     )
     .await
-}
-
-pub(in crate::chat::organization) async fn read_message_references(
-    pool: &SqlitePool,
-    revision_id: &ChatMessageRevisionId,
-) -> ChatResult<Vec<ChatMessageReference>> {
-    let rows = sqlx::query(
-        "SELECT id, reference_kind, label_snapshot, plain_text_projection,
-                start_offset, end_offset
-         FROM chat_message_references WHERE message_revision_id = ?
-         ORDER BY ordinal",
-    )
-    .bind(revision_id.as_str())
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?;
-    let mut references = Vec::with_capacity(rows.len());
-    for row in rows {
-        let reference_id =
-            ChatMessageReferenceId::new(row.try_get::<String, _>("id").map_err(persistence_error)?)
-                .map_err(identifier_error)?;
-        let metadata = ChatReferenceMetadata {
-            reference_id: reference_id.clone(),
-            label_snapshot: row.try_get("label_snapshot").map_err(persistence_error)?,
-            start_offset: u64_value(row.try_get("start_offset").map_err(persistence_error)?)?,
-            end_offset: u64_value(row.try_get("end_offset").map_err(persistence_error)?)?,
-            plain_text_projection: row
-                .try_get("plain_text_projection")
-                .map_err(persistence_error)?,
-        };
-        let reference_kind: String = row.try_get("reference_kind").map_err(persistence_error)?;
-        let reference = match reference_kind.as_str() {
-            "participant" => {
-                // A mention can outlive its target when a linked device deletes a named agent
-                // concurrently. Only named agents are ever deleted, so a missing target is one.
-                let target = sqlx::query(
-                    "SELECT target.participant_id,
-                            coalesce(participant.participant_kind, 'ai_agent') AS participant_kind
-                     FROM chat_participant_reference_targets target
-                     LEFT JOIN chat_participants participant
-                       ON participant.id = target.participant_id
-                     WHERE target.reference_id = ?",
-                )
-                .bind(reference_id.as_str())
-                .fetch_one(pool)
-                .await
-                .map_err(persistence_error)?;
-                ChatMessageReference::Participant {
-                    metadata,
-                    participant_id: ChatParticipantId::new(
-                        target
-                            .try_get::<String, _>("participant_id")
-                            .map_err(persistence_error)?,
-                    )
-                    .map_err(identifier_error)?,
-                    participant_kind: parse_participant_kind(
-                        &target
-                            .try_get::<String, _>("participant_kind")
-                            .map_err(persistence_error)?,
-                    )?,
-                }
-            }
-            "channel" => {
-                let channel_id: String = sqlx::query_scalar(
-                    "SELECT channel_id FROM chat_channel_reference_targets
-                     WHERE reference_id = ?",
-                )
-                .bind(reference_id.as_str())
-                .fetch_one(pool)
-                .await
-                .map_err(persistence_error)?;
-                ChatMessageReference::Channel {
-                    metadata,
-                    channel_id: ChatChannelId::new(channel_id).map_err(identifier_error)?,
-                }
-            }
-            "working_folder" => {
-                let folder_id: String = sqlx::query_scalar(
-                    "SELECT working_folder_id FROM chat_working_folder_reference_targets
-                     WHERE reference_id = ?",
-                )
-                .bind(reference_id.as_str())
-                .fetch_one(pool)
-                .await
-                .map_err(persistence_error)?;
-                ChatMessageReference::WorkingFolder {
-                    metadata,
-                    working_folder_id: ProjectWorkingFolderId::new(folder_id)
-                        .map_err(identifier_error)?,
-                }
-            }
-            "workspace_path" => {
-                let target = sqlx::query(
-                    "SELECT working_folder_id, path_kind, relative_path
-                     FROM chat_workspace_path_reference_targets WHERE reference_id = ?",
-                )
-                .bind(reference_id.as_str())
-                .fetch_one(pool)
-                .await
-                .map_err(persistence_error)?;
-                let path_kind = match target
-                    .try_get::<String, _>("path_kind")
-                    .map_err(persistence_error)?
-                    .as_str()
-                {
-                    "file" => ChatWorkspacePathKind::File,
-                    "folder" => ChatWorkspacePathKind::Folder,
-                    _ => {
-                        return Err(ChatError::new(
-                            ChatErrorCode::Persistence,
-                            "Stored workspace path kind is invalid",
-                            false,
-                        ));
-                    }
-                };
-                ChatMessageReference::WorkspacePath {
-                    metadata,
-                    working_folder_id: ProjectWorkingFolderId::new(
-                        target
-                            .try_get::<String, _>("working_folder_id")
-                            .map_err(persistence_error)?,
-                    )
-                    .map_err(identifier_error)?,
-                    path_kind,
-                    relative_path: target.try_get("relative_path").map_err(persistence_error)?,
-                }
-            }
-            "execution_environment" => {
-                let environment_id: String = sqlx::query_scalar(
-                    "SELECT execution_environment_id
-                     FROM chat_execution_environment_reference_targets
-                     WHERE reference_id = ?",
-                )
-                .bind(reference_id.as_str())
-                .fetch_one(pool)
-                .await
-                .map_err(persistence_error)?;
-                ChatMessageReference::ExecutionEnvironment {
-                    metadata,
-                    execution_environment_id: ChatExecutionEnvironmentId::new(environment_id)
-                        .map_err(identifier_error)?,
-                }
-            }
-            _ => {
-                return Err(ChatError::new(
-                    ChatErrorCode::Persistence,
-                    "Stored message reference kind is invalid",
-                    false,
-                ));
-            }
-        };
-        references.push(reference);
-    }
-    Ok(references)
 }
 
 pub(in crate::chat::organization) async fn read_post_receipt(

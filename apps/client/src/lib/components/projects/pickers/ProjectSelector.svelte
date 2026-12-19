@@ -5,31 +5,32 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectPickerPanels from "./ProjectPickerPanels.svelte";
   import ProjectPickerMobileDialog from "./ProjectPickerMobileDialog.svelte";
+  import TapTooltip from "$lib/components/ui/TapTooltip.svelte";
   import type { Project } from "$lib/projects/types";
 
   let {
     selectedProjectId = undefined,
     disabled = false,
+    readOnly = false,
+    triggerClass = undefined,
     mobileLayout = false,
     onSelect,
-    onCreate = undefined,
   }: {
     selectedProjectId?: string;
     disabled?: boolean;
+    /** Shows the selected project's name instead of opening the picker: on hover, or on a tap in the touch layout. */
+    readOnly?: boolean;
+    triggerClass?: string;
     mobileLayout?: boolean;
     onSelect: (projectId: string | undefined) => void;
-    /** Receives a project created from the picker instead of `onSelect`. */
-    onCreate?: (projectId: string) => void;
   } = $props();
 
   const projects = useProjects();
   const { t } = getLocalization();
-  const PROJECT_ICON_SIZE = 18;
-  const PROJECT_EMOJI_SCALE = 0.82;
-  const PROJECT_ICON_STROKE_WIDTH = 1.5;
+  const ICON_SIZE = 18;
   const EMPTY_ICON_STROKE_WIDTH = 1.6;
   const PANEL_MIN_WIDTH = 202;
   const PANEL_MAX_WIDTH = 259;
@@ -43,6 +44,7 @@
   }
 
   let open = $state(false);
+  let nameShown = $state(false);
   let search = $state("");
   let rootEl: HTMLDivElement | undefined = $state();
   let triggerEl: HTMLButtonElement | undefined = $state();
@@ -55,7 +57,7 @@
 
   const pickerTitle = $derived.by(() => {
     if (!selectedProject) return t("calendar.eventPanel.projectPlaceholder");
-    return selectedGroup ? `${selectedProject.name}, ${selectedGroup.name}` : selectedProject.name;
+    return selectedGroup ? `${selectedGroup.name} → ${selectedProject.name}` : selectedProject.name;
   });
 
   onMount(() => {
@@ -167,8 +169,7 @@
   }
 
   async function handleProjectCreated(projectId: string | null): Promise<void> {
-    if (projectId && onCreate) onCreate(projectId);
-    else onSelect(projectId ?? undefined);
+    onSelect(projectId ?? undefined);
     closeDropdown();
   }
 
@@ -191,27 +192,30 @@
       "event-identity-trigger",
       mobileLayout ? "min-h-12 min-w-12 rounded-xl active:bg-accent" : "size-4.5 rounded-sm",
       disabled && "cursor-not-allowed opacity-60",
+      readOnly && "cursor-default",
+      triggerClass,
     )}
     title={pickerTitle}
     aria-label={pickerTitle}
-    aria-haspopup="dialog"
-    aria-expanded={open}
+    aria-haspopup={readOnly ? undefined : "dialog"}
+    aria-expanded={readOnly ? undefined : open}
     data-app-tooltip-focus-disabled="true"
     onclick={() => {
-      if (!disabled) toggleDropdown();
+      if (disabled) return;
+      if (!readOnly) toggleDropdown();
+      else if (mobileLayout) nameShown = true;
     }}
   >
     {#if selectedProject}
-      <ProjectIcon
-        name={selectedProject.icon}
-        size={PROJECT_ICON_SIZE}
-        strokeWidth={PROJECT_ICON_STROKE_WIDTH}
-        emojiScale={PROJECT_EMOJI_SCALE}
-      />
+      <ProjectAvatar place={selectedProject} size={ICON_SIZE} />
     {:else}
-      <SquareDashedPlus size={PROJECT_ICON_SIZE} strokeWidth={EMPTY_ICON_STROKE_WIDTH} />
+      <SquareDashedPlus size={ICON_SIZE} strokeWidth={EMPTY_ICON_STROKE_WIDTH} />
     {/if}
   </button>
+
+  {#if nameShown && triggerEl}
+    <TapTooltip anchor={triggerEl} text={pickerTitle} onClose={() => { nameShown = false; }} />
+  {/if}
 
   {#if open}
     {#if mobileLayout}

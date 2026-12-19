@@ -53,7 +53,7 @@ impl CoordinatorListener {
         let ipv6 = match bind(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port))) {
             Ok(listener) => Some(listener),
             Err(error) => {
-                eprintln!("vault handoff coordinator listens on IPv4 only: {error}");
+                eprintln!("sync coordinator listens on IPv4 only: {error}");
                 None
             }
         };

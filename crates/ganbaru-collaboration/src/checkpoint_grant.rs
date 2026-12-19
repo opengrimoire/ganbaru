@@ -20,7 +20,7 @@ use ganbaru_sync_contracts::ids::ID_BYTES;
 use ganbaru_sync_contracts::mailbox::{MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{CodecError, DevicePublicKey, SpaceId};
 
-const CHECKPOINT_GRANT_VERSION: u8 = 1;
+pub(crate) const CHECKPOINT_GRANT_VERSION: u8 = 1;
 /// Bytes of a relay locator, a fetch secret, and a checkpoint digest.
 pub const CHECKPOINT_GRANT_FIELD_BYTES: usize = 32;
 /// Exact length of an encoded checkpoint grant.

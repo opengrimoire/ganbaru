@@ -58,7 +58,7 @@ export interface ThemeRow {
   seed_icon_label: "light" | "dark";
   created_at_ms: number;
   updated_at_ms: number;
-  /** Whether concurrent saves on linked devices left content versions to choose from. */
+  /** Whether concurrent saves on enrolled devices left content versions to choose from. */
   has_conflict: boolean;
 }
 
@@ -168,7 +168,7 @@ export async function deleteTheme(id: string): Promise<void> {
  * dismissal. Used by the editor Save and the JSON-paste replace path.
  *
  * A save that changes nothing writes nothing, so it does not replicate
- * to linked devices or open a conflict there.
+ * to enrolled devices or open a conflict there.
  */
 export async function replaceThemeContent(write: UserThemeWrite): Promise<void> {
   await invoke<void>("themes_replace_content", {
@@ -341,12 +341,12 @@ async function invokeConflict<T>(command: string, args: Record<string, unknown>)
   }
 }
 
-/** Reads the content versions that concurrent saves on linked devices left on a theme. */
+/** Reads the content versions that concurrent saves on enrolled devices left on a theme. */
 export async function getThemeConflict(id: string): Promise<ThemeConflict> {
   return mapThemeConflict(await invokeConflict<unknown>("themes_conflict", { id }));
 }
 
-/** Resolves a theme's content conflict on every linked device and returns the theme as it now stands. */
+/** Resolves a theme's content conflict on every enrolled device and returns the theme as it now stands. */
 export async function resolveThemeConflict(resolution: ThemeConflictResolution): Promise<UserThemeRead> {
   return sortedRead(await invokeConflict<UserThemeRead>("themes_resolve_conflict", { resolution }));
 }

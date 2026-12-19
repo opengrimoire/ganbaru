@@ -5,6 +5,7 @@
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import ProjectPickerPanels from "$lib/components/projects/pickers/ProjectPickerPanels.svelte";
+  import SharedWithMeSection from "$lib/components/sharing/SharedWithMeSection.svelte";
 
   let {
     selectedProjectId,
@@ -42,8 +43,19 @@
     onProjectSelected();
   }
 
+  /** Opens a project shared with the person from the list after the groups. */
+  async function openSharedProject(projectId: string): Promise<void> {
+    try {
+      await projects.selectProject(projectId);
+    } catch (error: unknown) {
+      console.error("Failed to select a shared project from the navigator", error);
+      return;
+    }
+    if (projects.selectedProjectId === projectId) onProjectSelected();
+  }
+
   function openProjectInNewTab(project: Project, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("project", { kind: "projects", projectId: project.id, item: null }, intent);
+    tabs.openLocation({ kind: "projects", projectId: project.id, item: null }, intent);
     if (!intent.background) onClose?.();
   }
 </script>
@@ -69,4 +81,14 @@
   {mobileLayout}
   {initialMobileGroupId}
   {onClose}
-/>
+>
+  {#snippet groupsFooter()}
+    <div class="explorer-sidebar mt-1 px-1 empty:hidden" style="background: transparent" data-project-navigator-shared>
+      <SharedWithMeSection
+        kinds={["project"]}
+        isHere={(row) => Boolean(projects.projectById(row.rootKey))}
+        onOpen={(row) => void openSharedProject(row.rootKey)}
+      />
+    </div>
+  {/snippet}
+</ProjectPickerPanels>

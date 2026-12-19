@@ -27,20 +27,28 @@ describe("server lines", () => {
     ]);
   });
 
-  it("explains an incompatible relay once, without repeating the problem", () => {
-    const lines = syncServerLines(t, {
+  it("names the older side when the relay answers with another protocol version", () => {
+    const older = syncServerLines(t, {
       ...relay,
-      probe: { protocolVersion: 2, compatible: false, problem: "incompatible" },
+      probe: { protocolVersion: 0, compatible: false, problem: "relayNeedsUpdate" },
     });
-    expect(lines.slice(2)).toEqual(["Reachable, but it uses protocol version 2. Update Ganbaru or the relay."]);
+    expect(older.slice(2)).toEqual([
+      "Reachable, protocol version 0",
+      "Your server needs an update to sync with this version of Ganbaru.",
+    ]);
+    const newer = syncServerLines(t, {
+      ...relay,
+      probe: { protocolVersion: 2, compatible: false, problem: "deviceNeedsUpdate" },
+    });
+    expect(newer.slice(3)).toEqual(["This device needs an update to sync with your server."]);
   });
 
-  it("calls a relay incompatible when it refuses the protocol without naming a version", () => {
+  it("names the older side once when the relay refuses the protocol without naming a version", () => {
     const lines = syncServerLines(t, {
       ...relay,
-      probe: { protocolVersion: null, compatible: false, problem: "incompatible" },
+      probe: { protocolVersion: null, compatible: false, problem: "relayNeedsUpdate" },
     });
-    expect(lines.slice(2)).toEqual(["The relay uses another protocol version. Update Ganbaru or the relay."]);
+    expect(lines.slice(2)).toEqual(["Your server needs an update to sync with this version of Ganbaru."]);
   });
 
   it("adds the localized reason when the relay did not answer", () => {

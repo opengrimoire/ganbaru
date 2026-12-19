@@ -9,12 +9,12 @@ use crate::relay::{MAX_RELAYED_PROPOSAL_AGE_MS, relay_timely};
 use crate::tests::exchange::flood::ManualClock;
 use crate::tests::exchange::handover::{enroll_mobile, enroll_mobile_at};
 use crate::tests::exchange::seeded_device;
-use ganbaru_handoff::protocol::relay::{MAX_RELAY_PROPOSAL_PAGE, MAX_RELAY_PROPOSAL_POSITION};
 use ganbaru_server::limits::SourceKey;
 use ganbaru_server::store::ProposalDepositor;
 use ganbaru_sync_contracts::mailbox::MAILBOX_CLOCK_TOLERANCE_MS;
 use ganbaru_sync_contracts::relay::MAX_RELAY_PROPOSAL_BYTES;
 use ganbaru_sync_contracts::{RelayProposalBody, RelayProposalRecord, SpaceId};
+use ganbaru_sync_network::protocol::relay::{MAX_RELAY_PROPOSAL_PAGE, MAX_RELAY_PROPOSAL_POSITION};
 use std::net::{IpAddr, Ipv4Addr};
 
 const NO_LIMITS: (usize, u32) = (MAX_EXCHANGE_BYTES, UNMETERED_MAX_ASSET_BYTES);

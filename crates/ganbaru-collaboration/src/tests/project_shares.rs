@@ -34,9 +34,9 @@ const PERSONAL: u8 = 1;
 /// parents loop. In `project-b`: page `page-b`.
 async fn insert_projects(pool: &SqlitePool) {
     sqlx::raw_sql(
-        "INSERT INTO projects (id, name, icon) VALUES
-            ('project-a', 'Project A', 'lucide:folder'),
-            ('project-b', 'Project B', 'lucide:folder');
+        "INSERT INTO projects (id, name) VALUES
+            ('project-a', 'Project A'),
+            ('project-b', 'Project B');
          INSERT INTO notes_folders (id, project_id, name) VALUES ('folder-a', 'project-a', 'Research');
          INSERT INTO notes_pages (id, parent_type, folder_id, title)
          VALUES ('page-top', 'workspace', 'folder-a', 'Plan');

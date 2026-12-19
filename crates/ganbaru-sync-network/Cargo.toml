@@ -1,0 +1,33 @@
+[package]
+name = "ganbaru-sync-network"
+version = "0.1.0"
+description = "Ganbaru LAN sync network protocol, device pairing state, DNS-SD discovery records, and Linux firewall authorization for enrolled devices and the coordinator"
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+test-support = []
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true }
+ganbaru-atomic-files = { workspace = true }
+ganbaru-contacts = { workspace = true }
+ganbaru-sync-contracts = { workspace = true }
+qrcode = { workspace = true }
+quircs = { workspace = true }
+rcgen = { workspace = true }
+ring = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }

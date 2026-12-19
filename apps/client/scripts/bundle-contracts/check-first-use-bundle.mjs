@@ -2,12 +2,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertBaselinePathsExist, baselineEntries, clientFileSystem } from "./baseline-paths.mjs";
+import { evaluateByteBudgets, readByteBudgets } from "./byte-budgets.mjs";
 import { staticChunkCycleFailures } from "./chunk-cycles.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const clientDir = path.resolve(scriptDir, "..", "..");
-const metadataPath = path.join(clientDir, "dist", "first-use-bundle-metadata.json");
+const outputDir = path.join(clientDir, "dist");
+const metadataPath = path.join(outputDir, "first-use-bundle-metadata.json");
 const baselinePath = path.join(scriptDir, "baselines", "first-use.json");
+const byteBudgetNames = ["entry", "app"];
 
 async function readJson(filePath) {
   try {
@@ -49,6 +52,7 @@ function readChunks(metadata) {
     return {
       fileName: requireString(chunk.fileName, `bundle chunk ${index} fileName`),
       isEntry: chunk.isEntry === true,
+      facadeModuleId: typeof chunk.facadeModuleId === "string" ? chunk.facadeModuleId : null,
       imports: requireStringArray(chunk.imports, `bundle chunk ${index} imports`),
       dynamicImports: requireStringArray(
         chunk.dynamicImports,
@@ -300,6 +304,7 @@ function readBaseline(value) {
       root.forbiddenModuleSubstrings,
       "baseline forbiddenModuleSubstrings",
     ),
+    byteBudgets: readByteBudgets(root.byteBudgets, byteBudgetNames, "first-use bundle"),
   };
 }
 
@@ -354,6 +359,9 @@ function baselinePathEntries(baseline) {
     ),
     ...baselineEntries("forbiddenEntryModules", baseline.forbiddenEntryModules, "exact"),
     ...baselineEntries("forbiddenModuleSubstrings", baseline.forbiddenModuleSubstrings, "pattern"),
+    ...baseline.byteBudgets.flatMap((budget) => (
+      baselineEntries(`byteBudgets ${budget.name} roots`, budget.roots, "exact")
+    )),
   ];
 }
 
@@ -600,6 +608,9 @@ for (const substring of baseline.forbiddenModuleSubstrings) {
   }
 }
 
+const byteBudgetResult = evaluateByteBudgets(baseline.byteBudgets, chunks, outputDir, "desktop");
+failures.push(...byteBudgetResult.failures);
+
 if (failures.length > 0) {
   throw new Error(`first-use bundle contract failed:\n${failures.map((failure) => `* ${failure}`).join("\n")}`);
 }
@@ -677,4 +688,5 @@ console.log(JSON.stringify({
   },
   forbiddenEntryModules: baseline.forbiddenEntryModules,
   forbiddenModuleSubstrings: baseline.forbiddenModuleSubstrings,
+  byteBudgets: byteBudgetResult.measured,
 }, null, 2));

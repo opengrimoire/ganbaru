@@ -3,9 +3,9 @@
 
 use super::{TempDir, access, admin, claim_with, claimed_store, code_of, space_id};
 use crate::store::{AdminChange, MAX_RELAY_HEADS, RelayStore, RetentionPolicy, StoreResult};
-use ganbaru_handoff::protocol::relay::{RelayRefusalCode, RelaySetupToken};
 use ganbaru_sync_contracts::relay::{RELAY_HEAD_MAGIC, RELAY_HEAD_VERSION, RELAY_NONCE_BYTES};
 use ganbaru_sync_contracts::{AdminKeyPair, RelayHeadId, RelayHeadRecord, SpaceId};
+use ganbaru_sync_network::protocol::relay::{RelayRefusalCode, RelaySetupToken};
 
 pub(super) fn head_id(id: u32) -> RelayHeadId {
     let mut bytes = [0u8; 32];
@@ -139,7 +139,7 @@ async fn invariant_8_a_new_epoch_a_wipe_and_a_repair_remove_every_head() {
         Some(AdminChange::RelayEpochRepair {
             epoch: 1,
             access_key: access(&space, 1).public_key(),
-            direction: ganbaru_handoff::protocol::relay::RelayRepairDirection::Keep,
+            direction: ganbaru_sync_network::protocol::relay::RelayRepairDirection::Keep,
             entry: None,
             revoked_through: 0,
         }),

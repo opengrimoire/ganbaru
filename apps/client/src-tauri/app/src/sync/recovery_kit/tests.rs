@@ -1,5 +1,5 @@
 use super::*;
-use crate::vault::handoff::transport::tests::TestDirectory;
+use crate::sync::lan::transport::tests::TestDirectory;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
 use ganbaru_sync_contracts::{AdminKeyPair, DeviceKeyPair};
@@ -27,8 +27,36 @@ fn keys() -> Arc<dyn SyncKeyStore> {
 }
 
 #[tokio::test]
-async fn an_unlinked_recovery_kit_is_kept_for_the_first_charter_once_confirmed() {
-    let directory = TestDirectory::new("recovery-kit-unlinked");
+async fn a_named_vault_without_a_sync_space_reads_and_creates_its_kit() {
+    let directory = TestDirectory::new("recovery-kit-named");
+    let registry = DatabasePoolRegistry::default();
+    let pool = vault(&registry, &directory).await;
+    let mut conn = pool.acquire().await.expect("connection");
+    let keys = keys();
+    let person = PersonKeyPair::from_seed(&[7; 32]).expect("person key");
+    sqlx::query(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, ?, '2026-01-01T00:00:00Z')",
+    )
+    .bind(person.public_key().to_text())
+    .execute(&mut *conn)
+    .await
+    .expect("name the profile");
+
+    let empty = state(&mut conn, &keys, VAULT_ID).await.expect("state");
+    assert!(!empty.stored && empty.pending.is_none());
+    create(&mut conn, &keys, VAULT_ID, NOW_MS)
+        .await
+        .expect("create");
+    let space = ganbaru_sync_replica::backup::seal_keys::space_state(&mut conn, VAULT_ID)
+        .await
+        .expect("a backup reads the vault too");
+    assert!(space.is_none());
+}
+
+#[tokio::test]
+async fn an_unsynced_recovery_kit_is_kept_for_the_first_charter_once_confirmed() {
+    let directory = TestDirectory::new("recovery-kit-unsynced");
     let registry = DatabasePoolRegistry::default();
     let pool = vault(&registry, &directory).await;
     let mut conn = pool.acquire().await.expect("connection");
@@ -180,7 +208,7 @@ async fn a_recovery_kit_is_created_only_before_the_vault_has_a_sync_space() {
     let founded = state(&mut conn, &keys, VAULT_ID).await.expect("state");
     assert!(
         founded.pending.expect("the kit waits to be saved").active,
-        "the charter names the kit created before the first link"
+        "the charter names the kit created before the first enrollment"
     );
     drop(conn);
     registry.close_all().await.expect("close pools");
@@ -197,7 +225,7 @@ fn pending_recovery_kit_serializes_the_code() {
     assert!(json["qr"].is_object());
 }
 
-/// A vault with a sync space but no charter yet, and the founding inputs of its first link.
+/// A vault with a sync space but no charter yet, and the founding inputs of its first enrollment.
 async fn unfounded_space(
     conn: &mut SqliteConnection,
 ) -> (ganbaru_sync::SpaceContext, PersonKeyPair) {
@@ -221,7 +249,7 @@ async fn unfounded_space(
     (ctx, person)
 }
 
-/// Founds the charter as the first link does, naming the kit `recovery`.
+/// Founds the charter as the first enrollment does, naming the kit `recovery`.
 async fn found(
     conn: &mut SqliteConnection,
     ctx: &ganbaru_sync::SpaceContext,
@@ -272,7 +300,7 @@ async fn a_kit_created_as_the_first_link_founds_keeps_the_kit_the_charter_names(
         .expect("read")
         .expect("the kit keys are kept");
 
-    // The first link founds with the kept kit between the two charter checks of a second
+    // The first enrollment founds with the kept kit between the two charter checks of a second
     // creation.
     let replaced = replace_seed(&mut conn, &keys, VAULT_ID)
         .await
@@ -309,7 +337,7 @@ async fn a_kit_the_first_link_founds_with_while_it_is_created_stays_waiting() {
     let keys = keys();
     let (ctx, person) = unfounded_space(&mut conn).await;
 
-    // Without kept keys, the first link founds with the seed that waits, which is already the
+    // Without kept keys, the first enrollment founds with the seed that waits, which is already the
     // one being created.
     let replaced = replace_seed(&mut conn, &keys, VAULT_ID)
         .await

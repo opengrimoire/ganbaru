@@ -5,6 +5,7 @@
   import MiniDatePicker from "$lib/components/ui/MiniDatePicker.svelte";
   import TimePicker from "$lib/components/ui/TimePicker.svelte";
   import PickerDialog from "$lib/components/ui/PickerDialog.svelte";
+  import SheetGrabber from "$lib/components/ui/SheetGrabber.svelte";
   import ClockTimePickerDialog from "$lib/components/ui/ClockTimePickerDialog.svelte";
   import EventColorPicker from "$lib/components/calendar/EventColorPicker.svelte";
   import CalendarScrollbar from "$lib/components/calendar/CalendarScrollbar.svelte";
@@ -119,6 +120,8 @@
     skipInlineDeleteConfirm = false,
     inlineEndEventConfirm = false,
     deletionOutcome,
+    deletionOutcomePending = false,
+    concealed = false,
     lockStartControls = false,
     openMusicSection = false,
     calendarIdentityEmail,
@@ -134,6 +137,7 @@
     onSurfaceStatusChange,
     gridEditing = false,
     revealEventId,
+    followsGrid = false,
   }: {
     mode: "create" | "edit";
     mobileLayout?: boolean;
@@ -141,6 +145,8 @@
     gridEditing?: boolean;
     /** Grid event the mobile sheet keeps visible above itself, which is the edited event or the new draft. */
     revealEventId?: string;
+    /** Whether the edited event moves with taps on the grid, so a swipe down or a grid scroll collapses the mobile sheet instead of closing it. */
+    followsGrid?: boolean;
     panelSessionKey?: number;
     start?: string;
     end?: string;
@@ -159,6 +165,10 @@
     skipInlineDeleteConfirm?: boolean;
     inlineEndEventConfirm?: boolean;
     deletionOutcome?: CalendarDeleteOutcome;
+    /** Whether the native preview has yet to say if deleting archives or deletes, so no guessed icon shows. */
+    deletionOutcomePending?: boolean;
+    /** Hides the panel at once while its save or deletion commits, keeping the draft mounted in case it fails. */
+    concealed?: boolean;
     lockStartControls?: boolean;
     openMusicSection?: boolean;
     calendarIdentityEmail?: string;
@@ -193,6 +203,8 @@
     onChange: () => onChange,
   });
   const controlsDisabled: boolean = $derived(readOnly || parked || session.savePending);
+  /** A read-only event still opens its pickers, sections, and tooltips to show its details, while nothing changes. */
+  const browsingReadOnly = $derived(readOnly && !parked && !session.savePending);
   const startControlsDisabled = $derived(controlsDisabled || lockStartControls);
   const deleteControlsDisabled = $derived(parked || session.savePending || (readOnly && !allowDeleteWhenReadOnly));
   const scopeControlsDisabled = $derived(parked || session.savePending || (readOnly && !allowDeleteWhenReadOnly));
@@ -227,22 +239,6 @@
     session.handleProjectSelect(projectId);
     if (changed && musicAssignmentsAvailable) void musicAssignments.adoptProjectMusicSnapshot(projectId);
   };
-
-  const handleProjectCreate = (projectId: string): void => {
-    const changed = session.projectId !== projectId;
-    session.handleProjectCreated(projectId);
-    if (changed && musicAssignmentsAvailable) void musicAssignments.adoptProjectMusicSnapshot(projectId);
-  };
-
-  /** Gives a project created from this panel the color of its first saved event. */
-  function adoptCreatedProjectColor(saved: PanelSaveData): void {
-    const color = session.createdProjectColorForSave(saved);
-    const project = projects.projectById(saved.projectId);
-    if (color === null || !project) return;
-    void projects.setProjectColor(project, color).catch((error) => {
-      console.error("set created project color failed", error);
-    });
-  }
 
   const musicAssignments = new EventPanelMusicAssignmentsController({
     available: musicAssignmentsAvailable,
@@ -288,7 +284,7 @@
     enabled: () => mobileLayout && !parked,
     shown: () => session.initialized && geometry.positionReady,
     sessionKey: () => panelSessionKey,
-    collapsible: () => mode === "create",
+    collapsible: () => mode === "create" || followsGrid,
     gridEditing: () => gridEditing,
     needsRoom: () => openSection !== null,
     panel: () => geometry.panelEl,
@@ -305,6 +301,13 @@
   const sheetCollapsed = $derived(sheet.lowered);
   /** Whether a tap on the summary strip opens the sheet again; while the event is edited on the grid it waits instead. */
   const sheetExpandable = $derived(sheet.collapsed && !gridEditing);
+
+  /** Opens the collapsed mobile sheet again, as a tap on its strip does; used when the user taps the edited event or draft on the grid; returns whether it opened. */
+  export function revealSheet(): boolean {
+    if (!sheetExpandable) return false;
+    sheet.raise("peek");
+    return true;
+  }
   const isDateTimeStacked = $derived(geometry.isDateTimeStacked);
 
   function isSectionEnabled(s: ToggleSection): boolean {
@@ -446,8 +449,19 @@
 
   function canExpandSection(s: Section): boolean {
     return !controlsDisabled
-      || (s === "meeting" && readOnly && !parked && !!showHeavySections)
+      || (browsingReadOnly && readOnlySectionHasDetails(s))
       || (s === "pomodoro" && !pomodoroControlsDisabled);
+  }
+
+  /** Whether a read-only section has details worth opening; an inactive one would only show defaults that do not apply. */
+  function readOnlySectionHasDetails(s: Section): boolean {
+    switch (s) {
+      case "meeting": return !!showHeavySections;
+      case "pomodoro": return session.pomodoroEnabled;
+      case "notifications": return session.notificationsEnabled;
+      case "repeat": return !!session.recurrence;
+      case "music": return true;
+    }
   }
 
   /** Label click: expand/collapse the details panel. */
@@ -633,7 +647,7 @@
    * Android before 11 reports the keyboard only after it has gone, so this keeps the open sheet solid while it catches
    * up instead of showing the calendar.
    */
-  const SHEET_SKIRT_SHADOW = "0 calc(var(--visual-viewport-full-height) - var(--keyboard-surface-height)) 0 0 var(--panel-bg)";
+  const SHEET_SKIRT_SHADOW = "0 var(--keyboard-skirt-height) 0 0 var(--panel-bg)";
   const panelPositionReady = $derived(geometry.positionReady && (!mobileLayout || sheet.ready));
 
 
@@ -711,7 +725,6 @@
     session.savePending = true;
     try {
       if (await onSave(data, s)) {
-        adoptCreatedProjectColor(data);
         musicAssignments.markMusicAssignmentsSaved();
       }
     } finally {
@@ -791,6 +804,7 @@
       "flex min-w-0 max-w-full items-center justify-center gap-1.5 rounded-none px-0 py-1.5",
       "text-foreground",
       disabledAffordanceClass(generalDisabledAffordance),
+      browsingReadOnly && "readonly-interactive cursor-default",
       extra,
     );
   }
@@ -844,13 +858,16 @@
           ? t("calendar.eventPanel.actionDelete")
           : t("calendar.eventPanel.actionRemove"),
   );
-  const armedDeleteLabel = $derived.by(() => {
-    const shortcut = formatShortcut("Mod + D");
+  /** Names the armed delete action; the touch sheet leaves out the keyboard shortcut. */
+  function armedDeleteText(shortcut?: string): string {
     if (deleteEndsEvent) return t("calendar.eventPanel.pressAgainToEndEvent", shortcut);
     if (deleteAction === "archive") return t("calendar.eventPanel.pressAgainToArchive", shortcut);
     if (deleteAction === "mixed") return t("calendar.eventPanel.pressAgainToRemove", shortcut);
     return t("calendar.eventPanel.pressAgainToDelete", shortcut);
-  });
+  }
+  const armedDeleteLabel = $derived(armedDeleteText(formatShortcut("Mod + D")));
+  const mobileArmedDeleteLabel = $derived(armedDeleteText());
+  const mobileDeleteArmed = $derived(actions.deleteArmed && (!deleteEndsEvent || inlineEndEventConfirm));
   let scopeFocusIndex = $state(0);
   let metadataFocusIndex = $state(0);
   const metadataItemCount = $derived(showHeavySections ? 3 : 2);
@@ -897,14 +914,14 @@
 
   function toggleTransparency() {
     if (controlsDisabled) return;
-      dateTime.resetInteraction();
+    dateTime.resetInteraction();
     session.transparency = session.transparency === "transparent" ? "opaque" : "transparent";
     session.emitChange();
   }
 
   function toggleVisibility() {
     if (controlsDisabled) return;
-      dateTime.resetInteraction();
+    dateTime.resetInteraction();
     session.visibility = session.visibility === "public" ? "private" : "public";
     session.emitChange();
   }
@@ -984,9 +1001,10 @@
     data-readonly={controlsDisabled || undefined}
     data-parked={parked || undefined}
     aria-hidden={parked || undefined}
+    inert={concealed || undefined}
     style:--sheet-room-duration="{SHEET_SECTION_SLIDE_MS}ms"
     style:--sheet-room-easing={SHEET_SECTION_SLIDE_CSS_EASING}
-    style="box-shadow: {sheetFramed ? `${PANEL_SHADOW}, ${SHEET_SKIRT_SHADOW}` : PANEL_SHADOW}; {parked ? parkedPanelStyle : activePanelStyle} background-color: var(--panel-bg); visibility: {session.initialized && panelPositionReady && !parked ? 'visible' : 'hidden'};"
+    style="box-shadow: {sheetFramed ? `${PANEL_SHADOW}, ${SHEET_SKIRT_SHADOW}` : PANEL_SHADOW}; {parked ? parkedPanelStyle : activePanelStyle} background-color: var(--panel-bg); visibility: {session.initialized && panelPositionReady && !parked && !concealed ? 'visible' : 'hidden'};"
     onclick={handlePanelClick}
     onkeydown={handlePanelArrowKeydown}
   >
@@ -1001,12 +1019,7 @@
       data-collapsed={sheetCollapsed || undefined}
       style="background-color: var(--panel-bg);"
     >
-      <div class="sheet-grabber-block flex items-center justify-center" aria-hidden="true">
-        <div class="sheet-grabber">
-          <span class="sheet-grabber-half sheet-grabber-start"></span>
-          <span class="sheet-grabber-half sheet-grabber-end"></span>
-        </div>
-      </div>
+      <SheetGrabber surface="var(--panel-bg)" bent={sheetCollapsed} />
       <button
         bind:this={sheetDipEndEl}
         type="button"
@@ -1031,58 +1044,69 @@
           <X size={22} aria-hidden="true" />
         </button>
         <div class="flex-1"></div>
-        {#if readOnly
-          && !allowPomodoroWhenReadOnly
-          && !(allowDeleteWhenReadOnly && mode === "edit" && (onDelete || onEndEvent) && event)}
-          <span class="px-3 text-[0.8rem] text-muted-foreground/70">{t("calendar.eventPanel.readOnly")}</span>
+        {#if mode === "edit" && (onDelete || onEndEvent) && event
+          && !(readOnly && !allowPomodoroWhenReadOnly && !allowDeleteWhenReadOnly)
+          && !mobileDeleteArmed}
+          <button
+            type="button"
+            data-event-panel-delete-action
+            onclick={() => actions.armOrConfirmDelete()}
+            disabled={deleteControlsDisabled}
+            aria-label={deleteActionLabel}
+            class="readonly-interactive flex size-12 shrink-0 items-center justify-center rounded-floating-item text-muted-foreground active:bg-accent"
+          >
+            <span class="flex items-center">
+              {#if deleteEndsEvent}
+                <Scissors size={18} strokeWidth={1.8} aria-hidden="true" />
+              {:else if deletionOutcomePending}
+                <span class="size-4.5" aria-hidden="true"></span>
+              {:else if deleteAction === "archive"}
+                <Archive size={18} strokeWidth={1.8} aria-hidden="true" />
+              {:else}
+                <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" />
+              {/if}
+            </span>
+          </button>
+        {/if}
+        {#if mobileDeleteArmed && mode === "edit" && (onDelete || onEndEvent) && event}
+          <!-- An armed delete replaces its icon and the Save pill with one confirm pill, so the second press has one target. -->
+          <button
+            type="button"
+            onclick={() => actions.confirmArmedDelete()}
+            disabled={deleteControlsDisabled}
+            class="readonly-interactive flex h-12 shrink-0 items-center pl-1 pr-3"
+          >
+            <span class="flex h-(--sheet-pill-height) items-center rounded-full bg-action-danger-armed px-6 text-[0.866667rem] font-medium text-action-danger-armed-foreground">
+              {mobileArmedDeleteLabel}
+            </span>
+          </button>
+        {:else if readOnly && !allowPomodoroWhenReadOnly}
+          <!-- A read-only event keeps the Save pill in place, naming why it cannot save. -->
+          <div class="flex h-12 shrink-0 items-center pl-1 pr-3">
+            <span
+              class="flex h-(--sheet-pill-height) items-center rounded-full px-6 text-[0.866667rem] font-medium text-muted-foreground"
+              style:background-color="var(--panel-contrast)"
+            >
+              {t("calendar.eventPanel.readOnly")}
+            </span>
+          </div>
         {:else}
-          {#if mode === "edit" && (onDelete || onEndEvent) && event}
-            {@const deleteArmed = actions.deleteArmed && (!deleteEndsEvent || inlineEndEventConfirm)}
-            <button
-              type="button"
-              data-event-panel-delete-action
-              onclick={() => (deleteArmed ? actions.confirmArmedDelete() : actions.armOrConfirmDelete())}
-              disabled={deleteControlsDisabled}
-              aria-label={deleteArmed ? armedDeleteLabel : deleteActionLabel}
+          <button
+            type="button"
+            onclick={handleSave}
+            disabled={saveControlsDisabled}
+            class={cn("flex h-12 shrink-0 items-center pl-1 pr-3", pomodoroReadOnlyInteractive && "readonly-interactive")}
+          >
+            <span
               class={cn(
-                "readonly-interactive flex h-12 shrink-0 items-center justify-center",
-                deleteArmed ? "px-1" : "w-12 rounded-floating-item text-muted-foreground active:bg-accent",
+                "flex h-(--sheet-pill-height) items-center rounded-full px-6 text-[0.866667rem] font-medium transition-colors",
+                saveReady ? "bg-foreground text-background" : "text-muted-foreground",
               )}
+              style:background-color={saveReady ? undefined : "var(--panel-contrast)"}
             >
-              <span class={cn(
-                "flex items-center gap-2",
-                deleteArmed && "rounded-floating-item bg-action-danger-armed px-3 py-2 text-[0.866667rem] text-action-danger-armed-foreground",
-              )}>
-                {#if deleteEndsEvent}
-                  <Scissors size={18} strokeWidth={1.8} aria-hidden="true" />
-                {:else if deleteAction === "archive"}
-                  <Archive size={18} strokeWidth={1.8} aria-hidden="true" />
-                {:else}
-                  <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" />
-                {/if}
-                {#if deleteArmed}<span>{armedDeleteLabel}</span>{/if}
-              </span>
-            </button>
-          {/if}
-          {#if !(readOnly && !allowPomodoroWhenReadOnly)}
-            <button
-              type="button"
-              onclick={handleSave}
-              disabled={saveControlsDisabled}
-              class={cn("flex h-12 shrink-0 items-center pl-1 pr-3", pomodoroReadOnlyInteractive && "readonly-interactive")}
-            >
-              <!-- The sheet's Save is a neutral pill, unlike the desktop panel's confirm color. -->
-              <span
-                class={cn(
-                  "flex h-(--sheet-pill-height) items-center rounded-full px-6 text-[0.866667rem] font-medium transition-colors",
-                  saveReady ? "bg-foreground text-background" : "text-muted-foreground",
-                )}
-                style:background-color={saveReady ? undefined : "var(--panel-contrast)"}
-              >
-                {t("common.save")}
-              </span>
-            </button>
-          {/if}
+              {t("common.save")}
+            </span>
+          </button>
         {/if}
       </div>
     </div>
@@ -1136,7 +1160,7 @@
 
       <!-- Scope selector (recurring events only) -->
       {#if isRecurring}
-        <!-- The sheet's scope selector is a neutral pill matching its Save, unlike the desktop panel's confirm color. -->
+        <!-- The selected scope is neutral, matching Save; the desktop panel softens both, since its wide fills read stronger than the sheet's pills. -->
         <div
           class={cn(
             "relative mb-2 grid grid-cols-3 overflow-hidden bg-event-panel-contrast p-0.5",
@@ -1160,9 +1184,7 @@
                 mobileLayout ? "rounded-full font-medium transition-colors" : "rounded px-2 py-1 font-semibold",
                 session.scope !== option.value
                   ? (mobileLayout ? "text-muted-foreground" : "text-event-panel-input-text/70")
-                  : mobileLayout
-                    ? "bg-foreground text-background"
-                    : "bg-action-confirm text-action-confirm-foreground",
+                  : mobileLayout ? "bg-foreground text-background" : "bg-foreground/90 text-background",
               )}
             >
               <span class="translate-y-[0.5px]">{option.label}</span>
@@ -1179,8 +1201,14 @@
             type="text"
             bind:value={session.title}
             placeholder={t("calendar.eventPanel.titlePlaceholder")}
-            disabled={controlsDisabled || titleEditBlocked}
-            class="w-full bg-transparent py-0.5 text-[1rem] font-semibold text-foreground outline-none placeholder:text-event-panel-placeholder"
+            disabled={!browsingReadOnly && (controlsDisabled || titleEditBlocked)}
+            readonly={browsingReadOnly}
+            title={browsingReadOnly && session.title.trim() ? session.title : undefined}
+            class={cn(
+              "w-full bg-transparent py-0.5 text-[1rem] font-semibold text-foreground outline-none placeholder:text-event-panel-placeholder",
+              // A read-only title stays selectable and scrollable; Android shows no keyboard for a read-only field.
+              browsingReadOnly && "readonly-interactive-input",
+            )}
             oninput={() => session.emitChange()}
             onkeydown={handleInputKeydown}
           />
@@ -1188,16 +1216,18 @@
         <div class="event-identity-controls flex items-center {mobileLayout ? 'gap-1' : 'gap-2.5'}">
           <ProjectSelector
             selectedProjectId={session.projectId}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled && !browsingReadOnly}
+            readOnly={browsingReadOnly}
+            triggerClass={browsingReadOnly ? "readonly-interactive" : undefined}
             {mobileLayout}
             onSelect={handleProjectSelect}
-            onCreate={handleProjectCreate}
           />
-          {#if !controlsDisabled}
+          {#if !controlsDisabled || browsingReadOnly}
             <EventColorPicker
               color={session.color}
               theme={theme.current}
               {mobileLayout}
+              disabled={browsingReadOnly}
               buttonClass="event-identity-trigger"
               onSelect={(color) => {
                 session.color = color;
@@ -1376,7 +1406,8 @@
           data-roving-index="1"
           data-app-tooltip-focus-disabled="true"
           tabindex={!controlsDisabled && metadataFocusIndex === 1 ? 0 : -1}
-          disabled={controlsDisabled}
+          disabled={controlsDisabled && !browsingReadOnly}
+          aria-disabled={browsingReadOnly || undefined}
           class={metadataButtonClass()}
           title={t("calendar.eventPanel.busyTitle")}
         >
@@ -1397,7 +1428,8 @@
             data-roving-index="2"
             data-app-tooltip-focus-disabled="true"
             tabindex={!controlsDisabled && metadataFocusIndex === 2 ? 0 : -1}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled && !browsingReadOnly}
+            aria-disabled={browsingReadOnly || undefined}
             class={metadataButtonClass("capitalize")}
             title={t("calendar.eventPanel.privateTitle")}
           >
@@ -1450,7 +1482,7 @@
             description={session.description}
             readOnly={controlsDisabled}
             locationReadOnly={locationEditBlocked}
-            allowReadOnlyExpand={readOnly && !parked}
+            allowReadOnlyExpand={browsingReadOnly}
             expanded={openSection === "meeting"}
             onToggle={() => handleToggle("meeting")}
             onExpand={() => handleExpand("meeting")}
@@ -1476,6 +1508,7 @@
             bind:idleTimeoutEnabled={session.idleTimeoutEnabled}
             expanded={openSection === "pomodoro"}
             readonlyInteractive={pomodoroReadOnlyInteractive}
+            allowReadOnlyExpand={browsingReadOnly}
             idleDetectionAvailable={nativeIdleDetectionAvailable}
             timingConflict={conflictEventId !== null && hasTimingConflict(calendarConflicts.all, conflictEventId)}
             experimentalPresetsEnabled={preferences.focusAdaptivePresetEnabled}
@@ -1491,6 +1524,7 @@
           bind:selected={session.selectedNotificationMinutes}
           bind:customNotifications={session.customNotifications}
           expanded={openSection === "notifications"}
+          allowReadOnlyExpand={browsingReadOnly}
           onToggle={() => { void handleNotificationToggle(); }}
           onExpand={() => handleExpand("notifications")}
           onChange={() => session.emitChange()}
@@ -1506,6 +1540,7 @@
           startDate={session.startDate}
           rdate={session.rdate}
           expanded={openSection === "repeat"}
+          allowReadOnlyExpand={browsingReadOnly}
           onToggle={() => handleToggle("repeat")}
           onExpand={() => handleExpand("repeat")}
           onChange={() => session.emitChange()} />
@@ -1518,6 +1553,7 @@
             playlists={musicAssignments.musicPlaylists}
             pomodoroEnabled={session.pomodoroEnabled}
             expanded={openSection === "music"}
+            allowReadOnlyExpand={browsingReadOnly}
             disabled={controlsDisabled || musicAssignments.musicAssignmentsReadyKey !== session.lastInitKey}
             loading={musicAssignments.musicAssignmentsLoading}
             error={musicAssignments.musicAssignmentsError}
@@ -1560,6 +1596,8 @@
               class="readonly-interactive flex flex-1 items-center justify-center gap-2 py-1.5 text-[0.866667rem] text-action-danger-armed-foreground bg-action-danger-armed">
               {#if deleteEndsEvent}
                 <Scissors size={14} strokeWidth={1.8} />
+            {:else if deletionOutcomePending}
+              <span class="size-3.5" aria-hidden="true"></span>
               {:else if deleteAction === "archive"}
                 <Archive size={14} strokeWidth={1.8} />
               {:else}
@@ -1580,6 +1618,8 @@
                 title={t("calendar.eventPanel.deleteShortcut", deleteActionLabel, formatShortcut("Mod + D"))}>
                 {#if deleteEndsEvent}
                   <Scissors size={14} strokeWidth={1.8} />
+                {:else if deletionOutcomePending}
+                  <span class="size-3.5" aria-hidden="true"></span>
                 {:else if deleteAction === "archive"}
                   <Archive size={14} strokeWidth={1.8} />
                 {:else}
@@ -1598,7 +1638,7 @@
               class="flex flex-1 items-center justify-center gap-2 py-1.5 text-[0.866667rem]
                 {pomodoroReadOnlyInteractive ? 'readonly-interactive' : ''}
                 {saveReady
-                  ? 'bg-action-confirm text-action-confirm-foreground hover:opacity-90'
+                  ? 'bg-foreground/90 text-background hover:bg-foreground'
                   : 'text-muted-foreground cursor-not-allowed'}"
               style="background-color: {saveReady ? '' : 'var(--panel-contrast)'};">
               <span>{t("calendar.eventPanel.saveShortcut", formatShortcut("Mod + Enter"))}</span>
@@ -1667,15 +1707,6 @@
     min-height: 3rem;
   }
 
-  .sheet-header {
-    --sheet-grabber-block: 1.125rem;
-  }
-
-  .sheet-grabber-block {
-    height: var(--sheet-grabber-block);
-    padding-top: 0.25rem;
-  }
-
   /*
    * The collapsed strip ends the sheet while it is collapsed. It is as tall as the bottom tab bar, even while the
    * keyboard hides that bar, and the title is centered in the space below the chevron. The selector matches the mobile
@@ -1685,42 +1716,6 @@
     padding-top: calc(var(--sheet-grabber-block) + 0.25rem);
     padding-bottom: 0.25rem;
     min-height: var(--mobile-bottom-nav-h);
-  }
-
-  /* The grabber is two overlapping halves that bend at the center into an up chevron while the sheet is collapsed. */
-  .sheet-grabber {
-    --grabber-thickness: 0.25rem;
-    position: relative;
-    width: 2.25rem;
-    height: var(--grabber-thickness);
-  }
-
-  .sheet-grabber-half {
-    position: absolute;
-    top: 0;
-    width: calc(50% + var(--grabber-thickness) / 2);
-    height: 100%;
-    border-radius: 9999px;
-    background-color: color-mix(in srgb, var(--muted-foreground) 40%, var(--panel-bg));
-    transition: transform 200ms ease-out;
-  }
-
-  .sheet-grabber-start {
-    left: 0;
-    transform-origin: calc(100% - var(--grabber-thickness) / 2) 50%;
-  }
-
-  .sheet-grabber-end {
-    right: 0;
-    transform-origin: calc(var(--grabber-thickness) / 2) 50%;
-  }
-
-  .sheet-header[data-collapsed] .sheet-grabber-start {
-    transform: rotate(-20deg);
-  }
-
-  .sheet-header[data-collapsed] .sheet-grabber-end {
-    transform: rotate(20deg);
   }
 
   .sheet-collapsed-title,
@@ -1741,7 +1736,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .sheet-grabber-half,
     .sheet-collapsed-title,
     .sheet-actions {
       transition-duration: 0ms;
@@ -1757,7 +1751,8 @@
     transition: transform 400ms cubic-bezier(0.4, 0, 0.2, 1);
   }
 
-  .panel-root[data-sheet-motion="dip"] :is(.sheet-grabber-half, .sheet-collapsed-title, .sheet-actions) {
+  .panel-root[data-sheet-motion="dip"] :is(.sheet-collapsed-title, .sheet-actions),
+  .panel-root[data-sheet-motion="dip"] :global(.sheet-grabber-half) {
     transition-duration: 320ms;
   }
 
@@ -1768,7 +1763,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .panel-root[data-sheet-motion],
-    .panel-root[data-sheet-motion="dip"] :is(.sheet-grabber-half, .sheet-collapsed-title, .sheet-actions) {
+    .panel-root[data-sheet-motion="dip"] :is(.sheet-collapsed-title, .sheet-actions),
+    .panel-root[data-sheet-motion="dip"] :global(.sheet-grabber-half) {
       transition-duration: 0ms;
     }
   }

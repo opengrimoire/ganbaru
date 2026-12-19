@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use ganbaru_sync_contracts::bounds::MAX_DEPENDENCIES;
-use ganbaru_sync_contracts::{Content, Envelope, VersionVector, WriterId};
+use ganbaru_sync_contracts::{Content, Envelope, OperationKind, VersionVector, WriterId};
 
 use super::block_on;
 use super::replica::{Replica, mint_writers, spread_devices};
@@ -36,17 +36,18 @@ fn hex(writer: WriterId) -> String {
 }
 
 /// Stored operations of `writer` of `kind`.
-async fn count_kind(replica: &mut Replica, writer: WriterId, kind: u8) -> i64 {
+async fn count_kind(replica: &mut Replica, writer: WriterId, kind: OperationKind) -> i64 {
     replica
         .count(&format!(
-            "SELECT count(*) FROM sync_ops WHERE writer_id = x'{}' AND kind = {kind}",
-            hex(writer)
+            "SELECT count(*) FROM sync_ops WHERE writer_id = x'{}' AND kind = {}",
+            hex(writer),
+            kind.as_u8()
         ))
         .await
 }
 
 /// Stored operations of the local writer of `kind`.
-async fn own_kind(replica: &mut Replica, kind: u8) -> i64 {
+async fn own_kind(replica: &mut Replica, kind: OperationKind) -> i64 {
     let writer = replica.writer();
     count_kind(replica, writer, kind).await
 }
@@ -84,8 +85,8 @@ fn acknowledging_seals_the_genesis_and_acknowledges_changes_of_other_writers() {
         deliver(&mut b, &mut a).await;
         let report = acknowledge(&mut b).await;
         assert_eq!((report.sealed_ops, report.last_seq), (2, Some(2)));
-        assert_eq!(own_kind(&mut b, 1).await, 1);
-        assert_eq!(own_kind(&mut b, 3).await, 1);
+        assert_eq!(own_kind(&mut b, OperationKind::Genesis).await, 1);
+        assert_eq!(own_kind(&mut b, OperationKind::Acknowledgement).await, 1);
         let head = b.applied_vector().await;
         assert_eq!(
             head.get(&a.writer()),
@@ -95,13 +96,13 @@ fn acknowledging_seals_the_genesis_and_acknowledges_changes_of_other_writers() {
         // The genesis of B is not an acknowledgement, so A acknowledges it once.
         deliver(&mut a, &mut b).await;
         assert_eq!(acknowledge(&mut a).await.sealed_ops, 1);
-        assert_eq!(own_kind(&mut a, 3).await, 1);
+        assert_eq!(own_kind(&mut a, OperationKind::Acknowledgement).await, 1);
 
         // Only the acknowledgement of A is new to B, which never answers it.
         b.now_ms += ACKNOWLEDGEMENT_INTERVAL_MS;
         deliver(&mut b, &mut a).await;
         assert_eq!(acknowledge(&mut b).await, SealReport::default());
-        assert_eq!(own_kind(&mut b, 3).await, 1);
+        assert_eq!(own_kind(&mut b, OperationKind::Acknowledgement).await, 1);
     });
 }
 
@@ -152,7 +153,7 @@ fn an_acknowledgement_waits_out_the_interval_since_the_previous_one() {
 
         b.now_ms = first + ACKNOWLEDGEMENT_INTERVAL_MS;
         assert_eq!(acknowledge(&mut b).await.sealed_ops, 1);
-        assert_eq!(own_kind(&mut b, 3).await, 2);
+        assert_eq!(own_kind(&mut b, OperationKind::Acknowledgement).await, 2);
     });
 }
 
@@ -169,7 +170,7 @@ fn a_keepalive_acknowledgement_follows_a_quiet_week() {
         assert_eq!(acknowledge(&mut a).await, SealReport::default());
         a.now_ms = genesis_at + KEEPALIVE_INTERVAL_MS;
         assert_eq!(acknowledge(&mut a).await.last_seq, Some(3));
-        assert_eq!(own_kind(&mut a, 3).await, 2);
+        assert_eq!(own_kind(&mut a, OperationKind::Acknowledgement).await, 2);
         assert_eq!(acknowledge(&mut a).await, SealReport::default());
     });
 }
@@ -245,7 +246,10 @@ fn a_fork_reseals_acknowledgements_as_acknowledgements() {
             .unwrap();
         assert_eq!(report.replaced_ops, 1);
         let new = clone.writer();
-        assert_eq!(count_kind(&mut clone, new, 3).await, 1);
-        assert_eq!(count_kind(&mut clone, new, 0).await, 0);
+        assert_eq!(
+            count_kind(&mut clone, new, OperationKind::Acknowledgement).await,
+            1
+        );
+        assert_eq!(count_kind(&mut clone, new, OperationKind::Changes).await, 0);
     });
 }

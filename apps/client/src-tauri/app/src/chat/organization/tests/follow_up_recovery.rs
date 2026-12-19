@@ -192,7 +192,7 @@ fn follow_up_recovery_continues_synced_work_without_a_local_acceptance() {
 
         assert_eq!(
             recovered, 1,
-            "work another linked device queued here continues by itself"
+            "work another enrolled device queued here continues by itself"
         );
         assert_eq!(review_follow_ups(&pool).await, 1);
     });
@@ -216,7 +216,7 @@ fn follow_up_recovery_continues_after_the_channel_access_widens() {
 
         assert_eq!(
             recovered, 1,
-            "a linked device's settings edit is the user's own"
+            "an enrolled device's settings edit is the user's own"
         );
         assert_eq!(review_follow_ups(&pool).await, 1);
     });

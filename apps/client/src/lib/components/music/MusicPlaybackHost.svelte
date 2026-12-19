@@ -38,8 +38,8 @@
       && player.currentSource
       && (player.isYouTubeActive || (player.currentSource.kind === "local-file" && player.localHasVideo)),
   ));
-  const hasStaleVisual = $derived(Boolean(player.surfaceElement && player.staleVisual));
-  const hasHostSurface = $derived(hasVisualSurface || hasStaleVisual);
+  const hasPreviousArtwork = $derived(Boolean(player.surfaceElement && player.previousArtworkUrl));
+  const hasHostSurface = $derived(hasVisualSurface || hasPreviousArtwork);
   const hasFullscreenSurface = $derived(Boolean(
     player.surfaceElement && player.currentSource && !player.playsInOtherWindow,
   ));
@@ -84,7 +84,11 @@
   );
   let nativeYouTubeUnobscured = $state(false);
   const nativeYouTubeVisible = $derived(Boolean(
-    nativeYouTubeUrl && hostHasHitTarget && !player.staleVisual && nativeYouTubeUnobscured,
+    nativeYouTubeUrl
+      && hostHasHitTarget
+      && !player.previousArtworkUrl
+      && !player.surfaceMoving
+      && nativeYouTubeUnobscured,
   ));
 
   onMount(() => {
@@ -135,9 +139,11 @@
       [rect.right - inset, rect.bottom - inset],
     ];
     const host = hostElement;
+    const surface = player.surfaceElement;
+    // A transparent surface above the host still shows it, so hits on the surface count as visible.
     return points.every(([x, y]) => {
       const element = document.elementFromPoint(x, y);
-      return element !== null && host.contains(element);
+      return element !== null && (host.contains(element) || surface?.contains(element) === true);
     });
   }
 
@@ -304,13 +310,25 @@
 
     const observer = new ResizeObserver(updateRect);
     observer.observe(element);
+    // The centered Music modal moves its surface when its height changes, even if the surface keeps its size.
+    const surfaceDialog = element.closest("[role='dialog']");
+    if (surfaceDialog) observer.observe(surfaceDialog);
     if (hostElement) {
       observer.observe(hostElement);
     }
     window.addEventListener("resize", updateRect);
     window.addEventListener("scroll", updateRect, true);
 
+    // Transforms do not trigger resize or scroll, so a moving surface is followed every frame.
+    let frameId: number | null = null;
+    const followFrame = () => {
+      updateRect();
+      frameId = window.requestAnimationFrame(followFrame);
+    };
+    if (player.surfaceMoving) frameId = window.requestAnimationFrame(followFrame);
+
     return () => {
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
       observer.disconnect();
       window.removeEventListener("resize", updateRect);
       window.removeEventListener("scroll", updateRect, true);
@@ -422,13 +440,13 @@
       />
     </div>
   {/if}
-  {#if player.staleVisual}
+  {#if player.previousArtworkUrl}
     <div
       class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden"
       style={hostVisualFrameStyle}
     >
       <img
-        src={player.staleVisual.url}
+        src={player.previousArtworkUrl}
         alt=""
         class="h-full w-full object-contain"
         draggable="false"

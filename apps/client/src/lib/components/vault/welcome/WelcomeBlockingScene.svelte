@@ -8,9 +8,10 @@
     BLOCKING_DAY_VIEW,
     BLOCKING_EVENT,
     BLOCKING_RAIL,
+    BLOCKING_CURSOR,
+    BLOCKING_TOUCH,
     blockingBrowser,
     blockingClock,
-    blockingEgogramTouch,
     blockingFocusing,
     blockingNotice,
     blockingPan,
@@ -22,7 +23,7 @@
   import type { FilmSpan } from "$lib/vault/welcome-film";
   import WelcomeBlockerBrowser from "./WelcomeBlockerBrowser.svelte";
   import WelcomeBlockerPhone from "./WelcomeBlockerPhone.svelte";
-  import WelcomeBlockerStage from "./WelcomeBlockerStage.svelte";
+  import WelcomeBlockerStage, { BLOCKER_HEADER_H } from "./WelcomeBlockerStage.svelte";
 
   /**
    * One frame of the welcome scene on blocking during Focus: a strip of the day with a Calendar event that runs Focus,
@@ -36,7 +37,6 @@
   const preferences = getPreferences();
   const theme = getTheme();
 
-  const HEADER_H = 64;
   /** The event's palette slot, the Calendar scene's Thesis color. */
   const EVENT_COLOR = 7;
   /**
@@ -50,7 +50,8 @@
   const RAIL_THICKNESS = 6;
   const RAIL_GAP = 4;
   const EVENT_INSET = RAIL_INSET + RAIL_THICKNESS + RAIL_GAP;
-  const EVENT_HEIGHT = 36;
+  /** The event fills the strip under its rail, as far from the bottom as the rail is from the top, inside the 1px border. */
+  const EVENT_HEIGHT = BLOCKER_HEADER_H - 2 - EVENT_INSET - RAIL_INSET;
   const VIEW_MINUTES = BLOCKING_DAY_VIEW.end - BLOCKING_DAY_VIEW.start;
   const EVENT_SPAN = at(BLOCKING_EVENT.end) - at(BLOCKING_EVENT.start);
 
@@ -85,10 +86,10 @@
   ></div>
 {/snippet}
 
-<WelcomeBlockerStage {width} {height} headerHeight={HEADER_H} pan={blockingPan(elapsed)}>
+<WelcomeBlockerStage {width} {height} headerHeight={BLOCKER_HEADER_H} pan={blockingPan(elapsed)}>
   {#snippet header()}
     <!-- A strip of the day, with the event that runs Focus under its rail and the current time crossing both. -->
-    <div class="relative h-14 w-full max-w-120 rounded-xl border border-border bg-background">
+    <div class="relative h-18 w-full max-w-120 rounded-xl border border-border bg-background">
       <div
         class="absolute overflow-hidden"
         style:left={`${at(BLOCKING_RAIL.start)}%`}
@@ -106,7 +107,7 @@
         {/each}
       </div>
       <div
-        class="absolute flex items-center gap-2 overflow-hidden rounded px-2 leading-tight"
+        class="absolute flex items-start gap-2 overflow-hidden rounded px-2 py-1 leading-tight"
         style:left={`${at(BLOCKING_EVENT.start) - (EVENT_SPAN * growth) / 2}%`}
         style:width={`${EVENT_SPAN * (1 + growth)}%`}
         style:top={`${EVENT_INSET - (EVENT_HEIGHT * growth) / 2}px`}
@@ -140,8 +141,8 @@
       </div>
     </div>
   {/snippet}
-  {#snippet browser()}
-    <WelcomeBlockerBrowser frame={blockingBrowser(elapsed)} />
+  {#snippet browser(browserWidth)}
+    <WelcomeBlockerBrowser frame={blockingBrowser(elapsed)} width={browserWidth} cursor={BLOCKING_CURSOR} {elapsed} />
   {/snippet}
   {#snippet phone(phoneWidth, phoneHeight)}
     <WelcomeBlockerPhone
@@ -150,7 +151,8 @@
       {focusing}
       app={blockingPhoneApp(elapsed)}
       notice={blockingNotice(elapsed)}
-      touches={{ egogram: blockingEgogramTouch(elapsed) }}
+      touch={BLOCKING_TOUCH}
+      {elapsed}
     />
   {/snippet}
 </WelcomeBlockerStage>

@@ -29,7 +29,6 @@ function group(id: string, name: string): ProjectGroup {
   return {
     id,
     name,
-    icon: "lucide:folder",
     orderKey: "0",
     collapsed: false,
     createdAt: "2026-01-01T00:00:00Z",
@@ -70,13 +69,13 @@ function press(key: string): void {
 
 describe("Settings list of project groups", () => {
   const work = group("group-work", "Work");
-  const routine = group("group-routine", "Routine");
+  const health = group("group-health", "Health");
 
   beforeEach(() => {
     target = document.createElement("div");
     document.body.append(target);
-    store.groups = [routine, work];
-    store.projectCounts = new Map([["group-routine", 12], ["group-work", 1]]);
+    store.groups = [health, work];
+    store.projectCounts = new Map([["group-health", 12], ["group-work", 1]]);
     store.updateGroup.mockClear();
     store.removeGroup.mockClear();
   });
@@ -87,12 +86,13 @@ describe("Settings list of project groups", () => {
     document.body.replaceChildren();
   });
 
-  it("lists groups with their project counts and offers no rename or delete for the built-in Routine group", () => {
+  it("lists groups with their project counts and offers to rename or delete each", () => {
     render();
 
     const rows = [...target.querySelectorAll("li")];
-    expect(rows[0]?.textContent).toContain("Built-in group");
-    expect(rows[0]?.querySelector("button")).toBeNull();
+    expect(rows[0]?.textContent).toContain("Health");
+    expect(rows[0]?.textContent).toContain("12 projects");
+    expect(buttonLabeled("Rename Health")).toBeDefined();
     expect(rows[1]?.textContent).toContain("Work");
     expect(rows[1]?.textContent).toContain("1 project");
     expect(buttonLabeled("Rename Work")).toBeDefined();
@@ -120,6 +120,19 @@ describe("Settings list of project groups", () => {
     press("Enter");
     await Promise.resolve();
     expect(store.updateGroup).toHaveBeenCalledExactlyOnceWith(work, { name: "Office" });
+  });
+
+  it("saves a color picked in a group's picture panel and keeps its image", async () => {
+    const image = { path: "project-icons/a.png", crop: { x: 0.5, y: 0.5, zoom: 1 }, shown: false };
+    const pictured: ProjectGroup = { ...work, color: 2, image };
+    store.groups = [pictured];
+    render();
+
+    buttonLabeled("Edit the picture of Work")?.click();
+    flushSync();
+    buttonLabeled("Select color 8")?.click();
+    await Promise.resolve();
+    expect(store.updateGroup).toHaveBeenCalledExactlyOnceWith(pictured, { color: 7, image });
   });
 
   it("deletes a group only after a confirmation that names how many projects leave it", async () => {
@@ -154,7 +167,7 @@ describe("Settings list of project groups", () => {
 
   it("keeps a group busy until its own delete settles when another group's rename finishes first", async () => {
     const home = group("group-home", "Home");
-    store.groups = [routine, work, home];
+    store.groups = [health, work, home];
     let finishRename = (): void => {};
     store.updateGroup.mockReturnValueOnce(new Promise<void>((resolve) => {
       finishRename = resolve;

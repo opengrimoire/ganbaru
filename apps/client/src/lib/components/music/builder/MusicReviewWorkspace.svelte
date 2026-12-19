@@ -1,21 +1,22 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { overflowTooltip } from "$lib/utils/overflow-tooltip";
+  import { onDestroy, tick, type Snippet } from "svelte";
   import Check from "@lucide/svelte/icons/check";
-  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import ChevronUp from "@lucide/svelte/icons/chevron-up";
   import Disc3 from "@lucide/svelte/icons/disc-3";
   import Eye from "@lucide/svelte/icons/eye";
+  import EyeOff from "@lucide/svelte/icons/eye-off";
   import ListPlus from "@lucide/svelte/icons/list-plus";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Pause from "@lucide/svelte/icons/pause";
-  import PanelLeft from "@lucide/svelte/icons/panel-left";
   import Play from "@lucide/svelte/icons/play";
   import Slash from "@lucide/svelte/icons/slash";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import X from "@lucide/svelte/icons/x";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
-  import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { musicIssueMessageKey } from "$lib/music/library/issue-presentation";
@@ -40,15 +41,17 @@
     nextPendingMusicReviewSelectionItemId,
     nextPendingMusicReviewTreeItemId,
     summarizeMusicReviewTreeSelection,
+    type MusicReviewTreeNode,
   } from "$lib/music/review/tree";
   import { clampRate, formatPlaybackTime } from "$lib/music/playback";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
-  import MusicPlaylistIcon from "./MusicPlaylistIcon.svelte";
+  import MusicPlaylistCreateForm from "./MusicPlaylistCreateForm.svelte";
   import MusicPlaylistManager from "./MusicPlaylistManager.svelte";
   import MusicPlaylistPicker from "./MusicPlaylistPicker.svelte";
 
   let {
     items,
+    tree,
     totalCount,
     library,
     inspector,
@@ -62,10 +65,6 @@
     onClearSelection,
     autoplay,
     onAutoplayChange,
-    onOpenPlayer,
-    compactPlayerLabel = false,
-    showPanelButton = false,
-    onOpenPanel = () => undefined,
     onEditPlaylist,
     onDeletePlaylist,
     onReorderPlaylists,
@@ -73,9 +72,13 @@
     repairAvailable = true,
     onRepairIssue = () => undefined,
     onChooseFolder = () => undefined,
+    compact = false,
+    browser,
     viewState = $bindable(),
   }: {
     items: MusicItemListEntry[];
+    /** Review tree of `items` when the parent already built it, so large libraries are projected once. */
+    tree?: MusicReviewTreeNode[];
     totalCount: number;
     library: MusicLibraryController;
     inspector: MusicBuilderInspectorController;
@@ -89,10 +92,6 @@
     onClearSelection: () => void;
     autoplay: boolean;
     onAutoplayChange: (value: boolean) => void;
-    onOpenPlayer: () => void;
-    compactPlayerLabel?: boolean;
-    showPanelButton?: boolean;
-    onOpenPanel?: () => void;
     onEditPlaylist: (playlistId: string) => void;
     onDeletePlaylist: (playlistId: string) => void;
     onReorderPlaylists: (playlistIds: string[]) => Promise<boolean>;
@@ -101,6 +100,10 @@
     onRepairIssue?: (issue: MusicIssue) => void;
     /** Chooses the folder of a local root that has none on this device. */
     onChooseFolder?: (rootId: string) => void;
+    /** Whether the workspace stacks for narrow builders: the browser takes the playlist list's place and playlists open in a bottom sheet. */
+    compact?: boolean;
+    /** Folder tree or issues list shown in the compact workspace. */
+    browser?: Snippet;
     viewState: MusicReviewWorkspaceViewState;
   } = $props();
 
@@ -108,7 +111,6 @@
   let surface = $state<HTMLElement | null>(null);
   let lastSelectedId = $state<string | null>(null);
   let lastAutoplayedId = $state<string | null>(null);
-  let newPlaylistNameInput = $state<HTMLInputElement | null>(null);
   let checklistRoot = $state<HTMLElement | null>(null);
   let prefetchedArtworkUrls = $state<Record<string, string>>({});
   let prefetchedArtworkReadyIds = $state<Set<string>>(new Set());
@@ -126,7 +128,7 @@
   const selectedIdSet = $derived(new Set(selectedItemIds));
   const selectedFolderIdSet = $derived(new Set(selectedFolderIds));
   const selectionMode = $derived(selectedItemIds.length > 0);
-  const reviewTree = $derived(buildMusicReviewTree(items));
+  const reviewTree = $derived(tree ?? buildMusicReviewTree(items));
   const selectionSummary = $derived(summarizeMusicReviewTreeSelection(
     reviewTree,
     items,
@@ -156,18 +158,27 @@
   );
   const reviewItemIds = $derived(reviewTree.flatMap((node) => node.itemIds));
   const initialReviewItemId = $derived(reviewItemsFullyLoaded
-    ? firstMusicReviewTreeItemId(items)
+    ? firstMusicReviewTreeItemId(reviewTree)
     : null);
   const initialReviewItem = $derived(initialReviewItemId
     ? items.find((entry) => entry.id === initialReviewItemId) ?? null
     : null);
   const item = $derived(library.selectedItem ?? initialReviewItem);
   const ignoreActive = $derived(selectionMode ? selectionAllIgnored : item?.reviewState === "ignored");
-  const ignoreActionLabel = $derived(ignoreActive ? t("music.builder.stopIgnoring") : t("music.builder.ignore"));
+  const ignoreActionLabel = $derived(ignoreActive ? t("music.builder.ignoreOn") : t("music.builder.ignoreOff"));
   const detail = $derived(inspector.detail?.item.id === item?.id ? inspector.detail : null);
   const unboundRootId = $derived(item && itemBindingProblem(item, sources.bindings) === "unbound" ? item.localRootId : null);
   const checkedIds = $derived(new Set(detail?.memberships.map((membership) => membership.playlistId) ?? []));
   const membershipSignature = $derived([...checkedIds].sort().join("\n"));
+  let playlistSheetOpen = $state(false);
+  /** Names of the playlists the current track or selection belongs to, for the compact Add to playlist button. */
+  const memberPlaylistNames = $derived.by(() => {
+    const ids = selectionMode && selectionProjectionReady ? bulk.checkedIds : checkedIds;
+    const names = library.playlistSummaries
+      .filter((playlist) => ids.has(playlist.id))
+      .map((playlist) => playlist.name);
+    return names.length > 0 ? formatList(locale, names) : "";
+  });
   const membershipsChanged = $derived(Boolean(item)
     && viewState.membershipBaselines[item!.id] !== undefined
     && viewState.membershipBaselines[item!.id] !== membershipSignature);
@@ -291,11 +302,16 @@
   });
 
 
+  /** Closes the compact playlist sheet; managing ends with it, keeping the order saved so far, so the builder never stays locked behind a closed sheet. */
+  function closePlaylistSheet(): void {
+    playlistSheetOpen = false;
+    viewState.managingPlaylists = false;
+  }
+
   function openInlineCreate(): void {
     viewState.inlineCreateOpen = true;
     review.createError = null;
     bulk.createError = null;
-    void tick().then(() => newPlaylistNameInput?.focus());
   }
 
   async function createPlaylistAndAdd(): Promise<void> {
@@ -389,10 +405,10 @@
     try {
       const fromItemId = item.id;
       const skipped = new Set(sessionSkippedIds).add(item.id);
-      let nextItemId = nextPendingMusicReviewTreeItemId(items, item.id, skipped);
+      let nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, skipped);
       if (!nextItemId) {
         viewState.sessionSkippedIds = [];
-        nextItemId = nextPendingMusicReviewTreeItemId(items, item.id, new Set());
+        nextItemId = nextPendingMusicReviewTreeItemId(reviewTree, item.id, new Set());
       } else {
         viewState.sessionSkippedIds = [...skipped];
       }
@@ -434,14 +450,14 @@
   async function saveSelectionAndContinue(): Promise<void> {
     if (!selectionReady || !selectionNeedsSave || bulk.saving || preparingNext) return;
     const savedItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(items, savedItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, savedItemIds);
     preparingNext = true;
     try {
       if (!await bulk.saveReviewSelection()) return;
       await ensureReviewArtwork(nextItemId);
       for (const itemId of savedItemIds) inspector.invalidate(itemId);
       onClearSelection();
-      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(items);
+      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(reviewTree);
       if (targetItemId) inspector.selectCached(targetItemId);
       lastSelectedId = null;
       library.selectItem(targetItemId);
@@ -453,14 +469,14 @@
   async function ignoreSelection(): Promise<void> {
     if (!selectionCanIgnore || bulk.saving || preparingNext) return;
     const ignoredItemIds = new Set(selectedIdSet);
-    const nextItemId = nextPendingMusicReviewSelectionItemId(items, ignoredItemIds);
+    const nextItemId = nextPendingMusicReviewSelectionItemId(reviewTree, ignoredItemIds);
     preparingNext = true;
     try {
       if (!await bulk.ignoreReviewSelection()) return;
       await ensureReviewArtwork(nextItemId);
       for (const itemId of ignoredItemIds) inspector.invalidate(itemId);
       onClearSelection();
-      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(items);
+      const targetItemId = nextItemId ?? firstMusicReviewTreeItemId(reviewTree);
       if (targetItemId) inspector.selectCached(targetItemId);
       lastSelectedId = null;
       library.selectItem(targetItemId);
@@ -544,15 +560,65 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="review-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+{#snippet classifyBody(inSheet: boolean)}
+  <div class="shrink-0 p-3">
+    <div class="flex items-center gap-2">
+      <h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{t("music.builder.classifyPlaylists")}</h2>
+      {#if inSheet}<button type="button" onclick={closePlaylistSheet} class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label={t("common.close")}><X size={16} /></button>{/if}
+    </div>
+    {#if selectionMode}<p class="mt-0.5 text-xs text-muted-foreground">{t("music.builder.reviewSelectionApplyHint")}</p>{/if}
+    {#if viewState.inlineCreateOpen && !viewState.managingPlaylists}
+      <MusicPlaylistCreateForm class="mt-2" bind:name={viewState.newPlaylistName} bind:icon={viewState.newPlaylistIcon} busy={selectionMode ? bulk.creatingPlaylist : review.creatingPlaylist} error={selectionMode ? bulk.createError : review.createError} onSubmit={() => { void createPlaylistAndAdd(); }} onCancel={() => { viewState.inlineCreateOpen = false; review.createError = null; bulk.createError = null; }} />
+    {:else}
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" onclick={openInlineCreate} disabled={viewState.managingPlaylists} class="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-50"><ListPlus size={14} />{t("music.builder.newPlaylist")}</button>
+        <button type="button" onclick={() => { viewState.inlineCreateOpen = false; review.createError = null; bulk.createError = null; viewState.managingPlaylists = true; }} disabled={viewState.managingPlaylists} class="inline-flex h-8 items-center gap-1.5 rounded-full bg-secondary px-3 text-xs font-medium text-foreground disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-50"><Pencil size={13} />{t("music.builder.managePlaylists")}</button>
+        {#if viewState.managingPlaylists}
+          <div class="ml-auto flex items-center gap-2">
+            <button type="button" onclick={() => { void playlistManager?.cancelManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.cancel")}</button>
+            <button type="button" onclick={() => { void playlistManager?.finishManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.doneManaging")}</button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+
+  {#if viewState.managingPlaylists}
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3" data-music-scrollable="true">
+      <MusicPlaylistManager
+        bind:this={playlistManager}
+        bind:actionsDisabled={playlistManagerActionsDisabled}
+        playlists={library.playlistSummaries}
+        onEdit={onEditPlaylist}
+        onDelete={onDeletePlaylist}
+        onReorder={onReorderPlaylists}
+        onDone={() => viewState.managingPlaylists = false}
+        showHeader={false}
+      />
+    </div>
+  {:else}
+    <div bind:this={checklistRoot} class="flex min-h-0 flex-1 flex-col">
+      <MusicPlaylistPicker
+        playlists={library.playlistSummaries}
+        checkedIds={selectionMode && selectionProjectionReady ? bulk.checkedIds : checkedIds}
+        mixedIds={selectionMode && selectionProjectionReady ? bulk.mixedIds : new Set<string>()}
+        mixedCounts={selectionMode && selectionProjectionReady ? bulk.initialCounts : {}}
+        selectionSize={selectionMode ? selectionSummary.itemCount : 0}
+        onToggle={(playlist) => { if (selectionMode) bulk.toggle(playlist.id); else void review.toggleMembership(playlist); }}
+        disabled={selectionMode && !selectionProjectionReady}
+        errors={selectionMode ? {} : review.membershipErrors}
+      />
+    </div>
+  {/if}
+{/snippet}
+
+<div class="review-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" class:review-compact={compact} data-music-scrollable={compact ? "true" : undefined}>
   <section class:review-controls-locked={viewState.managingPlaylists} class="review-audition min-h-0 overflow-y-auto px-4 pb-3 pt-2" data-music-scrollable="true" inert={viewState.managingPlaylists}>
     <div class="review-toolbar flex items-center justify-between gap-3">
-      {#if showPanelButton}<button type="button" onclick={onOpenPanel} class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-foreground hover:bg-secondary" aria-label={t("music.builder.openContextPanel")} title={t("music.builder.openContextPanel")}><PanelLeft size={14} /></button>{/if}
-      <button type="button" onclick={onOpenPlayer} class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-secondary px-2.5 text-[0.7rem]" aria-label={t("music.backToPlayer")} data-music-focus-key="builder:back-to-player"><ChevronLeft size={14} />{compactPlayerLabel ? t("music.returnToPlayerShort") : t("music.backToPlayer")}</button>
-      <p class="min-w-0 flex-1 truncate text-center text-[0.68rem] font-medium text-muted-foreground" role="status" aria-live="polite">{t("music.builder.reviewProgress", reviewedCount, totalCount)}</p>
+      <p class="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground" role="status" aria-live="polite">{t("music.builder.reviewProgress", reviewedCount, totalCount)}</p>
       <div class="review-toolbar-actions flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
         {#if selectionMode}
-          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground transition-colors hover:bg-secondary">
+          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary">
             {#if autoplay}
               <Play size={13} />
             {:else}
@@ -564,11 +630,11 @@
             type="button"
             onclick={toggleIgnore}
             disabled={!selectionCanIgnore || bulk.saving || preparingNext}
-            class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground hover:bg-secondary disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent"
-            aria-label={ignoreActionLabel}
-          >{#if ignoreActive}<Eye size={13} />{:else}<X size={13} />{/if}{ignoreActionLabel}</button>
+            class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:bg-transparent"
+            aria-pressed={ignoreActive}
+          >{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {:else}
-          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground transition-colors hover:bg-secondary">
+          <button type="button" onclick={() => onAutoplayChange(!autoplay)} aria-pressed={autoplay} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground transition-colors hover:bg-secondary">
             {#if autoplay}
               <Play size={13} />
             {:else}
@@ -576,14 +642,14 @@
             {/if}
             {autoplay ? t("music.builder.reviewAutoplayOn") : t("music.builder.reviewAutoplayOff")}
           </button>
-          <button type="button" onclick={toggleIgnore} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[0.65rem] text-foreground hover:bg-secondary">{#if ignoreActive}<Eye size={13} />{:else}<X size={13} />{/if}{ignoreActionLabel}</button>
+          <button type="button" onclick={toggleIgnore} aria-pressed={ignoreActive} disabled={!detail || review.actionBusy || preparingNext} class="review-toolbar-action inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-foreground hover:bg-secondary">{#if ignoreActive}<EyeOff size={13} />{:else}<Eye size={13} />{/if}{ignoreActionLabel}</button>
         {/if}
       </div>
     </div>
     {#if !selectionMode && library.currentState.groupBy !== "none" && library.currentWindow.groups.length > 0}
       <div class="mt-2 flex gap-1.5 overflow-x-auto pb-1" aria-label={t("music.builder.reviewGroups")}>
         {#each library.currentWindow.groups as group (group.key)}
-          <span class="shrink-0 rounded-full bg-secondary px-2 py-1 text-[0.62rem] text-secondary-foreground">{group.key} · {group.count}</span>
+          <span class="shrink-0 rounded-full bg-secondary px-2 py-1 text-xs text-secondary-foreground">{group.key} · {group.count}</span>
         {/each}
       </div>
     {/if}
@@ -597,7 +663,7 @@
         </div>
         <div class="min-w-0 flex-1">
           <h2 class="truncate text-base font-semibold">{t("music.builder.reviewSelectionTracks", selectionSummary.itemCount)}</h2>
-          <p class="mt-1 truncate text-xs text-muted-foreground" title={selectionContext}>{selectionContext}</p>
+          <p class="mt-1 truncate text-xs text-muted-foreground" use:overflowTooltip={selectionContext}>{selectionContext}</p>
         </div>
       </div>
     {:else if item}
@@ -633,8 +699,8 @@
             <h2 class="truncate text-base font-semibold">{previewTitle}</h2>
             <p class="mt-0.5 truncate text-xs text-muted-foreground">{previewArtist}</p>
             {#if detail && (unboundRootId || detail.item.availability !== "available" || issue)}
-              <div class="mt-1 flex min-w-0 items-center gap-1.5 text-[0.65rem]">
-                <TriangleAlert size={12} class="shrink-0 text-destructive" />
+              <div class="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
+                <TriangleAlert size={12} class="shrink-0 text-muted-foreground" />
                 <span class="min-w-0 truncate text-muted-foreground">{attentionLabel()}</span>
                 {#if unboundRootId}<button type="button" onclick={() => onChooseFolder(unboundRootId)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.chooseFolder")}</button>{:else if issue?.actionRequired && repairAvailable}<button type="button" onclick={() => onRepairIssue(issue)} class="shrink-0 font-semibold text-primary hover:underline">{t("music.builder.repair")}</button>{/if}
               </div>
@@ -642,8 +708,8 @@
           </div>
 
           <div class="mt-4 flex items-center gap-3">
-            <div class="min-w-0 flex-1 text-[0.68rem] tabular-nums text-muted-foreground">
-              <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="music-seek-slider music-seek-slider-edge-aligned block" style={`--music-seek-progress: ${seekSliderProgress}; --music-seek-thumb-size: 1rem; --music-seek-track-height: 0.3rem;`} aria-label={t("music.seek")} />
+            <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
+              <input type="range" min="0" max={reviewPlayerReady ? player.progressMax : previewDurationMs} value={reviewPlayerReady ? player.progressValue : 0} disabled={!reviewPlayerReady} oninput={(event) => { void player.seekToMs(Number(event.currentTarget.value)); }} class="sound-slider block w-full" style={`--sound-slider-end: ${seekSliderProgress}; --sound-slider-hit-height: 1rem; --sound-slider-track-height: 0.3rem;`} aria-label={t("music.seek")} />
               <div class="mt-1 flex justify-between">
                 <span>{formatPlaybackTime(reviewPlayerReady ? player.snapshot.positionMs : 0)}</span>
                 <span>{formatPlaybackTime(previewDurationMs)}</span>
@@ -660,87 +726,34 @@
   </section>
 
   <section class="review-classify flex min-h-0 flex-col">
-    <div class="shrink-0 p-3">
-      <h2 class="text-sm font-semibold">{t("music.builder.classifyPlaylists")}</h2>
-      {#if selectionMode}<p class="mt-0.5 text-[0.65rem] text-muted-foreground">{t("music.builder.reviewSelectionApplyHint")}</p>{/if}
-      {#if viewState.inlineCreateOpen && !viewState.managingPlaylists}
-        <form class="mt-2" onsubmit={(event) => { event.preventDefault(); void createPlaylistAndAdd(); }}>
-          <div class="flex items-center gap-2">
-            <IconPicker value={viewState.newPlaylistIcon} onChange={(value) => viewState.newPlaylistIcon = value} ariaLabel={t("music.builder.selectPlaylistIcon")} showUpload={false}>
-              {#snippet trigger({ open, toggle, panelId })}
-                <button
-                  type="button"
-                  class={`grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-foreground transition-colors hover:bg-accent ${open ? "bg-accent" : ""}`}
-                  aria-label={t("music.builder.selectPlaylistIcon")}
-                  aria-haspopup="dialog"
-                  aria-expanded={open}
-                  aria-controls={panelId}
-                  title={t("music.builder.selectPlaylistIcon")}
-                  onclick={toggle}
-                >
-                  <MusicPlaylistIcon icon={viewState.newPlaylistIcon} size={16} strokeWidth={1.6} />
-                </button>
-              {/snippet}
-            </IconPicker>
-            <input bind:this={newPlaylistNameInput} bind:value={viewState.newPlaylistName} aria-label={t("music.builder.inlinePlaylistName")} class="field min-w-0 flex-1 px-2.5 text-xs" placeholder={t("music.builder.inlinePlaylistName")} />
-          </div>
-          {#if selectionMode ? bulk.createError : review.createError}<Notice class="mt-1.5 text-[0.65rem]" message={(selectionMode ? bulk.createError : review.createError) ?? ""} />{/if}
-          <div class="mt-2 flex justify-end gap-2">
-            <button type="button" onclick={() => { viewState.inlineCreateOpen = false; review.createError = null; bulk.createError = null; }} class="h-(--control-height) rounded-md bg-secondary px-2.5 text-xs font-medium">{t("music.builder.cancel")}</button>
-            <button type="submit" disabled={!viewState.newPlaylistName.trim() || (selectionMode ? bulk.creatingPlaylist : review.creatingPlaylist)} class="inline-flex h-(--control-height) items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-40"><ListPlus size={14} />{t("music.builder.createAndAdd")}</button>
-          </div>
-        </form>
-      {:else}
-        <div class="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onclick={openInlineCreate} disabled={viewState.managingPlaylists} class="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground disabled:cursor-not-allowed disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-50"><ListPlus size={14} />{t("music.builder.newPlaylist")}</button>
-          <button type="button" onclick={() => { viewState.inlineCreateOpen = false; review.createError = null; bulk.createError = null; viewState.managingPlaylists = true; }} disabled={viewState.managingPlaylists} class="inline-flex h-8 items-center gap-1.5 rounded-full bg-secondary px-3 text-xs font-medium text-foreground disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-50"><Pencil size={13} />{t("music.builder.managePlaylists")}</button>
-          {#if viewState.managingPlaylists}
-            <div class="ml-auto flex items-center gap-2">
-              <button type="button" onclick={() => { void playlistManager?.cancelManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.cancel")}</button>
-              <button type="button" onclick={() => { void playlistManager?.finishManaging(); }} disabled={playlistManagerActionsDisabled} class="h-8 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">{t("music.builder.doneManaging")}</button>
-            </div>
-          {/if}
-        </div>
-      {/if}
-    </div>
-
-    {#if viewState.managingPlaylists}
-      <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3" data-music-scrollable="true">
-        <MusicPlaylistManager
-          bind:this={playlistManager}
-          bind:actionsDisabled={playlistManagerActionsDisabled}
-          playlists={library.playlistSummaries}
-          onEdit={onEditPlaylist}
-          onDelete={onDeletePlaylist}
-          onReorder={onReorderPlaylists}
-          onDone={() => viewState.managingPlaylists = false}
-          showHeader={false}
-        />
+    {#if compact}
+      <div class="shrink-0 px-3 pt-2">
+        <button
+          type="button"
+          onclick={() => playlistSheetOpen = true}
+          aria-haspopup="dialog"
+          aria-expanded={playlistSheetOpen}
+          class="flex h-11 w-full items-center gap-2.5 rounded-lg bg-secondary px-3 text-left text-xs font-medium text-secondary-foreground active:bg-accent"
+        >
+          <ListPlus size={15} class="shrink-0" />
+          <span class="shrink-0">{t("music.builder.addToPlaylistSheet")}</span>
+          <span class="min-w-0 flex-1 truncate text-right text-muted-foreground">{memberPlaylistNames}</span>
+          <ChevronUp size={14} class="shrink-0 text-muted-foreground" />
+        </button>
       </div>
+      <div class="review-browser flex min-h-0 flex-1 flex-col">{@render browser?.()}</div>
     {:else}
-      <div bind:this={checklistRoot} class="flex min-h-0 flex-1 flex-col">
-        <MusicPlaylistPicker
-          playlists={library.playlistSummaries}
-          checkedIds={selectionMode && selectionProjectionReady ? bulk.checkedIds : checkedIds}
-          mixedIds={selectionMode && selectionProjectionReady ? bulk.mixedIds : new Set<string>()}
-          mixedCounts={selectionMode && selectionProjectionReady ? bulk.initialCounts : {}}
-          selectionSize={selectionMode ? selectionSummary.itemCount : 0}
-          onToggle={(playlist) => { if (selectionMode) bulk.toggle(playlist.id); else void review.toggleMembership(playlist); }}
-          disabled={selectionMode && !selectionProjectionReady}
-          errors={selectionMode ? {} : review.membershipErrors}
-        />
-        {#if selectionMode && (bulk.error || bulk.selectionStale)}
-          <Notice
-            class="mx-3 mb-2 shrink-0 px-1 py-1 text-[0.68rem]"
-            message={bulk.selectionStale ? t("music.builder.selectionChanged") : (bulk.error ?? "")}
-            tone={bulk.selectionStale ? "warning" : "neutral"}
-            copy={bulk.selectionStale ? false : undefined}
-            onRetry={reloadSelection}
-          />
-        {/if}
-      </div>
+      {@render classifyBody(false)}
     {/if}
-
+    {#if selectionMode && (bulk.error || bulk.selectionStale)}
+      <Notice
+        class="mx-3 mb-2 shrink-0 px-1 py-1 text-xs"
+        message={bulk.selectionStale ? t("music.builder.selectionChanged") : (bulk.error ?? "")}
+        tone={bulk.selectionStale ? "warning" : "neutral"}
+        copy={bulk.selectionStale ? false : undefined}
+        onRetry={reloadSelection}
+      />
+    {/if}
     <div class:review-controls-locked={viewState.managingPlaylists} class="review-actions grid shrink-0 grid-cols-2 gap-3 p-3" inert={viewState.managingPlaylists} aria-disabled={viewState.managingPlaylists}>
       {#if selectionMode}
         <button type="button" onclick={onClearSelection} disabled={bulk.saving || preparingNext} class="review-action h-full w-full border border-border/70 bg-background text-foreground">{t("music.builder.clearReviewSelection")}</button>
@@ -760,6 +773,14 @@
   </section>
 </div>
 
+{#if compact && playlistSheetOpen}
+  <BottomSheet draggable label={t("music.builder.classifyPlaylists")} onClose={closePlaylistSheet}>
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-sheet-scroll data-music-scrollable="true">
+      {@render classifyBody(true)}
+    </div>
+  </BottomSheet>
+{/if}
+
 {#if ignoreConfirmOpen}
   <ConfirmDialog
     title={selectionMode ? t("music.builder.ignoreSelectionTitle", selectionSummary.itemCount) : t("music.builder.ignoreTrackTitle")}
@@ -777,7 +798,7 @@
   .review-classify { min-height: 14rem; flex: 1 1 0; }
   .review-play { display: grid; height: 2.5rem; width: 2.5rem; place-items: center; border-radius: 9999px; background: var(--primary); color: var(--primary-foreground); }
   .review-play:disabled { opacity: 0.4; }
-  .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: calc(0.72rem * var(--type-scale)); font-weight: 600; }
+  .review-action { display: inline-flex; min-height: 2.25rem; align-items: center; justify-content: center; gap: 0.375rem; border-radius: 0.5rem; padding: 0 0.5rem; font-size: var(--text-xs); font-weight: 600; }
   .review-action:disabled { cursor: not-allowed; }
   .review-action:disabled:not(.review-save) { opacity: 0.4; }
   .review-media-youtube { width: 9.3333rem; }
@@ -785,16 +806,14 @@
   .review-controls-locked :global(input),
   .review-controls-locked :global([role="button"]) { cursor: not-allowed !important; opacity: 0.38; }
   @container (width < 620px) {
-    .review-main { min-height: 32rem; flex: 1 0 auto; overflow: visible; }
     .review-toolbar { gap: 0.375rem; }
     .review-toolbar-actions { flex-wrap: nowrap; column-gap: 0.125rem; }
     .review-toolbar-action { gap: 0.25rem; padding-inline: 0.375rem; }
-    .review-audition, .review-classify { min-height: auto; overflow: visible; }
-    .review-audition { flex: 0 0 auto; padding: 0.625rem; }
-    .review-classify { flex: 1 0 18rem; border-left: 0; }
-    .review-classify > :global(div:nth-child(2)) { min-height: 9rem; }
-    .review-actions { position: sticky; bottom: 0; z-index: 5; }
+    .review-audition { padding: 0.625rem; }
   }
+  /* The compact workspace scrolls as a whole on short screens, while the browser keeps a bounded height of its own. */
+  .review-compact { overflow-y: auto; }
+  .review-compact .review-classify { flex: 1 0 0; min-height: 18rem; }
   @container (width < 380px) {
     .review-player { align-items: flex-start; }
     .review-media { height: 5rem; width: 5rem; }

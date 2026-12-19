@@ -1,12 +1,12 @@
 # Data invariants
 
-These conditions must remain true across UI actions, imports, migrations, recovery, synchronization, and direct service calls. Each invariant names the rule, why it exists, its enforcement boundary, and the tests expected to protect it. Numbers are stable references from other documents; add new invariants at the end.
+These conditions must stay true across UI actions, imports, migrations, recovery, synchronization, and direct service calls. Each invariant names the rule, the reason, the enforcement boundary, and the tests that protect it. Other documents refer to the numbers, so they are stable. Add new invariants at the end.
 
 ## Pomodoro and calendar
 
 ### 1. Progress never appears after the current time
 
-**Rule.** Historical focus or break progress is clipped to the current instant. Future projections may be visible as planned time, but they must not use the visual language of completed or active progress.
+**Rule.** Historical focus or break progress stops at the current instant. Future projections may show as planned time, but they must not look like completed or active progress.
 
 **Why.** A progress rail that colors future time misrepresents work as already performed.
 
@@ -66,7 +66,7 @@ These conditions must remain true across UI actions, imports, migrations, recove
 
 ### 7. Protected calendar events are not hard-deleted
 
-**Rule.** An event with Pomodoro history, project links, imported preservation state, or another protected relationship is archived or detached through a domain command. It is not removed by a generic delete.
+**Rule.** A domain command archives or detaches an event with Pomodoro history, project links, imported preservation state, or another protected relationship. A generic delete does not remove it.
 
 **Why.** Hard deletion would break history and interoperability identity.
 
@@ -100,11 +100,11 @@ These conditions must remain true across UI actions, imports, migrations, recove
 
 ### 10. Filesystem access remains below the authorized root
 
-**Rule.** Every native path is resolved from a validated relative path below the current target. Traversal, symlinks, replaced directories, invalid external bindings, and Git common-directory changes fail closed.
+**Rule.** Every native path resolves from a validated relative path below the current target. Traversal, symlinks, replaced directories, invalid external bindings, and Git common-directory changes fail closed.
 
 **Why.** Provider-native trust and user-authored repository content must not widen application authority.
- SQLite constraints also reject stored managed, attachment, resource, and review paths that are absolute, contain a backslash, or contain a parent segment.
-**Enforcement.** Rust folder authorization at every file, terminal, preview, attachment, Git, checkpoint, and restore boundary.
+
+**Enforcement.** Rust folder authorization at every file, terminal, preview, attachment, Git, checkpoint, and restore boundary. SQLite constraints also reject stored managed, attachment, resource, and review paths that are absolute, contain a backslash, or contain a parent segment.
 
 **Tests.** Traversal, absolute paths, symlink escape, replacement, stale bindings, ignored directories, and Git indirection.
 
@@ -172,5 +172,4 @@ These conditions must remain true across UI actions, imports, migrations, recove
 
 ## Adding an invariant
 
-A new invariant must include a rule, rationale, enforcement boundary, and meaningful failure tests. Prefer one durable assertion over a list of current helper or table names. If the assertion belongs to authorization, make [Chat access control](access-control.md) normative and reference it here.
-
+A new invariant must include a rule, a reason, an enforcement boundary, and meaningful failure tests. Prefer one durable assertion over a list of current helper or table names. If the assertion belongs to authorization, make [Chat access control](access-control.md) normative and link to it here.

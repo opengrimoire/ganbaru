@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { getCalendar } from "$lib/stores/calendar.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -16,22 +16,20 @@
     ProjectView,
     ProjectViewId,
   } from "$lib/projects/types";
-  import {
-    projectCalendarCreateDefaults as buildProjectCalendarCreateDefaults,
-    projectEventDurationMinutesInDateRange,
-  } from "$lib/projects/scheduling/schedule";
+  import { projectCalendarCreateDefaults as buildProjectCalendarCreateDefaults } from "$lib/projects/scheduling/schedule";
   import {
     pickProjectTaskModalLayout,
     projectToolbarPanelsForView,
     type ProjectToolbarPanel,
   } from "$lib/projects/toolbar";
   import { projectPlaceShortcut } from "$lib/projects/places";
+  import { rememberProjectViewScroll } from "$lib/projects/view-scroll";
+  import { recallProjectRouteSelection, rememberProjectRouteSelection } from "$lib/projects/route-selection-memory";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ProjectEmptyState from "./ProjectEmptyState.svelte";
   import ProjectWorkspaceHeader from "./ProjectWorkspaceHeader.svelte";
-  import ProjectsSidebar from "./sidebar/ProjectsSidebar.svelte";
   import { projectViewLabel } from "./sidebar/project-view-presentation";
   import ProjectTaskDetailPanel from "./task-detail/ProjectTaskDetailPanel.svelte";
   import type { ProjectViewComponents } from "./view-components";
@@ -39,9 +37,11 @@
   import { ProjectRouteLoadController } from "./route-load-controller.svelte";
   import { ProjectRouteUiController } from "./route-ui-controller.svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
   import { getProjectPeople } from "$lib/stores/project-people.svelte";
   import { projectEditAccess } from "$lib/projects/edit-access";
   import { setProjectEditAccessContext } from "./edit-access-context";
+  import { cn } from "$lib/utils";
 
   let {
     mobileLayout = false,
@@ -54,6 +54,7 @@
   } = $props();
 
   const projects = useProjects();
+  const paneScope = getWorkspacePaneScope();
   const mobileBackStack = getMobileBackStack();
   const calendar = getCalendar();
   const preferences = getPreferences();
@@ -68,18 +69,16 @@
 
   const toolbarLoadState = $derived(routeLoad.optionalState("toolbar"));
   const bulkActionsLoadState = $derived(routeLoad.optionalState("bulk-actions"));
+  /** List keeps its column headers in place, so its selection toolbar floats over the bottom of the view instead. */
+  const selectionBarPlacement = $derived<"top" | "bottom">(projects.activeTaskView === "list" ? "bottom" : "top");
   const taskFinderLoadState = $derived(routeLoad.optionalState("task-finder"));
 
   const selectedProject = $derived(projects.selectedProject);
   const selectedGroup = $derived(projects.selectedGroup);
   const selectedProjectId = $derived(selectedProject?.id ?? null);
-  const sidebarDocked = $derived(!mobileLayout && Boolean(selectedProject));
-  /** The mobile shell shows the sidebar as a full surface that replaces the project while open. */
-  let mobileSidebarRequested = $state(false);
-  const mobileSidebarOpen = $derived(mobileLayout && mobileSidebarRequested && Boolean(selectedProject));
-  const sidebarViews = $derived(projects.viewsForProject(selectedProjectId));
-  /** Chat opens from the sidebar when the project has a Chat view, so the header keeps its shortcut only otherwise. */
-  const chatIsPlace = $derived(sidebarDocked && sidebarViews.some((view) => view.viewType === "chat"));
+  const selectedProjectViews = $derived(projects.viewsForProject(selectedProjectId));
+  /** Chat opens from the header views when the project has a Chat view, so the header keeps its shortcut only otherwise. */
+  const chatIsPlace = $derived(selectedProjectViews.some((view) => view.viewType === "chat"));
   const toolbarDataReady = $derived.by(() => {
     const projectId = selectedProjectId;
     return Boolean(
@@ -121,11 +120,17 @@
   const priorities = $derived(taskQuery.priorities);
   const archivedProjectTaskCount = $derived(taskQuery.archivedTaskCount);
   const allProjectTasks = $derived(taskQuery.allTasks);
+  // A rebuilt view keeps the tasks it had open and selected, as long as they are still loaded.
+  untrack(() => {
+    const recalled = recallProjectRouteSelection(paneScope, selectedProjectId, (taskId) =>
+      allProjectTasks.some((task) => task.id === taskId));
+    if (!recalled) return;
+    routeUi.selectedTaskId = recalled.taskId;
+    routeUi.selectedTaskIds = recalled.taskIds;
+  });
   const projectTags = $derived(taskQuery.projectTags);
   const projectCustomFields = $derived(taskQuery.customFields);
   const todayDate = $derived(taskQuery.today);
-  const scheduledTaskIds = $derived(taskQuery.scheduledTaskIds);
-  const allProjectEvents = $derived(taskQuery.allEvents);
 
   function projectCalendarCreateDefaults(input: {
     start: string;
@@ -153,7 +158,11 @@
   const taskFilterControlsActive = $derived(taskQuery.filterControlsActive);
   const taskGroupingActive = $derived(taskQuery.groupingActive);
   const taskCustomizeActive = $derived(taskQuery.customizeActive);
-  const scheduledThisWeekMinutes = $derived.by(() => thisWeekScheduledMinutes());
+  /** The dashboard answer for the open project, never a page another view or project left behind. */
+  const dashboardAggregates = $derived.by(() => {
+    const page = projects.taskViewPage;
+    return page?.view === "dashboard" && page.projectId === selectedProjectId ? page.aggregates : undefined;
+  });
   const selectedTask = $derived.by(() =>
     routeUi.selectedTaskId ? allProjectTasks.find((task) => task.id === routeUi.selectedTaskId) : undefined
   );
@@ -196,7 +205,13 @@
     void projects.ensureLoaded().catch((error) => {
       console.error("load projects failed", error);
     });
-    return () => taskQuery.dispose();
+    return () => {
+      rememberProjectRouteSelection(paneScope, selectedProjectId, {
+        taskId: routeUi.selectedTaskId,
+        taskIds: routeUi.selectedTaskIds,
+      });
+      taskQuery.dispose();
+    };
   });
 
   let viewDataFailure = $state<{ projectId: string; view: ProjectViewId } | null>(null);
@@ -248,7 +263,7 @@
     const panel = routeUi.toolbarPanel;
     if (!panel) return;
     const view = projects.activeTaskView;
-    const available: readonly ProjectToolbarPanel[] = view ? projectToolbarPanelsForView(view) : ["settings"];
+    const available: readonly ProjectToolbarPanel[] = view ? [...projectToolbarPanelsForView(view), "settings", "members"] : ["settings", "members"];
     if (!available.includes(panel)) routeUi.closeToolbarImmediately();
   });
 
@@ -273,6 +288,19 @@
   $effect(() => {
     if (!routeUi.selectedTaskId) return;
     void routeLoad.requestTaskDetailData(selectedProjectId, routeUi.selectedTaskId);
+  });
+
+  $effect(() => {
+    const request = projects.taskOpenRequest;
+    if (!request) return;
+    if (request.projectId !== selectedProjectId) {
+      projects.settleTaskOpenRequest(request);
+      return;
+    }
+    if (!projects.isProjectDataLoaded(request.projectId)) return;
+    const task = untrack(() => allProjectTasks.find((entry) => entry.id === request.taskId));
+    projects.settleTaskOpenRequest(request);
+    if (task) untrack(() => routeUi.openTask(task));
   });
 
   $effect(() => {
@@ -306,43 +334,19 @@
 
   const paneFocused = getWorkspacePaneFocus();
 
-  /** Switches project views with the Ctrl and digit shortcut, even while typing; the app shell handles hosted views. */
+  /** Switches project views with the Ctrl and digit shortcut, even while typing; the app shell handles Notes and Chat. */
   function handlePlaceShortcut(event: KeyboardEvent): void {
     if (event.defaultPrevented || !projects.selectedProject || !paneFocused()) return;
-    const view = projectPlaceShortcut(event, sidebarViews);
+    const view = projectPlaceShortcut(event, selectedProjectViews);
     if (!view) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     selectView(view);
   }
 
-  function closeMobileSidebar(): void {
-    mobileSidebarRequested = false;
-  }
-
   function handleProjectSelected(): void {
     routeUi.closeTaskDetail();
     routeUi.closeToolbarImmediately();
-  }
-
-  /**
-   * Selects a project from its sidebar menu and opens its settings, asking first when other settings are unsaved. A
-   * newer selection that supersedes this one leaves the project the user moved to as it is.
-   */
-  function openProjectSettings(project: Project): void {
-    if (project.id === projects.selectedProjectId && routeUi.toolbarPanel === "settings") return;
-    routeUi.runAfterSettingsClose(() => {
-      void (async () => {
-        try {
-          if (project.id !== projects.selectedProjectId) await projects.selectProject(project.id);
-          if (project.id !== projects.selectedProjectId) return;
-          routeUi.closeTaskDetail();
-          routeUi.setToolbarPanel("settings");
-        } catch (error: unknown) {
-          console.error("Failed to open project settings from the sidebar", error);
-        }
-      })();
-    });
   }
 
   function clearTaskFilters(): void {
@@ -351,10 +355,11 @@
 
   /** Return the localized name of a toolbar panel, used when the panel cannot open. */
   function toolbarPanelLabel(panel: ProjectToolbarPanel): string {
-    if (panel === "settings") return t("projects.header.projectSettings");
+    if (panel === "settings" || panel === "members") return t("projects.header.projectSettings");
     if (panel === "filters") return t("projects.filters.title");
     if (panel === "sort") return t("projects.toolbar.sort");
     if (panel === "customize") return t("projects.toolbar.customize");
+    if (panel === "taskSettings") return t("projects.header.taskSettings");
     return t("projects.toolbar.group");
   }
 
@@ -374,10 +379,6 @@
     await projects.updateSection(section, { collapsed: !section.collapsed });
   }
 
-  function thisWeekScheduledMinutes(): number {
-    return projectEventDurationMinutesInDateRange(allProjectEvents, todayDate, taskQuery.weekEnd);
-  }
-
 </script>
 
 <svelte:window
@@ -393,34 +394,11 @@
 <div
   bind:this={routeUi.rootElement}
   class="projects-view-root relative flex h-full min-h-0 overflow-hidden text-foreground"
-  class:explorer-chrome={sidebarDocked}
-  style:background-color={sidebarDocked ? undefined : "var(--cal-bg)"}
+  style:background-color="var(--cal-bg)"
   data-first-use-shell="projects"
 >
-  {#if sidebarDocked}
-    <ProjectsSidebar
-      onSelectView={selectView}
-      onProjectSelected={handleProjectSelected}
-      onOpenProjectSettings={openProjectSettings}
-    />
-  {:else if mobileSidebarOpen}
-    <ProjectsSidebar
-      presentation="panel"
-      onSelectView={(view) => {
-        closeMobileSidebar();
-        selectView(view);
-      }}
-      onProjectSelected={handleProjectSelected}
-      onOpenProjectSettings={(project) => {
-        closeMobileSidebar();
-        openProjectSettings(project);
-      }}
-      onClose={closeMobileSidebar}
-    />
-  {/if}
   <section
     class="flex min-w-0 flex-1 flex-col overflow-hidden"
-    class:surface-content={sidebarDocked}
     style="background-color: var(--cal-bg);"
   >
     {#if selectedProject}
@@ -443,8 +421,7 @@
           onProjectSelected={handleProjectSelected}
           onToggleToolbarPanel={(panel) => routeUi.toggleToolbarPanel(panel)}
           onCreateTask={selectedEditAccess.tasks ? () => { if (selectedProjectId) routeUi.openTaskDraft(selectedProjectId); } : null}
-          onOpenSidebar={mobileLayout ? () => { mobileSidebarRequested = true; } : undefined}
-          onSelectView={mobileLayout ? selectView : undefined}
+          onSelectView={selectView}
         />
         {#if selectedEditAccess.notice}
           <p class="px-3 pb-1 text-xs text-muted-foreground" data-project-edit-notice={selectedEditAccess.notice}>
@@ -531,11 +508,20 @@
       data-collection-selection-scope
       class="relative min-h-0 flex-1"
       style="background-color: var(--cal-bg);"
+      use:rememberProjectViewScroll={{
+        key: selectedProject && projects.activeTaskView !== null && taskQuery.queryReady
+          ? `${paneScope}:${projects.activeViewId}`
+          : null,
+        rowsKept: () => projects.taskViewPage?.projectId === selectedProjectId && !projects.taskViewLoading,
+      }}
     >
       {#if selectedProject}
         {#if routeUi.selectedTaskIds.length > 0}
-          <!-- The selection toolbar floats over the bottom of the header so selecting tasks never shifts them. -->
-          <div class="pointer-events-none absolute right-3 bottom-full left-3 z-30 mb-1.5 flex flex-col items-start gap-1 *:pointer-events-auto">
+          <!-- The selection toolbar floats so selecting tasks never shifts them: centered over the bottom of List, over the bottom of the header elsewhere. -->
+          <div class={cn(
+            "pointer-events-none absolute right-3 left-3 z-30 flex flex-col gap-1 *:pointer-events-auto",
+            selectionBarPlacement === "bottom" ? "bottom-4 items-center" : "bottom-full mb-1.5 items-start",
+          )}>
           {#if bulkActionsLoadState?.status === "ready" && bulkActionsLoadState.component.kind === "bulk-actions"}
             {@const ProjectBulkActionController = bulkActionsLoadState.component.component}
             <ProjectBulkActionController
@@ -548,6 +534,7 @@
               {selectedArchivedTaskCount}
               bind:selectedTaskIds={routeUi.selectedTaskIds}
               bind:showArchivedTasks={taskQuery.showArchivedTasks}
+              placement={selectionBarPlacement}
             />
           {:else if bulkActionsLoadState?.status === "failed"}
             <Notice
@@ -667,13 +654,16 @@
             <ProjectDashboardView
               {mobileLayout}
               projectId={selectedProjectId}
-              {tasks}
               {statuses}
               {priorities}
               {todayDate}
-              {scheduledTaskIds}
-              {scheduledThisWeekMinutes}
-              aggregates={projects.taskViewPage?.aggregates}
+              aggregates={dashboardAggregates}
+              slices={taskQuery.dashboardSlices}
+              loading={projects.taskViewLoading}
+              onSlicesChange={(nextSlices) => taskQuery.setDashboardSlices(nextSlices)}
+              filtersActive={taskQuery.dataFiltersActive}
+              loadError={taskQuery.loadError}
+              onRetry={() => taskQuery.retryCurrent(routeUi.selectedTaskIds, routeUi.selectedTaskId)}
               onOpenTask={(task) => routeUi.openTask(task)}
             />
             {/if}
@@ -684,8 +674,6 @@
           {/if}
       {:else}
         <ProjectEmptyState
-          {selectedProjectId}
-          bind:showInactiveProjects={projects.showInactiveProjects}
           {mobileLayout}
           onProjectSelected={handleProjectSelected}
         />

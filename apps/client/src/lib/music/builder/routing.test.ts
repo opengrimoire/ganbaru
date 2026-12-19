@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   backMusicBuilderRoute,
   initialMusicBuilderRoute,
-  musicBuilderDestinationForKey,
+  musicBuilderDestinationForShortcut,
   musicBuilderDestinationShortcut,
   pushMusicBuilderRoute,
   repairMusicBuilderHistory,
@@ -14,17 +14,39 @@ const context = {
 };
 
 describe("music builder routing", () => {
-  it("maps primary destinations to the visible 1 through 4 shortcuts", () => {
-    expect(["1", "2", "3", "4"].map(musicBuilderDestinationForKey)).toEqual([
+  const key = (key: string, modifiers: Partial<{ altKey: boolean; ctrlKey: boolean; shiftKey: boolean }> = {}) => ({
+    key,
+    code: /^[0-9]$/u.test(key) ? `Digit${key}` : key,
+    isComposing: false,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    ...modifiers,
+  });
+
+  it("opens the views with Alt and their number, as workspace tabs do", () => {
+    const current = { kind: "review" } as const;
+    expect(["1", "2", "3", "4"].map((digit) => musicBuilderDestinationForShortcut(key(digit, { altKey: true }), current))).toEqual([
       { kind: "review" },
       { kind: "playlists" },
       { kind: "sources" },
       { kind: "soundscapes" },
     ]);
-    expect(musicBuilderDestinationForKey("0")).toBeNull();
-    expect(musicBuilderDestinationForKey("Digit1")).toBeNull();
-    expect(musicBuilderDestinationShortcut("playlist")).toBe("2");
-    expect(musicBuilderDestinationShortcut("soundscapes")).toBe("4");
+    expect(musicBuilderDestinationForShortcut(key("9", { altKey: true }), current, false)).toEqual({ kind: "sources" });
+    expect(musicBuilderDestinationForShortcut(key("4", { altKey: true }), current, false)).toBeNull();
+    expect(musicBuilderDestinationForShortcut(key("1"), current)).toBeNull();
+    expect(musicBuilderDestinationForShortcut(key("1", { altKey: true, shiftKey: true }), current)).toBeNull();
+    expect(musicBuilderDestinationShortcut("playlist")).toBe("Alt + 2");
+    expect(musicBuilderDestinationShortcut("soundscapes")).toBe("Alt + 4");
+  });
+
+  it("steps through the views with Ctrl + Tab and Ctrl + Shift + Tab, wrapping at either end", () => {
+    expect(musicBuilderDestinationForShortcut(key("Tab", { ctrlKey: true }), { kind: "playlist", playlistId: "focus" })).toEqual({ kind: "sources" });
+    expect(musicBuilderDestinationForShortcut(key("Tab", { ctrlKey: true }), { kind: "soundscapes" })).toEqual({ kind: "review" });
+    expect(musicBuilderDestinationForShortcut(key("Tab", { ctrlKey: true }), { kind: "sources" }, false)).toEqual({ kind: "review" });
+    expect(musicBuilderDestinationForShortcut(key("Tab", { ctrlKey: true, shiftKey: true }), { kind: "review" })).toEqual({ kind: "soundscapes" });
+    expect(musicBuilderDestinationForShortcut(key("Tab"), { kind: "review" })).toBeNull();
   });
 
   it("opens Review first only when work is waiting", () => {

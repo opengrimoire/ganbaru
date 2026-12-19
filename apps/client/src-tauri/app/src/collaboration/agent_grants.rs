@@ -11,6 +11,7 @@ use super::CollaborationError;
 use super::scoped::{ScopeRequest, ScopeTarget, parse_person_key};
 use crate::chat::sync::RevocationWake;
 use ganbaru_chat_contracts::models::ChatErrorCode;
+use ganbaru_chat_contracts::provider_names::provider_family_display_name;
 use ganbaru_collaboration::{
     MemberStatus, PeopleSources, ScopeState, members_of_space, space_of_scope,
 };
@@ -19,10 +20,13 @@ use ganbaru_sync::domains::collaboration::{
     GRANT_CEILINGS, GRANTEE_EVERYONE, MAX_MEMBER_NAME_CHARS, MAX_PROVIDER_LABEL_CHARS,
 };
 use ganbaru_sync::manifest::vault::collaboration::{AGENT_KEY_PREFIX, GRANT_KEY_PREFIX};
-use ganbaru_sync_contracts::chat_agents::{published_agent_key, published_agent_within_cap_sql};
+use ganbaru_sync_contracts::chat_agents::{
+    published_agent_key, published_agent_owner, published_agent_within_cap_sql,
+};
 use ganbaru_sync_contracts::{SpaceId, derived_key};
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
+use std::collections::HashSet;
 use tauri::{AppHandle, Runtime};
 
 pub use ganbaru_sync_contracts::chat_agents::MAX_PUBLISHED_AGENTS_PER_PERSON;
@@ -211,7 +215,7 @@ pub(super) async fn publish_agent(
         .ok_or_else(|| refused("the agent is not one of this person's agents"))?;
     let space_hex = space.to_hex();
     let others: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collab_space_agents
+        "SELECT count(*) FROM collaboration_space_agents
          WHERE space_id = ? AND person_id = ? AND agent_id <> ?",
     )
     .bind(&space_hex)
@@ -225,28 +229,18 @@ pub(super) async fn publish_agent(
             "this person publishes the most agents a space holds",
         ));
     }
-    let key = derived_key(AGENT_KEY_PREFIX, &[&space_hex, &person_id, &published_id]).map_err(
-        |error| CollaborationError::Failed(format!("derive the agent row key: {error}")),
-    )?;
-    sqlx::query(
-        "INSERT INTO collab_space_agents
-           (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (space_id, person_id, agent_id) DO UPDATE SET
-           name = excluded.name, hue = excluded.hue, provider_label = excluded.provider_label
-         WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue
-            OR provider_label IS NOT excluded.provider_label",
+    write_published_row(
+        &mut transaction,
+        &PublishedRow {
+            space_hex: &space_hex,
+            person_id: &person_id,
+            published_id: &published_id,
+            name: &name,
+            hue: request.hue,
+            provider_label: &provider_label,
+        },
     )
-    .bind(&space_hex)
-    .bind(&person_id)
-    .bind(&published_id)
-    .bind(&name)
-    .bind(request.hue)
-    .bind(&provider_label)
-    .bind(key.as_str())
-    .execute(&mut *transaction)
-    .await
-    .map_err(write_error)?;
+    .await?;
     let grants = live_grants(&mut transaction, &space_hex, &published_id).await?;
     transaction.commit().await.map_err(write_error)?;
     Ok(PublishedAgentView {
@@ -257,6 +251,204 @@ pub(super) async fn publish_agent(
         provider_label,
         grants,
     })
+}
+
+/// One published directory row of an agent.
+struct PublishedRow<'a> {
+    space_hex: &'a str,
+    person_id: &'a str,
+    published_id: &'a str,
+    name: &'a str,
+    hue: i64,
+    provider_label: &'a str,
+}
+
+/// Writes the directory row `row`, or updates its name, hue, and provider label when they
+/// changed.
+async fn write_published_row(
+    conn: &mut SqliteConnection,
+    row: &PublishedRow<'_>,
+) -> Result<(), CollaborationError> {
+    let key = derived_key(
+        AGENT_KEY_PREFIX,
+        &[row.space_hex, row.person_id, row.published_id],
+    )
+    .map_err(|error| CollaborationError::Failed(format!("derive the agent row key: {error}")))?;
+    sqlx::query(
+        "INSERT INTO collaboration_space_agents
+           (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (space_id, person_id, agent_id) DO UPDATE SET
+           name = excluded.name, hue = excluded.hue, provider_label = excluded.provider_label
+         WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue
+            OR provider_label IS NOT excluded.provider_label",
+    )
+    .bind(row.space_hex)
+    .bind(row.person_id)
+    .bind(row.published_id)
+    .bind(row.name)
+    .bind(row.hue)
+    .bind(row.provider_label)
+    .bind(key.as_str())
+    .execute(conn)
+    .await
+    .map_err(write_error)?;
+    Ok(())
+}
+
+/// One of this person's agents that are not archived, as its owner publishes it.
+#[derive(sqlx::FromRow)]
+struct LocalAgent {
+    id: String,
+    display_name: String,
+    provider_family_id: String,
+}
+
+/// This person's agents that are not archived, by local participant id.
+async fn local_agents(conn: &mut SqliteConnection) -> Result<Vec<LocalAgent>, CollaborationError> {
+    sqlx::query_as(
+        "SELECT participant.id, participant.display_name, agent.provider_family_id
+         FROM chat_participants participant
+         JOIN chat_agents agent ON agent.participant_id = participant.id
+         WHERE participant.participant_kind = 'ai_agent' AND participant.archived_at IS NULL
+         ORDER BY participant.id",
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(read_error)
+}
+
+/// The local agents of person `own` that sharing project `project_id` publishes into its space,
+/// oldest on the roster first: the person's agents on the roster that are not archived, as many
+/// as [`MAX_PUBLISHED_AGENTS_PER_PERSON`] allows besides the agents of theirs the roster already
+/// names by a published id. Every other local agent on the roster is taken off by the share.
+#[cfg(any(desktop, test))]
+pub(crate) async fn roster_agents_to_publish(
+    pool: &SqlitePool,
+    own: &PersonPublicKey,
+    project_id: &str,
+) -> Result<Vec<String>, CollaborationError> {
+    let person_id = own.contact_id();
+    let mut conn = pool.acquire().await.map_err(read_error)?;
+    let roster = ganbaru_projects::agents::list_project_agents(&mut conn, project_id)
+        .await
+        .map_err(CollaborationError::Failed)?;
+    let local: HashSet<String> = local_agents(&mut conn)
+        .await?
+        .into_iter()
+        .map(|agent| agent.id)
+        .collect();
+    let published = roster
+        .iter()
+        .filter(|row| published_agent_owner(&row.agent_id).as_deref() == Some(person_id.as_str()))
+        .count();
+    let room = usize::try_from(MAX_PUBLISHED_AGENTS_PER_PERSON)
+        .unwrap_or(0)
+        .saturating_sub(published);
+    Ok(roster
+        .into_iter()
+        .map(|row| row.agent_id)
+        .filter(|agent_id| local.contains(agent_id))
+        .take(room)
+        .collect())
+}
+
+/// Publishes into the shared space `space`, which person `founder` just founded at project
+/// `project_id`, the founder's agents its roster names by a published id, with no grants, so
+/// the space's baseline restates their directory rows with the tasks and values that name them.
+/// The founder needs no membership check, since the space has just been founded and the founder
+/// is its only member. A rostered agent that is no longer a local agent of the founder, and any
+/// beyond [`MAX_PUBLISHED_AGENTS_PER_PERSON`], stays unpublished and reads as unavailable.
+/// Idempotent: a row already written is kept. Returns how many agents the space now lists for
+/// the founder from the roster.
+pub(crate) async fn publish_founded_project_agents(
+    pool: &SqlitePool,
+    space: &SpaceId,
+    founder: &PersonPublicKey,
+    project_id: &str,
+) -> Result<usize, CollaborationError> {
+    let person_id = founder.contact_id();
+    let space_hex = space.to_hex();
+    let mut transaction = pool.begin().await.map_err(write_error)?;
+    let roster: HashSet<String> =
+        ganbaru_projects::agents::list_project_agents(&mut transaction, project_id)
+            .await
+            .map_err(CollaborationError::Failed)?
+            .into_iter()
+            .map(|row| row.agent_id)
+            .filter(|agent_id| {
+                published_agent_owner(agent_id).as_deref() == Some(person_id.as_str())
+            })
+            .collect();
+    let mut listed: HashSet<String> = sqlx::query_scalar(
+        "SELECT agent_id FROM collaboration_space_agents WHERE space_id = ? AND person_id = ?",
+    )
+    .bind(&space_hex)
+    .bind(&person_id)
+    .fetch_all(&mut *transaction)
+    .await
+    .map_err(read_error)?
+    .into_iter()
+    .collect();
+    let mut published = 0;
+    for agent in local_agents(&mut transaction).await? {
+        let Some(published_id) = published_agent_key(&person_id, &agent.id) else {
+            continue;
+        };
+        if !roster.contains(&published_id) {
+            continue;
+        }
+        if !listed.contains(&published_id)
+            && listed.len() >= usize::try_from(MAX_PUBLISHED_AGENTS_PER_PERSON).unwrap_or(0)
+        {
+            continue;
+        }
+        let name: String = agent
+            .display_name
+            .trim()
+            .chars()
+            .take(MAX_MEMBER_NAME_CHARS)
+            .collect();
+        let provider_label = provider_family_display_name(agent.provider_family_id.as_str())
+            .map_or_else(|| agent.provider_family_id.clone(), str::to_string);
+        let provider_label: String = provider_label
+            .trim()
+            .chars()
+            .take(MAX_PROVIDER_LABEL_CHARS)
+            .collect();
+        let (Ok(name), Ok(provider_label)) = (
+            published_label(&name, MAX_MEMBER_NAME_CHARS, "name"),
+            published_label(&provider_label, MAX_PROVIDER_LABEL_CHARS, "provider label"),
+        ) else {
+            continue;
+        };
+        write_published_row(
+            &mut transaction,
+            &PublishedRow {
+                space_hex: &space_hex,
+                person_id: &person_id,
+                published_id: &published_id,
+                name: &name,
+                hue: key_hue(&agent.id),
+                provider_label: &provider_label,
+            },
+        )
+        .await?;
+        listed.insert(published_id);
+        published += 1;
+    }
+    transaction.commit().await.map_err(write_error)?;
+    Ok(published)
+}
+
+/// The steady hue the app draws an agent known by `key` with, the same the interface computes
+/// from the key's UTF-16 code units, so an agent published while sharing looks as one published
+/// by hand.
+fn key_hue(key: &str) -> i64 {
+    let hash = key.encode_utf16().fold(0_u32, |hash, unit| {
+        hash.wrapping_mul(31).wrapping_add(u32::from(unit))
+    });
+    i64::from(hash % 360)
 }
 
 /// Writes or widens the grant of `request.grantee`, refused unless the agent is published by this
@@ -288,7 +480,7 @@ pub(super) async fn set_agent_grant(
         own_published_agent(&mut transaction, &space_hex, &person_id, &request.agent_id).await?;
     let stored = grantee.stored();
     let grants: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM collab_agent_grants
+        "SELECT count(*) FROM collaboration_agent_grants
          WHERE space_id = ? AND person_id = ? AND agent_id = ? AND grantee <> ?",
     )
     .bind(&space_hex)
@@ -307,7 +499,7 @@ pub(super) async fn set_agent_grant(
     )
     .map_err(|error| CollaborationError::Failed(format!("derive the grant row key: {error}")))?;
     sqlx::query(
-        "INSERT INTO collab_agent_grants
+        "INSERT INTO collaboration_agent_grants
            (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
          VALUES (?, ?, ?, ?, ?, 0, ?)
          ON CONFLICT (space_id, person_id, agent_id, grantee) DO UPDATE SET
@@ -368,7 +560,7 @@ pub(super) async fn revoke_agent_grant(
     let published_id =
         own_published_agent(&mut transaction, &space_hex, &person_id, &request.agent_id).await?;
     sqlx::query(
-        "UPDATE collab_agent_grants SET revoked = 1
+        "UPDATE collaboration_agent_grants SET revoked = 1
          WHERE space_id = ? AND person_id = ? AND agent_id = ? AND grantee = ? AND revoked = 0",
     )
     .bind(&space_hex)
@@ -393,7 +585,7 @@ pub(super) async fn agent_grants(
     let space_hex = space.to_hex();
     let mut conn = pool.acquire().await.map_err(read_error)?;
     let published = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT agent_id, name, hue, provider_label FROM collab_space_agents agent
+        "SELECT agent_id, name, hue, provider_label FROM collaboration_space_agents agent
          WHERE agent.space_id = ? AND agent.person_id = ? AND {}
          ORDER BY name, agent_id
          LIMIT ?",
@@ -629,7 +821,7 @@ async fn own_published_agent(
         .ok_or_else(|| invalid("the agent id is malformed"))?;
     let published: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(
-           SELECT 1 FROM collab_space_agents agent
+           SELECT 1 FROM collaboration_space_agents agent
            WHERE agent.space_id = ? AND agent.person_id = ? AND agent.agent_id = ? AND {}
          )",
         published_agent_within_cap_sql("agent")
@@ -654,7 +846,7 @@ async fn live_grants(
     published_id: &str,
 ) -> Result<Vec<AgentGrantView>, CollaborationError> {
     let rows = sqlx::query(
-        "SELECT grantee, ceiling FROM collab_agent_grants
+        "SELECT grantee, ceiling FROM collaboration_agent_grants
          WHERE space_id = ? AND agent_id = ? AND revoked = 0
          ORDER BY grantee <> 'everyone', grantee
          LIMIT ?",

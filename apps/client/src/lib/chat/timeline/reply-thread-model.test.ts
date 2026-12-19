@@ -119,7 +119,10 @@ function message(
     replyThread: null,
     orderKey: `c${String(position).padStart(3, "0")}`,
     awaitingDelivery: false,
+    reactions: [],
+    referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt,
   };
 }
@@ -442,7 +445,7 @@ describe("active work without a run", () => {
   type Work = Pick<ChatWorkAssignmentRead, "id" | "state">;
   const work = (state: Work["state"]): Work => ({ id: "assignment-1", state });
 
-  it("stands for active work that another linked device runs, whose runs never reach this device", () => {
+  it("stands for active work that another enrolled device runs, whose runs never reach this device", () => {
     const states: Work["state"][] = [
       "queued",
       "working",

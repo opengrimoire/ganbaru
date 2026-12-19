@@ -15,6 +15,9 @@
   import type { Theme } from "$lib/themes";
   import { TouchHoldArbiter, touchMovedBeyondSlop } from "$lib/utils/touch-hold";
   import QuickNoteCard from "./QuickNoteCard.svelte";
+  import CircleDashed from "@lucide/svelte/icons/circle-dashed";
+  import CircleDashedCheck from "@lucide/svelte/icons/circle-dashed-check";
+  import { getLocalization } from "$lib/i18n/translator.svelte";
 
   let {
     notes,
@@ -27,8 +30,11 @@
     onOpen,
     onPin,
     onColor,
+    onBackground,
     onTag,
     onCreateTag,
+    onAddReminder,
+    onRemoveReminder,
     onArchive,
     onUnarchive,
     onTrash,
@@ -36,8 +42,10 @@
     onDelete,
     onReorder,
     mobileLayout = false,
-    selectedId = null,
+    selectedIds = new Set<string>(),
     onSelect,
+    onDeselect,
+    onToggleSelect,
   }: {
     notes: readonly QuickNote[];
     collection: QuickNotesCollection;
@@ -50,8 +58,11 @@
     onOpen: (note: QuickNote) => void;
     onPin: (note: QuickNote, pinned: boolean) => void;
     onColor: (note: QuickNote, color: QuickNote["color"]) => void;
+    onBackground: (note: QuickNote, background: QuickNote["background"]) => void;
     onTag: (note: QuickNote, tagId: string | null) => void;
     onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onAddReminder: (note: QuickNote, remindAtMs: number) => void;
+    onRemoveReminder: (note: QuickNote, remindAtMs: number) => void;
     onArchive: (note: QuickNote) => void;
     onUnarchive: (note: QuickNote) => void;
     onTrash: (note: QuickNote) => void;
@@ -59,13 +70,17 @@
     onDelete: (note: QuickNote) => void;
     onReorder: (orderedIds: readonly string[], movedId: string, position: number) => void;
     mobileLayout?: boolean;
-    /** The note a touch hold selected for the panel's action bar. */
-    selectedId?: string | null;
+    /** The notes selected for the panel's action bar. */
+    selectedIds?: ReadonlySet<string>;
     /**
-     * Selects a note when a touch holds it still, even where notes cannot be reordered, and clears the selection
-     * once the held note moves or lands in a new position. Without it, touch holds only reorder.
+     * Adds a note to the selection when a touch holds it still, even where notes cannot be reordered. Without it,
+     * touch holds only reorder.
      */
-    onSelect?: (noteId: string | null) => void;
+    onSelect?: (noteId: string) => void;
+    /** Takes a held note out of the selection once it moves or lands in a new position, since that hold was a reorder. */
+    onDeselect?: (noteId: string) => void;
+    /** Toggles a note from the selection circle that cards show to a pointer with hover. */
+    onToggleSelect?: (noteId: string) => void;
   } = $props();
 
   interface PendingPointer {
@@ -88,6 +103,9 @@
     clientY: number;
     originalIndex: number;
   }
+
+  const { t } = getLocalization();
+  const selecting = $derived(selectedIds.size > 0);
 
   interface DropSettle {
     noteId: string;
@@ -113,10 +131,31 @@
   let previousCursor = "";
   const touchHold = new TouchHoldArbiter();
   const heights = new Map<string, number>();
-  const observers = new Map<string, ResizeObserver>();
-  const orderedNotes = $derived(visualOrder
-    .map((id) => notes.find((note) => note.id === id))
-    .filter((note): note is QuickNote => note !== undefined));
+  /** The note each measured card wrapper shows, for the shared observer's entries. */
+  const measuredIds = new Map<Element, string>();
+  /**
+   * One observer for every card. It reports sizes after layout and before paint, so a card's first frame already
+   * has its measured position, and one batch of entries costs one layout.
+   */
+  const cardObserver = new ResizeObserver((entries) => {
+    let changed = false;
+    for (const entry of entries) {
+      const id = measuredIds.get(entry.target);
+      if (id === undefined) continue;
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+      if (heights.get(id) === height) continue;
+      heights.set(id, height);
+      changed = true;
+    }
+    if (changed) applyLayout();
+  });
+  let layoutScheduled = false;
+  const orderedNotes = $derived.by(() => {
+    const byId = new Map(notes.map((note) => [note.id, note]));
+    return visualOrder
+      .map((id) => byId.get(id))
+      .filter((note): note is QuickNote => note !== undefined);
+  });
 
   function layoutWidth(): number {
     return width || container?.clientWidth || QUICK_NOTE_MASONRY_MIN_CARD_WIDTH;
@@ -139,28 +178,32 @@
     layoutHeight = layout.height;
   }
 
-  function measure(node: HTMLElement, noteId: string): { update: (id: string) => void; destroy: () => void } {
-    let id = noteId;
-    const observer = new ResizeObserver(() => {
-      heights.set(id, node.getBoundingClientRect().height);
+  /** Lays out once after the current batch of changes, before the browser paints. */
+  function scheduleLayout(): void {
+    if (layoutScheduled) return;
+    layoutScheduled = true;
+    queueMicrotask(() => {
+      layoutScheduled = false;
       applyLayout();
     });
-    observer.observe(node);
-    observers.set(id, observer);
-    heights.set(id, node.getBoundingClientRect().height);
-    applyLayout();
+  }
+
+  function measure(node: HTMLElement, noteId: string): { update: (id: string) => void; destroy: () => void } {
+    let id = noteId;
+    measuredIds.set(node, id);
+    cardObserver.observe(node);
     return {
       update(nextId: string) {
-        observers.delete(id);
+        const height = heights.get(id);
         heights.delete(id);
         id = nextId;
-        observers.set(id, observer);
-        heights.set(id, node.getBoundingClientRect().height);
-        applyLayout();
+        measuredIds.set(node, id);
+        if (height !== undefined) heights.set(id, height);
+        scheduleLayout();
       },
       destroy() {
-        observer.disconnect();
-        observers.delete(id);
+        cardObserver.unobserve(node);
+        measuredIds.delete(node);
         heights.delete(id);
       },
     };
@@ -255,8 +298,8 @@
     } else {
       drag = { ...drag, clientX: event.clientX, clientY: event.clientY };
       // A hold that starts moving is a reorder, so the note's actions step aside.
-      if (selectedId === drag.noteId && touchMovedBeyondSlop(drag.clientX - drag.startX, drag.clientY - drag.startY)) {
-        onSelect?.(null);
+      if (selectedIds.has(drag.noteId) && touchMovedBeyondSlop(drag.clientX - drag.startX, drag.clientY - drag.startY)) {
+        onDeselect?.(drag.noteId);
       }
     }
     event.preventDefault();
@@ -357,7 +400,7 @@
       const position = visualOrder.indexOf(active.noteId);
       if (position !== active.originalIndex) {
         onReorder(visualOrder, active.noteId, position);
-        if (selectedId === active.noteId) onSelect?.(null);
+        if (selectedIds.has(active.noteId)) onDeselect?.(active.noteId);
       }
       void settleDrop(active);
     }
@@ -486,13 +529,13 @@
     window.addEventListener("keydown", cancelDragFromKeyboard, true);
     list.addEventListener("touchmove", blockDraggedTouchScroll, { passive: false });
     width = list.clientWidth;
-    applyLayout();
+    scheduleLayout();
     return () => {
       observer.disconnect();
       window.removeEventListener("keydown", cancelDragFromKeyboard, true);
       list.removeEventListener("touchmove", blockDraggedTouchScroll);
       touchHold.finish();
-      for (const cardObserver of observers.values()) cardObserver.disconnect();
+      cardObserver.disconnect();
       if (dragFrame !== null) cancelAnimationFrame(dragFrame);
       if (settleTimer) clearTimeout(settleTimer);
       if (drag) {
@@ -508,7 +551,7 @@
 
   $effect(() => {
     void orderedNotes.map((note) => note.id).join("|");
-    applyLayout();
+    scheduleLayout();
   });
 </script>
 
@@ -517,8 +560,9 @@
     {@const position = positions[note.id]}
     <div
       use:measure={note.id}
-      class={`absolute left-0 top-0 will-change-transform ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedId === note.id ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
+      class={`absolute left-0 top-0 will-change-transform ${drag?.noteId === note.id ? "cursor-grabbing opacity-95 shadow-2xl" : settling?.noteId === note.id ? "quick-note-drop-settling opacity-95 shadow-2xl" : reorderable ? "cursor-grab" : ""} ${(animateLayout || drag) && drag?.noteId !== note.id && settling?.noteId !== note.id && handoffId !== note.id ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out" : ""} ${selectedIds.has(note.id) ? "rounded-xl outline-2 outline-offset-2 outline-primary" : ""}`}
       data-quick-note-id={note.id}
+      data-quick-note-dragged={suppressClickFor === note.id || undefined}
       style={wrapperStyle(note.id, position)}
       role="listitem"
       onpointerdown={(event) => startPointer(event, note.id, event.currentTarget)}
@@ -539,19 +583,58 @@
         onMove={(direction) => keyboardMove(note.id, direction)}
         onPin={(pinned) => onPin(note, pinned)}
         onColor={(color) => onColor(note, color)}
+        onBackground={(background) => onBackground(note, background)}
         onTag={(tagId) => onTag(note, tagId)}
         {onCreateTag}
+        onAddReminder={(time) => onAddReminder(note, time)}
+        onRemoveReminder={(time) => onRemoveReminder(note, time)}
         onArchive={() => onArchive(note)}
         onUnarchive={() => onUnarchive(note)}
         onTrash={() => onTrash(note)}
         onRestore={() => onRestore(note)}
         onDelete={() => onDelete(note)}
+        {selecting}
       />
+      {#if onToggleSelect && !mobileLayout}
+        {@const selected = selectedIds.has(note.id)}
+        <button
+          type="button"
+          class={`quick-note-select absolute -left-1.5 -top-1.5 z-10 flex size-6 items-center justify-center rounded-full shadow-sm transition-colors ${selected ? "bg-primary text-primary-foreground" : "bg-background text-foreground hover:bg-accent"}`}
+          data-shown={selecting ? "" : undefined}
+          data-quick-note-no-drag
+          aria-pressed={selected}
+          aria-label={selected ? t("quickNotes.selection.deselect") : t("quickNotes.selection.select")}
+          title={selected ? t("quickNotes.selection.deselect") : t("quickNotes.selection.select")}
+          onclick={() => onToggleSelect(note.id)}
+        >
+          {#if selected}<CircleDashedCheck class="size-4" strokeWidth={1.75} />{:else}<CircleDashed class="size-4" strokeWidth={1.75} />{/if}
+        </button>
+      {/if}
     </div>
   {/each}
 </div>
 
 <style>
+  /* While nothing is selected, a pointer with hover sees a card's selection circle only on the card it points at. Keyboard
+     focus shows it too, while a clicked circle keeps no hold on it once the pointer leaves. */
+  @media (hover: hover) and (pointer: fine) {
+    .quick-note-select:not([data-shown]) {
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+
+    [data-quick-note-id]:hover > .quick-note-select,
+    [data-quick-note-id]:has(:focus-visible) > .quick-note-select {
+      opacity: 1;
+    }
+
+    /* Opening a note hides the circle at once, as it does the card's actions. */
+    :global([data-quick-notes-covered]) [data-quick-note-id] > .quick-note-select:not([data-shown]) {
+      opacity: 0;
+      transition: none;
+    }
+  }
+
   .quick-note-drop-settling {
     transition-property: left, top, width;
     transition-duration: 160ms;

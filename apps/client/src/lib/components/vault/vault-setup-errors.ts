@@ -37,6 +37,7 @@ export function recordVaultSetupFailure(
 
 /**
  * The text the setup screen shows for its errors: every recorded failure, the attempt first, or null when none is.
+ * When using the default location fails for the reason it could not be loaded, only the attempt shows.
  *
  * @param errors - The recorded failures.
  * @param format - Turns one failure into its localized message.
@@ -45,6 +46,8 @@ export function vaultSetupErrorText(
   errors: VaultSetupErrors,
   format: (failure: VaultSetupFailure) => string,
 ): string | null {
-  const messages = [errors.attempt, errors.location].flatMap((failure) => (failure ? [format(failure)] : []));
+  const { attempt, location } = errors;
+  const sameCause = attempt?.action === "default" && location !== null && String(attempt.raw) === String(location.raw);
+  const messages = [attempt, sameCause ? null : location].flatMap((failure) => (failure ? [format(failure)] : []));
   return messages.length > 0 ? messages.join(" ") : null;
 }

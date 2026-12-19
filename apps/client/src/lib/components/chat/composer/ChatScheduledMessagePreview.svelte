@@ -4,7 +4,7 @@
   import Trash2 from "@lucide/svelte/icons/trash";
   import { untrack } from "svelte";
   import type { ChatScheduledMessageRead } from "$lib/chat/contracts";
-  import { chatScheduledNextDelivery } from "$lib/chat/composer/message-scheduling";
+  import { chatScheduledNextDelivery } from "$lib/chat/composer/scheduled-delivery";
   import { chatRecurrenceSummary } from "$lib/chat/composer/recurrence-presentation";
   import { scheduledMessageActionTarget, type ChatMessageToolbarAction } from "$lib/chat/timeline/message-action-target";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
@@ -173,7 +173,7 @@
 <style>
   .scheduled-preview { display:grid; grid-template-columns:34px minmax(0,1fr); gap:0.65rem; padding:var(--chat-conversation-entry-space,0.45rem) 0.65rem; }
   .avatar-cell { min-height:1px; }
-  .avatar-cell :global(.profile-avatar) { display:grid; }
+  .avatar-cell :global(.picture-avatar) { display:grid; }
   .message-body { --chat-message-action-anchor-bottom:1.3rem; position:relative; min-width:0; transform:translateY(-4px); }
   header { display:flex; min-height:1.3rem; align-items:baseline; gap:0.4rem; }
   header strong { font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); }

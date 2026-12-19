@@ -1,22 +1,21 @@
 <script lang="ts">
-  import ExternalLink from "@lucide/svelte/icons/external-link";
+  import type { Snippet } from "svelte";
+  import Eye from "@lucide/svelte/icons/eye";
   import AboutAcknowledgments from "./AboutAcknowledgments.svelte";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import AboutInformationDialog from "$lib/components/vault/AboutInformationDialog.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
-  const LICENSE_URL = "https://github.com/opengrimoire/ganbaru/blob/main/LICENSE";
   const actionButtonClass =
     "inline-flex h-(--control-height) shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent focus:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:bg-transparent";
+  /** Settings > About: license, build and updates, and acknowledgments. */
+  let { build }: {
+    /** The platform's Build section, shown after License. */
+    build?: Snippet;
+  } = $props();
+
   const { t } = getLocalization();
 
-  async function openExternalUrl(url: string): Promise<void> {
-    try {
-      await openUrl(url);
-    } catch (error: unknown) {
-      console.warn("Failed to open external URL:", error);
-    }
-  }
-
+  let licenseOpen = $state(false);
 </script>
 
 <div class="flex flex-col gap-6">
@@ -35,11 +34,11 @@
           type="button"
           class={actionButtonClass}
           onclick={() => {
-            void openExternalUrl(LICENSE_URL);
+            licenseOpen = true;
           }}
         >
-          <span>{t("settings.about.viewLicense")}</span>
-          <ExternalLink size={13} strokeWidth={2.25} aria-hidden="true" />
+          <Eye size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+          <span>{t("settings.about.readFullLicense")}</span>
         </button>
       </div>
 
@@ -52,7 +51,17 @@
     </div>
   </section>
 
+  {#if build}
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+
+    {@render build()}
+  {/if}
+
   <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
 
   <AboutAcknowledgments />
 </div>
+
+{#if licenseOpen}
+  <AboutInformationDialog kind="license" onClose={() => { licenseOpen = false; }} />
+{/if}

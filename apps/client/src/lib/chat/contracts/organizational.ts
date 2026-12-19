@@ -566,12 +566,12 @@ export interface ChatAiAgentRead {
   activeAssignmentCount: number;
   /** When a person removed the agent after it had been used, which archived it and hides it from the Settings agent list; null while shown. A hidden agent is always off. */
   hiddenAt: UtcTimestamp | null;
-  /** On a device without the agent's provider, what the linked desktop that would run the agent shares about that provider; null when there is no such desktop or it shares nothing. */
-  linkedProviderStatus: ChatLinkedProviderStatusRead | null;
+  /** On a device without the agent's provider, what the enrolled desktop that would run the agent shares about that provider; null when there is no such desktop or it shares nothing. */
+  deviceProviderStatus: ChatDeviceProviderStatusRead | null;
 }
 
-/** What a linked desktop shares about one provider family: whether it can run it, its model names and option labels, and the plan limits it last saw. */
-export interface ChatLinkedProviderStatusRead {
+/** What an enrolled desktop shares about one provider family: whether it can run it, its model names and option labels, and the plan limits it last saw. */
+export interface ChatDeviceProviderStatusRead {
   deviceId: string;
   available: boolean;
   models: ProviderModel[];
@@ -652,6 +652,18 @@ export type ChatMessageReference =
       kind: "executionEnvironment";
       metadata: ChatReferenceMetadata;
       executionEnvironmentId: ChatExecutionEnvironmentId;
+    }
+  | {
+      kind: "task";
+      metadata: ChatReferenceMetadata;
+      /** The linked project task; its live title shows when this device reads it. */
+      taskId: string;
+    }
+  | {
+      kind: "notesPage";
+      metadata: ChatReferenceMetadata;
+      /** The linked Notes page; its live title shows when this device reads it. */
+      pageId: string;
     };
 
 export interface ChatReplyThreadSummaryRead {
@@ -671,6 +683,10 @@ export interface ChatSharedAuthorRead {
   participantId: string | null;
   /** A contact's own name first, then the name published in the space; null when neither is known. */
   displayName: string | null;
+  /** The name a person author publishes in the space, shown beside a contact name that differs; null when unknown, for a published agent, and for the local person. */
+  publishedName: string | null;
+  /** The full name a person author shares in the space; null when they share none, when unknown, for a published agent, and for the local person. */
+  fullName: string | null;
   /** Whether the author is a person or a person's published agent. */
   kind: ChatSharedAuthorKind;
   /** The public key text of the person, or of the agent's owner, when known here. */
@@ -709,14 +725,57 @@ export interface ChatMessageRead {
   richContent: VersionedJson;
   attachmentIds: ChatAttachmentId[];
   references: ChatMessageReference[];
+  /** What this device reads of each channel reference's target, in reference order. */
+  referenceTargets: ChatReferenceTargetRead[];
   replyThread: ChatReplyThreadSummaryRead | null;
   /** Position within its scope; messages order by `(orderKey, itemId)`. */
   orderKey: string;
   editedAt: UtcTimestamp | null;
+  /** When the author deleted the message; a deleted message reads with no text, links, or attachments and keeps its place and reply thread. */
+  deletedAt: UtcTimestamp | null;
   /** When the message entered its scope: the post time, or for a reply that waited for running work, the time the work received it. */
   createdAt: UtcTimestamp;
   /** Whether the message is a reply waiting for running work, or one cancelled before it reached a run. The timeline leaves it out, and the queue of its work lists a waiting one. */
   awaitingDelivery: boolean;
+  /** The reactions people left, one entry per value in the order it was first left; a deleted message reads with none. */
+  reactions: ChatMessageReactionRead[];
+}
+
+/** One reaction value on a message and the people who left it, in the order they reacted. */
+export interface ChatMessageReactionRead {
+  /** `emoji:` followed by a Unicode emoji, or `custom-emoji:` followed by a custom emoji name. */
+  value: string;
+  people: ChatReactionPersonRead[];
+}
+
+/** A person who left a reaction, named as this device knows them. */
+export interface ChatReactionPersonRead {
+  participantId: string;
+  /** The contact name first, then the name published in the space; null when unknown or for the local person. */
+  displayName: string | null;
+  isSelf: boolean;
+}
+
+/** A person who can read a conversation and so can be mentioned in it, named as this device knows them. */
+export interface ChatConversationPersonRead {
+  participantId: string;
+  /** The contact name first, then the name published in the space; null when unknown or for the local person. */
+  displayName: string | null;
+  /** The name the person publishes in the conversation's space, shown beside a contact name that differs; null when unknown or for the local person. */
+  publishedName: string | null;
+  /** The full name the person shares in the conversation's space; null when they share none, when unknown, or for the local person. */
+  fullName: string | null;
+  /** The person's public key as text, which picks their contact color; null for the local person or when unknown. */
+  personKey: string | null;
+  /** The hue the person shows in, 0 to 359, when known. */
+  hue: number | null;
+  isSelf: boolean;
+}
+
+/** A reference's target as this device reads it now: its current title, or `null` when the target is not on this device, so the reference shows as unavailable under its posted label. */
+export interface ChatReferenceTargetRead {
+  referenceId: ChatMessageReferenceId;
+  title: string | null;
 }
 
 export interface ChatChannelPageRead {
@@ -809,6 +868,23 @@ export const CHAT_REVIEW_QUEUE_KINDS = ["answer", "approval", "review", "failure
  */
 export type ChatReviewQueueKind = (typeof CHAT_REVIEW_QUEUE_KINDS)[number];
 
+/** A project's uploaded image as stored, its crop center and zoom in ten thousandths. */
+export interface ChatProjectImageRead {
+  path: string;
+  centerX: number;
+  centerY: number;
+  zoom: number;
+  shown: boolean;
+}
+
+/** What a project draws as its avatar: its color, and an icon or image on it when set. */
+export interface ChatProjectPictureRead {
+  color: number | null;
+  iconName: string | null;
+  iconShown: boolean;
+  image: ChatProjectImageRead | null;
+}
+
 /** One assignment that waits for the person, in any channel of any project. */
 export interface ChatReviewQueueItemRead {
   assignmentId: ChatWorkAssignmentId;
@@ -817,6 +893,7 @@ export interface ChatReviewQueueItemRead {
   kind: ChatReviewQueueKind;
   projectId: string;
   projectName: string;
+  projectPicture: ChatProjectPictureRead;
   channelId: ChatChannelId;
   channelName: string;
   replyThreadId: ChatReplyThreadId;
@@ -944,12 +1021,27 @@ export interface CreateChatAgentRequest {
   policy: ChatAgentPolicyInput;
 }
 
-/** A plain message to a direct conversation: no agents, references, attachments, reply threads, or scheduling. */
+/** A message to a direct conversation: text, attachments, and links to its project's channels, with no agents, mentions, or reply threads. */
 export interface PostDirectMessageRequest {
   clientCommandId: ChatCommandId;
   conversationId: ChatConversationId;
   normalizedMarkdown: string;
   richContent: VersionedJson;
+  /** This device's attachments, in order, which the post copies into the message. */
+  attachmentIds: ChatAttachmentId[];
+  /** Channel links in the text; a direct message carries no other reference. */
+  references: ChatMessageReference[];
+}
+
+/** New content for a message this person posted; the edit refuses a message that changed since `expectedRevisionId`. */
+export interface EditChatMessageRequest {
+  itemId: ChatConversationItemId;
+  expectedRevisionId: ChatMessageRevisionId;
+  normalizedMarkdown: string;
+  richContent: VersionedJson;
+  /** Attachments in order: ones the message already carries, or this device's. */
+  attachmentIds: ChatAttachmentId[];
+  references: ChatMessageReference[];
 }
 
 export interface PostChatMessageRequest {
@@ -985,6 +1077,15 @@ export interface ScheduleChatMessageRequest {
   recurrence: ChatRecurrenceSpec | null;
 }
 
+/** A direct message to post later, once or on a repeat rule, from this device. */
+export interface ScheduleDirectMessageRequest {
+  scheduledMessageId: ChatScheduledMessageId;
+  scheduledFor: UtcTimestamp;
+  message: PostDirectMessageRequest;
+  /** Repeat rule anchored at `scheduledFor`; `null` sends the message once. */
+  recurrence: ChatRecurrenceSpec | null;
+}
+
 /** New content, delivery time, and repeat rule for a message still waiting to be sent; its channel, reply thread, and command id stay. */
 export interface UpdateScheduledChatMessageRequest {
   scheduledMessageId: ChatScheduledMessageId;
@@ -1001,7 +1102,10 @@ export interface UpdateScheduledChatMessageRequest {
 
 export interface ChatScheduledMessageRead {
   id: ChatScheduledMessageId;
-  channelId: ChatChannelId;
+  /** Channel the message posts to, or `null` when it posts to a direct conversation. */
+  channelId: ChatChannelId | null;
+  /** Direct conversation the message posts to, or `null` when it posts to a channel. */
+  directConversationId: ChatConversationId | null;
   replyThreadId: ChatReplyThreadId | null;
   normalizedMarkdown: string;
   richContent: VersionedJson;
@@ -1020,5 +1124,7 @@ export interface ChatScheduledMessageDispatchRead {
   processedCount: number;
   dispatchedCount: number;
   dispatchedChannelIds: ChatChannelId[];
+  /** Direct conversations that received at least one scheduled message. */
+  dispatchedConversationIds: ChatConversationId[];
   nextDispatchAt: UtcTimestamp | null;
 }

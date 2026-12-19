@@ -9,22 +9,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Runs headless sync passes for WorkManager. A run does nothing unless this device is linked and on
+ * Runs headless sync passes for WorkManager. A run does nothing unless this device is enrolled and on
  * Wi-Fi, Ethernet, or a VPN; an unreachable coordinator is browsed for once per run.
  */
 class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
   override suspend fun doWork(): Result {
     val settings = SyncPreferences(applicationContext).read()
     val configDir = settings.configDir
-    if (configDir == null || !SyncScheduling.shouldRun(settings.linked, onLocalNetwork())) {
+    if (configDir == null || !SyncScheduling.shouldRun(settings.enrolled, onLocalNetwork())) {
       return Result.success()
     }
     var result = withContext(Dispatchers.IO) { SyncNative.run(configDir, null) }
+    PhoneNoticePoster.post(applicationContext, result.phoneNotices)
     var followUp = SyncScheduling.followUp(result, browsed = false)
     if (followUp == PassFollowUp.BROWSE) {
       val records = CoordinatorBrowser(applicationContext).browse(result.discoveryNames)
       if (records != null) {
         result = withContext(Dispatchers.IO) { SyncNative.run(configDir, records) }
+        PhoneNoticePoster.post(applicationContext, result.phoneNotices)
       }
       followUp = SyncScheduling.followUp(result, browsed = true)
     }

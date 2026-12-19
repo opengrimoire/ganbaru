@@ -1,20 +1,28 @@
 <script lang="ts">
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import type { ChatMessageRead, ChatMessageReference, ChatParticipantRead } from "$lib/chat/contracts";
-  import { organizationalMessageActionTarget } from "$lib/chat/timeline/message-action-target";
+  import { DEFAULT_MESSAGE_TOOLBAR_ACTIONS, organizationalMessageActionTarget, type ChatMessageToolbarAction, type ChatOwnMessageActions } from "$lib/chat/timeline/message-action-target";
   import { getAllContexts, mount, unmount, untrack } from "svelte";
   import { openChatExternalUrl } from "$lib/api/chat";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown, type RenderedOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
-  import { isTruncatedChatMessage, organizationalMessageAuthor } from "$lib/chat/timeline/organizational-message-model";
+  import { inlineReferenceView, isOwnMessage, isTruncatedChatMessage, organizationalMessageAuthor } from "$lib/chat/timeline/organizational-message-model";
   import { chatAgentUpdatePresentation, chatFailureTechnicalDetail, type ChatAgentFailureCause } from "$lib/chat/timeline/agent-update";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import { formatDateTime } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
   import { useChat } from "$lib/stores/chat.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { getNavigation } from "$lib/stores/navigation.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
+  import { useProjects } from "$lib/stores/projects.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
+  import ChatPersonIdentityButton from "$lib/components/chat/identity/ChatPersonIdentityButton.svelte";
+  import { authorPersonCardSubject, mentionPersonCardSubject } from "$lib/chat/timeline/person-card";
+  import { listChatConversationPeople } from "$lib/api/chat";
+  import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
   import ChatMessageActionToolbar from "./ChatMessageActionToolbar.svelte";
   import ChatMessageReactionList from "./ChatMessageReactionList.svelte";
   import { heldMessageActionsKey, messageTouchActions } from "./message-touch-actions.svelte";
@@ -26,19 +34,22 @@
     message,
     grouped = false,
     showReplyStrip = true,
-    actions = true,
+    actions = DEFAULT_MESSAGE_TOOLBAR_ACTIONS,
     currentResponseSettings = false,
     onOpenThread = () => undefined,
     onActionError,
     answerChoices = [],
     onChooseAnswer,
     onRetryFailure,
+    onEdit,
+    onDelete,
+    onToggleReaction,
   }: {
     message: ChatMessageRead;
     grouped?: boolean;
     showReplyStrip?: boolean;
-    /** Offers reactions and the message action toolbar, which a direct conversation leaves out. */
-    actions?: boolean;
+    /** The message toolbar's actions in order; reactions show only when it offers them, and an empty list hides the toolbar. */
+    actions?: readonly ChatMessageToolbarAction[];
     currentResponseSettings?: boolean;
     onOpenThread?: (trigger: HTMLElement) => void;
     /** Shows a failed message action, such as a Sent from lookup, in the surrounding view. */
@@ -49,6 +60,12 @@
     onChooseAnswer?: (choice: string) => void;
     /** Retries the failed work, offered on the failure message that still stands for it. */
     onRetryFailure?: () => unknown;
+    /** Loads a message the local person wrote into the composer; without it the message offers no Edit. */
+    onEdit?: (message: ChatMessageRead) => void;
+    /** Deletes a message the local person wrote once they confirm; without it the message offers no Delete. */
+    onDelete?: (message: ChatMessageRead) => Promise<unknown>;
+    /** Saves the local person's reaction toggle; without it the message uses the selected channel's Chat store. */
+    onToggleReaction?: (message: ChatMessageRead, reaction: string) => Promise<unknown>;
   } = $props();
 
   const localization = getLocalization();
@@ -56,6 +73,8 @@
   const chat = useChat();
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
+  const navigation = getNavigation();
+  const projects = useProjects();
   const touchActionsKey = $props.id();
   let actionToolbarVisible = $state(false);
   const authorView = $derived(organizationalMessageAuthor(message, {
@@ -68,6 +87,8 @@
   const authorParticipant = $derived(
     message.sharedAuthor ? (authorView.kind === "self" && message.author?.kind === "local_user" ? message.author : null) : message.author,
   );
+  /** The card of an author who is another person or their published agent. */
+  const authorCardSubject = $derived(authorPersonCardSubject(authorView));
   const authorLeft = $derived((authorView.kind === "person" || authorView.kind === "published_agent") && authorView.left);
   const authorOwnerLabel = $derived(
     authorView.kind === "published_agent"
@@ -75,6 +96,41 @@
       : null,
   );
   const actionTarget = $derived(organizationalMessageActionTarget(message));
+  const deleted = $derived(message.deletedAt !== null);
+  /** Edit and Delete, offered only on a live message the local person wrote; agents and system rows never qualify. */
+  const ownMessageActions = $derived.by((): ChatOwnMessageActions | null => {
+    if (deleted || !onEdit || !onDelete || !isOwnMessage(message)) return null;
+    const edit = onEdit;
+    return { onEdit: () => edit(message), onDelete: () => { confirmingDelete = true; } };
+  });
+  const reactable = $derived(actions.includes("reaction") && !deleted);
+
+  /** Adds or removes the local person's reaction, reporting a failure to the surrounding view. */
+  async function toggleReaction(reaction: string): Promise<void> {
+    try {
+      if (onToggleReaction) await onToggleReaction(message, reaction);
+      else await chat.toggleOrganizationalMessageReaction(message.itemId, reaction);
+    } catch (error: unknown) {
+      onActionError?.(error);
+    }
+  }
+
+  let confirmingDelete = $state(false);
+  let deleting = $state(false);
+
+  /** Deletes the message after the person confirmed, reporting a failure to the surrounding view. */
+  async function confirmDelete(): Promise<void> {
+    confirmingDelete = false;
+    if (!onDelete || deleting) return;
+    deleting = true;
+    try {
+      await onDelete(message);
+    } catch (error: unknown) {
+      onActionError?.(error);
+    } finally {
+      deleting = false;
+    }
+  }
   const agentUpdate = $derived(chatAgentUpdatePresentation(message.richContent));
   const failure = $derived(agentUpdate?.kind === "failure" ? agentUpdate : null);
   const contexts = getAllContexts();
@@ -124,6 +180,14 @@
     };
   }
 
+  /** Whether a mention names another person, who has no participant row on this device to open. */
+  function isOtherPersonMention(
+    reference: Extract<ChatMessageReference, { kind: "participant" }>,
+    mentionsYou: boolean,
+  ): boolean {
+    return !mentionsYou && reference.participantKind === "human" && reference.participantId.startsWith("person:");
+  }
+
   function openReference(reference: ChatMessageReference): void {
     if (reference.kind === "channel") {
       void chat.selectChannel(reference.channelId);
@@ -142,14 +206,39 @@
       }));
       return;
     }
+    if (reference.kind === "task") {
+      void openTask(reference.taskId).catch((error: unknown) => onActionError?.(error));
+      return;
+    }
+    if (reference.kind === "notesPage") {
+      void openPage(reference.pageId).catch((error: unknown) => onActionError?.(error));
+      return;
+    }
     if (reference.kind === "executionEnvironment") {
       chat.setExecutionEnvironment(reference.executionEnvironmentId);
     }
   }
 
+  /** Opens the linked task in Projects, with its detail open. */
+  async function openTask(taskId: string): Promise<void> {
+    const projectId = projects.taskById(taskId)?.projectId
+      ?? (await import("$lib/api/projects").then((api) => api.loadProjectTaskDetail(taskId))).task.projectId;
+    await projects.openTask(projectId, taskId);
+    navigation.navigate("projects");
+  }
+
+  /** Opens the linked page in a new tab, inside its project's Notes view unless it has no project here. */
+  async function openPage(pageId: string): Promise<void> {
+    const { loadNotesPageProjectId } = await import("$lib/api/notes/workspace");
+    const projectId = await loadNotesPageProjectId(pageId);
+    openPlaceInTab("notes", projectId, { type: "notes-page", id: pageId });
+  }
+
   $effect(() => {
     const root = copy;
     const { slots } = renderedCopy;
+    // A renamed or missing target remounts the references with its current title.
+    void message.referenceTargets;
     if (!root) return;
     const mounted: ReturnType<typeof mount>[] = [];
     const filled: HTMLElement[] = [];
@@ -161,6 +250,28 @@
         filled.push(target);
         const reference = slot.reference;
         if (reference.kind === "participant") {
+          // A mention of the local person stands out, as a mention notifies them.
+          const mentionsYou = localChatParticipant.isLocal(reference.participantId);
+          target.classList.toggle("mentions-you", mentionsYou);
+          if (isOtherPersonMention(reference, mentionsYou)) {
+            const { participantId } = reference;
+            const conversationId = message.conversationId;
+            mounted.push(mount(ChatPersonIdentityButton, {
+              target,
+              context: contexts,
+              props: {
+                subject: mentionPersonCardSubject(participantId, slot.text, null),
+                loadSubject: async () => mentionPersonCardSubject(
+                  participantId,
+                  slot.text,
+                  await listChatConversationPeople(conversationId),
+                ),
+                presentation: "mention",
+                triggerLabel: slot.text,
+              },
+            }));
+            continue;
+          }
           mounted.push(mount(ChatIdentityButton, {
             target,
             context: contexts,
@@ -173,7 +284,7 @@
             },
           }));
         } else {
-          target.append(referenceButton(reference, slot.text));
+          target.append(referenceControl(reference, slot.text));
         }
       }
     });
@@ -190,12 +301,23 @@
     return () => root.removeEventListener("click", openExternalLink);
   });
 
-  /** Builds the inline control for a channel, working folder, path, or environment reference. */
-  function referenceButton(reference: ChatMessageReference, text: string): HTMLButtonElement {
+  /**
+   * Builds the inline control for a channel, task, page, working folder, path, or environment reference, or a plain label for a
+   * reference whose target is not on this device.
+   */
+  function referenceControl(reference: ChatMessageReference, postedText: string): HTMLElement {
+    const view = inlineReferenceView(reference, postedText, message.referenceTargets);
+    if (!view.available) {
+      const label = document.createElement("span");
+      label.className = "inline-reference unavailable";
+      label.textContent = view.text;
+      label.title = t("chat.organization.referenceUnavailable");
+      return label;
+    }
     const button = document.createElement("button");
     button.type = "button";
     button.className = "inline-reference";
-    button.textContent = text;
+    button.textContent = view.text;
     button.addEventListener("click", () => openReference(reference));
     return button;
   }
@@ -227,18 +349,20 @@
   }}
 >
   <div class="avatar-cell">
-    {#if !grouped && authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="avatar" size={34} {currentResponseSettings} />{:else if !grouped && message.sharedAuthor}<ChatSharedAuthorAvatar author={authorView} size={34} />{/if}
+    {#if !grouped && authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="avatar" size={34} {currentResponseSettings} />{:else if !grouped && authorCardSubject}<ChatPersonIdentityButton subject={authorCardSubject} presentation="avatar" size={34} />{:else if !grouped && message.sharedAuthor}<ChatSharedAuthorAvatar author={authorView} size={34} />{/if}
   </div>
   <div class="message-body">
     {#if !grouped}
       <header>
-        <strong>{#if authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="name" triggerLabel={authorDisplayName} {currentResponseSettings} />{:else}{authorDisplayName}{/if}</strong>
+        <strong>{#if authorParticipant}<ChatIdentityButton participant={authorParticipant} presentation="name" triggerLabel={authorDisplayName} {currentResponseSettings} />{:else if authorCardSubject}<ChatPersonIdentityButton subject={authorCardSubject} presentation="name" />{:else}{authorDisplayName}{/if}</strong>
         {#if authorOwnerLabel}<span class="author-note">{authorOwnerLabel}</span>{/if}
         {#if authorLeft}<span class="author-note author-left" title={t("chat.timeline.authorLeftDetail")}>{t("chat.timeline.authorLeft")}<span class="sr-only">, {t("chat.timeline.authorLeftDetail")}</span></span>{/if}
         <time datetime={message.createdAt}>{formatDateTime(localization.locale, Date.parse(message.createdAt), { timeStyle: "short" })}</time>
       </header>
     {/if}
-    {#if failure}
+    {#if deleted}
+      <p class="message-deleted" data-message-deleted>{t("chat.organization.messageDeleted")}</p>
+    {:else if failure}
       <div class="message-failure" data-chat-failure>
         <Notice
           title={failureTitle(failure.cause)}
@@ -251,6 +375,7 @@
       </div>
     {:else}
       <div bind:this={copy} class="message-copy chat-markdown" data-selectable-content>{@html renderedCopy.html}</div>
+      {#if message.editedAt}<span class="edited-marker" data-message-edited title={formatDateTime(localization.locale, Date.parse(message.editedAt), { dateStyle: "medium", timeStyle: "short" })}>{t("chat.organization.edited")}</span>{/if}
     {/if}
     {#if truncated}<p class="message-elision">{t("chat.organization.truncatedMessage")}</p>{/if}
     {#if message.attachmentIds.length > 0}
@@ -296,10 +421,13 @@
         {#if message.replyThread.unseenFailure}<span class="unread-dot failure-dot" role="img" aria-label={t("chat.channels.unseenFailure")} data-chat-thread-failure></span>{/if}
       </button>
     {/if}
-    {#if actions}
-      <ChatMessageReactionList target={actionTarget} />
+    {#if reactable}<ChatMessageReactionList reactions={message.reactions} onToggle={(reaction) => void toggleReaction(reaction)} />{/if}
+    {#if actions.length > 0 && !deleted}
       <ChatMessageActionToolbar
         target={actionTarget}
+        {actions}
+        {ownMessageActions}
+        onReact={reactable ? (reaction) => void toggleReaction(reaction) : undefined}
         visible={actionToolbarVisible || heldMessageActionsKey() === touchActionsKey}
         placement={grouped ? "grouped-message" : "participant-header"}
         onError={onActionError}
@@ -307,6 +435,17 @@
     {/if}
   </div>
 </article>
+
+{#if confirmingDelete}
+  <ConfirmDialog
+    title={t("chat.organization.deleteMessageTitle")}
+    message={t("chat.organization.deleteMessageImpact")}
+    confirmLabel={t("chat.organization.deleteMessage")}
+    cancelLabel={t("common.cancel")}
+    onConfirm={() => { void confirmDelete(); }}
+    onCancel={() => { confirmingDelete = false; }}
+  />
+{/if}
 
 <style>
   .message-row { display:grid; grid-template-columns:34px minmax(0,1fr); gap:0.65rem; padding:var(--chat-conversation-entry-space,0.45rem) var(--chat-message-row-padding-inline,1rem); outline:none; }
@@ -322,8 +461,12 @@
   .message-copy { overflow-wrap:anywhere; color:var(--foreground); font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
   .message-copy :global(.inline-reference) { display:inline; border-radius:0.25rem; background:color-mix(in srgb,var(--primary) 10%,transparent); padding-inline:0.1rem; color:color-mix(in srgb,var(--primary) 76%,var(--foreground)); font:inherit; }
   .message-copy :global(.inline-reference:hover),.message-copy :global(.inline-reference:focus-visible) { text-decoration:underline; }
+  .message-copy :global(.inline-reference.unavailable) { background:var(--accent); color:var(--muted-foreground); text-decoration:line-through; }
+  .message-copy :global([data-chat-reference-slot].mentions-you) { border-radius:0.25rem; background:color-mix(in srgb,var(--primary) 18%,transparent); }
   .message-failure { font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); }
   .message-failure :global(.notice) { line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
+  .message-deleted { color:var(--muted-foreground); font-size:var(--chat-organizational-font-size,calc(0.875rem * var(--type-scale))); font-style:italic; line-height:var(--chat-organizational-line-height,calc(1.3125rem * var(--type-scale))); }
+  .edited-marker { color:var(--muted-foreground); font-size:var(--chat-organizational-time-font-size,calc(0.6875rem * var(--type-scale))); }
   .message-elision { margin-top:0.2rem; color:var(--muted-foreground); font-size:var(--chat-organizational-time-font-size,calc(0.6875rem * var(--type-scale))); font-style:italic; }
   .message-context { display:flex; flex-wrap:wrap; gap:0.3rem; margin-top:0.3rem; }
   .message-context span { border-radius:999px; background:var(--accent); padding:0.15rem 0.4rem; color:var(--muted-foreground); font-size: calc(0.65rem * var(--type-scale)); }

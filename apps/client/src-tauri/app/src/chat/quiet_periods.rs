@@ -117,6 +117,19 @@ pub(crate) async fn quiet_reading_at<R: Runtime>(
     reading_in_zone(&preferences, activity, now_ms, &zone)
 }
 
+/// Whether `preferences` or the Focus phase `activity` keep this device quiet at `now_ms`, in the
+/// device zone. Used where no Tauri runtime runs, as in a background pass.
+#[cfg(any(mobile, test))]
+pub(crate) fn quiet_at(
+    preferences: &QuietPeriodPreferences,
+    activity: Option<FocusPhaseActivity>,
+    now_ms: i64,
+) -> ChatResult<bool> {
+    let zone = ganbaru_civil_time::system_zone().map_err(local_time_error)?;
+    let reading = reading_in_zone(preferences, activity, now_ms, &zone)?;
+    Ok(matches!(reading.state, QuietPeriodState::Quiet { .. }))
+}
+
 /// This device's quiet state now, with its end as an instant. Repeating scheduled messages,
 /// notifications, and budget warnings hold for it.
 pub(crate) async fn current_quiet_state<R: Runtime>(
@@ -265,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn quiet_preferences_persist_in_the_device_scope_and_default_to_none() {
+    fn quiet_preferences_persist_in_the_device_scope() {
         let mut scope = crate::chat::device_state::ChatDeviceScope {
             quiet_periods: night(),
             ..Default::default()
@@ -277,10 +290,5 @@ mod tests {
         );
         scope = serde_json::from_value(stored).unwrap();
         assert_eq!(scope.quiet_periods, night());
-        let mut without = serde_json::to_value(&scope).unwrap();
-        without.as_object_mut().unwrap().remove("quietPeriods");
-        let restored: crate::chat::device_state::ChatDeviceScope =
-            serde_json::from_value(without).unwrap();
-        assert_eq!(restored.quiet_periods, QuietPeriodPreferences::default());
     }
 }

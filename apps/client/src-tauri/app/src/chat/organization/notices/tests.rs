@@ -3,7 +3,8 @@
 use super::super::tests::{migrated_pool, seed_test_channel};
 use super::*;
 use ganbaru_chat_contracts::models::{
-    ChatConversationId, ChatSharedAuthorKind, ChatSharedAuthorStanding, UtcTimestamp,
+    ChatConversationId, ChatProjectImageRead, ChatSharedAuthorKind, ChatSharedAuthorStanding,
+    UtcTimestamp,
 };
 
 const LOCAL: &str = "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC";
@@ -389,11 +390,14 @@ fn candidate() -> NoticeCandidate {
         conversation_id: DIRECT.to_owned(),
         kind: ChatPersonalNoticeKind::Direct,
         project_id: Some("project:test".to_owned()),
+        project_name: Some("Test".to_owned()),
+        project_picture: None,
         channel_id: None,
         channel_name: None,
         reply_thread_id: None,
         markdown: "Hello\n\n  there".to_owned(),
         created_at: "2026-08-04T12:00:00.000Z".to_owned(),
+        group_unread: 1,
     }
 }
 
@@ -401,6 +405,8 @@ fn verified(participant_id: Option<&str>, is_self: bool) -> ChatSharedAuthorRead
     ChatSharedAuthorRead {
         participant_id: participant_id.map(str::to_owned),
         display_name: Some("Bob".to_owned()),
+        published_name: None,
+        full_name: None,
         kind: ChatSharedAuthorKind::Person,
         person_key: None,
         hue: None,
@@ -412,16 +418,31 @@ fn verified(participant_id: Option<&str>, is_self: bool) -> ChatSharedAuthorRead
 
 #[test]
 fn a_notice_names_the_verified_author_and_never_the_readers_own_writing() {
-    let notice = admit(candidate(), Some(verified(Some(BOB), false))).unwrap();
+    let notice = admit(
+        candidate(),
+        Some(verified(Some(BOB), false)),
+        &HashSet::new(),
+    )
+    .unwrap();
     assert_eq!(notice.author_name.as_deref(), Some("Bob"));
     assert_eq!(notice.preview, "Hello there");
 
     // A row that claims another author is judged by the signed writer, here the reader.
-    assert_eq!(admit(candidate(), Some(verified(Some(LOCAL), true))), None);
+    assert_eq!(
+        admit(
+            candidate(),
+            Some(verified(Some(LOCAL), true)),
+            &HashSet::new()
+        ),
+        None
+    );
     // No creating writer is known, so nothing vouches for who wrote it.
-    assert_eq!(admit(candidate(), Some(verified(None, false))), None);
+    assert_eq!(
+        admit(candidate(), Some(verified(None, false)), &HashSet::new()),
+        None
+    );
     // The personal space.
-    assert_eq!(admit(candidate(), None), None);
+    assert_eq!(admit(candidate(), None, &HashSet::new()), None);
 }
 
 #[test]
@@ -431,4 +452,369 @@ fn a_long_preview_is_cut_with_an_ellipsis() {
     assert_eq!(preview.chars().count(), MAX_PREVIEW_CHARS);
     assert!(preview.ends_with('\u{2026}'));
     assert_eq!(preview_of("  short  "), "short");
+}
+
+#[test]
+fn a_blocked_person_or_their_published_agent_causes_no_notice() {
+    let key = "blocked-person-key".to_owned();
+    let blocked = HashSet::from([key.clone()]);
+    let mut person = verified(Some(BOB), false);
+    person.person_key = Some(key.clone());
+    assert_eq!(admit(candidate(), Some(person.clone()), &blocked), None);
+
+    let mut agent = person;
+    agent.kind = ChatSharedAuthorKind::PublishedAgent;
+    assert_eq!(admit(candidate(), Some(agent), &blocked), None);
+
+    // Someone else's message still notifies.
+    let mut other = verified(Some(EVE), false);
+    other.person_key = Some("another-key".to_owned());
+    assert!(admit(candidate(), Some(other), &blocked).is_some());
+}
+
+/// A candidate: its item, conversation, thread, time, channel, text, whether it is a mention, and
+/// how many candidates share its conversation and kind.
+type CandidateRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+    bool,
+    i64,
+);
+
+/// The candidates of `local_id` since `since` as `query` reads them.
+async fn candidate_rows(
+    pool: &SqlitePool,
+    query: &str,
+    local_id: &str,
+    since: &str,
+    limit: i64,
+    per_group: i64,
+) -> Vec<CandidateRow> {
+    sqlx::query(sqlx::AssertSqlSafe(query.to_owned()))
+        .bind(local_id)
+        .bind(since)
+        .bind(limit)
+        .bind(per_group)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row.get("id"),
+                row.get("conversation_id"),
+                row.get("reply_thread_id"),
+                row.get("created_at"),
+                row.get("channel_id"),
+                row.get("normalized_markdown"),
+                row.get("mentioned"),
+                row.get("group_unread"),
+            )
+        })
+        .collect()
+}
+
+/// Asserts that the candidates equal those found by reading every message, for each start in
+/// `starts` and for a limit that cuts them, and returns how many the first start has.
+async fn assert_candidates_match_reference(
+    pool: &SqlitePool,
+    local_id: &str,
+    starts: &[&str],
+) -> usize {
+    // The unary plus keeps SQLite from seeking the creation time, so it walks every item.
+    let reference =
+        NOTICE_CANDIDATES_SQL.replace("item.created_at >= ?2", "+item.created_at >= ?2");
+    assert_ne!(reference, NOTICE_CANDIDATES_SQL);
+    for since in starts {
+        for (limit, per_group) in [
+            (i64::MAX, i64::MAX),
+            (MAX_NOTICE_CANDIDATES, MAX_NOTICES_PER_GROUP),
+            (2, i64::MAX),
+            (i64::MAX, 1),
+        ] {
+            assert_eq!(
+                candidate_rows(
+                    pool,
+                    NOTICE_CANDIDATES_SQL,
+                    local_id,
+                    since,
+                    limit,
+                    per_group
+                )
+                .await,
+                candidate_rows(pool, &reference, local_id, since, limit, per_group).await,
+                "since {since}, at most {limit}, at most {per_group} a group"
+            );
+        }
+    }
+    candidate_rows(
+        pool,
+        NOTICE_CANDIDATES_SQL,
+        local_id,
+        starts[0],
+        i64::MAX,
+        i64::MAX,
+    )
+    .await
+    .len()
+}
+
+#[test]
+fn candidates_equal_a_read_of_every_message() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        for message in [
+            Message {
+                item: "item:old",
+                order_key: "a1",
+                mentions: &[LOCAL],
+                created_at: "2026-07-31T23:59:59.999Z",
+                ..Message::default()
+            },
+            Message {
+                item: "item:edge",
+                order_key: "a2",
+                mentions: &[LOCAL],
+                created_at: SINCE,
+                ..Message::default()
+            },
+            Message {
+                item: "item:same-time-a",
+                order_key: "a3",
+                mentions: &[EVE, LOCAL],
+                ..Message::default()
+            },
+            Message {
+                item: "item:same-time-b",
+                order_key: "a4",
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+            Message {
+                item: "item:own",
+                order_key: "a5",
+                author: LOCAL,
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+            Message {
+                item: "item:unnamed",
+                order_key: "a6",
+                ..Message::default()
+            },
+            Message {
+                item: "item:direct",
+                conversation: DIRECT,
+                ..Message::default()
+            },
+            Message {
+                item: "item:deleted",
+                order_key: "a7",
+                mentions: &[LOCAL],
+                ..Message::default()
+            },
+        ] {
+            insert(&pool, message).await;
+        }
+        sqlx::query("UPDATE chat_communication_messages SET deleted_at = ? WHERE item_id = ?")
+            .bind("2026-08-04T13:00:00.000Z")
+            .bind("item:deleted")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let starts = [
+            SINCE,
+            "2026-08-04T12:00:00.000Z",
+            "2026-09-01T00:00:00.000Z",
+        ];
+        assert_eq!(
+            assert_candidates_match_reference(&pool, LOCAL, &starts).await,
+            4
+        );
+    });
+}
+
+#[test]
+fn candidates_of_the_seeded_vault_equal_a_read_of_every_message() {
+    use crate::benchmark::seeded_vault::{SeedOptions, SeedProfile, seeded_database};
+    tauri::async_runtime::block_on(async {
+        let seeded = seeded_database(SeedOptions::standalone(SeedProfile::Tiny))
+            .await
+            .unwrap();
+        let pool = crate::db::vault_pools()
+            .connect_path(&seeded.path)
+            .await
+            .unwrap();
+        let local_id = local_participant_id(&pool).await.unwrap();
+        let middle: String = sqlx::query_scalar(
+            "SELECT created_at FROM chat_conversation_items WHERE item_kind = 'message'
+             ORDER BY created_at LIMIT 1
+             OFFSET (SELECT count(*) / 2 FROM chat_conversation_items WHERE item_kind = 'message')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        assert_candidates_match_reference(&pool, &local_id, &["", &middle]).await;
+        // The seeded person wrote every message that mentions them and read every channel. Giving
+        // half of their messages to the most active other author and forgetting what they read
+        // makes those mentions candidates.
+        sqlx::query(
+            "UPDATE chat_communication_messages
+             SET author_participant_id = (
+                 SELECT author_participant_id FROM chat_communication_messages
+                 WHERE author_participant_id <> ?1
+                 GROUP BY author_participant_id
+                 ORDER BY count(*) DESC, author_participant_id LIMIT 1
+             )
+             WHERE author_participant_id = ?1 AND rowid % 2 = 0",
+        )
+        .bind(&local_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for table in [
+            "chat_conversation_read_cursors",
+            "chat_reply_thread_read_cursors",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE participant_id = ?"
+            )))
+            .bind(&local_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let count = assert_candidates_match_reference(&pool, &local_id, &["", &middle]).await;
+
+        assert!(count > 0);
+        pool.close().await;
+    });
+}
+
+#[test]
+fn a_candidate_carries_its_projects_name_and_picture() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        sqlx::query(
+            "UPDATE projects SET color = 4, icon_name = 'sprout', icon_enabled = 1,
+                 image_path = 'project-icons/test.png', image_byte_size = 1024,
+                 image_center_x = 2500, image_center_y = 7500, image_zoom = 12000,
+                 image_enabled = 0
+             WHERE id = 'project:test'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        insert(
+            &pool,
+            Message {
+                item: "item:direct",
+                conversation: DIRECT,
+                ..Message::default()
+            },
+        )
+        .await;
+
+        let candidates = notice_candidates(&pool, LOCAL, SINCE).await.unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("expected one candidate, got {candidates:?}");
+        };
+        assert!(candidate.project_name.is_some());
+        assert_eq!(
+            candidate.project_picture,
+            Some(ChatProjectPictureRead {
+                color: Some(4),
+                icon_name: Some("sprout".to_owned()),
+                icon_shown: true,
+                image: Some(ChatProjectImageRead {
+                    path: "project-icons/test.png".to_owned(),
+                    center_x: 2500,
+                    center_y: 7500,
+                    zoom: 12000,
+                    shown: false,
+                }),
+            })
+        );
+    });
+}
+
+#[test]
+fn a_busy_conversation_keeps_its_full_count_without_crowding_out_a_quiet_one() {
+    tauri::async_runtime::block_on(async {
+        let pool = seeded_pool().await;
+        let busy = usize::try_from(MAX_NOTICES_PER_GROUP).unwrap() + 5;
+        for index in 0..busy {
+            let item = format!("item:busy-{index:02}");
+            let order_key = format!("b{index:02}");
+            let created_at = format!("2026-08-04T13:{index:02}:00.000Z");
+            insert(
+                &pool,
+                Message {
+                    item: &item,
+                    order_key: &order_key,
+                    mentions: &[LOCAL],
+                    created_at: &created_at,
+                    ..Message::default()
+                },
+            )
+            .await;
+        }
+        insert(
+            &pool,
+            Message {
+                item: "item:quiet",
+                conversation: DIRECT,
+                ..Message::default()
+            },
+        )
+        .await;
+
+        let candidates = notice_candidates(&pool, LOCAL, SINCE).await.unwrap();
+        let mentions: Vec<_> = candidates
+            .iter()
+            .filter(|candidate| candidate.kind == ChatPersonalNoticeKind::Mention)
+            .collect();
+        assert_eq!(
+            mentions.len(),
+            usize::try_from(MAX_NOTICES_PER_GROUP).unwrap()
+        );
+        assert_eq!(mentions[0].item_id, format!("item:busy-{:02}", busy - 1));
+        assert!(
+            mentions
+                .iter()
+                .all(|candidate| candidate.group_unread == u32::try_from(busy).unwrap())
+        );
+        let quiet = candidates
+            .iter()
+            .find(|candidate| candidate.item_id == "item:quiet")
+            .expect("the quiet conversation keeps its notice");
+        assert_eq!(quiet.group_unread, 1);
+    });
+}
+
+#[test]
+fn refused_candidates_leave_the_unread_count() {
+    let notice = |item: &str, conversation: &str, unread_count| {
+        let mut candidate = candidate();
+        candidate.item_id = item.to_owned();
+        candidate.conversation_id = conversation.to_owned();
+        candidate.group_unread = unread_count;
+        admit(candidate, Some(verified(Some(BOB), false)), &HashSet::new()).unwrap()
+    };
+    let mut notices = [
+        notice("item:a", DIRECT, 12),
+        notice("item:b", "conversation:other", 3),
+    ];
+    let refused = HashMap::from([((DIRECT.to_owned(), ChatPersonalNoticeKind::Direct), 2)]);
+
+    discount_refused(&mut notices, &refused);
+
+    assert_eq!(notices[0].unread_count, 10);
+    assert_eq!(notices[1].unread_count, 3);
 }

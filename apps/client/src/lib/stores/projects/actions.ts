@@ -30,7 +30,7 @@ import {
   deleteProjectTaskDependency,
   deleteProjectView,
   linkProjectTaskEvent,
-  assignProjectTaskPerson,
+  addProjectTaskPerson,
   linkProjectTaskTag,
   renameProjectView,
   reorderProjectViews,
@@ -42,7 +42,7 @@ import {
   setProjectSectionLifecycle,
   unlinkProjectTaskEvent,
   unlinkProjectTaskTag,
-  unassignProjectTaskPerson,
+  removeProjectTaskPerson,
   updateProject as updateProjectBackend,
   updateProjectNotesSettings,
   updateProjectChecklistItem,
@@ -70,10 +70,10 @@ import {
   taskListColumnWidthsPreferenceValue,
   type ProjectTaskListColumnWidths,
 } from "$lib/projects/list/view";
+import { nextAutomaticColor } from "$lib/projects/automatic-color";
 import { normalizeProjectName } from "$lib/projects/text";
 import { mergeReorderedSubset } from "$lib/utils/sidebar-order";
 import { adjacentPlacement, compareProjectOrder, provisionalOrderKeys } from "$lib/projects/order";
-import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
 import { sectionLifecycleChange } from "$lib/projects/section-lifecycle";
 import { PROJECT_LIST_PRESENTATION_KEY, type ProjectListPresentation } from "$lib/projects/list/presentation";
 import { PROJECT_VIEW_QUERY_PREFERENCE_KEY, serializeProjectViewQuery, type ProjectViewQuery } from "$lib/projects/view-query";
@@ -81,7 +81,6 @@ import { applyProjectMutation } from "$lib/projects/snapshot/mutations";
 import { notifyCalendarSyncChanged } from "$lib/calendar/sync-events";
 import { notifyChatSyncChanged } from "$lib/chat/sync-events";
 import { notifyNotesSyncChanged } from "$lib/notes/sync-events";
-import { parseProjectIcon } from "$lib/projects/icons/values";
 import {
   checklistItemUpdatePayload,
   customFieldOptionUpdatePayload,
@@ -99,8 +98,6 @@ import {
   taskListColumnsPreferenceValue,
 } from "$lib/projects/tasks/list-columns";
 import {
-  DEFAULT_PROJECT_GROUP_ICON,
-  DEFAULT_PROJECT_ICON,
   PROJECT_CREATE_DEFAULTS,
   PROJECT_TAG_DEFAULT_COLOR,
   type Project,
@@ -113,6 +110,8 @@ import {
   type ProjectCustomFieldValueUpdate,
   type ProjectDraftIdentity,
   type ProjectGroup,
+  type ProjectImage,
+  type ProjectImageUpdate,
   type ProjectLifecycleStatus,
   type ProjectLinkableEvent,
   type ProjectMutation,
@@ -127,6 +126,7 @@ import {
   type ProjectTask,
   type ProjectTaskEventLink,
   type ProjectTaskListColumn,
+  type ProjectTaskPersonRole,
   type ProjectTaskType,
   type ProjectUpdate,
   type ProjectViewType,
@@ -286,27 +286,26 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     return value;
   }
 
-  function projectAssetPath(icon: string): string | null {
-    const parsed = parseProjectIcon(icon);
-    return parsed.kind === "asset" ? parsed.relativePath : null;
+  /** Drop the cached image of a file that a project or group stopped using. */
+  function invalidateReplacedImage(previous: ProjectImage | undefined, next: ProjectImageUpdate): void {
+    if (previous && previous.path !== next.path) invalidateAssetUrl("project-icon", previous.path);
   }
 
-  function invalidateReplacedProjectIcon(previousIcon: string, nextIcon: string): void {
-    const previousPath = projectAssetPath(previousIcon);
-    if (!previousPath || previousPath === projectAssetPath(nextIcon)) return;
-    invalidateAssetUrl("project-icon", previousPath);
+  /** The color a new group or project starts with: the one the sidebar uses least. */
+  function automaticColor(): EventColor {
+    const { groups, projects } = readSnapshot();
+    return nextAutomaticColor([...groups, ...projects].map((place) => place.color));
   }
 
   /** Create a project group. Returns its id, or `undefined` when the name is blank. */
-  async function addGroup(name: string, icon: string = DEFAULT_PROJECT_GROUP_ICON): Promise<string | undefined> {
+  async function addGroup(name: string, color: EventColor | null = automaticColor()): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
     const id = crypto.randomUUID();
     await commitMutation(`group:${id}`, () => createProjectGroup({
       id,
       name: displayName,
-      icon,
-      color: null,
+      color,
     }));
     return id;
   }
@@ -366,13 +365,13 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
 
   async function updateGroup(
     group: ProjectGroup,
-    patch: Partial<Pick<ProjectGroup, "name" | "icon" | "color" | "collapsed">> & PlacementPatch,
+    patch: Partial<Pick<ProjectGroup, "name" | "image" | "icon" | "color" | "collapsed">> & PlacementPatch,
   ): Promise<void> {
     const nextName = normalizeProjectName(patch.name ?? group.name);
     if (!nextName) return;
     const update = groupUpdatePayload(group, { ...patch, name: nextName });
     await commitMutation(`group:${group.id}`, () => updateProjectGroup(update));
-    invalidateReplacedProjectIcon(group.icon, update.icon);
+    invalidateReplacedImage(group.image, update.image);
   }
 
   /** Delete a group; its projects stay and move outside every group. */
@@ -385,7 +384,11 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
    * Create a project in a group, or outside every group when `groupId` is `null`, and return its id, which the calling
    * pane selects; an empty name creates nothing.
    */
-  async function addProject(groupId: string | null, name: string, icon: string = DEFAULT_PROJECT_ICON): Promise<string | undefined> {
+  async function addProject(
+    groupId: string | null,
+    name: string,
+    color: EventColor | null = automaticColor(),
+  ): Promise<string | undefined> {
     const displayName = normalizeProjectName(name);
     if (!displayName) return;
     const project: ProjectCreate = {
@@ -393,14 +396,14 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
       id: crypto.randomUUID(),
       groupId,
       name: displayName,
-      icon,
+      color,
     };
     await commitMutation(`project:${project.id}`, () => createProjectBackend(project));
     return project.id;
   }
 
   /**
-   * Delete a project. The deletion also removes its Chat history and unassigns its Notes pages and Calendar events, so
+   * Delete a project. The deletion also removes its Notes pages and Chat history and unassigns its Calendar events, so
    * those views reload.
    */
   async function removeProject(projectId: string): Promise<void> {
@@ -412,9 +415,9 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   async function updateProject(project: ProjectUpdate): Promise<void> {
-    const previousIcon = selectors.projectById(project.id)?.icon ?? project.icon;
+    const previousImage = selectors.projectById(project.id)?.image;
     await commitMutation(`project:${project.id}`, () => updateProjectBackend(project));
-    invalidateReplacedProjectIcon(previousIcon, project.icon);
+    invalidateReplacedImage(previousImage, project.image);
   }
 
   async function setNotesSettings(
@@ -428,7 +431,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
 
   /** Renames a project. Built-in projects keep their name, and an empty name is rejected. */
   async function renameProject(project: Project, name: string): Promise<void> {
-    assertProjectIdentityEditable(project);
     const normalized = normalizeProjectName(name);
     if (!normalized) throw new Error("A project name is required");
     if (normalized === project.name) return;
@@ -440,7 +442,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
    * projects keep their group.
    */
   async function moveProjectToGroup(project: Project, groupId: string | null): Promise<void> {
-    assertProjectIdentityEditable(project);
     if (groupId === project.groupId) return;
     if (groupId !== null && !selectors.visibleGroups().some((group) => group.id === groupId)) {
       throw new Error(`Project group ${groupId} is not available`);
@@ -460,18 +461,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     if (status === expected) return;
     await commitMutation(`project:${project.id}`, () =>
       setProjectLifecycle({ projectId: project.id, expected, next: status }));
-  }
-
-  /** Sets the color new events in a project start with. */
-  async function setProjectColor(project: Project, color: EventColor): Promise<void> {
-    if (color === project.color) return;
-    await updateProject(projectUpdatePayload(project, { color }));
-  }
-
-  function assertProjectIdentityEditable(project: Project): void {
-    if (projectHasLockedSystemIdentity(project)) {
-      throw new Error(`Built-in project ${project.id} keeps its name and group`);
-    }
   }
 
   async function addSection(projectId: string, name: string): Promise<void> {
@@ -727,14 +716,14 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     await commitMutation(`task-tag:${taskId}:${tagId}`, () => unlinkProjectTaskTag(taskId, tagId));
   }
 
-  /** Assigns `personId` to the task; the native side refuses a person without project access. */
-  async function assignTaskPerson(taskId: string, personId: string): Promise<void> {
-    await commitMutation(`task-assignee:${taskId}:${personId}`, () => assignProjectTaskPerson(taskId, personId));
+  /** Adds person or agent `participantId` to the task in `role`; the native side refuses one the project cannot name. */
+  async function addTaskPerson(taskId: string, role: ProjectTaskPersonRole, participantId: string): Promise<void> {
+    await commitMutation(`task-person:${taskId}:${role}:${participantId}`, () => addProjectTaskPerson(taskId, role, participantId));
   }
 
-  /** Takes `personId` off the task. */
-  async function unassignTaskPerson(taskId: string, personId: string): Promise<void> {
-    await commitMutation(`task-assignee:${taskId}:${personId}`, () => unassignProjectTaskPerson(taskId, personId));
+  /** Takes `participantId` out of `role` on the task. */
+  async function removeTaskPerson(taskId: string, role: ProjectTaskPersonRole, participantId: string): Promise<void> {
+    await commitMutation(`task-person:${taskId}:${role}:${participantId}`, () => removeProjectTaskPerson(taskId, role, participantId));
   }
 
   async function addAndLinkTaskTag(task: ProjectTask, name: string): Promise<void> {
@@ -1072,7 +1061,7 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
   }
 
   /**
-   * Resolve a sync conflict on every linked device and apply the rows it changed.
+   * Resolve a sync conflict on every enrolled device and apply the rows it changed.
    *
    * @throws {ProjectConflictError} When the conflict is gone or restoring a hidden dependency would recreate its cycle.
    */
@@ -1174,7 +1163,6 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     renameProject,
     moveProjectToGroup,
     setProjectStatus,
-    setProjectColor,
     addSection,
     updateSection,
     hideSection,
@@ -1200,8 +1188,8 @@ export function createProjectStoreActions(context: ProjectStoreActionContext) {
     removeTag,
     linkTaskTag,
     unlinkTaskTag,
-    assignTaskPerson,
-    unassignTaskPerson,
+    addTaskPerson,
+    removeTaskPerson,
     addAndLinkTaskTag,
     addCustomEmoji,
     removeCustomEmoji,

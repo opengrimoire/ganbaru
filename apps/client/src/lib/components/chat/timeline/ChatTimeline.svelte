@@ -43,8 +43,8 @@
   import ChatImageGallery from "./ChatImageGallery.svelte";
   import ChatMessageActionToolbar from "./ChatMessageActionToolbar.svelte";
   import { heldMessageActionsKey, messageTouchActions } from "./message-touch-actions.svelte";
-  import ChatMessageReactionList from "./ChatMessageReactionList.svelte";
   import ChatIdentityButton from "$lib/components/chat/identity/ChatIdentityButton.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   interface TimelineModelIdentity {
     model: ChatModelParticipant;
@@ -85,6 +85,8 @@
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
   const settings = getSettingsLauncher();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it neither measures nor scrolls. */
+  const paneShown = getWorkspacePaneShown();
   let scroller: HTMLDivElement | undefined = $state();
   let timelineContent: HTMLDivElement | undefined = $state();
   let scrollTop = $state(0);
@@ -210,7 +212,7 @@
 
   onMount(() => {
     const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
+      if (!entry || !paneShown()) return;
       viewportHeight = entry.contentRect.height;
       viewportWidth = entry.contentRect.width;
       updateTimelineScrollbar();
@@ -234,6 +236,15 @@
       scroller?.removeEventListener("click", handleTimelineClick);
       scroller?.removeEventListener("transitionend", handleTimelineTransitionEnd);
     };
+  });
+
+  // A kept pane coming back on screen measures the rows that changed while hidden and follows the newest event.
+  $effect(() => {
+    if (embedded || !paneShown()) return;
+    void tick().then(() => {
+      measureRows();
+      pinToLatest();
+    });
   });
 
   onDestroy(() => {
@@ -449,7 +460,7 @@
   }
 
   function pinToLatest(): void {
-    if (destroyed || !scroller || intent !== "following") return;
+    if (destroyed || !scroller || intent !== "following" || !paneShown()) return;
     scroller.scrollTop = scroller.scrollHeight;
     scrollTop = scroller.scrollTop;
   }
@@ -877,9 +888,6 @@
           {sourceWorkingFolderId}
         />
       {/if}
-      {#if !readOnly && message.state === "complete"}
-        <ChatMessageReactionList target={executionMessageActionTarget(message)} />
-      {/if}
     </article>
   {:else if row.kind === "activity"}
     {@const activity = row as TimelineActivityRow}
@@ -1034,7 +1042,6 @@
                     <div use:measureExpandableHeight class="chat-message-expandable" data-selectable-content class:collapsed={message.markdown.length > 1200 && !messageExpanded} class:expanded={messageExpanded}><div><p class="wrap-break-word whitespace-pre-wrap">{message.markdown}</p></div></div>
                     {#if messageImages(message).length > 0}<ChatImageGallery images={messageImages(message)} />{/if}
                     {#if message.userContext && hasMessageContextChips(message)}<div class="chat-user-context">{#each message.userContext.attachments.filter((attachment) => attachment.kind !== "image") as attachment}<button type="button" title={attachment.status} onclick={() => copy(attachment.displayName)}><FileText size={12} /><span>{attachment.displayName}</span><small>{formatNumber(localization.locale, attachment.byteSize)} B</small></button>{/each}{#each message.userContext.mentions as mention}<button type="button" title={t("chat.timeline.mention")} onclick={() => copy(mention.relativePath)}><span>@</span><span>{mention.relativePath}</span></button>{/each}{#each message.userContext.terminalContext as context}<button type="button" title={t("chat.timeline.terminalContext")} onclick={() => copy(context)}><Terminal size={12} /><span>{context}</span></button>{/each}</div>{/if}
-                    {#if !readOnly}<ChatMessageReactionList target={executionMessageActionTarget(message)} />{/if}
                     {#if message.markdown.length > 1200 || !readOnly && message.userContext?.preCheckpointId && (!message.sourceThreadId || message.sourceThreadId === chat.selectedThreadId)}
                       <div class="chat-message-secondary-actions text-muted-foreground">
                         {#if message.markdown.length > 1200}<button type="button" data-timeline-disclosure-expanded={messageExpanded} aria-expanded={messageExpanded} onclick={() => { expandedMessages = toggle(expandedMessages, message.id); }}>{messageExpanded ? t("chat.timeline.showLess") : t("chat.timeline.showMore")}</button>{/if}

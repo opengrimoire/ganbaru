@@ -31,6 +31,7 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
     roots: vi.fn(async () => []),
     collections: vi.fn(async () => []),
     bindings: vi.fn(async () => []),
+    rootDevices: vi.fn(async () => ({ thisDevice: { deviceId: "device-own", deviceLabel: null, ownDevice: true }, links: [] })),
     pickFolder: vi.fn(async () => null),
     detectDefaultFolder: vi.fn(async () => null),
     pickFile: vi.fn(async () => null),
@@ -64,7 +65,6 @@ function api(overrides: Partial<MusicSourcesControllerApi> = {}): MusicSourcesCo
     })),
     youtubeDuplicateCount: vi.fn(async () => 0),
     saveYouTubeVideo: vi.fn(async (request) => ({ id: request.videoId, version: 1 })),
-    saveCollection: vi.fn(async () => ({ id: "collection-1", version: 1 })),
     saveYouTubePlaylist: vi.fn(async (request) => ({
       collectionId: `collection-${request.playlistId}`,
       canonicalItemCount: request.videoIds.length,
@@ -129,32 +129,6 @@ describe("MusicSourcesController", () => {
     expect(controller.loaded).toBe(true);
     expect(controller.roots[0]?.name).toBe("OST");
     expect(controller.bindings[0]?.folderPath).toBe("/music/ost");
-  });
-
-  it("renames an existing collection without changing its source identity", async () => {
-    const collection = {
-      id: "collection-1", kind: "local-root" as const, identityKey: "local-root:root-1",
-      name: "Music", localRootId: "root-1", youtubePlaylistId: null, refreshState: "idle" as const,
-      lastSuccessfulRefreshAtMs: null, previousSuccessfulRefreshAtMs: null, lastRefreshErrorCode: null,
-      snapshotGeneration: 1, createdAtMs: 1, updatedAtMs: 1, version: 1, discoveryEnabled: true, removedAtMs: null,
-    };
-    const saveCollection = vi.fn(async (request: Parameters<MusicSourcesControllerApi["saveCollection"]>[0]) => ({ id: `collection-${request.localRootId ?? request.youtubePlaylistId}`, version: 2 }));
-    const controller = createMusicSourcesController(api({
-      collections: vi.fn(async () => [collection]),
-      saveCollection,
-    }), () => 20, () => "id", refreshStub());
-    controller.setVault("vault-1");
-    await controller.load();
-
-    await controller.renameCollection("collection-1", "Soundtracks");
-
-    expect(saveCollection).toHaveBeenCalledWith(expect.objectContaining({
-      kind: "local-root",
-      name: "Soundtracks",
-      localRootId: "root-1",
-      youtubePlaylistId: null,
-    }));
-    expect(saveCollection.mock.calls[0]?.[0]).not.toHaveProperty("id");
   });
 
   it("preserves folder preview and reports duplicate relationships before writing", async () => {
@@ -375,6 +349,27 @@ describe("MusicSourcesController", () => {
     const plan = controller.prepareUninitializedLocalRefresh();
 
     expect(plan.targets.map((target) => target.collectionId)).toEqual(["recover"]);
+  });
+
+  it("reads again after a running load when another is asked for meanwhile, so a sync change is not missed", async () => {
+    const collection = localCollection("collection-1", "root-1");
+    let releaseFirst!: () => void;
+    const collections = vi.fn()
+      .mockImplementationOnce(() => new Promise<MusicSourceCollection[]>((resolve) => { releaseFirst = () => resolve([]); }))
+      .mockResolvedValue([collection]);
+    const controller = createMusicSourcesController(api({ collections }), () => 10, () => "id", refreshStub());
+    controller.setVault("vault-1");
+
+    const first = controller.load();
+    const second = controller.load();
+    const third = controller.load();
+    expect(second).toBe(third);
+    releaseFirst();
+
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(collections).toHaveBeenCalledTimes(2);
+    expect(controller.collections).toEqual([collection]);
   });
 
   it("does not finish loading sources before first-use folder detection finishes", async () => {

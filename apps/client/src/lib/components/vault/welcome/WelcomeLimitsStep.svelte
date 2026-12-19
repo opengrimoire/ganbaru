@@ -15,7 +15,7 @@
   const { t } = getLocalization();
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.limits.headline")} body={t("vaultSetup.limits.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.limits.headline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={BLOCKER_SCENE_MIN_WIDTH}

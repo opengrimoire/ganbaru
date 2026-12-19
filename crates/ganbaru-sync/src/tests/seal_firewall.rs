@@ -31,7 +31,7 @@ use crate::{SpaceContext, SyncError, SyncResult, sql};
 
 const PROJECT_B: &str = "project-b";
 /// The channel [`conversation_sql`] creates.
-const CHANNEL: &str = "channel-shared";
+pub(super) const CHANNEL: &str = "channel-shared";
 
 /// A shared space of the replica's vault rooted at a project, with the replica's device
 /// enrolled and a writer of its own.
@@ -269,7 +269,7 @@ pub(super) fn project_b_sql() -> String {
     let created = quoted("2027-01-01T00:00:00.000Z");
     let first = quoted(&rank(1));
     format!(
-        "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('project-b', 'Second', {created}, {created}); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-shared', {second});
+        "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('project-b', 'Second', {created}, {created}); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-b', 'group-shared', {second});
          INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
          VALUES ('section-b-1', 'project-b', 'Backlog', {created}, {created}, {first});
          INSERT INTO project_statuses

@@ -8,6 +8,7 @@
 //! good file or an ignored temporary file. Vault entries the app manages must
 //! not be symlinks; see `reject_symlinked_vault_entries`.
 
+use crate::db::resolved_vault::{ResolvedVault, resolved_vault};
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_atomic_files::FileAccess;
 #[cfg(target_os = "android")]
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 use tauri::{Manager, Runtime};
 #[cfg(desktop)]
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -38,8 +40,7 @@ pub(crate) mod automatic_backup;
 pub(crate) mod backup;
 pub(crate) mod database_rollback;
 pub(crate) mod encrypted_backup;
-pub(crate) mod handoff;
-mod identity_guard;
+pub(crate) mod identity_guard;
 mod journal_file;
 pub(crate) mod kept_folders;
 pub(crate) mod preferences;
@@ -75,18 +76,16 @@ pub struct VaultAppState {
     pub music_root_bindings: BTreeMap<String, BTreeMap<String, String>>,
     pub project_working_folders: ganbaru_working_folders::WorkingFolderDeviceState,
     pub chat: crate::chat::device_state::ChatDeviceState,
-    #[serde(default)]
     pub music_path_grants: crate::music::path_authority::MusicPathGrantState,
     /// Local soundscape file paths by vault ID and sound ID; the vault keeps only the identities.
-    #[serde(default)]
     pub music_soundscape_paths: BTreeMap<String, BTreeMap<String, String>>,
     /// Android starter vault this installation created and the user has not entered yet. Only
     /// native code sets it, and selecting any other vault or entering the app clears it.
-    #[serde(default)]
+    #[serde(deserialize_with = "required_nullable")]
     pub starter_vault_id: Option<String>,
 }
 
-/// Whether the active vault is the untouched starter vault, which a first link may replace
+/// Whether the active vault is the untouched starter vault, which a first enrollment may replace
 /// without a portable backup.
 fn is_untouched_starter(state: &VaultAppState, active_vault_id: &str) -> bool {
     state.starter_vault_id.as_deref() == Some(active_vault_id)
@@ -135,7 +134,7 @@ pub(crate) fn ensure_device_id<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<
 }
 
 /// The device id stored in the app config directory `config_dir`. The first use creates the
-/// pairing identity the id derives from, whether or not device linking is enabled. A stored id
+/// pairing identity the id derives from, whether or not device enrollment is enabled. A stored id
 /// keeps serving local data when the pairing state is unreadable.
 pub(crate) fn ensure_device_id_in(config_dir: &Path) -> Result<String, String> {
     // Most calls find the identity already stored; avoid cloning device state for an update.
@@ -147,7 +146,7 @@ pub(crate) fn ensure_device_id_in(config_dir: &Path) -> Result<String, String> {
         return Ok(device_id.clone());
     }
     // Minted outside the app state lock, because it writes the pairing state.
-    let minted = ganbaru_handoff::pairing::ensure_device_identity(config_dir)?;
+    let minted = ganbaru_sync_network::pairing::ensure_device_identity(config_dir)?;
     update_app_state_in(config_dir, |state| {
         if let Some(device_id) = state
             .device_id
@@ -329,7 +328,7 @@ pub(crate) fn read_app_state<R: Runtime>(
 }
 
 /// The device state stored in the app config directory `config_dir`.
-fn read_app_state_in(config_dir: &Path) -> Result<Arc<VaultAppState>, String> {
+pub(crate) fn read_app_state_in(config_dir: &Path) -> Result<Arc<VaultAppState>, String> {
     let mut cache = APP_STATE
         .lock()
         .map_err(|_| "app state lock is unavailable".to_string())?;
@@ -361,7 +360,12 @@ fn update_app_state_in<T>(
         return Ok(result);
     }
     let json = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
-    write_app_state_json(&path, &json)?;
+    let written = write_app_state_json(&path, &json);
+    // A failed write may still have replaced the file, so the resolved vault goes either way.
+    if state.active_vault_path != current.active_vault_path {
+        resolved_vault().invalidate();
+    }
+    written?;
     *cache = match app_state_stamp(&path) {
         Ok(stamp) => Some(CachedAppState {
             path,
@@ -374,7 +378,7 @@ fn update_app_state_in<T>(
     Ok(result)
 }
 
-fn path_to_string(path: &Path, label: &str) -> Result<String, String> {
+pub(crate) fn path_to_string(path: &Path, label: &str) -> Result<String, String> {
     path.to_str()
         .map(ToOwned::to_owned)
         .ok_or_else(|| format!("{label} path contains non-utf8 characters"))
@@ -439,7 +443,7 @@ fn manifest_path(path: &Path) -> PathBuf {
     path.join(VAULT_MANIFEST_FILE)
 }
 
-fn database_path(path: &Path) -> PathBuf {
+pub(crate) fn database_path(path: &Path) -> PathBuf {
     path.join(APP_SQLITE_FILE)
 }
 
@@ -505,7 +509,7 @@ fn vault_info_from_manifest(path: &Path, manifest: VaultManifest) -> Result<Vaul
     })
 }
 
-fn vault_info_from_path(path: &Path) -> Result<VaultInfo, String> {
+pub(crate) fn vault_info_from_path(path: &Path) -> Result<VaultInfo, String> {
     let path = canonical_vault_path(path.to_path_buf())?;
     reject_symlinked_vault_entries(&path)?;
     vault_info_from_manifest(&path, read_vault_manifest(&path)?)
@@ -702,15 +706,15 @@ fn retain_vault_scopes(state: &mut VaultAppState, known_vault_ids: &BTreeSet<Str
 /// Reconciles native execution owners with the newly active, authorized vault.
 pub(crate) fn resume_native_runtimes<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     preferences::reset(app);
-    let focus = crate::pomodoro::resume_after_vault_handoff(app);
-    let music = crate::music::session::resume_after_vault_handoff(app);
+    let focus = crate::pomodoro::resume_after_vault_replacement(app);
+    let music = crate::music::session::resume_after_vault_replacement(app);
     #[cfg(desktop)]
-    let distractions = crate::distractions::runtime::resume_after_vault_handoff(app);
+    let distractions = crate::distractions::runtime::resume_after_vault_replacement(app);
     #[cfg(target_os = "android")]
-    let distractions = crate::distractions::android::runtime::resume_after_vault_handoff(app);
+    let distractions = crate::distractions::android::runtime::resume_after_vault_replacement(app);
     #[cfg(target_os = "ios")]
     let distractions = Ok(());
-    let sync = crate::sync::resume_after_vault_handoff(app);
+    let sync = crate::sync::resume_after_vault_replacement(app);
     #[cfg(desktop)]
     app.state::<crate::chat::terminal::ChatTerminalRegistry>()
         .resume_creation();
@@ -718,8 +722,8 @@ pub(crate) fn resume_native_runtimes<R: Runtime>(app: &tauri::AppHandle<R>) -> R
     {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = crate::vault::handoff::start_desktop_when_reachable(&app).await {
-                eprintln!("vault handoff coordinator is unavailable: {error}");
+            if let Err(error) = crate::sync::lan::start_desktop_when_reachable(&app).await {
+                eprintln!("sync coordinator is unavailable: {error}");
             }
         });
     }
@@ -727,17 +731,21 @@ pub(crate) fn resume_native_runtimes<R: Runtime>(app: &tauri::AppHandle<R>) -> R
 }
 
 #[cfg(desktop)]
-async fn pick_folder(
+pub(crate) async fn pick_folder(
     app: &tauri::AppHandle,
     title: &str,
     start_directory: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
+    let Some(claim) = crate::native_dialogs::claim_file_dialog() else {
+        return Ok(None);
+    };
     let mut picker = app.dialog().file().set_title(title);
     if let Some(directory) = start_directory {
         picker = picker.set_directory(directory);
     }
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     picker.pick_folder(move |path| {
+        drop(claim);
         let result = path.map(dialog_path).transpose();
         let _ = tx.try_send(result);
     });
@@ -748,14 +756,28 @@ async fn pick_folder(
 
 #[cfg(desktop)]
 fn existing_documents_directory(app: &tauri::AppHandle) -> Option<PathBuf> {
-    app.path().document_dir().ok().filter(|path| path.is_dir())
+    default_data_parent(app).ok().filter(|path| path.is_dir())
 }
 
 #[cfg(desktop)]
 fn default_data_parent(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .document_dir()
-        .map_err(|e| format!("find Documents folder: {e}"))
+    let paths = app.path();
+    documents_or_home_folder(paths.document_dir().ok(), paths.home_dir().ok())
+}
+
+/// The system's Documents folder, or `Documents` in the home folder on a system that configures none, as minimal
+/// Linux desktops without XDG user directories do.
+#[cfg(desktop)]
+fn documents_or_home_folder(
+    documents: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    documents
+        .or_else(|| home.map(|home| home.join("Documents")))
+        .ok_or_else(|| {
+            "find Documents folder: the system names neither a Documents nor a home folder"
+                .to_string()
+        })
 }
 
 #[cfg(mobile)]
@@ -765,7 +787,7 @@ fn default_data_parent(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("find private application data folder: {e}"))
 }
 
-fn default_vault_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn default_vault_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(default_data_parent(app)?.join(default_vault_name()))
 }
 
@@ -949,7 +971,7 @@ fn pick_mobile_vault(app: &tauri::AppHandle) -> Result<Option<VaultInfo>, String
 #[tauri::command]
 pub fn vault_reveal_active(app: tauri::AppHandle) -> Result<(), String> {
     let path = active_vault_path(&app)?;
-    reveal_vault_folder(&path)
+    reveal_folder(&path)
 }
 
 pub fn active_vault_path<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
@@ -969,6 +991,29 @@ fn active_vault<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(PathBuf, Vault
 /// Resolve the active folder of the app config directory `config_dir` and its validated marker
 /// with one marker read.
 fn active_vault_in(config_dir: &Path) -> Result<(PathBuf, VaultManifest), String> {
+    active_vault_checked_by(resolved_vault(), config_dir)
+}
+
+/// Runs every check of the active folder of `config_dir` and reports the outcome to `resolved`, so
+/// a vault that fails a check anywhere stops answering from the remembered resolution.
+pub(crate) fn active_vault_checked_by(
+    resolved: &ResolvedVault,
+    config_dir: &Path,
+) -> Result<(PathBuf, VaultManifest), String> {
+    let started = Instant::now();
+    let found = check_active_vault(config_dir);
+    resolved.observe(
+        config_dir,
+        started,
+        found
+            .as_ref()
+            .ok()
+            .map(|(root, manifest)| (root.as_path(), manifest)),
+    );
+    found
+}
+
+fn check_active_vault(config_dir: &Path) -> Result<(PathBuf, VaultManifest), String> {
     let Some(path) = read_app_state_in(config_dir)?.active_vault_path.clone() else {
         return Err("no active Ganbaru folder selected".to_string());
     };
@@ -984,16 +1029,25 @@ fn active_vault_in(config_dir: &Path) -> Result<(PathBuf, VaultManifest), String
 pub(crate) fn available_active_vault_path<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<Option<PathBuf>, String> {
-    available_vault_path(
-        read_app_state(app)?
-            .active_vault_path
+    let config_dir = app_config_dir(app)?;
+    let started = Instant::now();
+    let found = read_app_state_in(&config_dir).and_then(|state| {
+        available_vault_path(state.active_vault_path.as_ref().map(PathBuf::from))
+    });
+    resolved_vault().observe(
+        &config_dir,
+        started,
+        found
             .as_ref()
-            .map(PathBuf::from),
-    )
+            .ok()
+            .and_then(Option::as_ref)
+            .map(|(root, manifest)| (root.as_path(), manifest)),
+    );
+    Ok(found?.map(|(root, _)| root))
 }
 
 #[cfg(desktop)]
-fn available_vault_path(path: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+fn available_vault_path(path: Option<PathBuf>) -> Result<Option<(PathBuf, VaultManifest)>, String> {
     let Some(path) = path else { return Ok(None) };
     if !path
         .try_exists()
@@ -1003,8 +1057,8 @@ fn available_vault_path(path: Option<PathBuf>) -> Result<Option<PathBuf>, String
     }
     let path = canonical_vault_path(path)?;
     reject_symlinked_vault_entries(&path)?;
-    read_vault_manifest(&path)?;
-    Ok(Some(path))
+    let manifest = read_vault_manifest(&path)?;
+    Ok(Some((path, manifest)))
 }
 
 pub(crate) struct WritableVaultPath {
@@ -1136,25 +1190,25 @@ fn write_text_file_atomically(
 
 #[cfg(target_os = "linux")]
 #[cfg(desktop)]
-fn reveal_vault_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(path: &Path) -> Result<(), String> {
     spawn_file_manager_command("xdg-open", [path.as_os_str()])
 }
 
 #[cfg(target_os = "macos")]
 #[cfg(desktop)]
-fn reveal_vault_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(path: &Path) -> Result<(), String> {
     spawn_file_manager_command("open", [path.as_os_str()])
 }
 
 #[cfg(windows)]
 #[cfg(desktop)]
-fn reveal_vault_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(path: &Path) -> Result<(), String> {
     spawn_file_manager_command("explorer.exe", [path.as_os_str()])
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 #[cfg(desktop)]
-fn reveal_vault_folder(_path: &Path) -> Result<(), String> {
+pub(crate) fn reveal_folder(_path: &Path) -> Result<(), String> {
     Err("opening Ganbaru folders is not implemented for this platform".to_string())
 }
 

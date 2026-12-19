@@ -9,6 +9,7 @@ const NONE_OPEN: TitleBarSurfaces = {
   tabContextMenu: false,
   utilityOverflow: false,
   themeQuickSwitcher: false,
+  notifications: false,
   settings: false,
 };
 

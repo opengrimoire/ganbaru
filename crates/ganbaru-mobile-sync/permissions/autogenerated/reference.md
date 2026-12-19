@@ -84,4 +84,30 @@ Denies the setSecureWindow command without any pre-configured scope.
 
 </td>
 </tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-sync:allow-takePhoneNotices`
+
+</td>
+<td>
+
+Enables the takePhoneNotices command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`ganbaru-mobile-sync:deny-takePhoneNotices`
+
+</td>
+<td>
+
+Denies the takePhoneNotices command without any pre-configured scope.
+
+</td>
+</tr>
 </table>

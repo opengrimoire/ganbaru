@@ -318,7 +318,7 @@ async fn granted_mention(pool: &SqlitePool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-shared', 'Shared', 'a0');
          INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
-         INSERT INTO collab_placements (id, group_id, order_key)
+         INSERT INTO collaboration_placements (id, group_id, order_key)
          VALUES ('{PROJECT}', 'group-shared', 'a0');
          INSERT INTO chat_conversations
             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
@@ -333,10 +333,10 @@ async fn granted_mention(pool: &SqlitePool) {
                 ('{requester}', 'human', 'Requester', '{NOW}', '{NOW}');
          INSERT INTO chat_agents (participant_id, provider_family_id, created_at, updated_at)
          VALUES ('{LOCAL_AGENT}', 'codex', '{NOW}', '{NOW}');
-         INSERT INTO collab_space_agents
+         INSERT INTO collaboration_space_agents
             (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES ('{space}', '{own}', '{published}', 'Helper', 200, 'Codex', 'space-agent:1');
-         INSERT INTO collab_agent_grants
+         INSERT INTO collaboration_agent_grants
             (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
          VALUES ('{space}', '{own}', '{published}', '{requester}', 'talk', 0, 'agent-grant:1');
          INSERT INTO chat_conversation_items (id, conversation_id, item_kind, order_key, created_at)
@@ -476,7 +476,7 @@ async fn a_granted_mention_starts_one_assignment_under_the_id_of_its_message() {
 async fn a_mention_without_a_grant_starts_nothing() {
     let pool = migrated_pool().await;
     granted_mention(&pool).await;
-    sqlx::query("DELETE FROM collab_agent_grants")
+    sqlx::query("DELETE FROM collaboration_agent_grants")
         .execute(&pool)
         .await
         .unwrap();
@@ -488,7 +488,7 @@ async fn a_mention_without_a_grant_starts_nothing() {
 async fn a_mention_under_a_revoked_grant_starts_nothing() {
     let pool = migrated_pool().await;
     granted_mention(&pool).await;
-    sqlx::query("UPDATE collab_agent_grants SET revoked = 1")
+    sqlx::query("UPDATE collaboration_agent_grants SET revoked = 1")
         .execute(&pool)
         .await
         .unwrap();
@@ -504,4 +504,22 @@ async fn a_granted_mention_starts_nothing_on_a_device_that_does_not_execute_it()
     insert_own_desktop(&pool, 9, "device:0-desktop").await;
     assert_eq!(start_on_this_device(&pool).await, None);
     assert!(assignments(&pool).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_page_of_a_shared_conversation_names_the_verified_author() {
+    let pool = migrated_pool().await;
+    granted_mention(&pool).await;
+
+    let page = crate::chat::organization::message_reads::tests::assert_page_matches_reference(
+        &pool,
+        &[ChatConversationItemId::new(MESSAGE).unwrap()],
+    )
+    .await;
+
+    let author = page[0].shared_author.as_ref().unwrap();
+    assert_eq!(
+        author.participant_id,
+        Some(person(REQUESTER).public_key().contact_id())
+    );
 }

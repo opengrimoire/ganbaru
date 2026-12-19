@@ -262,6 +262,65 @@ fn chat_coordination_rows_round_trip_with_their_derived_keys() {
     });
 }
 
+/// SQL adding a mention of `person` as a person of `kind` to [`SCHEDULED`].
+fn scheduled_person_mention_sql(person: &str, kind: &str) -> String {
+    format!(
+        "INSERT INTO chat_scheduled_message_references
+            (scheduled_message_id, ordinal, reference_kind, label_snapshot, plain_text_projection,
+             start_offset, end_offset, participant_kind, person_id)
+         VALUES ({scheduled}, 1, 'participant', 'Ana', '@Ana', 0, 4, {kind}, {person});",
+        scheduled = quoted(SCHEDULED),
+        kind = quoted(kind),
+        person = quoted(person),
+    )
+}
+
+#[test]
+fn chat_scheduled_person_mentions_travel_without_a_participant_row_and_never_name_agents() {
+    block_on(async {
+        let person = "person:Other000000000000000000000000000";
+        let mut replicas = conversation_replicas(2).await;
+        replicas[0]
+            .exec(&format!(
+                "{}{}",
+                scheduled_sql(),
+                scheduled_person_mention_sql(person, "human")
+            ))
+            .await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+        assert_eq!(
+            replicas[1]
+                .scalar_text(
+                    "SELECT person_id || ' ' || participant_kind || ' '
+                            || coalesce(participant_id, '-')
+                     FROM chat_scheduled_message_references WHERE ordinal = 1",
+                )
+                .await,
+            Some(format!("{person} human -"))
+        );
+
+        let mut replicas = conversation_replicas(1).await;
+        replicas[0]
+            .exec(&format!(
+                "{}{}",
+                scheduled_sql(),
+                scheduled_person_mention_sql(person, "ai_agent")
+            ))
+            .await;
+        let report = replicas[0].seal().await.unwrap();
+        assert_eq!(
+            report
+                .invalid_rows
+                .iter()
+                .map(|row| row.reason)
+                .collect::<Vec<_>>(),
+            ["chat scheduled person mention"],
+            "a person mention never names an agent"
+        );
+    });
+}
+
 #[test]
 fn chat_a_crash_while_sealing_or_applying_coordination_rows_leaves_nothing_partial() {
     block_on(async {

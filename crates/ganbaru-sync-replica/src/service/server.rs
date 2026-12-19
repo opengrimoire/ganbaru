@@ -13,9 +13,9 @@ use crate::assets::{AssetSession, AssetStore, AssetTransfer, MAX_ASSET_PASS_BYTE
 use crate::client::{ClientSession, Exchange, PeerIds};
 use crate::quarantine::Quarantine;
 use crate::records::RecordLink;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
-use ganbaru_sync_contracts::VersionVector;
+use ganbaru_sync_contracts::{OlderSide, VersionVector};
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::anchor::SERVER_NEEDS_UPDATE_CODE;
 use std::sync::Arc;
 
 /// The version this build reports when it asks a server which protocol it speaks.
@@ -123,9 +123,17 @@ impl ServiceState {
                         "the anchor server needs an update",
                         Some(SyncErrorCode::ServerNeedsUpdate),
                     ));
+                    view.version_notes.note_server(OlderSide::Remote);
                     return Ok(None);
                 }
-                Some(_) => return Err("this device needs an update".to_string()),
+                Some(_) => {
+                    view.set_phase(SyncPhase::error(
+                        "this device needs an update",
+                        Some(SyncErrorCode::DeviceNeedsUpdate),
+                    ));
+                    view.version_notes.note_server(OlderSide::Local);
+                    return Ok(None);
+                }
                 None => self.server_version_checked = true,
             }
         }
@@ -151,6 +159,7 @@ impl ServiceState {
             .as_ref()
             .map(ActiveWriter::own_writers)
             .unwrap_or_default();
+        let own_build = session.host.build();
         let client = ClientSession {
             transport: &transport,
             ids: &ids,
@@ -167,6 +176,7 @@ impl ServiceState {
                 state: &self.records,
                 peer: &device_id,
             }),
+            build: own_build.as_ref(),
         };
         let done = match client.exchange().await? {
             Exchange::Done(done) => done,
@@ -186,6 +196,9 @@ impl ServiceState {
                 ));
             }
         };
+        if let Some(build) = &done.peer_build {
+            view.version_notes.note_build(&device_id, build.clone());
+        }
         if let Some(problem) = &done.problem {
             eprintln!("sync: the anchor server refused part of an exchange: {problem}");
         }

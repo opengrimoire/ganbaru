@@ -10,6 +10,7 @@ export const NOTES_REFUSAL_CODES = [
   "no_identity",
   "across_spaces",
   "shared_subpages",
+  "not_nameable",
 ] as const;
 
 /** A refusal code of the Notes write guard. */

@@ -10,7 +10,8 @@ import {
   readString,
   readUtcTimestamp,
 } from "$lib/utils/readers";
-import type { UtcTimestamp } from "$lib/chat/contracts";
+import type { ChatProjectPictureRead, UtcTimestamp } from "$lib/chat/contracts";
+import { parseProjectPicture } from "$lib/chat/validation/project-picture";
 import { notifyCollaborationChanged } from "$lib/api/collaboration-events";
 import { CONTACT_TRUST_KINDS, type ContactTrustKind } from "./contacts";
 import { SYNC_RELAY_PROBLEMS, type SyncRelayProblem } from "./sync";
@@ -32,11 +33,13 @@ export const COLLABORATION_ERROR_CODES = [
   "not_shared",
   "not_permitted",
   "no_mailbox",
+  "no_vault_relay",
   "has_child_spaces",
   "not_child_space",
   "membership_fixed",
   "child_spaces_closed",
   "holds_others_rows",
+  "last_channel_admin",
   "desktop_only",
   "failed",
 ] as const;
@@ -118,6 +121,8 @@ export interface ReceivedInvitation {
   scopeKind: SharedScopeKind | null;
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
+  /** When the inviter signed it, by the inviter's clock; null when unknown. */
+  createdAt?: UtcTimestamp | null;
   expiresAt: UtcTimestamp;
   state: ReceivedInvitationState;
   /** Kept for review without a prompt, because the sender was not trusted to invite. */
@@ -245,6 +250,7 @@ function readInvitation(value: unknown, label: string): ReceivedInvitation {
       readEnum(item, COLLABORATION_CAPABILITIES, itemLabel),
     ),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+    createdAt: record.createdAt === undefined ? null : readNullable(record.createdAt, `${label}.createdAt`, readUtcTimestamp),
     expiresAt: readUtcTimestamp(record.expiresAt, `${label}.expiresAt`),
     state: readEnum(record.state, RECEIVED_INVITATION_STATES, `${label}.state`),
     held: readBoolean(record.held, `${label}.held`),
@@ -315,6 +321,16 @@ export function createPersonMailbox(code: string): Promise<void> {
   return invokeCollaborationChange("collaboration_create_mailbox", () => undefined, { code });
 }
 
+/** The relay the active vault syncs through when this desktop can create the person mailbox there without a setup code, or null. */
+export function loadVaultRelay(): Promise<PersonMailboxStatus | null> {
+  return invokeCollaboration("collaboration_vault_relay", parsePersonMailbox);
+}
+
+/** Creates the person mailbox on the relay the active vault syncs through, as an admin of the vault, with no setup code. */
+export function createPersonMailboxOnVaultRelay(): Promise<void> {
+  return invokeCollaborationChange("collaboration_create_mailbox_on_vault_relay", () => undefined);
+}
+
 /** Received invitations with the join each accepted one started. */
 export function listInvitations(): Promise<ReceivedInvitation[]> {
   return invokeCollaboration("collaboration_invitations", parseReceivedInvitations);
@@ -329,9 +345,79 @@ export function declineInvitation(id: string): Promise<ReceivedInvitation[]> {
   return invokeCollaborationChange("collaboration_decline", parseReceivedInvitations, { request: { id } });
 }
 
-/** Leaves the space this device joined through the invitation. */
-export function leaveSharedSpace(id: string): Promise<ReceivedInvitation[]> {
-  return invokeCollaborationChange("collaboration_leave", parseReceivedInvitations, { request: { id } });
+/** The admin who succeeds the person leaving in one private channel. */
+export interface ChannelSuccessor {
+  channelId: string;
+  personKey: string;
+}
+
+/**
+ * Leaves the space this device joined through the invitation. Each private channel in it the person is the last admin
+ * of needs a successor, or Rust refuses with `last_channel_admin`.
+ */
+export function leaveSharedSpace(id: string, successors: readonly ChannelSuccessor[] = []): Promise<ReceivedInvitation[]> {
+  return invokeCollaborationChange("collaboration_leave", parseReceivedInvitations, {
+    request: { id, successors: successors.map(({ channelId, personKey }) => ({ channelId, personKey })) },
+  });
+}
+
+/** A person of a private channel who could become its admin. */
+export interface ChannelPerson {
+  personKey: string;
+  /** Absent for a person no source names, so the UI supplies the localized text. */
+  name: string | null;
+}
+
+/** A private channel whose last admin is the viewer, with the people who could succeed them. */
+export interface SoleAdminChannel {
+  channelId: string;
+  /** Absent when this vault holds no channel row. */
+  name: string | null;
+  people: ChannelPerson[];
+  /** Project members the channel does not list whom the viewer may add as the next admin. */
+  candidates: ChannelPerson[];
+}
+
+function readChannelPerson(value: unknown, label: string): ChannelPerson {
+  const record = readRecord(value, label);
+  return {
+    personKey: readString(record.personKey, `${label}.personKey`),
+    name: readNullable(record.name, `${label}.name`, readString),
+  };
+}
+
+function readSoleAdminChannel(value: unknown, label: string): SoleAdminChannel {
+  const record = readRecord(value, label);
+  return {
+    channelId: readString(record.channelId, `${label}.channelId`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    people: readArray(record.people, `${label}.people`, readChannelPerson),
+    candidates: readArray(record.candidates, `${label}.candidates`, readChannelPerson),
+  };
+}
+
+/** Parses the private channels that block leaving a shared space until each has a successor. */
+export function parseSoleAdminChannels(value: unknown): SoleAdminChannel[] {
+  return readArray(value, "leave blockers", readSoleAdminChannel);
+}
+
+/** The private channels of the space joined through the invitation whose last admin is the viewer. */
+export function listLeaveBlockers(id: string): Promise<SoleAdminChannel[]> {
+  return invokeCollaboration("collaboration_leave_blockers", parseSoleAdminChannels, { request: { id } });
+}
+
+/** Makes a person of a private channel an admin, or takes admin away from them. */
+export function setChannelAdmin(channelId: string, personKey: string, admin: boolean): Promise<void> {
+  return invokeCollaborationChange("collaboration_set_channel_admin", () => undefined, {
+    request: { channelId, personKey, admin },
+  });
+}
+
+/** Leaves a private channel; the last admin names the person who succeeds them, a project member outside the channel included. */
+export function leavePrivateChannel(channelId: string, successorKey: string | null): Promise<void> {
+  return invokeCollaborationChange("collaboration_leave_private_channel", () => undefined, {
+    request: successorKey === null ? { channelId } : { channelId, successorKey },
+  });
 }
 
 /** Clears finished invitations from the inbox on this device; the records stay, so a copy that arrives again is still refused. */
@@ -421,10 +507,11 @@ export type ScopeSharingState = (typeof SCOPE_SHARING_STATES)[number];
 
 /**
  * Why a private scope cannot be shared from this build and device: its kind is not open in this build (or its shared
- * parent is closed), sharing starts on a computer, the build founds no space inside a shared one, the viewer does not
- * own the shared parent, another device anchors it, or it holds items other people created in the shared parent.
+ * parent is closed), sharing starts on a computer, no enrolled computer can start a private conversation for this phone,
+ * the build founds no space inside a shared one, the viewer does not own the shared parent, another device anchors it,
+ * or it holds items other people created in the shared parent.
  */
-export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
+export const SHARE_BLOCKS = ["not_shareable", "desktop_only", "no_enrolled_desktop", "child_spaces_closed", "not_parent_owner", "parent_anchored_elsewhere", "holds_others_rows"] as const;
 export type ShareBlock = (typeof SHARE_BLOCKS)[number];
 
 export const MEMBER_STATUSES = ["active", "expired", "removed", "pending"] as const;
@@ -467,6 +554,10 @@ export interface ScopeMember {
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
   isSelf: boolean;
+  /** Whether the person administers the private channel the scope is; false for any other scope. */
+  channelAdmin: boolean;
+  /** For a shared project read by a member who manages its people, how many private channels in it the person started; 0 otherwise. */
+  foundedPrivateChannels: number;
 }
 
 export interface ScopeInvitation {
@@ -501,9 +592,19 @@ export interface ScopeAccess {
   earlierShares: EarlierShare[];
   /** How the changes of a shared scope travel; absent for a private or pending one. */
   delivery?: ScopeDelivery;
+  /** Whether the scope is a private channel whose owner left and no admin remains to take it over, so nobody can be added or removed. */
+  channelFrozen: boolean;
 }
 
-export const RELAY_UNNAMED_REASONS = ["unreachable", "busy", "claimLimit", "notAdmin", "failed"] as const;
+export const RELAY_UNNAMED_REASONS = [
+  "unreachable",
+  "busy",
+  "relayNeedsUpdate",
+  "deviceNeedsUpdate",
+  "claimLimit",
+  "notAdmin",
+  "failed",
+] as const;
 /** Why a space could not name the sharer's relay and stays direct meanwhile. */
 export type RelayUnnamedReason = (typeof RELAY_UNNAMED_REASONS)[number];
 
@@ -528,6 +629,8 @@ export interface ScopeLapsedChange {
   change: (typeof LAPSED_CHANGES)[number];
   personKey: string;
   name: string | null;
+  /** Whether the change still fits the scope, so it can be sent again in one action instead of made anew. */
+  resendable: boolean;
 }
 
 /** How the changes of a shared scope travel, with at most one lapsed change for each person, newest first. */
@@ -588,6 +691,23 @@ export function parseEarlierShares(value: unknown, label = "earlier shares"): Ea
   return shares;
 }
 
+/** What a share did: to each share made earlier inside a project, and to the Chat agents its tasks named. */
+export interface ShareOutcome {
+  /** The shares made earlier inside the project and what the share did to each. */
+  earlierShares: EarlierShare[];
+  /** How many agent entries the share took off the project's tasks and person fields, since the space cannot resolve them. */
+  removedAgents: number;
+}
+
+/** Reads what a share did. */
+export function parseShareOutcome(value: unknown, label = "share outcome"): ShareOutcome {
+  const record = readRecord(value, label);
+  return {
+    earlierShares: parseEarlierShares(record.earlierShares, `${label}.earlierShares`),
+    removedAgents: readNonNegativeSafeInteger(record.removedAgents, `${label}.removedAgents`),
+  };
+}
+
 const MAX_HUE = 359;
 
 function readHue(value: unknown, label: string): number {
@@ -620,6 +740,8 @@ function readScopeMember(value: unknown, label: string): ScopeMember {
     capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
     isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
+    channelAdmin: readBoolean(record.channelAdmin, `${label}.channelAdmin`),
+    foundedPrivateChannels: readNonNegativeSafeInteger(record.foundedPrivateChannels, `${label}.foundedPrivateChannels`),
   };
 }
 
@@ -663,6 +785,7 @@ function readScopeLapsedChange(value: unknown, label: string): ScopeLapsedChange
     change: readEnum(record.change, LAPSED_CHANGES, `${label}.change`),
     personKey: readString(record.personKey, `${label}.personKey`),
     name: readNullable(record.name, `${label}.name`, readString),
+    resendable: readBoolean(record.resendable, `${label}.resendable`),
   };
 }
 
@@ -689,6 +812,7 @@ export function parseScopeAccess(value: unknown): ScopeAccess {
     shareBlock: readNullable(record.shareBlock, "scope access.shareBlock", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
     earlierShares: record.earlierShares === undefined ? [] : parseEarlierShares(record.earlierShares, "scope access.earlierShares"),
     ...(record.delivery == null ? {} : { delivery: readScopeDelivery(record.delivery, "scope access.delivery") }),
+    channelFrozen: readBoolean(record.channelFrozen, "scope access.channelFrozen"),
   };
   if (access.sharing !== "shared" && (access.members.length > 0 || access.isOwner)) {
     throw new Error("scope access lists members only for a shared scope");
@@ -752,6 +876,13 @@ export function removeMember(scope: ScopeRef, personKey: string): Promise<void> 
   });
 }
 
+/** Makes again the lapsed people change of this device that names the person, after the native side checks it still fits the scope. */
+export function sendLapsedAgain(scope: ScopeRef, personKey: string): Promise<void> {
+  return invokeCollaborationChange("collaboration_send_lapsed_again", () => undefined, {
+    request: { scope: scopeArg(scope), personKey },
+  });
+}
+
 /** Withdraws a pending invitation issued for the scope. */
 export function withdrawInvitation(scope: ScopeRef, id: string): Promise<void> {
   return invokeCollaborationChange("collaboration_withdraw_invitation", () => undefined, {
@@ -806,10 +937,11 @@ export function listSharedScopes(): Promise<SharedScope[]> {
 
 /**
  * Shares the scope as a new space. A kind the build does not open is refused with `not_shareable`. Sharing a project
- * brings in the items shared on their own inside it, except those in `keepSeparate`, and returns what it did to each.
+ * brings in the items shared on their own inside it, except those in `keepSeparate`, and returns what it did to each,
+ * along with how many Chat agents it took off the project's tasks because the space cannot resolve them.
  */
-export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = []): Promise<EarlierShare[]> {
-  return invokeCollaborationChange("collaboration_share", (value) => parseEarlierShares(value), {
+export function shareScope(scope: ScopeRef, keepSeparate: readonly ScopeRef[] = []): Promise<ShareOutcome> {
+  return invokeCollaborationChange("collaboration_share", (value) => parseShareOutcome(value), {
     scope: scopeArg(scope),
     keepSeparate: keepSeparate.map(scopeArg),
   });
@@ -891,6 +1023,22 @@ export interface RedeemedCode {
   verificationCode: string;
 }
 
+/** The project a shared item belongs to on this device, with what its avatar draws. */
+export interface SharedItemProject {
+  name: string;
+  picture: ChatProjectPictureRead;
+}
+
+/** Reads the project of a shared item; a build that does not send it reads as none. */
+function readSharedItemProject(value: unknown, label: string): SharedItemProject | null {
+  if (value === undefined || value === null) return null;
+  const record = readRecord(value, label);
+  return {
+    name: readString(record.name, `${label}.name`),
+    picture: parseProjectPicture(record.picture, `${label}.picture`),
+  };
+}
+
 export const PENDING_APPROVAL_STATES = ["redeemed", "approved"] as const;
 export type PendingApprovalState = (typeof PENDING_APPROVAL_STATES)[number];
 
@@ -905,8 +1053,12 @@ export interface PendingApproval {
   scopeKind: SharedScopeKind;
   rootKey: string;
   title: string;
+  /** The project the item belongs to on this device; null or absent when it is not held here. */
+  project?: SharedItemProject | null;
   capabilities: CollaborationCapability[];
   accessEndsAt: UtcTimestamp | null;
+  /** When the redemption arrived; null once approved or when unknown. */
+  redeemedAt?: UtcTimestamp | null;
   /** The invitation an approval issued that has not reached the redeemer's mailbox yet, with its pasteable text; absent before it is issued. */
   invitation?: UndeliveredInvitation;
 }
@@ -956,8 +1108,10 @@ function readPendingApproval(value: unknown, label: string): PendingApproval {
     scopeKind: readEnum(record.scopeKind, SHARED_SCOPE_KINDS, `${label}.scopeKind`),
     rootKey: readString(record.rootKey, `${label}.rootKey`),
     title: readString(record.title, `${label}.title`),
+    project: readSharedItemProject(record.project, `${label}.project`),
     capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
     accessEndsAt: readNullable(record.accessEndsAt, `${label}.accessEndsAt`, readUtcTimestamp),
+    redeemedAt: record.redeemedAt === undefined ? null : readNullable(record.redeemedAt, `${label}.redeemedAt`, readUtcTimestamp),
   };
   if ((approval.state === "redeemed") !== (approval.verificationCode !== null)) {
     throw new Error(`${label}.verificationCode must be set exactly while the redemption waits`);
@@ -975,14 +1129,19 @@ export function parsePendingApprovals(value: unknown): PendingApproval[] {
   return readArray(value, "pending approvals", readPendingApproval);
 }
 
-/** Issues an invitation code for the scope. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that anchors the scope. */
-export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer): Promise<IssuedCode> {
+/**
+ * Issues an invitation code for the scope, redeemable until `expiresAt`, or for the longest lifetime, one week, when it
+ * is null. Refused with `no_mailbox` on a device that polls no person mailbox, and issued only on the device that
+ * anchors the scope.
+ */
+export function createInvitationCode(scope: ScopeRef, offer: InvitationOffer, expiresAt: UtcTimestamp | null = null): Promise<IssuedCode> {
   return invokeCollaborationChange("collaboration_create_code", parseIssuedCode, {
     request: {
       scope: scopeArg(scope),
       title: offer.title,
       capabilities: offer.capabilities,
       accessEndsAt: offer.accessEndsAt,
+      expiresAt,
     },
   });
 }
@@ -996,8 +1155,8 @@ export function redeemInvitationCode(text: string): Promise<RedeemedCode> {
 const MAX_WAITING_CODES = 64;
 const MAX_KNOWN_INVITATIONS = 64;
 
-/** Where a redeemed code stands: still waiting, or revoked by its inviter so no approval follows. */
-export const WAITING_REDEMPTION_STATES = ["waiting", "revoked"] as const;
+/** Where a redeemed code stands: still waiting, or refused by its inviter as revoked or expired, so no approval follows. */
+export const WAITING_REDEMPTION_STATES = ["waiting", "revoked", "expired"] as const;
 export type WaitingRedemptionState = (typeof WAITING_REDEMPTION_STATES)[number];
 
 /** A code this device redeemed that waits for the inviter's approval, kept across restarts until it lapses or is removed. */
@@ -1054,7 +1213,7 @@ export function answerCodeRedemption(codeId: string, approve: boolean): Promise<
 export const SCOPE_CODE_STATES = ["issued", "redeemed"] as const;
 export type ScopeCodeState = (typeof SCOPE_CODE_STATES)[number];
 
-/** An outstanding code this device issued for a scope. Its pasteable text is never shown again. */
+/** An outstanding code this device issued for a scope. */
 export interface ScopeCode {
   id: string;
   state: ScopeCodeState;
@@ -1063,6 +1222,10 @@ export interface ScopeCode {
   expiresAt: UtcTimestamp;
   /** The redeemer's name once redeemed, when it is fit to show. */
   redeemerName: string | null;
+  /** The access an approval grants, kept on this device, so it changes without a new code. */
+  capabilities: CollaborationCapability[];
+  /** The pasteable text while nobody used the code, so its issuer can copy it again. */
+  text: string | null;
 }
 
 function readScopeCode(value: unknown, label: string): ScopeCode {
@@ -1073,9 +1236,14 @@ function readScopeCode(value: unknown, label: string): ScopeCode {
     issuedAt: readUtcTimestamp(record.issuedAt, `${label}.issuedAt`),
     expiresAt: readUtcTimestamp(record.expiresAt, `${label}.expiresAt`),
     redeemerName: readNullable(record.redeemerName, `${label}.redeemerName`, readString),
+    capabilities: readCapabilities(record.capabilities, `${label}.capabilities`),
+    text: readNullable(record.text, `${label}.text`, readString),
   };
   if (code.state === "issued" && code.redeemerName !== null) {
     throw new Error(`${label}.redeemerName is only set on a redeemed code`);
+  }
+  if ((code.state === "issued") !== (code.text !== null)) {
+    throw new Error(`${label}.text must be set exactly while the code is unused`);
   }
   return code;
 }
@@ -1092,6 +1260,23 @@ export function listScopeCodes(scope: ScopeRef): Promise<ScopeCode[]> {
 /** Revokes an outstanding code this device issued. Refused with `refused` when it is unknown, issued elsewhere, or no longer outstanding. */
 export function revokeInvitationCode(codeId: string): Promise<void> {
   return invokeCollaborationChange("collaboration_revoke_code", () => undefined, { request: { codeId } });
+}
+
+/**
+ * Changes the access an outstanding code offers, and its expiry to `expiresAt` when given, as when the code follows its
+ * level's default expiry. Both are kept on this device, so the code stays the same.
+ */
+export function setInvitationCodeAccess(codeId: string, capabilities: readonly CollaborationCapability[], expiresAt: UtcTimestamp | null = null): Promise<void> {
+  const request = expiresAt === null ? { codeId, capabilities: [...capabilities] } : { codeId, capabilities: [...capabilities], expiresAt };
+  return invokeCollaborationChange("collaboration_set_code_access", () => undefined, { request });
+}
+
+/**
+ * Changes when an unused code stops working to `expiresAt`, or one week from now when null, held within the week the
+ * code was signed for. The expiry is kept on this device, so the code stays the same.
+ */
+export function setInvitationCodeExpiry(codeId: string, expiresAt: UtcTimestamp | null): Promise<void> {
+  return invokeCollaborationChange("collaboration_set_code_expiry", () => undefined, { request: { codeId, expiresAt } });
 }
 
 export const TRANSFER_DIRECTIONS = ["sent", "received"] as const;
@@ -1112,6 +1297,8 @@ export interface TransferOffer {
   candidateKey: string;
   /** The item's title as this vault holds it, null for a conversation or an item not held here. */
   title: string | null;
+  /** The project the item belongs to on this device; null or absent when it is not held here. */
+  project?: SharedItemProject | null;
   /** The other person's contact name, when one is stored. */
   otherName: string | null;
   offeredAt: UtcTimestamp | null;
@@ -1141,6 +1328,7 @@ function readTransferOffer(value: unknown, label: string): TransferOffer {
     ownerKey: readString(record.ownerKey, `${label}.ownerKey`),
     candidateKey: readString(record.candidateKey, `${label}.candidateKey`),
     title: readNullable(record.title, `${label}.title`, readTransferTitle),
+    project: readSharedItemProject(record.project, `${label}.project`),
     otherName: readNullable(record.otherName, `${label}.otherName`, readString),
     offeredAt: readNullable(record.offeredAt, `${label}.offeredAt`, readUtcTimestamp),
     expiresAt: readNullable(record.expiresAt, `${label}.expiresAt`, readUtcTimestamp),
@@ -1188,8 +1376,11 @@ export type NotAddedReason = (typeof NOT_ADDED_REASONS)[number];
 
 /** Most private conversations one project list returns, matching the Rust bound. */
 export const MAX_LISTED_PRIVATE_CONVERSATIONS = 256;
-/** Most people a private channel lists besides its creator, matching the Rust bound. */
-export const MAX_PRIVATE_CHANNEL_MEMBERS = 64;
+/**
+ * Most people a phone start of a private channel lists besides the person, matching the Rust bound: as many as fit
+ * the one record that carries the start. A private channel created on a desktop lists any number of project members.
+ */
+export const MAX_PRIVATE_START_MEMBERS = 198;
 
 /** One person of a private conversation besides the reader. */
 export interface PrivatePerson {
@@ -1215,7 +1406,36 @@ export interface PrivateConversation {
   people: PrivatePerson[];
   /** Root messages others posted past the reader's own read cursor. */
   unreadCount: number;
+  /** Whether it is a direct conversation whose other person is no longer in the project, which leaves it read only. */
+  partnerLeft: boolean;
 }
+
+/** Which device founds a private conversation started here: this computer, or one of the person's enrolled computers. */
+export const PRIVATE_START_ROUTES = ["here", "enrolled_desktop"] as const;
+export type PrivateStartRoute = (typeof PRIVATE_START_ROUTES)[number];
+
+/** Why an enrolled computer did not found a start: it holds no person key, no permission, no shared project, an invalid request, or another failure. */
+export const PRIVATE_START_FAILURES = ["key_unavailable", "not_permitted", "not_shared", "invalid", "failed"] as const;
+export type PrivateStartFailure = (typeof PRIVATE_START_FAILURES)[number];
+
+/** A private conversation this person started from a phone whose conversation has not reached this device yet. */
+export interface PrivateStart {
+  startId: string;
+  kind: PrivateConversationKind;
+  /** The channel name, null for a direct conversation. */
+  name: string | null;
+  /** The people it admits besides the reader. */
+  people: PrivatePerson[];
+  /** Whether an enrolled computer created it and the conversation is on its way to this device. */
+  founded: boolean;
+  /** Why the enrolled computer did not found it, null while it is starting or once founded. */
+  failure: PrivateStartFailure | null;
+}
+
+/** What starting a private conversation answered: the direct conversation already here, or a start an enrolled computer founds. */
+export type PrivateStartAnswer =
+  | { kind: "opened"; conversationId: string }
+  | { kind: "starting"; startId: string };
 
 /** The private conversations of a project and whether this device can start one. */
 export interface PrivateConversations {
@@ -1224,6 +1444,10 @@ export interface PrivateConversations {
   /** Why this device cannot start a private conversation in the project, null when it can. */
   block: ShareBlock | null;
   conversations: PrivateConversation[];
+  /** Which device founds a conversation started here, null when this device cannot start one. */
+  route: PrivateStartRoute | null;
+  /** This person's starts whose conversation has not reached this device, oldest first. */
+  starts: PrivateStart[];
 }
 
 /** A person a setup step did not admit, with the reason. */
@@ -1262,14 +1486,40 @@ function readPrivateConversation(value: unknown, label: string): PrivateConversa
     createdBySelf: readBoolean(record.createdBySelf, `${label}.createdBySelf`),
     people: readArray(record.people, `${label}.people`, readPrivatePerson),
     unreadCount: readNonNegativeSafeInteger(record.unreadCount, `${label}.unreadCount`),
+    partnerLeft: readBoolean(record.partnerLeft, `${label}.partnerLeft`),
   };
   if ((conversation.kind === "channel") !== (conversation.channelId !== null)) {
     throw new Error(`${label}.channelId must be set exactly for a channel`);
   }
-  if (conversation.people.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
-    throw new Error(`${label}.people lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
-  }
   return conversation;
+}
+
+/** The lowercase hex of a 16-byte start id. */
+const START_ID = /^[0-9a-f]{32}$/;
+
+function readStartId(value: unknown, label: string): string {
+  const id = readString(value, label);
+  if (!START_ID.test(id)) throw new Error(`${label} must be a start id`);
+  return id;
+}
+
+function readPrivateStart(value: unknown, label: string): PrivateStart {
+  const record = readRecord(value, label);
+  const start: PrivateStart = {
+    startId: readStartId(record.startId, `${label}.startId`),
+    kind: readEnum(record.kind, PRIVATE_CONVERSATION_KINDS, `${label}.kind`),
+    name: readNullable(record.name, `${label}.name`, readString),
+    people: readArray(record.people, `${label}.people`, readPrivatePerson),
+    founded: readBoolean(record.founded, `${label}.founded`),
+    failure: readNullable(record.failure, `${label}.failure`, (item, itemLabel) => readEnum(item, PRIVATE_START_FAILURES, itemLabel)),
+  };
+  if ((start.kind === "channel") !== (start.name !== null)) throw new Error(`${label}.name must be set exactly for a channel`);
+  if (start.founded && start.failure !== null) throw new Error(`${label}.failure must be null once founded`);
+  if (start.kind === "direct" && start.people.length !== 1) throw new Error(`${label}.people must name the other person`);
+  if (start.people.length > MAX_PRIVATE_START_MEMBERS) {
+    throw new Error(`${label}.people lists at most ${MAX_PRIVATE_START_MEMBERS} people`);
+  }
+  return start;
 }
 
 /** Reads the private conversations of a project. */
@@ -1283,6 +1533,8 @@ export function parsePrivateConversations(value: unknown): PrivateConversations 
     projectShared: readBoolean(record.projectShared, "private conversations.projectShared"),
     block: readNullable(record.block, "private conversations.block", (item, label) => readEnum(item, SHARE_BLOCKS, label)),
     conversations,
+    route: readNullable(record.route, "private conversations.route", (item, label) => readEnum(item, PRIVATE_START_ROUTES, label)),
+    starts: readArray(record.starts, "private conversations.starts", readPrivateStart),
   };
 }
 
@@ -1297,9 +1549,6 @@ function readNotAdded(value: unknown, label: string): NotAdded {
 /** Reads where a private conversation's setup stands from the fields of `record`, naming them under `label`. */
 export function readPrivateSettled(record: Record<string, unknown>, label: string): PrivateSettled {
   const notAdded = readArray(record.notAdded, `${label}.notAdded`, readNotAdded);
-  if (notAdded.length > MAX_PRIVATE_CHANNEL_MEMBERS) {
-    throw new Error(`${label}.notAdded lists at most ${MAX_PRIVATE_CHANNEL_MEMBERS} people`);
-  }
   return {
     conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
     state: readEnum(record.state, PRIVATE_CONVERSATION_STATES, `${label}.state`),
@@ -1338,5 +1587,50 @@ export function finishPrivateConversation(projectId: string, conversationId: str
 export function discardPrivateConversation(projectId: string, conversationId: string): Promise<void> {
   return invokeCollaborationChange("collaboration_discard_private_conversation", () => undefined, {
     request: { projectId, conversationId },
+  });
+}
+
+/** Reads what starting a private conversation answered. */
+export function parsePrivateStartAnswer(value: unknown): PrivateStartAnswer {
+  const record = readRecord(value, "private start");
+  const kind = readEnum(record.kind, ["opened", "starting"] as const, "private start.kind");
+  return kind === "opened"
+    ? { kind, conversationId: readIdentifier(record.conversationId, "private start.conversationId") }
+    : { kind, startId: readStartId(record.startId, "private start.startId") };
+}
+
+/**
+ * Asks one of this person's enrolled computers to open the direct conversation with a project member, answering the
+ * conversation itself when it already reached this device. Used where the list's `route` is `enrolled_desktop`.
+ */
+export function startDirectConversation(projectId: string, personKey: string): Promise<PrivateStartAnswer> {
+  return invokeCollaborationChange("collaboration_start_direct_conversation", parsePrivateStartAnswer, {
+    request: { projectId, personKey },
+  });
+}
+
+/** Asks one of this person's enrolled computers to create a private channel that admits the project members it lists. */
+export function startPrivateChannel(
+  projectId: string,
+  name: string,
+  topic: string,
+  memberKeys: readonly string[],
+): Promise<PrivateStartAnswer> {
+  return invokeCollaborationChange("collaboration_start_private_channel", parsePrivateStartAnswer, {
+    request: { projectId, name, topic, memberKeys: [...memberKeys] },
+  });
+}
+
+/** Records a failed start again, naming an enrolled computer that can act on it, and discards the failed one. */
+export function retryPrivateStart(projectId: string, startId: string): Promise<PrivateStartAnswer> {
+  return invokeCollaborationChange("collaboration_retry_private_start", parsePrivateStartAnswer, {
+    request: { projectId, startId },
+  });
+}
+
+/** Discards a start that is still waiting or that failed, so no enrolled computer founds it. */
+export function discardPrivateStart(projectId: string, startId: string): Promise<void> {
+  return invokeCollaborationChange("collaboration_discard_private_start", () => undefined, {
+    request: { projectId, startId },
   });
 }

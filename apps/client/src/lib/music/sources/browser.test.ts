@@ -9,7 +9,12 @@ import {
   allMusicSourceBrowserItems,
   findMusicSourceBrowserNode,
   LOCAL_MUSIC_SOURCE_ID,
+  localMusicSourceGroupId,
   musicSourceBrowserPath,
+  type MusicSourceBrowserNode,
+  type MusicSourceLocalGroups,
+  type MusicSourceOtherDevice,
+  UNLINKED_LOCAL_FILES_ID,
   musicSourceBrowserItems,
   SAVED_YOUTUBE_VIDEOS_ID,
   YOUTUBE_MUSIC_SOURCE_ID,
@@ -100,6 +105,19 @@ function summary(source: MusicSourceCollection): MusicSourceSummary {
   };
 }
 
+const NAMES = { youtube: "YouTube", savedVideos: "Saved videos", unlinkedFiles: "Unlinked files" };
+
+function groups(thisDeviceRootIds: string[] = [], otherDevices: MusicSourceOtherDevice[] = []): MusicSourceLocalGroups {
+  return {
+    thisDevice: { name: "Local music on laptop (this device)", pathName: "Local music on laptop", rootIds: new Set(thisDeviceRootIds) },
+    otherDevices,
+  };
+}
+
+function nodeIds(node: MusicSourceBrowserNode): string[] {
+  return [node.id, ...node.children.flatMap(nodeIds)];
+}
+
 describe("music source browser", () => {
   it("keeps two stable roots and places content in folder-shaped children", () => {
     const local = collection("local", "local-root", "Main folder");
@@ -113,11 +131,10 @@ describe("music source browser", () => {
       item("playlist-video", "youtube-video", { sourceCollectionIds: ["playlist"] }),
       item("single-video", "youtube-video"),
     ], [local, playlist], [summary(local), summary(playlist)], {
-      local: "Local music",
       youtube: "YouTube",
       savedVideos: "Saved videos",
       unlinkedFiles: "Unlinked files",
-    });
+    }, groups());
 
     expect(tree.map((node) => node.id)).toEqual([LOCAL_MUSIC_SOURCE_ID, YOUTUBE_MUSIC_SOURCE_ID]);
     expect(findMusicSourceBrowserNode(tree, "source-collection:local")?.children[0]?.name).toBe("Games");
@@ -137,21 +154,85 @@ describe("music source browser", () => {
         relativePath: "Games/Nier/theme.flac",
       }),
     ], [local], [summary(local)], {
-      local: "Local music",
       youtube: "YouTube",
       savedVideos: "Saved videos",
       unlinkedFiles: "Unlinked files",
-    });
+    }, groups());
     const nier = findMusicSourceBrowserNode(tree, "source-folder:local-root:Games/Nier");
 
     expect(nier).not.toBeNull();
     expect(musicSourceBrowserPath(tree, nier!.id).map((node) => node.name)).toEqual([
-      "Local music",
+      "Local music on laptop (this device)",
       "Main folder",
       "Games",
       "Nier",
     ]);
     expect(musicSourceBrowserItems(findMusicSourceBrowserNode(tree, LOCAL_MUSIC_SOURCE_ID)!).map((entry) => entry.id)).toEqual(["track"]);
     expect(allMusicSourceBrowserItems(tree).map((entry) => entry.id)).toEqual(["track"]);
+  });
+
+  it("lists a root under every device that links it, with distinct node ids", () => {
+    const shared = collection("shared", "local-root", "Soundtracks");
+    const phoneOnly = collection("phone", "local-root", "Podcasts");
+    const tree = buildMusicSourceBrowser([
+      item("shared-track", "local-file", { localRootId: "shared-root", relativePath: "Games/theme.flac" }),
+      item("phone-track", "local-file", { localRootId: "phone-root", relativePath: "episode.mp3" }),
+    ], [shared, phoneOnly], [summary(shared), summary(phoneOnly)], NAMES, groups(["shared-root"], [
+      { deviceId: "phone", name: "Local music on phone", rootIds: new Set(["shared-root", "phone-root"]) },
+    ]));
+    const phoneGroup = findMusicSourceBrowserNode(tree, localMusicSourceGroupId("phone"))!;
+
+    expect(tree.map((node) => node.name)).toEqual([
+      "Local music on laptop (this device)",
+      "Local music on phone",
+      "YouTube",
+    ]);
+    expect(findMusicSourceBrowserNode(tree, LOCAL_MUSIC_SOURCE_ID)!.children.map((node) => node.name)).toEqual(["Soundtracks"]);
+    expect(phoneGroup.children.map((node) => node.name)).toEqual(["Podcasts", "Soundtracks"]);
+    expect(phoneGroup.children.every((node) => node.deviceId === "phone")).toBe(true);
+    const ids = tree.flatMap(nodeIds);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(findMusicSourceBrowserNode(tree, "source-folder:shared-root:Games")).not.toBeNull();
+    expect(findMusicSourceBrowserNode(tree, "source-folder:shared-root:Games@phone")).not.toBeNull();
+    expect(allMusicSourceBrowserItems(tree).map((entry) => entry.id).toSorted()).toEqual(["phone-track", "shared-track"]);
+  });
+
+  it("keeps roots no device links under this device and files of no known root under no device", () => {
+    const orphan = collection("orphan", "local-root", "Old folder");
+    const tree = buildMusicSourceBrowser([
+      item("orphan-track", "local-file", { localRootId: "orphan-root", relativePath: "a.flac" }),
+      item("loose-track", "local-file", { localRootId: null, relativePath: "b.flac" }),
+    ], [orphan], [summary(orphan)], NAMES, groups([], [
+      { deviceId: "phone", name: "Local music on phone", rootIds: new Set(["gone-root"]) },
+    ]));
+
+    const phone = findMusicSourceBrowserNode(tree, localMusicSourceGroupId("phone"))!;
+
+    expect(tree.map((node) => node.id)).toEqual([
+      LOCAL_MUSIC_SOURCE_ID,
+      localMusicSourceGroupId("phone"),
+      UNLINKED_LOCAL_FILES_ID,
+      YOUTUBE_MUSIC_SOURCE_ID,
+    ]);
+    expect(tree[0]!.children.map((node) => node.name)).toEqual(["Old folder"]);
+    expect(tree[0]!.pathName).toBe("Local music on laptop");
+    expect(tree[0]!.children[0]!.pathName).toBe("Old folder");
+    expect(phone.children).toEqual([]);
+    expect(phone.deviceId).toBe("phone");
+    expect(tree[2]!.directItems.map((entry) => entry.id)).toEqual(["loose-track"]);
+    expect(tree[2]!.deviceId).toBeNull();
+  });
+
+  it("sums the open issues of a device group from its own roots", () => {
+    const here = collection("here", "local-root", "Here");
+    const there = collection("there", "local-root", "There");
+    const tree = buildMusicSourceBrowser([], [here, there], [
+      { ...summary(here), openIssueCount: 2 },
+      { ...summary(there), openIssueCount: 5 },
+    ], NAMES, groups(["here-root"], [
+      { deviceId: "phone", name: "Local music on phone", rootIds: new Set(["there-root"]) },
+    ]));
+
+    expect(tree.map((node) => node.issueCount)).toEqual([2, 5, 0]);
   });
 });

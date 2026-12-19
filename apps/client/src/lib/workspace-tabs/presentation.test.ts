@@ -1,10 +1,14 @@
 import MessagesSquare from "@lucide/svelte/icons/messages-square";
 import { describe, expect, it } from "vitest";
 import { translate } from "$lib/i18n/translator.svelte";
-import { kindLocation } from "./model";
+import { WORKSPACE_TAB_GROUP_COLORS, kindLocation } from "./model";
 import {
+  workspaceTabAddressLabel,
   workspaceTabFullLabel,
+  workspaceTabGroupColorLabel,
+  workspaceTabGroupLabel,
   workspaceTabIcon,
+  workspaceTabIconProjectId,
   workspaceTabKindIcon,
   workspaceTabLabel,
   workspaceTabPositionShortcut,
@@ -18,6 +22,14 @@ describe("workspace tab icons", () => {
     expect(workspaceTabIcon({ location: { ...thread, item: { type: "chat-channel", id: "c" } } }))
       .toBe(workspaceTabKindIcon("chat"));
     expect(workspaceTabIcon({ location: kindLocation("notes") })).toBe(workspaceTabKindIcon("notes"));
+  });
+
+  it("shows the project icon for any tab inside a project, and the kind icon elsewhere", () => {
+    const page = { type: "notes-page" as const, id: "n" };
+    expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: "p", item: page } })).toBe("p");
+    expect(workspaceTabIconProjectId({ location: { kind: "projects", projectId: "p", item: null } })).toBe("p");
+    expect(workspaceTabIconProjectId({ location: { kind: "notes", projectId: null, item: page } })).toBeNull();
+    expect(workspaceTabIconProjectId({ location: { kind: "calendar", projectId: "p", item: null } })).toBeNull();
   });
 });
 
@@ -65,19 +77,57 @@ describe("workspace tab project names", () => {
       .toBe("Notes (Alpha)");
   });
 
-  it("labels a project tab with its project alone, leaving the kind to its icon", () => {
-    expect(workspaceTabLabel({ location: notes, title: null, projectTitle: "Alpha" }, translate)).toBe("Alpha");
+  it("labels a tab with the place it shows, leaving the project to its icon", () => {
+    expect(workspaceTabLabel({ location: notes, title: "Roadmap" }, translate)).toBe("Roadmap");
   });
 
-  it("labels an item tab with its project alone, and with its item when the project is unknown", () => {
-    expect(workspaceTabLabel({ location: notes, title: "Roadmap", projectTitle: "Alpha" }, translate)).toBe("Alpha");
-    expect(workspaceTabLabel({ location: notes, title: "Roadmap", projectTitle: null }, translate)).toBe("Roadmap");
+  it("falls back to the kind name for a tab without a place name", () => {
+    expect(workspaceTabLabel({ location: { kind: "calendar", projectId: "p1", item: null }, title: null }, translate))
+      .toBe("Calendar");
+    expect(workspaceTabLabel({ location: kindLocation("notes"), title: null }, translate)).toBe("Notes");
+    expect(workspaceTabLabel({ location: notes, title: null }, translate)).toBe("Notes");
   });
 
-  it("falls back to the kind name for Calendar and tabs outside a project", () => {
-    const calendar = { location: { kind: "calendar" as const, projectId: "p1", item: null }, title: null, projectTitle: "Alpha" };
-    expect(workspaceTabLabel(calendar, translate)).toBe("Calendar");
-    expect(workspaceTabLabel({ location: kindLocation("notes"), title: null, projectTitle: null }, translate)).toBe("Notes");
-    expect(workspaceTabLabel({ location: notes, title: null, projectTitle: null }, translate)).toBe("Notes");
+  it("labels a tab that has not gone anywhere as a new tab, with no project", () => {
+    const blank = { location: null, title: null, projectTitle: null };
+    expect(workspaceTabLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
+    expect(workspaceTabFullLabel(blank, translate)).toBe(translate("titleBar.tab.newTab"));
+    expect(workspaceTabProject(blank)).toBeNull();
+  });
+});
+
+describe("workspace tab address labels", () => {
+  const projectPlace = (type: "chat-channel" | "notes-page") => ({
+    kind: "projects" as const,
+    projectId: "p1",
+    item: { type: "project-view" as const, id: "v1", place: { type, id: "x" } },
+  });
+
+  it("writes a channel as #name, on its own or inside a project's Chat view", () => {
+    const channel = { kind: "chat" as const, projectId: "p1", item: { type: "chat-channel" as const, id: "c" } };
+    expect(workspaceTabAddressLabel({ location: channel, title: "general" }, translate)).toBe("#general");
+    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: "general" }, translate)).toBe("#general");
+  });
+
+  it("leaves other places, reply threads, and unnamed channels as their tab label", () => {
+    const thread = { kind: "chat" as const, projectId: "p1", item: { type: "chat-reply-thread" as const, id: "r", channelId: "c" } };
+    expect(workspaceTabAddressLabel({ location: projectPlace("notes-page"), title: "Roadmap" }, translate)).toBe("Roadmap");
+    expect(workspaceTabAddressLabel({ location: thread, title: "Thread" }, translate)).toBe("Thread");
+    expect(workspaceTabAddressLabel({ location: projectPlace("chat-channel"), title: null }, translate))
+      .toBe(workspaceTabLabel({ location: projectPlace("chat-channel"), title: null }, translate));
+  });
+});
+
+describe("workspace tab group names", () => {
+  it("names every group color and falls back for other palette slots", () => {
+    const names = WORKSPACE_TAB_GROUP_COLORS.map((color) => workspaceTabGroupColorLabel(color, translate));
+    expect(new Set(names).size).toBe(WORKSPACE_TAB_GROUP_COLORS.length);
+    expect(names).not.toContain(translate("titleBar.group.color"));
+    expect(workspaceTabGroupColorLabel(0, translate)).toBe(translate("titleBar.group.color"));
+  });
+
+  it("shows a generic name for a group without a title", () => {
+    expect(workspaceTabGroupLabel({ title: "Work" }, translate)).toBe("Work");
+    expect(workspaceTabGroupLabel({ title: "" }, translate)).toBe(translate("titleBar.group.unnamed"));
   });
 });

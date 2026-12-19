@@ -9,6 +9,7 @@ import {
   regenerateLocalCard,
   removeContact,
   sendContactRequest,
+  sendMemberContactRequest,
   syncContactRequests,
   unblockPerson,
   updateContactTrust,
@@ -22,7 +23,9 @@ import {
   type ContactsSnapshot,
   type ContactTrustChoice,
 } from "$lib/api/contacts";
+import { untrack } from "svelte";
 import { listenSyncApplied } from "$lib/api/sync";
+import { personMatchesQuery } from "$lib/contacts/names";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 import { registerNotesMentionLabelSource } from "$lib/notes/rich-text/mention-labels";
 
@@ -147,9 +150,13 @@ async function refresh(): Promise<void> {
   }
 }
 
+/**
+ * Starts the sync listener and loads the contacts once. The load state is read untracked, so an effect that calls this
+ * does not rerun, and retry in a loop, each time a load starts, fails, or finishes.
+ */
 async function ensureLoaded(): Promise<void> {
   startContactsReplicationListener();
-  if (loaded || loading) return;
+  if (untrack(() => loaded || loading)) return;
   await refresh();
 }
 
@@ -200,9 +207,7 @@ async function runCardCommand(run: () => Promise<LocalContactCard>, kind: Comman
 }
 
 function filterContacts(list: readonly Contact[], query: string): Contact[] {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return [...list];
-  return list.filter((contact) => contact.displayName.toLocaleLowerCase().includes(needle));
+  return list.filter((contact) => personMatchesQuery(contact, query));
 }
 
 /** Contacts runtime state: the local card, contacts, requests, and the actions that change them. */
@@ -247,6 +252,10 @@ export function getContacts() {
     },
     sendRequest(cardText: string, trust: ContactTrustChoice): Promise<void> {
       return mutate(() => sendContactRequest(cardText, trust));
+    },
+    /** Sends a request to a person who shares a space with the user, from the card they publish there. */
+    sendMemberRequest(publicKey: string, trust: ContactTrustChoice): Promise<void> {
+      return mutate(() => sendMemberContactRequest(publicKey, trust));
     },
     accept(row: ContactsRowRevision, trust: ContactTrustChoice): Promise<void> {
       return mutate(() => acceptContactRequest(row, trust));

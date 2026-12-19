@@ -275,6 +275,10 @@ pub struct ProviderUpdateRead {
     /// Whether Ganbaru can run the update command; `false` when a package manager or the
     /// system owns the install and updates it instead.
     pub runs_in_app: bool,
+    /// The provider's notes for the new release, or its changelog page when it has no address
+    /// per release; `None` when the provider publishes no changelog for its CLI.
+    #[serde(default)]
+    pub changelog_url: Option<String>,
 }
 
 /// How running a provider's update command ended.

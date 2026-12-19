@@ -57,7 +57,7 @@ const READINESS_ORDER: Readonly<Record<ProviderReadiness, number>> = {
  * Account-wide windows are preferred over per-model ones when the provider reports both, and a
  * window whose reset passed reads as fully available, since the provider restarted its count.
  *
- * @param provider The stored limits observation of a provider, on this device or shared by a linked desktop.
+ * @param provider The stored limits observation of a provider, on this device or shared by an enrolled desktop.
  * @param nowMs The current instant in milliseconds.
  * @returns The limits, or `null` without a readable observation.
  */

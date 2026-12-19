@@ -76,9 +76,9 @@ pub async fn projects_update_notes_settings<R: Runtime>(
     .await
 }
 
-/// Deletes a project with what it owns, then removes the managed Chat files its rows named.
-/// Its Notes pages and Calendar events stay without a project, and its managed working folder
-/// stays on disk.
+/// Deletes a project with what it owns, its Notes pages included, then removes the managed Chat
+/// files its rows named. Its Calendar events stay without a project, and its managed working
+/// folder stays on disk.
 #[tauri::command]
 pub async fn projects_delete_project<R: Runtime>(
     app: AppHandle<R>,
@@ -95,21 +95,30 @@ pub async fn projects_delete_project<R: Runtime>(
             .await
             .map_err(|error| format!("list Chat files of the project: {}", error.message))?;
     guard::require_row(&pool, PROJECTS_TABLE, &project_id).await?;
-    let mutation = delete_project_and_wake(&pool, project_id, &app).await?;
+    crate::notes::require_project_delete(&pool, &project_id).await?;
+    let mutation = delete_project_and_wake(&pool, &project_id, &app).await?;
     #[cfg(desktop)]
     remove_deleted_project_chat_files(&pool, &vault_root, &chat_files).await;
     Ok(mutation)
 }
 
-/// Deletes a project, then wakes the access revocation drain: the cascade removes the project's
-/// Chat conversations with the authorizations and runs that targeted them, so only the drain's
-/// orphaned run sweep can stop those runs.
+/// Deletes a project with its Notes pages, then wakes the access revocation drain: the cascade
+/// removes the project's Chat conversations with the authorizations and runs that targeted them,
+/// so only the drain's orphaned run sweep can stop those runs.
 pub(crate) async fn delete_project_and_wake(
     pool: &sqlx::SqlitePool,
-    project_id: String,
+    project_id: &str,
     wake: &impl RevocationWake,
 ) -> Result<ProjectsMutationRows, String> {
-    let mutation = project_commands::delete_project(pool, project_id).await?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|error| format!("begin project delete: {error}"))?;
+    ganbaru_notes::writes::delete_project_pages_tx(&mut tx, project_id).await?;
+    let mutation = project_commands::delete_project_tx(&mut tx, project_id).await?;
+    tx.commit()
+        .await
+        .map_err(|error| format!("commit project delete: {error}"))?;
     wake.wake_revocation_drain();
     Ok(mutation)
 }

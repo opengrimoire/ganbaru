@@ -1,5 +1,9 @@
 <script lang="ts" module>
+  import { WELCOME_MIN_CANVAS_W } from "$lib/vault/welcome-canvas";
   import { calendarZoomGridMinutesForPercent, calendarZoomHourHeightForPercent } from "$lib/calendar/zoom-levels";
+  import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
+
+  const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 
   /** The Calendar zoom the scene's day is drawn at, zoomed in from the default so the hour long event reads tall. */
   const SCENE_ZOOM_PERCENT = 200;
@@ -8,10 +12,11 @@
   const CREATE_SNAP_MINUTES = calendarZoomGridMinutesForPercent(SCENE_ZOOM_PERCENT);
 
   /**
-   * Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. The smallest height
-   * keeps two playlist cards in view under the review's player on a phone's builder.
+   * Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. A desktop's smallest
+   * width keeps the builder's folder tree beside the review, and the smallest height keeps a row of playlist cards in
+   * view under the review's player, or a phone's folder tree under its Add to playlist button.
    */
-  const MIN_CANVAS_W = 360;
+  const MIN_CANVAS_W = mobileShell ? WELCOME_MIN_CANVAS_W : 640;
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;
@@ -30,16 +35,19 @@
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import ChevronUp from "@lucide/svelte/icons/chevron-up";
   import Music from "@lucide/svelte/icons/eighth-notes";
+  import Eye from "@lucide/svelte/icons/eye";
+  import EyeOff from "@lucide/svelte/icons/eye-off";
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import ListMusic from "@lucide/svelte/icons/list-music";
   import ListPlus from "@lucide/svelte/icons/list-plus";
   import ListTodo from "@lucide/svelte/icons/list-todo";
-  import PanelLeft from "@lucide/svelte/icons/panel-left";
   import PauseIcon from "@lucide/svelte/icons/pause";
   import Pencil from "@lucide/svelte/icons/pencil";
   import PlayIcon from "@lucide/svelte/icons/play";
   import RadioTower from "@lucide/svelte/icons/radio-tower";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Repeat from "@lucide/svelte/icons/repeat";
   import Search from "@lucide/svelte/icons/search";
   import Shuffle from "@lucide/svelte/icons/shuffle";
@@ -47,13 +55,23 @@
   import SkipForward from "@lucide/svelte/icons/skip-forward";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
   import Users from "@lucide/svelte/icons/users";
-  import Volume2 from "@lucide/svelte/icons/volume-2";
   import X from "@lucide/svelte/icons/x";
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
+  import {
+    MUSIC_MOBILE_ICON_BUTTON,
+    MUSIC_MOBILE_ICON_SIZE,
+    MUSIC_MOBILE_ICON_STROKE,
+  } from "$lib/components/music/mobile/controls";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
-  import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
+  import WelcomeDayHeaderLabel from "$lib/components/vault/welcome/WelcomeDayHeaderLabel.svelte";
+  import WelcomePhoneBottomBar, {
+    WELCOME_PHONE_BOTTOM_BAR_H,
+  } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
+  import WelcomePhoneCalendarCorner from "$lib/components/vault/welcome/WelcomePhoneCalendarCorner.svelte";
+  import WelcomePhoneCalendarToolbar, {
+    WELCOME_PHONE_CALENDAR_TOOLBAR_H,
+  } from "$lib/components/vault/welcome/WelcomePhoneCalendarToolbar.svelte";
   import WelcomeTitleBar, {
     WELCOME_TITLE_RING_PROGRESS_CLASS,
     WELCOME_TITLE_RING_SIZE,
@@ -68,7 +86,6 @@
   import {
     CALENDAR_EVENT_RIGHT_GUTTER_PCT,
     dayNameFormatForWidth,
-    formatDayName,
     formatTimeRange,
     getEventColor,
     getHourInTimezone,
@@ -77,25 +94,26 @@
     getTimezoneInfo,
   } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { MOBILE_MUSIC_PANEL_MAX_WIDTH, mobileMusicPlayerPanelHeight, mobileTopBarPanelGeometry } from "$lib/mobile/layout";
   import { DEFAULT_PLAYBACK_SNAPSHOT, formatPlaybackTime, formatVolumePercent } from "$lib/music/playback";
-  import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { isThemeCalendarDark } from "$lib/themes";
   import { cn } from "$lib/utils";
   import type { EventPanelAnchor } from "$lib/utils/responsive";
   import { welcomeCursorHovered } from "$lib/vault/welcome-cursor";
-  import { filmSpan, filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
+  import { filmWorkday, type FilmSpan } from "$lib/vault/welcome-film";
   import {
+    MUSIC_ADD_TARGET,
     MUSIC_BACK_TARGET,
-    MUSIC_BEATS,
-    MUSIC_CREATE_PRESS_MS,
     MUSIC_CURSOR_SCRIPT,
+    MUSIC_TOUCH_SCRIPT,
     MUSIC_EVENT,
     MUSIC_PLAYLISTS,
+    MUSIC_PHONE_CALENDAR_TARGET,
+    MUSIC_SAVE_TARGET,
+    MUSIC_SHEET_CLOSE_TARGET,
     MUSIC_TITLE_BUTTON_TARGET,
-    musicBuilderTouches,
+    musicCheckedPlaylist,
     musicPlayerPanelPage,
     musicClock,
     musicCursorCard,
@@ -110,13 +128,11 @@
     musicPanelOpen,
     musicPhase,
     musicPhaseSeconds,
-    musicPlaylistBump,
-    musicPlaylistChecked,
     musicPlaylistCount,
+    musicPlaylistSheet,
     musicProjectPicked,
     musicRailRecorded,
     musicReviewItem,
-    musicReviewItemIn,
     musicReviewProgress,
     musicReviewProgressOfTrack,
     musicTracks,
@@ -127,15 +143,15 @@
   } from "$lib/vault/welcome-music-scene";
 
   /**
-   * One frame of the welcome scene on Music, drawn with the app's own surfaces. The Music panel is open over the
-   * Calendar's day on its playlist builder, which a desktop keeps in the panel under the title bar and a phone shows
-   * full screen. The builder's review, with its folder tree beside it when the panel is wide enough and its dock below,
-   * saves a local track to a work playlist and a YouTube video to a break playlist. Its way back turns the panel to the
-   * player, with nothing loaded, and the bar's Music button closes it. Then on the Calendar's day, as the Calendar film
-   * draws it, an event is dragged out and its panel gives it the Thesis project, and with it the project's playlist for each Focus
-   * phase, and its title. Once the event's Focus starts on its own, the app's notification says the work track
-   * autoplays, and when its break starts, the break video. A phone shows its taps as touches, and a desktop as a mouse
-   * pointer that clicks and drags. Every style is a function of `elapsed`, with no CSS transitions.
+   * One frame of the welcome scene on Music, drawn with the app's own surfaces. The playlist builder is open on its
+   * review: a desktop opens it as a window over the Music panel, with the folder tree beside the review, and a phone as
+   * a page above its bottom bar, with the tree below the track and the playlists in a sheet that Add to playlist opens.
+   * The review saves a local track to a work playlist and a YouTube video to a break playlist. Its way back leaves the
+   * player, with nothing loaded, and the bar closes it. Then on the Calendar's day, as the Calendar film draws it, an
+   * event is dragged out and its panel gives it the Thesis project, its title, and a playlist for the Focus phases. Once
+   * the event's Focus starts on its own, the app's notification says the work track autoplays, and when its break
+   * starts, the break video. A phone shows its taps as touches, and a desktop as a mouse pointer that clicks and drags.
+   * Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
 
@@ -143,17 +159,20 @@
   const { t } = localization;
   const theme = getTheme();
   const preferences = getPreferences();
-  const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
   const showSoundscapes = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.soundscapes");
 
-  /** The title bar on desktop, or the phone's top bar, tall enough for its label. */
-  const TOP_BAR_H = mobileShell ? 48 : 36;
+  /** The title bar on desktop, tall enough for its label; a phone's Calendar section has no top bar. */
+  const TOP_BAR_H = mobileShell ? 0 : 36;
+  /** The phone's bottom bar, which desktop does not draw. */
+  const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
+  /** The phone Calendar's toolbar, which desktop keeps in its title bar's tab. */
+  const CALENDAR_TOOLBAR_H = mobileShell ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 0;
   const HEADER_H = 40;
   const GUTTER_W = GUTTER_WIDTH_PER_TIMEZONE;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The title bar's tabs: the Calendar alone, as a new vault opens. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: true }];
+  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ place: null, active: true }];
   /** The app's notification that a phase's music autoplays, drawn as this platform's system shows it. */
   const notificationKind: FilmNotificationKind = mobileShell
     ? "android"
@@ -170,22 +189,26 @@
   const PANEL_BOTTOM_GAP = 8;
   const PANEL_MAX_W = 1000;
   const PANEL_MAX_H = 680;
-  /** Up to this window width the player centers its controls and folds its volume into a button, as the player does. */
-  const PLAYER_COMPACT_MAX_W = 440;
-  /** From this window width the player's playlist launcher shows its label, as the launcher does. */
-  const LAUNCHER_LABEL_MIN_W = 620;
   /** The player's icon size and stroke, as the player draws its controls. */
   const PLAYER_ICON_SIZE = 14;
   const PLAYER_ICON_STROKE_WIDTH = 1.4;
+  /** The phone player's skip and play icons. */
+  const PHONE_TRANSPORT_ICON_SIZE = 28;
 
-  /** From this panel width the builder keeps its folder tree beside the review, as the builder's two columns fit. */
-  const TREE_MIN_W = 576;
-  /** Below this width the review draws its media and play button smaller, as the review does. */
-  const TIGHT_REVIEW_W = 380;
-  /** Below this width the dock shows only its icons, as the dock does. */
-  const DOCK_LABEL_MIN_W = 340;
-  /** How much a playlist's count leans toward the primary color at the peak of its bump. */
-  const BUMP_TINT = 70;
+  /** The desktop builder window's largest size and the room it leaves around itself, as the Music panel opens it. */
+  const BUILDER_MAX_W = 1000;
+  const BUILDER_MAX_H = 680;
+  const BUILDER_SIDE_GAP = 16;
+  const BUILDER_BLOCK_GAP = 12;
+  /** The share of the window the review takes beside the folder tree, as the builder's columns divide it. */
+  const REVIEW_WIDTH_SHARE = 2 / 2.72;
+  /** Below this width the review tightens its padding, as the review does. */
+  const NARROW_REVIEW_W = 620;
+  /** The room a phone's bottom sheet leaves above itself, and the share of the rest it rises to. */
+  const SHEET_TOP_REM = 2.5;
+  const SHEET_PEEK_RATIO = 0.6;
+  /** How far the builder's tabs fade out where they run past their strip. */
+  const TABS_FADE = "linear-gradient(to right, #000 calc(100% - 1.5rem), transparent)";
 
   /** The Calendar's Focus rail, and the event area it keeps beside it on every event. */
   const RAIL_LEFT = 2;
@@ -229,10 +252,8 @@
     { start: 16 * 60, end: 17 * 60, color: EXERCISE, title: "gym", icons: ["repeat"] },
   ];
 
-  /** The cards of the review's playlists, the two the scene uses first so they stay in view on a narrow builder. */
+  /** The cards of the review's playlists, the two the scene uses first so they stay in view on a short builder. */
   const CARD_ORDER: readonly MusicScenePlaylist[] = ["workFocus", "breakCalm", "workGanbare", "breakActive"];
-  const LEAD_CARDS = CARD_ORDER.slice(0, 2);
-  const MORE_CARDS = CARD_ORDER.slice(2);
   const SOURCES: readonly MusicSceneSource[] = ["local", "youtube"];
 
   const now = new Date();
@@ -244,13 +265,12 @@
   const canvasH = $derived(height - 2 * BEZEL);
   const calendarDark = $derived(isThemeCalendarDark(theme.current));
 
-  const panelPage = $derived(musicPlayerPanelPage(elapsed));
+  const panelPage = $derived(musicPlayerPanelPage(elapsed, mobileShell));
   /**
-   * Where the Music panel floats over the canvas, or null while it fills it. A desktop keeps both pages in the panel
-   * under the title bar. A phone shows the builder full screen, over its top bar, and the player in a panel under the
-   * bar that is as tall as the player's media needs.
+   * Where the Music panel shows over the canvas. A desktop floats the player under the title bar. A phone shows the
+   * player and the builder as a page above its bottom bar, as its Music page opens.
    */
-  const panelFrame = $derived.by<{ left: number; top: number; width: number; height: number } | null>(() => {
+  const panelFrame = $derived.by<{ left: number; top: number; width: number; height: number }>(() => {
     if (!mobileShell) {
       const panelWidth = Math.min(PANEL_MAX_W, canvasW - 2 * PANEL_INSET);
       return {
@@ -260,90 +280,60 @@
         height: Math.min(PANEL_MAX_H, canvasH - TOP_BAR_H - PANEL_TOP_GAP - PANEL_BOTTOM_GAP),
       };
     }
-    if (panelPage !== "player") return null;
-    // The panel takes the bar's whole width, so where its trigger sits along the bar does not move it.
-    const geometry = mobileTopBarPanelGeometry({
-      anchorLeft: canvasW,
-      anchorWidth: 0,
-      anchorBottom: TOP_BAR_H,
-      desiredWidth: MOBILE_MUSIC_PANEL_MAX_WIDTH,
-      desiredHeight: canvasH,
-      viewportLeft: 0,
-      viewportWidth: canvasW,
-      viewportTop: 0,
-      viewportHeight: canvasH,
-    });
-    return { ...geometry, height: Math.min(geometry.height, mobileMusicPlayerPanelHeight(geometry.width)) };
+    return { left: 0, top: 0, width: canvasW, height: canvasH - BOTTOM_BAR_H };
   });
-  const panelW = $derived(panelFrame?.width ?? canvasW);
-  const withTree = $derived(panelW >= TREE_MIN_W);
-  const tightReview = $derived(!withTree && panelW < TIGHT_REVIEW_W);
-  const compactPlayer = $derived(canvasW <= PLAYER_COMPACT_MAX_W);
-  /** The control the desktop pointer is on. */
+  /** The desktop builder window's size, centered over the whole canvas. */
+  const builderW = $derived(Math.min(BUILDER_MAX_W, canvasW - BUILDER_SIDE_GAP));
+  const builderH = $derived(Math.min(BUILDER_MAX_H, canvasH - TOP_BAR_H - BUILDER_BLOCK_GAP));
+  const narrowReview = $derived((mobileShell ? canvasW : builderW * REVIEW_WIDTH_SHARE) < NARROW_REVIEW_W);
+  /** The builder's tab strip, whose end fades where its tabs run past it. */
+  let tabsRoom = $state(0);
+  let tabsWidth = $state(0);
+  const tabsOverflow = $derived(tabsWidth > tabsRoom);
+  /** The control the desktop pointer is on; a phone's touch hovers nothing. */
   const hovered = $derived(mobileShell ? null : welcomeCursorHovered(MUSIC_CURSOR_SCRIPT, elapsed));
-  const builderTouches = $derived(musicBuilderTouches(elapsed));
-  const reviewItem = $derived(musicReviewItem(elapsed));
+  const reviewItem = $derived(musicReviewItem(elapsed, mobileShell));
   const reviewTrack = $derived(musicTracks(reviewItem.source)[reviewItem.row]);
-  const reviewIn = $derived(musicReviewItemIn(elapsed));
-  const reviewProgress = $derived(musicReviewProgress(elapsed));
-  const reviewPlayed = $derived(musicReviewProgressOfTrack(elapsed));
-  const anyChecked = $derived(CARD_ORDER.some((key) => musicPlaylistChecked(elapsed, key)));
-  /** The pick and save touches of the track under review. */
-  const pickTouch = $derived(reviewItem.source === "local" ? builderTouches.localPick : builderTouches.youtubePick);
-  const saveTouch = $derived(Math.max(builderTouches.localSave, builderTouches.youtubeSave));
-  const pickedCard = $derived<MusicScenePlaylist>(reviewItem.source === "local" ? "workFocus" : "breakCalm");
+  const reviewProgress = $derived(musicReviewProgress(elapsed, mobileShell));
+  const unreviewed = $derived(reviewProgress.total - reviewProgress.reviewed);
+  const reviewPlayed = $derived(musicReviewProgressOfTrack(elapsed, mobileShell));
+  const checkedPlaylist = $derived(musicCheckedPlaylist(elapsed, mobileShell));
+  const playlistSheet = $derived(mobileShell ? musicPlaylistSheet(elapsed) : null);
 
-  /**
-   * The review's scroll on a narrow builder, which keeps the first two playlist cards above its actions. Beside the
-   * tree, the player stays put and only the playlist cards run past the bottom, as the review lays itself out.
-   */
-  let reviewViewportHeight = $state(0);
-  let reviewLeadHeight = $state(0);
-  const reviewScroll = $derived(withTree ? 0 : Math.max(0, reviewLeadHeight - reviewViewportHeight));
-
-  const clock = $derived(musicClock(elapsed));
-  const phase = $derived(musicPhase(elapsed));
+  const clock = $derived(musicClock(elapsed, mobileShell));
+  const phase = $derived(musicPhase(elapsed, mobileShell));
   const focusing = $derived(phase !== null);
   const onBreak = $derived(phase === "short-break" || phase === "long-break");
-  const phaseSeconds = $derived(musicPhaseSeconds(elapsed));
-  const rail = $derived(musicEventRail(elapsed));
-  const recorded = $derived(musicRailRecorded(elapsed));
-  const picked = $derived(musicProjectPicked(elapsed));
-  const panelOpen = $derived(musicPanelOpen(elapsed));
-  const notification = $derived(musicNotification(elapsed));
-  const playing = $derived(musicNowPlaying(elapsed));
+  const phaseSeconds = $derived(musicPhaseSeconds(elapsed, mobileShell));
+  const rail = $derived(musicEventRail(elapsed, mobileShell));
+  const recorded = $derived(musicRailRecorded(elapsed, mobileShell));
+  const picked = $derived(musicProjectPicked(elapsed, mobileShell));
+  const panelOpen = $derived(musicPanelOpen(elapsed, mobileShell));
+  const notification = $derived(musicNotification(elapsed, mobileShell));
+  const playing = $derived(musicNowPlaying(elapsed, mobileShell));
   const playingTrack = $derived(playing ? musicTracks(playing.source)[playing.row] : null);
   const breakPulse = $derived(0.7 - 0.2 * Math.cos((2 * Math.PI * elapsed) / BREAK_PULSE_MS));
   const eventTitle = $derived(t("vaultSetup.film.writeChapter"));
   /** The event while it is dragged out, typed, and saved. */
-  const drawnIn = $derived(musicEventDrawnIn(elapsed));
-  const creating = $derived(musicEventCreating(elapsed));
-  const drawnMinutes = $derived(
-    Math.max(
-      CREATE_SNAP_MINUTES,
-      Math.round((musicEventDrawn(elapsed) * (MUSIC_EVENT.end - MUSIC_EVENT.start)) / CREATE_SNAP_MINUTES) * CREATE_SNAP_MINUTES,
-    ),
-  );
+  const drawnIn = $derived(musicEventDrawnIn(elapsed, mobileShell));
+  const creating = $derived(musicEventCreating(elapsed, mobileShell));
   /** Where the press that drags the event out is, in minutes past its start: on the start line, then smoothly down as the event snaps. */
-  const pressMinutes = $derived(musicEventDrawn(elapsed) * (MUSIC_EVENT.end - MUSIC_EVENT.start));
-  const typedTitle = $derived(musicTypedTitle(elapsed, eventTitle));
-  const pressOpacity = $derived(
-    filmSpan(elapsed, MUSIC_BEATS.createStart - MUSIC_CREATE_PRESS_MS, MUSIC_BEATS.createStart)
-      * (1 - filmSpan(elapsed, MUSIC_BEATS.createEnd, MUSIC_BEATS.createEnd + MUSIC_CREATE_PRESS_MS)),
+  const pressMinutes = $derived(musicEventDrawn(elapsed, mobileShell) * (MUSIC_EVENT.end - MUSIC_EVENT.start));
+  const drawnMinutes = $derived(
+    Math.max(CREATE_SNAP_MINUTES, Math.round(pressMinutes / CREATE_SNAP_MINUTES) * CREATE_SNAP_MINUTES),
   );
+  const typedTitle = $derived(musicTypedTitle(elapsed, eventTitle, mobileShell));
 
-  const viewMinutes = $derived(((canvasH - TOP_BAR_H - HEADER_H) / HOUR_PX) * 60);
+  /** The height of the day's grid on screen. */
+  const gridH = $derived(canvasH - TOP_BAR_H - BOTTOM_BAR_H - CALENDAR_TOOLBAR_H - HEADER_H);
+  const viewMinutes = $derived((gridH / HOUR_PX) * 60);
   const hours = $derived(
     Array.from({ length: Math.ceil(viewMinutes / 60) + 1 }, (_, index) => Math.ceil(VIEW_START / 60) + index)
       .filter((hour) => hour * 60 > VIEW_START && hour * 60 < VIEW_START + viewMinutes),
   );
-  const scrollThumb = $derived.by(() => {
-    const visibleHeight = canvasH - TOP_BAR_H - HEADER_H;
-    return calendarScrollbarThumb(
-      { scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: visibleHeight },
-      visibleHeight,
-    );
-  });
+  const scrollThumb = $derived(
+    calendarScrollbarThumb({ scrollTop: (VIEW_START / 60) * HOUR_PX, scrollHeight: 24 * HOUR_PX, clientHeight: gridH }, gridH),
+  );
   const dayFormat = $derived(dayNameFormatForWidth(canvasW - GUTTER_W));
   /** The event panel's anchor: the event, in the day's only column. */
   const panelAnchor = $derived.by<EventPanelAnchor>(() => {
@@ -351,7 +341,7 @@
     const blockWidth = ((canvasW - columnLeft) * (100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT)) / 100;
     return {
       x: columnLeft + blockWidth,
-      y: TOP_BAR_H + HEADER_H + y(MUSIC_EVENT.start),
+      y: TOP_BAR_H + CALENDAR_TOOLBAR_H + HEADER_H + y(MUSIC_EVENT.start),
       width: blockWidth,
       height: px(MUSIC_EVENT.end - MUSIC_EVENT.start),
     };
@@ -427,10 +417,6 @@
   }
 </script>
 
-{#snippet touch(opacity: number, left: string, top: string)}
-  {#if mobileShell}<WelcomeTouch {opacity} {left} {top} />{/if}
-{/snippet}
-
 {#snippet slider(fraction: number)}
   <div class="relative h-3.5">
     <div class="absolute inset-x-1.75 top-1/2 h-1 -translate-y-1/2 rounded-full" style:background="color-mix(in srgb, var(--foreground) 22%, transparent)">
@@ -444,63 +430,103 @@
   </div>
 {/snippet}
 
+<!-- The playback progress bar, a rounded track without a thumb, as the real one draws it. -->
+{#snippet progressBar(fraction: number)}
+  <div class="relative h-3.5">
+    <div class="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full" style:background="color-mix(in srgb, var(--foreground) 22%, transparent)">
+      <div class="h-full bg-primary" style:width={`${fraction * 100}%`}></div>
+    </div>
+  </div>
+{/snippet}
+
 {#snippet playerButton(Icon: typeof Music, size: number, strokeWidth: number, dimmed: string | false)}
   <span class={cn("inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-secondary text-secondary-foreground", dimmed)}>
     <Icon {size} {strokeWidth} />
   </span>
 {/snippet}
 
-{#snippet playerMode()}
-  {@render playerButton(Shuffle, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50")}
-{/snippet}
-
-<!-- The Music panel's player with nothing loaded, as the player draws its launcher, empty media, and idle controls. -->
+<!-- The desktop player with nothing loaded, as the player draws its launcher, empty media, and idle controls. -->
 {#snippet playerPage()}
   {@const volume = DEFAULT_PLAYBACK_SNAPSHOT.volume}
   <div class="flex h-full min-h-0 flex-col">
-    <div class={cn("flex shrink-0 items-center px-2", mobileShell ? "py-2" : "h-(--toolbar-h)")}>
-      <span
-        class={cn(
-          "inline-flex items-center rounded-md bg-secondary text-[0.8rem] font-medium text-secondary-foreground",
-          mobileShell ? "size-9 justify-center" : "h-7 gap-1.5 px-2.5",
-        )}
-      >
+    <div class="flex h-(--toolbar-h) shrink-0 items-center px-2">
+      <span class="inline-flex h-7 items-center gap-1.5 rounded-md bg-secondary px-2.5 text-[0.8rem] font-medium text-secondary-foreground">
         <ListMusic size={PLAYER_ICON_SIZE} strokeWidth={1.5} />
-        {#if !mobileShell && canvasW >= LAUNCHER_LABEL_MIN_W}
-          <span class="truncate">{t("music.launcher.playlists")}</span><ChevronDown size={12} />
-        {/if}
+        <span class="truncate">{t("music.launcher.playlists")}</span><ChevronDown size={12} />
       </span>
     </div>
     <div class="min-h-0 flex-1"></div>
     <div class="shrink-0 p-2">
       <div class="flex items-center gap-2 text-[0.733333rem] tabular-nums text-muted-foreground">
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.positionMs)}</span>
-        <div class="min-w-0 flex-1 opacity-50">{@render slider(0)}</div>
+        <div class="min-w-0 flex-1 opacity-50">{@render progressBar(0)}</div>
         <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.durationMs)}</span>
       </div>
-      <div class={cn("mt-2 flex flex-wrap items-center", compactPlayer ? "justify-center gap-2" : "justify-between gap-3")}>
-        <div class={compactPlayer ? "contents" : "flex items-center gap-2"}>
-          {@render playerButton(SkipBack, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50")}
-          {@render playerButton(PlayIcon, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50")}
-          {@render playerButton(SkipForward, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50")}
-          {#if !compactPlayer}{@render playerMode()}{/if}
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          {#each [SkipBack, PlayIcon, SkipForward, Shuffle] as Icon, index (index)}
+            {@render playerButton(Icon, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, "opacity-50")}
+          {/each}
         </div>
-        <div class={compactPlayer ? "contents" : "flex items-center gap-2"}>
-          {#if compactPlayer}
-            {@render playerMode()}
-            {@render playerButton(Volume2, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, false)}
-          {:else}
-            <span class="flex items-center gap-2 text-[0.8rem] text-muted-foreground">
-              <span class="w-28">{@render slider(volume)}</span>
-              <span class="inline-flex h-8 w-10 items-center justify-center tabular-nums">{formatVolumePercent(volume)}</span>
-            </span>
-          {/if}
+        <div class="flex items-center gap-2">
+          <span class="flex items-center gap-2 text-[0.8rem] text-muted-foreground">
+            <span class="w-28">{@render slider(volume)}</span>
+            <span class="inline-flex h-8 w-10 items-center justify-center tabular-nums">{formatVolumePercent(volume)}</span>
+          </span>
           {@render playerButton(AudioLines, 15, 1.5, false)}
           {@render playerButton(SlidersHorizontal, PLAYER_ICON_SIZE, 1.6, "opacity-45")}
           {@render playerButton(ListTodo, 15, 2, false)}
           {@render playerButton(ListMusic, PLAYER_ICON_SIZE, PLAYER_ICON_STROKE_WIDTH, false)}
         </div>
       </div>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet phoneIconButton(Icon: typeof Music, dimmed: boolean)}
+  <span class={cn(MUSIC_MOBILE_ICON_BUTTON, dimmed && "opacity-40")}>
+    <Icon size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} />
+  </span>
+{/snippet}
+
+{#snippet phoneSkip(Icon: typeof Music)}
+  <span class="inline-flex size-14 shrink-0 items-center justify-center opacity-40">
+    <Icon size={PHONE_TRANSPORT_ICON_SIZE} fill="currentColor" strokeWidth={0} />
+  </span>
+{/snippet}
+
+<!-- The phone's player with nothing loaded: its playlist menu, empty artwork, and idle controls. -->
+{#snippet phonePlayerPage()}
+  <div class="flex h-full min-h-0 flex-col px-4 pb-8">
+    <div class="-mr-3 -ml-1 flex shrink-0 items-center gap-1 pt-2">
+      <span class="-ml-2 flex min-w-0 flex-1">
+        <span class="inline-flex min-h-12 min-w-0 items-center gap-1.5 px-3 font-semibold">
+          <span class="truncate">{t("music.launcher.choosePlaylist")}</span><ChevronDown size={14} class="shrink-0" />
+        </span>
+      </span>
+      {#if showSoundscapes}{@render phoneIconButton(AudioLines, false)}{/if}
+      {@render phoneIconButton(ListTodo, false)}
+      {@render phoneIconButton(ListMusic, false)}
+    </div>
+    <div class="phone-media relative flex min-h-0 flex-1 items-center justify-center py-4">
+      <div class="phone-artwork grid place-items-center rounded-2xl bg-secondary text-muted-foreground"><Music size={56} strokeWidth={1.2} /></div>
+    </div>
+    <p class="shrink-0 truncate text-xl font-semibold">{t("music.mobile.nothingPlaying")}</p>
+    <div class="mt-3 shrink-0">
+      <div class="opacity-50">{@render progressBar(0)}</div>
+      <div class="mt-1 flex justify-between text-panel-detail tabular-nums text-muted-foreground">
+        <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.positionMs)}</span>
+        <span>{formatPlaybackTime(DEFAULT_PLAYBACK_SNAPSHOT.durationMs)}</span>
+      </div>
+    </div>
+    <div class="-mx-3 mt-2 flex shrink-0 items-center justify-between">
+      {@render phoneIconButton(Shuffle, true)}
+      {@render phoneSkip(SkipBack)}
+      <span class="inline-flex size-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground opacity-50">
+        <PlayIcon size={PHONE_TRANSPORT_ICON_SIZE} fill="currentColor" strokeWidth={0} class="translate-x-[6%]" />
+      </span>
+      {@render phoneSkip(SkipForward)}
+      {@render phoneIconButton(SlidersHorizontal, true)}
     </div>
   </div>
 {/snippet}
@@ -518,45 +544,197 @@
   </span>
 {/snippet}
 
-{#snippet dock(labelled: boolean)}
-  {@const unreviewed = reviewProgress.total - reviewProgress.reviewed}
-  <nav
-    class="flex h-11 shrink-0 items-center justify-center gap-1 px-1.5"
-    style:border-top="1px solid color-mix(in srgb, var(--border) 46%, transparent)"
-  >
-    <span class="relative inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg px-2 text-foreground" style:background="var(--secondary)">
-      <ListChecks size={15} />
-      {#if labelled}<span class="truncate text-[0.65rem] font-medium">{t("music.builder.review")}</span>{/if}
-      {#if unreviewed > 0}
-        <span class="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-secondary px-1 text-center text-[0.52rem] font-semibold leading-4 tabular-nums">{unreviewed}</span>
-      {/if}
-    </span>
-    <span class="relative inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-foreground"><ListMusic size={15} /></span>
-    <span class="relative inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-foreground"><RadioTower size={15} /></span>
-    {#if showSoundscapes}
-      <span class="relative inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-foreground"><AudioLines size={15} /></span>
+{#snippet builderTab(Icon: typeof Music, label: string, active: boolean, count: number)}
+  <span class={cn("builder-tab inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 text-panel font-medium", active ? "bg-background text-foreground" : "text-muted-foreground")}>
+    <Icon size={13} class="shrink-0" />{label}
+    {#if count > 0}
+      <span
+        class="shrink-0 rounded-full px-1.5 py-0.5 text-panel-detail font-semibold leading-none tabular-nums text-foreground"
+        style:background="color-mix(in srgb, var(--primary) 14%, transparent)"
+      >{count}</span>
     {/if}
-  </nav>
+  </span>
+{/snippet}
+
+<!-- The builder's header: its tabs on Review, after a phone's back button or before a desktop window's close button. -->
+{#snippet builderHeader()}
+  <header class="builder-header flex shrink-0 items-center gap-2 px-3" class:phone={mobileShell}>
+    {#if mobileShell}
+      <span class="shrink-0 rounded-full bg-secondary/55 p-0.5">
+        <span data-cursor={MUSIC_BACK_TARGET} class="grid size-8 place-items-center rounded-full bg-background"><ChevronLeft size={18} /></span>
+      </span>
+    {/if}
+    <div class="flex min-w-0 flex-1">
+      <div class="min-w-0 overflow-hidden rounded-full bg-secondary/55 p-0.5">
+        <div
+          class="overflow-hidden rounded-full"
+          bind:clientWidth={tabsRoom}
+          style:mask-image={tabsOverflow ? TABS_FADE : undefined}
+        >
+          <div class="flex w-max items-center gap-0.5" bind:offsetWidth={tabsWidth}>
+            {@render builderTab(ListChecks, t("music.builder.review"), true, unreviewed)}
+            {@render builderTab(ListMusic, t("music.builder.playlists"), false, 0)}
+            {@render builderTab(RadioTower, t("music.builder.sources"), false, 0)}
+            {#if showSoundscapes}{@render builderTab(AudioLines, t("music.builder.soundscapes"), false, 0)}{/if}
+          </div>
+        </div>
+      </div>
+    </div>
+    {#if !mobileShell}
+      <span
+        data-cursor={MUSIC_BACK_TARGET}
+        class={cn("grid size-7 shrink-0 place-items-center rounded-lg", hovered === MUSIC_BACK_TARGET ? "bg-secondary text-foreground" : "text-muted-foreground")}
+      ><X size={16} /></span>
+    {/if}
+  </header>
+{/snippet}
+
+<!-- The review's folder tree, with its search and the buttons that show ignored music and refresh it. -->
+{#snippet reviewTree()}
+  <div class="shrink-0 p-2">
+    <div class="field flex items-center gap-2 px-2.5">
+      <Search size={13} class="shrink-0 text-muted-foreground" />
+      <span class="min-w-0 flex-1 truncate text-panel text-muted-foreground">{t("music.builder.searchReviewTree")}</span>
+      <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground"><EyeOff size={12} /></span>
+      <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground"><RefreshCw size={12} /></span>
+    </div>
+  </div>
+  <div class="min-h-0 flex-1 overflow-hidden px-1.5">
+    {#each SOURCES as source (source)}
+      {@const tracks = musicTracks(source)}
+      <div class="relative flex h-8 min-w-0 items-center rounded-lg">
+        <span class="grid h-8 w-7 shrink-0 place-items-center text-muted-foreground"><ChevronRight size={13} class="rotate-90" /></span>
+        <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>
+        <span class="flex min-w-0 flex-1 items-center pr-2">
+          <span class="review-list-text min-w-0 flex-1 truncate font-medium">{sourceName(source)}</span>
+          <span class="text-panel-detail tabular-nums text-muted-foreground">{tracks.length}</span>
+        </span>
+      </div>
+      {#each tracks as track, row (track.title)}
+        {@const active = reviewItem.source === source && reviewItem.row === row}
+        <div class={cn("relative flex h-8 min-w-0 items-center rounded-lg pl-10", active && "bg-primary/10 text-foreground")}>
+          <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>
+          <span class="flex min-w-0 flex-1 items-center pr-2">
+            <span class="review-list-text min-w-0 flex-1 truncate">{track.title}</span>
+            {#if musicItemReviewed(elapsed, source, row, mobileShell)}
+              <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-primary"><Check size={12} strokeWidth={2.5} /></span>
+            {/if}
+          </span>
+        </div>
+      {/each}
+    {/each}
+  </div>
 {/snippet}
 
 {#snippet playlistCard(key: MusicScenePlaylist)}
-  {@const checked = musicPlaylistChecked(elapsed, key)}
-  {@const bump = musicPlaylistBump(elapsed, key)}
+  {@const checked = checkedPlaylist === key}
   <div class={cn("relative flex min-w-0 items-center gap-2 rounded-lg px-3 py-2.5", checked ? "bg-primary/10" : "bg-secondary/35")}>
     <span class="flex min-w-0 flex-1 items-center gap-3">
-      <span class="grid h-8 w-8 shrink-0 place-items-center text-foreground"><MusicPlaylistIcon icon={playlistIcon(key)} size={16} /></span>
+      <span class="grid h-8 w-8 shrink-0 place-items-center text-foreground"><MusicPlaylistIcon icon={playlistIcon(key)} size={15} /></span>
       <span class="min-w-0 flex-1">
-        <strong class="block truncate text-xs font-medium">{playlistName(key)}</strong>
-        <span
-          class="block text-[0.62rem] tabular-nums text-muted-foreground"
-          style:color={bump > 0 ? `color-mix(in srgb, var(--primary) ${Math.sin(Math.PI * bump) * BUMP_TINT}%, var(--muted-foreground))` : undefined}
-        >{t("music.tracks", musicPlaylistCount(elapsed, key))}</span>
+        <strong class="review-list-text block truncate font-medium">{playlistName(key)}</strong>
+        <span class="block text-panel-detail tabular-nums text-muted-foreground">{t("music.tracks", musicPlaylistCount(elapsed, key, mobileShell))}</span>
       </span>
     </span>
     <span data-cursor={musicCursorCard(key)} class="grid h-6 w-6 shrink-0 place-items-center">{@render checkbox(checked)}</span>
-    {#if key === pickedCard}
-      {@render touch(pickTouch, "calc(100% - 1.5rem)", "50%")}
-    {/if}
+  </div>
+{/snippet}
+
+<!-- The playlists the open track can join, with the heading's close button when a phone's sheet holds them. -->
+{#snippet classifyBody()}
+  <div class="shrink-0 p-3">
+    <div class="flex items-center gap-2">
+      <h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{t("music.builder.classifyPlaylists")}</h2>
+      {#if mobileShell}
+        <span data-cursor={MUSIC_SHEET_CLOSE_TARGET} class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground"><X size={16} /></span>
+      {/if}
+    </div>
+    <div class="mt-2 flex flex-wrap items-center gap-2">
+      <span class="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground"><ListPlus size={14} />{t("music.builder.newPlaylist")}</span>
+      <span class="inline-flex h-8 items-center gap-1.5 rounded-full bg-secondary px-3 text-xs font-medium text-foreground"><Pencil size={13} />{t("music.builder.managePlaylists")}</span>
+    </div>
+  </div>
+  <div class="min-h-0 flex-1 overflow-hidden px-3">
+    <!-- On a desktop the scene's narrower window fits two cards across the review, as a full size review does. -->
+    <div class={cn("grid gap-2 pb-3", !mobileShell && "grid-cols-2")}>
+      {#each CARD_ORDER as key (key)}{@render playlistCard(key)}{/each}
+    </div>
+  </div>
+{/snippet}
+
+<!-- The review's open track with its player, then its playlists, which a phone keeps behind a button above the tree. -->
+{#snippet reviewWorkspace()}
+  <section class={cn("shrink-0", narrowReview ? "p-2.5" : "px-4 pb-3 pt-2")}>
+    <div class={cn("flex items-center justify-between", narrowReview ? "gap-1.5" : "gap-3")}>
+      <p class="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
+        {t("music.builder.reviewProgress", reviewProgress.reviewed, reviewProgress.total)}
+      </p>
+      <span class="flex shrink-0 items-center gap-x-0.5">
+        <span class={cn("inline-flex h-8 items-center rounded-md text-xs text-foreground", narrowReview ? "gap-1 px-1.5" : "gap-1.5 px-2")}><PlayIcon size={13} />{t("music.builder.reviewAutoplayOn")}</span>
+        <span class={cn("inline-flex h-8 items-center rounded-md text-xs text-foreground", narrowReview ? "gap-1 px-1.5" : "gap-1.5 px-2")}><Eye size={13} />{t("music.builder.ignoreOff")}</span>
+      </span>
+    </div>
+
+    <div class="mt-4 flex min-w-0 items-center gap-4">
+      <div
+        data-cursor="music-review-media"
+        class="relative h-28 shrink-0 overflow-hidden rounded-xl"
+        style:width={reviewItem.source === "youtube" ? "9.3333rem" : "7rem"}
+        style:background={artwork(reviewTrack)}
+      ></div>
+      <div class="min-w-0 flex-1">
+        <h2 class="truncate text-base font-semibold">{reviewTrack.title}</h2>
+        <p class="mt-0.5 truncate text-xs text-muted-foreground">{reviewTrack.artist}</p>
+        <div class="mt-4 flex items-center gap-3">
+          <div class="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
+            {@render progressBar(reviewPlayed)}
+            <div class="mt-1 flex justify-between">
+              <span>{duration(reviewPlayed * reviewTrack.seconds)}</span>
+              <span>{duration(reviewTrack.seconds)}</span>
+            </div>
+          </div>
+          <span class="grid size-10 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
+            <PauseIcon size={18} fill="currentColor" />
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {#if mobileShell}
+    <div class="shrink-0 px-3 pt-2">
+      <div data-cursor={MUSIC_ADD_TARGET} class="flex h-11 w-full items-center gap-2.5 rounded-lg bg-secondary px-3 text-xs font-medium text-secondary-foreground">
+        <ListPlus size={15} class="shrink-0" />
+        <span class="shrink-0">{t("music.builder.addToPlaylistSheet")}</span>
+        <span class="min-w-0 flex-1 truncate text-right text-muted-foreground">{checkedPlaylist ? playlistName(checkedPlaylist) : ""}</span>
+        <ChevronUp size={14} class="shrink-0 text-muted-foreground" />
+      </div>
+    </div>
+    <div class="flex min-h-0 flex-1 flex-col">{@render reviewTree()}</div>
+  {:else}
+    {@render classifyBody()}
+  {/if}
+
+  <div class="grid shrink-0 grid-cols-2 gap-3 p-3">
+    <span class="review-action border border-border/70 bg-background text-foreground">{t("music.builder.skipTrack")}</span>
+    <span data-cursor={MUSIC_SAVE_TARGET} class={cn("review-action", checkedPlaylist ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground")}>
+      <Check size={14} />{t("music.builder.saveAndContinue")}<ChevronRight size={14} />
+    </span>
+  </div>
+{/snippet}
+
+<!-- The playlist builder on its review, with the folder tree beside it on a desktop. -->
+{#snippet builderPage()}
+  <div class="builder flex h-full min-h-0 flex-col bg-(--cal-bg) text-foreground">
+    {@render builderHeader()}
+    <div class={cn("min-h-0 flex-1", mobileShell ? "flex flex-col" : "builder-columns grid")}>
+      {#if !mobileShell}
+        <aside class="builder-tree flex min-h-0 min-w-0 flex-col">{@render reviewTree()}</aside>
+        <div class="flex min-h-0 min-w-0 flex-col">{@render reviewWorkspace()}</div>
+      {:else}
+        {@render reviewWorkspace()}
+      {/if}
+    </div>
   </div>
 {/snippet}
 
@@ -652,30 +830,13 @@
   {@render ring(WELCOME_TITLE_RING_SIZE, WELCOME_TITLE_RING_TRACK_CLASS, WELCOME_TITLE_RING_PROGRESS_CLASS)}
 {/snippet}
 
-{#snippet musicCloseTouch()}
-  <WelcomeTouch opacity={builderTouches.close} left="50%" top="50%" />
-{/snippet}
-
-{#snippet phoneRing()}
-  {@render ring(20, "stroke-muted-foreground/35", "text-foreground/76 stroke-foreground/76")}
-{/snippet}
-
 <div class="rounded-3xl bg-foreground/6 p-1.5">
   <div
     class="relative flex flex-col overflow-hidden rounded-2xl bg-(--cal-bg) text-foreground"
     style:width={`${canvasW}px`}
     style:height={`${canvasH}px`}
   >
-    {#if mobileShell}
-      <!-- The phone's top bar, labelled with the Calendar, with its Focus ring running with Focus and Music open while its panel is. -->
-      <WelcomePhoneTopBar
-        height={TOP_BAR_H}
-        identity="calendar"
-        ring={phoneRing}
-        musicOpen={panelPage !== null}
-        musicTouch={musicCloseTouch}
-      />
-    {:else}
+    {#if !mobileShell}
       <!-- The title bar's Calendar tab and utilities, with its Focus ring running with Focus and Music open while its panel is. -->
       <WelcomeTitleBar
         height={TOP_BAR_H}
@@ -688,257 +849,164 @@
       />
     {/if}
 
-    <!-- The Music panel over the Calendar: floating under the bar, or the whole screen for a phone's builder. -->
+    <!-- The Music panel over the Calendar: the player floating under the title bar, or a phone's page above its bottom bar. -->
     {#if panelPage !== null}
       <div
-        class={cn(
-          "absolute z-50 overflow-hidden",
-          panelFrame ? "rounded-floating border border-border bg-(--cal-bg) shadow-floating" : "inset-0 bg-background",
-        )}
-        style:left={panelFrame ? `${panelFrame.left}px` : undefined}
-        style:top={panelFrame ? `${panelFrame.top}px` : undefined}
-        style:width={panelFrame ? `${panelFrame.width}px` : undefined}
-        style:height={panelFrame ? `${panelFrame.height}px` : undefined}
+        class={cn("absolute z-50 overflow-hidden bg-(--cal-bg)", !mobileShell && "rounded-floating border border-border shadow-floating")}
+        style:left={`${panelFrame.left}px`}
+        style:top={`${panelFrame.top}px`}
+        style:width={`${panelFrame.width}px`}
+        style:height={`${panelFrame.height}px`}
       >
-      {#if panelPage === "player"}
-        {@render playerPage()}
-      {:else}
-        <!-- The playlist builder's review. -->
-        <div
-          class={cn("h-full min-h-0", withTree ? "grid" : "flex flex-col")}
-          style:grid-template-columns={withTree ? "minmax(14rem, 0.72fr) minmax(22rem, 2fr)" : undefined}
-        >
-          {#if withTree}
-            <aside
-              class="flex min-h-0 min-w-0 flex-col bg-background/20"
-              style:border-right="1px solid color-mix(in srgb, var(--border) 46%, transparent)"
-            >
-              <div class="shrink-0 p-2">
-                <div class="field flex items-center gap-2 px-2.5">
-                  <Search size={13} class="shrink-0 text-muted-foreground" />
-                  <span class="truncate text-[0.7rem] text-muted-foreground">{t("music.builder.searchReviewTree")}</span>
-                </div>
-              </div>
-              <div class="min-h-0 flex-1 overflow-hidden px-1.5 pb-2">
-                {#each SOURCES as source (source)}
-                  {@const tracks = musicTracks(source)}
-                  <div class="relative flex h-8 min-w-0 items-center rounded-lg">
-                    <span class="grid h-8 w-7 shrink-0 place-items-center text-muted-foreground"><ChevronRight size={14} class="rotate-90" /></span>
-                    <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>
-                    <span class="flex min-w-0 flex-1 items-center pr-2">
-                      <span class="min-w-0 flex-1 truncate text-[0.7rem] font-medium">{sourceName(source)}</span>
-                      <span class="text-[0.6rem] tabular-nums text-muted-foreground">{tracks.length}</span>
-                    </span>
-                  </div>
-                  {#each tracks as track, row (track.title)}
-                    {@const active = reviewItem.source === source && reviewItem.row === row}
-                    <div class={cn("relative flex h-8 min-w-0 items-center rounded-lg", active && "bg-primary/10 text-foreground")} style:padding-left="2.5rem">
-                      <span class="grid h-full w-7 shrink-0 place-items-center">{@render checkbox(false)}</span>
-                      <span class="flex min-w-0 flex-1 items-center pr-2">
-                        <span class="min-w-0 flex-1 truncate text-[0.68rem]">{track.title}</span>
-                        {#if musicItemReviewed(elapsed, source, row)}
-                          <span class="ml-2 grid h-5 w-5 shrink-0 place-items-center text-primary"><Check size={12} strokeWidth={2.5} /></span>
-                        {/if}
-                      </span>
-                    </div>
-                  {/each}
-                {/each}
-              </div>
-              {@render dock(false)}
-            </aside>
-          {/if}
-
-          <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-background/30">
-            <div class="relative min-h-0 flex-1 overflow-hidden" bind:clientHeight={reviewViewportHeight}>
-              <div style:transform={reviewScroll > 0 ? `translateY(${-reviewScroll}px)` : undefined}>
-                <div bind:offsetHeight={reviewLeadHeight}>
-                  <section class={withTree ? "px-4 pb-3 pt-2" : "p-2.5"}>
-                    <div class="flex items-center justify-between gap-1.5">
-                      {#if !withTree}
-                        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-foreground"><PanelLeft size={14} /></span>
-                      {/if}
-                      <span
-                        data-cursor={MUSIC_BACK_TARGET}
-                        class="relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-secondary px-2.5 text-[0.7rem]"
-                      >
-                        <ChevronLeft size={14} />{withTree ? t("music.backToPlayer") : t("music.returnToPlayerShort")}
-                        {@render touch(builderTouches.back, "50%", "50%")}
-                      </span>
-                      <span class="min-w-0 flex-1 truncate text-center text-[0.68rem] font-medium text-muted-foreground">
-                        {t("music.builder.reviewProgress", reviewProgress.reviewed, reviewProgress.total)}
-                      </span>
-                      <span class="flex shrink-0 flex-nowrap items-center justify-end gap-x-0.5">
-                        <span class="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[0.65rem] text-foreground"><PlayIcon size={13} />{t("music.builder.reviewAutoplayOn")}</span>
-                        <span class="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[0.65rem] text-foreground"><X size={13} />{t("music.builder.ignore")}</span>
-                      </span>
-                    </div>
-
-                    <div class={cn("mt-4 flex min-w-0 gap-4", tightReview ? "items-start" : "items-center")} style:opacity={reviewIn < 1 ? reviewIn : undefined}>
-                      <div
-                        data-cursor="music-review-media"
-                        class="relative shrink-0 overflow-hidden rounded-xl"
-                        style:height={tightReview ? "5rem" : "7rem"}
-                        style:width={reviewItem.source === "youtube" ? (tightReview ? "6.6667rem" : "9.3333rem") : (tightReview ? "5rem" : "7rem")}
-                        style:background={artwork(reviewTrack)}
-                      ></div>
-                      <div class="min-w-0 flex-1">
-                        <h2 class="truncate text-base font-semibold">{reviewTrack.title}</h2>
-                        <p class="mt-0.5 truncate text-xs text-muted-foreground">{reviewTrack.artist}</p>
-                        <div class="mt-4 flex items-center gap-3">
-                          <div class="min-w-0 flex-1 text-[0.68rem] tabular-nums text-muted-foreground">
-                            {@render slider(reviewPlayed)}
-                            <div class="mt-1 flex justify-between">
-                              <span>{duration(reviewPlayed * reviewTrack.seconds)}</span>
-                              <span>{duration(reviewTrack.seconds)}</span>
-                            </div>
-                          </div>
-                          <span class={cn("grid shrink-0 place-items-center rounded-full bg-primary text-primary-foreground", tightReview ? "size-8" : "size-10")}>
-                            <PauseIcon size={18} fill="currentColor" />
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-
-                  <div class="p-3">
-                    <h2 class="text-sm font-semibold">{t("music.builder.classifyPlaylists")}</h2>
-                    <div class="mt-2 flex flex-wrap items-center gap-2">
-                      <span class="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground"><ListPlus size={14} />{t("music.builder.newPlaylist")}</span>
-                      <span class="inline-flex h-8 items-center gap-1.5 rounded-full bg-secondary px-3 text-xs font-medium text-foreground"><Pencil size={13} />{t("music.builder.managePlaylists")}</span>
-                    </div>
-                  </div>
-                  <div class={cn("playlist-grid grid gap-2 px-3", withTree && "two-columns")}>
-                    {#each LEAD_CARDS as key (key)}{@render playlistCard(key)}{/each}
-                  </div>
-                </div>
-                <div class={cn("playlist-grid mt-2 grid gap-2 px-3 pb-3", withTree && "two-columns")}>
-                  {#each MORE_CARDS as key (key)}{@render playlistCard(key)}{/each}
-                </div>
-              </div>
-            </div>
-
-            <div class="grid shrink-0 grid-cols-2 gap-3 p-3">
-              <span class="review-action border border-border/70 bg-background text-foreground">{t("music.builder.skipTrack")}</span>
-              <span data-cursor="music-save" class={cn("review-action relative", anyChecked ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground")}>
-                <Check size={14} />{t("music.builder.saveAndContinue")}<ChevronRight size={14} />
-                {@render touch(saveTouch, "50%", "50%")}
-              </span>
-            </div>
-            {#if !withTree}{@render dock(panelW >= DOCK_LABEL_MIN_W)}{/if}
-          </div>
-        </div>
-      {/if}
+        {#if !mobileShell}
+          {@render playerPage()}
+        {:else if panelPage === "player"}
+          {@render phonePlayerPage()}
+        {:else}
+          {@render builderPage()}
+        {/if}
       </div>
     {/if}
 
-    <!-- The Calendar's day, as the Calendar film draws it, with the event the panel gives its project's music. -->
+    {#if !mobileShell && panelPage === "builder"}
+      <!-- The desktop's playlist builder, a window over the dimmed app. -->
+      <div class="absolute inset-0 z-70 flex items-center justify-center">
+        <div class="surface-backdrop absolute inset-0"></div>
+        <div class="surface-dialog relative overflow-hidden" style:width={`${builderW}px`} style:height={`${builderH}px`}>
+          {@render builderPage()}
+        </div>
+      </div>
+    {/if}
+
+    <!-- The Calendar's day, as the Calendar film draws it, with the event the panel gives its music. -->
     <div class="relative min-h-0 flex-1">
-        <div class="absolute inset-0 flex flex-col bg-(--cal-bg)">
-          <div class="flex shrink-0 border-b border-sidebar" style:height={`${HEADER_H}px`}>
-            <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
-            <div class="flex min-w-0 flex-1 items-center justify-center overflow-hidden whitespace-nowrap">
-              <span class="text-[0.866667rem]">
-                {#if dayFormat !== "none"}{formatDayName(sceneDate, dayFormat, localization.locale)}&nbsp;{/if}{sceneDate.getDate()}
-              </span>
+      <div class="absolute inset-0 isolate flex flex-col bg-(--cal-bg)">
+        {#if mobileShell}<WelcomePhoneCalendarToolbar date={sceneDate} viewDays={1} />{/if}
+        <div class="flex shrink-0 border-b border-sidebar" style:height={`${HEADER_H}px`}>
+          <span class="flex shrink-0 items-center justify-center text-[0.866667rem]" style:width={`${GUTTER_W}px`}>{timezoneLabel}</span>
+          <WelcomeDayHeaderLabel date={sceneDate} format={dayFormat} />
+        </div>
+
+        <div class="relative flex min-h-0 flex-1 overflow-hidden">
+          {#if scrollThumb.height > 0}
+            <div class="absolute inset-y-0 right-0 z-48" style:width={`${CALENDAR_SCROLLBAR_TRACK_PX}px`}>
+              <div
+                class="absolute inset-x-0.5 rounded-full"
+                style:top={`${scrollThumb.top}px`}
+                style:height={`${scrollThumb.height}px`}
+                style:background-color="var(--cal-scrollbar-thumb, var(--muted))"
+              ></div>
             </div>
+          {/if}
+          <div class="relative shrink-0" style:width={`${GUTTER_W}px`}>
+            {#each hours as hour (hour)}
+              <span
+                class="absolute -translate-x-1/2 whitespace-nowrap text-[0.733333rem] leading-none antialiased"
+                style:top={`calc(${y(hour * 60)}px - 0.45em)`}
+                style:left={preferences.calendarTimeFormat === "12h" ? "calc(50% - 0.2px)" : "50%"}
+                style:color="var(--cal-time-label)"
+              >{hourLabel(hour)}</span>
+            {/each}
           </div>
 
-          <div class="relative flex min-h-0 flex-1 overflow-hidden">
-            {#if scrollThumb.height > 0}
-              <div class="absolute inset-y-0 right-0 z-48" style:width={`${CALENDAR_SCROLLBAR_TRACK_PX}px`}>
-                <div
-                  class="absolute inset-x-0.5 rounded-full"
-                  style:top={`${scrollThumb.top}px`}
-                  style:height={`${scrollThumb.height}px`}
-                  style:background-color="var(--cal-scrollbar-thumb, var(--muted))"
-                ></div>
-              </div>
-            {/if}
-            <div class="relative shrink-0" style:width={`${GUTTER_W}px`}>
+          <div class="relative min-w-0 flex-1" style:border-left="1px solid var(--cal-gridline)">
+            <div class="pointer-events-none absolute inset-0 z-1">
               {#each hours as hour (hour)}
-                <span
-                  class="absolute -translate-x-1/2 whitespace-nowrap text-[0.733333rem] leading-none antialiased"
-                  style:top={`calc(${y(hour * 60)}px - 0.45em)`}
-                  style:left={preferences.calendarTimeFormat === "12h" ? "calc(50% - 0.2px)" : "50%"}
-                  style:color="var(--cal-time-label)"
-                >{hourLabel(hour)}</span>
+                <div class="absolute inset-x-0 h-0 border-b border-(--cal-gridline)" style:top={`${y(hour * 60)}px`}></div>
               {/each}
             </div>
 
-            <div class="relative min-w-0 flex-1" style:border-left="1px solid var(--cal-gridline)">
-              <div class="pointer-events-none absolute inset-0 z-1">
-                {#each hours as hour (hour)}
-                  <div class="absolute inset-x-0 h-0 border-b border-(--cal-gridline)" style:top={`${y(hour * 60)}px`}></div>
-                {/each}
-              </div>
+            {#if rail}
+              {@render focusRail(rail.start, rail.end, recorded, rail.breaks, onBreak)}
+            {/if}
 
-              {#if rail}
-                {@render focusRail(rail.start, rail.end, recorded, rail.breaks, onBreak)}
+            <div class="absolute inset-y-0 right-0" style:left={`${EVENT_LEFT}px`}>
+              {#each DAY_EVENTS as event (event.start)}
+                {@render eventBlock(
+                  event.start,
+                  event.end,
+                  event.color,
+                  title(event.title),
+                  event.end <= clock,
+                  false,
+                  DAY_EVENTS.some((other) => other.start === event.end),
+                  event.icons,
+                )}
+              {/each}
+              {#if creating}
+                {@render eventBlock(
+                  MUSIC_EVENT.start,
+                  MUSIC_EVENT.start + drawnMinutes,
+                  picked ? THESIS : undefined,
+                  typedTitle || t("calendar.event.noTitle"),
+                  false,
+                  true,
+                  false,
+                  picked ? ["music"] : [],
+                )}
+              {:else if drawnIn}
+                {@render eventBlock(MUSIC_EVENT.start, MUSIC_EVENT.end, THESIS, eventTitle, false, false, false, ["music"])}
               {/if}
 
-              <div class="absolute inset-y-0 right-0" style:left={`${EVENT_LEFT}px`}>
-                {#each DAY_EVENTS as event (event.start)}
-                  {@render eventBlock(
-                    event.start,
-                    event.end,
-                    event.color,
-                    title(event.title),
-                    event.end <= clock,
-                    false,
-                    DAY_EVENTS.some((other) => other.start === event.end),
-                    event.icons,
-                  )}
-                {/each}
-                {#if creating}
-                  {@render eventBlock(
-                    MUSIC_EVENT.start,
-                    MUSIC_EVENT.start + drawnMinutes,
-                    picked ? THESIS : undefined,
-                    typedTitle || t("calendar.event.noTitle"),
-                    false,
-                    true,
-                    false,
-                    picked ? ["music"] : [],
-                  )}
-                {:else if drawnIn}
-                  {@render eventBlock(MUSIC_EVENT.start, MUSIC_EVENT.end, THESIS, eventTitle, false, false, false, ["music"])}
-                {/if}
+              <!-- The drawn event's resize knobs, as a phone shows them from the start of the drawing until Save. -->
+              {#if mobileShell && creating}
+                <div
+                  class="pointer-events-none absolute left-0"
+                  style:width={`${100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT}%`}
+                  style:top={`${y(MUSIC_EVENT.start)}px`}
+                  style:height={`${px(drawnMinutes)}px`}
+                  style:z-index="11"
+                  style:--knob-color={getEventColor(picked ? THESIS : undefined, theme.current).bg}
+                >
+                  <div class="resize-knob absolute left-0 top-0"></div>
+                  <div class="resize-knob absolute bottom-0 right-0"></div>
+                </div>
+              {/if}
 
-                <!-- The drawn event's resize knobs, as a phone shows them from the start of the drawing until Save. -->
-                {#if mobileShell && creating}
-                  <div
-                    class="pointer-events-none absolute left-0"
-                    style:width={`${100 - CALENDAR_EVENT_RIGHT_GUTTER_PCT}%`}
-                    style:top={`${y(MUSIC_EVENT.start)}px`}
-                    style:height={`${px(drawnMinutes)}px`}
-                    style:z-index="11"
-                    style:--knob-color={getEventColor(picked ? THESIS : undefined, theme.current).bg}
-                  >
-                    <div class="resize-knob absolute left-0 top-0"></div>
-                    <div class="resize-knob absolute bottom-0 right-0"></div>
-                  </div>
-                {/if}
+              <!-- The spot the pointer presses and drags, following the event's growing edge. -->
+              <span
+                data-cursor="music-create-edge"
+                class="pointer-events-none absolute left-3/5 size-px"
+                style:top={`${y(MUSIC_EVENT.start + pressMinutes)}px`}
+              ></span>
+            </div>
 
-                <!-- The press that draws the event, following its growing edge, or on desktop the spot the pointer drags. -->
-                {#if !mobileShell}
-                  <span
-                    data-cursor="music-create-edge"
-                    class="pointer-events-none absolute left-3/5 size-px"
-                    style:top={`${y(MUSIC_EVENT.start + pressMinutes)}px`}
-                  ></span>
-                {:else}
-                  <WelcomeTouch opacity={pressOpacity} left="60%" top={`${y(MUSIC_EVENT.start + pressMinutes)}px`} />
-                {/if}
-              </div>
-
-              <div class="pointer-events-none absolute inset-x-0" style:top={`${y(clock)}px`} style:z-index="46">
-                <div class="absolute size-2.5 shrink-0 rounded-full" style:background-color="var(--cal-current-time)" style:left="-5px" style:top="-5px"></div>
-                <div class="absolute inset-x-0 h-[2.3px]" style:background-color="var(--cal-current-time)" style:top="-1.15px"></div>
-              </div>
+            <div class="pointer-events-none absolute inset-x-0" style:top={`${y(clock)}px`} style:z-index="46">
+              <div class="absolute size-2.5 shrink-0 rounded-full" style:background-color="var(--cal-current-time)" style:left="-5px" style:top="-5px"></div>
+              <div class="absolute inset-x-0 h-[2.3px]" style:background-color="var(--cal-current-time)" style:top="-1.15px"></div>
             </div>
           </div>
         </div>
+
+        {#if mobileShell}
+          <WelcomePhoneCalendarCorner active={focusing} remainingSeconds={phaseSeconds.remaining} totalSeconds={phaseSeconds.total} />
+        {/if}
+      </div>
     </div>
+
+    {#if mobileShell}
+      <!-- The phone's bottom bar, with Music selected while its page shows. The
+        touch closes the page from the Calendar item, as the phone does. -->
+      <WelcomePhoneBottomBar
+        current={panelPage !== null ? "music" : "calendar"}
+        cursors={{ calendar: MUSIC_PHONE_CALENDAR_TARGET }}
+      />
+    {/if}
+
+    {#if playlistSheet}
+      <!-- The sheet with the playlists the open track can join, over the dimmed page and its bottom bar, as a phone opens it. -->
+      <div class="sheet-backdrop absolute inset-0 z-70" style:opacity={playlistSheet.backdrop}></div>
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 z-70 flex flex-col justify-end" style:top={`${SHEET_TOP_REM}rem`}>
+        <div
+          class="playlist-sheet flex min-h-0 flex-col overflow-hidden rounded-t-sheet"
+          style:max-height={`${SHEET_PEEK_RATIO * 100}%`}
+          style:transform={playlistSheet.rise < 1 ? `translateY(${(1 - playlistSheet.rise) * 100}%)` : undefined}
+        >
+          <div class="sheet-handle"><span class="sheet-grabber"></span></div>
+          {@render classifyBody()}
+        </div>
+      </div>
+    {/if}
 
     <!-- The app's notification as the system shows it, saying which track the phase's playlist autoplays. -->
     {#if notification > 0 && playing && playingTrack}
@@ -947,14 +1015,13 @@
         shown={notification}
         title={eventTitle}
         body={t("vaultSetup.music.playingNotice", playingTrack.title, playlistName(playing.playlist))}
-        androidIcon="music"
       />
     {/if}
 
     <!-- The event panel, where the Thesis project gives the event its music for each phase. -->
     {#if panelOpen}
       <WelcomeFilmEventPanel
-        frame={musicEventPanelFrame(elapsed, eventTitle, playlistLookup)}
+        frame={musicEventPanelFrame(elapsed, eventTitle, playlistLookup, mobileShell)}
         canvasWidth={canvasW}
         canvasHeight={canvasH}
         titleBarHeight={TOP_BAR_H}
@@ -968,21 +1035,105 @@
       />
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={MUSIC_CURSOR_SCRIPT} {elapsed} width={canvasW} />
-    {/if}
+    <WelcomeCursor
+      script={mobileShell ? MUSIC_TOUCH_SCRIPT : MUSIC_CURSOR_SCRIPT}
+      {elapsed}
+      width={canvasW}
+      kind={mobileShell ? "touch" : "pointer"}
+    />
   </div>
 </div>
 
 <style>
-  /* The review's playlist cards and actions, as the review draws them. */
-  .playlist-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  /* The builder's header, columns, and list text, as the builder page sets them. */
+  .builder,
+  .playlist-sheet {
+    --review-list-font-size: calc(var(--panel-font-size) * 0.9375);
   }
 
-  /* Beside the tree, the scene's smaller type fits two cards across the review, as a full size review does. */
-  .playlist-grid.two-columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .builder-header {
+    padding-block: 0.375rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 46%, transparent);
+  }
+
+  .builder-header.phone {
+    padding-block: 0.5rem;
+  }
+
+  .builder-tab {
+    height: 1.75rem;
+  }
+
+  .builder-header.phone .builder-tab {
+    height: 2rem;
+  }
+
+  .builder-columns {
+    grid-template-columns: minmax(14rem, 0.72fr) minmax(22rem, 2fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .builder-tree {
+    border-right: 1px solid color-mix(in srgb, var(--border) 46%, transparent);
+  }
+
+  .review-list-text {
+    font-size: var(--review-list-font-size);
+    line-height: 1.5;
+  }
+
+  .review-action {
+    display: inline-flex;
+    min-height: 2.25rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 0.5rem;
+    padding: 0 0.5rem;
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+
+  /* The phone player's square artwork, as large as its room allows. */
+  .phone-media {
+    container-type: size;
+  }
+
+  .phone-artwork {
+    width: min(100cqw, 100cqh);
+    height: min(100cqw, 100cqh);
+  }
+
+  /* The phone's playlist sheet, as the bottom sheet draws it with its larger text. Its own compositor layer keeps
+     Android WebView from painting the backdrop twice behind it, which would leave a darker band above the sheet. */
+  .sheet-backdrop {
+    background: var(--sheet-backdrop);
+  }
+
+  .playlist-sheet {
+    --panel-font-size: var(--paragraph-font-size);
+    --panel-detail-font-size: calc(var(--paragraph-font-size) * 0.875);
+    border-top: 1px solid var(--border);
+    background: var(--popover);
+    box-shadow: var(--floating-shadow);
+    color: var(--popover-foreground);
+    font-size: var(--panel-font-size);
+    line-height: 1.5;
+    will-change: opacity;
+  }
+
+  .sheet-handle {
+    display: flex;
+    flex: 0 0 auto;
+    justify-content: center;
+    padding-block: 1rem 0.75rem;
+  }
+
+  .sheet-grabber {
+    width: 2.25rem;
+    height: 2px;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--foreground) 50%, transparent);
   }
 
   /* The phone's resize knobs on an event being created, as the Calendar draws them. */
@@ -1003,17 +1154,5 @@
     background-color: var(--cal-bg);
     border: 2px solid var(--knob-color);
     transform: translate(-50%, -50%);
-  }
-
-  .review-action {
-    display: inline-flex;
-    min-height: 2.25rem;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    border-radius: 0.5rem;
-    padding: 0 0.5rem;
-    font-size: calc(0.72rem * var(--type-scale));
-    font-weight: 600;
   }
 </style>

@@ -257,27 +257,37 @@ pub(super) fn validate_message_request(request: &PostChatMessageCommand) -> Chat
         ));
     }
     validate_message_size(&request.normalized_markdown, &request.rich_content)?;
-    let mut ranges = Vec::with_capacity(request.references.len());
+    validate_message_references(&request.normalized_markdown, &request.references)?;
+    validate_attachment_ids(&request.attachment_ids)
+}
+
+/// Refuses `references` unless each names a distinct target once, under a unique id, with a
+/// label and a projection that matches its UTF-8 byte range of `normalized_markdown`, and no two
+/// ranges overlap.
+pub(super) fn validate_message_references(
+    normalized_markdown: &str,
+    references: &[ChatMessageReference],
+) -> ChatResult<()> {
+    let mut ranges = Vec::with_capacity(references.len());
     let mut reference_ids = BTreeSet::new();
     let mut semantic_targets = BTreeSet::new();
-    for reference in &request.references {
+    for reference in references {
         let metadata = reference.metadata();
         let start = usize::try_from(metadata.start_offset)
             .map_err(|_| ChatError::validation("references", "Reference ranges are invalid"))?;
         let end = usize::try_from(metadata.end_offset)
             .map_err(|_| ChatError::validation("references", "Reference ranges are invalid"))?;
         if start >= end
-            || end > request.normalized_markdown.len()
-            || !request.normalized_markdown.is_char_boundary(start)
-            || !request.normalized_markdown.is_char_boundary(end)
+            || end > normalized_markdown.len()
+            || !normalized_markdown.is_char_boundary(start)
+            || !normalized_markdown.is_char_boundary(end)
             || metadata.label_snapshot.trim().is_empty()
             || metadata.label_snapshot.chars().count() > 4_096
             || metadata.label_snapshot.chars().any(char::is_control)
             || metadata.plain_text_projection.is_empty()
             || metadata.plain_text_projection.chars().count() > 4_096
             || metadata.plain_text_projection.chars().any(char::is_control)
-            || request.normalized_markdown.get(start..end)
-                != Some(metadata.plain_text_projection.as_str())
+            || normalized_markdown.get(start..end) != Some(metadata.plain_text_projection.as_str())
             || !reference_ids.insert(metadata.reference_id.as_str())
             || !semantic_targets.insert(reference_semantic_key(reference))
         {
@@ -303,14 +313,23 @@ pub(super) fn validate_message_request(request: &PostChatMessageCommand) -> Chat
             "Inline reference ranges must not overlap",
         ));
     }
-    if request.attachment_ids.len() > MAX_MESSAGE_ATTACHMENTS {
+    Ok(())
+}
+
+/// Checks the attachment ids a post names: at most [`MAX_MESSAGE_ATTACHMENTS`], each within
+/// [`MAX_ATTACHMENT_ID_CHARS`], and none named twice.
+///
+/// # Errors
+///
+/// Returns a validation error naming `attachmentIds` when any check fails.
+pub(super) fn validate_attachment_ids(attachment_ids: &[ChatAttachmentId]) -> ChatResult<()> {
+    if attachment_ids.len() > MAX_MESSAGE_ATTACHMENTS {
         return Err(ChatError::validation(
             "attachmentIds",
             "A message can carry at most 20 attachments",
         ));
     }
-    if request
-        .attachment_ids
+    if attachment_ids
         .iter()
         .any(|id| id.as_str().chars().count() > MAX_ATTACHMENT_ID_CHARS)
     {
@@ -320,8 +339,7 @@ pub(super) fn validate_message_request(request: &PostChatMessageCommand) -> Chat
         ));
     }
     let mut attachments = BTreeSet::new();
-    if request
-        .attachment_ids
+    if attachment_ids
         .iter()
         .any(|id| !attachments.insert(id.as_str()))
     {
@@ -360,6 +378,10 @@ fn reference_semantic_key(reference: &ChatMessageReference) -> String {
             "execution_environment:{}",
             execution_environment_id.as_str()
         ),
+        ChatMessageReference::Task { task_id, .. } => format!("task:{}", task_id.as_str()),
+        ChatMessageReference::NotesPage { page_id, .. } => {
+            format!("notes_page:{}", page_id.as_str())
+        }
     }
 }
 
@@ -688,16 +710,16 @@ pub(super) fn this_device_id<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Ch
     })
 }
 
-/// The devices that can write Chat in the active vault of `pool`: this device and the linked
-/// devices with an active sync writer, so work another linked device executes is not taken for
+/// The devices that can write Chat in the active vault of `pool`: this device and the enrolled
+/// devices with an active sync writer, so work another enrolled device executes is not taken for
 /// stranded. On desktop it also carries the providers configured on this device.
 pub(super) async fn chat_writers(
     app: &tauri::AppHandle,
     pool: &sqlx::SqlitePool,
 ) -> ChatResult<super::workflow::ChatWriters> {
     let device_id = this_device_id(app)?;
-    let linked = active_writer_devices(pool).await?;
-    let writers = super::workflow::ChatWriters::new(std::iter::once(device_id).chain(linked));
+    let enrolled = active_writer_devices(pool).await?;
+    let writers = super::workflow::ChatWriters::new(std::iter::once(device_id).chain(enrolled));
     #[cfg(desktop)]
     let writers = writers.with_providers(super::provider_agents::read_device_providers(app));
     Ok(writers)

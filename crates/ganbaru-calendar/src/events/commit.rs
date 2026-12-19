@@ -621,10 +621,10 @@ impl PreparedCommit {
             } else {
                 None
             },
-            completion_window: (prepared.action == EditAction::EndNow).then_some((
-                prepared.selected_after.start_ms,
-                prepared.selected_after.end_ms,
-            )),
+            // Focus closes at the acceptance instant it actually ran until, while the
+            // Calendar plan ends at the minute `End now` rounded down to.
+            completion_window: (prepared.action == EditAction::EndNow)
+                .then_some((prepared.selected_after.start_ms, now_ms)),
             rows: PreparedWrite::Mutation(rows),
             receipt,
             active,

@@ -37,7 +37,7 @@ export type ChatAgentUpdatePresentation =
     requestId: string;
     /** The exact command, path, or other target the approval acts on, or `null` when it was not shared. */
     subject: ApprovalSubject | null;
-    /** The decisions a linked device may send; Allow is left out unless the whole subject can be shown. */
+    /** The decisions an enrolled device may send; Allow is left out unless the whole subject can be shown. */
     choices: ChatRemoteApprovalChoice[];
   }
   | {
@@ -56,7 +56,7 @@ export type ChatAgentUpdatePresentation =
     code: string | null;
   };
 
-/** One decision a linked device may send for an approval, as the provider offered it. */
+/** One decision an enrolled device may send for an approval, as the provider offered it. */
 export interface ChatRemoteApprovalChoice {
   /** The provider option id the executing device resolves with. */
   id: string;
@@ -135,7 +135,7 @@ function failure(
 }
 
 /**
- * Reads an approval the executing device posted. Only one-time decisions are offered to linked devices, and Allow
+ * Reads an approval the executing device posted. Only one-time decisions are offered to enrolled devices, and Allow
  * only with the whole subject it acts on, so nobody approves what they cannot see.
  */
 function approval(assignmentId: string, payload: Record<string, unknown>): ChatAgentUpdatePresentation | null {
@@ -259,7 +259,7 @@ export function answerableHostQuestion(
   return null;
 }
 
-/** The approval a person on a linked device can still answer, with what it acts on. */
+/** The approval a person on an enrolled device can still answer, with what it acts on. */
 export interface AnswerableRemoteApproval {
   messageItemId: string;
   assignmentId: string;

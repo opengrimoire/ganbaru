@@ -67,7 +67,7 @@ const agent: ChatAiAgentRead = {
   channelCount: 1,
   activeAssignmentCount: 0,
   hiddenAt: null,
-  linkedProviderStatus: null,
+  deviceProviderStatus: null,
 };
 
 function channel(): ChatChannelRead {

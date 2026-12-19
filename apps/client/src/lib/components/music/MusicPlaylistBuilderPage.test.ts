@@ -20,7 +20,7 @@ const harness = vi.hoisted(() => ({
 /** Builds a playlist summary with only the fields that matter here varying. */
 function playlistSummary(id: string, name: string, orderKey: string): MusicPlaylistSummary {
   return {
-    id, name, icon: "music", shuffleEnabled: true, mixEnabled: false, repeatMode: "off", intendedUses: [],
+    id, name, icon: "music", shuffleEnabled: true, mixEnabled: false, repeatMode: "off",
     orderKey, totalCount: 0, eligibleCount: 0, unavailableCount: 0, snoozedCount: 0, localCount: 0,
     onlineCount: 0, version: 1,
   };
@@ -50,7 +50,7 @@ vi.mock("$lib/api/music-library", async (importOriginal) => ({
     if (!summary) return Promise.reject(new Error("missing playlist"));
     return Promise.resolve({
       id: summary.id, name: summary.name, icon: summary.icon, shuffleEnabled: summary.shuffleEnabled,
-      mixEnabled: summary.mixEnabled, repeatMode: summary.repeatMode, intendedUses: summary.intendedUses,
+      mixEnabled: summary.mixEnabled, repeatMode: summary.repeatMode,
       orderKey: summary.orderKey, createdAtMs: 0, updatedAtMs: 0, version: summary.version,
     });
   },
@@ -103,12 +103,16 @@ describe("MusicPlaylistBuilderPage navigation", () => {
     vi.restoreAllMocks();
   });
 
-  /** Clicks the playlist row with the given name in the context panel. */
-  function clickPlaylistRow(name: string): void {
-    const row = [...(target?.querySelectorAll<HTMLButtonElement>("button.context-row") ?? [])]
-      .find((button) => button.textContent?.includes(name));
-    expect(row).toBeDefined();
-    row?.click();
+  /** Opens a playlist from the Playlists view, going back to it through the breadcrumb when a playlist is open. */
+  async function openPlaylist(name: string): Promise<void> {
+    const crumb = target?.querySelector<HTMLButtonElement>("nav[aria-label='Playlist location'] button");
+    if (crumb) {
+      crumb.click();
+      await settle();
+    }
+    const open = target?.querySelector<HTMLButtonElement>(`button[aria-label='Open ${name}']`);
+    expect(open).toBeTruthy();
+    open?.click();
   }
 
   it("keeps a slower earlier playlist open from replacing the playlist shown after it", async () => {
@@ -120,18 +124,19 @@ describe("MusicPlaylistBuilderPage navigation", () => {
     const { default: MusicPlaylistBuilderPage } = await import("./MusicPlaylistBuilderPage.svelte");
     component = mount(MusicPlaylistBuilderPage, { target, props: { onOpenPlayer: () => undefined } });
     await settle();
-    target.querySelector<HTMLButtonElement>('button[aria-label^="Playlists"]')?.click();
+    [...(target.querySelectorAll<HTMLButtonElement>('[role="tab"]'))]
+      .find((tab) => tab.textContent?.includes("Playlists"))?.click();
     await settle();
 
-    clickPlaylistRow("Beta");
+    await openPlaylist("Beta");
     await settle();
     const playlist = harness.controllers[0];
     expect(playlist?.detail?.id).toBe("playlist-b");
 
     harness.holdPlaylistIds.add("playlist-a");
-    clickPlaylistRow("Alpha");
+    await openPlaylist("Alpha");
     await settle();
-    clickPlaylistRow("Beta");
+    await openPlaylist("Beta");
     await settle();
     harness.heldPlaylistWindows.get("playlist-a")?.();
     await settle();

@@ -1,16 +1,25 @@
 <script lang="ts">
   import appIconUrl from "../../../../../src-tauri/icons/64x64.png";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { BLOCKER_APP_NAMES, type BlockerApp, type BlockerNotice, type BlockerPhoneApp } from "$lib/vault/welcome-blocker";
+  import {
+    BLOCKER_APP_NAMES,
+    BLOCKER_CURSOR_TARGETS,
+    blockerAppIconTarget,
+    type BlockerApp,
+    type BlockerNotice,
+    type BlockerPhoneApp,
+  } from "$lib/vault/welcome-blocker";
+  import type { WelcomeCursorScript } from "$lib/vault/welcome-cursor";
+  import WelcomeCursor from "./WelcomeCursor.svelte";
   import WelcomeAndroidNotification from "./WelcomeAndroidNotification.svelte";
   import WelcomeParodyFeed from "./WelcomeParodyFeed.svelte";
   import WelcomeParodyIcon from "./WelcomeParodyIcon.svelte";
-  import WelcomeTouch from "./WelcomeTouch.svelte";
 
   /**
    * A phone in the distraction blocker's welcome scenes, on its home screen with the parody apps in a line below
-   * unnamed ones and Ganbaru in the dock. An app opens from its icon and shrinks back into it as Android returns Home, and Ganbaru's block
-   * notification slides in from the top as Android draws it.
+   * unnamed ones and Ganbaru in the dock. An app opens from its icon and shrinks back into it as Android returns Home,
+   * and Ganbaru's block notification slides in from the top as Android draws it. A finger's touch moves over it by
+   * `touch`, clipped to its screen.
    */
   let {
     width,
@@ -18,7 +27,8 @@
     focusing = false,
     app = null,
     notice = null,
-    touches = {},
+    touch,
+    elapsed,
   }: {
     width: number;
     height: number;
@@ -26,8 +36,8 @@
     focusing?: boolean;
     app?: BlockerPhoneApp | null;
     notice?: BlockerNotice | null;
-    /** The taps on the apps' icons, each from 0 to 1 as its touch shows. */
-    touches?: Partial<Record<BlockerApp, number>>;
+    touch: WelcomeCursorScript;
+    elapsed: number;
   } = $props();
 
   const { t } = getLocalization();
@@ -49,8 +59,6 @@
   /** The dock's four apps, unnamed but for Ganbaru in the last one. */
   const DOCK_SLOTS: readonly ("ganbaru" | null)[] = [null, null, null, "ganbaru"];
   const DOCK_BOTTOM = 18;
-  /** How far an app's feed scrolls at its end, in pixels. */
-  const FEED_TRAVEL = 170;
 
   const screenW = $derived(width - 2 * BEZEL);
   const screenH = $derived(height - 2 * BEZEL);
@@ -90,20 +98,18 @@
 
     {#each HOME_SLOTS as homeApp, index (index)}
       {@const center = slotCenter(index)}
-      {@const touch = homeApp === null ? 0 : (touches[homeApp] ?? 0)}
       <span
         class="absolute flex flex-col items-center gap-1"
         style:left={`${center.x - cellW / 2}px`}
         style:top={`${center.y - iconSize / 2}px`}
         style:width={`${cellW}px`}
       >
-        <span class="relative">
+        <span data-cursor={homeApp === null ? undefined : blockerAppIconTarget(homeApp)}>
           {#if homeApp === null}
             {@render placeholder()}
           {:else}
             <WelcomeParodyIcon app={homeApp} size={iconSize} />
           {/if}
-          <WelcomeTouch opacity={touch} />
         </span>
         {#if homeApp === null}
           <span class="h-1 w-5 rounded-full bg-foreground/12"></span>
@@ -135,13 +141,14 @@
 
     {#if app}
       <div
+        data-cursor={BLOCKER_CURSOR_TARGETS.openApp}
         class="absolute inset-0 z-10 overflow-hidden"
         style:transform-origin={`${openOrigin.x}px ${openOrigin.y}px`}
         style:transform={`scale(${0.12 + 0.88 * app.open})`}
         style:opacity={Math.min(1, app.open * 3)}
         style:border-radius={`${20 + (1 - app.open) * 40}px`}
       >
-        <WelcomeParodyFeed app={app.app} scroll={app.scroll} travel={FEED_TRAVEL} topInset={STATUS_H} phone />
+        <WelcomeParodyFeed app={app.app} scroll={app.dragged} topInset={STATUS_H} phone />
       </div>
     {/if}
 
@@ -155,5 +162,6 @@
         class="z-30"
       />
     {/if}
+    <WelcomeCursor script={touch} {elapsed} width={screenW} kind="touch" />
   </div>
 </div>

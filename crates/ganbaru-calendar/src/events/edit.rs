@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::description::sanitize_calendar_description_html;
 use crate::recurrence::canonical::{
     EditGeometryPlan, EditScope, GeometryDraft, RecurrenceIntent, ResolvedTiming, ScopeClock,
-    ScopePlan, TimingIntent,
+    ScopePlan, TimingIntent, end_now_cutoff_ms,
 };
 
 use super::children::{
@@ -265,13 +265,7 @@ pub(super) fn prepare_action(
         {
             return Err("End now requires this occurrence, an unchanged recurrence chain and no caller cutoff".into());
         }
-        let intent = super::metadata::revision(&draft)?;
-        draft.timing.end_time = Some(
-            chrono::DateTime::from_timestamp_millis(clock.epoch_ms)
-                .ok_or("Calendar acceptance clock exceeds its supported range")?
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        );
-        Some(intent)
+        Some(super::metadata::revision(&draft)?)
     } else {
         None
     };
@@ -300,6 +294,7 @@ pub(super) fn prepare_action(
             recurrence: &mut draft.recurrence,
             source_zone: &snapshot.geometry.source.timezone,
             metadata_changed,
+            ends_now: action == EditAction::EndNow,
         },
     )?;
     if scope.effective_scope == EditScope::This
@@ -315,9 +310,16 @@ pub(super) fn prepare_action(
             || scope.selected.start_ms >= clock.epoch_ms
             || scope.selected.end_ms <= clock.epoch_ms
             || selected_after.start_ms != scope.selected.start_ms
-            || selected_after.end_ms != clock.epoch_ms)
+            || selected_after.end_ms != end_now_cutoff_ms(scope.selected.start_ms, clock.epoch_ms))
     {
         return Err("End now requires an ongoing timed occurrence and its unchanged start".into());
+    }
+    if action == EditAction::EndNow {
+        draft.timing.end_time = Some(
+            chrono::DateTime::from_timestamp_millis(selected_after.end_ms)
+                .ok_or("Calendar acceptance clock exceeds its supported range")?
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        );
     }
     if action == EditAction::EnableFocus
         && (snapshot.geometry.source.all_day != 0

@@ -156,7 +156,7 @@ impl CodexProviderDriver {
         ProviderFamilyMetadataRead {
             family_id: ProviderFamilyId::new("codex")
                 .expect("static Codex family ID must be valid"),
-            display_name: "OpenAI".to_string(),
+            display_name: crate::registry::CODEX_DISPLAY_NAME.to_string(),
             configuration_schema_version: 1,
             supported_platforms: vec![
                 "linux".to_string(),

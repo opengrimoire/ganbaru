@@ -60,6 +60,8 @@ export const collections = {
     unselectAll: "Unselect all rows",
     expand: (name: string) => `Expand ${name}`,
     collapse: (name: string) => `Collapse ${name}`,
+    expandTooltip: "Expand",
+    collapseTooltip: "Collapse",
     more: "More actions",
     mixed: "Mixed values",
     mixedHint: "The selected rows differ. A choice replaces each of their values.",

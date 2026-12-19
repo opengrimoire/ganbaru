@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import type { ScopeMember } from "$lib/api/collaboration";
   import { copyProjectTask } from "$lib/api/project-task-copy";
+  import { isAgentParticipantId } from "$lib/chat/agents/agent-participant-id";
   import Notice from "$lib/components/ui/Notice.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { formatList } from "$lib/i18n/formatters";
@@ -13,7 +14,7 @@
   import { projectEditAccess } from "$lib/projects/edit-access";
   import {
     CLOSED_TASK_MOVE,
-    predictedDroppedAssignees,
+    predictedDroppedPeople,
     taskMoveAudience,
     taskMoveDestinations,
     taskMovePeople,
@@ -61,23 +62,33 @@
     : null);
   const destinationAcceptsTasks = $derived(destinationId !== null && projectEditAccess(projectPeople.read(destinationId)).tasks);
   const predictedDropped = $derived.by(() => {
-    if (destinationId === null) return [];
-    const assignable = assigneePeople(projectPeople.read(destinationId), projectPeople.ownPerson());
-    if (assignable.phase !== "ready") return [];
+    const none: { assignees: string[]; reviewers: string[] } = { assignees: [], reviewers: [] };
+    if (destinationId === null) return none;
+    const assignable = assigneePeople(projectPeople.read(destinationId), projectPeople.ownPerson(), projectPeople.agents(destinationId));
+    if (assignable.phase !== "ready") return none;
     const copied = [target.taskId, ...projects.tasks
       .filter((candidate) => candidate.parentTaskId === target.taskId && !candidate.archivedAt)
       .map((candidate) => candidate.id)];
-    const assignees = copied.flatMap((taskId) => projects.taskAssigneesForTask(taskId).map((row) => row.personId));
-    return predictedDroppedAssignees(assignees, assignable.candidates.people.map((person) => person.personId));
+    const assignableIds = [
+      ...assignable.candidates.people.map((person) => person.personId),
+      ...assignable.candidates.agents.filter((agent) => agent.assignable).map((agent) => agent.participantId),
+    ];
+    const assignees = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "assignee").map((row) => row.participantId));
+    const reviewers = copied.flatMap((taskId) => projects.taskPeopleForTask(taskId, "reviewer").map((row) => row.participantId));
+    return {
+      assignees: predictedDroppedPeople(assignees, assignableIds),
+      reviewers: predictedDroppedPeople(reviewers, assignableIds),
+    };
   });
   const dropped = $derived(move.phase === "archiving" || move.phase === "archiveFailed" || move.phase === "done"
-    ? move.copy.droppedAssignees
+    ? { assignees: move.copy.droppedAssignees, reviewers: move.copy.droppedReviewers }
     : predictedDropped);
+  const dropPredicted = $derived(move.phase === "choosing" || move.phase === "copying");
   const canConfirm = $derived(move.phase === "choosing" && destinationId !== null && people?.phase === "ready" && destinationAcceptsTasks);
 
   $effect(() => {
-    projectPeople.ensure(sourceProjectId);
-    if (destinationId !== null) projectPeople.ensure(destinationId);
+    projectPeople.ensureAgents(sourceProjectId);
+    if (destinationId !== null) projectPeople.ensureAgents(destinationId);
   });
 
   function apply(event: TaskMoveEvent): void {
@@ -88,7 +99,8 @@
   function personName(personId: string): string {
     const label = projectPeople.labels(destinationId ?? sourceProjectId)(personId) ?? projectPeople.labels(sourceProjectId)(personId);
     if (label?.isSelf && label.name === null) return t("collaboration.share.you");
-    return label?.name ?? t("collaboration.share.unknownPerson");
+    if (label?.name) return label.name;
+    return isAgentParticipantId(personId) ? t("projects.assignees.removedAgent") : t("collaboration.share.unknownPerson");
   }
 
   function memberNames(members: readonly ScopeMember[]): string {
@@ -152,9 +164,11 @@
     event.stopPropagation();
   }
 
+  const mobileBackStack = getMobileBackStack();
+
   onMount(() => {
     const deactivateBack = platformHasCapability(BUILD_PLATFORM_PROFILE, "system.android-back")
-      ? getMobileBackStack().activate({ handle: close })
+      ? mobileBackStack.activate({ handle: close })
       : () => undefined;
     const deactivateKeyboard = activateModalKeyboardLayer(handleKeydown);
     let deactivateFocus = (): void => undefined;
@@ -211,10 +225,13 @@
               <p>{t("projects.move.sameAudience")}</p>
             {/if}
           {/if}
-          {#if dropped.length > 0 && (move.phase === "choosing" || move.phase === "copying")}
-            <p>{t("projects.move.dropsAssignees", formatList(localization.locale, dropped.map(personName)))}</p>
-          {:else if dropped.length > 0}
-            <p>{t("projects.move.droppedAssignees", formatList(localization.locale, dropped.map(personName)))}</p>
+          {#if dropped.assignees.length > 0}
+            {@const names = formatList(localization.locale, dropped.assignees.map(personName))}
+            <p>{dropPredicted ? t("projects.move.dropsAssignees", names) : t("projects.move.droppedAssignees", names)}</p>
+          {/if}
+          {#if dropped.reviewers.length > 0}
+            {@const names = formatList(localization.locale, dropped.reviewers.map(personName))}
+            <p>{dropPredicted ? t("projects.move.dropsReviewers", names) : t("projects.move.droppedReviewers", names)}</p>
           {/if}
           <p class="text-muted-foreground">{t("projects.move.leftBehind")}</p>
         {/if}

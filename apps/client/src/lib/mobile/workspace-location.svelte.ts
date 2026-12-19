@@ -1,11 +1,9 @@
 import type { WorkspaceLocationAdapter } from "$lib/stores/workspace-tabs.svelte";
-import { kindLocation } from "$lib/workspace-tabs/model";
 
 /**
- * A tab location adapter for the phone shell, whose view stores load after the first paint. Calendar needs
- * no store. Restoring any other kind waits for the stores before it resolves, and until they arrive a read
- * reports nothing, so the tabs keep their saved locations instead of recording an empty one. A failed load
- * is retried on the next restore.
+ * A tab location adapter for the phone shell, whose view stores load after the first paint. A restore waits for the
+ * stores before it resolves, and until they arrive a read reports nothing, so the tabs keep their saved locations
+ * instead of recording an empty one. A failed load is retried on the next restore.
  */
 export function createDeferredWorkspaceLocationAdapter(
   load: () => Promise<WorkspaceLocationAdapter>,
@@ -28,7 +26,6 @@ export function createDeferredWorkspaceLocationAdapter(
 
   return {
     read(kind, scope) {
-      if (kind === "calendar") return kindLocation(kind);
       return loaded?.read(kind, scope) ?? null;
     },
     itemTitle(location) {
@@ -41,7 +38,6 @@ export function createDeferredWorkspaceLocationAdapter(
       return loaded?.paneView(location) ?? location.kind;
     },
     async apply(location, isCurrent, scope) {
-      if (location.kind === "calendar") return;
       const adapter = await ensureLoaded();
       if (isCurrent()) await adapter.apply(location, isCurrent, scope);
     },

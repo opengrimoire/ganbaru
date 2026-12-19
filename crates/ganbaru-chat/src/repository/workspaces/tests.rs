@@ -31,7 +31,7 @@ fn now() -> UtcTimestamp {
 async fn insert_project_with_external_folder(pool: &SqlitePool) {
     sqlx::raw_sql(
         "INSERT INTO project_groups (id, name, order_key) VALUES ('group-removal', 'Removal', 'a0');
-         INSERT INTO projects (id, name) VALUES ('project-removal', 'Removal'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-removal', 'group-removal', 'a0');
+         INSERT INTO projects (id, name) VALUES ('project-removal', 'Removal'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-removal', 'group-removal', 'a0');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('working-folder:project-removal', 'project-removal', 'Removal', 'managed',
@@ -150,18 +150,13 @@ async fn list_workspaces_skips_a_row_that_does_not_parse() {
 async fn create_workspace_refuses_a_managed_folder_id() {
     let pool = migrated_pool().await;
     insert_project_with_external_folder(&pool).await;
-    for reserved in [
-        "working-folder:project-other",
-        "working-folder-routine-other",
-    ] {
-        let request = CreateProjectWorkingFolderRequest {
-            id: ProjectWorkingFolderId::new(reserved.to_string()).unwrap(),
-            project_id: "project-removal".to_string(),
-            display_name: "Repository".to_string(),
-        };
-        let error = create_workspace(&pool, &request, &now()).await.unwrap_err();
-        assert_eq!(error.code, ChatErrorCode::Validation, "{reserved}");
-    }
+    let request = CreateProjectWorkingFolderRequest {
+        id: ProjectWorkingFolderId::new("working-folder:project-other".to_string()).unwrap(),
+        project_id: "project-removal".to_string(),
+        display_name: "Repository".to_string(),
+    };
+    let error = create_workspace(&pool, &request, &now()).await.unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::Validation);
 
     let request = CreateProjectWorkingFolderRequest {
         id: ProjectWorkingFolderId::new(

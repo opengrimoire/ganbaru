@@ -15,7 +15,7 @@
   import Users from "@lucide/svelte/icons/users";
   import X from "@lucide/svelte/icons/x";
   import { untrack, type Component } from "svelte";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import StarredIconBadge from "$lib/components/ui/StarredIconBadge.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import { displayCanonicalTime } from "$lib/components/calendar/event-panel/date-time-controller.svelte";
@@ -58,7 +58,6 @@
   import MusicPlaylistIcon from "$lib/components/music/builder/MusicPlaylistIcon.svelte";
   import AudioLinesXIcon from "$lib/components/music/soundscape/AudioLinesXIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import type {
     WelcomeEventPanelFrame,
     WelcomeEventPanelMusicPhase,
@@ -66,6 +65,7 @@
     WelcomeEventPanelPickerRow,
   } from "$lib/vault/welcome-event-panel";
   import { filmPressTransform } from "$lib/vault/welcome-film";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
 
   /**
    * The event panel of the welcome scenes, drawn with the event panel's own classes: it opens on an event, where a
@@ -131,14 +131,12 @@
   const SUBPANEL_VISIBLE_ROWS = 6;
   const SUBPANEL_LIST_PADDING = 8;
   const SUBPANEL_ROW_HEIGHT = 32;
-  const PICKER_ICON_SIZE = mobileLayout ? 18 : 13;
+  const PICKER_AVATAR_SIZE = mobileLayout ? 18 : 16;
+  const PICKER_GLYPH_SIZE = mobileLayout ? 18 : 13;
   const PICKER_ICON_STROKE_WIDTH = 1.6;
-  const PICKER_EMOJI_SCALE = 0.94;
   /** The project trigger's icon, as the selector draws it. */
   const TRIGGER_ICON_SIZE = 18;
-  const TRIGGER_ICON_STROKE_WIDTH = 1.5;
   const TRIGGER_EMPTY_STROKE_WIDTH = 1.6;
-  const TRIGGER_EMOJI_SCALE = 0.82;
   const METADATA_ICON_SIZE = 11;
   const METADATA_ICON_CLASS = "shrink-0 translate-y-[0.5px]";
   const SECTION_ICON_SIZE = 14;
@@ -154,13 +152,13 @@
   /** The Calendar film's picker: the project groups, and the University group's projects, where Thesis is picked. */
   const filmPicker = $derived<WelcomeEventPanelPicker>({
     groups: [
-      { id: "university", icon: "lucide:graduation-cap", label: t("vaultSetup.film.universityGroup") },
-      { id: "health", icon: "lucide:apple", label: t("vaultSetup.film.healthGroup") },
-      { id: "personal", icon: "lucide:heart", label: t("vaultSetup.film.personalGroup") },
+      { id: "university", color: WELCOME_PLACE_COLORS.university, label: t("vaultSetup.film.universityGroup") },
+      { id: "health", color: WELCOME_PLACE_COLORS.health, label: t("vaultSetup.film.healthGroup") },
+      { id: "personal", color: WELCOME_PLACE_COLORS.personal, label: t("vaultSetup.film.personalGroup") },
     ],
     projects: [
-      { id: "thesis", icon: "lucide:book-open", label: t("vaultSetup.film.thesisProject") },
-      { id: "assignments", icon: "lucide:folder", label: t("vaultSetup.film.assignmentsProject") },
+      { id: "thesis", color: WELCOME_PLACE_COLORS.thesis, label: t("vaultSetup.film.thesisProject") },
+      { id: "assignments", color: WELCOME_PLACE_COLORS.assignments, label: t("vaultSetup.film.assignmentsProject") },
     ],
     group: "university",
     project: "thesis",
@@ -183,7 +181,6 @@
   const typed = $derived(frame.typed);
   const typing = $derived(frame.typing);
   const caretOn = $derived(frame.caretOn);
-  const projectTouch = $derived(frame.touches.project);
   const groupTouch = $derived(frame.touches.group);
   const pickTouch = $derived(frame.touches.projectPick);
   const saveTouch = $derived(frame.touches.save);
@@ -205,7 +202,7 @@
   /** The Music section's summary: the phases whose rows play something. */
   const musicSummary = $derived.by(() => {
     if (!music?.enabled) return "";
-    const plays = (phase: WelcomeEventPanelMusicPhase) => music.rows.some((row) => row.phase === phase && row.fill > 0);
+    const plays = (phase: WelcomeEventPanelMusicPhase) => music.rows.some((row) => row.phase === phase && row.chosen);
     return t("calendar.eventPanel.musicPhases", plays("focus"), plays("short-break"), plays("long-break"));
   });
   /**
@@ -448,13 +445,10 @@
   const projectHighlighted = $derived(pickTouch > 0 || hovered === "panel-project-pick");
 </script>
 
-{#snippet touch(opacity: number, left?: string)}
-  {#if mobileLayout}<WelcomeTouch {opacity} {left} />{/if}
-{/snippet}
 
 {#snippet searchField()}
   <div class={cn("field flex items-center gap-1.5", mobileLayout ? "min-h-12 rounded-xl pl-3" : "py-0 pl-2 pr-1")}>
-    <Search size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="shrink-0 text-popover-foreground/60" />
+    <Search size={PICKER_GLYPH_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="shrink-0 text-popover-foreground/60" />
     <span
       class={cn(
         "project-picker-search field-bare truncate text-popover-foreground/60",
@@ -481,12 +475,9 @@
     data-highlighted={project.id === pickedProject.id && projectHighlighted ? "" : undefined}
   >
     <StarredIconBadge>
-      <ProjectIcon name={project.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} />
+      <ProjectAvatar place={{ name: project.label, color: project.color }} size={PICKER_AVATAR_SIZE} />
     </StarredIconBadge>
     <span class="min-w-0 flex-1 truncate">{project.label}</span>
-    {#if project.id === pickedProject.id}
-      {@render touch(pickTouch, "40%")}
-    {/if}
   </div>
 {/snippet}
 
@@ -501,9 +492,7 @@
       <!-- The sheet's header: the grabber, then close and Save. -->
       <div bind:offsetHeight={barHeight} class="sticky top-0 z-10 shrink-0" style="background-color: var(--panel-bg);">
         <div class="flex justify-center pt-2 pb-1.5">
-          <div class="relative h-1 w-9 rounded-full bg-muted-foreground/40">
-            {@render touch(frame.touches.sheetDrag)}
-          </div>
+          <div data-cursor="panel-grabber" class="h-1 w-9 rounded-full bg-muted-foreground/40"></div>
         </div>
         <div class="flex items-center gap-1 px-1">
           <div class="panel-chrome flex h-12 w-12 shrink-0 items-center justify-center rounded-floating-item text-muted-foreground">
@@ -512,11 +501,11 @@
           <div class="flex-1"></div>
           <div class="flex h-12 shrink-0 items-center pl-1 pr-3">
             <span
+              data-cursor="panel-save"
               class="relative rounded-full bg-foreground px-6 py-2 text-[0.866667rem] font-medium text-background"
               style:transform={filmPressTransform(saveTouch)}
             >
               {t("common.save")}
-              {@render touch(saveTouch)}
             </span>
           </div>
         </div>
@@ -547,7 +536,6 @@
                     typed ? "text-foreground" : "text-event-panel-placeholder",
                   )}
                 >{#if typed}{typed}{:else if !typing}{t("calendar.eventPanel.titlePlaceholder")}{/if}{#if typing && caretOn}<WelcomeCaret />{/if}{#if typing && !typed && !caretOn}&#8203;{/if}</div>
-                {@render touch(frame.touches.title, "25%")}
               </div>
               <div class={cn("event-identity-controls flex items-center", mobileLayout ? "gap-1" : "gap-2.5")}>
                 <div
@@ -559,16 +547,10 @@
                   )}
                 >
                   {#if picked}
-                    <ProjectIcon
-                      name={pickedProject.icon}
-                      size={TRIGGER_ICON_SIZE}
-                      strokeWidth={TRIGGER_ICON_STROKE_WIDTH}
-                      emojiScale={TRIGGER_EMOJI_SCALE}
-                    />
+                    <ProjectAvatar place={{ name: pickedProject.label, color: pickedProject.color }} size={TRIGGER_ICON_SIZE} />
                   {:else}
                     <SquareDashedPlus size={TRIGGER_ICON_SIZE} strokeWidth={TRIGGER_EMPTY_STROKE_WIDTH} />
                   {/if}
-                  {@render touch(projectTouch)}
                 </div>
                 <div
                   bind:this={colorTrigger}
@@ -677,7 +659,6 @@
                   <div data-control data-cursor="panel-music" class="relative flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left">
                     <span class={cn("translate-y-[1.13px] text-[0.8rem]", musicOn ? "text-foreground" : "text-muted-foreground")}>{t("calendar.eventPanel.music")}</span>
                     <span class="ml-auto min-w-0 translate-y-[1.13px] truncate text-[0.733333rem] text-muted-foreground">{musicSummary}</span>
-                    {@render touch(frame.touches.music, "25%")}
                   </div>
                 </div>
                 <div bind:offsetHeight={musicShownHeight} class="overflow-hidden" style:height={`${musicOpenHeight}px`} inert={musicOpenHeight === 0 || undefined}>
@@ -685,17 +666,15 @@
                     <div bind:offsetHeight={musicBodyHeight} class="music-body py-2.5 pl-1" style="background-color: var(--panel-bg);">
                       <div class={cn("music-grid", showSounds && "phase-columns")}>
                         {#each music.rows as row (row.phase)}
-                          {@const none = Math.max(0, 1 - 2 * row.fill)}
-                          {@const chosen = Math.max(0, 2 * row.fill - 1)}
                           <span class="music-label truncate text-[0.8rem] text-foreground">{phaseLabel(row.phase)}</span>
-                          <div bind:this={musicTriggers[row.phase]} data-cursor={`panel-playlist-${row.phase}`} class={MUSIC_TRIGGER_CLASS}>
-                            {#if row.fill < 0.5}
-                              <span class="flex min-w-0 flex-1 items-center gap-2" style:opacity={none}>
+                          <div bind:this={musicTriggers[row.phase]} data-control data-cursor={`panel-playlist-${row.phase}`} class={MUSIC_TRIGGER_CLASS}>
+                            {#if !row.chosen}
+                              <span class="flex min-w-0 flex-1 items-center gap-2">
                                 <VolumeX size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} class="shrink-0 text-muted-foreground" />
                                 <span class="min-w-0 flex-1 truncate">{t("common.none")}</span>
                               </span>
                             {:else}
-                              <span class="flex min-w-0 flex-1 items-center gap-2" style:opacity={chosen}>
+                              <span class="flex min-w-0 flex-1 items-center gap-2">
                                 <span class="grid size-3.5 shrink-0 place-items-center text-muted-foreground">
                                   <MusicPlaylistIcon icon={row.playlistIcon} size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} />
                                 </span>
@@ -707,10 +686,9 @@
                               strokeWidth={2}
                               class={cn("shrink-0 text-muted-foreground", playlistPicker?.phase === row.phase && "rotate-180")}
                             />
-                            {@render touch(row.touch)}
                           </div>
                           {#if showSounds}
-                            <div class={MUSIC_TRIGGER_CLASS}>
+                            <div data-control class={MUSIC_TRIGGER_CLASS}>
                               <AudioLinesXIcon size={MUSIC_ICON_SIZE} strokeWidth={MUSIC_ICON_STROKE_WIDTH} class="shrink-0 text-muted-foreground" />
                               <span class="min-w-0 flex-1 truncate">{t("common.none")}</span>
                               <ChevronDown size={13} strokeWidth={2} class="shrink-0 text-muted-foreground" />
@@ -742,7 +720,6 @@
             class="relative flex flex-1 items-center justify-center gap-2 bg-action-confirm py-1.5 text-[0.866667rem] text-action-confirm-foreground"
           >
             <span>{t("calendar.eventPanel.saveShortcut", formatShortcut("Mod + Enter"))}</span>
-            {@render touch(saveTouch)}
           </div>
         </div>
       </div>
@@ -786,12 +763,9 @@
                         class="menu-item relative grid min-h-12 grid-cols-[1.125rem_minmax(0,1fr)_1.5rem] gap-2 px-3"
                         data-highlighted={group.id === pickedGroup.id && groupHighlighted ? "" : undefined}
                       >
-                        <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
+                        <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
                         <span class="truncate text-sm">{group.label}</span>
                         <ChevronRight size={18} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
-                        {#if group.id === pickedGroup.id}
-                          {@render touch(groupTouch, "40%")}
-                        {/if}
                       </div>
                     </div>
                   {/each}
@@ -824,14 +798,13 @@
                       class="menu-item relative grid grid-cols-[1rem_minmax(0,1fr)_1rem] gap-2"
                       data-highlighted={groupHighlighted ? "" : undefined}
                     >
-                      <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
+                      <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
                       <span class="truncate">{group.label}</span>
                       <ChevronRight size={13} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
-                      {@render touch(groupTouch, "40%")}
                     </div>
                   {:else}
                     <div class="menu-item grid grid-cols-[1rem_minmax(0,1fr)_1rem] gap-2">
-                      <ProjectIcon name={group.icon} size={PICKER_ICON_SIZE} strokeWidth={PICKER_ICON_STROKE_WIDTH} emojiScale={PICKER_EMOJI_SCALE} class="shrink-0" />
+                      <ProjectAvatar place={{ name: group.label, color: group.color }} size={PICKER_AVATAR_SIZE} class="shrink-0" />
                       <span class="truncate">{group.label}</span>
                       <ChevronRight size={13} strokeWidth={PICKER_ICON_STROKE_WIDTH} class="justify-self-end text-popover-foreground/60" />
                     </div>
@@ -886,7 +859,7 @@
               <span class="min-w-0 flex-1 truncate font-medium">{option.name}</span>
               {#if chosen}<Check size={14} />{/if}
               <span class="shrink-0 text-panel-detail tabular-nums text-muted-foreground">{formatNumber(localization.locale, option.count)}</span>
-              {#if targeted}{@render touch(playlistPicker.touch, "40%")}{/if}
+              
             </div>
           {/each}
         </div>

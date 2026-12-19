@@ -13,7 +13,12 @@ import {
   formatSyncTime,
   syncConflictLines,
   syncDeviceAcknowledgementLines,
+  syncDeviceGivenName,
   syncDeviceName,
+  syncDeviceVersion,
+  syncDeviceUnreachableSince,
+  syncCannotReachDevices,
+  syncShortTimestamp,
   syncHeldLines,
   syncLastExchangeLabel,
   syncRecoveryTotal,
@@ -22,6 +27,11 @@ import {
   syncRelayProblemLabel,
   syncRoleLabel,
   syncStateLabel,
+  syncHasVersionProblem,
+  syncHeadline,
+  isSyncVersionErrorCode,
+  syncVersionLines,
+  syncWarnings,
   syncUncountedDeviceLines,
 } from "./status";
 import { SyncPresentationRegistry } from "./presentation-registry";
@@ -47,7 +57,7 @@ describe("sync status presentation", () => {
   it("labels a vault that never exchanged", () => {
     expect(syncLastExchangeLabel(t, "en", status({ state: "idle" }), NOW)).toBe("Not synced yet");
     expect(syncLastExchangeLabel(t, "en", status({ state: "idle", lastExchangeAtMs: NOW - 60_000 }), NOW))
-      .toBe("Last synced 1 min ago");
+      .toBe("Last synced: 1 min ago");
   });
 
   it("lists only nonzero held reasons with plural wording", () => {
@@ -120,7 +130,7 @@ describe("sync status presentation", () => {
     }));
     expect(lines.map((entry) => entry.deviceId)).toEqual(["a", "b"]);
     expect(lines[0].line).toContain("Sync no longer waits for Old phone");
-    expect(lines[1].line).toBe("Link another device again so it can sync.");
+    expect(lines[1].line).toBe("Add another device again so it can sync.");
   });
 
   it("reports each device's last acknowledgement and the ones with none yet", () => {
@@ -145,11 +155,64 @@ describe("sync status presentation", () => {
     expect(syncDeviceName({ deviceId: "c", deviceLabel: null, ownDevice: false }, "This device", "Another device"))
       .toBe("Another device");
   });
+
+  it("prefers the name the user gave a device over its enrolled label", () => {
+    const names = { b: "Alice's phone", c: "Bob's laptop", a: "Desk" };
+    expect(syncDeviceName({ deviceId: "b", deviceLabel: "Phone", ownDevice: false }, "This device", "Another device", names))
+      .toBe("Alice's phone");
+    expect(syncDeviceName({ deviceId: "c", deviceLabel: null, ownDevice: false }, "This device", "Another device", names))
+      .toBe("Bob's laptop");
+    expect(syncDeviceName({ deviceId: "a", deviceLabel: "Laptop", ownDevice: true }, "This device", "Another device", names))
+      .toBe("This device");
+    expect(syncDeviceGivenName({ deviceId: "a", deviceLabel: "Laptop", ownDevice: true }, names)).toBe("Desk");
+    expect(syncDeviceGivenName({ deviceId: "d", deviceLabel: "Laptop", ownDevice: false }, names)).toBe("Laptop");
+  });
+
+  it("reads the version a device last reported, and this device's own build", () => {
+    const view = status({
+      builds: {
+        thisDevice: { appVersion: "1.4.0", platform: "desktop" },
+        devices: [{ device: { deviceId: "b", deviceLabel: "Phone", ownDevice: false }, appVersion: "1.3.2", platform: "android", observedAtMs: 1, reachable: true }],
+        relay: null,
+      },
+    });
+    expect(syncDeviceVersion(view, { deviceId: "a", deviceLabel: "Laptop", ownDevice: true })).toBe("1.4.0");
+    expect(syncDeviceVersion(view, { deviceId: "b", deviceLabel: "Phone", ownDevice: false })).toBe("1.3.2");
+    expect(syncDeviceVersion(view, { deviceId: "c", deviceLabel: null, ownDevice: false })).toBeNull();
+  });
+});
+
+describe("device reachability", () => {
+  const ref = (deviceId: string) => ({ deviceId, deviceLabel: null, ownDevice: false });
+  const build = (deviceId: string, reachable: boolean | null, observedAtMs = 1) => ({
+    device: ref(deviceId), appVersion: "1.0.0", platform: "android" as const, observedAtMs, reachable,
+  });
+
+  it("reports since when a device stopped answering", () => {
+    const view = status({ state: "idle", builds: { thisDevice: null, devices: [build("b", false, 900), build("c", true)], relay: null } });
+    expect(syncDeviceUnreachableSince(view, ref("b"))).toBe(900);
+    expect(syncDeviceUnreachableSince(view, ref("c"))).toBeNull();
+    expect(syncDeviceUnreachableSince(view, ref("d"))).toBeNull();
+    expect(syncDeviceUnreachableSince(view, { ...ref("b"), ownDevice: true })).toBeNull();
+  });
+
+  it("cannot reach devices while offline or when every device heard from stopped answering", () => {
+    const builds = (devices: ReturnType<typeof build>[]) => ({ thisDevice: null, devices, relay: null });
+    expect(syncCannotReachDevices(status({ state: "offline", builds: builds([]) }))).toBe(true);
+    expect(syncCannotReachDevices(status({ state: "idle", builds: builds([build("b", false), build("c", null)]) }))).toBe(true);
+    expect(syncCannotReachDevices(status({ state: "idle", builds: builds([build("b", false), build("c", true)]) }))).toBe(false);
+    expect(syncCannotReachDevices(status({ state: "idle", builds: builds([build("b", null)]) }))).toBe(false);
+    expect(syncCannotReachDevices(status({ state: "idle", paused: true, builds: builds([build("b", false)]) }))).toBe(false);
+  });
+
+  it("formats a short timestamp in the given time zone", () => {
+    expect(syncShortTimestamp(Date.UTC(2026, 11, 5, 18, 7, 42), "America/Mexico_City")).toBe("2026-12-05 12:07");
+  });
 });
 
 describe("sync state labels", () => {
   it("labels every state and role", () => {
-    expect(syncStateLabel(t, "waiting_for_identity")).toBe("Waiting for your other device to confirm the link");
+    expect(syncStateLabel(t, "waiting_for_identity")).toBe("Waiting for your other device to confirm this one");
     expect(syncStateLabel(t, "idle")).toBe("Up to date");
     expect(syncRoleLabel(t, "hub")).toBe("Your other devices sync through this device");
   });
@@ -158,7 +221,7 @@ describe("sync state labels", () => {
 describe("sync connectivity", () => {
   const lan = { network: "lan", address: "192.168.1.20:43821" } as const;
 
-  it("labels the connection of a client only while it is linked", () => {
+  it("labels the connection of a client only while it is enrolled", () => {
     expect(syncConnectionLabel(t, status({ state: "idle", role: "client", connection: lan })))
       .toBe("Connected over local network at 192.168.1.20:43821");
     expect(syncConnectionLabel(t, status({
@@ -342,5 +405,96 @@ describe("sync error messages", () => {
 
   it("explains a failure without a code without showing native text", () => {
     expect(syncErrorMessage(t, null)).toBe("Sync stopped because of an error.");
+  });
+});
+
+describe("sync version problems", () => {
+  const desk = { deviceId: "d", deviceLabel: "Desk", ownDevice: false } as const;
+  const phone = { deviceId: "p", deviceLabel: "Phone", ownDevice: false } as const;
+
+  it("lists warnings with a short title and a detail that carries the counts", () => {
+    const view = status({
+      held: { newerFormat: 0, newerManifest: 44, invalid: 1 },
+      versions: { thisDevice: ["anchorServer", "heldOperations"], olderDevices: [desk], serverNeedsUpdate: false, relayNeedsUpdate: true },
+    });
+    expect(syncWarnings(t, view).map(({ title, detail }) => [title, detail])).toEqual([
+      ["Update needed", "Your anchor server runs a newer version"],
+      ["Update needed", "44 changes come from a newer data layout"],
+      ["Update needed on Desk", "It runs an older version than this device"],
+      ["Relay update needed", "It runs an older version than this device"],
+      ["Rejected changes", "1 change was rejected because it was invalid"],
+    ]);
+    expect(syncWarnings(t, status({}))).toEqual([]);
+  });
+
+  it("names this device first when it runs the older version", () => {
+    const view = status({
+      state: "offline",
+      versions: { thisDevice: ["anchorServer"], olderDevices: [desk], serverNeedsUpdate: false, relayNeedsUpdate: false },
+    });
+    expect(syncHasVersionProblem(view)).toBe(true);
+    expect(syncHeadline(t, view)).toBe("This device needs an update");
+    expect(syncVersionLines(t, view).map((line) => line.text)).toEqual([
+      "This device needs an update to sync with your anchor server.",
+      "Desk needs an update to sync with this device.",
+    ]);
+    expect(syncVersionLines(t, view).map((line) => line.server)).toEqual([null, null]);
+  });
+
+  it("names one older device, or several at once, instead of a bare offline", () => {
+    const one = status({
+      state: "offline",
+      versions: { thisDevice: [], olderDevices: [desk], serverNeedsUpdate: false, relayNeedsUpdate: false },
+    });
+    expect(syncHeadline(t, one)).toBe("Desk needs an update");
+    const both = status({
+      state: "error",
+      versions: { thisDevice: [], olderDevices: [desk, phone], serverNeedsUpdate: false, relayNeedsUpdate: false },
+    });
+    expect(syncHeadline(t, both)).toBe("Some of your devices need an update");
+  });
+
+  it("names an older server or relay", () => {
+    const server = status({
+      state: "offline",
+      versions: { thisDevice: [], olderDevices: [], serverNeedsUpdate: true, relayNeedsUpdate: true },
+    });
+    expect(syncHeadline(t, server)).toBe("Your server needs an update");
+    expect(syncVersionLines(t, server)).toEqual([
+      { text: "Your anchor server needs an update to sync with this device.", server: "anchor" },
+      { text: "Your relay needs an update to sync with this device.", server: "relay" },
+    ]);
+  });
+
+  it("keeps the state label while sync still exchanges, and leaves held changes to the held lines", () => {
+    const view = status({
+      state: "idle",
+      versions: { thisDevice: ["heldOperations"], olderDevices: [], serverNeedsUpdate: false, relayNeedsUpdate: false },
+    });
+    expect(syncHeadline(t, view)).toBe("Up to date");
+    expect(syncVersionLines(t, view)).toEqual([]);
+    expect(syncHasVersionProblem(view)).toBe(true);
+    expect(syncHasVersionProblem(status({ state: "offline" }))).toBe(false);
+    expect(syncHeadline(t, status({ state: "offline" }))).toBe(syncStateLabel(t, "offline"));
+  });
+
+  it("recognizes the error codes the version lines already explain", () => {
+    expect(isSyncVersionErrorCode("serverNeedsUpdate")).toBe(true);
+    expect(isSyncVersionErrorCode("deviceNeedsUpdate")).toBe(true);
+    expect(isSyncVersionErrorCode("writerLimit")).toBe(false);
+    expect(isSyncVersionErrorCode(null)).toBe(false);
+  });
+
+  it("words every newer source in both catalogs", () => {
+    const spanish: Translate = ((key, ...args) => translateFromPartialCatalog(es, key, ...args)) as Translate;
+    for (const source of ["enrolledDevice", "anchorServer", "relay", "mailboxMessages"] as const) {
+      const view = status({
+        versions: { thisDevice: [source], olderDevices: [], serverNeedsUpdate: false, relayNeedsUpdate: false },
+      });
+      const [{ text: english }] = syncVersionLines(t, view);
+      const [{ text: translated }] = syncVersionLines(spanish, view);
+      expect(english).toMatch(/^This device needs an update/);
+      expect(translated).toMatch(/^Este dispositivo necesita una actualización/);
+    }
   });
 });

@@ -76,7 +76,7 @@
 
 <style>
   .match-summary { margin-top: 0.75rem; color: var(--muted-foreground); }
-  .match-summary strong { display: block; color: var(--foreground); font-size: calc(0.8rem * var(--type-scale)); }
-  .match-summary p { margin-top: 0.2rem; font-size: calc(0.72rem * var(--type-scale)); line-height: 1.4; }
+  .match-summary strong { display: block; color: var(--foreground); font-size: var(--text-sm); }
+  .match-summary p { margin-top: 0.2rem; font-size: var(--text-xs); line-height: 1.4; }
   .match-summary.weak { color: var(--destructive); }
 </style>

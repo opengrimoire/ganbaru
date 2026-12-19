@@ -7,11 +7,11 @@ use crate::store::{
     AdminChange, ProposalDepositor, ProposalPage, ProposalPolicy, ProposalShare, RelayStore,
     RetentionPolicy, StoreResult,
 };
-use ganbaru_handoff::protocol::relay::{MAX_RELAY_PROPOSAL_PAGE, RelayRefusalCode};
 use ganbaru_sync_contracts::relay::{
     RELAY_NONCE_BYTES, RELAY_PROPOSAL_MAGIC, RELAY_PROPOSAL_VERSION,
 };
 use ganbaru_sync_contracts::{AdminKeyPair, RelayProposalRecord, SpaceId};
+use ganbaru_sync_network::protocol::relay::{MAX_RELAY_PROPOSAL_PAGE, RelayRefusalCode};
 use std::net::{IpAddr, Ipv4Addr};
 
 /// A well-formed proposal; the relay never opens the ciphertext.
@@ -203,7 +203,7 @@ async fn invariant_5_only_an_admin_of_the_space_reads_or_drops() {
     assert_eq!(code_of(refused), RelayRefusalCode::AdminSignature);
     // A position of another space's lane is not the space's to drop.
     let other = space_id(2);
-    let token = ganbaru_handoff::protocol::relay::RelaySetupToken::generate().unwrap();
+    let token = ganbaru_sync_network::protocol::relay::RelaySetupToken::generate().unwrap();
     let expires_at_ms = super::unix_time_ms() + super::DAY_MS;
     store.add_setup_token(&token, expires_at_ms).await.unwrap();
     super::claim_with(&store, other, &token, &access(&other, 1), &stranger)
@@ -418,7 +418,7 @@ async fn a_removed_admin_key_loses_its_share_and_a_wipe_or_repair_empties_the_la
     let repair = AdminChange::RelayEpochRepair {
         epoch: 1,
         access_key: access(&space, 1).public_key(),
-        direction: ganbaru_handoff::protocol::relay::RelayRepairDirection::Keep,
+        direction: ganbaru_sync_network::protocol::relay::RelayRepairDirection::Keep,
         entry: None,
         revoked_through: 0,
     };

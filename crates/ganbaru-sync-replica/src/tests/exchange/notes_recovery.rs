@@ -11,6 +11,7 @@ use ganbaru_sync::manifest::vault::notes::{
     BLOCKS, COMMENTS, DATA_SOURCE_TEMPLATES, DATA_SOURCES, DATABASES, PAGE_TEMPLATES, PAGES,
     PROPERTIES, THREADS,
 };
+use ganbaru_sync::manifest::vault::projects::PROJECTS;
 use sqlx::SqliteConnection;
 
 const PAGE: &str = "00000000-0000-4000-8000-0000000000a1";
@@ -23,6 +24,7 @@ const COMMENT: &str = "00000000-0000-4000-8000-0000000000c2";
 const DATABASE: &str = "00000000-0000-4000-8000-0000000000d1";
 const SOURCE: &str = "00000000-0000-4000-8000-0000000000d2";
 const TEMPLATE: &str = "00000000-0000-4000-8000-0000000000e1";
+const FOLDER: &str = "00000000-0000-4000-8000-0000000000f1";
 const CREATED: &str = "2026-10-28T00:00:00.000Z";
 const TRASH: &str = "trash-operation";
 
@@ -50,6 +52,36 @@ fn restore_notes_row_reversed(
     restore_notes_row(conn, row)
 }
 
+/// Restores a recovered project with its notes, as the app does.
+fn restore_project_row(conn: &mut SqliteConnection, row: RecoveredRow) -> RestoreFuture<'_> {
+    Box::pin(async move {
+        let restored = ganbaru_projects::recovery::restore_recovered_row(
+            conn,
+            row.table,
+            &row.row_key,
+            &row.values,
+            &row.descendants,
+        )
+        .await?;
+        ganbaru_notes::recovery::restore_recovered_project_notes(
+            conn,
+            &row.row_key,
+            &restored,
+            &row.descendants,
+        )
+        .await?;
+        Ok(restored)
+    })
+}
+
+fn restore_project_row_reversed(
+    conn: &mut SqliteConnection,
+    mut row: RecoveredRow,
+) -> RestoreFuture<'_> {
+    row.descendants.reverse();
+    restore_project_row(conn, row)
+}
+
 fn restorers(reversed: bool) -> RecoveryRestorers {
     let restore = if reversed {
         restore_notes_row_reversed
@@ -70,6 +102,14 @@ fn restorers(reversed: bool) -> RecoveryRestorers {
     .fold(RecoveryRestorers::new(), |restorers, table| {
         restorers.with(table, restore)
     })
+    .with(
+        &PROJECTS,
+        if reversed {
+            restore_project_row_reversed
+        } else {
+            restore_project_row
+        },
+    )
 }
 
 /// Restores or discards a Notes offer on the hub.
@@ -224,7 +264,8 @@ fn a_restored_notes_page_brings_back_its_blocks_and_comments() {
 }
 
 /// A pair sharing the seeded page filed under the seeded project `project-1`, with the page
-/// deleted on the hub, then `hub_sql` run there, while the phone edits the child paragraph.
+/// deleted on the hub, then `hub_sql` run there as a later change, while the phone edits the
+/// child paragraph.
 async fn project_pair_with_offer(label: &str, hub_sql: &str) -> Pair {
     let mut pair = Pair::new(label).await;
     pair.hub_edit(&format!(
@@ -234,10 +275,11 @@ async fn project_pair_with_offer(label: &str, hub_sql: &str) -> Pair {
     ))
     .await;
     pair.converge().await;
-    pair.hub_edit(&format!(
-        "DELETE FROM notes_pages WHERE id = '{PAGE}'; {hub_sql}"
-    ))
-    .await;
+    pair.hub_edit(&format!("DELETE FROM notes_pages WHERE id = '{PAGE}'"))
+        .await;
+    if !hub_sql.is_empty() {
+        pair.hub_edit(hub_sql).await;
+    }
     pair.phone_edit(&format!(
         "UPDATE notes_blocks SET text = '{edited}', plain_text = 'Edited child'
          WHERE id = '{CHILD}'",
@@ -268,7 +310,8 @@ fn a_restored_notes_page_keeps_its_project() {
     });
 }
 
-/// A restored page whose project is gone returns to the workspace without a project.
+/// A page deleted before its project keeps its own offer, and returns to the workspace without a
+/// project.
 #[test]
 fn a_restored_notes_page_drops_a_deleted_project() {
     super::block_on(async {
@@ -291,6 +334,115 @@ fn a_restored_notes_page_drops_a_deleted_project() {
         assert_eq!(
             page_blocks(&pair, &page).await,
             ["Parent|0", "Edited child|0", "Second|0"]
+        );
+        pair.finish().await;
+    });
+}
+
+/// A pair whose hub deletes `project-1` through the command's two steps, with the seeded page
+/// filed in a folder of it and out of the trash, while the phone runs `phone_sql` unseen.
+async fn deleted_project_pair(label: &str, phone_sql: &str) -> Pair {
+    let mut pair = Pair::new(label).await;
+    pair.hub_edit(&format!(
+        "{page}
+         INSERT INTO projects (id, name) VALUES ('project-2', 'Beta');
+         INSERT INTO notes_folders
+             (id, project_id, name, created_time, last_edited_time)
+         VALUES ('{FOLDER}', 'project-1', 'Drafts', '{CREATED}', '{CREATED}');
+         UPDATE notes_blocks SET in_trash = 0, trash_owner = NULL;
+         UPDATE notes_pages SET in_trash = 0, trash_owner = NULL, trashed_time = NULL,
+                project_id = 'project-1', folder_id = '{FOLDER}'
+         WHERE id = '{PAGE}';",
+        page = page_sql(),
+    ))
+    .await;
+    pair.converge().await;
+
+    let mut tx = pair.hub.pool.begin().await.expect("begin project delete");
+    ganbaru_notes::writes::delete_project_pages_tx(&mut tx, "project-1")
+        .await
+        .expect("delete the project's pages");
+    ganbaru_projects::project_commands::delete_project_tx(&mut tx, "project-1")
+        .await
+        .expect("delete the project");
+    tx.commit().await.expect("commit project delete");
+    pair.hub.seal().await;
+    pair.phone_edit(phone_sql).await;
+    pair.converge().await;
+    pair
+}
+
+/// A project deleted while another device edited one of its notes returns with its folders and
+/// notes, that edit included, and its offer lists none of them as text that is lost.
+#[test]
+fn a_restored_project_brings_back_its_notes() {
+    super::block_on(async {
+        for reversed in [false, true] {
+            let mut pair = deleted_project_pair(
+                &format!("notes-recovery-project-{reversed}"),
+                &format!(
+                    "UPDATE notes_blocks SET text = '{edited}', plain_text = 'Edited child'
+                     WHERE id = '{CHILD}'",
+                    edited = text("Edited child"),
+                ),
+            )
+            .await;
+            assert_eq!(pair.offers().await, ["project-1"]);
+            let entries = Engine::vault()
+                .recovery_entries(
+                    &mut pair.hub.pool.acquire().await.expect("connection"),
+                    &pair.hub.ctx,
+                )
+                .await
+                .expect("recovery entries");
+            assert!(entries[0].unseen.is_empty(), "{entries:?}");
+
+            let project = restore(&mut pair, &PROJECTS, "project-1", reversed).await;
+            assert_eq!(
+                pair.texts(format!(
+                    "SELECT page.title || '|' || page.in_trash || '|' || folder.name
+                     FROM notes_pages AS page
+                     JOIN notes_folders AS folder ON folder.id = page.folder_id
+                         AND folder.project_id = page.project_id
+                     WHERE page.project_id = '{project}'"
+                ))
+                .await,
+                ["Plans|0|Drafts"]
+            );
+            let pages = pair
+                .texts(format!(
+                    "SELECT id FROM notes_pages WHERE project_id = '{project}'"
+                ))
+                .await;
+            assert_eq!(
+                page_blocks(&pair, &pages[0]).await,
+                ["Parent|0", "Edited child|0", "Second|0"]
+            );
+            pair.finish().await;
+        }
+    });
+}
+
+/// A page moved to another project while its old one is deleted is deleted with it, offered for
+/// recovery, and returned to the project it was moved to.
+#[test]
+fn a_page_moved_out_of_a_concurrently_deleted_project_is_recovered_where_it_went() {
+    super::block_on(async {
+        let mut pair = deleted_project_pair(
+            "notes-recovery-moved-page",
+            &format!(
+                "UPDATE notes_pages SET project_id = 'project-2', folder_id = NULL
+                 WHERE id = '{PAGE}'"
+            ),
+        )
+        .await;
+        assert_eq!(pair.offers().await, ["project-1"]);
+
+        restore(&mut pair, &PROJECTS, "project-1", false).await;
+        assert_eq!(
+            pair.texts("SELECT title FROM notes_pages WHERE project_id = 'project-2'".to_string())
+                .await,
+            ["Plans"]
         );
         pair.finish().await;
     });

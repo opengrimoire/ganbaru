@@ -9,13 +9,15 @@ use crate::relay::{
     ProposalRole, RelayCheckpoint, RelayError, RelayLimits, RelayProblem, RelaySession,
     UNMETERED_MAX_ASSET_BYTES, fetch_relay_checkpoint,
 };
-use crate::service::join::{AnchorEndpoints, FetchFailure, JoinSteps, LinkSteps, RelayGrantSource};
+use crate::service::join::{
+    AnchorEndpoints, AnchorJoinSteps, FetchFailure, JoinSteps, RelayGrantSource,
+};
 use crate::tests::block_on;
 use ganbaru_collaboration::InvitationId;
 use ganbaru_collaboration::{AnchorAddress, Join, JoinRecord, JoinStatus};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::relay::RELAY_CHECKPOINT_CHUNK_BYTES;
 use ganbaru_sync_contracts::DeviceKeyPair;
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::relay::RELAY_CHECKPOINT_CHUNK_BYTES;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -131,8 +133,8 @@ fn a_wrong_secret_digest_or_size_yields_no_bytes() {
         // A guessed secret opens nothing and leaves the grant usable.
         let grant = upload(&hub, &relay, &bytes).await.expect("upload");
         let mut guessed = grant.clone();
-        guessed.secret =
-            ganbaru_handoff::protocol::relay::RelayCheckpointSecret::generate().expect("secret");
+        guessed.secret = ganbaru_sync_network::protocol::relay::RelayCheckpointSecret::generate()
+            .expect("secret");
         assert!(fetch(&relay, &guessed).await.is_err());
         // A sealed message naming another digest refuses the bytes the relay serves.
         let mut other_digest = grant.clone();
@@ -179,18 +181,18 @@ struct NoAnchor;
 impl crate::service::transport::SyncDialer for NoAnchor {
     fn coordinator<'a>(
         &'a self,
-        _manager: &'a ganbaru_handoff::pairing::PairingManager,
-        _message: ganbaru_handoff::protocol::ControlMessage,
+        _manager: &'a ganbaru_sync_network::pairing::PairingManager,
+        _message: ganbaru_sync_network::protocol::ControlMessage,
     ) -> crate::service::transport::DialFuture<'a> {
         Box::pin(async { Err("no coordinator".to_string()) })
     }
 
     fn member<'a>(
         &'a self,
-        _manager: &'a ganbaru_handoff::pairing::PairingManager,
+        _manager: &'a ganbaru_sync_network::pairing::PairingManager,
         _endpoints: &'a [String],
         _fingerprint: &'a str,
-        _message: ganbaru_handoff::protocol::ControlMessage,
+        _message: ganbaru_sync_network::protocol::ControlMessage,
     ) -> crate::service::transport::DialFuture<'a> {
         Box::pin(async { Err("the anchor is offline".to_string()) })
     }
@@ -225,12 +227,13 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
             tls_fingerprint: [23; 32],
             endpoints: vec!["192.168.1.20:4000".to_string()],
         };
-        let manager = ganbaru_handoff::pairing::PairingManager::default();
+        let manager = ganbaru_sync_network::pairing::PairingManager::default();
         let records = crate::records::RecordExchange::default();
         let directory = crate::tests::TestDirectory::new("checkpoint-grant-join-files");
         let files = directory.vault_files();
         let grant = Mutex::new(None);
-        let steps = LinkSteps {
+        let changes = Mutex::default();
+        let steps = AnchorJoinSteps {
             pool: &hub.replica.pool,
             engine: &hub.replica.engine,
             vault_id: crate::tests::VAULT_ID,
@@ -246,6 +249,7 @@ fn a_join_whose_anchor_is_offline_reads_its_grant_once_through_the_relay() {
             files: &files,
             relay_grant: &grant,
             loopback: LoopbackPolicy::Allow,
+            changes: &changes,
         };
         let record = JoinRecord {
             invitation: InvitationId::from_bytes([5; 16]),

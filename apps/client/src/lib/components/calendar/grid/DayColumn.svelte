@@ -52,6 +52,7 @@
     isActiveEvent,
     isEventLocked,
     editingId,
+    gridMovesEdit = false,
     previewedIds,
     draggingEventId,
     grabbingId,
@@ -69,6 +70,8 @@
     isPast?: boolean;
     currentTimeMinute?: number;
     editingId?: string;
+    /** Whether a touch on the grid moves the open draft or event instead of being ignored while the panel is open. */
+    gridMovesEdit?: boolean;
     previewedIds?: Set<string>;
     dragPreview?: PositionedEvent | null;
     createPreview?: PositionedEvent | null;
@@ -98,8 +101,6 @@
 
   const TIMED_RENDER_BUFFER_MINUTES = 1440;
   const panelOpen = $derived(!!editingId);
-  /** A touch layout keeps the grid live under an open draft, so a tap or hold there moves the draft. */
-  const gridMovesDraft = $derived(mobileLayout && !!editingId && isPendingCreateEventId(editingId));
 
   const dateStr = $derived(formatDatePart(date));
   const dayEvents = $derived(positionedEvents.map((positionedEvent) => positionedEvent.event));
@@ -245,7 +246,7 @@
 
   const timeline = $derived.by(() => {
     void pomodoro.breakOvertimeSeconds;
-    void currentTimeMinute; // re-run every second (even during pause)
+    void currentTimeMinute; // Re-run when the drawn now-line moves; only today's column receives it.
     const dayMidnight = parseCalendarDate(`${dateStr} 00:00`);
     const dayStartMs = dayMidnight.getTime();
     const nowMs = Date.now();
@@ -498,9 +499,7 @@
     const hourHeight = getRenderedHourHeight();
     const rawMinute = (offsetY / hourHeight) * 60;
     const clickMinute = snapSimpleClickStartMinute(rawMinute);
-    const selectionMinute = clampMinute(snapToGrid(rawMinute, calendarZoom.gridMinutes));
-
-    return { selectionMinute, clickMinute };
+    return { pressMinute: rawMinute, clickMinute };
   }
 
   function updateHoverStateFromClientPoint(
@@ -550,8 +549,8 @@
       return;
     }
 
-    // No event creation when panel is open, except a touch that moves an open draft
-    if (panelOpen && !gridMovesDraft) return;
+    // No event creation when panel is open, except a touch that moves the open draft or event
+    if (panelOpen && !gridMovesEdit) return;
 
     const timing = getCreateTimingFromOffset(colOffsetY);
 
@@ -620,14 +619,17 @@
   <!-- Current time indicator (outside overflow-hidden so the circle can bleed left) -->
   {#if isToday && currentTimeMinute >= 0}
     <div
+      data-now-line
       class="pointer-events-none absolute left-0 right-0"
       style="top: calc({currentTimeMinute} / 60 * var(--hour-h) * 1px); z-index: 46;"
     >
       <div
+        data-now-dot
         class="h-2.5 w-2.5 shrink-0 rounded-full absolute"
         style="background-color: var(--cal-current-time); left: -5px; top: -5px;"
       ></div>
       <div
+        data-now-bar
         class="absolute left-0 right-0 h-[2.3px]"
         style="background-color: var(--cal-current-time); top: -1.15px;"
       ></div>

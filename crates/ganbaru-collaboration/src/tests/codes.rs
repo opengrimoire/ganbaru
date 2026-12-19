@@ -2,8 +2,8 @@
 
 use super::fixtures::{DAY, NOW, card, person};
 use crate::code::{
-    CODE_REFUSAL_BYTES, CODE_TEXT_PREFIX, CODE_VERSION, CodeBook, CodeRefusal, CodeState,
-    InvitationCode, IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, Redemption,
+    CODE_REFUSAL_BYTES, CODE_TEXT_PREFIX, CODE_VERSION, CodeBook, CodeRefusal, CodeRefusalReason,
+    CodeState, InvitationCode, IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, Redemption,
 };
 use crate::error::CollaborationError;
 use crate::limits::{MAX_INVITATION_LIFETIME_MS, MAX_OPEN_CODES};
@@ -254,6 +254,12 @@ fn only_a_holder_of_a_revoked_code_is_answered_with_a_refusal() {
     .unwrap();
     redeemed.redeem(&pending, NOW + 2).unwrap();
     assert!(!redeemed.answers_revoked(&pending));
+    assert!(
+        redeemed.held_code(&pending).is_some(),
+        "a holder of a code that is not revoked still finds it"
+    );
+    assert!(parties.book.held_code(&guessed).is_none());
+    assert!(parties.book.held_code(&own).is_none());
 }
 
 #[test]
@@ -261,10 +267,16 @@ fn a_code_refusal_travels_from_the_inviter_with_a_fixed_body() {
     let parties = parties();
     let refusal = CodeRefusal {
         code_id: parties.code.id,
+        reason: CodeRefusalReason::Revoked,
     };
     let bytes = refusal.encode();
     assert_eq!(bytes.len(), CODE_REFUSAL_BYTES);
     assert_eq!(CodeRefusal::decode(&bytes), Ok(refusal));
+    let expired = CodeRefusal {
+        reason: CodeRefusalReason::Expired,
+        ..refusal
+    };
+    assert_eq!(CodeRefusal::decode(&expired.encode()), Ok(expired));
 
     let message = code_refusal_message(&refusal, parties.inviter.public_key(), NOW).unwrap();
     assert_eq!(message.kind, MailboxMessageKind::CodeRefusal);
@@ -294,7 +306,7 @@ fn a_code_refusal_travels_from_the_inviter_with_a_fixed_body() {
         CodeRefusal::decode(&version),
         Err(CollaborationError::Version)
     );
-    for reason in [0, 2, u8::MAX] {
+    for reason in [0, 3, u8::MAX] {
         let mut unknown = bytes.clone();
         unknown[CODE_REFUSAL_BYTES - 1] = reason;
         assert!(CodeRefusal::decode(&unknown).is_err());

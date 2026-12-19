@@ -7,6 +7,7 @@ import { getLocalization } from "$lib/i18n/translator.svelte";
 import { notesPastedTextLinkUrl } from "$lib/notes/links/navigation";
 import { blockPlainText, isTextEditableBlock } from "$lib/notes/blocks/factory";
 import { isNotesTabKey } from "$lib/notes/blocks/keyboard";
+import { isTextEntryElement } from "$lib/mobile/keyboard";
 import { createNotesDocumentSelectionPainter, findEditableDomPoint, notesEditableOffsetFromDomPoint } from "$lib/notes/editor/selection";
 import { notesDocumentRange, type NotesDocumentPoint, type NotesDocumentSelection } from "$lib/notes/editor/selection";
 import type { NotesBlock } from "$lib/notes/types";
@@ -128,6 +129,14 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
     painter?.clear();
   }
 
+  /** Set the browser selection unless a text field outside the note, such as a quick note over it, holds the caret. */
+  function selectNatively(anchor: { node: Node; offset: number }, focus: { node: Node; offset: number }): void {
+    const doc = list?.ownerDocument;
+    if (!list || !doc) return;
+    if (!list.contains(doc.activeElement) && isTextEntryElement(doc.activeElement)) return;
+    doc.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+  }
+
   function paint(): void {
     cancelScheduledPaint();
     if (!selection || !list || composing) { painter?.clear(); return; }
@@ -136,7 +145,7 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
       if (root) {
         const anchor = findEditableDomPoint(root, selection.anchor.offset);
         const focus = findEditableDomPoint(root, selection.focus.offset);
-        list.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+        selectNatively(anchor, focus);
         list.removeAttribute("data-notes-document-selection");
         if (list.hasAttribute("data-notes-painted-selection")) painter?.clear();
         return;
@@ -182,7 +191,7 @@ export function createNotesDocumentSelectionController(options: DocumentSelectio
     const forward = selected.start === selection.anchor;
     const anchor = forward ? start : end;
     const focus = forward ? end : start;
-    list.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    selectNatively(anchor, focus);
   }
 
   async function select(next: NotesDocumentSelection, keepKeyboardAnchor = false): Promise<void> {

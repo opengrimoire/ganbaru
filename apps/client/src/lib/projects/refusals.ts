@@ -12,6 +12,7 @@ export const PROJECTS_REFUSAL_CODES = [
   "personal_value",
   "external_folder",
   "not_assignable",
+  "not_own_agent",
 ] as const;
 
 /** A refusal code of the Projects write guard. */
@@ -24,7 +25,7 @@ const MAX_CAUSE_DEPTH = 4;
 
 /**
  * Messages for the refusals a person can act on whatever they tried. Codes mapped to null keep the caller's message
- * for the failed action, or a surface's own text (`not_assignable` has the assignee picker's).
+ * for the failed action, or a surface's own text (`not_assignable` has the task people picker's).
  */
 export const PROJECTS_REFUSAL_MESSAGE_KEYS: Readonly<Record<ProjectsRefusalCode, TranslationKey | null>> = {
   not_permitted: "projects.access.refusals.notPermitted",
@@ -33,6 +34,7 @@ export const PROJECTS_REFUSAL_MESSAGE_KEYS: Readonly<Record<ProjectsRefusalCode,
   personal_value: "projects.access.refusals.personalValue",
   external_folder: "projects.access.refusals.externalFolder",
   not_assignable: null,
+  not_own_agent: null,
 };
 
 /**

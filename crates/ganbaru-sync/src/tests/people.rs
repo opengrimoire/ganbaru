@@ -109,7 +109,7 @@ pub(super) fn remove_person(person: &PersonPublicKey) -> Entry {
 /// A DER TLS certificate and its PKCS #8 private key.
 pub(super) type TlsIdentity = (Vec<u8>, Vec<u8>);
 
-/// A fresh self-signed P-256 TLS identity, as handoff pairing creates one: the DER certificate
+/// A fresh self-signed P-256 TLS identity, as pairing creates one: the DER certificate
 /// and the PKCS #8 private key.
 pub(super) fn tls_identity() -> TlsIdentity {
     let key = rcgen::KeyPair::generate().unwrap();
@@ -667,7 +667,7 @@ fn child_root_sql(kind: ScopeKind) -> (String, &'static str) {
 
 /// As [`inheriting_child`], with the child bound under `membership` and its charter rooted at
 /// a row of `kind`.
-async fn bound_child(
+pub(super) async fn bound_child(
     anchor: &mut Replica,
     salt: u8,
     membership: SpaceMembership,

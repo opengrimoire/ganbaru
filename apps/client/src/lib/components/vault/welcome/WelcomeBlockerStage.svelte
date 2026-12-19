@@ -4,15 +4,19 @@
   export const BLOCKER_SCENE_MAX_WIDTH = 920;
   export const BLOCKER_SCENE_MIN_HEIGHT = 400;
   export const BLOCKER_SCENE_MAX_HEIGHT = 600;
+  /** The height of the card each blocker scene shows above its devices, the same on every screen (`h-18`). */
+  export const BLOCKER_HEADER_H = 72;
 </script>
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
 
   /**
    * The layout of the distraction blocker's welcome scenes: a header above a laptop's browser and a phone. A wide canvas
    * shows both devices side by side; a narrow one moves the camera to the device that acts, as `pan` goes from 0 (the
-   * browser) to 1 (the phone).
+   * browser) to 1 (the phone). The devices show the default light or dark theme, not the active one, since they draw other
+   * apps; the header stays in the active theme.
    */
   let {
     width,
@@ -28,7 +32,7 @@
     headerHeight: number;
     pan: number;
     header: Snippet;
-    browser: Snippet;
+    browser: Snippet<[width: number]>;
     phone: Snippet<[width: number, height: number]>;
   } = $props();
 
@@ -50,8 +54,10 @@
   const cameraX = $derived(wide ? 0 : pan * (phoneX - (width - phoneW) / 2));
 </script>
 
-<div class="relative overflow-hidden" style:width={`${width}px`} style:height={`${height}px`}>
-  <div class="absolute inset-x-0 top-0 flex items-center justify-center" style:height={`${headerHeight}px`}>
+<!-- The stage clips only the camera's sideways pan, so a header detail that rises above the drawing, such as the current time's dot, stays whole. -->
+<div class="relative overflow-x-clip" style:width={`${width}px`} style:height={`${height}px`}>
+  <!-- The header hangs from the top, so a card shorter than its strip leaves the slack inside the drawing, not above it. -->
+  <div class="absolute inset-x-0 top-0 flex items-start justify-center" style:height={`${headerHeight}px`}>
     {@render header()}
   </div>
   <div
@@ -61,7 +67,11 @@
     style:width={`${phoneX + phoneW}px`}
     style:transform={`translateX(${-cameraX}px)`}
   >
-    <div class="absolute top-0 left-0" style:width={`${browserW}px`} style:height={`${bodyH}px`}>{@render browser()}</div>
-    <div class="absolute" style:left={`${phoneX}px`} style:top={`${(bodyH - phoneH) / 2}px`}>{@render phone(phoneW, phoneH)}</div>
+    <div class="absolute top-0 left-0" style:width={`${browserW}px`} style:height={`${bodyH}px`}>
+      <DefaultThemePalette class="size-full">{@render browser(browserW)}</DefaultThemePalette>
+    </div>
+    <div class="absolute" style:left={`${phoneX}px`} style:top={`${(bodyH - phoneH) / 2}px`}>
+      <DefaultThemePalette>{@render phone(phoneW, phoneH)}</DefaultThemePalette>
+    </div>
   </div>
 </div>

@@ -1,9 +1,8 @@
 <script lang="ts" module>
-  import type { View } from "$lib/navigation";
-
   /** A tab in a desktop welcome scene's title bar. */
   export interface WelcomeTitleTab {
-    kind: View;
+    /** The place in the Novel project the tab shows, by its name, or null for the Calendar. */
+    place: string | null;
     /** Whether the tab is the one showing. */
     active: boolean;
     /** Whether the pointer is on the tab. */
@@ -18,7 +17,7 @@
   /** A utility button's width and the gap between two, in pixels, as the title bar draws them. */
   const UTILITY_BUTTON_PX = 28;
   const UTILITY_GAP_PX = 2;
-  /** The utilities after the Focus ring: device linking, Quick notes, Music, and Settings. */
+  /** The utilities after the Focus ring: the sync devices control, Quick notes, Music, and Settings. */
   const UTILITIES_AFTER_RING = 4;
 
   /** The Focus ring's size and strokes in the title bar, for a scene that draws a running ring. */
@@ -31,6 +30,7 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Calendar from "@lucide/svelte/icons/calendar";
   import Music from "@lucide/svelte/icons/eighth-notes";
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
@@ -38,16 +38,16 @@
   import StickyNote from "@lucide/svelte/icons/sticky-note";
   import X from "@lucide/svelte/icons/x";
   import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WelcomeTitleIcon from "$lib/components/vault/welcome/WelcomeTitleIcon.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
-  import { workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
 
   /**
    * A desktop welcome scene's title bar, drawn as the title bar draws it: the open tabs and the new tab button, then
-   * the Focus ring, device linking, Quick notes, Music, and Settings. The theme switch is left out, since the welcome
-   * screens do not introduce it. The Calendar's tab carries its name, and a tab in the Novel project carries the
-   * project's name beside its kind's icon.
+   * the Focus ring, the sync devices control, Quick notes, Music, and Settings. The theme switch is left out, since the welcome
+   * screens do not introduce it. A tab in the Novel project carries the project's icon beside the name of its place.
    */
   let {
     height,
@@ -58,6 +58,8 @@
     ringHovered = false,
     ringCursor,
     quickNotesOpen = false,
+    quickNotesHovered = false,
+    quickNotesCursor,
     musicOpen = false,
     musicHovered = false,
     musicCursor,
@@ -76,6 +78,10 @@
     /** The name the scene's pointer finds the Focus ring by. */
     ringCursor?: string;
     quickNotesOpen?: boolean;
+    /** Whether the pointer is on the Quick notes button. */
+    quickNotesHovered?: boolean;
+    /** The name the scene's pointer finds the Quick notes button by. */
+    quickNotesCursor?: string;
     musicOpen?: boolean;
     /** Whether the pointer is on the Music button. */
     musicHovered?: boolean;
@@ -89,8 +95,7 @@
 <div class="flex shrink-0 items-center gap-2 bg-sidebar" style:height={`${height}px`} style:padding-right={`${endPadding}px`}>
   <div class="flex min-w-0 flex-1 items-center gap-0.5 pl-1.5">
     <div class="flex min-w-0 items-center gap-0.5 overflow-hidden">
-      {#each tabs as tab (tab.kind)}
-        {@const Icon = workspaceTabKindIcon(tab.kind)}
+      {#each tabs as tab (tab.place)}
         <span
           data-cursor={tab.cursor}
           data-active={tab.active ? "" : undefined}
@@ -104,9 +109,13 @@
           )}
         >
           <span class="title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
-            <Icon class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
+            {#if tab.place === null}
+              <Calendar class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
+            {:else}
+              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={ICON_SIZE} />
+            {/if}
             <span class="title-tab-label min-w-0 flex-1 truncate text-start">
-              {tab.kind === "calendar" ? workspaceTabKindLabel(tab.kind, t) : t("vaultSetup.projects.project")}
+              {tab.place ?? t("titleBar.tab.calendar")}
             </span>
           </span>
           <span class={cn("title-tab-close mr-1 flex shrink-0 items-center justify-center rounded-sm", tab.active || tab.hovered ? "opacity-70" : "opacity-0")}>
@@ -135,7 +144,7 @@
       {/if}
     </span>
     <WelcomeTitleIcon icon={RefreshCw} />
-    <WelcomeTitleIcon icon={StickyNote} open={quickNotesOpen} />
+    <WelcomeTitleIcon icon={StickyNote} open={quickNotesOpen} hovered={quickNotesHovered} cursor={quickNotesCursor} />
     <WelcomeTitleIcon icon={Music} open={musicOpen} hovered={musicHovered} cursor={musicCursor} />
     <WelcomeTitleIcon icon={Settings} />
   </div>

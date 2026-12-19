@@ -4,10 +4,10 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import AutomaticBackupRows from "$lib/components/vault/AutomaticBackupRows.svelte";
-  import DatabaseRollbacks from "$lib/components/vault/DatabaseRollbacks.svelte";
+  import EarlierData from "$lib/components/vault/EarlierData.svelte";
   import VaultBackupRows from "$lib/components/vault/VaultBackupRows.svelte";
   import VaultLockWarning from "$lib/components/vault/VaultLockWarning.svelte";
-  import VaultHandoffPanel from "$lib/components/vault/handoff/VaultHandoffPanel.svelte";
+  import SyncDevicesPanel from "$lib/components/sync/devices/SyncDevicesPanel.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
@@ -94,7 +94,7 @@
 <div class="flex flex-col gap-6">
   <VaultLockWarning class="px-1 text-[0.8rem]" />
 
-  <VaultHandoffPanel
+  <SyncDevicesPanel
     platform="desktop"
     onActivated={restartApp}
   />
@@ -187,7 +187,7 @@
     <VaultBackupRows platform="desktop" buttonClass={SETTINGS_SECONDARY_BUTTON_CLASS} onRestored={restartApp} />
   </section>
 
-  <DatabaseRollbacks onRestored={restartApp} />
+  <EarlierData onRestored={restartApp} />
 
   {#if error}
     <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>

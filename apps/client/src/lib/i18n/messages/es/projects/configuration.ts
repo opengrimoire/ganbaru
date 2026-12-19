@@ -1,31 +1,51 @@
+import { pluralCategory } from "$lib/i18n/formatters";
 import type { configuration as enConfiguration } from "../../en/projects/configuration";
 import type { MessageShape } from "../../types";
 
 export const configuration = {
+  picture: {
+    edit: (name: string) => `Editar la imagen de ${name}`,
+    pickerTitle: "Elegir una imagen",
+    updateFailed: "No se pudo actualizar la imagen.",
+  },
   settings: {
     title: "Configuración del proyecto",
     close: "Cerrar configuración del proyecto",
+    taskTitle: "Configuración de tareas",
+    taskClose: "Cerrar configuración de tareas",
     save: "Guardar configuración",
     discard: "Descartar configuración",
     identity: "Identidad",
     name: "Nombre del proyecto",
     group: "Grupo",
     lifecycle: "Ciclo de vida",
-    icon: "Icono",
+    picture: "Imagen del proyecto",
     members: {
       heading: "Miembros",
       invite: "Invitar",
+      addPeople: "Agregar personas",
       loading: "Cargando miembros",
-      readFailed: "No se pudo cargar quién tiene acceso a este proyecto",
       loadingGuests: "Cargando invitados",
       guestsFailed: "No se pudo cargar quién tiene acceso a elementos dentro de este proyecto",
       guestItems: (items: string) => `Solo ${items}`,
-      groups: {
-        active: "Tiene acceso",
-        waiting: "Aún no se ha unido",
-        ended: "Acceso terminado",
-        guests: "Invitados",
-      },
+    },
+    agents: {
+      heading: "Agentes",
+      add: "Agregar agentes",
+      empty: "Este proyecto aún no tiene agentes",
+      loading: "Cargando agentes",
+      readFailed: "No se pudieron cargar los agentes de este proyecto",
+      addFailed: "No se pudo agregar el agente",
+      removeFailed: "No se pudo quitar el agente",
+      unavailable: "No disponible",
+      unknownAgent: "Agente desconocido",
+      remove: (agent: string) => `Quitar a ${agent}`,
+      removeTitle: (agent: string) => `¿Quitar a ${agent} de este proyecto?`,
+      removeMessage: (channels: number) =>
+        channels === 0
+          ? "Seguirá nombrado en tareas y páginas como no disponible."
+          : `Saldrá de ${pluralCategory("es", channels) === "one" ? "1 canal" : `${channels} canales`} y seguirá nombrado en tareas y páginas como no disponible.`,
+      removeConfirm: "Quitar",
     },
     workingFolders: {
       title: "Carpetas de trabajo",
@@ -76,9 +96,6 @@ export const configuration = {
       trustGrant: "Confiar en la carpeta",
       trustRevoke: "Revocar confianza",
     },
-    color: "Color",
-    selectIcon: (icon: string) => `Seleccionar icono ${icon}`,
-    selectColor: "Seleccionar color predeterminado de eventos",
     defaults: "Predeterminados de eventos",
     defaultEventName: "Nombre del evento",
     defaultDuration: "Duración",
@@ -164,21 +181,6 @@ export const configuration = {
     active: "Activo",
     hidden: "Oculto",
     archived: "Archivado",
-  },
-  defaults: {
-    routine: "Rutina",
-    learning: "Aprendizaje",
-    reading: "Lectura",
-    eating: "Comer",
-    exercise: "Ejercicio",
-    hygiene: "Higiene",
-    commute: "Traslado",
-    social: "Social",
-    chores: "Quehaceres",
-    leisure: "Ocio",
-    meditate: "Meditar",
-    health: "Salud",
-    sleep: "Dormir",
   },
   priority: {
     low: "Baja",

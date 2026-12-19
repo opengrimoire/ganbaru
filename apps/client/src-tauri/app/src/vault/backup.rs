@@ -17,7 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::Runtime;
 
-pub(super) mod swap_journal;
+pub(crate) mod swap_journal;
 
 /// Swaps `staging` over `target` as a fresh copy of the same vault that is not flagged.
 #[cfg(test)]
@@ -31,7 +31,7 @@ fn replace_vault(staging: &Path, target: &Path) -> Result<(), String> {
 
 /// Creates one consistent whole-vault archive after the caller excludes vault writers.
 #[cfg(desktop)]
-pub(crate) async fn create_handoff_archive(
+pub(crate) async fn create_snapshot_archive(
     vault_root: &Path,
     database_snapshot: &Path,
     archive_path: &Path,
@@ -46,17 +46,17 @@ pub(crate) async fn create_handoff_archive(
 }
 
 /// Extracts and validates a received whole-vault archive in separate staging.
-pub(crate) async fn stage_handoff_archive(
+pub(crate) async fn stage_snapshot_archive(
     archive_path: &Path,
     destination: &Path,
     expected_vault_id: &str,
 ) -> Result<VaultInfo, String> {
     if destination.exists() {
         fs::remove_dir_all(destination)
-            .map_err(|error| format!("remove stale handoff staging: {error}"))?;
+            .map_err(|error| format!("remove stale snapshot staging: {error}"))?;
     }
     match extract_backup_archive(archive_path, destination, Some(expected_vault_id)) {
-        Ok(skipped) => skipped.report("Handoff staging", "outside the vault layout"),
+        Ok(skipped) => skipped.report("Snapshot staging", "outside the vault layout"),
         Err(error) => {
             let _ = fs::remove_dir_all(destination);
             return Err(error);
@@ -241,7 +241,7 @@ fn finish_replacement(target: &Path, rollback: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn android_handoff_staging_path(
+pub(crate) fn android_snapshot_staging_path(
     app: &tauri::AppHandle,
     transfer_id: &str,
 ) -> Result<PathBuf, String> {
@@ -249,11 +249,11 @@ pub(crate) fn android_handoff_staging_path(
     let parent = target
         .parent()
         .ok_or_else(|| "Ganbaru folder has no parent directory".to_string())?;
-    Ok(parent.join(format!(".ganbaru.handoff-{transfer_id}.staging")))
+    Ok(parent.join(format!(".ganbaru.snapshot-{transfer_id}.staging")))
 }
 
 #[cfg(desktop)]
-pub(crate) fn active_handoff_staging_path<R: Runtime>(
+pub(crate) fn active_snapshot_staging_path<R: Runtime>(
     app: &tauri::AppHandle<R>,
     transfer_id: &str,
 ) -> Result<PathBuf, String> {
@@ -261,26 +261,26 @@ pub(crate) fn active_handoff_staging_path<R: Runtime>(
     let parent = target
         .parent()
         .ok_or_else(|| "Ganbaru folder has no parent directory".to_string())?;
-    Ok(handoff_staging_path_in(parent, transfer_id))
+    Ok(snapshot_staging_path_in(parent, transfer_id))
 }
 
 /// Staging folder for a received vault inside `parent`, the folder that will hold the vault, so
 /// activation is a rename on one file system.
 #[cfg(desktop)]
-pub(crate) fn handoff_staging_path_in(parent: &Path, transfer_id: &str) -> PathBuf {
-    parent.join(format!(".ganbaru.handoff-{transfer_id}.staging"))
+pub(crate) fn snapshot_staging_path_in(parent: &Path, transfer_id: &str) -> PathBuf {
+    parent.join(format!(".ganbaru.snapshot-{transfer_id}.staging"))
 }
 
-/// Error returned when the folder chosen for a linked vault already holds files. The webview
+/// Error returned when the folder chosen for a synced vault already holds files. The webview
 /// maps it to a localized message, so the text is stable.
-pub(crate) const LINK_FOLDER_NOT_EMPTY: &str =
-    "the folder chosen for the linked vault is not empty";
+pub(crate) const JOIN_FOLDER_NOT_EMPTY: &str =
+    "the folder chosen for the synced vault is not empty";
 
-/// Error returned when the folder chosen for a linked vault lies inside another vault. The
+/// Error returned when the folder chosen for a synced vault lies inside another vault. The
 /// webview maps it to a localized message, so the text is stable.
 #[cfg(any(test, desktop))]
-pub(crate) const LINK_FOLDER_INSIDE_VAULT: &str =
-    "the folder chosen for the linked vault is inside another vault";
+pub(crate) const JOIN_FOLDER_INSIDE_VAULT: &str =
+    "the folder chosen for the synced vault is inside another vault";
 
 /// Whether `path`, or a folder that holds it, carries a vault marker. Symbolic links in the part
 /// of `path` that exists are resolved first.
@@ -295,7 +295,7 @@ fn lies_inside_vault(path: &Path) -> bool {
         .any(|folder| folder.join(VAULT_MANIFEST_FILE).is_file())
 }
 
-/// Most numbered siblings tried before a first link gives up on a free folder name.
+/// Most numbered siblings tried before a first enrollment gives up on a free folder name.
 #[cfg(any(test, desktop))]
 const MAX_LINK_FOLDER_SUFFIX: u32 = 100;
 
@@ -329,23 +329,23 @@ pub(super) fn vault_folder_name(display_name: &str, fallback: &str) -> String {
     }
 }
 
-/// Chooses the folder a first link on a computer activates the linked vault in. A folder the
+/// Chooses the folder a first enrollment on a computer activates the synced vault in. A folder the
 /// user chose must be missing or empty and must not lie inside another vault. Otherwise the
 /// default platform folder is used while it is missing or empty, and else an empty sibling named
 /// after the vault, numbered when that name is taken. The folder of the vault in use is never
 /// chosen, so it stays untouched. An empty folder holds no vault, so only the folders around it
 /// are checked.
 #[cfg(any(test, desktop))]
-pub(crate) fn resolve_link_folder(
+pub(crate) fn resolve_join_folder(
     chosen: Option<&Path>,
     default: &Path,
     vault_display_name: &str,
 ) -> Result<PathBuf, String> {
     if let Some(chosen) = chosen {
         return if !is_free_folder(chosen) {
-            Err(LINK_FOLDER_NOT_EMPTY.to_string())
+            Err(JOIN_FOLDER_NOT_EMPTY.to_string())
         } else if lies_inside_vault(chosen) {
-            Err(LINK_FOLDER_INSIDE_VAULT.to_string())
+            Err(JOIN_FOLDER_INSIDE_VAULT.to_string())
         } else {
             Ok(chosen.to_path_buf())
         };
@@ -370,7 +370,7 @@ pub(crate) fn resolve_link_folder(
             }
         })
         .find(|candidate| is_free_folder(candidate))
-        .ok_or_else(|| "no free folder is available for the linked vault".to_string())
+        .ok_or_else(|| "no free folder is available for the synced vault".to_string())
 }
 
 /// What happens to a folder that holds another vault when a received vault replaces it. A copy
@@ -378,7 +378,7 @@ pub(crate) fn resolve_link_folder(
 #[derive(Clone, Debug)]
 pub(crate) enum ReplacedVault {
     /// Keep a folder that holds another vault whole beside the vault. Used on computers, where a
-    /// first link moves into its own folder instead.
+    /// first enrollment moves into its own folder instead.
     #[cfg_attr(not(desktop), allow(dead_code))]
     KeepOther,
     /// Write a portable backup of another vault into this folder first, refusing the replacement
@@ -398,7 +398,7 @@ fn replaced_vault_needs_backup(untouched_starter: bool, target: &Path) -> bool {
 
 /// Where a received vault is activated.
 #[derive(Clone, Debug)]
-enum HandoffPlacement {
+enum SnapshotPlacement {
     /// Replaces the folder at `target`.
     Replace {
         target: PathBuf,
@@ -410,7 +410,7 @@ enum HandoffPlacement {
     NewFolder { target: PathBuf },
 }
 
-impl HandoffPlacement {
+impl SnapshotPlacement {
     fn target(&self) -> &Path {
         match self {
             Self::Replace { target, .. } | Self::NewFolder { target } => target,
@@ -420,31 +420,31 @@ impl HandoffPlacement {
 
 /// The folder a received vault replaces: the one Android vault folder.
 #[cfg(target_os = "android")]
-pub(crate) fn handoff_replace_target(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn snapshot_replace_target(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     default_vault_path(app)
 }
 
 /// The folder a received vault replaces: the vault in use.
 #[cfg(desktop)]
-pub(crate) fn handoff_replace_target<R: Runtime>(
+pub(crate) fn snapshot_replace_target<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<PathBuf, String> {
     super::active_vault_path(app)
 }
 
 #[cfg(target_os = "android")]
-pub(crate) async fn activate_android_handoff(
+pub(crate) async fn activate_android_snapshot(
     app: &tauri::AppHandle,
     staging: &Path,
     transfer_id: &str,
     expected_vault_id: &str,
     previous: ReplacedVault,
 ) -> Result<VaultInfo, String> {
-    let target = handoff_replace_target(app)?;
-    activate_handoff_at_path(
+    let target = snapshot_replace_target(app)?;
+    activate_snapshot_at_path(
         app,
         staging,
-        HandoffPlacement::Replace { target, previous },
+        SnapshotPlacement::Replace { target, previous },
         transfer_id,
         expected_vault_id,
     )
@@ -452,18 +452,18 @@ pub(crate) async fn activate_android_handoff(
 }
 
 #[cfg(desktop)]
-pub(crate) async fn activate_active_handoff<R: Runtime>(
+pub(crate) async fn activate_active_snapshot<R: Runtime>(
     app: &tauri::AppHandle<R>,
     staging: &Path,
     transfer_id: &str,
     expected_vault_id: &str,
     previous: ReplacedVault,
 ) -> Result<VaultInfo, String> {
-    let target = handoff_replace_target(app)?;
-    activate_handoff_at_path(
+    let target = snapshot_replace_target(app)?;
+    activate_snapshot_at_path(
         app,
         staging,
-        HandoffPlacement::Replace { target, previous },
+        SnapshotPlacement::Replace { target, previous },
         transfer_id,
         expected_vault_id,
     )
@@ -473,24 +473,24 @@ pub(crate) async fn activate_active_handoff<R: Runtime>(
 /// Activates a received vault in `target`, a missing or empty folder, and makes it the vault in
 /// use. The previous vault folder is not touched and stays in the vault picker.
 #[cfg(desktop)]
-pub(crate) async fn activate_handoff_in_new_folder<R: Runtime>(
+pub(crate) async fn activate_snapshot_in_new_folder<R: Runtime>(
     app: &tauri::AppHandle<R>,
     staging: &Path,
     target: PathBuf,
     transfer_id: &str,
     expected_vault_id: &str,
 ) -> Result<VaultInfo, String> {
-    activate_handoff_at_path(
+    activate_snapshot_at_path(
         app,
         staging,
-        HandoffPlacement::NewFolder { target },
+        SnapshotPlacement::NewFolder { target },
         transfer_id,
         expected_vault_id,
     )
     .await
 }
 
-/// What an interrupted handoff activation left on disk, read after the swap journal of its
+/// What an interrupted snapshot activation left on disk, read after the swap journal of its
 /// target is recovered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActivationDisk {
@@ -506,7 +506,7 @@ pub(crate) struct ActivationDisk {
 
 /// Recovers the swap of `target` and reports what the activation of the copy staged at
 /// `staging` left there. Recovery only ever moves folders its swap journal names.
-pub(crate) fn observe_handoff_activation<R: Runtime>(
+pub(crate) fn observe_snapshot_activation<R: Runtime>(
     app: &tauri::AppHandle<R>,
     target: &Path,
     staging: &Path,
@@ -540,14 +540,14 @@ pub(crate) fn observe_activation_at(
 /// Makes the received vault `vault_id` in `target`, which an interrupted activation moved into
 /// place, the vault in use.
 #[cfg(desktop)]
-pub(crate) async fn select_activated_handoff<R: Runtime>(
+pub(crate) async fn select_activated_snapshot<R: Runtime>(
     app: &tauri::AppHandle<R>,
     target: &Path,
     vault_id: &str,
 ) -> Result<(), String> {
     let info = vault_info_from_path(target)?;
     if info.vault_id != vault_id {
-        return Err("activated handoff belongs to a different vault".to_string());
+        return Err("activated snapshot belongs to a different vault".to_string());
     }
     let quiescence = super::quiescence::begin_snapshot_quiescence(app).await?;
     let selected = select_quiesced_vault(app, &info, &quiescence);
@@ -567,14 +567,14 @@ fn replaces_independent_vault(target: &Path, vault_id: &str) -> bool {
     target.exists() && !holds_vault(target, vault_id)
 }
 
-/// Activates the staged handoff at `placement`. A folder that holds any vault other than
+/// Activates the staged snapshot at `placement`. A folder that holds any vault other than
 /// `expected_vault_id` is deleted only after its replacement policy wrote a backup of it, or when
 /// it is the untouched Android starter; otherwise it is kept whole beside the vault, whatever the
 /// caller asked.
-async fn activate_handoff_at_path<R: Runtime>(
+async fn activate_snapshot_at_path<R: Runtime>(
     app: &tauri::AppHandle<R>,
     staging: &Path,
-    placement: HandoffPlacement,
+    placement: SnapshotPlacement,
     transfer_id: &str,
     expected_vault_id: &str,
 ) -> Result<VaultInfo, String> {
@@ -604,7 +604,7 @@ async fn activate_handoff_at_path<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(desktop)]
         if super::active_vault_path(&activation_app)? != expected_active {
-            return Err("active vault changed while preparing handoff activation".to_string());
+            return Err("active vault changed while preparing snapshot activation".to_string());
         }
         if staging.exists() {
             super::vault_lock::process_vault_lock().replace_with(&staging, &target, || {
@@ -613,7 +613,7 @@ async fn activate_handoff_at_path<R: Runtime>(
         }
         let info = vault_info_from_path(&target)?;
         if info.vault_id != expected_vault_id {
-            return Err("activated handoff belongs to a different vault".to_string());
+            return Err("activated snapshot belongs to a different vault".to_string());
         }
         select_quiesced_vault(&activation_app, &info, &quiescence)?;
         quiescence.finish()?;
@@ -630,7 +630,7 @@ async fn activate_handoff_at_path<R: Runtime>(
         Ok(info)
     })
     .await
-    .map_err(|error| format!("handoff activation worker failed: {error}"))?
+    .map_err(|error| format!("snapshot activation worker failed: {error}"))?
 }
 
 /// Deletes the replaced vault folder `replaced` only after the activated vault at `target` and
@@ -662,26 +662,26 @@ enum Swap {
 
 /// Decides the swap for `placement` before any folder changes.
 fn plan_swap(
-    placement: &HandoffPlacement,
+    placement: &SnapshotPlacement,
     parent: &Path,
     staging: &Path,
     transfer_id: &str,
     expected_vault_id: &str,
 ) -> Result<Swap, String> {
     let (target, previous) = match placement {
-        HandoffPlacement::NewFolder { target } => {
+        SnapshotPlacement::NewFolder { target } => {
             return if is_free_folder(target) {
                 Ok(Swap::IntoNewFolder)
             } else {
-                Err(LINK_FOLDER_NOT_EMPTY.to_string())
+                Err(JOIN_FOLDER_NOT_EMPTY.to_string())
             };
         }
-        HandoffPlacement::Replace { target, previous } => (target, previous),
+        SnapshotPlacement::Replace { target, previous } => (target, previous),
     };
     if !replaces_independent_vault(target, expected_vault_id) {
         return Ok(Swap::Refresh);
     }
-    let folder = preserved_handoff_path(parent, target, transfer_id);
+    let folder = preserved_snapshot_path(parent, target, transfer_id);
     if folder.exists() && staging.exists() {
         return Err(swap_journal::SWAP_RECOVERY_PENDING.to_string());
     }
@@ -710,10 +710,10 @@ fn run_swap(swap: &Swap, staging: &Path, target: &Path, flagged: bool) -> Result
 async fn prepare_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
     staging: &Path,
-    placement: &HandoffPlacement,
+    placement: &SnapshotPlacement,
     expected_vault_id: &str,
 ) -> Result<(), String> {
-    let HandoffPlacement::Replace { target, previous } = placement else {
+    let SnapshotPlacement::Replace { target, previous } = placement else {
         return Ok(());
     };
     carry_forward_local_changes(app, staging, target, expected_vault_id).await?;
@@ -739,9 +739,9 @@ async fn prepare_replacement<R: Runtime>(
 pub(super) fn move_into_new_folder(staging: &Path, target: &Path) -> Result<(), String> {
     if target.exists() {
         fs::remove_dir(target)
-            .map_err(|error| format!("prepare the linked vault folder: {error}"))?;
+            .map_err(|error| format!("prepare the synced vault folder: {error}"))?;
     }
-    fs::rename(staging, target).map_err(|error| format!("activate the linked vault: {error}"))
+    fs::rename(staging, target).map_err(|error| format!("activate the synced vault: {error}"))
 }
 
 /// Carries this device's synced changes, device state, and local managed assets into the staged
@@ -847,7 +847,7 @@ mod failpoints {
     }
 }
 
-fn preserved_handoff_path(parent: &Path, target: &Path, transfer_id: &str) -> PathBuf {
+fn preserved_snapshot_path(parent: &Path, target: &Path, transfer_id: &str) -> PathBuf {
     #[cfg(desktop)]
     {
         let folder_name = target
@@ -855,12 +855,12 @@ fn preserved_handoff_path(parent: &Path, target: &Path, transfer_id: &str) -> Pa
             .and_then(|name| name.to_str())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or("Ganbaru");
-        parent.join(format!("{folder_name} before linking {transfer_id}"))
+        parent.join(format!("{folder_name} before joining {transfer_id}"))
     }
     #[cfg(mobile)]
     {
         let _ = target;
-        parent.join(format!(".ganbaru.handoff-previous-{transfer_id}"))
+        parent.join(format!(".ganbaru.snapshot-previous-{transfer_id}"))
     }
 }
 
@@ -948,11 +948,11 @@ mod tests {
     #[test]
     fn first_link_preserves_desktop_data_in_a_visible_sibling_folder() {
         let parent = Path::new("/documents");
-        let preserved = preserved_handoff_path(parent, &parent.join("Ganbaru"), "transfer-123");
+        let preserved = preserved_snapshot_path(parent, &parent.join("Ganbaru"), "transfer-123");
 
         assert_eq!(
             preserved,
-            parent.join("Ganbaru before linking transfer-123")
+            parent.join("Ganbaru before joining transfer-123")
         );
     }
 
@@ -960,15 +960,15 @@ mod tests {
     fn replaced_folder_is_independent_only_when_it_holds_another_or_unreadable_vault() {
         let parent = unique_test_path("independent");
         let target = parent.join("Ganbaru");
-        assert!(!replaces_independent_vault(&target, "vault-linked"));
+        assert!(!replaces_independent_vault(&target, "vault-enrolled"));
 
         fs::create_dir_all(&target).unwrap();
-        let linked = crate::vault::initialize_vault(&target).unwrap();
-        assert!(!replaces_independent_vault(&target, &linked.vault_id));
+        let enrolled = crate::vault::initialize_vault(&target).unwrap();
+        assert!(!replaces_independent_vault(&target, &enrolled.vault_id));
         assert!(replaces_independent_vault(&target, "vault-other"));
 
         fs::write(target.join("vault.json"), "invalid json").unwrap();
-        assert!(replaces_independent_vault(&target, &linked.vault_id));
+        assert!(replaces_independent_vault(&target, &enrolled.vault_id));
         let _ = fs::remove_dir_all(parent);
     }
 
@@ -983,29 +983,29 @@ mod tests {
 
     #[test]
     fn link_folder_uses_the_default_when_free_and_an_empty_named_sibling_otherwise() {
-        let parent = unique_test_path("link-folder");
+        let parent = unique_test_path("join-folder");
         let default = parent.join("Ganbaru");
         assert_eq!(
-            resolve_link_folder(None, &default, "Home").unwrap(),
+            resolve_join_folder(None, &default, "Home").unwrap(),
             default
         );
 
         fs::create_dir_all(&default).unwrap();
         assert_eq!(
-            resolve_link_folder(None, &default, "Home").unwrap(),
+            resolve_join_folder(None, &default, "Home").unwrap(),
             default
         );
 
         fs::write(default.join("vault.json"), "{}").unwrap();
         assert_eq!(
-            resolve_link_folder(None, &default, "Home").unwrap(),
+            resolve_join_folder(None, &default, "Home").unwrap(),
             parent.join("Home")
         );
 
         fs::create_dir_all(parent.join("Home")).unwrap();
         fs::write(parent.join("Home").join("note.md"), "kept").unwrap();
         assert_eq!(
-            resolve_link_folder(None, &default, "Home").unwrap(),
+            resolve_join_folder(None, &default, "Home").unwrap(),
             parent.join("Home 2")
         );
         assert_eq!(
@@ -1017,44 +1017,44 @@ mod tests {
 
     #[test]
     fn chosen_link_folder_must_be_missing_or_empty() {
-        let parent = unique_test_path("chosen-link-folder");
+        let parent = unique_test_path("chosen-join-folder");
         let default = parent.join("Ganbaru");
         let chosen = parent.join("Elsewhere");
         assert_eq!(
-            resolve_link_folder(Some(&chosen), &default, "Home").unwrap(),
+            resolve_join_folder(Some(&chosen), &default, "Home").unwrap(),
             chosen
         );
 
         fs::create_dir_all(&chosen).unwrap();
         fs::write(chosen.join("file.txt"), "busy").unwrap();
         assert_eq!(
-            resolve_link_folder(Some(&chosen), &default, "Home").unwrap_err(),
-            LINK_FOLDER_NOT_EMPTY
+            resolve_join_folder(Some(&chosen), &default, "Home").unwrap_err(),
+            JOIN_FOLDER_NOT_EMPTY
         );
         let _ = fs::remove_dir_all(parent);
     }
 
     #[test]
     fn chosen_link_folder_must_not_lie_inside_another_vault() {
-        let parent = unique_test_path("link-folder-inside-vault");
+        let parent = unique_test_path("join-folder-inside-vault");
         let default = parent.join("Ganbaru");
         let vault = parent.join("Vault");
         fs::create_dir_all(&vault).unwrap();
         crate::vault::initialize_vault(&vault).unwrap();
 
-        let empty_inside = vault.join("projects").join("Linked");
+        let empty_inside = vault.join("projects").join("Joined");
         fs::create_dir_all(&empty_inside).unwrap();
-        for chosen in [empty_inside, vault.join("missing").join("Linked")] {
+        for chosen in [empty_inside, vault.join("missing").join("Joined")] {
             assert_eq!(
-                resolve_link_folder(Some(&chosen), &default, "Home").unwrap_err(),
-                LINK_FOLDER_INSIDE_VAULT,
+                resolve_join_folder(Some(&chosen), &default, "Home").unwrap_err(),
+                JOIN_FOLDER_INSIDE_VAULT,
                 "{}",
                 chosen.display()
             );
         }
         let beside = parent.join("Beside");
         assert_eq!(
-            resolve_link_folder(Some(&beside), &default, "Home").unwrap(),
+            resolve_join_folder(Some(&beside), &default, "Home").unwrap(),
             beside
         );
         let _ = fs::remove_dir_all(parent);
@@ -1063,21 +1063,21 @@ mod tests {
     #[test]
     fn new_folder_placement_refuses_a_folder_that_gained_files() {
         let parent = unique_test_path("new-folder-swap");
-        let target = parent.join("Linked");
+        let target = parent.join("Joined");
         let staging = parent.join("staging");
-        let placement = HandoffPlacement::NewFolder {
+        let placement = SnapshotPlacement::NewFolder {
             target: target.clone(),
         };
         assert!(matches!(
-            plan_swap(&placement, &parent, &staging, "t1", "vault-linked").unwrap(),
+            plan_swap(&placement, &parent, &staging, "t1", "vault-enrolled").unwrap(),
             Swap::IntoNewFolder
         ));
 
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("file.txt"), "busy").unwrap();
         assert_eq!(
-            plan_swap(&placement, &parent, &staging, "t1", "vault-linked").unwrap_err(),
-            LINK_FOLDER_NOT_EMPTY
+            plan_swap(&placement, &parent, &staging, "t1", "vault-enrolled").unwrap_err(),
+            JOIN_FOLDER_NOT_EMPTY
         );
         let _ = fs::remove_dir_all(parent);
     }
@@ -1090,11 +1090,11 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         crate::vault::initialize_vault(&target).unwrap();
         let discards = |previous: ReplacedVault| {
-            let placement = HandoffPlacement::Replace {
+            let placement = SnapshotPlacement::Replace {
                 target: target.clone(),
                 previous,
             };
-            match plan_swap(&placement, &parent, &staging, "t1", "vault-linked").unwrap() {
+            match plan_swap(&placement, &parent, &staging, "t1", "vault-enrolled").unwrap() {
                 Swap::Preserve { discard, .. } => discard,
                 swap => panic!("another vault is always preserved, not {swap:?}"),
             }
@@ -1154,7 +1154,7 @@ mod tests {
     }
 
     fn test_manifest(vault_id: &str) -> Vec<u8> {
-        format!(r#"{{"app":"ganbaru","schemaVersion":2,"vaultId":"{vault_id}","displayName":"Vault","createdAt":"2026-10-20T00:00:00Z","hasData":true}}"#).into_bytes()
+        format!(r#"{{"app":"ganbaru","schemaVersion":1,"vaultId":"{vault_id}","displayName":"Vault","createdAt":"2026-10-20T00:00:00Z","hasData":true}}"#).into_bytes()
     }
 
     #[test]
@@ -1321,7 +1321,7 @@ mod tests {
         let target = parent.join("receiver");
         let rollback = parent.join("rollback");
         let snapshot = parent.join("snapshot.sqlite");
-        let archive_path = parent.join("handoff.zip");
+        let archive_path = parent.join("snapshot.zip");
         let marker = parent.join("git-hook-ran");
         let hook = parent.join("hook.sh");
         fs::create_dir_all(&source).unwrap();
@@ -1373,7 +1373,7 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, contents).unwrap();
         }
-        create_handoff_archive(&source, &snapshot, &archive_path)
+        create_snapshot_archive(&source, &snapshot, &archive_path)
             .await
             .unwrap();
         let mut archive = ZipArchive::new(fs::File::open(&archive_path).unwrap()).unwrap();
@@ -1422,7 +1422,7 @@ mod tests {
         fs::write(target.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
         fs::write(target.join(format!("{APP_SQLITE_FILE}-wal")), b"stale wal").unwrap();
 
-        let info = stage_handoff_archive(&archive_path, &staging, &source_info.vault_id)
+        let info = stage_snapshot_archive(&archive_path, &staging, &source_info.vault_id)
             .await
             .unwrap();
         assert_eq!(info.vault_id, source_info.vault_id);
@@ -1472,7 +1472,7 @@ mod tests {
         let staging = parent.join("staging");
         let target = parent.join("receiver");
         let snapshot = parent.join("snapshot.sqlite");
-        let archive_path = parent.join("handoff.ganbaru-backup");
+        let archive_path = parent.join("snapshot.ganbaru-backup");
         fs::create_dir_all(&source).unwrap();
         let source_info = initialize_migrated_vault(&source).await;
 
@@ -1481,27 +1481,30 @@ mod tests {
             .connect_path(database_path(&source))
             .await
             .unwrap();
+        ganbaru_db::test_support::insert_test_project(&source_pool, "project-learning", "Learning")
+            .await
+            .unwrap();
         for statement in [
-            "INSERT INTO calendar_events (id, title, start_time, end_time) VALUES ('handoff-calendar', 'Portable calendar', '2026-09-14T09:00:00Z', '2026-09-14T10:00:00Z')",
-            "INSERT INTO calendar_event_alarms (id, event_id, trigger_value) VALUES ('handoff-alarm', 'handoff-calendar', '-PT10M')",
-            "INSERT INTO calendar_event_pomodoro_configs (event_id, rhythm_kind, rhythm_source, preset_key) VALUES ('handoff-calendar', 'count', 'preset', 'balanced')",
-            "INSERT INTO pomodoro_runs (id, event_id, original_event_id, event_date, planned_start, planned_end, started_at, ended_at, end_reason, rhythm_kind, rhythm_source, preset_key, last_heartbeat) VALUES ('handoff-run', 'handoff-calendar', 'handoff-calendar', '2026-09-14', '2026-09-14T09:00:00Z', '2026-09-14T10:00:00Z', '2026-09-14T09:00:00Z', '2026-09-14T09:45:00Z', 'completed', 'count', 'preset', 'balanced', '2026-09-14T09:45:00Z')",
-            "INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key) VALUES ('handoff-task', 'project-routine-learning', 'section-routine-learning-general', 'status-routine-learning-todo', 'Portable project task', 'a1', 'a1')",
-            "INSERT INTO notes_pages (id, parent_type, title) VALUES ('handoff-note', 'workspace', 'Portable note')",
-            "INSERT INTO chat_conversations (id, project_id, conversation_kind, last_activity_at, created_at, updated_at) VALUES ('handoff-conversation', 'project-routine-learning', 'channel', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
-            "INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at) VALUES ('handoff-channel', 'project-routine-learning', 'handoff-conversation', 'Portable chat', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
-            "INSERT INTO quick_notes (id, title, body_plain_text, order_key) VALUES ('handoff-quick-note', 'Portable quick note', 'Portable quick-note body', 'a0')",
-            "INSERT INTO themes (id, display_name, blend_canvas, seed_blend_canvas, derivation_engine_version, created_at_ms, updated_at_ms, icon_label, seed_icon_label) VALUES ('handoff-theme', 'Portable theme', '{}', '{}', 1, 1, 1, 'dark', 'dark')",
-            "INSERT INTO distractions_usage_samples (id, source_type, source_key, display_name, started_at_ms, elapsed_seconds, local_date, created_at_ms) VALUES ('handoff-usage', 'mobile-app', 'app.example', 'Portable usage', 1, 45, '2026-09-14', 1)",
-            "INSERT INTO music_playlists (id, name, order_key, created_at_ms, updated_at_ms) VALUES ('handoff-playlist', 'Portable playlist', 'a0', 1, 1)",
-            "INSERT INTO music_library_items (id, identity_key, source_kind, original_title, discovered_at_ms, updated_at_ms) VALUES ('handoff-track', 'local:portable-track', 'local-file', 'Portable track', 1, 1)",
-            "INSERT INTO music_playlist_memberships (id, playlist_id, item_id, order_key, created_at_ms, updated_at_ms) VALUES ('handoff-membership', 'handoff-playlist', 'handoff-track', 'a0', 1, 1)",
+            "INSERT INTO calendar_events (id, title, start_time, end_time) VALUES ('snapshot-calendar', 'Portable calendar', '2026-09-14T09:00:00Z', '2026-09-14T10:00:00Z')",
+            "INSERT INTO calendar_event_alarms (id, event_id, trigger_value) VALUES ('snapshot-alarm', 'snapshot-calendar', '-PT10M')",
+            "INSERT INTO calendar_event_pomodoro_configs (event_id, rhythm_kind, rhythm_source, preset_key) VALUES ('snapshot-calendar', 'count', 'preset', 'balanced')",
+            "INSERT INTO pomodoro_runs (id, event_id, original_event_id, event_date, planned_start, planned_end, started_at, ended_at, end_reason, rhythm_kind, rhythm_source, preset_key, last_heartbeat) VALUES ('snapshot-run', 'snapshot-calendar', 'snapshot-calendar', '2026-09-14', '2026-09-14T09:00:00Z', '2026-09-14T10:00:00Z', '2026-09-14T09:00:00Z', '2026-09-14T09:45:00Z', 'completed', 'count', 'preset', 'balanced', '2026-09-14T09:45:00Z')",
+            "INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key) VALUES ('snapshot-task', 'project-learning', 'section-project-learning', 'status-project-learning-todo', 'Portable project task', 'a1', 'a1')",
+            "INSERT INTO notes_pages (id, parent_type, title) VALUES ('snapshot-note', 'workspace', 'Portable note')",
+            "INSERT INTO chat_conversations (id, project_id, conversation_kind, last_activity_at, created_at, updated_at) VALUES ('snapshot-conversation', 'project-learning', 'channel', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
+            "INSERT INTO chat_channels (id, project_id, conversation_id, name, created_at, updated_at) VALUES ('snapshot-channel', 'project-learning', 'snapshot-conversation', 'Portable chat', '2026-09-14T09:00:00Z', '2026-09-14T09:00:00Z')",
+            "INSERT INTO quick_notes (id, title, body_plain_text, order_key) VALUES ('snapshot-quick-note', 'Portable quick note', 'Portable quick-note body', 'a0')",
+            "INSERT INTO themes (id, display_name, blend_canvas, seed_blend_canvas, derivation_engine_version, created_at_ms, updated_at_ms, icon_label, seed_icon_label) VALUES ('snapshot-theme', 'Portable theme', '{}', '{}', 1, 1, 1, 'dark', 'dark')",
+            "INSERT INTO distractions_usage_samples (id, source_type, source_key, display_name, started_at_ms, elapsed_seconds, local_date, created_at_ms) VALUES ('snapshot-usage', 'mobile-app', 'app.example', 'Portable usage', 1, 45, '2026-09-14', 1)",
+            "INSERT INTO music_playlists (id, name, order_key, created_at_ms, updated_at_ms) VALUES ('snapshot-playlist', 'Portable playlist', 'a0', 1, 1)",
+            "INSERT INTO music_library_items (id, identity_key, source_kind, original_title, discovered_at_ms, updated_at_ms) VALUES ('snapshot-track', 'local:portable-track', 'local-file', 'Portable track', 1, 1)",
+            "INSERT INTO music_playlist_memberships (id, playlist_id, item_id, order_key, created_at_ms, updated_at_ms) VALUES ('snapshot-membership', 'snapshot-playlist', 'snapshot-track', 'a0', 1, 1)",
         ] {
             sqlx::query(statement).execute(&source_pool).await.unwrap();
         }
         fs::write(
             source.join("config.json"),
-            br#"{"preferences":{"language":"es"},"theme":"handoff-theme"}"#,
+            br#"{"preferences":{"language":"es"},"theme":"snapshot-theme"}"#,
         )
         .unwrap();
         let managed_files = [
@@ -1515,7 +1518,7 @@ mod tests {
             ),
             ("assets/project-icons/icon.txt", b"project icon".as_slice()),
             (
-                "projects/project-routine-learning/brief.md",
+                "projects/project-learning/brief.md",
                 b"project document".as_slice(),
             ),
         ];
@@ -1567,23 +1570,23 @@ mod tests {
             .await
             .unwrap();
         for (table, key, identifier) in [
-            ("calendar_events", "id", "handoff-calendar"),
-            ("calendar_event_alarms", "id", "handoff-alarm"),
+            ("calendar_events", "id", "snapshot-calendar"),
+            ("calendar_event_alarms", "id", "snapshot-alarm"),
             (
                 "calendar_event_pomodoro_configs",
                 "event_id",
-                "handoff-calendar",
+                "snapshot-calendar",
             ),
-            ("pomodoro_runs", "id", "handoff-run"),
-            ("project_tasks", "id", "handoff-task"),
-            ("notes_pages", "id", "handoff-note"),
-            ("chat_channels", "id", "handoff-channel"),
-            ("quick_notes", "id", "handoff-quick-note"),
-            ("themes", "id", "handoff-theme"),
-            ("distractions_usage_samples", "id", "handoff-usage"),
-            ("music_playlists", "id", "handoff-playlist"),
-            ("music_library_items", "id", "handoff-track"),
-            ("music_playlist_memberships", "id", "handoff-membership"),
+            ("pomodoro_runs", "id", "snapshot-run"),
+            ("project_tasks", "id", "snapshot-task"),
+            ("notes_pages", "id", "snapshot-note"),
+            ("chat_channels", "id", "snapshot-channel"),
+            ("quick_notes", "id", "snapshot-quick-note"),
+            ("themes", "id", "snapshot-theme"),
+            ("distractions_usage_samples", "id", "snapshot-usage"),
+            ("music_playlists", "id", "snapshot-playlist"),
+            ("music_library_items", "id", "snapshot-track"),
+            ("music_playlist_memberships", "id", "snapshot-membership"),
         ] {
             let query = format!("SELECT COUNT(*) FROM {table} WHERE {key} = ?");
             let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query.as_str()))
@@ -1631,21 +1634,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_vault_copy_activates_and_a_fresh_copy_replaces_it() {
-        let parent = unique_test_path("desktop-android-handoff");
+        let parent = unique_test_path("desktop-android-snapshot");
         let source = parent.join("desktop");
         let first_staging = parent.join("first-staging");
         let first_target = parent.join("first-target");
         let refresh_staging = parent.join("refresh-staging");
         let refresh_target = parent.join("refresh-target");
         let snapshot = parent.join("snapshot.sqlite");
-        let archive = parent.join("handoff.zip");
+        let archive = parent.join("snapshot.zip");
         let refresh_snapshot = parent.join("refresh-snapshot.sqlite");
         let refresh_archive = parent.join("refresh.zip");
         fs::create_dir_all(&source).unwrap();
         let source_info = initialize_migrated_vault(&source).await;
         let registry = ganbaru_db::DatabasePoolRegistry::default();
         let pool = registry.connect_path(database_path(&source)).await.unwrap();
-        sqlx::query("INSERT INTO notes_link_facts_state (key, value) VALUES ('handoff_h04_probe', 'desktop')")
+        sqlx::query("INSERT INTO notes_link_facts_state (key, value) VALUES ('snapshot_h04_probe', 'desktop')")
             .execute(&pool)
             .await
             .unwrap();
@@ -1654,10 +1657,10 @@ mod tests {
         fs::write(&asset, b"desktop asset").unwrap();
         registry.close_all().await.unwrap();
 
-        create_handoff_archive(&source, &snapshot, &archive)
+        create_snapshot_archive(&source, &snapshot, &archive)
             .await
             .unwrap();
-        stage_handoff_archive(&archive, &first_staging, &source_info.vault_id)
+        stage_snapshot_archive(&archive, &first_staging, &source_info.vault_id)
             .await
             .unwrap();
 
@@ -1666,18 +1669,18 @@ mod tests {
             fs::read(first_target.join("assets/notes/files/h04.txt")).unwrap(),
             b"desktop asset"
         );
-        let linked = ganbaru_db::DatabasePoolRegistry::default();
-        let linked_pool = linked
+        let enrolled = ganbaru_db::DatabasePoolRegistry::default();
+        let enrolled_pool = enrolled
             .connect_path(database_path(&first_target))
             .await
             .unwrap();
-        ganbaru_pomodoro::focus_read_execution_snapshot(&linked_pool, 0)
+        ganbaru_pomodoro::focus_read_execution_snapshot(&enrolled_pool, 0)
             .await
             .unwrap();
-        linked.close_all().await.unwrap();
+        enrolled.close_all().await.unwrap();
 
         let initial_staging = parent.join("initial-refresh-staging");
-        stage_handoff_archive(&archive, &initial_staging, &source_info.vault_id)
+        stage_snapshot_archive(&archive, &initial_staging, &source_info.vault_id)
             .await
             .unwrap();
         replace_vault(&initial_staging, &refresh_target).unwrap();
@@ -1688,17 +1691,17 @@ mod tests {
             .await
             .unwrap();
         sqlx::query(
-            "UPDATE notes_link_facts_state SET value = 'refreshed' WHERE key = 'handoff_h04_probe'",
+            "UPDATE notes_link_facts_state SET value = 'refreshed' WHERE key = 'snapshot_h04_probe'",
         )
         .execute(&source_pool)
         .await
         .unwrap();
         source_registry.close_all().await.unwrap();
         fs::write(&asset, b"refreshed asset").unwrap();
-        create_handoff_archive(&source, &refresh_snapshot, &refresh_archive)
+        create_snapshot_archive(&source, &refresh_snapshot, &refresh_archive)
             .await
             .unwrap();
-        stage_handoff_archive(&refresh_archive, &refresh_staging, &source_info.vault_id)
+        stage_snapshot_archive(&refresh_archive, &refresh_staging, &source_info.vault_id)
             .await
             .unwrap();
         replace_vault(&refresh_staging, &refresh_target).unwrap();
@@ -1713,7 +1716,7 @@ mod tests {
             .await
             .unwrap();
         let value: String = sqlx::query_scalar(
-            "SELECT value FROM notes_link_facts_state WHERE key = 'handoff_h04_probe'",
+            "SELECT value FROM notes_link_facts_state WHERE key = 'snapshot_h04_probe'",
         )
         .fetch_one(&restored_pool)
         .await
@@ -1734,7 +1737,7 @@ mod tests {
         let info = initialize_migrated_vault(&source).await;
         let registry = ganbaru_db::DatabasePoolRegistry::default();
         let pool = registry.connect_path(database_path(&source)).await.unwrap();
-        sqlx::query("INSERT INTO notes_link_facts_state (key, value) VALUES ('handoff_h05_probe', 'android edit')")
+        sqlx::query("INSERT INTO notes_link_facts_state (key, value) VALUES ('snapshot_h05_probe', 'android edit')")
             .execute(&pool)
             .await
             .unwrap();
@@ -1745,10 +1748,10 @@ mod tests {
 
         let refresh_snapshot = parent.join("refresh.sqlite");
         let refresh_archive = parent.join("refresh.zip");
-        create_handoff_archive(&source, &refresh_snapshot, &refresh_archive)
+        create_snapshot_archive(&source, &refresh_snapshot, &refresh_archive)
             .await
             .unwrap();
-        stage_handoff_archive(&refresh_archive, &refresh_staging, &info.vault_id)
+        stage_snapshot_archive(&refresh_archive, &refresh_staging, &info.vault_id)
             .await
             .unwrap();
         replace_vault(&refresh_staging, &desktop).unwrap();
@@ -1758,17 +1761,17 @@ mod tests {
             .connect_path(database_path(&source))
             .await
             .unwrap();
-        sqlx::query("UPDATE notes_link_facts_state SET value = 'returned edit' WHERE key = 'handoff_h05_probe'")
+        sqlx::query("UPDATE notes_link_facts_state SET value = 'returned edit' WHERE key = 'snapshot_h05_probe'")
             .execute(&source_pool)
             .await
             .unwrap();
         source_registry.close_all().await.unwrap();
         let return_snapshot = parent.join("return.sqlite");
         let return_archive = parent.join("return.zip");
-        create_handoff_archive(&source, &return_snapshot, &return_archive)
+        create_snapshot_archive(&source, &return_snapshot, &return_archive)
             .await
             .unwrap();
-        stage_handoff_archive(&return_archive, &return_staging, &info.vault_id)
+        stage_snapshot_archive(&return_archive, &return_staging, &info.vault_id)
             .await
             .unwrap();
 
@@ -1783,7 +1786,7 @@ mod tests {
             .await
             .unwrap();
         let value: String = sqlx::query_scalar(
-            "SELECT value FROM notes_link_facts_state WHERE key = 'handoff_h05_probe'",
+            "SELECT value FROM notes_link_facts_state WHERE key = 'snapshot_h05_probe'",
         )
         .fetch_one(&restored_pool)
         .await
@@ -1856,7 +1859,7 @@ mod retention_tests {
         fs::create_dir_all(&target).unwrap();
         crate::vault::initialize_vault(&target).unwrap();
         write_marker(&target, PREVIOUS_MARKER).await;
-        let staging = parent.join(".ganbaru.handoff-transfer.staging");
+        let staging = parent.join(".ganbaru.snapshot-transfer.staging");
         fs::create_dir_all(&staging).unwrap();
         fs::copy(
             target.join(VAULT_MANIFEST_FILE),
@@ -2029,7 +2032,7 @@ mod retention_tests {
             &target.join(VAULT_MANIFEST_FILE),
         )
         .await;
-        let placement = HandoffPlacement::Replace {
+        let placement = SnapshotPlacement::Replace {
             target: target.clone(),
             previous: ReplacedVault::KeepOther,
         };
@@ -2053,7 +2056,7 @@ mod retention_tests {
         let parent = unique_parent("swap-refresh");
         let (target, staging) = same_vault_pair(&parent).await;
         let vault_id = vault_info_from_path(&target).unwrap().vault_id;
-        let placement = HandoffPlacement::Replace {
+        let placement = SnapshotPlacement::Replace {
             target: target.clone(),
             previous: ReplacedVault::KeepOther,
         };
@@ -2095,7 +2098,7 @@ mod retention_tests {
                 ReplacedVault::BackUpUnlessStarter(parent.join("backups")),
             ),
         ] {
-            let placement = HandoffPlacement::Replace {
+            let placement = SnapshotPlacement::Replace {
                 target: target.clone(),
                 previous,
             };

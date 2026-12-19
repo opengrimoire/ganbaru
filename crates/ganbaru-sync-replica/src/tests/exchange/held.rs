@@ -14,13 +14,13 @@ use crate::wire::{
     DEVICE_HELD, asset_key, asset_to_wire, forked_from_wire, hash_to_wire, ops_to_wire,
     vector_from_wire, vector_to_wire,
 };
-use ganbaru_handoff::protocol::{
-    ControlMessage, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncProbe, SyncRefusal, SyncRefusalCode,
-};
 use ganbaru_quick_notes::images;
 use ganbaru_sync::Engine;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync_contracts::{VersionVector, WriterId};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncProbe, SyncRefusal, SyncRefusalCode,
+};
 use tokio::sync::watch;
 
 /// Marks `device_id` held for data in the selection `replica` stores, as a frozen contest
@@ -82,6 +82,7 @@ fn hello(
             hash: hash_to_wire(&[0; 32]),
         }),
         listening: Vec::new(),
+        build: None,
     }
 }
 

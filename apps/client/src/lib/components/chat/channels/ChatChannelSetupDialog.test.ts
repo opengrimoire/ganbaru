@@ -2,18 +2,44 @@
 
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PrivateConversations, ScopeMember } from "$lib/api/collaboration";
 import type { ChatChannelRead } from "$lib/chat/contracts";
 import type { PrivateSetupReport } from "$lib/chat/private-conversations";
+import { getPreferences } from "$lib/stores/preferences.svelte";
 import ChatChannelSetupDialog from "./ChatChannelSetupDialog.svelte";
 
 const chat = vi.hoisted(() => ({
   agents: [],
-  activeChannels: [],
+  activeChannels: [] as ChatChannelRead[],
   createChannel: vi.fn<(request: { id: string; projectId: string; name: string; topic: string }) => Promise<ChatChannelRead>>(),
   channelAgentsChanged: vi.fn<(channelId: string) => Promise<void>>(),
 }));
 vi.mock("$lib/stores/chat.svelte", () => ({ useChat: () => chat }));
 vi.mock("$lib/stores/projects.svelte", () => ({ useProjects: () => ({ selectedProjectId: "project:alpha" }) }));
+
+const people = vi.hoisted(() => ({
+  read: vi.fn<(projectId: string) => unknown>(),
+  ensure: vi.fn<(projectId: string) => void>(),
+  reload: vi.fn<(projectId: string) => Promise<boolean>>(),
+}));
+vi.mock("$lib/stores/project-people.svelte", () => ({ getProjectPeople: () => people }));
+
+const channelAccess = vi.hoisted(() => ({
+  read: vi.fn<(channelId: string) => unknown>(),
+  ensure: vi.fn<(channelId: string) => void>(),
+  reload: vi.fn<(channelId: string) => void>(),
+}));
+vi.mock("$lib/stores/channel-access.svelte", () => ({ getChannelAccess: () => channelAccess }));
+
+const privateReads = vi.hoisted(() => ({
+  read: vi.fn<(projectId: string) => unknown>(),
+  ensure: vi.fn<(projectId: string) => void>(),
+  reload: vi.fn<(projectId: string) => void>(),
+}));
+vi.mock("$lib/stores/private-conversations.svelte", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/stores/private-conversations.svelte")>()),
+  getPrivateConversations: () => privateReads,
+}));
 
 const timestamp = "2026-11-12T12:00:00.000Z";
 const created: ChatChannelRead = {
@@ -38,13 +64,51 @@ const created: ChatChannelRead = {
   updatedAt: timestamp,
 };
 
+function member(name: string, overrides: Partial<ScopeMember> = {}): ScopeMember {
+  return {
+    personKey: `key:${name}`,
+    personId: `person:${name}`,
+    name,
+    hue: 0,
+    nameSource: "member",
+    status: "active",
+    source: "direct",
+    parentTitle: null,
+    level: "can_edit",
+    capabilities: ["comment", "edit_tasks", "edit_notes"],
+    accessEndsAt: null,
+    isSelf: false,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
+    ...overrides,
+  };
+}
+
+function loadedMembers(members: ScopeMember[]): unknown {
+  return { phase: "loaded", scope: { kind: "project", rootKey: "project:alpha" }, access: { members } };
+}
+
+const openView: PrivateConversations = { projectShared: true, block: null, route: "here", starts: [], conversations: [] };
+
 describe("ChatChannelSetupDialog", () => {
   let target: HTMLDivElement | undefined;
   let component: ReturnType<typeof mount> | undefined;
+  const preferences = getPreferences();
+  const originalDisplayName = preferences.profileDisplayName;
 
   beforeEach(() => {
     chat.createChannel.mockReset();
+    chat.activeChannels = [];
     chat.channelAgentsChanged.mockReset();
+    people.read.mockReset().mockReturnValue(loadedMembers([]));
+    people.ensure.mockReset();
+    people.reload.mockReset().mockResolvedValue(true);
+    channelAccess.read.mockReset().mockReturnValue({ phase: "idle" });
+    channelAccess.ensure.mockReset();
+    channelAccess.reload.mockReset();
+    privateReads.read.mockReset().mockReturnValue({ phase: "loaded", view: { ...openView, projectShared: false } });
+    privateReads.ensure.mockReset();
+    privateReads.reload.mockReset();
   });
 
   afterEach(async () => {
@@ -52,7 +116,31 @@ describe("ChatChannelSetupDialog", () => {
     target?.remove();
     component = undefined;
     target = undefined;
+    preferences.setProfileDisplayName(originalDisplayName);
   });
+
+  async function settle(): Promise<void> {
+    for (let index = 0; index < 4; index += 1) await tick();
+    flushSync();
+  }
+
+  async function mountDialog(channel: ChatChannelRead | null = null): Promise<HTMLDivElement> {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatChannelSetupDialog, { target, props: { channel, sections: [], onSaved: () => undefined, onCancel: () => undefined } });
+    await settle();
+    return target;
+  }
+
+  function section(host: HTMLElement, heading: string): HTMLElement {
+    const found = [...host.querySelectorAll<HTMLElement>("section")].find((entry) => entry.querySelector(".field-label")?.textContent === heading);
+    if (!found) throw new Error(`The dialog has a ${heading} section`);
+    return found;
+  }
+
+  function rowNames(list: ParentNode): string[] {
+    return [...list.querySelectorAll(".member-name")].map((name) => name.textContent ?? "");
+  }
 
   it("stays open while a save runs, so the save's report cannot close a dialog opened after it", async () => {
     let finishCreate: (channel: ChatChannelRead) => void = () => undefined;
@@ -64,7 +152,7 @@ describe("ChatChannelSetupDialog", () => {
     component = mount(ChatChannelSetupDialog, { target, props: { sections: [], onSaved, onCancel } });
     await tick();
 
-    const name = target.querySelector<HTMLInputElement>("input[required]");
+    const name = target.querySelector<HTMLInputElement>("input[aria-required]");
     if (!name) throw new Error("The dialog shows a name field");
     name.value = "design";
     name.dispatchEvent(new Event("input", { bubbles: true }));
@@ -85,5 +173,215 @@ describe("ChatChannelSetupDialog", () => {
 
     target.querySelector<HTMLButtonElement>(".chat-secondary-button")?.click();
     expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  function typeName(host: HTMLElement, value: string): HTMLInputElement {
+    const name = host.querySelector<HTMLInputElement>("input[aria-required]");
+    if (!name) throw new Error("The dialog shows a name field");
+    name.value = value;
+    name.setSelectionRange(value.length, value.length);
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    return name;
+  }
+
+  it("writes the name in lowercase with dashes for spaces as it is typed, and creates the channel under that name", async () => {
+    chat.createChannel.mockResolvedValue(created);
+    const host = await mountDialog();
+    const name = typeName(host, "Test channel ");
+    expect(name.value).toBe("test-channel-");
+
+    host.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    flushSync();
+    expect(chat.createChannel).toHaveBeenCalledWith(expect.objectContaining({ name: "test-channel" }));
+  });
+
+  async function pressCreate(host: HTMLElement): Promise<void> {
+    host.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    await settle();
+  }
+
+  it("marks Name as required and shows an example name", async () => {
+    const host = await mountDialog();
+    const area = host.querySelector("[data-channel-name-area]");
+    expect(area?.querySelector(".field-label")?.textContent).toBe("Name*");
+    expect(host.querySelector<HTMLInputElement>("input[aria-required]")?.placeholder).toBe("e.g. weekly-planning");
+  });
+
+  it("flashes the Name area and focuses its field when Create is pressed without a name", async () => {
+    const host = await mountDialog();
+    expect(host.querySelector("[data-channel-name-area]")?.classList.contains("attention-flash")).toBe(false);
+    typeName(host, " - ");
+
+    await pressCreate(host);
+    const area = host.querySelector("[data-channel-name-area]");
+    expect(area?.classList.contains("attention-flash")).toBe(true);
+    expect(document.activeElement).toBe(host.querySelector("input[aria-required]"));
+    expect(chat.createChannel).not.toHaveBeenCalled();
+
+    await pressCreate(host);
+    expect(host.querySelector("[data-channel-name-area]")).not.toBe(area);
+  });
+
+  it("says a name another channel of the project holds is taken and flashes it instead of creating", async () => {
+    chat.activeChannels = [created];
+    const host = await mountDialog();
+    const name = typeName(host, "Design");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("A channel with this name already exists");
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+
+    await pressCreate(host);
+    expect(host.querySelector("[data-channel-name-area]")?.classList.contains("attention-flash")).toBe(true);
+    expect(chat.createChannel).not.toHaveBeenCalled();
+
+    typeName(host, "Design review");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("gives People and Agents their own heading and add button, and opens the agent picker without a title or group rows and with New agent beside its buttons", async () => {
+    const host = await mountDialog();
+    expect(host.textContent).not.toContain("Members");
+    expect(section(host, "People").querySelector("[data-add-people]")?.textContent).toContain("Add people");
+    const addAgents = section(host, "Agents").querySelector<HTMLButtonElement>("[data-add-agents]");
+    expect(addAgents?.textContent).toContain("Add agents");
+    expect(section(host, "Agents").textContent).toContain("Agents can't read or answer in this channel");
+
+    addAgents?.click();
+    flushSync();
+    const picker = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Add agents"]');
+    if (!picker) throw new Error("Add agents opens the agent picker");
+    expect(picker.querySelector("h2")).toBeNull();
+    expect(picker.querySelector(".picker-group-label")).toBeNull();
+    expect(picker.querySelector("[data-picker-create]")?.textContent).toContain("New agent");
+    expect(picker.querySelector("[data-picker-create]")?.parentElement?.textContent).toContain("Cancel");
+  });
+
+  it("keeps Add people visible but unavailable in a channel open to the whole project, and says why", async () => {
+    const host = await mountDialog();
+    const addPeople = host.querySelector<HTMLButtonElement>("[data-add-people]");
+    expect(addPeople?.getAttribute("aria-disabled")).toBe("true");
+    expect(addPeople?.classList.contains("control-unavailable")).toBe(true);
+    expect(addPeople?.dataset.appTooltip).toBe("Everyone in the project is in this channel");
+
+    addPeople?.click();
+    flushSync();
+    expect(document.querySelector('[aria-label="Add people"][role="dialog"]')).toBeNull();
+  });
+
+  it("keeps Add people unavailable in an existing private channel, which keeps the people it started with", async () => {
+    channelAccess.read.mockReturnValue({
+      phase: "loaded",
+      scope: { kind: "chat_channel", rootKey: "channel:design" },
+      access: {
+        sharing: "shared",
+        restricted: true,
+        isChild: true,
+        channelFrozen: false,
+        members: [member("Me", { isSelf: true, channelAdmin: true }), member("Bea")],
+      },
+    });
+    const host = await mountDialog({ ...created, audience: "private" });
+    const addPeople = host.querySelector<HTMLButtonElement>("[data-add-people]");
+    expect(addPeople?.getAttribute("aria-disabled")).toBe("true");
+    expect(addPeople?.dataset.appTooltip).toBe("A private channel keeps the people it started with");
+    expect(rowNames(section(host, "People"))).toEqual(["You", "Bea"]);
+  });
+
+  it("lists every active project member by tier and name, with the reader's own row marked as theirs", async () => {
+    preferences.setProfileDisplayName("Zed");
+    people.read.mockReturnValue(loadedMembers([
+      member("Yara"),
+      member("Olga", { source: "owner", level: "owner" }),
+      member("Zed", { isSelf: true }),
+      member("Ana"),
+      member("Gone", { status: "removed" }),
+    ]));
+    const host = await mountDialog();
+    expect(rowNames(section(host, "People"))).toEqual(["Olga", "Zed (You)", "Ana", "Yara"]);
+  });
+
+  it("shows only the reader in a project nobody else shares", async () => {
+    const host = await mountDialog();
+    expect(rowNames(section(host, "People"))).toEqual(["You"]);
+  });
+
+  it("shows a failed read of the project members with a retry in place", async () => {
+    people.read.mockReturnValue({ phase: "failed", scope: { kind: "project", rootKey: "project:alpha" }, code: "io" });
+    const host = await mountDialog();
+    const retry = section(host, "People").querySelector<HTMLButtonElement>('button[aria-label="Try again"]');
+    if (!retry) throw new Error("The failed read offers a retry");
+    retry.click();
+    expect(people.reload).toHaveBeenCalledWith("project:alpha");
+  });
+
+  it("summarizes a long People section and opens every person in a modal that Escape closes", async () => {
+    people.read.mockReturnValue(loadedMembers(["Ana", "Bea", "Cy", "Dan", "Eve", "Flo"].map((name) => member(name))));
+    const host = await mountDialog();
+    const peopleSection = section(host, "People");
+    expect(rowNames(peopleSection)).toEqual(["You", "Ana", "Bea", "Cy"]);
+    const summary = peopleSection.querySelector("[data-member-summary]");
+    expect(summary?.textContent?.replace(/\s+/g, " ").trim()).toBe("+3 Dan and 2 other members");
+
+    summary?.querySelector("button")?.click();
+    await settle();
+    const fullList = document.querySelector<HTMLElement>("[data-member-full-list]");
+    if (!fullList) throw new Error("The summary opens the full list");
+    expect(rowNames(fullList)).toEqual(["You", "Ana", "Bea", "Cy", "Dan", "Eve", "Flo"]);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    flushSync();
+    expect(document.querySelector("[data-member-full-list]")).toBeNull();
+    expect(document.querySelector('[aria-labelledby="channel-dialog-title"]')).not.toBeNull();
+  });
+
+  it("closes the full list with its close button", async () => {
+    people.read.mockReturnValue(loadedMembers(["Ana", "Bea", "Cy", "Dan", "Eve"].map((name) => member(name))));
+    const host = await mountDialog();
+    expect(section(host, "People").querySelector("[data-member-summary]")?.textContent).toContain("another member");
+    section(host, "People").querySelector<HTMLButtonElement>("[data-member-summary] button")?.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-member-full-list] button[aria-label="Close"]')?.click();
+    flushSync();
+    expect(document.querySelector("[data-member-full-list]")).toBeNull();
+  });
+
+  it("shows the private choice turned off with the dialog while the project's private conversations are still read", async () => {
+    privateReads.read.mockReturnValue({ phase: "loading", token: 1, previous: null });
+    const host = await mountDialog();
+
+    const privateSwitch = host.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(privateSwitch).not.toBeNull();
+    expect(privateSwitch?.disabled).toBe(true);
+    expect(privateReads.ensure).toHaveBeenCalledWith("project:alpha");
+  });
+
+  it("picks the people of a new private channel in the people picker, closes it on Add, and lists them with a remove button", async () => {
+    privateReads.read.mockReturnValue({ phase: "loaded", view: openView });
+    people.read.mockReturnValue(loadedMembers([member("Me", { isSelf: true }), member("Bea"), member("Ana")]));
+    const host = await mountDialog();
+    host.querySelector<HTMLButtonElement>('[role="switch"]')?.click();
+    await settle();
+
+    const addPeople = host.querySelector<HTMLButtonElement>("[data-add-people]");
+    expect(addPeople?.getAttribute("aria-disabled")).toBeNull();
+    addPeople?.click();
+    flushSync();
+    const picker = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Add people"]');
+    if (!picker) throw new Error("Add people opens the people picker");
+    expect([...picker.querySelectorAll("[data-picker-person] span[dir=auto]")].map((name) => name.textContent)).toEqual(["Ana", "Bea"]);
+    picker.querySelector<HTMLElement>('[data-picker-person="key:Bea"] input')?.click();
+    flushSync();
+    const confirm = [...picker.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Add 1");
+    confirm?.focus();
+    confirm?.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"][aria-label="Add people"]')).toBeNull();
+    expect(document.activeElement).toBe(addPeople);
+
+    const peopleSection = section(host, "People");
+    expect(rowNames(peopleSection)).toEqual(["You", "Bea"]);
+    peopleSection.querySelector<HTMLButtonElement>('[aria-label="Remove Bea from this channel"]')?.click();
+    flushSync();
+    expect(rowNames(peopleSection)).toEqual(["You"]);
   });
 });

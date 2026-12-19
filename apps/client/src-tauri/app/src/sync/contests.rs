@@ -226,7 +226,7 @@ pub(crate) async fn read<R: Runtime>(
         .acquire()
         .await
         .map_err(|error| format!("acquire sync connection: {error}"))?;
-    let Some(ctx) = local::space_context(&mut conn, &vault_id)
+    let Some(ctx) = local::initialized_space_context(&mut conn, &vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {

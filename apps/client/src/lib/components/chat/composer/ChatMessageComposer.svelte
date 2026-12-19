@@ -3,15 +3,10 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Clock3 from "@lucide/svelte/icons/clock-3";
-  import FileIcon from "@lucide/svelte/icons/file";
   import FileText from "@lucide/svelte/icons/file-text";
   import Lock from "@lucide/svelte/icons/lock";
-  import Folder from "@lucide/svelte/icons/folder";
-  import GitBranch from "@lucide/svelte/icons/git-branch";
-  import Hash from "@lucide/svelte/icons/hash";
   import Image from "@lucide/svelte/icons/image";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
-  import Pencil from "@lucide/svelte/icons/pencil";
   import Plus from "@lucide/svelte/icons/plus";
   import Smile from "@lucide/svelte/icons/smile";
   import AtSign from "@lucide/svelte/icons/at-sign";
@@ -20,7 +15,6 @@
   import { agentNeedsSetupHere } from "$lib/chat/agents/agent-setup";
   import { chatAgentDefaultModelId } from "$lib/chat/agents/channel-access";
   import { isActiveChannelMember } from "$lib/chat/agents/channel-members";
-  import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
   import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import type {
@@ -29,6 +23,7 @@
     ChatAssignmentReviewRequest,
     ChatAssignmentTargetRead,
     ChatChannelRead,
+    ChatConversationPersonRead,
     ChatChannelRosterRead,
     ChatFollowupRouting,
     ChatInteractionStateRead,
@@ -64,6 +59,7 @@
   import {
     DRAFT_EDIT_TARGET,
     composerSubmitPlan,
+    editedPosted,
     editedReply,
     editedScheduled,
     transitionComposerEditTarget,
@@ -95,10 +91,12 @@
     type ChatReferenceTrigger,
   } from "$lib/chat/composer/message-references";
   import {
-    candidateIsDisabled,
     candidateReference,
+    channelReferenceCandidates,
+    hashReferenceCandidates,
+    itemReferenceCandidates,
     firstPickerIndex,
-    groupReferenceCandidates,
+    personReferenceCandidates,
     inferAssignmentTarget,
     lastPickerIndex,
     matchesQuery,
@@ -119,20 +117,20 @@
   import { channelPosting, type ChannelPosting } from "$lib/chat/channel-posting";
   import { requireActiveVaultIdentity } from "$lib/vault/active-vault";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
-  import ChatParticipantAvatar from "$lib/components/chat/identity/ChatParticipantAvatar.svelte";
-  import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import ChatAssignmentReviewCard from "./ChatAssignmentReviewCard.svelte";
   import ChatComposerFrame from "./ChatComposerFrame.svelte";
   import ChatComposerInfoPanel from "./ChatComposerInfoPanel.svelte";
   import ChatComposerSuggestionMenu from "./ChatComposerSuggestionMenu.svelte";
   import ChatQueuedReplies from "./ChatQueuedReplies.svelte";
+  import ChatScheduledEditBar from "./ChatScheduledEditBar.svelte";
+  import ChatScheduledMessagesSummary from "./ChatScheduledMessagesSummary.svelte";
+  import ChatScheduleMenuAnchor from "./ChatScheduleMenuAnchor.svelte";
+  import { formatChatScheduledInstant } from "$lib/chat/composer/scheduled-delivery";
   import ChatTaskProgressCard from "./ChatTaskProgressCard.svelte";
   import { isAppFloatingSurfaceTarget } from "$lib/utils";
-  import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
-  import { chatReferencePickerPosition } from "./reference-picker-position";
+  import ChatReferencePickerMenu from "./ChatReferencePickerMenu.svelte";
 
-  type ScheduleMenuComponent = typeof import("./ChatMessageScheduleMenu.svelte").default;
   type EmojiPickerComponent = typeof import("$lib/components/icon-picker/IconPicker.svelte").default;
 
   interface DisclosureBlocker {
@@ -203,16 +201,11 @@
   let pickerLoading = $state(false);
   let pickerRequest = 0;
   let pickerRoot = $state<HTMLDivElement | null>(null);
-  let pickerScroll = $state<HTMLDivElement | null>(null);
   let composerRoot = $state<HTMLDivElement | null>(null);
   let focusWithin = $state(false);
   let emojiPickerOpen = $state(false);
   let scheduleMenuOpen = $state(false);
-  let scheduleMenuAnchor = $state<HTMLDivElement | null>(null);
   let scheduledMessagesOpen = $state(false);
-  let scheduledMessagesAnchor = $state<HTMLDivElement | null>(null);
-  let ScheduleMenu = $state<ScheduleMenuComponent | null>(null);
-  let scheduleMenuLoad = $state<Promise<void> | null>(null);
   let EmojiPicker = $state<EmojiPickerComponent | null>(null);
   let scheduledFor = $state<string | null>(initialDraft.scheduledFor);
   let scheduledRecurrence = $state<ChatRecurrenceSpec | null>(initialDraft.recurrence);
@@ -243,6 +236,8 @@
   let assignmentPreviewPending: Promise<void> | null = null;
   let navigationChannels = $state<ChatChannelRead[]>([]);
   let navigationChannelsLoaded = false;
+  /** The people who can read the conversation, read once per opened `@` picker. */
+  let conversationPeople: { conversationId: string; people: ChatConversationPersonRead[] } | null = null;
   let promptMenuKind = $state<"skill" | "command" | null>(null);
   let promptMenuEntries = $state<ChatPromptCatalogEntry[]>([]);
   let promptMenuIndex = $state(0);
@@ -264,6 +259,7 @@
   let editTarget = $state.raw<ComposerEditTarget>(DRAFT_EDIT_TARGET);
   const editingInput = $derived(editedReply(editTarget));
   const editingScheduled = $derived(editedScheduled(editTarget));
+  const editingPosted = $derived(editedPosted(editTarget));
   let inputBusyId = $state<string | null>(null);
   /** Why every tool beyond text is off: an edit replaces only the text of a waiting reply. */
   const editLockReason = $derived(editingInput ? t("chat.composer.pendingInputs.textOnly") : null);
@@ -316,14 +312,6 @@
     chat.selectedChannel,
     assignmentTargets,
   ));
-  const pickerGroups = $derived.by(() => groupReferenceCandidates(pickerEntries));
-  const nextScheduledMessage = $derived(
-    scheduledMessages.find((message) => message.state !== "failed") ?? scheduledMessages[0] ?? null,
-  );
-  // A repeating message next posts at its pending occurrence, later when that occurrence waits for a quiet period.
-  const nextScheduledDelivery = $derived(nextScheduledMessage
-    ? nextScheduledMessage.recurrence?.deferredUntil ?? nextScheduledMessage.recurrence?.nextOccurrenceAt ?? nextScheduledMessage.scheduledFor
-    : null);
   const threadAssignment = $derived(threadComposer ? chat.replyThread?.assignment ?? null : null);
   /** The agent a post starts or continues work for: the mentioned one, else the thread's. */
   const targetAgentId = $derived(mentionedAgentId ?? threadAssignment?.agent.id ?? null);
@@ -360,10 +348,10 @@
     interactionState?.rateLimitStatus ?? null,
   ));
   /** Whether a post becomes a reply to work an agent is on, which Enter queues and Mod+Enter steers. */
-  const routesFollowups = $derived(activeAssignment !== null && !scheduledFor && !editingInput);
+  const routesFollowups = $derived(activeAssignment !== null && !scheduledFor && !editingInput && !editingPosted);
   const sendTooltip = $derived(routesFollowups
     ? t("chat.composer.queueOrSteerTooltip", "Enter", formatShortcut("Mod + Enter"))
-    : editingInput ? t("chat.composer.pendingInputs.save")
+    : editingInput || editingPosted ? t("chat.composer.pendingInputs.save")
     : editingScheduled ? t("chat.organization.saveScheduledMessage")
     : scheduledFor ? t("chat.organization.scheduleMessage")
     : t("chat.composer.sendTooltip", "Enter"));
@@ -525,21 +513,10 @@
   });
 
   $effect(() => {
-    if (!pickerOpen || !pickerRoot) return;
-    const selectedIndex = pickerIndex;
-    void tick().then(() => {
-      const selected = pickerRoot?.querySelector<HTMLElement>(`[data-reference-index="${selectedIndex}"]`);
-      selected?.scrollIntoView({ block: "nearest" });
-    });
-  });
-
-  $effect(() => {
-    if (!scheduleMenuOpen && !scheduledMessagesOpen && !pickerOpen && !promptMenuKind) return;
+    if (!pickerOpen && !promptMenuKind) return;
     const closeMenusFromOutside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || isAppFloatingSurfaceTarget(target)) return;
-      if (scheduleMenuOpen && !scheduleMenuAnchor?.contains(target)) scheduleMenuOpen = false;
-      if (scheduledMessagesOpen && !scheduledMessagesAnchor?.contains(target)) scheduledMessagesOpen = false;
       if (pickerOpen && !editorRoot?.contains(target) && !pickerRoot?.contains(target)) closePicker();
       if (promptMenuKind && !editorRoot?.contains(target) && !promptMenuRoot?.contains(target)) closePromptMenu();
     };
@@ -768,23 +745,36 @@
       navigationChannels = await chatApi.listChatNavigationChannels();
       navigationChannelsLoaded = true;
     }
-    const normalized = query.trim().toLocaleLowerCase();
-    const selectedProjectId = chat.selectedChannel?.projectId ?? null;
-    return navigationChannels
-      .filter((channel) => channel.archivedAt === null && listsAmongProjectChannels(channel))
-      .filter((channel) => !normalized || channel.name.toLocaleLowerCase().includes(normalized)
-        || channelAncestry(channel).toLocaleLowerCase().includes(normalized))
-      .map((channel) => ({
-        key: `channel:${channel.id}`,
-        kind: "channel" as const,
-        group: channel.projectId === selectedProjectId
-          ? t("chat.organization.currentProjectChannels")
-          : channelAncestry(channel),
-        label: `#${channel.name}`,
-        description: channelAncestry(channel),
-        channel,
-      }))
-      .sort(candidateSort);
+    const projectId = chat.selectedChannel?.projectId ?? null;
+    const currentProjectGroup = t("chat.organization.currentProjectChannels");
+    const channels = channelReferenceCandidates(navigationChannels, query, {
+      currentProjectId: projectId,
+      currentProjectGroup,
+      ancestry: channelAncestry,
+    });
+    if (!projectId) return channels;
+    const items = itemReferenceCandidates(await chatApi.searchChatReferenceItems(projectId, query), {
+      taskGroup: t("chat.organization.projectTasks"),
+      pageGroup: t("chat.organization.projectPages"),
+      description: projects.projects.find((entry) => entry.id === projectId)?.name ?? "",
+    });
+    return hashReferenceCandidates(channels, items, currentProjectGroup);
+  }
+
+  /** The people who can read the channel and are not already on its roster, as `@` candidates. */
+  async function peopleCandidates(query: string, excluded: ReadonlySet<string>): Promise<ReferenceCandidate[]> {
+    const conversationId = chat.selectedChannel?.conversationId;
+    if (!conversationId) return [];
+    if (conversationPeople?.conversationId !== conversationId) {
+      conversationPeople = { conversationId, people: await chatApi.listChatConversationPeople(conversationId) };
+    }
+    return personReferenceCandidates(conversationPeople.people, query, {
+      group: t("chat.organization.people"),
+      description: t("chat.organization.humanMember"),
+      selfDescription: t("chat.organization.you"),
+      selfName: preferences.profileDisplayName.trim() || t("chat.timeline.you"),
+      unknownName: t("chat.timeline.unknownAuthor"),
+    }, excluded);
   }
 
   async function mentionCandidates(query: string): Promise<ReferenceCandidate[]> {
@@ -809,6 +799,7 @@
         agent,
       }];
     });
+    entries.push(...await peopleCandidates(query, new Set(memberships.map((membership) => membership.participant.id))));
     const projectId = chat.selectedChannel?.projectId;
     const folders = chat.workingFolders.filter((folder) => (
       folder.workingFolder.projectId === projectId
@@ -900,6 +891,7 @@
 
   function closePicker(): void {
     pickerRequest += 1;
+    conversationPeople = null;
     pickerOpen = false;
     pickerTrigger = null;
     pickerEntries = [];
@@ -1220,6 +1212,83 @@
       sending = false;
     }
   }
+
+  /**
+   * Loads a message this person posted into the editor with its text, references, and attachments. The draft's
+   * schedule steps aside, since saving an edit replaces the message in place.
+   */
+  function startPostedEdit(message: ChatMessageRead): void {
+    if (editTarget.phase !== "draft" || sending || message.deletedAt !== null) return;
+    persist();
+    closePicker();
+    closePromptMenu();
+    scheduleMenuOpen = false;
+    scheduledMessagesOpen = false;
+    error = null;
+    dispatchEdit({ type: "postedEditStarted", message });
+    scheduledFor = null;
+    scheduledRecurrence = null;
+    loadEditorContent(
+      parseChatComposerDocument(message.richContent, message.normalizedMarkdown),
+      message.references,
+      message.attachmentIds,
+    );
+    void loadAttachmentReads(message.attachmentIds);
+  }
+
+  /** Ends a posted message edit and puts the set aside draft, with its time and repeat rule, back in the editor. */
+  function restoreDraftAfterPostedEdit(): void {
+    if (!editingPosted) return;
+    const draft = chat.organizationalDraft(destination);
+    scheduledFor = draft.scheduledFor;
+    scheduledRecurrence = draft.recurrence;
+    restoreDraftAfterEdit();
+  }
+
+  function discardPostedEdit(): void {
+    if (!editingPosted || sending) return;
+    restoreDraftAfterPostedEdit();
+  }
+
+  /**
+   * Saves the editor as a new revision of the posted message it holds. The edit starts no agent work. A message
+   * that changed or was deleted meanwhile keeps the edit open with an explanation, so the text is not lost.
+   */
+  async function savePostedEdit(): Promise<void> {
+    const original = editingPosted;
+    if (!original || postingLockReason || sending || !hasMessageContent) return;
+    if (validation || messageTooLarge) {
+      await focusBlocker();
+      return;
+    }
+    sending = true;
+    error = null;
+    try {
+      await chat.editOrganizationalMessage({
+        itemId: original.itemId,
+        expectedRevisionId: original.revisionId,
+        normalizedMarkdown,
+        richContent: chatComposerDocumentVersioned(editorDocument),
+        attachmentIds: [...attachmentIds],
+        references: chatReferencesForMarkdown(editorDocument, editorReferences),
+      });
+      if (editTarget.phase === "posted" && editTarget.message.itemId === original.itemId) restoreDraftAfterPostedEdit();
+    } catch (cause: unknown) {
+      error = chatErrorMessage(cause, t("chatErrors.actions.messageAction"));
+    } finally {
+      sending = false;
+    }
+  }
+
+  /** Starts each edit request addressed to this composer once, as the message menu sends it. */
+  $effect(() => {
+    const request = chat.postedMessageEditRequest;
+    if (!request || request.destination !== destination) return;
+    untrack(() => {
+      chat.settlePostedMessageEdit(request.token);
+      startPostedEdit(request.message);
+    });
+  });
 
   /**
    * The explanation of an edit or cancel refused because the reply already left the list's view of
@@ -1621,6 +1690,10 @@
       return;
     }
     if (sending || !hasMessageContent) return;
+    if (plan.action === "savePosted") {
+      await savePostedEdit();
+      return;
+    }
     if (plan.awaitsPreview) await waitForAssignmentPreview();
     if (plan.action === "saveScheduled") {
       await saveScheduledEdit();
@@ -1786,24 +1859,7 @@
   }
 
   function formatScheduledInstant(value: string): string {
-    const instant = new Date(value);
-    if (!Number.isFinite(instant.getTime())) return value;
-    return new Intl.DateTimeFormat(localization.locale, {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(instant);
-  }
-
-  function loadScheduleMenu(): Promise<void> {
-    if (ScheduleMenu) return Promise.resolve();
-    scheduleMenuLoad ??= import("./ChatMessageScheduleMenu.svelte")
-      .then((module) => { ScheduleMenu = module.default; })
-      .catch((cause: unknown) => { error = chatErrorMessage(cause); })
-      .finally(() => { scheduleMenuLoad = null; });
-    return scheduleMenuLoad;
+    return formatChatScheduledInstant(value, localization.locale);
   }
 
   /** Loads the emoji picker on first use; it then mounts already open. */
@@ -1833,7 +1889,6 @@
   function toggleScheduleMenu(): void {
     scheduleMenuOpen = !scheduleMenuOpen;
     scheduledMessagesOpen = false;
-    if (scheduleMenuOpen) void loadScheduleMenu();
   }
 
   function selectSchedule(nextScheduledFor: string, nextRecurrence: ChatRecurrenceSpec | null): void {
@@ -1846,12 +1901,6 @@
     scheduledFor = null;
     scheduledRecurrence = null;
     persist();
-  }
-
-  function toggleScheduledMessages(): void {
-    scheduledMessagesOpen = !scheduledMessagesOpen;
-    scheduleMenuOpen = false;
-    if (scheduledMessagesOpen) void loadScheduleMenu();
   }
 
   async function loadScheduledMessages(currentDestination: string): Promise<void> {
@@ -1889,6 +1938,7 @@
       return candidate.channel.projectId === chat.selectedChannel?.projectId ? 0 : 1;
     }
     if (candidate.kind === "participant") return 0;
+    if (candidate.kind === "person") return 1;
     if (candidate.kind === "workingFolder") return 2;
     if (candidate.kind === "workspacePath") return 3;
     return 4;
@@ -1972,27 +2022,12 @@
   {#if assignmentAwaitingReview}
     <ChatAssignmentReviewCard bind:note={reviewNote} bind:composingNote={reviewNoteOpen} onAccept={acceptReviewedWork} onRequestChanges={requestChangesOnReviewedWork} />
   {/if}
-  {#if editingScheduled}
-    <div class="scheduled-summary" data-scheduled-edit>
-      <Pencil size={13} />
-      <span>{t("chat.organization.editingScheduledMessage")}</span>
-      <button type="button" data-scheduled-edit-action="discard" disabled={sending} onclick={discardScheduledEdit}>{t("chat.organization.discardScheduledMessageEdit")}</button>
-      <button type="button" data-scheduled-edit-action="save" disabled={postingLockReason !== null || sending || !hasMessageContent} onclick={() => { void saveScheduledEdit(); }}>{t("chat.composer.pendingInputs.save")}</button>
-    </div>
-  {:else if nextScheduledMessage}
-    <div class="scheduled-summary">
-      <Clock3 size={13} />
-      <span>{t("chat.organization.scheduledMessageSummary", scheduledMessages.length, formatScheduledInstant(nextScheduledDelivery ?? nextScheduledMessage.scheduledFor))}</span>
-      <div bind:this={scheduledMessagesAnchor} class="scheduled-summary-anchor">
-        <button type="button" aria-haspopup="dialog" aria-expanded={scheduledMessagesOpen} onpointerenter={() => { void loadScheduleMenu(); }} onfocus={() => { void loadScheduleMenu(); }} onclick={toggleScheduledMessages}>{t("chat.organization.viewScheduledMessages", scheduledMessages.length)}</button>
-        {#if scheduledMessagesOpen}
-          {#if ScheduleMenu}
-            {@const LoadedScheduledMessagesMenu = ScheduleMenu}
-            <LoadedScheduledMessagesMenu mode="manage" align="right" {scheduledMessages} disabled={postingLockReason !== null} onMessagesChange={updateScheduledMessages} onEdit={editingInput || postingLockReason ? undefined : startScheduledEdit} onClose={() => { scheduledMessagesOpen = false; }} />
-          {:else}<div class="composer-menu schedule-loading align-right surface-floating surface-floating-body"><Loading layout="fill" /></div>{/if}
-        {/if}
-      </div>
-    </div>
+  {#if editingPosted}
+    <ChatScheduledEditBar label={t("chat.organization.editingPostedMessage")} discardDisabled={sending} saveDisabled={postingLockReason !== null || sending || !hasMessageContent} onDiscard={discardPostedEdit} onSave={() => { void savePostedEdit(); }} />
+  {:else if editingScheduled}
+    <ChatScheduledEditBar discardDisabled={sending} saveDisabled={postingLockReason !== null || sending || !hasMessageContent} onDiscard={discardScheduledEdit} onSave={() => { void saveScheduledEdit(); }} />
+  {:else}
+    <ChatScheduledMessagesSummary bind:open={scheduledMessagesOpen} {scheduledMessages} disabled={postingLockReason !== null} onMessagesChange={updateScheduledMessages} onEdit={editingInput || postingLockReason ? undefined : startScheduledEdit} onOpen={() => { scheduleMenuOpen = false; }} onError={(message) => { error = message; }} />
   {/if}
 
   {#if taskProgress}<ChatTaskProgressCard summary={taskProgress} />{/if}
@@ -2011,7 +2046,7 @@
         hasContent: hasMessageContent,
         optionSet: Boolean(scheduledFor) || alsoSendToChannel,
         menuOpen: pickerOpen || promptMenuKind !== null || scheduleMenuOpen || statusPanelOpen || emojiPickerOpen,
-        showsStatus: Boolean(postingLockReason || error || routingNotice || validation || disclosureBlocker || providerBlockers.length || messageTooLarge || editingInput || editingScheduled),
+        showsStatus: Boolean(postingLockReason || error || routingNotice || validation || disclosureBlocker || providerBlockers.length || messageTooLarge || editingInput || editingScheduled || editingPosted),
       })}
       editor={() => editorController ?? undefined}
       disabled={postingLockReason !== null}
@@ -2053,32 +2088,7 @@
       {/snippet}
       {#snippet menu()}
         {#if pickerOpen}
-          <div bind:this={pickerRoot} use:chatReferencePickerPosition={{ composer: composerRoot, scrollArea: () => pickerScroll, contentKey: [pickerLoading, pickerEntries] }} id="chat-reference-picker" class="reference-picker surface-floating" data-app-floating-surface role="listbox" aria-label={pickerTrigger?.kind === "channel" ? t("chat.organization.referenceChannel") : t("chat.organization.referencePeopleAndResources")}>
-            <div bind:this={pickerScroll} class="reference-picker-scroll surface-floating-body" use:scrollEdgeFadeAction>
-              {#if pickerLoading}<Loading layout="rows" rows={3} />
-              {:else if pickerEntries.length === 0}<p>{t("chat.organization.noReferenceResults")}</p>
-              {:else}
-                {#each pickerGroups as group, groupIndex (group.label)}
-                  <div role="group" aria-labelledby={`chat-reference-group-${groupIndex}`}>
-                    <div id={`chat-reference-group-${groupIndex}`} class="picker-group menu-label">{group.label}</div>
-                    {#each group.entries as entry (entry.candidate.key)}
-                      {@const candidate = entry.candidate}
-                      {@const index = entry.index}
-                      <button id={`chat-reference-${index}`} data-reference-index={index} type="button" role="option" tabindex="-1" aria-selected={pickerIndex === index} disabled={candidateIsDisabled(candidate)} class="menu-item" data-highlighted={pickerIndex === index ? "" : undefined} onpointerenter={() => { if (!candidateIsDisabled(candidate)) pickerIndex = index; }} onpointerdown={(event) => event.preventDefault()} onclick={() => void chooseReferenceCandidate(candidate)}>
-                        <span class="candidate-icon">
-                          {#if candidate.kind === "participant"}<ChatParticipantAvatar participant={candidate.participant} agent={candidate.agent ?? undefined} size={28} />
-                          {:else if candidate.kind === "channel"}<Hash size={15} />
-                          {:else if candidate.kind === "workingFolder"}<Folder size={15} />
-                          {:else if candidate.kind === "workspacePath"}{#if candidate.path.kind === "directory"}<Folder size={15} />{:else}<FileIcon size={15} />{/if}
-                          {:else}<GitBranch size={15} />{/if}
-                        </span>
-                        <span class="candidate-copy"><strong>{candidate.label}</strong><small>{candidate.description}</small></span>                      </button>
-                    {/each}
-                  </div>
-                {/each}
-              {/if}
-            </div>
-          </div>
+          <ChatReferencePickerMenu bind:element={pickerRoot} composer={composerRoot} id="chat-reference-picker" optionIdPrefix="chat-reference-" label={pickerTrigger?.kind === "channel" ? t("chat.organization.referenceChannel") : t("chat.organization.referencePeopleAndResources")} entries={pickerEntries} selectedIndex={pickerIndex} loading={pickerLoading} onHighlight={(index) => { pickerIndex = index; }} onChoose={(candidate) => { void chooseReferenceCandidate(candidate); }} />
         {:else if promptMenuKind}
           <ChatComposerSuggestionMenu bind:element={promptMenuRoot} bind:includeIgnored={promptMenuIncludeIgnored} kind={promptMenuKind} entries={promptMenuEntries} selectedIndex={promptMenuIndex} loading={promptMenuLoading} hasMore={false} onRefreshMentions={() => undefined} onChoose={(index) => { void choosePromptEntry(index); }} onLoadMore={() => undefined} />
         {/if}
@@ -2095,25 +2105,21 @@
         {:else}
           <button type="button" class="tool-button" aria-label={t("chat.composer.insertEmoji")} aria-haspopup="dialog" aria-expanded="false" disabled={toolLockReason !== null} title={toolLockReason ?? t("chat.composer.insertEmoji")} onclick={() => void openEmojiPicker()}><Smile size={15} /></button>
         {/if}
-        <div bind:this={scheduleMenuAnchor} class="menu-anchor">
-          <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={() => { void loadScheduleMenu(); }} onfocus={() => { void loadScheduleMenu(); }} onclick={toggleScheduleMenu}><Clock3 size={15} /></button>
-          {#if scheduleMenuOpen}
-            {#if ScheduleMenu}
-              {@const LoadedScheduleMenu = ScheduleMenu}
-              <LoadedScheduleMenu mode="choose" persistent selectedScheduledFor={scheduledFor} selectedRecurrence={scheduledRecurrence} allowClear={!editingScheduled} disabled={sending} onSelect={selectSchedule} onClear={clearSchedule} onClose={() => { scheduleMenuOpen = false; }} />
-            {:else}<div class="composer-menu schedule-loading surface-floating surface-floating-body"><Loading layout="fill" /></div>{/if}
-          {/if}
-        </div>
+        <ChatScheduleMenuAnchor bind:open={scheduleMenuOpen} {scheduledFor} recurrence={scheduledRecurrence} allowClear={!editingScheduled} disabled={sending || editingPosted !== null} onSelect={selectSchedule} onClear={clearSchedule} onOpen={() => { scheduledMessagesOpen = false; }} onError={(message) => { error = message; }}>
+          {#snippet trigger({ preload, toggle })}
+            <button type="button" class="tool-button" class:active={scheduleMenuOpen || Boolean(scheduledFor)} aria-label={scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage")} aria-haspopup="dialog" aria-expanded={scheduleMenuOpen} disabled={toolLockReason !== null} aria-pressed={Boolean(scheduledFor)} title={toolLockReason ?? (scheduledFor ? t("chat.organization.scheduleSelected", formatScheduledInstant(scheduledFor)) : t("chat.organization.scheduleMessage"))} onpointerenter={preload} onfocus={preload} onclick={toggle}><Clock3 size={15} /></button>
+          {/snippet}
+        </ChatScheduleMenuAnchor>
         {#if threadComposer}<button type="button" class="tool-button" class:active={alsoSendToChannel} aria-label={t("chat.organization.shareReplyToChannel", channelName)} disabled={toolLockReason !== null} aria-pressed={alsoSendToChannel} title={toolLockReason ?? t("chat.organization.shareReplyToChannel", channelName)} onclick={() => { alsoSendToChannel = !alsoSendToChannel; }}><MessageSquareShare size={15} /></button>{/if}
       {/snippet}
       {#snippet actions()}
-        <button type="button" class="send-button" data-action={editingInput || editingScheduled ? "save" : "send"} disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
+        <button type="button" class="send-button" data-action={editingInput || editingScheduled || editingPosted ? "save" : "send"} disabled={postingLockReason !== null || sending || inputBusyId !== null || !hasMessageContent} aria-disabled={sendBlocked} aria-label={editingInput || editingPosted ? t("chat.composer.pendingInputs.save") : editingScheduled ? t("chat.organization.saveScheduledMessage") : scheduledFor ? t("chat.organization.scheduleMessage") : t("chat.composer.send")} data-app-tooltip={sendTooltip} onclick={() => { void post(); }}><ArrowUp size={16} /></button>
       {/snippet}
       {#snippet below()}
         {#if postingLockReason}<Notice class="composer-error" role="status" tone="neutral" icon={Lock} message={postingLockReason} copy={false} />{/if}
         {#if validation || disclosureBlocker || providerBlockers.length || messageTooLarge}
           <div bind:this={blockerElement} class="composer-blocker" tabindex="-1" role="alert">
-            <CircleAlert size={13} />
+            <CircleAlert size={13} class="shrink-0 text-muted-foreground" />
             <div>
               {#if validation}<p>{validation}</p>{/if}
               {#if disclosureBlocker}<p>{disclosureBlocker.message}</p><span><button type="button" onclick={removeBlockedReference}>{t("chat.organization.removeReference")}</button><button type="button" onclick={manageBlockedSourceAccess}>{t("chat.organization.manageSourceAccess")}</button></span>{/if}
@@ -2133,25 +2139,12 @@
   /* The stack floats over the timeline end, so its gaps pass pointer input through and each surface above the composer paints an opaque background. */
   .composer-stack { width:min(100%,var(--chat-conversation-max-width,60rem)); pointer-events:none; }
   .composer-stack > :global(*) { pointer-events:auto; }
-  .scheduled-summary { display:flex; min-height:2rem; align-items:center; gap:0.45rem; margin:0 0.35rem 0.35rem; border-radius:0.55rem; padding:0.25rem 0.35rem 0.25rem 0.55rem; }
   .composer-stack :global(.assignment-notice) { margin:0 0.35rem 0.35rem; border-radius:0.55rem; background:var(--cal-bg); padding:0.25rem 0.35rem 0.25rem 0.55rem; font-size:calc(0.7rem * var(--type-scale)); }
-  .scheduled-summary > span { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:calc(0.7rem * var(--type-scale)); }
-  .scheduled-summary button { min-height:1.75rem; border-radius:0.4rem; padding:0.2rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); font-weight:500; }
-  .scheduled-summary { background:color-mix(in srgb,var(--accent) 58%,var(--cal-bg)); color:var(--muted-foreground); }
-  .scheduled-summary-anchor,.menu-anchor { position:relative; }
   .organizational-composer { --composer-button-size:1.9rem; --composer-send-visual-size:2.35rem; --composer-control-size:var(--composer-button-size); position:relative; width:100%; }
-  .reference-picker { z-index:100; display:flex; flex-direction:column; overflow:hidden; }
-  .reference-picker-scroll { min-height:0; flex:1 1 auto; overflow-y:auto; }
-  .reference-picker-scroll > p { padding:0.5rem; color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
-  .picker-group { position:sticky; top:calc(-1 * var(--floating-padding)); z-index:1; background:var(--popover); }
-  .candidate-icon { display:grid; width:2rem; flex:0 0 auto; place-items:center; color:var(--muted-foreground); }
-  .candidate-copy { display:grid; min-width:0; flex:1 1 0%; }
-  .reference-picker strong,.reference-picker small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.reference-picker strong { font-weight:500; }.reference-picker small { color:var(--muted-foreground); font-size:var(--panel-detail-font-size); }
   .context-chips { display:flex; flex-wrap:wrap; gap:0.3rem; padding:0.65rem 0.5rem 0; }.context-chips button { display:flex; max-width:14rem; align-items:center; gap:0.25rem; border-radius:999px; background:var(--accent); padding:0.22rem 0.45rem; font-size:calc(0.68rem * var(--type-scale)); }.context-chips button span { color:var(--muted-foreground); }.context-chips .chip-label { overflow:hidden; color:inherit; text-overflow:ellipsis; white-space:nowrap; }
   .mention-suggestion { display:flex; width:fit-content; align-items:center; gap:0.1rem; margin-top:0.45rem; border-radius:999px; background:color-mix(in srgb,var(--primary) 10%,transparent); padding:0.1rem 0.15rem 0.1rem 0.45rem; color:color-mix(in srgb,var(--primary) 78%,var(--foreground)); font-size:calc(0.68rem * var(--type-scale)); }.mention-suggestion-action { display:flex; align-items:center; gap:0.25rem; }.mention-suggestion-dismiss { display:grid; width:1.25rem; height:1.25rem; place-items:center; border-radius:999px; color:var(--muted-foreground); }.mention-suggestion-dismiss:hover { background:var(--accent); color:var(--foreground); }
   .tool-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); place-items:center; border-radius:0.5rem; color:var(--muted-foreground); }.tool-button:hover:not(:disabled),.tool-button.active { background:var(--accent); color:var(--foreground); }.tool-button:disabled { opacity:0.45; }
   .send-button { display:grid; width:var(--composer-button-size); height:var(--composer-button-size); flex:0 0 auto; place-items:center; border-radius:999px; background:color-mix(in srgb,var(--primary) 92%,transparent); color:var(--primary-foreground); box-shadow:0 2px 7px color-mix(in srgb,var(--primary) 22%,transparent); transition:transform 120ms ease,filter 120ms ease; }.send-button:hover:not(:disabled) { filter:brightness(1.04); transform:scale(1.04); }.send-button:disabled,.send-button[aria-disabled="true"] { opacity:0.45; }
-  .composer-menu { position:absolute; z-index:110; max-width:calc(100vw - 1rem); }.schedule-loading { bottom:calc(100% + 0.35rem); left:0; }.schedule-loading.align-right { right:0; left:auto; }
   .composer-blocker { display:flex; gap:0.45rem; margin:0 0.65rem 0.5rem; border-radius:0.5rem; background:color-mix(in srgb,var(--destructive) 8%,transparent); padding:0.45rem 0.55rem; color:var(--destructive); outline:none; }.composer-blocker:focus-visible { outline:2px solid var(--ring); }.composer-blocker > div { display:grid; gap:0.2rem; }.composer-blocker p { font-size:calc(0.68rem * var(--type-scale)); }.composer-blocker span { display:flex; flex-wrap:wrap; gap:0.25rem; }.composer-blocker button { min-height:1.75rem; border-radius:0.35rem; padding:0.2rem 0.4rem; font-size:calc(0.62rem * var(--type-scale)); font-weight:600; }.composer-blocker button:hover { background:color-mix(in srgb,var(--destructive) 10%,transparent); }
   .composer-stack :global(.composer-error) { padding:0 0.5rem 0.5rem; font-size:calc(0.7rem * var(--type-scale)); }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }

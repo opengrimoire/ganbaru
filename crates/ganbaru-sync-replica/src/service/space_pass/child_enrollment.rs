@@ -29,9 +29,11 @@
 //! Nothing here is stored: each pass reads the parent's binds and the child's join state
 //! again, so a step cut short resumes from what the vault holds. A replayed enrollment is
 //! answered with the revision that already enrolls the device. A child the anchor cannot be
-//! asked for yet, or that failed, waits briefly, and a refusal waits longer, since the child's
-//! member list may still change; each wait doubles with every attempt in a row that does not
-//! succeed, up to a bound. A child whose join on this device ended is never asked for again.
+//! asked for yet, or that failed, waits briefly. A child whose own member list does not name the
+//! person yet waits briefly too and is asked for at least every ten minutes, since private
+//! conversations admit their people right after their bind; any other refusal waits longer.
+//! Each wait doubles with every attempt in a row that does not succeed, up to a bound. A child
+//! whose join on this device ended is never asked for again.
 
 use super::{SpaceLink, shared_session};
 use crate::client::{PeerIds, SyncTransport, adopted_children, child_enroll};
@@ -48,18 +50,18 @@ use crate::service::join::{anchor_of, purge_held_space, purge_refusal_message, r
 use crate::service::{RELAY_LOOPBACK, RuntimeState, Session, acquire, blocking};
 use ganbaru_collaboration::ChildEnrollRequest;
 use ganbaru_contacts::PersonPublicKey;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSecret};
-use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION};
 use ganbaru_sync::{
-    AuthorizationView, JoinConfirmation, Joiner, SelectedHead, SpaceContext, SpaceKeyHolder, local,
-    local::BoundChild,
+    AuthorizationView, DomainChanges, JoinConfirmation, Joiner, SelectedHead, SpaceContext,
+    SpaceKeyHolder, local, local::BoundChild,
 };
 use ganbaru_sync_contracts::{
     AdminPublicKey, DeviceCertificate, DeviceKind, Digest32, Entry, PersonDevice, Proposal,
     ProposalRejection, SignedProposal, SpaceId, SpaceKind, SpaceMembership,
     sign_device_certificate, sign_device_proposal, tls_fingerprint,
 };
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::relay::{RelayCheckpointLocator, RelayCheckpointSecret};
+use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -90,12 +92,18 @@ const NOT_LINKED: &str = "child_not_linked";
 /// The longest wait a child grows to; each further attempt that does not succeed doubles the
 /// wait up to it.
 const MAX_BACKOFF: Duration = Duration::from_secs(6 * 60 * 60);
+/// The longest wait of a child whose own member list does not name this person. A private
+/// conversation admits its people just after its bind reaches the parent's members, and its
+/// owner can add a person later, so the anchor is asked again at least this often.
+const NOT_LISTED_MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
 
 /// Why a child is not enrolled on this pass, which sets how long it waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
     /// The anchor is out of reach, catching up, or not the anchor, or a step failed.
     Waiting,
+    /// The child's own member list does not name this person, or not yet.
+    NotListed,
     /// The anchor refused, the parent let this device go, or no person key is held here.
     Refused,
 }
@@ -105,6 +113,7 @@ impl Held {
     fn of(rejection: ProposalRejection) -> Self {
         match rejection {
             ProposalRejection::CatchingUp | ProposalRejection::NotAnchor => Self::Waiting,
+            ProposalRejection::NotListed => Self::NotListed,
             _ => Self::Refused,
         }
     }
@@ -125,8 +134,15 @@ impl Held {
 
     fn first_wait(self) -> Duration {
         match self {
-            Self::Waiting => WAITING_BACKOFF,
+            Self::Waiting | Self::NotListed => WAITING_BACKOFF,
             Self::Refused => REFUSED_BACKOFF,
+        }
+    }
+
+    fn max_wait(self) -> Duration {
+        match self {
+            Self::Waiting | Self::Refused => MAX_BACKOFF,
+            Self::NotListed => NOT_LISTED_MAX_BACKOFF,
         }
     }
 }
@@ -188,10 +204,10 @@ impl ChildBackoff {
     }
 
     /// Holds `child` back: the first wait `held` names, doubled for each earlier attempt in a
-    /// row that did not succeed, up to [`MAX_BACKOFF`].
+    /// row that did not succeed, up to the longest wait `held` names.
     fn hold(&mut self, child: SpaceId, now: Instant, held: Held) {
         let attempts = self.until.get(&child).map_or(0, |(_, attempts)| *attempts);
-        let wait = grown(held.first_wait(), attempts);
+        let wait = grown(held.first_wait(), attempts, held.max_wait());
         self.until
             .insert(child, (now + wait, attempts.saturating_add(1)));
     }
@@ -203,11 +219,11 @@ impl ChildBackoff {
 }
 
 /// The wait after `attempts` earlier attempts in a row that did not succeed: `first` doubled
-/// once for each, up to [`MAX_BACKOFF`].
-fn grown(first: Duration, attempts: u32) -> Duration {
+/// once for each, up to `max`.
+fn grown(first: Duration, attempts: u32, max: Duration) -> Duration {
     first
         .saturating_mul(2u32.saturating_pow(attempts.min(16)))
-        .min(MAX_BACKOFF)
+        .min(max)
 }
 
 /// What this device enrolls with: its keys and the facts the parent's log holds for it.
@@ -216,7 +232,7 @@ struct OwnDevice {
     keys: SpaceKeys,
     fingerprint: [u8; 32],
     /// The live devices the personal log of this device enrolls, this one included.
-    linked: BTreeSet<String>,
+    enrolled: BTreeSet<String>,
 }
 
 /// Runs one enrollment pass over the shared spaces `contexts` this device holds. `ended` names
@@ -268,7 +284,7 @@ async fn enroll_children<H: SyncHost>(
 ) -> Result<bool, String> {
     let held: BTreeMap<SpaceId, &SpaceContext> =
         contexts.iter().map(|ctx| (ctx.space, ctx)).collect();
-    let linked = linked_devices(personal).await?;
+    let enrolled = enrolled_devices(personal).await?;
     let mut adopted_by_parent = {
         let mut conn = acquire(&personal.pool).await?;
         local::adopted_by_parent(&mut conn)
@@ -303,9 +319,11 @@ async fn enroll_children<H: SyncHost>(
             membership: adopted.membership,
             charter_digest: adopted.charter_digest,
             chartered: true,
+            founder_device_id: None,
+            anchor_device_id: None,
         }));
         let link = link_to(links, &view.anchor_device_id);
-        if let Some(link) = link.filter(|_| !linked.contains(&view.anchor_device_id))
+        if let Some(link) = link.filter(|_| !enrolled.contains(&view.anchor_device_id))
             && backoff.lists(ctx.space, Instant::now())
         {
             match adopted_children(&link.transport, &ids_in(link, ctx.space)).await {
@@ -328,6 +346,8 @@ async fn enroll_children<H: SyncHost>(
                     membership: SpaceMembership::Inherit,
                     charter_digest: *charter_digest,
                     chartered: false,
+                    founder_device_id: None,
+                    anchor_device_id: None,
                 }),
         );
         let mut seen = BTreeSet::new();
@@ -348,69 +368,87 @@ async fn enroll_children<H: SyncHost>(
             device_id: manager.device_id()?,
             keys: blocking(move || SpaceKeys::load(keys.as_ref(), &vault_id)).await?,
             fingerprint: tls_fingerprint(manager.certificate()?.as_ref()),
-            linked,
+            enrolled,
         }
     };
     let mut progressed = false;
     for (parent, parent_view, child) in wanted {
-        let outcome = match held.get(&child.space) {
-            Some(child_ctx) if child.chartered => {
-                confirm(personal, links, records, &own, child_ctx).await
-            }
-            Some(_) => Ok(false),
-            None if child.chartered => Ok(false),
-            None => {
-                // The anchoring person is kept as a grant sender while the child waits, so a
-                // grant arriving during the wait is not dropped, and is read at once.
-                let relay_anchor = match relay_anchor(personal, &own, &parent, &parent_view).await {
-                    Ok(anchor) => anchor,
-                    Err(error) => {
-                        eprintln!(
-                            "sync: find the anchor of child space {}: {error}",
-                            child.space.to_hex()
-                        );
-                        None
-                    }
-                };
-                if let Some(anchor) = &relay_anchor {
-                    senders.insert(*anchor);
-                }
-                let now = Instant::now();
-                if backoff.waits(child.space, now) && !runtime.holds_child_grant(child.space) {
-                    continue;
-                }
-                let enrolled = enroll(
-                    Enrolling {
-                        personal,
-                        manager,
-                        links,
-                        records,
-                        runtime,
-                        own: &own,
-                    },
-                    &parent,
-                    &parent_view,
-                    child.space,
-                    child.charter_digest,
-                    relay_anchor,
-                )
-                .await;
-                match enrolled {
-                    Ok(Ok(imported)) => {
-                        backoff.clear(child.space);
-                        Ok(imported)
-                    }
-                    Ok(Err(held)) => {
-                        backoff.hold(child.space, now, held);
-                        Ok(false)
-                    }
-                    Err(error) => {
-                        backoff.hold(child.space, now, Held::of_failure(&error));
-                        Err(error)
+        let outcome =
+            match held.get(&child.space) {
+                Some(child_ctx) if child.chartered => {
+                    match purge_removed(personal, &own, child_ctx).await {
+                        Ok(false) => confirm(personal, links, records, &own, child_ctx).await,
+                        purged => purged,
                     }
                 }
-            }
-        };
+                Some(_) => Ok(false),
+                None if child.chartered => Ok(false),
+                // A child this device founded as a member finishes through its kept founding.
+                None if child.founder_device_id.as_deref() == Some(own.device_id.as_str()) => {
+                    Ok(false)
+                }
+                None => {
+                    // The anchoring person is kept as a grant sender while the child waits, so a
+                    // grant arriving during the wait is not dropped, and is read at once.
+                    let anchor_device = child
+                        .anchor_device_id
+                        .as_deref()
+                        .unwrap_or(&parent_view.anchor_device_id);
+                    let relay_anchor =
+                        match relay_anchor(personal, &own, &parent, &parent_view, anchor_device)
+                            .await
+                        {
+                            Ok(anchor) => anchor,
+                            Err(error) => {
+                                eprintln!(
+                                    "sync: find the anchor of child space {}: {error}",
+                                    child.space.to_hex()
+                                );
+                                None
+                            }
+                        };
+                    if let Some(anchor) = &relay_anchor {
+                        senders.insert(*anchor);
+                    }
+                    let now = Instant::now();
+                    if backoff.waits(child.space, now) && !runtime.holds_child_grant(child.space) {
+                        continue;
+                    }
+                    let enrolled = enroll(
+                        Enrolling {
+                            personal,
+                            manager,
+                            links,
+                            records,
+                            runtime,
+                            own: &own,
+                        },
+                        &parent,
+                        &parent_view,
+                        ChildTarget {
+                            space: child.space,
+                            charter: child.charter_digest,
+                            anchor_device,
+                        },
+                        relay_anchor,
+                    )
+                    .await;
+                    match enrolled {
+                        Ok(Ok(imported)) => {
+                            backoff.clear(child.space);
+                            Ok(imported)
+                        }
+                        Ok(Err(held)) => {
+                            backoff.hold(child.space, now, held);
+                            Ok(false)
+                        }
+                        Err(error) => {
+                            backoff.hold(child.space, now, Held::of_failure(&error));
+                            Err(error)
+                        }
+                    }
+                }
+            };
         match outcome {
             Ok(done) => progressed |= done,
             Err(error) => eprintln!(
@@ -423,7 +461,7 @@ async fn enroll_children<H: SyncHost>(
 }
 
 /// The live devices the personal log of this device enrolls, this one included.
-async fn linked_devices<H: SyncHost>(
+async fn enrolled_devices<H: SyncHost>(
     personal: &Session<'_, H>,
 ) -> Result<BTreeSet<String>, String> {
     let mut conn = acquire(&personal.pool).await?;
@@ -466,16 +504,17 @@ struct Enrolling<'s, 'a, H: SyncHost> {
     own: &'s OwnDevice,
 }
 
-/// The person whose device anchors `parent`, when this device may ask for its children over
-/// the relay: the anchor is not linked to this device and the parent's log names a relay.
+/// The person whose device `anchor` anchors a child of `parent`, the parent's anchor or the
+/// member who founded the child, when this device may ask for the child over the relay: the
+/// anchor is not enrolled with this device and the parent's log names a relay.
 async fn relay_anchor<H: SyncHost>(
     personal: &Session<'_, H>,
     own: &OwnDevice,
     parent: &SpaceContext,
     parent_view: &AuthorizationView,
+    anchor: &str,
 ) -> Result<Option<PersonPublicKey>, String> {
-    let anchor = &parent_view.anchor_device_id;
-    if own.linked.contains(anchor) || RelayTarget::of(parent_view).is_none() {
+    if own.enrolled.contains(anchor) || RelayTarget::of(parent_view).is_none() {
         return Ok(None);
     }
     let mut conn = acquire(&personal.pool).await?;
@@ -486,10 +525,18 @@ async fn relay_anchor<H: SyncHost>(
         .map_err(|error| format!("read sync authorization: {error}"))
 }
 
-/// Asks the parent's anchor to enroll this device in `child`, then fetches and imports the
-/// child's checkpoint and tries to confirm the join. Returns whether the child was imported,
+/// The child space one enrollment asks for, with the charter digest its bind names and the
+/// device that anchors it.
+struct ChildTarget<'a> {
+    space: SpaceId,
+    charter: Digest32,
+    anchor_device: &'a str,
+}
+
+/// Asks the child's anchor, over the parent's channel, to enroll this device in `child`, then
+/// fetches and imports the child's checkpoint and tries to confirm the join. Returns whether the child was imported,
 /// `Ok(Err(held))` when the anchor refused or the step cannot run yet, and `Err` on a failure.
-/// The person key is read only once the parent's anchor is in reach, so a device that cannot
+/// The person key is read only once the child's anchor is in reach, so a device that cannot
 /// reach it, or holds no person key, does not read the keyring on every pass. When
 /// `relay_anchor` names the person to ask through the relay, a held grant, a missing LAN link
 /// to the anchor, or an enrollment request that fails in transit takes the relay path instead.
@@ -497,14 +544,18 @@ async fn enroll<H: SyncHost>(
     with: Enrolling<'_, '_, H>,
     parent: &SpaceContext,
     parent_view: &AuthorizationView,
-    child: SpaceId,
-    charter: Digest32,
+    target: ChildTarget<'_>,
     relay_anchor: Option<PersonPublicKey>,
 ) -> Result<Result<bool, Held>, String> {
     let own = with.own;
-    // A child is founded by the parent's anchor, which enrolls every device its personal log
-    // holds, so a device linked to that anchor is in the child already and asks for nothing.
-    if own.linked.contains(&parent_view.anchor_device_id) {
+    let ChildTarget {
+        space: child,
+        charter,
+        anchor_device,
+    } = target;
+    // A device enrolled with the child's anchor is a device of that anchor's person, which the
+    // personal enrollment rows carry into the child (see `enrollment`), so it asks for nothing.
+    if own.enrolled.contains(anchor_device) {
         return Ok(Ok(false));
     }
     let Some(enrolled) = parent_view
@@ -531,7 +582,7 @@ async fn enroll<H: SyncHost>(
         )
         .await
     };
-    let link = link_to(with.links, &parent_view.anchor_device_id)
+    let link = link_to(with.links, anchor_device)
         .filter(|_| relay_anchor.is_none() || !with.runtime.holds_child_grant(child));
     let Some(link) = link else {
         return match relay_anchor {
@@ -694,7 +745,7 @@ async fn import<H: SyncHost>(
     let now = now_ms()?;
     let mut conn = acquire(&personal.pool).await?;
     // Boxed: the engine future is about 12 KB in debug builds, see `crate::authority`.
-    let ctx = Box::pin(personal.engine.import_checkpoint(
+    let imported = Box::pin(personal.engine.import_checkpoint(
         &mut conn,
         bytes,
         own.keys.encryption(),
@@ -706,8 +757,9 @@ async fn import<H: SyncHost>(
         now,
     ))
     .await
-    .map(|imported| imported.ctx)
     .map_err(|error| format!("import the child checkpoint: {error}"))?;
+    let ctx = imported.ctx;
+    personal.report_changes(imported.changes).await;
     let read = |error: ganbaru_sync::SyncError| format!("read the imported child: {error}");
     let founded_under = personal
         .engine
@@ -727,15 +779,18 @@ async fn import<H: SyncHost>(
     if founded_under || adopted_into {
         return Ok(ctx);
     }
-    purge_held_space(
+    let mut changes = DomainChanges::default();
+    let purged = purge_held_space(
         &personal.pool,
         &personal.engine,
         &personal.files,
         &own.device_id,
         ctx.space,
+        &mut changes,
     )
-    .await?
-    .map_err(|refusal| {
+    .await;
+    personal.report_changes(changes).await;
+    purged?.map_err(|refusal| {
         format!(
             "purge an unlinked child: {}",
             purge_refusal_message(refusal)
@@ -746,6 +801,54 @@ async fn import<H: SyncHost>(
         ctx.space.to_hex(),
         parent.space.to_hex()
     ))
+}
+
+/// Purges the held child `ctx` once its selected log removed this device, as when an admin of a
+/// private channel removes its person while they stay in the parent: the device keeps no copy
+/// of a space it was let go from. A child this device anchors stays, as the engine requires.
+/// Returns whether the child was purged.
+async fn purge_removed<H: SyncHost>(
+    personal: &Session<'_, H>,
+    own: &OwnDevice,
+    ctx: &SpaceContext,
+) -> Result<bool, String> {
+    let view = {
+        let mut conn = acquire(&personal.pool).await?;
+        personal
+            .engine
+            .authorization(&mut conn, ctx)
+            .await
+            .map_err(|error| format!("read sync authorization: {error}"))?
+    };
+    let removed = view.is_some_and(|view| {
+        view.anchor_device_id != own.device_id
+            && crate::hub::log_refusal(&view, &own.device_id) == Some(MemberRefusal::Removed)
+    });
+    if !removed {
+        return Ok(false);
+    }
+    let mut changes = DomainChanges::default();
+    let purged = purge_held_space(
+        &personal.pool,
+        &personal.engine,
+        &personal.files,
+        &own.device_id,
+        ctx.space,
+        &mut changes,
+    )
+    .await;
+    personal.report_changes(changes).await;
+    purged?.map_err(|refusal| {
+        format!(
+            "purge a child space that removed this device: {}",
+            purge_refusal_message(refusal)
+        )
+    })?;
+    eprintln!(
+        "sync: purged child space {}, whose log removed this device",
+        ctx.space.to_hex()
+    );
+    Ok(true)
 }
 
 /// Confirms the join of the imported child `ctx` while it is joining: exchanges records with
@@ -865,7 +968,7 @@ async fn direct_head<H: SyncHost>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ChildBackoff, Held, MAX_BACKOFF, grown};
+    use super::{ChildBackoff, Held, MAX_BACKOFF, NOT_LISTED_MAX_BACKOFF, grown};
     use ganbaru_sync_contracts::{ProposalRejection, SpaceId};
     use std::time::{Duration, Instant};
 
@@ -897,18 +1000,23 @@ mod tests {
     #[test]
     fn a_wait_doubles_with_each_attempt_up_to_the_bound() {
         let first = Duration::from_secs(30);
-        assert_eq!(grown(first, 0), first);
-        assert_eq!(grown(first, 1), Duration::from_secs(60));
-        assert_eq!(grown(first, 3), Duration::from_secs(240));
-        assert_eq!(grown(first, 20), MAX_BACKOFF);
-        assert_eq!(grown(first, u32::MAX), MAX_BACKOFF);
+        assert_eq!(grown(first, 0, MAX_BACKOFF), first);
+        assert_eq!(grown(first, 1, MAX_BACKOFF), Duration::from_secs(60));
+        assert_eq!(grown(first, 3, MAX_BACKOFF), Duration::from_secs(240));
+        assert_eq!(grown(first, 20, MAX_BACKOFF), MAX_BACKOFF);
+        assert_eq!(grown(first, u32::MAX, MAX_BACKOFF), MAX_BACKOFF);
+        assert_eq!(
+            grown(first, 20, Held::NotListed.max_wait()),
+            NOT_LISTED_MAX_BACKOFF
+        );
     }
 
     #[test]
     fn a_removal_or_closed_space_waits_as_a_refusal() {
         assert_eq!(Held::of(ProposalRejection::CatchingUp), Held::Waiting);
         assert_eq!(Held::of(ProposalRejection::NotAnchor), Held::Waiting);
-        assert_eq!(Held::of(ProposalRejection::NotListed), Held::Refused);
+        assert_eq!(Held::of(ProposalRejection::NotListed), Held::NotListed);
+        assert_eq!(Held::of(ProposalRejection::NotPermitted), Held::Refused);
         assert_eq!(Held::of_failure("member_removed"), Held::Refused);
         assert_eq!(Held::of_failure("space_closed"), Held::Refused);
         assert_eq!(
@@ -928,8 +1036,8 @@ mod tests {
 #[cfg(test)]
 pub(in crate::service) mod cut {
     use crate::client::SyncTransport;
-    use ganbaru_handoff::protocol::ControlMessage;
     use ganbaru_sync_contracts::SpaceId;
+    use ganbaru_sync_network::protocol::ControlMessage;
     use std::collections::BTreeSet;
     use std::sync::Mutex;
 

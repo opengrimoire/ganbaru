@@ -1,10 +1,10 @@
 //! The desktop side: reads of the work this device executes, served on its sync listeners to the
-//! linked devices the selected log admits.
+//! enrolled devices the selected log admits.
 
 use ganbaru_chat::repository::live_execution::{
     LiveExecutionBudget, LiveExecutionOutcome, LiveExecutionQuery, read_live_execution,
 };
-use ganbaru_handoff::protocol::chat_live_payload_bytes;
+use ganbaru_sync_network::protocol::chat_live_payload_bytes;
 use ganbaru_sync_replica::serve::live::{
     ChatLiveAnswer, ChatLivePage, ChatLiveQuery, ChatLiveReader, ChatLiveRoutes,
 };
@@ -16,7 +16,7 @@ use tokio::sync::watch;
 /// around it always fits.
 const CHAT_LIVE_PAGE_BYTES: usize = 600 * 1024;
 const _: () =
-    assert!(CHAT_LIVE_PAGE_BYTES < ganbaru_handoff::protocol::MAX_CHAT_LIVE_PAYLOAD_BYTES);
+    assert!(CHAT_LIVE_PAGE_BYTES < ganbaru_sync_network::protocol::MAX_CHAT_LIVE_PAYLOAD_BYTES);
 
 /// A counter that moves after every committed Chat change, so waiting live reads wake.
 pub(crate) struct ChatLiveChanges(watch::Sender<u64>);

@@ -61,13 +61,13 @@ pub const PUBLISHED_AGENT_KEY_DIGITS: usize = 32;
 /// member's directory.
 pub const MAX_PUBLISHED_AGENTS_PER_PERSON: i64 = 8;
 
-/// SQL condition that holds when the `collab_space_agents` row under the SQL alias `alias` is
+/// SQL condition that holds when the `collaboration_space_agents` row under the SQL alias `alias` is
 /// one of the first [`MAX_PUBLISHED_AGENTS_PER_PERSON`] its person published in its space,
 /// ordered by agent id. A row past the cap, which only a client that skips the publish command
 /// writes, counts as unpublished on every device whatever order the rows arrived in.
 pub fn published_agent_within_cap_sql(alias: &'static str) -> String {
     format!(
-        "(SELECT count(*) FROM collab_space_agents earlier
+        "(SELECT count(*) FROM collaboration_space_agents earlier
           WHERE earlier.space_id = {alias}.space_id AND earlier.person_id = {alias}.person_id
             AND earlier.agent_id < {alias}.agent_id) < {MAX_PUBLISHED_AGENTS_PER_PERSON}"
     )
@@ -123,9 +123,60 @@ pub fn participant_person(key: &str) -> Option<String> {
     }
 }
 
+/// Derived key prefix of the participant id of a built-in model line agent, see
+/// `ganbaru_chat::conversion::line_agent_id`.
+pub const LINE_AGENT_KEY_PREFIX: &str = "agent-model";
+/// Derived key prefix of the participant id of the agent of one catalog model, see
+/// `ganbaru_chat::conversion::catalog_agent_id`.
+pub const CATALOG_AGENT_KEY_PREFIX: &str = "agent-catalog";
+
+/// Whether `key` has the shape of an agent's participant id: an agent a person named, a built-in
+/// line or catalog agent, whose ids are derived keys under [`LINE_AGENT_KEY_PREFIX`] and
+/// [`CATALOG_AGENT_KEY_PREFIX`], or an agent published into shared spaces.
+pub fn is_agent_participant_key(key: &str) -> bool {
+    let derived = [LINE_AGENT_KEY_PREFIX, CATALOG_AGENT_KEY_PREFIX]
+        .iter()
+        .any(|prefix| {
+            key.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .is_some_and(|digits| {
+                    digits.len() == NAMED_AGENT_KEY_DIGITS
+                        && digits
+                            .bytes()
+                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                })
+        });
+    derived || is_named_agent_key(key) || published_agent_owner(key).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kind_of_agent_id_is_an_agent_and_nothing_else_is() {
+        let published = published_agent_key(PERSON, "agent-model:codex").unwrap();
+        for key in [
+            "agent:0123456789abcdef0123456789abcdef",
+            "agent-model:0123456789abcdef0123456789abcdef",
+            "agent-catalog:0123456789abcdef0123456789abcdef",
+            published.as_str(),
+        ] {
+            assert!(is_agent_participant_key(key), "{key}");
+        }
+        for key in [
+            PERSON,
+            "participant:someone",
+            "agent-model:codex",
+            "agent-model:0123456789ABCDEF0123456789ABCDEF",
+            "agent-catalog:0123456789abcdef0123456789abcde",
+            "agent-other:0123456789abcdef0123456789abcdef",
+            "agent-model0123456789abcdef0123456789abcdef",
+            "",
+        ] {
+            assert!(!is_agent_participant_key(key), "{key}");
+        }
+    }
 
     #[test]
     fn only_a_random_agent_id_names_a_deletable_agent() {

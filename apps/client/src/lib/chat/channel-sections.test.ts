@@ -100,20 +100,20 @@ describe("Chat channel sections", () => {
   });
 
   it("isolates stable project IDs between vaults", () => {
-    saveChatSidebarSections("project-routine-learning", [
+    saveChatSidebarSections("project-learning", [
       { id: "section-a", name: "Vault A", collapsed: false, channelIds: [] },
     ]);
-    saveLastChatChannelId("project-routine-learning", "channel:a");
+    saveLastChatChannelId("project-learning", "channel:a");
 
     setActiveVaultIdentity("vault-b");
-    expect(readChatSidebarSections("project-routine-learning")).toEqual([]);
-    expect(readLastChatChannelId("project-routine-learning")).toBeNull();
+    expect(readChatSidebarSections("project-learning")).toEqual([]);
+    expect(readLastChatChannelId("project-learning")).toBeNull();
 
     setActiveVaultIdentity("vault-a");
-    expect(readChatSidebarSections("project-routine-learning")).toEqual([
+    expect(readChatSidebarSections("project-learning")).toEqual([
       { id: "section-a", name: "Vault A", collapsed: false, channelIds: [] },
     ]);
-    expect(readLastChatChannelId("project-routine-learning")).toBe("channel:a");
+    expect(readLastChatChannelId("project-learning")).toBe("channel:a");
   });
 
 });

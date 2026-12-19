@@ -2,7 +2,7 @@
 //! browser and app rules from local state files, and Android drives the native blocker.
 //! Contracts, application rules, budget matching, usage normalization, and elapsed accounting
 //! come from `ganbaru-distractions`. Each device keeps its usage samples and replicates daily
-//! usage totals, so budgets count every linked device.
+//! usage totals, so budgets count every enrolled device.
 
 #[cfg(desktop)]
 use crate::vault;
@@ -29,7 +29,7 @@ mod authorization;
 #[cfg(desktop)]
 pub(crate) mod catalog;
 #[cfg(desktop)]
-pub(crate) mod commands;
+pub(crate) mod extension_install;
 pub(crate) mod focus_pause;
 #[cfg(desktop)]
 mod foreground;
@@ -176,9 +176,6 @@ const EXTENSION_CONNECTION_STALE_SECONDS: i64 = 60;
 const ACTIVE_STATE_STALE_SECONDS: i64 = 45;
 #[cfg(desktop)]
 static DESKTOP_APP_LIST_GENERATION: AtomicU64 = AtomicU64::new(0);
-#[cfg(desktop)]
-const EXTENSION_INSTALL_README_URL: &str =
-    "https://github.com/opengrimoire/ganbaru/blob/dev/extensions/chromium/README.md";
 
 #[cfg(desktop)]
 fn now_utc() -> DateTime<Utc> {

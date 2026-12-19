@@ -34,9 +34,9 @@ use ganbaru_sync::RecoveryDescendant;
 use ganbaru_sync::codec;
 use ganbaru_sync::manifest::vault::calendar::TASK_EVENT_LINKS;
 use ganbaru_sync::manifest::vault::projects::{
-    ASSIGNEES_TABLE, CHANGE_EVENTS_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE,
-    PRIORITIES_TABLE, PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASKS_TABLE,
-    VALUES_TABLE, VIEW_PREFERENCES_TABLE,
+    AGENTS_TABLE, CHANGE_EVENTS_TABLE, DEPENDENCIES_TABLE, DOMAIN, FOLDERS_TABLE, PRIORITIES_TABLE,
+    PROJECTS_TABLE, SECTIONS_TABLE, STATUSES_TABLE, TAG_LINKS_TABLE, TASK_PEOPLE_TABLE,
+    TASKS_TABLE, VALUES_TABLE, VIEW_PREFERENCES_TABLE,
 };
 use ganbaru_sync::manifest::{OnDelete, OwnedOrder, OwnedTable, TableSpec};
 use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
@@ -241,8 +241,9 @@ pub async fn restore_recovered_row(
     let (event_links, descendants): (Vec<_>, Vec<_>) = descendants
         .iter()
         .partition(|descendant| descendant.table == TASK_EVENT_LINKS.id);
-    // Descendants of other domains, such as the project's Chat channels, are not restored: the
-    // restored project has a new id, and Chat creates its default channel when it lists them.
+    // Descendants of other domains are not restored here. Notes restores the project's pages into
+    // the restored project, and its Chat channels stay deleted, since Chat creates its default
+    // channel when it lists them.
     let mut rows = descendants
         .iter()
         .filter(|descendant| DOMAIN.tables.iter().any(|spec| spec.id == descendant.table))
@@ -425,7 +426,7 @@ async fn restore_placement(
     key: &str,
 ) -> Result<(), String> {
     let group_id: Option<String> = sqlx::query_scalar(
-        "SELECT pl.group_id FROM collab_placements pl
+        "SELECT pl.group_id FROM collaboration_placements pl
          JOIN project_groups g ON g.id = pl.group_id
          WHERE pl.id = ?",
     )
@@ -438,7 +439,7 @@ async fn restore_placement(
         .await?;
     crate::placement::insert_placement(conn, key, group_id.as_deref(), order_key.as_str()).await?;
     if old_key != key {
-        sqlx::query("DELETE FROM collab_placements WHERE id = ?")
+        sqlx::query("DELETE FROM collaboration_placements WHERE id = ?")
             .bind(old_key)
             .execute(&mut *conn)
             .await
@@ -492,9 +493,14 @@ fn new_key(row: &mut RestoredRow) -> Result<String, String> {
             &row.required_text("task_id")?,
             &row.required_text("tag_id")?,
         )?),
-        ASSIGNEES_TABLE => Some(keys::task_assignee_key(
+        AGENTS_TABLE => Some(keys::project_agent_key(
+            &row.required_text("project_id")?,
+            &row.required_text("agent_id")?,
+        )?),
+        TASK_PEOPLE_TABLE => Some(keys::task_person_key(
             &row.required_text("task_id")?,
-            &row.required_text("person_id")?,
+            &row.required_text("role")?,
+            &row.required_text("participant_id")?,
         )?),
         VALUES_TABLE => Some(keys::custom_field_value_key(
             &row.required_text("task_id")?,

@@ -189,6 +189,7 @@ fn entry(seq: u64, message: &[u8]) -> RelayMailboxEntry {
     RelayMailboxEntry {
         seq,
         message: encode_relay_bytes(message),
+        stored_at_ms: seq * 1_000,
     }
 }
 
@@ -212,6 +213,7 @@ fn poll_pages_keep_undecodable_entries_and_refuse_disorder_and_overflow() {
     assert_eq!(page.last_seq(), Some(9));
     assert!(page.entries[0].sealed.is_err());
     assert_eq!(page.entries[1].sealed.as_ref().unwrap(), &sealed);
+    assert_eq!(page.entries[1].stored_at_ms, 9_000);
 
     let oversized = entry(5, &vec![0; MAX_MAILBOX_MESSAGE_BYTES + 1]);
     assert!(
@@ -397,7 +399,7 @@ fn resent_acceptances_are_admitted_again_without_taking_the_senders_share() {
     let mut inbox = MailboxInbox::new(mailbox);
     inbox
         .admit(
-            &acceptance(b"accepted", &invitee, &mailbox, &recipient),
+            &acceptance(b"\x01accepted", &invitee, &mailbox, &recipient),
             &recipient,
             NOW_MS,
             known,
@@ -414,15 +416,15 @@ fn resent_acceptances_are_admitted_again_without_taking_the_senders_share() {
         inbox.admit(&sealed, &recipient, NOW_MS, known).unwrap();
     }
     for _ in 0..8 {
-        let resent = acceptance(b"accepted", &invitee, &mailbox, &recipient);
+        let resent = acceptance(b"\x01accepted", &invitee, &mailbox, &recipient);
         let message = inbox.admit(&resent, &recipient, NOW_MS, known).unwrap();
-        assert_eq!(message.body, b"accepted");
+        assert_eq!(message.body, b"\x01accepted");
     }
     assert_eq!(inbox.tracked(), MAX_KNOWN_SENDER_MESSAGES);
     // Another acceptance body still counts against the share.
     assert_eq!(
         inbox.admit(
-            &acceptance(b"another", &invitee, &mailbox, &recipient),
+            &acceptance(b"\x01another", &invitee, &mailbox, &recipient),
             &recipient,
             NOW_MS,
             known
@@ -432,7 +434,7 @@ fn resent_acceptances_are_admitted_again_without_taking_the_senders_share() {
     // A sender the application does not know resends past its cap too.
     let stranger = person(4);
     for _ in 0..=MAX_UNKNOWN_SENDER_MESSAGES {
-        let resent = acceptance(b"accepted", &stranger, &mailbox, &recipient);
+        let resent = acceptance(b"\x01accepted", &stranger, &mailbox, &recipient);
         inbox
             .admit(&resent, &recipient, NOW_MS, nobody_known)
             .unwrap();
@@ -444,7 +446,7 @@ fn resent_acceptances_are_admitted_again_without_taking_the_senders_share() {
         MailboxMessageKind::Acceptance,
         invitee_key,
         later,
-        b"accepted".to_vec(),
+        b"\x01accepted".to_vec(),
     )
     .unwrap()
     .seal(&invitee, &mailbox, &recipient.public_key())
@@ -474,4 +476,95 @@ fn a_saturated_inbox_refuses_even_known_senders_until_ids_lapse() {
     // The same message is admitted once the remembered ids lapse.
     inbox.admit(&sealed, &recipient, expires, known).unwrap();
     assert_eq!(inbox.tracked(), 1);
+}
+
+#[test]
+fn a_relay_storage_time_never_runs_past_the_owners_clock() {
+    let polled = |stored_at_ms: u64| PolledMessage {
+        seq: 1,
+        stored_at_ms,
+        sealed: Err("unread".to_string()),
+    };
+    assert_eq!(polled(5_000).received_at_ms(9_000), 5_000);
+    assert_eq!(polled(9_000).received_at_ms(9_000), 9_000);
+    assert_eq!(polled(12_000).received_at_ms(9_000), 9_000);
+    assert_eq!(polled(u64::MAX).received_at_ms(9_000), 9_000);
+}
+
+#[test]
+fn a_message_newer_than_this_build_is_admitted_for_keeping_only_with_room() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let sender = person(2);
+    let reserved = MailboxMessage::new(
+        MailboxMessageKind::EnrollmentRequest,
+        sender.public_key(),
+        NOW_MS,
+        vec![1, 2, 3],
+    )
+    .unwrap();
+    let newer_body = MailboxMessage::new(
+        MailboxMessageKind::Invitation,
+        sender.public_key(),
+        NOW_MS,
+        vec![u8::MAX, 0],
+    )
+    .unwrap();
+    for message in [reserved, newer_body] {
+        let sealed = message
+            .seal(&sender, &mailbox, &recipient.public_key())
+            .unwrap();
+        let mut inbox = MailboxInbox::new(mailbox);
+        assert_eq!(
+            inbox.admit_or_defer(&sealed, &recipient, NOW_MS, nobody_known, false),
+            Err(InboxRefusal::Saturated)
+        );
+        assert_eq!(
+            inbox.admit(&sealed, &recipient, NOW_MS, nobody_known),
+            Err(InboxRefusal::Saturated)
+        );
+        assert_eq!(inbox.tracked(), 0);
+        assert_eq!(
+            inbox.admit_or_defer(&sealed, &recipient, NOW_MS, nobody_known, true),
+            Ok(Admitted::Newer(NewerMailboxMessage {
+                message_id: message.message_id,
+                created_at_ms: message.created_at_ms,
+                expires_at_ms: message.expires_at_ms,
+                sender: sender.public_key(),
+            }))
+        );
+        assert_eq!(
+            inbox.admit_or_defer(&sealed, &recipient, NOW_MS, nobody_known, true),
+            Err(InboxRefusal::Replayed)
+        );
+        assert_eq!(inbox.tracked(), 1);
+    }
+}
+
+#[test]
+fn newer_messages_take_the_sender_share_like_readable_ones() {
+    let mailbox = MailboxId::from_bytes([1; 16]);
+    let recipient = EncryptionKeyPair::generate().unwrap();
+    let sender = person(2);
+    let mut inbox = MailboxInbox::new(mailbox);
+    for _ in 0..MAX_UNKNOWN_SENDER_MESSAGES {
+        let sealed = MailboxMessage::new(
+            MailboxMessageKind::ApprovalNotice,
+            sender.public_key(),
+            NOW_MS,
+            vec![1],
+        )
+        .unwrap()
+        .seal(&sender, &mailbox, &recipient.public_key())
+        .unwrap();
+        assert!(matches!(
+            inbox.admit_or_defer(&sealed, &recipient, NOW_MS, nobody_known, true),
+            Ok(Admitted::Newer(_))
+        ));
+    }
+    let over = seal(&request("request-1"), &sender, &mailbox, &recipient, NOW_MS);
+    assert_eq!(
+        inbox.admit_or_defer(&over, &recipient, NOW_MS, nobody_known, true),
+        Err(InboxRefusal::SenderOverQuota)
+    );
 }

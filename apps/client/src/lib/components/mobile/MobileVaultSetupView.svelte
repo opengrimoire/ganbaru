@@ -128,7 +128,7 @@
 {/snippet}
 
 <main
-  class="mobile-viewport-height flex w-screen flex-col overflow-hidden bg-background pb-(--safe-area-bottom) pt-(--safe-area-top) text-foreground"
+  class="flex h-dvh w-screen flex-col overflow-hidden bg-background pb-(--safe-area-bottom) pt-(--safe-area-top) text-foreground"
   style="padding-left: var(--safe-area-left); padding-right: var(--safe-area-right);"
 >
   <MobileOnboardingProgress stage="setup" screen={step}>

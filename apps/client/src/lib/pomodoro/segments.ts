@@ -124,9 +124,10 @@ export function computeDayTimelineBands(
   for (const event of eligible) {
     const history = persistedSegments?.get(event.id) ?? [];
     if (event === activeEvent && activeState && activeState.segments.length > 0) {
-      const activeRunIds = new Set(activeState.segments.map((segment) => segment.runId));
+      // The live overlay can lack earlier segments of its own run, so only the segments it holds replace history.
+      const overlaidIds = new Set(activeState.segments.map((segment) => segment.id));
       bands.push(...projectPersistedSegments(
-        history.filter((segment) => !activeRunIds.has(segment.runId)), event, dayStartMs,
+        history.filter((segment) => !overlaidIds.has(segment.id)), event, dayStartMs,
       ));
       bands.push(...projectActiveSegments(
         activeState.segments, activeState.remainingSeconds, activeState.phaseElapsedSeconds,

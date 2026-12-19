@@ -1,7 +1,8 @@
 //! Chat write rules with hostile writers: a message speaks for its writer or one of the
 //! writer's published agents, a membership names a person or the writer's own agent, a mention
 //! never names a device-local agent, removing another person's message needs
-//! `manage_channels`, as does creating a channel, only a member writes their published agents
+//! `manage_channels`, as does creating a channel, each person adds and removes only their own
+//! reactions, only a member writes their published agents
 //! and only an agent's owner writes its grants, a timeline row is created only under a key that
 //! commits to its writer, and a personal Chat row, such as a work assignment, never enters a
 //! shared space.
@@ -20,7 +21,7 @@ use super::{
 };
 use crate::manifest::vault::chat::{
     ASSIGNMENTS_TABLE, ITEMS_TABLE, MEMBERSHIP_KEY_PREFIX, MEMBERSHIPS_TABLE, MESSAGES_TABLE,
-    REPLY_THREAD_KEY_PREFIX,
+    REACTION_KEY_PREFIX, REPLY_THREAD_KEY_PREFIX,
 };
 use crate::manifest::vault::collaboration::{
     AGENT_KEY_PREFIX, AGENTS_TABLE, GRANT_KEY_PREFIX, GRANTS_TABLE,
@@ -101,7 +102,7 @@ fn mention_sql(item: &str, author: &str, target: &str) -> String {
 fn agent_row_sql(space: &str, person: &str, agent: &str) -> String {
     let key = derived_key(AGENT_KEY_PREFIX, &[space, person, agent]).unwrap();
     format!(
-        "INSERT INTO collab_space_agents
+        "INSERT INTO collaboration_space_agents
             (space_id, person_id, agent_id, name, hue, provider_label, sync_key)
          VALUES ({space}, {person}, {agent}, 'Helper', 200, 'Codex', {key});",
         space = quoted(space),
@@ -115,7 +116,7 @@ fn agent_row_sql(space: &str, person: &str, agent: &str) -> String {
 fn grant_row_sql(space: &str, person: &str, agent: &str, grantee: &str) -> String {
     let key = derived_key(GRANT_KEY_PREFIX, &[space, person, agent, grantee]).unwrap();
     format!(
-        "INSERT INTO collab_agent_grants
+        "INSERT INTO collaboration_agent_grants
             (space_id, person_id, agent_id, grantee, ceiling, revoked, sync_key)
          VALUES ({space}, {person}, {agent}, {grantee}, 'read', 0, {key});",
         space = quoted(space),
@@ -126,14 +127,14 @@ fn grant_row_sql(space: &str, person: &str, agent: &str, grantee: &str) -> Strin
     )
 }
 
-const GRANTS: &str = "SELECT agent_id || ' ' || grantee FROM collab_agent_grants
+const GRANTS: &str = "SELECT agent_id || ' ' || grantee FROM collaboration_agent_grants
      ORDER BY agent_id, grantee";
 
 const MEMBERS: &str = "SELECT participant_id FROM chat_conversation_memberships
      ORDER BY participant_id";
 const MENTIONS: &str = "SELECT participant_id FROM chat_participant_reference_targets
      ORDER BY participant_id";
-const PUBLISHED: &str = "SELECT agent_id FROM collab_space_agents ORDER BY agent_id";
+const PUBLISHED: &str = "SELECT agent_id FROM collaboration_space_agents ORDER BY agent_id";
 
 #[test]
 fn a_chat_message_speaks_for_its_writer_or_their_published_agent() {
@@ -697,6 +698,12 @@ fn item_of(name: &str, person: &str) -> String {
 /// An anchor holding Ana's message `item_of("ana", ana)` and the reply thread she opened
 /// under it, and the installation of Bob, a commenter who pulled both.
 async fn ana_posted(ana: &str, bob: &str) -> (Replica, Replica) {
+    let (anchor, _, bob_device) = ana_posted_from(ana, bob).await;
+    (anchor, bob_device)
+}
+
+/// The anchor of [`ana_posted`] with the installations of Ana and of Bob.
+async fn ana_posted_from(ana: &str, bob: &str) -> (Replica, Replica, Replica) {
     let mut anchor = chat_anchor(&[(ana, "human"), (bob, "human")]).await;
     let commenting = AccessLevel::CanComment.capabilities();
     let (_, mut ana_device) = member(&mut anchor, 0x90, 1, commenting).await;
@@ -712,7 +719,7 @@ async fn ana_posted(ana: &str, bob: &str) -> (Replica, Replica) {
     assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
     assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
     assert_eq!(pull_held(&mut bob_device, &mut anchor).await, 0);
-    (anchor, bob_device)
+    (anchor, ana_device, bob_device)
 }
 
 /// Ana and Bob, the people [`ana_posted`] admits.
@@ -775,6 +782,52 @@ fn only_the_author_edits_or_clears_a_chat_message() {
         assert_eq!(
             texts(&mut anchor, content).await,
             vec![format!("{item}:0:")]
+        );
+    });
+}
+
+#[test]
+fn only_the_author_deletes_a_chat_message_and_its_revisions() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut ana_device, mut bob_device) = ana_posted_from(&ana, &bob).await;
+        let item = item_of("ana", &ana);
+        let mark = format!(
+            "UPDATE chat_communication_messages SET deleted_at = '2027-01-05T00:00:00.000Z'
+             WHERE item_id = {}",
+            quoted(&item)
+        );
+        let clear = format!(
+            "DELETE FROM chat_communication_message_revisions WHERE message_item_id = {}",
+            quoted(&item)
+        );
+        let deleted = "SELECT item_id || ':' || coalesce(deleted_at, '')
+             FROM chat_communication_messages";
+        let revisions = "SELECT id FROM chat_communication_message_revisions";
+
+        // Bob marks Ana's message deleted and removes its revisions; both are hers alone.
+        refused_everywhere(&mut anchor, &mut bob_device, &mark, 10).await;
+        refused_everywhere(&mut anchor, &mut bob_device, &clear, 12).await;
+        assert_eq!(texts(&mut anchor, deleted).await, vec![format!("{item}:")]);
+        assert_eq!(
+            texts(&mut anchor, revisions).await,
+            vec![format!("{item}:0")]
+        );
+
+        // Ana deletes her message: it stays as a placeholder with its reply thread, without
+        // the revision that held its text and links.
+        ana_device.exec(&format!("{mark};{clear}")).await;
+        assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+        assert_eq!(
+            texts(&mut anchor, deleted).await,
+            vec![format!("{item}:2027-01-05T00:00:00.000Z")]
+        );
+        assert_eq!(texts(&mut anchor, revisions).await, Vec::<String>::new());
+        assert_eq!(texts(&mut anchor, MENTIONS).await, Vec::<String>::new());
+        assert_eq!(
+            texts(&mut anchor, "SELECT root_item_id FROM chat_reply_threads").await,
+            vec![item]
         );
     });
 }
@@ -991,11 +1044,11 @@ fn a_grantee_raises_no_ceiling_on_the_owners_grant() {
 
         // Only the agent's owner writes its grants, so the grantee cannot widen the ceiling.
         let widen = format!(
-            "UPDATE collab_agent_grants SET ceiling = 'ask' WHERE agent_id = {}",
+            "UPDATE collaboration_agent_grants SET ceiling = 'ask' WHERE agent_id = {}",
             quoted(&agent_of(&owner))
         );
         refused_everywhere(&mut anchor, &mut grantee_device, &widen, 10).await;
-        let ceilings = "SELECT grantee || ' ' || ceiling FROM collab_agent_grants";
+        let ceilings = "SELECT grantee || ' ' || ceiling FROM collaboration_agent_grants";
         assert_eq!(
             texts(&mut anchor, ceilings).await,
             vec![format!("{grantee} read")]
@@ -1052,5 +1105,62 @@ fn a_work_assignment_for_another_persons_published_agent_is_held() {
             0
         );
         assert_eq!(texts(&mut target, MENTIONS).await, vec![published]);
+    });
+}
+
+/// SQL adding `person`'s `emoji` reaction to message `item`, under its derived key.
+fn reaction_sql(item: &str, person: &str, emoji: &str) -> String {
+    let key = derived_key(REACTION_KEY_PREFIX, &[item, person, emoji]).unwrap();
+    format!(
+        "INSERT INTO chat_message_reactions
+            (message_item_id, person_id, emoji, sync_key, created_at)
+         VALUES ({}, {}, {}, {}, {});",
+        quoted(item),
+        quoted(person),
+        quoted(emoji),
+        quoted(key.as_str()),
+        quoted(CREATED)
+    )
+}
+
+#[test]
+fn each_person_adds_and_removes_only_their_own_reactions() {
+    block_on(async {
+        let (ana, bob) = ana_and_bob();
+        let (mut anchor, mut ana_device, mut bob_device) = ana_posted_from(&ana, &bob).await;
+        let item = item_of("ana", &ana);
+        let reactions = "SELECT person_id || ':' || emoji FROM chat_message_reactions
+             ORDER BY person_id, emoji";
+
+        // Ana and Bob each react to Ana's message as themselves.
+        ana_device
+            .exec(&reaction_sql(&item, &ana, "emoji:👍"))
+            .await;
+        assert_eq!(seal(&mut ana_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut ana_device).await, 0);
+        assert_eq!(pull_held(&mut bob_device, &mut anchor).await, 0);
+        bob_device
+            .exec(&reaction_sql(&item, &bob, "emoji:🎉"))
+            .await;
+        assert_eq!(seal(&mut bob_device).await.denied_changes, 0);
+        assert_eq!(pull_held(&mut anchor, &mut bob_device).await, 0);
+
+        // Bob reacts in Ana's name and removes her reaction; both are hers alone.
+        refused_everywhere(
+            &mut anchor,
+            &mut bob_device,
+            &reaction_sql(&item, &ana, "emoji:🎉"),
+            10,
+        )
+        .await;
+        let removal = format!(
+            "DELETE FROM chat_message_reactions WHERE person_id = {}",
+            quoted(&ana)
+        );
+        refused_everywhere(&mut anchor, &mut bob_device, &removal, 12).await;
+
+        let mut expected = vec![format!("{ana}:emoji:👍"), format!("{bob}:emoji:🎉")];
+        expected.sort();
+        assert_eq!(texts(&mut anchor, reactions).await, expected);
     });
 }

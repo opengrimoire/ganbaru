@@ -49,6 +49,18 @@ export const distractions = {
     connected: "Browser extension connected",
     notConnected: "Browser extension not connected",
     install: "Install extension",
+    preparing: "Preparing browser extension",
+    prepareFailed: "Ganbaru could not prepare the browser extension.",
+    noBrowser: "Open Chrome, Chromium, Brave, or Edge once, then come back here.",
+    openPage: "Open this address in your browser",
+    openPageIn: (browsers: string) => `Open this address in ${browsers}`,
+    developerMode: "Turn on Developer mode",
+    loadFolder: "Click Load unpacked and paste this path, or drag the extension folder onto the page",
+    showFolder: "Show folder",
+    showFolderFailed: "Ganbaru could not open the folder.",
+    copy: "Copy",
+    copied: "Copied",
+    copyFailed: "Could not copy",
   },
   mobile: {
     mobileConfiguration: "Mobile app configuration",
@@ -108,8 +120,6 @@ export const distractions = {
     today: "today",
     linkedSource: "Linked source",
     usageLimitsHeading: "Usage limits",
-    usageLimitsDescription:
-      "Each limit can link one or many websites, mobile apps, and desktop apps",
     addLimit: "Add limit",
     disabledLabel: (name: string) => `${name} disabled`,
     usedOfLimit: (used: string, limit: string, period: string) =>
@@ -155,8 +165,6 @@ export const distractions = {
       customWeeklyHoursDescription:
         "Use hours from 0.1 to 168, with one decimal at most",
       linkedSources: "Linked sources",
-      linkedSourcesDescription:
-        "Each source can connect the same product across browser, mobile, and desktop.",
       sourceName: "Source name",
       sourceNamePlaceholder: "Name...",
       sourceColor: "Source color",

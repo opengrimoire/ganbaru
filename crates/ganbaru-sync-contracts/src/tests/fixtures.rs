@@ -153,7 +153,7 @@ pub fn changes_operation(previous_hash: Digest32) -> Operation {
     }
 }
 
-/// A tombstone naming its cause beside one without a successor, the version 2 vector.
+/// A tombstone naming its cause beside one without a successor.
 pub fn cause_operation(previous_hash: Digest32) -> Operation {
     Operation {
         space: space(),
@@ -185,7 +185,7 @@ pub fn cause_operation(previous_hash: Digest32) -> Operation {
     }
 }
 
-/// The version 2 golden operation, sealed after the golden genesis.
+/// The cause golden operation, sealed after the golden genesis.
 pub fn golden_cause() -> (Operation, Vec<u8>) {
     let key = writer_key();
     let genesis = genesis_operation().seal(&key).unwrap();
@@ -194,7 +194,7 @@ pub fn golden_cause() -> (Operation, Vec<u8>) {
     (operation, sealed.into_bytes())
 }
 
-/// The cause operation marked as continuing its apply group, which seals at version 4.
+/// The cause operation marked as continuing its apply group.
 pub fn golden_group() -> (Operation, Vec<u8>) {
     let key = writer_key();
     let genesis = genesis_operation().seal(&key).unwrap();
@@ -365,6 +365,7 @@ pub fn golden_key_entries() -> Vec<(&'static str, Entry, Sequencing)> {
             Entry::DeviceKey(DeviceKey {
                 device_id: GOLDEN_DEVICE_ID.to_string(),
                 encryption_key: device_encryption_key,
+                admin_key: None,
             }),
             Sequencing::DeviceKey {
                 envelope: Some(fixed_envelope(&device_encryption_key, 0x77)),

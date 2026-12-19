@@ -159,15 +159,21 @@ impl TimingIntent {
 impl Template {
     /// Validate one selected-occurrence draft using native execution protection.
     /// The caller must obtain `scope` from this exact source and clock snapshot.
+    /// An ongoing occurrence may end no earlier than the clock instant, or than
+    /// the `End now` cutoff when the draft ends it now.
     pub(crate) fn prepare_timing(
         &self,
         scope: &ScopePlan,
-        timing: &TimingIntent,
-        recurrence: &mut RecurrenceIntent,
-        source_zone: &str,
+        draft: &mut GeometryDraft<'_>,
         clock: ScopeClock,
-        metadata_changed: bool,
     ) -> Result<ResolvedTiming, String> {
+        let timing = draft.timing;
+        let source_zone = draft.source_zone;
+        let metadata_changed = draft.metadata_changed;
+        let end_now_ms = draft
+            .ends_now
+            .then(|| end_now_cutoff_ms(scope.selected.start_ms, clock.epoch_ms));
+        let recurrence = &mut *draft.recurrence;
         if let RecurrenceIntent::Set(value) = recurrence {
             let parsed = rule::parse(value)?;
             if self.rule.as_ref() == Some(&parsed) {
@@ -219,12 +225,16 @@ impl Template {
             .map(resolve_endpoint)
             .transpose()?
             .unwrap_or((original_start, scope.selected.start_ms));
-        let (end, end_ms) = timing
-            .end_time
-            .as_deref()
-            .map(resolve_endpoint)
-            .transpose()?
-            .unwrap_or((original_end, scope.selected.end_ms));
+        let (end, end_ms) = if let Some(cutoff_ms) = end_now_ms {
+            (civil_time::instant_to_local(cutoff_ms, &zone)?, cutoff_ms)
+        } else {
+            timing
+                .end_time
+                .as_deref()
+                .map(resolve_endpoint)
+                .transpose()?
+                .unwrap_or((original_end, scope.selected.end_ms))
+        };
         if (all_day && end < start) || (!all_day && end_ms <= start_ms) {
             return Err(
                 "Calendar draft requires a positive timed interval or ordered floating dates"
@@ -257,7 +267,7 @@ impl Template {
                 );
             }
             if scope.selected_started || scope.selected_active {
-                if end_ms < clock.epoch_ms {
+                if end_ms < end_now_ms.unwrap_or(clock.epoch_ms) {
                     return Err(
                         "An active Calendar occurrence cannot end before the current native time"
                             .into(),
@@ -288,3 +298,16 @@ impl Template {
 
 #[cfg(test)]
 mod tests;
+
+/// The end `End now` gives an ongoing occurrence: the start of the current minute,
+/// so the plan never runs past the cut, or the exact instant when that minute would
+/// leave the occurrence no length.
+pub(crate) fn end_now_cutoff_ms(started_ms: i64, now_ms: i64) -> i64 {
+    const MINUTE_MS: i64 = 60_000;
+    let minute_ms = now_ms - now_ms.rem_euclid(MINUTE_MS);
+    if minute_ms > started_ms {
+        minute_ms
+    } else {
+        now_ms
+    }
+}

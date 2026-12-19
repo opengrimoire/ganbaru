@@ -178,6 +178,10 @@ pub struct WriteRule {
     /// Columns that name a Chat participant someone points at: any person or any published
     /// agent, whoever owns it.
     pub mentions: &'static [&'static str],
+    /// Columns of owned child tables, by owned table and column, whose rows name any person or
+    /// any published agent, like [`Self::mentions`]. Every row of the owned table in a written
+    /// group value is checked.
+    pub owned_mentions: &'static [(&'static str, &'static str)],
     /// Columns that attribute the row to a participant: a create names the writer's person, an
     /// agent the writer published, or no one, and a later write keeps the value it saw or
     /// clears it.
@@ -197,6 +201,11 @@ pub struct WriteRule {
     /// Columns naming a row of the paired table that must live in the space the row lives in,
     /// so a row never carries the ids of rows outside it.
     pub in_space: &'static [(&'static str, TableId)],
+    /// Columns naming a row of the paired table that must live in the space the row lives in or
+    /// in one of the shared spaces its charter descends from, never a descendant, a sibling, or
+    /// the personal space. Only references use it: a child space admits only people its parent
+    /// admits, so its people already read every row of its ancestors.
+    pub in_space_or_ancestor: &'static [(&'static str, TableId)],
     /// Columns filing the row under a row of the paired table, such as its project, that may
     /// live outside the space. Through a space that roots no row of that table only the owner
     /// writes them, and anyone else only creates a row filed under none, so a share never moves
@@ -227,11 +236,13 @@ impl WriteRule {
             on_behalf: false,
             participants: &[],
             mentions: &[],
+            owned_mentions: &[],
             attributed: &[],
             parent_author: false,
             parent_creator: false,
             creator_columns: &[],
             in_space: &[],
+            in_space_or_ancestor: &[],
             anchored: &[],
             activity: None,
             device_local: false,
@@ -289,6 +300,15 @@ impl WriteRule {
         }
     }
 
+    /// The same rule, with each column of `columns` naming a row of its table in the same space
+    /// or in a shared space it descends from.
+    pub const fn in_space_or_ancestor(self, columns: &'static [(&'static str, TableId)]) -> Self {
+        Self {
+            in_space_or_ancestor: columns,
+            ..self
+        }
+    }
+
     /// The same rule, with each column of `columns` filing the row under a row of its table
     /// that only the owner changes through a space rooting no row of that table.
     pub const fn anchored(self, columns: &'static [(&'static str, TableId)]) -> Self {
@@ -334,6 +354,15 @@ impl WriteRule {
     pub const fn mentions(self, columns: &'static [&'static str]) -> Self {
         Self {
             mentions: columns,
+            ..self
+        }
+    }
+
+    /// The same rule, with the rows of owned tables naming any person or published agent in
+    /// the paired columns, by owned table and column.
+    pub const fn owned_mentions(self, columns: &'static [(&'static str, &'static str)]) -> Self {
+        Self {
+            owned_mentions: columns,
             ..self
         }
     }
@@ -519,6 +548,8 @@ const MESSAGE_PART: WriteRule = COMMENT.append_only().parent_author();
 pub const QUICK_NOTES: &[TableScope] = &[
     personal(quick_notes::TAGS_TABLE),
     personal(quick_notes::NOTES_TABLE),
+    personal(quick_notes::ITEMS_TABLE),
+    personal(quick_notes::REMINDERS_TABLE),
 ];
 
 /// Portable preferences stay personal.
@@ -544,21 +575,23 @@ pub const MUSIC: &[TableScope] = &[
     personal(music::COLLECTIONS_TABLE),
     personal(music::COLLECTION_ITEMS_TABLE),
     personal(music::PLAYLISTS_TABLE),
-    personal(music::INTENDED_USES_TABLE),
     personal(music::MEMBERSHIPS_TABLE),
     personal(music::SNOOZES_TABLE),
     personal(music::SOUNDSCAPES_TABLE),
     personal(music::PRESETS_TABLE),
     personal(music::PRESET_SOUNDS_TABLE),
     personal(music::ASSIGNMENTS_TABLE),
+    personal(music::ROOT_LINKS_TABLE),
 ];
 
 /// A project roots its space. Project groups, placements, view preferences, custom emojis, and
 /// the primary working folder choice are each person's own arrangement, and an external working
 /// folder, a directory on one person's device, stays personal under any project. Changing the project
 /// itself, its structure, custom field definitions, and shared views needs `manage_space`;
-/// changing tasks and their checklists, assignees, dependencies, tags, values, and history needs
-/// `edit_tasks`, and a history row names its writer. A shared project holds no Focus playlist,
+/// changing tasks and their checklists, assignees, reviewers, dependencies, tags, values, and
+/// history needs `edit_tasks`, and a history row names its writer. Adding an agent to the project
+/// needs `edit_tasks` and names the writer and an agent the writer published; only that person,
+/// or a writer holding `manage_space`, removes it. A shared project holds no Focus playlist,
 /// work environment, or blocker rule reference and a shared task no date reminder, as those
 /// point into or belong to one person's own data. A task, dependency, tag link, or value names
 /// only rows of its own space.
@@ -611,7 +644,18 @@ pub const PROJECTS: &[TableScope] = &[
             ]),
     ),
     under(projects::CHECKLIST_TABLE, &[column("task_id")], EDIT_TASKS),
-    under(projects::ASSIGNEES_TABLE, &[column("task_id")], EDIT_TASKS),
+    under(
+        projects::TASK_PEOPLE_TABLE,
+        &[column("task_id")],
+        EDIT_TASKS.mentions(&["participant_id"]),
+    ),
+    under(
+        projects::AGENTS_TABLE,
+        &[column("project_id")],
+        EDIT_TASKS
+            .author("added_by_person_id")
+            .participants(&["agent_id"]),
+    ),
     under(
         projects::DEPENDENCIES_TABLE,
         &[column("blocking_task_id")],
@@ -631,7 +675,9 @@ pub const PROJECTS: &[TableScope] = &[
     under(
         projects::VALUES_TABLE,
         &[column("task_id")],
-        EDIT_TASKS.in_space(&[("field_id", projects::FIELDS_TABLE)]),
+        EDIT_TASKS
+            .in_space(&[("field_id", projects::FIELDS_TABLE)])
+            .owned_mentions(&[(projects::PERSON_VALUES_OWNED, "agent_id")]),
     ),
     under(
         projects::CHANGE_EVENTS_TABLE,
@@ -854,10 +900,14 @@ pub const CHAT: &[TableScope] = &[
             .on_behalf()
             .deleted_with(Capability::ManageChannels),
     ),
+    // The author deletes a message's revisions with the message, which takes the references
+    // and attachments they carry with them. Revisions are never rewritten, and the parent
+    // author binding keeps every other person's tombstone out unless it follows a deletion of
+    // the message itself.
     under(
         chat::REVISIONS_TABLE,
         &[column("message_item_id")],
-        MESSAGE_PART,
+        COMMENT.parent_author().deleted_with(Capability::Comment),
     ),
     under(
         chat::REFERENCES_TABLE,
@@ -867,11 +917,12 @@ pub const CHAT: &[TableScope] = &[
     under(
         chat::CHANNEL_TARGETS_TABLE,
         &[Parent::Key],
-        MESSAGE_PART.in_space(&[
-            ("channel_id", chat::CHANNELS_TABLE),
-            ("source_conversation_id", chat::CONVERSATIONS_TABLE),
-            ("destination_conversation_id", chat::CONVERSATIONS_TABLE),
-        ]),
+        MESSAGE_PART
+            .in_space(&[("destination_conversation_id", chat::CONVERSATIONS_TABLE)])
+            .in_space_or_ancestor(&[
+                ("channel_id", chat::CHANNELS_TABLE),
+                ("source_conversation_id", chat::CONVERSATIONS_TABLE),
+            ]),
     ),
     under(
         chat::ENVIRONMENT_TARGETS_TABLE,
@@ -885,6 +936,23 @@ pub const CHAT: &[TableScope] = &[
     ),
     under(chat::FOLDER_TARGETS_TABLE, &[Parent::Key], MESSAGE_PART),
     under(chat::PATH_TARGETS_TABLE, &[Parent::Key], MESSAGE_PART),
+    under(
+        chat::TASK_TARGETS_TABLE,
+        &[Parent::Key],
+        MESSAGE_PART.in_space_or_ancestor(&[("task_id", projects::TASKS_TABLE)]),
+    ),
+    under(
+        chat::PAGE_TARGETS_TABLE,
+        &[Parent::Key],
+        MESSAGE_PART.in_space_or_ancestor(&[("page_id", notes::PAGES_TABLE)]),
+    ),
+    // A reaction lives with its message and names the person who reacted, so only that
+    // person's devices add or remove it.
+    under(
+        chat::REACTIONS_TABLE,
+        &[column("message_item_id")],
+        COMMENT.author("person_id"),
+    ),
     personal(chat::CONVERSATION_CURSORS_TABLE),
     personal(chat::REPLY_CURSORS_TABLE),
     personal(chat::SCHEDULED_TABLE),
@@ -1278,6 +1346,14 @@ impl Manifest {
             if !write.mentions.is_empty() {
                 let _ = write!(line, " mentions {}", write.mentions.join(","));
             }
+            if !write.owned_mentions.is_empty() {
+                let columns: Vec<String> = write
+                    .owned_mentions
+                    .iter()
+                    .map(|(owned, column)| format!("{owned}.{column}"))
+                    .collect();
+                let _ = write!(line, " owned mentions {}", columns.join(","));
+            }
             if !write.attributed.is_empty() {
                 let _ = write!(line, " attributed {}", write.attributed.join(","));
             }
@@ -1297,6 +1373,14 @@ impl Manifest {
                     .map(|(column, table)| format!("{column}->{}", table.0))
                     .collect();
                 let _ = write!(line, " in space {}", columns.join(","));
+            }
+            if !write.in_space_or_ancestor.is_empty() {
+                let columns: Vec<String> = write
+                    .in_space_or_ancestor
+                    .iter()
+                    .map(|(column, table)| format!("{column}->{}", table.0))
+                    .collect();
+                let _ = write!(line, " in space or ancestor {}", columns.join(","));
             }
             if !write.anchored.is_empty() {
                 let columns: Vec<String> = write
@@ -1373,10 +1457,27 @@ fn write_problems(table: &TableSpec, rule: ScopeRule, write: WriteRule) -> Vec<S
             problems.push(format!("participant column {column} is not a column"));
         }
     }
+    for (owned, column) in write.owned_mentions {
+        let found = table
+            .groups
+            .iter()
+            .flat_map(|group| group.owned_tables())
+            .find(|spec| spec.table == *owned);
+        match found {
+            None => problems.push(format!("owned mention table {owned} is not owned")),
+            Some(spec) if !spec.columns.iter().any(|spec| spec.name == *column) => {
+                problems.push(format!(
+                    "owned mention column {owned}.{column} is not a column"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
     let columns = write
         .creator_columns
         .iter()
         .chain(write.in_space.iter().map(|(column, _)| column))
+        .chain(write.in_space_or_ancestor.iter().map(|(column, _)| column))
         .chain(write.anchored.iter().map(|(column, _)| column))
         .chain(
             write

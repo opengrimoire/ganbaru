@@ -2,23 +2,35 @@
   import { onMount, tick, untrack } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
+  import Baseline from "@lucide/svelte/icons/baseline";
   import Bold from "@lucide/svelte/icons/bold";
+  import CaseSensitive from "@lucide/svelte/icons/case-sensitive";
+  import Heading1 from "@lucide/svelte/icons/heading-1";
+  import Heading2 from "@lucide/svelte/icons/heading-2";
+  import Brush from "@lucide/svelte/icons/brush";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import Italic from "@lucide/svelte/icons/italic";
+  import ListChecks from "@lucide/svelte/icons/list-checks";
+  import Mic from "@lucide/svelte/icons/mic";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pin from "@lucide/svelte/icons/pin";
-  import PinOff from "@lucide/svelte/icons/pin-off";
   import Redo2 from "@lucide/svelte/icons/redo-2";
+  import RemoveFormatting from "@lucide/svelte/icons/remove-formatting";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import Trash2 from "@lucide/svelte/icons/trash";
   import Undo2 from "@lucide/svelte/icons/undo-2";
+  import X from "@lucide/svelte/icons/x";
   import {
+    addQuickNoteReminder,
     createQuickNote,
     importDroppedQuickNoteImages,
     getQuickNote,
     importQuickNoteImage,
     pasteQuickNoteClipboardImage,
     pickQuickNoteImages,
+    removeQuickNoteReminder,
+    saveQuickNoteChecklist,
     updateQuickNote,
     QuickNoteWriteError,
   } from "$lib/api/quick-notes";
@@ -43,8 +55,24 @@
   } from "$lib/notes/editor/selection";
   import Notice from "$lib/components/ui/Notice.svelte";
   import UnderlineIcon from "$lib/components/ui/UnderlineIcon.svelte";
+  import { setSheetSurface, sheetSurfaceStyle } from "$lib/components/ui/sheet-surface";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import {
+    checklistFromText,
+    checklistToText,
+    mergeChecklist,
+    sameChecklist,
+  } from "$lib/quick-notes/checklist";
+  import {
+    mergeQuickNoteReminders,
+    normalizeQuickNoteReminders,
+    quickNoteReminderChanges,
+    sameQuickNoteReminders,
+  } from "$lib/quick-notes/reminders";
   import { getQuickNoteColor } from "$lib/quick-notes/colors";
+  import type { Drawing, DrawingEditorResult } from "$lib/quick-notes/drawing";
+  import { createQuickNoteDrawingProbe } from "$lib/quick-notes/drawing-probe";
+  import { quickNoteImageCache } from "$lib/quick-notes/image-cache";
   import { registerQuickNotesFlusher } from "$lib/quick-notes/persistence";
   import {
     createQuickNoteHistory,
@@ -56,35 +84,45 @@
   } from "$lib/quick-notes/history";
   import {
     applyQuickNoteBeforeInput,
+    clearQuickNoteFormatting,
     normalizeQuickNoteRuns,
     quickNoteBodyWithinLimit,
     quickNoteFormattingForSelection,
+    quickNoteHeadingForSelection,
     quickNotePlainText,
     quickNoteRunsFromHtml,
     reconcileQuickNotePlainText,
-    replaceQuickNoteRange,
+    pasteQuickNoteRuns,
+    setQuickNoteHeading,
     toggleQuickNoteFormatting,
     type QuickNoteSelection,
   } from "$lib/quick-notes/rich-text";
   import {
     EMPTY_QUICK_NOTE_FORMATTING,
     QUICK_NOTE_BODY_MAX_CHARS,
+    QUICK_NOTE_CHECKLIST_LIMIT,
     QUICK_NOTE_IMAGE_LIMIT,
     QUICK_NOTE_IMAGE_MAX_BYTES,
+    QUICK_NOTE_RECORDING_LIMIT,
     QUICK_NOTE_TITLE_MAX_CHARS,
     type QuickNote,
+    type QuickNoteChecklistItem,
     type QuickNoteConflictResolved,
     type QuickNoteTag,
     type QuickNoteFormatting,
     type QuickNoteFormattingName,
+    type QuickNoteHeading,
     type QuickNoteImage,
     type QuickNoteImageErrorCode,
     type QuickNoteImagePick,
+    type QuickNoteRecording,
     type QuickNoteTextRun,
   } from "$lib/quick-notes/types";
   import {
     quickNoteEditableFields,
+    quickNoteFieldsEqual,
     quickNoteImagesEqual,
+    quickNoteRecordingsEqual,
     rebaseQuickNoteEdits,
     type QuickNoteEditableFields,
   } from "$lib/quick-notes/rebase";
@@ -92,12 +130,20 @@
   import type { NativeFileDrag } from "$lib/windows/native-file-drops";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import type { Theme } from "$lib/themes";
+  import QuickNoteAddSheet from "./QuickNoteAddSheet.svelte";
+  import QuickNoteBackgroundArt from "./QuickNoteBackgroundArt.svelte";
+  import QuickNoteChecklist from "./QuickNoteChecklist.svelte";
   import QuickNoteColorPicker from "./QuickNoteColorPicker.svelte";
   import QuickNoteConflictBanner from "./QuickNoteConflictBanner.svelte";
+  import QuickNoteEditorMenu from "./QuickNoteEditorMenu.svelte";
+  import QuickNoteFormattingPanel from "./QuickNoteFormattingPanel.svelte";
   import QuickNoteImageMosaic from "./QuickNoteImageMosaic.svelte";
+  import QuickNoteRecordingPlayer from "./QuickNoteRecordingPlayer.svelte";
   import QuickNoteRichText from "./QuickNoteRichText.svelte";
+  import QuickNoteReminderPicker from "./QuickNoteReminderPicker.svelte";
   import QuickNoteTagPicker from "./QuickNoteTagPicker.svelte";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import { scrollOverflowAction } from "$lib/utils/scroll-overflow";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
 
   let {
@@ -105,6 +151,7 @@
     tags,
     defaultTagId,
     defaultColor,
+    defaultBackground = null,
     untaggedColor,
     onCreateTag,
     theme,
@@ -123,9 +170,11 @@
     defaultTagId: string | null;
     /** Color a new note starts with. */
     defaultColor: EventColor;
+    /** Background a new note starts with, or null for none. */
+    defaultBackground?: QuickNote["background"];
     /** Color of untagged notes, which a new tag avoids. */
     untaggedColor: EventColor;
-    onCreateTag: (name: string, color: EventColor) => Promise<QuickNoteTag>;
+    onCreateTag: (name: string, color: EventColor, background: QuickNote["background"]) => Promise<QuickNoteTag>;
     theme: Theme;
     onClose: () => void;
     onSaved: (note: QuickNote) => void;
@@ -143,14 +192,25 @@
   const initialNote = untrack(() => note);
   const initialTagId = untrack(() => defaultTagId);
   const initialColor = untrack(() => defaultColor);
+  const initialBackground = untrack(() => defaultBackground);
   const initialId = initialNote?.id ?? crypto.randomUUID();
   let id = $state(initialId);
   let title = $state(initialNote?.title ?? "");
   let runs = $state<QuickNoteTextRun[]>(initialNote?.runs.map((run) => ({ ...run })) ?? []);
   let images = $state<QuickNoteImage[]>(initialNote?.images.map((image) => ({ ...image })) ?? []);
+  let recordings = $state<QuickNoteRecording[]>(initialNote?.recordings.map((recording) => ({ ...recording })) ?? []);
   let color = $state<QuickNote["color"]>(initialNote?.color ?? initialColor);
+  let background = $state<QuickNote["background"]>(initialNote ? initialNote.background : initialBackground);
   let tagId = $state(initialNote?.tagId ?? initialTagId);
   let pinned = $state(initialNote?.pinned ?? false);
+  let checklist = $state<QuickNoteChecklistItem[]>(initialNote?.checklist.map((item) => ({ ...item })) ?? []);
+  /** The checklist as last read or saved, which a checklist save merges the edits since against. */
+  let checklistBase: QuickNoteChecklistItem[] = initialNote?.checklist.map((item) => ({ ...item })) ?? [];
+  let reminders = $state<number[]>([...(initialNote?.reminders ?? [])]);
+  /** The reminder times as last read or saved, which a save sends the changes since against. */
+  let remindersBase: number[] = [...(initialNote?.reminders ?? [])];
+  let checklistView = $state<ReturnType<typeof QuickNoteChecklist> | null>(null);
+  let checklistLimit = $state(false);
   let persisted = $state<QuickNote | null>(initialNote);
   let revision = $state(initialNote?.revision ?? 0);
   let selection = $state<QuickNoteSelection>({ start: 0, end: 0 });
@@ -176,6 +236,8 @@
   let dialog = $state<HTMLDivElement | null>(null);
   let editor = $state<HTMLDivElement | null>(null);
   let scroller = $state<HTMLDivElement | null>(null);
+  /** The positioned frame of the scroll area, where the desktop formatting row sits. */
+  let scrollArea = $state<HTMLDivElement | null>(null);
   let titleInput = $state<HTMLInputElement | null>(null);
   let history = $state(createQuickNoteHistory());
   let composing = false;
@@ -191,37 +253,127 @@
     | null
   >(null);
   let viewerIndex = $state<number | null>(null);
+  /** What the drawing editor edits while it shows: a new drawing, or a drawing image of this note. */
+  let drawingTarget = $state<
+    | { kind: "new" }
+    | { kind: "edit"; image: QuickNoteImage; drawing: Drawing }
+    | null
+  >(null);
+  const drawingProbe = createQuickNoteDrawingProbe((image) => quickNoteImageCache().blob(image));
+  /** Counts image opens, so a drawing check that answers after a later open is ignored. */
+  let imageOpenToken = 0;
+  /** Whether the voice recorder shows above the editor. */
+  let recorderOpen = $state(false);
+  let recordingNotice = $state<
+    | { kind: "limit" }
+    | { kind: "removed"; recording: QuickNoteRecording; index: number }
+    | null
+  >(null);
   let dropDepth = 0;
   let dropActive = $state(false);
   let imageInput = $state<HTMLInputElement | null>(null);
+  let cameraInput = $state<HTMLInputElement | null>(null);
   const nativeImagePicker = platformHasCapability(BUILD_PLATFORM_PROFILE, "storage.native-file-picker");
   /** Desktop webviews may leave a copied image out of the paste, so the editor asks the system clipboard. */
   const nativeClipboardImages = BUILD_PLATFORM_PROFILE.shell === "desktop";
   const readOnly = $derived(persisted?.trashedAt !== null && persisted !== null);
-  /** The image viewer or another dialog sits above the editor. */
-  const covered = $derived(obscured || viewerIndex !== null);
+  /** The image viewer, the drawing editor, the recorder, or another dialog sits above the editor. */
+  const covered = $derived(obscured || viewerIndex !== null || drawingTarget !== null || recorderOpen);
   const colors = $derived(getQuickNoteColor(color, theme));
-  const modalStyle = $derived(`--quick-editor-bg: ${colors.bg}; --quick-editor-fg: ${colors.text};`);
+  // Sheets opened from the note, such as the add, color, tag, and more sheets, paint with the note color.
+  setSheetSurface(() => ({ background: colors.bg, foreground: colors.text }));
+  // The scrollbar thumb takes the note text color, translucent so it reads on the note color and on background art alike.
+  const modalStyle = $derived(`--quick-editor-bg: ${colors.bg}; --quick-editor-fg: ${colors.text}; --app-scrollbar-thumb: color-mix(in srgb, ${colors.text} 30%, transparent); --app-scrollbar-thumb-hover: color-mix(in srgb, ${colors.text} 55%, transparent);`);
   const selectedFormatting = $derived(selection.start === selection.end
     ? typingFormatting
     : quickNoteFormattingForSelection(runs, selection));
-  const toolbarButton = $derived(mobileLayout
-    ? "flex size-12 shrink-0 items-center justify-center rounded-xl transition-colors active:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 dark:active:bg-white/10"
-    : "flex size-8 items-center justify-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 dark:hover:bg-white/10");
+  /**
+   * A heading chosen on a last line without characters, which has nothing to carry it yet: the first character typed
+   * at that offset takes it, and moving the caret away drops it.
+   */
+  let pendingHeading = $state<{ offset: number; level: QuickNoteHeading } | null>(null);
+  const selectedHeading = $derived(pendingHeading !== null && selection.start === pendingHeading.offset && selection.end === pendingHeading.offset
+    ? pendingHeading.level
+    : quickNoteHeadingForSelection(runs, selection));
+  // The desktop formatting panel paints with the note color, like the sheets the editor opens on phones.
+  const formattingSurfaceStyle = $derived(sheetSurfaceStyle({ background: colors.bg, foreground: colors.text }));
+  /** Whether the desktop formatting panel shows. */
+  let formattingOpen = $state(false);
+  /** Desktop footer buttons. */
+  const toolbarButton = "flex size-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-35 aria-expanded:bg-current/10";
+  /** Phone buttons: tonal squares in the top bar and tonal circles in the bottom toolbar, dimming only the icon when disabled. */
+  const mobileTonalButton = "flex size-11 shrink-0 items-center justify-center bg-current/10 transition-colors active:bg-current/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:*:opacity-35 aria-expanded:bg-current/20 *:size-5";
+  const mobileTopButton = `${mobileTonalButton} rounded-2xl`;
+  const mobileToolbarButton = `${mobileTonalButton} rounded-full`;
+  /** Phone buttons without a fill: the back arrow and the text formatting strip. */
+  const mobilePlainButton = "flex size-11 shrink-0 items-center justify-center rounded-full transition-colors active:bg-current/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current *:size-5";
+  /** The phone's bottom toolbar: its actions, or the text formatting strip that replaces them while the body has focus. */
+  let toolbar = $state<"actions" | "formatting">("actions");
+  let bodyFocused = $state(false);
+  let menuOpen = $state(false);
+  /** Whether the phone's add sheet shows. */
+  let addOpen = $state(false);
+  let copyNotice = $state(false);
   const overlayStyle = $derived(mobileLayout
-    ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
+    ? "left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height);"
     : "");
+  // On phones the note color runs under the status and navigation bars, so the dialog takes the safe area as padding. The
+  // skirt continues the color under the keyboard, so a hiding keyboard shows the note and not what is behind it.
   const dialogStyle = $derived(mobileLayout
-    ? `${modalStyle} width: 100%; height: 100%; max-width: 48rem;`
+    ? `${modalStyle} width: 100%; height: 100%; padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left); --keyboard-skirt-color: var(--quick-editor-bg);`
     : `${modalStyle} height: min(560px, calc(100dvh - 1rem));`);
+  const editedAt = $derived(persisted?.updatedAt ?? null);
 
   function meaningful(): boolean {
-    return title.trim().length > 0 || quickNotePlainText(runs).trim().length > 0 || images.length > 0;
+    return title.trim().length > 0
+      || quickNotePlainText(runs).trim().length > 0
+      || images.length > 0
+      || recordings.length > 0
+      || checklist.some((item) => item.text.trim().length > 0);
+  }
+
+  /** The body stays out of the way of a checklist until it holds text. */
+  const bodyHidden = $derived(checklist.length > 0 && quickNotePlainText(runs).length === 0);
+
+  /** A note as saved together with the checklist it holds. */
+  function withChecklist(saved: QuickNote, items: readonly QuickNoteChecklistItem[]): QuickNote {
+    return {
+      ...saved,
+      checklist: items.map((item) => ({ ...item })),
+      checklistSize: items.length,
+      checklistChecked: items.filter((item) => item.checked).length,
+    };
+  }
+
+  /** Shows a stored checklist as the one the editor holds, with nothing unsaved. */
+  function showChecklist(items: readonly QuickNoteChecklistItem[]): void {
+    checklistBase = items.map((item) => ({ ...item }));
+    if (!sameChecklist(checklist, items)) checklist = items.map((item) => ({ ...item }));
+  }
+
+  /** Shows stored reminder times as the ones the editor holds, with nothing unsaved. */
+  function showReminders(times: readonly number[]): void {
+    remindersBase = [...times];
+    if (!sameQuickNoteReminders(reminders, times)) reminders = normalizeQuickNoteReminders(times);
+  }
+
+  /**
+   * Sends the reminder times added and removed since the last save.
+   *
+   * @returns The times the note holds afterwards.
+   */
+  async function saveReminders(noteId: string, sent: readonly number[]): Promise<number[]> {
+    const { added, removed } = quickNoteReminderChanges(remindersBase, sent);
+    let stored = remindersBase;
+    for (const time of removed) stored = await removeQuickNoteReminder(noteId, time);
+    for (const time of added) stored = await addQuickNoteReminder(noteId, time);
+    return stored;
   }
 
   function markDirty(): void {
     dirtyVersion += 1;
     status = "idle";
+    copyNotice = false;
     scheduleSave();
   }
 
@@ -243,14 +395,16 @@
   }
 
   function currentFields(): QuickNoteEditableFields {
-    return quickNoteEditableFields({ title, runs, images, color, tagId, pinned });
+    return quickNoteEditableFields({ title, runs, images, recordings, color, background, tagId, pinned });
   }
 
   /** Shows canonical or rebased values, keeping the caret inside the new body. */
   function applyFields(fields: QuickNoteEditableFields): void {
     title = fields.title;
     if (!quickNoteImagesEqual(images, fields.images)) images = fields.images;
+    if (!quickNoteRecordingsEqual(recordings, fields.recordings)) recordings = fields.recordings;
     color = fields.color;
+    background = fields.background;
     tagId = fields.tagId;
     pinned = fields.pinned;
     if (runsEqual(runs, fields.runs)) return;
@@ -299,8 +453,11 @@
       return;
     }
     if (persisted !== shown || dirtyVersion !== expectedVersion || savedVersion !== dirtyVersion || saveTimer) return;
-    if (fresh.revision === shown.revision && fresh.hasConflict === shown.hasConflict) return;
+    const listsChanged = !sameChecklist(fresh.checklist, checklistBase) || !sameQuickNoteReminders(fresh.reminders, remindersBase);
+    if (fresh.revision === shown.revision && fresh.hasConflict === shown.hasConflict && !listsChanged) return;
     applyFields(quickNoteEditableFields(fresh));
+    showChecklist(fresh.checklist);
+    showReminders(fresh.reminders);
     persisted = fresh;
     revision = fresh.revision;
     if (status === "conflict") status = "saved";
@@ -326,19 +483,33 @@
     if (title.length > QUICK_NOTE_TITLE_MAX_CHARS || !quickNoteBodyWithinLimit(runs)) return;
     status = "saving";
     try {
-      const saved = persisted === null
-        ? await createQuickNote({ id, title, runs: normalizeQuickNoteRuns(runs), images, color, tagId, pinned })
-        : await updateQuickNote({
-            id,
-            expectedRevision: revision,
-            title,
-            runs: normalizeQuickNoteRuns(runs),
-            images,
-            color,
-            tagId,
-            pinned,
-          });
-      applyCanonical(saved);
+      const fields = { ...currentFields(), runs: normalizeQuickNoteRuns(runs) };
+      let saved = persisted;
+      // Checklist edits alone leave the note's revision as it is.
+      if (saved === null) {
+        saved = await createQuickNote({ id, ...fields });
+      } else if (!quickNoteFieldsEqual(quickNoteEditableFields(saved), fields)) {
+        saved = await updateQuickNote({ id, expectedRevision: revision, ...fields });
+      }
+      if (!sameChecklist(checklist, checklistBase)) {
+        const sent = checklist.map((item) => ({ ...item }));
+        const stored = await saveQuickNoteChecklist(saved.id, checklistBase, sent);
+        checklistBase = stored.map((item) => ({ ...item }));
+        // Edits made while the save ran stay on top of the items it stored.
+        const rebased = mergeChecklist(sent, checklist, stored);
+        if (!sameChecklist(checklist, rebased)) checklist = rebased;
+        saved = withChecklist(saved, stored);
+      }
+      if (!sameQuickNoteReminders(reminders, remindersBase)) {
+        const sent = [...reminders];
+        const stored = await saveReminders(saved.id, sent);
+        remindersBase = [...stored];
+        // Times set or removed while the save ran stay on top of the ones it stored.
+        const merged = mergeQuickNoteReminders(sent, reminders, stored);
+        if (!sameQuickNoteReminders(reminders, merged)) reminders = merged;
+        saved = { ...saved, reminders: [...stored] };
+      }
+      if (saved !== persisted) applyCanonical(saved);
       savedVersion = targetVersion;
       status = dirtyVersion === targetVersion ? "saved" : "idle";
       if (dirtyVersion !== targetVersion) scheduleSave();
@@ -386,7 +557,8 @@
         && run.content === other.content
         && run.bold === other.bold
         && run.italic === other.italic
-        && run.underline === other.underline;
+        && run.underline === other.underline
+        && (run.heading ?? 0) === (other.heading ?? 0);
     });
   }
 
@@ -430,8 +602,19 @@
     runs = normalized;
     selection = nextSelection;
     typingFormatting = nextFormatting;
+    pendingHeading = null;
     markDirty();
     await restoreEditorSelection(nextSelection);
+  }
+
+  /** A press in the empty space below the note puts the cursor at the end of its text, when the text ends the note. */
+  function continueBodyAtEnd(event: PointerEvent): void {
+    if (readOnly || bodyHidden || checklist.length > 0 || !editor) return;
+    event.preventDefault();
+    const end = quickNotePlainText(runs).length;
+    editor.focus();
+    restoreNotesEditableSelection(editor, { start: end, end });
+    syncSelection();
   }
 
   function syncSelection(): void {
@@ -439,6 +622,7 @@
     const next = notesTextSelectionFromEditableRoot(editor);
     if (!next) return;
     const moved = next.start !== selection.start || next.end !== selection.end;
+    if (pendingHeading && (next.start !== pendingHeading.offset || next.end !== pendingHeading.offset)) pendingHeading = null;
     selection = next;
     if (moved || next.start !== next.end) {
       typingFormatting = quickNoteFormattingForSelection(runs, next);
@@ -470,6 +654,7 @@
       currentSelection.start === currentSelection.end
         ? typingFormatting
         : quickNoteFormattingForSelection(runs, currentSelection),
+      pendingHeading?.offset === currentSelection.start ? pendingHeading.level : undefined,
     );
     if (!plan) {
       nativeInputSnapshot = before;
@@ -502,6 +687,38 @@
     const before = snapshot();
     const next = toggleQuickNoteFormatting(runs, selection, name);
     void applyRuns(next, selection, { before, historyKind: "format" });
+  }
+
+  /** Turns the lines the selection touches into a heading or normal text. */
+  function setHeading(level: QuickNoteHeading): void {
+    if (readOnly) return;
+    syncSelection();
+    const text = quickNotePlainText(runs);
+    const caret = selection.start === selection.end ? selection.start : null;
+    if (caret === text.length && (text === "" || text.endsWith("\n"))) {
+      pendingHeading = level === 0 ? null : { offset: caret, level };
+      void restoreEditorSelection(selection);
+      return;
+    }
+    const before = snapshot();
+    void applyRuns(setQuickNoteHeading(runs, selection, level), selection, {
+      before,
+      historyKind: "format",
+      typingFormatting,
+    });
+  }
+
+  /** Removes bold, italic, underline, and headings from the selection, or from the caret's line and next typing. */
+  function clearFormatting(): void {
+    if (readOnly) return;
+    syncSelection();
+    pendingHeading = null;
+    const before = snapshot();
+    void applyRuns(clearQuickNoteFormatting(runs, selection), selection, {
+      before,
+      historyKind: "format",
+      typingFormatting: { ...EMPTY_QUICK_NOTE_FORMATTING },
+    });
   }
 
   function undo(): void {
@@ -549,7 +766,7 @@
     const replacement = html.trim()
       ? quickNoteRunsFromHtml(html)
       : plainText ? [{ content: plainText.replace(/\r\n?/gu, "\n"), ...typingFormatting }] : [];
-    const next = replaceQuickNoteRange(runs, selection, replacement);
+    const next = pasteQuickNoteRuns(runs, selection, replacement);
     const cursor = Math.min(selection.start, selection.end) + quickNotePlainText(replacement).length;
     const before = snapshot();
     void applyRuns(next, { start: cursor, end: cursor }, { before, historyKind: "paste" });
@@ -606,12 +823,69 @@
     markDirty();
   }
 
+  function updateBackground(next: QuickNote["background"]): void {
+    if (background === next) return;
+    background = next;
+    markDirty();
+  }
+
   /** Tags the note, which also takes the tag's color; clearing the tag keeps the note's color. */
   function updateTag(next: string | null): void {
     tagId = next;
     const tag = tags.find((current) => current.id === next);
-    if (tag) color = tag.color;
+    if (tag) {
+      color = tag.color;
+      background = tag.background ?? background;
+    }
     markDirty();
+  }
+
+  function addReminder(time: number): void {
+    reminders = normalizeQuickNoteReminders([...reminders, time]);
+    markDirty();
+  }
+
+  function removeReminder(time: number): void {
+    reminders = reminders.filter((current) => current !== time);
+    markDirty();
+  }
+
+  function updateChecklist(next: QuickNoteChecklistItem[]): void {
+    checklist = next;
+    checklistLimit = false;
+    markDirty();
+  }
+
+  /**
+   * Shows checkboxes by turning each line of the body into an item, or hides them by turning each item back into a
+   * line of the body. Undo steps cover the body text, so they start over from the converted note.
+   */
+  function toggleChecklist(): void {
+    if (readOnly) return;
+    if (checklist.length === 0) {
+      const items = checklistFromText(quickNotePlainText(runs), () => crypto.randomUUID())
+        .slice(0, QUICK_NOTE_CHECKLIST_LIMIT);
+      if (items.length === 0) items.push({ id: crypto.randomUUID(), text: "", checked: false });
+      runs = [];
+      selection = { start: 0, end: 0 };
+      history = createQuickNoteHistory();
+      updateChecklist(items);
+      void tick().then(() => checklistView?.focusFirst());
+      return;
+    }
+    const body = quickNotePlainText(runs);
+    const lines = checklistToText(checklist);
+    const text = [body.trimEnd(), lines].filter((part) => part.length > 0).join("\n");
+    const nextRuns = normalizeQuickNoteRuns(text ? [{ content: text, ...EMPTY_QUICK_NOTE_FORMATTING }] : []);
+    if (!quickNoteBodyWithinLimit(nextRuns)) {
+      limitError = t("quickNotes.editor.bodyLimit", QUICK_NOTE_BODY_MAX_CHARS);
+      return;
+    }
+    runs = nextRuns;
+    selection = { start: text.length, end: text.length };
+    history = createQuickNoteHistory();
+    updateChecklist([]);
+    void tick().then(() => editor?.focus());
   }
 
   function updatePinned(next: boolean): void {
@@ -685,6 +959,16 @@
     }
   }
 
+  /** Opens the phone camera, adding the photo it takes like a picked image. */
+  function takePhoto(): void {
+    if (readOnly) return;
+    if (quickNoteImageSlots(images.length, 0) === 0 && pendingImports === 0) {
+      imageNotice = { kind: "limit" };
+      return;
+    }
+    cameraInput?.click();
+  }
+
   function handleImageInput(event: Event & { currentTarget: HTMLInputElement }): void {
     const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = "";
@@ -702,6 +986,104 @@
     if (imageNotice?.kind !== "removed") return;
     updateImages(restoreQuickNoteImage(images, imageNotice.image, imageNotice.index));
     imageNotice = null;
+  }
+
+  function addDrawing(): void {
+    if (readOnly) return;
+    if (quickNoteImageSlots(images.length, 0) === 0) {
+      imageNotice = { kind: "limit" };
+      return;
+    }
+    drawingTarget = { kind: "new" };
+  }
+
+  function updateRecordings(next: QuickNoteRecording[]): void {
+    if (quickNoteRecordingsEqual(recordings, next)) return;
+    recordings = next;
+    markDirty();
+  }
+
+  function addRecording(): void {
+    if (readOnly) return;
+    if (recordings.length >= QUICK_NOTE_RECORDING_LIMIT) {
+      recordingNotice = { kind: "limit" };
+      return;
+    }
+    recordingNotice = null;
+    recorderOpen = true;
+  }
+
+  /** Adds a saved recording at the end of the note; a recording the note already holds is not added twice. */
+  function finishRecording(recording: QuickNoteRecording | null): void {
+    recorderOpen = false;
+    if (!recording || readOnly) return;
+    if (recordings.some((current) => current.sha256 === recording.sha256)) return;
+    if (recordings.length >= QUICK_NOTE_RECORDING_LIMIT) {
+      recordingNotice = { kind: "limit" };
+      return;
+    }
+    updateRecordings([...recordings, recording]);
+  }
+
+  function removeRecording(index: number): void {
+    const recording = recordings[index];
+    if (!recording) return;
+    updateRecordings(recordings.filter((_, current) => current !== index));
+    recordingNotice = { kind: "removed", recording, index };
+  }
+
+  function undoRecordingRemoval(): void {
+    if (recordingNotice?.kind !== "removed") return;
+    const { recording, index } = recordingNotice;
+    recordingNotice = null;
+    if (recordings.some((current) => current.sha256 === recording.sha256)) return;
+    const next = [...recordings];
+    next.splice(Math.min(index, next.length), 0, recording);
+    updateRecordings(next.slice(0, QUICK_NOTE_RECORDING_LIMIT));
+  }
+
+  /** Opens an image tile: a drawing opens in the drawing editor unless the note is read-only, other images in the viewer. */
+  function openImage(index: number): void {
+    const image = images[index];
+    if (!image) return;
+    imageOpenToken += 1;
+    const token = imageOpenToken;
+    if (readOnly || image.contentType !== "image/png") {
+      viewerIndex = index;
+      return;
+    }
+    void drawingProbe.read(image).then((drawing) => {
+      if (token !== imageOpenToken || viewerIndex !== null || drawingTarget !== null) return;
+      const current = images.findIndex((candidate) => candidate.sha256 === image.sha256);
+      if (current < 0) return;
+      if (drawing && !readOnly) drawingTarget = { kind: "edit", image, drawing };
+      else viewerIndex = current;
+    });
+  }
+
+  /** Applies a closed drawing editor's result: a saved drawing replaces the one it edited or joins the images. */
+  function finishDrawing(result: DrawingEditorResult): void {
+    const target = drawingTarget;
+    drawingTarget = null;
+    if (!target || readOnly) return;
+    const editedIndex = target.kind === "edit"
+      ? images.findIndex((image) => image.sha256 === target.image.sha256)
+      : -1;
+    if (result.kind === "saved") {
+      if (editedIndex >= 0) {
+        const replaced = images.map((image, index) => index === editedIndex ? result.image : image);
+        updateImages(replaced.filter((image, index) => replaced.findIndex((other) => other.sha256 === image.sha256) === index));
+        return;
+      }
+      const next = appendQuickNoteImages(images, [result.image]);
+      if (next.length === images.length && !images.some((image) => image.sha256 === result.image.sha256)) {
+        imageNotice = { kind: "limit" };
+      } else {
+        updateImages(next);
+      }
+    } else if ((result.kind === "empty" || result.kind === "deleted") && editedIndex >= 0) {
+      removeImage(editedIndex);
+    }
   }
 
   /** Screen rectangle of an image's tile, or null when the tile is scrolled out of the note. */
@@ -836,9 +1218,13 @@
     title = fresh.title;
     runs = fresh.runs.map((run) => ({ ...run }));
     images = fresh.images.map((image) => ({ ...image }));
+    recordings = fresh.recordings.map((recording) => ({ ...recording }));
     color = fresh.color;
+    background = fresh.background;
     tagId = fresh.tagId;
     pinned = fresh.pinned;
+    showChecklist(fresh.checklist);
+    showReminders(fresh.reminders);
     dirtyVersion += 1;
     savedVersion = dirtyVersion;
     status = "saved";
@@ -850,13 +1236,47 @@
     persisted = null;
     revision = 0;
     pinned = false;
+    // The copy starts without items, so its items are new ones.
+    checklist = checklist.map((item) => ({ ...item, id: crypto.randomUUID() }));
+    checklistBase = [];
+    // Reminders stay with the original note.
+    reminders = [];
+    remindersBase = [];
     dirtyVersion += 1;
     status = "idle";
     await flush();
   }
 
+  /** Saves the note, then keeps editing a new copy of it, leaving the original as it was saved. */
+  async function makeCopy(): Promise<void> {
+    if (transitionPending || readOnly) return;
+    transitionPending = true;
+    try {
+      await flushAll();
+      await saveAsCopy();
+      copyNotice = true;
+    } catch {
+      // The visible save error keeps the editor on the note.
+    } finally {
+      transitionPending = false;
+    }
+  }
+
+  function handleBodyFocus(): void {
+    bodyFocused = true;
+  }
+
+  /** Leaving the body closes the formatting strip, unless focus moved onto the strip itself. */
+  function handleBodyBlur(event: FocusEvent): void {
+    bodyFocused = false;
+    const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+    if (next?.closest("[data-quick-note-toolbar]")) return;
+    toolbar = "actions";
+  }
+
   function handleDialogKeydown(event: KeyboardEvent): void {
-    if (covered) return;
+    // The more actions menu and the add sheet handle their own keys; on desktop the menu sits outside the dialog.
+    if (covered || menuOpen || addOpen) return;
     const target = event.target instanceof Element ? event.target : null;
     const targetDialog = target?.closest("[role='dialog']") ?? null;
     if (targetDialog !== null && targetDialog !== dialog) return;
@@ -879,7 +1299,8 @@
       }
       return;
     }
-    if (event.key !== "Escape") return;
+    // The formatting panel closes on Escape before the note does.
+    if (event.key !== "Escape" || formattingOpen) return;
     event.preventDefault();
     event.stopPropagation();
     void requestClose();
@@ -934,6 +1355,65 @@
   });
 </script>
 
+{#snippet formattingButtons(buttonClass: string, pressedClass: string, dividerClass: string | null)}
+  {@const headings = [
+    { level: 1, label: t("quickNotes.formatting.heading1"), Icon: Heading1 },
+    { level: 2, label: t("quickNotes.formatting.heading2"), Icon: Heading2 },
+    { level: 0, label: t("quickNotes.formatting.normalText"), Icon: CaseSensitive },
+  ] as const}
+  {#each headings as heading (heading.level)}
+    <button class={[buttonClass, selectedHeading === heading.level && pressedClass]} type="button" aria-label={heading.label} title={heading.label} aria-pressed={selectedHeading === heading.level} onpointerdown={(event) => event.preventDefault()} onclick={() => setHeading(heading.level)}><heading.Icon class="size-4" strokeWidth={1.5} /></button>
+  {/each}
+  {#if dividerClass}<span class={dividerClass} aria-hidden="true"></span>{/if}
+  <button class={[buttonClass, selectedFormatting.bold && pressedClass]} type="button" aria-label={t("quickNotes.formatting.bold")} title={t("quickNotes.formatting.bold")} aria-pressed={selectedFormatting.bold} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("bold")}><Bold class="size-4" strokeWidth={1.5} /></button>
+  <button class={[buttonClass, selectedFormatting.italic && pressedClass]} type="button" aria-label={t("quickNotes.formatting.italic")} title={t("quickNotes.formatting.italic")} aria-pressed={selectedFormatting.italic} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("italic")}><Italic class="size-4" strokeWidth={1.5} /></button>
+  <button class={[buttonClass, selectedFormatting.underline && pressedClass]} type="button" aria-label={t("quickNotes.formatting.underline")} title={t("quickNotes.formatting.underline")} aria-pressed={selectedFormatting.underline} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("underline")}><UnderlineIcon class="size-4" /></button>
+  {#if dividerClass}<span class={dividerClass} aria-hidden="true"></span>{/if}
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.formatting.clear")} title={t("quickNotes.formatting.clear")} onpointerdown={(event) => event.preventDefault()} onclick={clearFormatting}><RemoveFormatting class="size-4" strokeWidth={1.5} /></button>
+{/snippet}
+
+{#snippet historyButtons(buttonClass: string)}
+  <button class={buttonClass} type="button" disabled={history.undo.length === 0} aria-label={t("quickNotes.formatting.undo")} title={t("quickNotes.formatting.undo")} onpointerdown={(event) => event.preventDefault()} onclick={undo}><Undo2 class="size-4" strokeWidth={1.5} /></button>
+  <button class={buttonClass} type="button" disabled={history.redo.length === 0} aria-label={t("quickNotes.formatting.redo")} title={t("quickNotes.formatting.redo")} onpointerdown={(event) => event.preventDefault()} onclick={redo}><Redo2 class="size-4" strokeWidth={1.5} /></button>
+{/snippet}
+
+{#snippet checklistButton(buttonClass: string)}
+  {@const label = checklist.length > 0 ? t("quickNotes.checklist.hide") : t("quickNotes.checklist.show")}
+  <button class={buttonClass} type="button" aria-label={label} title={label} aria-pressed={checklist.length > 0} onclick={toggleChecklist}><ListChecks class="size-4" strokeWidth={1.5} aria-hidden="true" /></button>
+{/snippet}
+
+{#snippet pinButton(buttonClass: string)}
+  <button class={buttonClass} type="button" aria-label={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => updatePinned(!pinned)}>
+    <!-- A pinned note shows the pin filled; the button label still says it unpins. -->
+    <Pin class="size-4" strokeWidth={1.5} fill={pinned ? "currentColor" : "none"} />
+  </button>
+{/snippet}
+
+{#snippet archiveButton(buttonClass: string)}
+  {#if persisted?.archived}
+    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.unarchive")} title={t("quickNotes.action.unarchive")} onclick={() => void requestLifecycle(onUnarchive)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
+  {:else}
+    <button class={buttonClass} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.archive")} title={t("quickNotes.action.archive")} onclick={() => void requestLifecycle(onArchive)}><Archive class="size-4" strokeWidth={1.5} /></button>
+  {/if}
+{/snippet}
+
+{#snippet trashedActions(buttonClass: string, shown: QuickNote)}
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={() => onRestore(shown)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
+  <button class={buttonClass} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={() => onDelete(shown)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+{/snippet}
+
+{#snippet moreActions(buttonClass: string)}
+  <QuickNoteEditorMenu
+    updatedAt={editedAt}
+    {buttonClass}
+    {mobileLayout}
+    disabled={transitionPending}
+    bind:open={menuOpen}
+    onCopy={persisted ? () => void makeCopy() : undefined}
+    onTrash={() => void requestLifecycle(onTrash)}
+  />
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
@@ -943,7 +1423,7 @@
 >
   <div
     bind:this={dialog}
-    class={mobileLayout ? "quick-note-editor relative flex min-h-0 flex-col overflow-hidden outline-none" : "quick-note-editor surface-dialog relative flex min-h-0 w-[min(540px,calc(100vw-1rem))] flex-col overflow-hidden outline-none"}
+    class={mobileLayout ? "quick-note-editor keyboard-skirt relative isolate flex min-h-0 flex-col overflow-hidden outline-none" : "quick-note-editor surface-dialog relative isolate flex min-h-0 w-[min(540px,calc(100vw-1rem))] flex-col overflow-hidden outline-none"}
     style={dialogStyle}
     role="dialog"
     aria-modal="true"
@@ -958,76 +1438,148 @@
     ondragleave={handleDragLeave}
     ondrop={handleDrop}
   >
+    {#if background}<QuickNoteBackgroundArt design={background} {colors} />{/if}
+    {#if mobileLayout}
+      <!-- Phones close the note with the back arrow at the top, beside the note's own actions, as Android Back does. -->
+      <header class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-2 pb-1">
+        <button class={mobilePlainButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.editor.close")} title={t("quickNotes.editor.close")} onclick={() => void requestClose()}><ArrowLeft strokeWidth={1.5} aria-hidden="true" /></button>
+        <div class="ml-auto flex items-center gap-2">
+          {#if !readOnly}
+            {@render pinButton(mobileTopButton)}
+            <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={mobileTopButton} {mobileLayout} />
+            <QuickNoteReminderPicker {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={mobileTopButton} {mobileLayout} />
+            {@render archiveButton(mobileTopButton)}
+          {:else if persisted}
+            {@render trashedActions(mobileTopButton, persisted)}
+          {/if}
+        </div>
+      </header>
+    {/if}
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <!-- Images, title, and body scroll together, so the images sit at the top of the note like on its card. -->
-      <div bind:this={scroller} use:scrollEdgeFadeAction class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {#if images.length > 0}
-          <div class="shrink-0">
-            <QuickNoteImageMosaic
-              {images}
-              variant="editor"
-              onOpen={(index) => { viewerIndex = index; }}
-              onRemove={readOnly ? undefined : removeImage}
-            />
-          </div>
-        {/if}
-        <div class={mobileLayout ? "flex flex-1 flex-col px-4 pt-3" : "flex flex-1 flex-col px-4 pt-4 sm:px-5 sm:pt-5"}>
-          <div class="flex items-start gap-2">
-            <input
-              bind:this={titleInput}
-              type="text"
-              value={title}
-              maxlength={QUICK_NOTE_TITLE_MAX_CHARS}
-              readonly={readOnly}
-              class={`min-w-0 flex-1 bg-transparent text-[1.05rem] font-semibold outline-none placeholder:opacity-55 ${mobileLayout ? "min-h-12" : ""}`}
-              placeholder={t("quickNotes.editor.titlePlaceholder")}
-              aria-label={t("quickNotes.editor.titlePlaceholder")}
-              oninput={(event) => updateTitle(event.currentTarget.value)}
-              onkeydown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  editor?.focus();
-                }
-              }}
-            />
-            {#if !readOnly}
-              <button class={toolbarButton} type="button" aria-label={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} title={pinned ? t("quickNotes.action.unpin") : t("quickNotes.action.pin")} onclick={() => updatePinned(!pinned)}>
-                {#if pinned}<PinOff class="size-4" strokeWidth={1.5} />{:else}<Pin class="size-4" strokeWidth={1.5} />{/if}
-              </button>
+      <div bind:this={scrollArea} class="relative flex min-h-0 flex-1 flex-col">
+        <div bind:this={scroller} use:scrollEdgeFadeAction use:scrollOverflowAction class={["flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto", !mobileLayout && "scroll-gutter-px-4 sm:scroll-gutter-px-5"]}>
+          {#if images.length > 0}
+            <!-- The images keep the text's inset from the note edges. -->
+            <div class={mobileLayout ? "mx-auto w-full max-w-3xl shrink-0 px-5 pt-2" : "shrink-0 pt-4 sm:pt-5"}>
+              <QuickNoteImageMosaic
+                {images}
+                variant="editor"
+                onOpen={openImage}
+                onRemove={readOnly ? undefined : removeImage}
+              />
+            </div>
+          {/if}
+          <div class={mobileLayout ? "mx-auto flex w-full max-w-3xl flex-1 flex-col px-5 pt-2" : "flex flex-1 flex-col pt-4 sm:pt-5"}>
+            <div class="flex items-center gap-2">
+              <input
+                bind:this={titleInput}
+                type="text"
+                value={title}
+                maxlength={QUICK_NOTE_TITLE_MAX_CHARS}
+                readonly={readOnly}
+                class={["min-w-0 flex-1 bg-transparent font-semibold outline-none placeholder:opacity-55", mobileLayout ? "min-h-12 text-xl" : "text-lg"]}
+                placeholder={t("quickNotes.editor.titlePlaceholder")}
+                aria-label={t("quickNotes.editor.titlePlaceholder")}
+                oninput={(event) => updateTitle(event.currentTarget.value)}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (bodyHidden) checklistView?.focusFirst();
+                    else editor?.focus();
+                  }
+                }}
+              />
+              <!-- The pin centers on the title line, and the negative margins keep the button from growing the row and put the glyph on the right margin. -->
+              {#if !readOnly && !mobileLayout}{@render pinButton(`${toolbarButton} -my-2 -mr-2 -translate-y-0.75`)}{/if}
+            </div>
+            <div
+              bind:this={editor}
+              data-selectable-content
+              class={["quick-note-content relative my-3 rounded-md py-1 leading-relaxed outline-none", mobileLayout ? "text-base" : "text-[0.92rem]", checklist.length === 0 && "flex-1"]}
+              hidden={bodyHidden}
+              class:cursor-default={readOnly}
+              role="textbox"
+              aria-multiline="true"
+              aria-label={t("quickNotes.editor.bodyLabel")}
+              aria-placeholder={t("quickNotes.editor.bodyPlaceholder")}
+              contenteditable={!readOnly}
+              spellcheck={!readOnly}
+              tabindex="0"
+              data-placeholder={t("quickNotes.editor.bodyPlaceholder")}
+              data-empty={quickNotePlainText(runs).length === 0 ? "true" : undefined}
+              onbeforeinput={handleBeforeInput}
+              oninput={handleInput}
+              onkeydown={handleEditorKeydown}
+              onpaste={handlePaste}
+              oncompositionstart={handleCompositionStart}
+              oncompositionend={handleCompositionEnd}
+              onfocus={handleBodyFocus}
+              onblur={handleBodyBlur}
+              onkeyup={syncSelection}
+              onpointerup={syncSelection}
+              onclick={syncSelection}
+            ><QuickNoteRichText {runs} /></div>
+            {#if checklist.length > 0}
+              <div class={["flex-1 pb-3", bodyHidden && "pt-2"]}>
+                <QuickNoteChecklist
+                  bind:this={checklistView}
+                  items={checklist}
+                  {readOnly}
+                  {mobileLayout}
+                  onChange={updateChecklist}
+                  onLimit={() => { checklistLimit = true; }}
+                />
+              </div>
+            {/if}
+            {#if recordings.length > 0}
+              <div class="flex flex-col gap-2 pb-4">
+                {#each recordings as recording, index (recording.sha256)}
+                  <QuickNoteRecordingPlayer
+                    {recording}
+                    {mobileLayout}
+                    label={t("quickNotes.recordings.recording", index + 1, recordings.length)}
+                    onRemove={readOnly ? undefined : () => removeRecording(index)}
+                  />
+                {/each}
+              </div>
             {/if}
           </div>
-          <div
-            bind:this={editor}
-            data-selectable-content
-            class="quick-note-content relative my-3 flex-1 rounded-md py-1 text-[0.92rem] leading-relaxed outline-none"
-            class:cursor-default={readOnly}
-            role="textbox"
-            aria-multiline="true"
-            aria-label={t("quickNotes.editor.bodyLabel")}
-            aria-placeholder={t("quickNotes.editor.bodyPlaceholder")}
-            contenteditable={!readOnly}
-            spellcheck={!readOnly}
-            tabindex="0"
-            data-placeholder={t("quickNotes.editor.bodyPlaceholder")}
-            data-empty={quickNotePlainText(runs).length === 0 ? "true" : undefined}
-            onbeforeinput={handleBeforeInput}
-            oninput={handleInput}
-            onkeydown={handleEditorKeydown}
-            onpaste={handlePaste}
-            oncompositionstart={handleCompositionStart}
-            oncompositionend={handleCompositionEnd}
-            onkeyup={syncSelection}
-            onpointerup={syncSelection}
-            onclick={syncSelection}
-          ><QuickNoteRichText {runs} /></div>
+          <!-- Empty space that, with the spacing below the last block, is as tall as the desktop formatting row, so the end
+               of a long note never sits against the bar and the row has room above the footer without covering the text. A
+               press here continues the text. -->
+          <div class="h-8 shrink-0" aria-hidden="true" onpointerdown={continueBodyAtEnd}></div>
         </div>
       </div>
-      <div class={mobileLayout ? "max-h-1/2 shrink-0 overflow-y-auto px-4" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>
+      <div class={mobileLayout ? "mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-5" : "max-h-1/2 shrink-0 overflow-y-auto px-4 sm:px-5"}>
         {#if limitError}<p class="pb-2 text-xs text-destructive" role="alert">{limitError}</p>{/if}
+        {#if checklistLimit}
+          <div class="mb-2 text-xs" data-quick-note-notice>
+            <Notice message={t("quickNotes.checklist.limit", QUICK_NOTE_CHECKLIST_LIMIT)} tone="warning" role="status" copy={false} onDismiss={() => { checklistLimit = false; }} />
+          </div>
+        {/if}
         {#if pendingImports > 0}
           <p class="flex items-center gap-1.5 pb-2 text-xs opacity-75" role="status">
             <LoaderCircle class="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden="true" />{t("quickNotes.images.adding")}
           </p>
+        {/if}
+        {#if copyNotice}
+          <div class="mb-2 text-xs" data-quick-note-notice>
+            <Notice message={t("quickNotes.editor.copied")} role="status" copy={false} onDismiss={() => { copyNotice = false; }} />
+          </div>
+        {/if}
+        {#if recordingNotice?.kind === "removed"}
+          <div class="mb-2 text-xs" data-quick-note-notice>
+            <Notice message={t("quickNotes.recordings.removed")} icon={Trash2} role="status" copy={false} onDismiss={() => { recordingNotice = null; }}>
+              {#snippet actions()}
+                <button class="notice-action-text" type="button" onclick={undoRecordingRemoval}>{t("quickNotes.action.undo")}</button>
+              {/snippet}
+            </Notice>
+          </div>
+        {:else if recordingNotice?.kind === "limit"}
+          <div class="mb-2 text-xs" data-quick-note-notice>
+            <Notice message={t("quickNotes.recordings.limit", QUICK_NOTE_RECORDING_LIMIT)} tone="warning" role="status" copy={false} onDismiss={() => { recordingNotice = null; }} />
+          </div>
         {/if}
         {#if imageNotice?.kind === "removed"}
           <div class="mb-2 text-xs" data-quick-note-notice>
@@ -1083,35 +1635,51 @@
     {/if}
     {#if !readOnly && !nativeImagePicker}
       <input bind:this={imageInput} type="file" accept={QUICK_NOTE_IMAGE_FILE_ACCEPT} multiple class="hidden" tabindex="-1" aria-hidden="true" onchange={handleImageInput} />
+      {#if mobileLayout}
+        <!-- The capture hint makes the phone open its camera instead of the gallery. -->
+        <input bind:this={cameraInput} type="file" accept="image/*" capture="environment" class="hidden" tabindex="-1" aria-hidden="true" onchange={handleImageInput} />
+      {/if}
     {/if}
 
-    <footer class={mobileLayout ? "flex shrink-0 flex-col border-t border-current/10 px-2 pb-2" : "flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4"}>
-      <div class={mobileLayout ? "flex min-h-12 w-full min-w-0 items-center gap-0.5 overflow-x-auto" : "contents"}>
+    {#if mobileLayout}
       {#if !readOnly}
-        <button class={`${toolbarButton} ${selectedFormatting.bold ? "bg-black/10 dark:bg-white/10" : ""}`} type="button" aria-label={t("quickNotes.formatting.bold")} title={t("quickNotes.formatting.bold")} aria-pressed={selectedFormatting.bold} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("bold")}><Bold class="size-4" strokeWidth={1.5} /></button>
-        <button class={`${toolbarButton} ${selectedFormatting.italic ? "bg-black/10 dark:bg-white/10" : ""}`} type="button" aria-label={t("quickNotes.formatting.italic")} title={t("quickNotes.formatting.italic")} aria-pressed={selectedFormatting.italic} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("italic")}><Italic class="size-4" strokeWidth={1.5} /></button>
-        <button class={`${toolbarButton} ${selectedFormatting.underline ? "bg-black/10 dark:bg-white/10" : ""}`} type="button" aria-label={t("quickNotes.formatting.underline")} title={t("quickNotes.formatting.underline")} aria-pressed={selectedFormatting.underline} onpointerdown={(event) => event.preventDefault()} onclick={() => toggleFormatting("underline")}><UnderlineIcon class="size-4" /></button>
-        <QuickNoteColorPicker {color} {theme} onSelect={updateColor} buttonClass={toolbarButton} {mobileLayout} />
-        <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} {mobileLayout} />
-        <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
-        <button class={toolbarButton} type="button" disabled={history.undo.length === 0} aria-label={t("quickNotes.formatting.undo")} title={t("quickNotes.formatting.undo")} onclick={undo}><Undo2 class="size-4" strokeWidth={1.5} /></button>
-        <button class={toolbarButton} type="button" disabled={history.redo.length === 0} aria-label={t("quickNotes.formatting.redo")} title={t("quickNotes.formatting.redo")} onclick={redo}><Redo2 class="size-4" strokeWidth={1.5} /></button>
-        <span class="mx-1 h-5 w-px bg-current/15"></span>
-        {#if persisted?.archived}
-          <button class={toolbarButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.unarchive")} title={t("quickNotes.action.unarchive")} onclick={() => void requestLifecycle(onUnarchive)}><ArchiveRestore class="size-4" strokeWidth={1.5} /></button>
-        {:else}
-          <button class={toolbarButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.archive")} title={t("quickNotes.action.archive")} onclick={() => void requestLifecycle(onArchive)}><Archive class="size-4" strokeWidth={1.5} /></button>
-        {/if}
-        <button class={toolbarButton} type="button" disabled={transitionPending} aria-label={t("quickNotes.action.trash")} title={t("quickNotes.action.trash")} onclick={() => void requestLifecycle(onTrash)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
-      {:else if persisted}
-        <button class={toolbarButton} type="button" aria-label={t("quickNotes.action.restore")} title={t("quickNotes.action.restore")} onclick={() => onRestore(persisted!)}><RotateCcw class="size-4" strokeWidth={1.5} /></button>
-        <button class={toolbarButton} type="button" aria-label={t("quickNotes.action.deletePermanently")} title={t("quickNotes.action.deletePermanently")} onclick={() => onDelete(persisted!)}><Trash2 class="size-4" strokeWidth={1.5} /></button>
+        <!-- The bottom toolbar rides above the keyboard; while the body has focus, the text formatting strip can replace it. -->
+        <div class="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 px-3 pt-1 pb-2" data-quick-note-toolbar>
+          {#if toolbar === "formatting"}
+            <!-- The strip scrolls sideways when its controls are wider than the screen, keeping the close button in place. -->
+            <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">{@render formattingButtons(mobilePlainButton, "bg-current *:text-(--quick-editor-bg)", null)}</div>
+            <button class={`${mobilePlainButton} ml-auto`} type="button" aria-label={t("quickNotes.editor.closeFormatting")} title={t("quickNotes.editor.closeFormatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "actions"; }}><X strokeWidth={1.5} aria-hidden="true" /></button>
+          {:else}
+            <QuickNoteAddSheet buttonClass={mobileToolbarButton} checklistShown={checklist.length > 0} bind:open={addOpen} onTakePhoto={takePhoto} onAddImages={addImages} onAddDrawing={addDrawing} onAddRecording={addRecording} onToggleChecklist={toggleChecklist} />
+            <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={mobileToolbarButton} {mobileLayout} />
+            <button class={mobileToolbarButton} type="button" disabled={!bodyFocused} aria-label={t("quickNotes.editor.formatting")} title={t("quickNotes.editor.formatting")} onpointerdown={(event) => event.preventDefault()} onclick={() => { toolbar = "formatting"; }}><Baseline strokeWidth={1.5} aria-hidden="true" /></button>
+            <div class="ml-auto flex items-center gap-2">
+              {@render historyButtons(mobileToolbarButton)}
+              {@render moreActions(mobileToolbarButton)}
+            </div>
+          {/if}
+        </div>
       {/if}
-      </div>
-      <div class={mobileLayout ? "flex min-h-12 w-full items-center" : "contents"}>
-      <button class={mobileLayout ? "ml-auto min-h-12 rounded-xl px-4 text-sm font-medium active:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40 dark:active:bg-white/10" : "ml-auto rounded-md px-3 py-1.5 text-sm font-medium hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40 dark:hover:bg-white/10"} type="button" disabled={transitionPending} onclick={() => void requestClose()}>{t("quickNotes.editor.close")}</button>
-      </div>
-    </footer>
+    {:else}
+      <footer class="flex min-h-12 shrink-0 flex-wrap items-center gap-0.5 border-t border-current/10 px-2.5 py-2 sm:px-4">
+        {#if !readOnly}
+          <QuickNoteFormattingPanel buttonClass={toolbarButton} surfaceStyle={formattingSurfaceStyle} host={scrollArea} inside={[editor]} bind:open={formattingOpen}>{@render formattingButtons(toolbarButton, "bg-current/15", "mx-1 h-5 w-px shrink-0 bg-current/15")}</QuickNoteFormattingPanel>
+          <QuickNoteColorPicker {color} {background} {theme} onSelect={updateColor} onSelectBackground={updateBackground} buttonClass={toolbarButton} side="above" />
+          <QuickNoteTagPicker {tagId} {tags} {theme} defaultColor={untaggedColor} onSelect={updateTag} onCreate={onCreateTag} buttonClass={toolbarButton} side="above" />
+          <QuickNoteReminderPicker {reminders} onAdd={addReminder} onRemove={removeReminder} buttonClass={toolbarButton} side="above" />
+          <button class={toolbarButton} type="button" aria-label={t("quickNotes.images.add")} title={t("quickNotes.images.add")} onclick={addImages}><ImagePlus class="size-4" strokeWidth={1.5} /></button>
+          <button class={toolbarButton} type="button" aria-label={t("quickNotes.drawing.addLabel")} title={t("quickNotes.drawing.addLabel")} onclick={addDrawing}><Brush class="size-4" strokeWidth={1.5} /></button>
+          <button class={toolbarButton} type="button" aria-label={t("quickNotes.recordings.addLabel")} title={t("quickNotes.recordings.addLabel")} onclick={addRecording}><Mic class="size-4" strokeWidth={1.5} /></button>
+          {@render checklistButton(toolbarButton)}
+          {@render archiveButton(toolbarButton)}
+          {@render moreActions(toolbarButton)}
+          <div class="ml-auto flex items-center gap-0.5">{@render historyButtons(toolbarButton)}</div>
+        {:else if persisted}
+          {@render trashedActions(toolbarButton, persisted)}
+        {/if}
+        <button class={["rounded-md px-3 py-1.5 text-sm font-medium hover:bg-current/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-40", readOnly ? "ml-auto" : "ml-1"]} type="button" disabled={transitionPending} onclick={() => void requestClose()}>{t("quickNotes.editor.close")}</button>
+      </footer>
+    {/if}
   </div>
 </div>
 {#if viewerIndex !== null}
@@ -1125,6 +1693,18 @@
       onRemove={readOnly ? undefined : removeImage}
       onClose={() => { viewerIndex = null; }}
     />
+  {/await}
+{/if}
+{#if drawingTarget !== null}
+  {#await import("./QuickNoteDrawingEditor.svelte") then module}
+    {@const QuickNoteDrawingEditor = module.default}
+    <QuickNoteDrawingEditor drawing={drawingTarget.kind === "edit" ? drawingTarget.drawing : null} onDone={finishDrawing} />
+  {/await}
+{/if}
+{#if recorderOpen}
+  {#await import("./QuickNoteRecorderDialog.svelte") then module}
+    {@const QuickNoteRecorderDialog = module.default}
+    <QuickNoteRecorderDialog {mobileLayout} onDone={finishRecording} />
   {/await}
 {/if}
 

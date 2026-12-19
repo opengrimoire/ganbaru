@@ -444,7 +444,6 @@ struct PlaylistSummaryRow {
     shuffle_enabled: i64,
     mix_enabled: i64,
     repeat_mode: String,
-    intended_uses: String,
     order_key: String,
     total_count: i64,
     eligible_count: i64,
@@ -468,12 +467,6 @@ pub async fn playlist_summaries(
     let rows = sqlx::query_as::<_, PlaylistSummaryRow>(concat!(
         "SELECT playlist.id, playlist.name, playlist.icon, playlist.shuffle_enabled, playlist.mix_enabled,
                 playlist.repeat_mode, playlist.order_key,
-                COALESCE((
-                    SELECT group_concat(intended.intended_use, ',')
-                    FROM music_playlist_intended_uses AS intended
-                    WHERE intended.playlist_id = playlist.id
-                    ORDER BY intended.intended_use
-                ), '') AS intended_uses,
                 COUNT(membership.id) AS total_count,
                 SUM(CASE WHEN membership.enabled = 1 AND ",
         item_playable_sql!(),
@@ -541,16 +534,6 @@ pub async fn playlist_summaries(
                 },
                 repeat_mode: MusicRepeatMode::try_from(row.repeat_mode.as_str())
                     .map_err(|message| MusicLibraryError::validation("repeatMode", message))?,
-                intended_uses: row
-                    .intended_uses
-                    .split(',')
-                    .filter(|value| !value.is_empty())
-                    .map(|value| {
-                        MusicIntendedUse::try_from(value).map_err(|message| {
-                            MusicLibraryError::validation("intendedUses", message)
-                        })
-                    })
-                    .collect::<MusicLibraryResult<Vec<_>>>()?,
                 order_key: row.order_key,
                 total_count: row.total_count,
                 eligible_count: row.eligible_count,
@@ -1031,20 +1014,5 @@ pub async fn playlist_detail(
     .await
     .map_err(|error| MusicLibraryError::database("load music playlist", error))?
     .ok_or_else(|| MusicLibraryError::not_found("music playlist", playlist_id))?;
-    let use_rows: Vec<String> = sqlx::query_scalar(
-        "SELECT intended_use FROM music_playlist_intended_uses
-         WHERE playlist_id = ? ORDER BY intended_use",
-    )
-    .bind(playlist_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|error| MusicLibraryError::database("load playlist intended uses", error))?;
-    let intended_uses = use_rows
-        .iter()
-        .map(|value| {
-            MusicIntendedUse::try_from(value.as_str())
-                .map_err(|message| MusicLibraryError::validation("intendedUse", message))
-        })
-        .collect::<MusicLibraryResult<Vec<_>>>()?;
-    row.into_model(intended_uses)
+    row.into_model()
 }

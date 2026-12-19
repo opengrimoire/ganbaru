@@ -41,7 +41,7 @@ describe("sync status store", () => {
     api.setSyncPaused.mockReset();
   });
 
-  it("loads the status, follows events, and stops listening after the last subscriber", async () => {
+  it("loads the status, follows events without showing a short pass, and stops listening after the last subscriber", async () => {
     api.getSyncStatus.mockResolvedValue(status({ state: "idle", role: "client" }));
     const sync = getSync();
     const first = sync.subscribe();
@@ -51,7 +51,9 @@ describe("sync status store", () => {
     expect(sync.loaded).toBe(true);
 
     api.statusListener?.(status({ state: "syncing", role: "client" }));
-    expect(sync.status.state).toBe("syncing");
+    expect(sync.status.state).toBe("idle");
+    api.statusListener?.(status({ state: "offline", role: "client" }));
+    expect(sync.status.state).toBe("offline");
 
     first();
     first();
@@ -90,10 +92,10 @@ describe("sync status store", () => {
     const sync = getSync();
     const stop = sync.subscribe();
     await settle();
-    api.statusListener?.(status({ state: "syncing", role: "client" }));
+    api.statusListener?.(status({ state: "offline", role: "client" }));
     resolveRead(status({ state: "idle", role: "client" }));
     await settle();
-    expect(sync.status.state).toBe("syncing");
+    expect(sync.status.state).toBe("offline");
     stop();
   });
 });

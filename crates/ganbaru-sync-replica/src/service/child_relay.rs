@@ -428,8 +428,9 @@ mod anchor {
         }
     }
 
-    /// Whether `request` names a parent space whose selected log has `device_id` as its anchor
-    /// and lists the request's device as a live device of a member person. One read of the
+    /// Whether `request` names a parent space whose selected log has `device_id` as its anchor,
+    /// or binds the requested child as a member child space `device_id` founded, and lists the
+    /// request's device as a live device of a member person. One read of the
     /// vault database lets the collaboration pass drop a request from a stranger before it
     /// waits for the sync service; the gate checks everything again.
     pub async fn anchors_parent_member(
@@ -462,7 +463,16 @@ mod anchor {
             .await
             .map_err(read)?
             .is_some_and(|view| view.anchor_device_id == device_id);
-        if !anchored {
+        let child = request.proposal.proposal.space;
+        let founded = !anchored
+            && ganbaru_sync::local::bound_children(&mut conn, request.parent)
+                .await
+                .map_err(read)?
+                .iter()
+                .any(|bound| {
+                    bound.space == child && bound.anchor_device_id.as_deref() == Some(device_id)
+                });
+        if !anchored && !founded {
             return Ok(false);
         }
         Ok(engine

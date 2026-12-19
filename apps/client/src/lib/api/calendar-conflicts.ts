@@ -146,7 +146,7 @@ export async function loadCalendarConflicts(): Promise<CalendarFieldConflict[]> 
   }
 }
 
-/** Resolves a conflict on every linked device. */
+/** Resolves a conflict on every enrolled device. */
 export async function resolveCalendarConflict(resolution: CalendarConflictResolution): Promise<void> {
   const dbUrl = await ensureDbUrl();
   try {

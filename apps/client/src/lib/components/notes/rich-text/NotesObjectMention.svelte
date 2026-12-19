@@ -10,7 +10,7 @@
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import Bell from "@lucide/svelte/icons/bell";
   import CalendarDays from "@lucide/svelte/icons/calendar-days";
   import BriefcaseBusiness from "@lucide/svelte/icons/briefcase-business";
@@ -40,7 +40,7 @@
   }
 
   const POINTER_DRAG_DISTANCE_PX = 5;
-  const PROJECT_ICON_SIZE_PX = 14;
+  const PROJECT_AVATAR_SIZE_PX = 14;
   const PREVIEW_ICON_SIZE_PX = 20;
 
   let { mention, text: itemText, showIcon = true, attributes = {}, onEdit }: {
@@ -218,9 +218,12 @@
         navigation.navigate("calendar");
         return;
       }
-      const projectId = objectMention.type === "project" ? objectMention.id : (await resolveTask(objectMention.id)).projectId;
-      await projects.selectProject(projectId);
-      projects.showProjectView();
+      if (objectMention.type === "project") {
+        await projects.selectProject(objectMention.id);
+        projects.showProjectView();
+      } else {
+        await projects.openTask((await resolveTask(objectMention.id)).projectId, objectMention.id);
+      }
       navigation.navigate("projects");
     } catch (error: unknown) {
       console.warn("Notes mention navigation failed", { type: objectMention.type, id: objectMention.id, error });
@@ -279,7 +282,7 @@
   }
 
   const focusable = $derived(navigable && element !== null && !element.closest("[contenteditable='true']"));
-</script>{#snippet mentionIcon(size: number | string, strokeWidth: number, projectIconSize: number)}{#if mention.mention.type === "user"}<UserRound {size} {strokeWidth} />{:else if mention.mention.type === "date"}{#if reminder}<Bell {size} {strokeWidth} />{:else}<CalendarDays {size} {strokeWidth} />{/if}{:else if objectMention?.type === "project"}{#if project?.icon}<ProjectIcon name={project.icon} size={projectIconSize} />{:else}<BriefcaseBusiness {size} {strokeWidth} />{/if}{:else if objectMention?.type === "project_task"}<ListChecks {size} {strokeWidth} />{:else if objectMention?.type === "calendar_event"}<CalendarDays {size} {strokeWidth} />{/if}{/snippet}{#snippet icon()}<span class="notes-mention-chip-icon" data-notes-editor-sentinel="decoration" aria-hidden="true">{@render mentionIcon("1em", 1.75, PROJECT_ICON_SIZE_PX)}</span>{/snippet}{#snippet previewIcon()}{@render mentionIcon(PREVIEW_ICON_SIZE_PX, 1.5, PREVIEW_ICON_SIZE_PX)}{/snippet}{#if navigable}<span
+</script>{#snippet mentionIcon(size: number | string, strokeWidth: number, projectAvatarSize: number)}{#if mention.mention.type === "user"}<UserRound {size} {strokeWidth} />{:else if mention.mention.type === "date"}{#if reminder}<Bell {size} {strokeWidth} />{:else}<CalendarDays {size} {strokeWidth} />{/if}{:else if objectMention?.type === "project"}{#if project}<ProjectAvatar place={project} size={projectAvatarSize} />{:else}<BriefcaseBusiness {size} {strokeWidth} />{/if}{:else if objectMention?.type === "project_task"}<ListChecks {size} {strokeWidth} />{:else if objectMention?.type === "calendar_event"}<CalendarDays {size} {strokeWidth} />{/if}{/snippet}{#snippet icon()}<span class="notes-mention-chip-icon" data-notes-editor-sentinel="decoration" aria-hidden="true">{@render mentionIcon("1em", 1.75, PROJECT_AVATAR_SIZE_PX)}</span>{/snippet}{#snippet previewIcon()}{@render mentionIcon(PREVIEW_ICON_SIZE_PX, 1.5, PREVIEW_ICON_SIZE_PX)}{/snippet}{#if navigable}<span
   {...attributes}
   bind:this={element}
   use:mentionEvents

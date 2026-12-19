@@ -10,9 +10,11 @@ import {
   PROJECT_MAX_DURATION_MINUTES,
   type ProjectDefaultEventTimeMode,
 } from "./duration";
+import { pictureIconsEqual, type PictureIcon } from "$lib/profile/picture-icon";
+import { projectIconUpdate, projectImagesEqual, projectImageUpdate } from "$lib/projects/image";
 import {
-  DEFAULT_PROJECT_ICON,
   type Project,
+  type ProjectImage,
   type ProjectLifecycleChange,
   type ProjectLifecycleStatus,
   type ProjectUpdate,
@@ -22,7 +24,6 @@ import {
   DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
   type FocusIdleThresholdMinutes,
 } from "$lib/stores/preference-options";
-import { projectHasLockedSystemIdentity } from "$lib/projects/system-defaults";
 
 /** `group_unavailable` means the chosen group disappeared; no group at all is a valid choice. */
 export type ProjectDraftError =
@@ -38,7 +39,8 @@ export interface ProjectDraft {
   /** The chosen group, or `null` to keep the project outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
+  image: ProjectImage | undefined;
+  icon: PictureIcon | undefined;
   status: ProjectLifecycleStatus;
   /** The status the draft was opened with, which a status change expects the project still has. */
   openedStatus: ProjectLifecycleStatus;
@@ -69,7 +71,8 @@ export function emptyProjectDraft(): ProjectDraft {
   return {
     groupId: null,
     name: "",
-    icon: DEFAULT_PROJECT_ICON,
+    image: undefined,
+    icon: undefined,
     status: "active",
     openedStatus: "active",
     color: undefined,
@@ -95,6 +98,7 @@ export function projectDraftFromProject(project: Project): ProjectDraft {
   return {
     groupId: project.groupId,
     name: project.name,
+    image: project.image,
     icon: project.icon,
     status: project.status,
     openedStatus: project.status,
@@ -120,10 +124,10 @@ export function projectDraftDirty(
   project: Project,
   draft: ProjectDraft,
 ): boolean {
-  const identityDirty = !projectHasLockedSystemIdentity(project)
-    && (draft.name !== project.name || draft.groupId !== project.groupId);
-  return identityDirty
-    || draft.icon !== project.icon
+  return draft.name !== project.name
+    || draft.groupId !== project.groupId
+    || !projectImagesEqual(draft.image, project.image)
+    || !pictureIconsEqual(draft.icon, project.icon)
     || draft.status !== draft.openedStatus
     || draft.color !== project.color
     || draft.defaultEventName !== (project.defaultEventName ?? "")
@@ -148,9 +152,8 @@ export function projectLifecycleChangeFromDraft(projectId: string, draft: Projec
 export function projectUpdateFromDraft(
   input: ProjectDraftUpdateInput,
 ): ProjectDraftResult<ProjectUpdate> {
-  const identityLocked = projectHasLockedSystemIdentity(input.project);
-  const name = identityLocked ? input.project.name : input.draft.name.trim();
-  const groupId = identityLocked ? input.project.groupId : input.draft.groupId;
+  const name = input.draft.name.trim();
+  const groupId = input.draft.groupId;
   if (!name) return { ok: false, error: "name_required" };
   if (groupId !== null && !input.visibleGroupIds.has(groupId)) return { ok: false, error: "group_unavailable" };
   const duration = projectSettingsProjectDurationFromDraft(input.draft);
@@ -162,7 +165,8 @@ export function projectUpdateFromDraft(
       id: input.project.id,
       groupId,
       name,
-      icon: input.draft.icon,
+      image: projectImageUpdate(input.draft.image),
+      icon: projectIconUpdate(input.draft.icon),
       color: input.draft.color ?? null,
       placement: groupId === input.project.groupId ? undefined : { kind: "end" },
       defaultEventName: normalizeOptionalText(input.draft.defaultEventName),

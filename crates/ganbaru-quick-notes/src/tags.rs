@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
 
 use super::order::{OrderedRow, placement, take_key};
-use super::{validate_color, validate_id};
+use super::{validate_background, validate_color, validate_id};
 
 /// Local create rule; synchronized devices can hold more tags.
 const MAX_TAGS: usize = 9;
@@ -34,6 +34,8 @@ pub struct QuickNoteTagWrite {
     pub(super) name: String,
     /// Palette slot that tagged notes take.
     pub(super) color: i64,
+    /// Background design that notes created in the tag start with, or none.
+    pub(super) background: Option<String>,
 }
 
 /// Moves a tag between two adjacent neighbors; a missing anchor means the start or the end.
@@ -51,6 +53,8 @@ pub struct QuickNoteTagRead {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) color: i64,
+    /// Background design that notes created in the tag start with, or none.
+    pub(super) background: Option<String>,
     pub(super) order_key: String,
     created_at: String,
     updated_at: String,
@@ -59,7 +63,7 @@ pub struct QuickNoteTagRead {
 /// Every tag in display order.
 pub async fn list_from_pool(pool: &SqlitePool) -> Result<Vec<QuickNoteTagRead>, String> {
     sqlx::query_as::<_, QuickNoteTagRead>(
-        "SELECT id, name, color, order_key, created_at, updated_at
+        "SELECT id, name, color, background, order_key, created_at, updated_at
          FROM quick_note_tags ORDER BY order_key, id",
     )
     .fetch_all(pool)
@@ -69,7 +73,7 @@ pub async fn list_from_pool(pool: &SqlitePool) -> Result<Vec<QuickNoteTagRead>, 
 
 async fn load(pool: &SqlitePool, id: &str) -> Result<QuickNoteTagRead, QuickNoteTagError> {
     sqlx::query_as::<_, QuickNoteTagRead>(
-        "SELECT id, name, color, order_key, created_at, updated_at
+        "SELECT id, name, color, background, order_key, created_at, updated_at
          FROM quick_note_tags WHERE id = ?",
     )
     .bind(id)
@@ -109,6 +113,7 @@ pub async fn create_from_pool(
     validate_id(&tag.id)?;
     let name = validate_tag_name(&tag.name)?;
     validate_color(tag.color)?;
+    validate_background(tag.background.as_deref())?;
     let mut tx = pool
         .begin()
         .await
@@ -122,22 +127,26 @@ pub async fn create_from_pool(
     ensure_unique_name(&mut tx, &tag.id, name).await?;
     let (order_key, others) = take_key(placement(&group, group.len(), &tag.id)?, &tag.id)?;
     write_order_keys(&mut tx, &others).await?;
-    sqlx::query("INSERT INTO quick_note_tags (id, name, color, order_key) VALUES (?, ?, ?, ?)")
-        .bind(&tag.id)
-        .bind(name)
-        .bind(tag.color)
-        .bind(order_key.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| format!("create quick note tag: {error}"))?;
+    sqlx::query(
+        "INSERT INTO quick_note_tags (id, name, color, background, order_key)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&tag.id)
+    .bind(name)
+    .bind(tag.color)
+    .bind(tag.background.as_deref())
+    .bind(order_key.as_str())
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| format!("create quick note tag: {error}"))?;
     tx.commit()
         .await
         .map_err(|error| format!("commit quick note tag create: {error}"))?;
     load(pool, &tag.id).await
 }
 
-/// Renames and recolors a tag, keeping names unique without regard to case. Notes keep the
-/// color they already have.
+/// Renames a tag and changes its color and background, keeping names unique without regard to
+/// case. Notes keep the color and background they already have.
 pub async fn update_from_pool(
     pool: &SqlitePool,
     tag: QuickNoteTagWrite,
@@ -145,6 +154,7 @@ pub async fn update_from_pool(
     validate_id(&tag.id)?;
     let name = validate_tag_name(&tag.name)?;
     validate_color(tag.color)?;
+    validate_background(tag.background.as_deref())?;
     let mut tx = pool
         .begin()
         .await
@@ -152,11 +162,13 @@ pub async fn update_from_pool(
     ensure_unique_name(&mut tx, &tag.id, name).await?;
     let result = sqlx::query(
         "UPDATE quick_note_tags
-         SET name = ?, color = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         SET name = ?, color = ?, background = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?",
     )
     .bind(name)
     .bind(tag.color)
+    .bind(tag.background.as_deref())
     .bind(&tag.id)
     .execute(&mut *tx)
     .await

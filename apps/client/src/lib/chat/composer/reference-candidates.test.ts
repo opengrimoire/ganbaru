@@ -1,14 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatAssignmentTargetRead, ChatMessageReference, ChatParticipantRead } from "$lib/chat/contracts";
+import type {
+  ChatAssignmentTargetRead,
+  ChatChannelRead,
+  ChatConversationPersonRead,
+  ChatMessageReference,
+  ChatParticipantRead,
+} from "$lib/chat/contracts";
 import {
   candidateIsDisabled,
   candidateReference,
+  channelReferenceCandidates,
+  hashReferenceCandidates,
+  itemReferenceCandidates,
   firstPickerIndex,
   groupReferenceCandidates,
   inferAssignmentTarget,
   lastPickerIndex,
   matchesQuery,
   nextPickerIndex,
+  personReferenceCandidates,
   type ReferenceCandidate,
 } from "./reference-candidates";
 
@@ -238,5 +248,185 @@ describe("inferAssignmentTarget", () => {
 
   it("returns null when the default is ineligible and nothing is referenced", () => {
     expect(inferAssignmentTarget([], [target("env-default", { isDefault: true, eligible: false })])).toBeNull();
+  });
+});
+
+describe("channelReferenceCandidates", () => {
+  function channel(id: string, projectId: string, name: string, overrides: Partial<ChatChannelRead> = {}): ChatChannelRead {
+    return {
+      id,
+      conversationId: `conversation:${id}`,
+      projectId,
+      name,
+      topic: "",
+      isDefault: false,
+      memberships: [],
+      messageCount: 0,
+      unreadCount: 0,
+      unreadReplyCount: 0,
+      unseenFailure: false,
+      audience: "project",
+      latestPreview: null,
+      lastActivityAt: "2026-08-02T08:00:00Z",
+      attentionState: null,
+      revision: 1,
+      archivedAt: null,
+      createdAt: "2026-08-02T08:00:00Z",
+      updatedAt: "2026-08-02T08:00:00Z",
+      ...overrides,
+    };
+  }
+
+  const ancestry: Record<string, string> = { alpha: "Work / Alpha", beta: "Home / Beta" };
+  const options = {
+    currentProjectId: "beta",
+    currentProjectGroup: "This project",
+    ancestry: (entry: ChatChannelRead) => ancestry[entry.projectId] ?? entry.projectId,
+  };
+
+  it("lists the current project's channels first, then other projects by group and name", () => {
+    const candidates = channelReferenceCandidates([
+      channel("a2", "alpha", "release"),
+      channel("b1", "beta", "general"),
+      channel("a1", "alpha", "design"),
+      channel("b0", "beta", "backlog"),
+    ], "", options);
+
+    expect(candidates.map((candidate) => [candidate.group, candidate.label])).toEqual([
+      ["This project", "#backlog"],
+      ["This project", "#general"],
+      ["Work / Alpha", "#design"],
+      ["Work / Alpha", "#release"],
+    ]);
+    expect(candidates[0]).toMatchObject({ kind: "channel", key: "channel:b0", description: "Home / Beta" });
+  });
+
+  it("leaves out archived channels and channels the whole project cannot read", () => {
+    const candidates = channelReferenceCandidates([
+      channel("open", "beta", "open"),
+      channel("archived", "beta", "archived", { archivedAt: "2026-08-02T09:00:00Z" }),
+      channel("private", "beta", "private", { audience: "private" }),
+    ], "", options);
+
+    expect(candidates.map((candidate) => candidate.key)).toEqual(["channel:open"]);
+  });
+
+  it("matches the query against the name and the group and project, ignoring case and spaces", () => {
+    const channels = [channel("a1", "alpha", "Design"), channel("b1", "beta", "general")];
+
+    expect(channelReferenceCandidates(channels, " DES ", options).map((candidate) => candidate.key))
+      .toEqual(["channel:a1"]);
+    expect(channelReferenceCandidates(channels, "home", options).map((candidate) => candidate.key))
+      .toEqual(["channel:b1"]);
+    expect(channelReferenceCandidates(channels, "missing", options)).toEqual([]);
+  });
+});
+
+describe("task and page candidates", () => {
+  const options = { taskGroup: "Project tasks", pageGroup: "Project pages", description: "Launch" };
+
+  it("lists tasks before pages in search order, as hash labels, leaving out blank titles", () => {
+    const candidates = itemReferenceCandidates({
+      tasks: [{ id: "t2", title: "Write docs " }, { id: "t1", title: "  " }],
+      pages: [{ id: "p1", title: "Plan" }],
+    }, options);
+    expect(candidates.map(({ key, group, label, description }) => ({ key, group, label, description }))).toEqual([
+      { key: "task:t2", group: "Project tasks", label: "#Write docs", description: "Launch" },
+      { key: "notes-page:p1", group: "Project pages", label: "#Plan", description: "Launch" },
+    ]);
+  });
+
+  it("builds task and page references with a hash projection and a bare label", () => {
+    const [task, page] = itemReferenceCandidates({
+      tasks: [{ id: "t1", title: "Write docs" }],
+      pages: [{ id: "p1", title: "Plan" }],
+    }, options).map(candidateReference);
+    expect(task).toMatchObject({
+      kind: "task",
+      taskId: "t1",
+      metadata: { labelSnapshot: "Write docs", plainTextProjection: "#Write docs" },
+    });
+    expect(page).toMatchObject({
+      kind: "notesPage",
+      pageId: "p1",
+      metadata: { labelSnapshot: "Plan", plainTextProjection: "#Plan" },
+    });
+  });
+
+  it("places items after the current project's channels and before other projects", () => {
+    const channel = (key: string, group: string): ReferenceCandidate => ({
+      key,
+      kind: "channel",
+      group,
+      label: `#${key}`,
+      description: group,
+      channel: { id: key } as Extract<ReferenceCandidate, { kind: "channel" }>["channel"],
+    });
+    const items = itemReferenceCandidates({ tasks: [{ id: "t1", title: "Task" }], pages: [] }, options);
+    const ordered = hashReferenceCandidates(
+      [channel("here", "Current project"), channel("there", "Other / Project")],
+      items,
+      "Current project",
+    );
+    expect(ordered.map((candidate) => candidate.key)).toEqual(["here", "task:t1", "there"]);
+  });
+});
+
+describe("person reference candidates", () => {
+  const people: ChatConversationPersonRead[] = [
+    { participantId: "person:self", displayName: null, publishedName: null, fullName: null, personKey: null, hue: null, isSelf: true },
+    { participantId: "person:ana", displayName: "Ana Ruiz", publishedName: null, fullName: null, personKey: "key-ana", hue: 210, isSelf: false },
+    { participantId: "person:unknown", displayName: null, publishedName: null, fullName: null, personKey: null, hue: null, isSelf: false },
+  ];
+  const labels = {
+    group: "People",
+    description: "Team member",
+    selfDescription: "You",
+    selfName: "Victor",
+    unknownName: "Unknown",
+  };
+
+  it("names the local person with their own name and others with the name this device knows", () => {
+    const candidates = personReferenceCandidates(people, "", labels);
+    expect(candidates.map((candidate) => [candidate.label, candidate.description])).toEqual([
+      ["Victor", "You"],
+      ["Ana Ruiz", "Team member"],
+      ["Unknown", "Team member"],
+    ]);
+  });
+
+  it("carries each person's key and hue so the picker draws them as messages do", () => {
+    const candidates = personReferenceCandidates(people, "", labels);
+    expect(candidates.map((candidate) => (
+      candidate.kind === "person" ? [candidate.personKey, candidate.hue, candidate.isSelf] : null
+    ))).toEqual([
+      [null, null, true],
+      ["key-ana", 210, false],
+      [null, null, false],
+    ]);
+  });
+
+  it("keeps names that contain the query, ignoring case and spaces around it", () => {
+    expect(personReferenceCandidates(people, "  rUI ", labels).map((candidate) => candidate.key))
+      .toEqual(["participant:person:ana"]);
+    expect(personReferenceCandidates(people, "nobody", labels)).toEqual([]);
+  });
+
+  it("skips people the roster already offers", () => {
+    const candidates = personReferenceCandidates(people, "", labels, new Set(["person:self"]));
+    expect(candidates.map((candidate) => candidate.label)).toEqual(["Ana Ruiz", "Unknown"]);
+  });
+
+  it("mentions another person as a human and the local person as the local user", () => {
+    const [self, ana] = personReferenceCandidates(people, "", labels);
+    const selfReference = candidateReference(self);
+    const anaReference = candidateReference(ana);
+    expect(selfReference).toMatchObject({ kind: "participant", participantId: "person:self", participantKind: "local_user" });
+    expect(anaReference).toMatchObject({
+      kind: "participant",
+      participantId: "person:ana",
+      participantKind: "human",
+      metadata: { labelSnapshot: "Ana Ruiz", plainTextProjection: "@Ana Ruiz" },
+    });
   });
 });

@@ -1,5 +1,5 @@
 //! The hubs this device serves: the coordinator hub, the member hub, and the always-on
-//! server's hub, with the proposal and forward handoffs to the pass and the admission sources
+//! server's hub, with the channels that pass proposals and forwards to the pass and the admission sources
 //! their listeners read from the selected log.
 
 use super::host::SyncHost;
@@ -21,7 +21,9 @@ use std::sync::Arc;
 #[cfg(desktop)]
 use std::sync::Mutex;
 
-/// The hub the coordinator listener routes sync requests to, serving the active vault.
+/// The hub the coordinator listener routes sync requests to, serving the active vault. It
+/// builds checkpoints for the joining devices the selected log of a shared space enrolls, since
+/// an invitation names this listener as the anchor's address.
 #[cfg(desktop)]
 pub fn sync_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
     let opener = host.clone();
@@ -31,6 +33,11 @@ pub fn sync_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
     });
     SyncHub::new(open, runtime.changes.clone())
         .with_records(runtime.records.clone())
+        .with_child_anchors(runtime.child_anchors.clone())
+        .with_version_gaps(runtime.version_gaps.clone())
+        .with_builds(host.build(), runtime.hub_builds.clone())
+        .with_contacts(runtime.hub_contacts.clone())
+        .with_checkpoints(hub_checkpoints(host))
         .with_stability(runtime.stability.clone())
         .with_proposals(hub_proposals(runtime))
         .with_forwards(hub_forwards(runtime))
@@ -87,6 +94,10 @@ pub fn member_hub<H: SyncHost>(host: &H, runtime: &SyncRuntime) -> SyncHub {
         SyncHub::new(open, runtime.changes.clone())
             .with_relayed_geneses()
             .with_records(runtime.records.clone())
+            .with_child_anchors(runtime.child_anchors.clone())
+            .with_version_gaps(runtime.version_gaps.clone())
+            .with_builds(host.build(), runtime.hub_builds.clone())
+            .with_contacts(runtime.hub_contacts.clone())
             .with_checkpoints(hub_checkpoints(host)),
         runtime,
     )

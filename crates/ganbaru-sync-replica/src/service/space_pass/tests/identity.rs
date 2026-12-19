@@ -1,5 +1,5 @@
 //! A lost TLS key means a new device id: which vaults let their installation take one, a vault
-//! founded alone that goes on under the new id, and a member that resets and links again.
+//! founded alone that goes on under the new id, and a member that resets and enrolls again.
 
 use super::*;
 use crate::service::identity::release_identity;
@@ -7,7 +7,7 @@ use ganbaru_sync::local;
 use ganbaru_sync_contracts::SignedCertificate;
 
 /// The installation of `device` after it replaced its identity: the same vault, sync files, and
-/// key store under a new id, unlinked, as after a restart.
+/// key store under a new id, removed, as after a restart.
 async fn replaced(device: &Device, dialer: Arc<dyn SyncDialer>) -> Device {
     let parts = &device.host.0;
     let pairing = PairingManager::default();
@@ -24,6 +24,8 @@ async fn replaced(device: &Device, dialer: Arc<dyn SyncDialer>) -> Device {
         holds_person_key: parts.holds_person_key,
         person_seed: parts.person_seed,
         vault_id: parts.vault_id.clone(),
+        applied: std::sync::Mutex::default(),
+        listening: std::sync::Mutex::default(),
     }));
     let pool = host.connect_for_sync().await.expect("open vault");
     let runtime = SyncRuntime::default();
@@ -33,6 +35,7 @@ async fn replaced(device: &Device, dialer: Arc<dyn SyncDialer>) -> Device {
         runtime,
         gate: Arc::default(),
         pool,
+        commits: device.commits.clone(),
     }
 }
 
@@ -143,7 +146,7 @@ fn a_lone_vault_releases_the_identity_and_keeps_syncing_under_the_new_one() {
 #[test]
 fn an_anchor_with_a_member_or_a_shared_space_keeps_its_identity() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         release(&pair.coordinator)
             .await
             .expect_err("a member is enrolled");
@@ -155,8 +158,8 @@ fn an_anchor_with_a_member_or_a_shared_space_keeps_its_identity() {
         pair.coordinator
             .host
             .pairing()
-            .unlink()
-            .expect("unlink coordinator");
+            .leave()
+            .expect("leave the coordinator");
         release(&pair.coordinator)
             .await
             .expect_err("the member stays in the log");
@@ -201,13 +204,13 @@ fn a_vault_whose_log_is_gone_keeps_the_identity() {
 #[test]
 fn a_member_that_lost_its_identity_resets_and_enrolls_again_under_the_new_one() {
     block_on(|| async {
-        let pair = Pair::linked().await;
+        let pair = Pair::enrolled().await;
         pair.member.add_project("kept", 0).await;
         pair.member
             .host
             .pairing()
-            .unlink()
-            .expect("unlink the member");
+            .leave()
+            .expect("remove the member");
         release(&pair.member)
             .await
             .expect_err("the log names the member");
@@ -217,7 +220,7 @@ fn a_member_that_lost_its_identity_resets_and_enrolls_again_under_the_new_one() 
         answer
             .await
             .expect("reset answered")
-            .expect("an unlinked device resets");
+            .expect("a removed device resets");
         release(&pair.member)
             .await
             .expect("nothing is left to lose");
@@ -230,21 +233,25 @@ fn a_member_that_lost_its_identity_resets_and_enrolls_again_under_the_new_one() 
         let link = Link::new();
         let member = replaced(&pair.member, link.dialer(&pair.coordinator)).await;
         link_to(&pair.coordinator, &member, "Laptop again").await;
-        let relinked = Pair {
+        let re_enrolled = Pair {
             coordinator: pair.coordinator.clone(),
             member,
             dialed: link.dialed,
             unreachable: link.unreachable,
             offline: link.offline,
         };
-        relinked.settle().await;
-        let (anchor, devices) = membership(&relinked.coordinator).await;
-        assert_eq!(anchor, relinked.coordinator.id());
-        assert!(devices.iter().any(|device| device == relinked.member.id()));
+        re_enrolled.settle().await;
+        let (anchor, devices) = membership(&re_enrolled.coordinator).await;
+        assert_eq!(anchor, re_enrolled.coordinator.id());
+        assert!(
+            devices
+                .iter()
+                .any(|device| device == re_enrolled.member.id())
+        );
         assert!(devices.iter().any(|device| device == pair.member.id()));
-        assert_eq!(writing_device(&relinked.member), relinked.member.id());
-        relinked.member.add_project("edited", 1).await;
-        relinked.settle().await;
-        assert_eq!(relinked.coordinator.count("projects", "edited").await, 1);
+        assert_eq!(writing_device(&re_enrolled.member), re_enrolled.member.id());
+        re_enrolled.member.add_project("edited", 1).await;
+        re_enrolled.settle().await;
+        assert_eq!(re_enrolled.coordinator.count("projects", "edited").await, 1);
     });
 }

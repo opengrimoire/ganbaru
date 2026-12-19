@@ -9,4 +9,4 @@ These documents describe maintainer procedures and intended repository policy.
 - [Testing](../testing/README.md): local validation and test-selection policy.
 - [Contributing](../../CONTRIBUTING.md): contributor workflow.
 
-Operational documents are normative unless they are explicitly labelled as an observation or a drift report. Live settings that are weaker than the intended policy are configuration drift, not a reason to weaken the documentation silently.
+Operations documents are normative unless a document has the label observation or drift report. A live setting that is weaker than the intended policy is configuration drift. Do not weaken the documentation silently to match it.

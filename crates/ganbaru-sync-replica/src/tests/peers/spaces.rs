@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use ganbaru_handoff::protocol::{ControlMessage, PROTOCOL_VERSION, SyncSpaceHead};
 use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::{ControlMessage, PROTOCOL_VERSION, SyncSpaceHead};
 
 use super::{DEVICE_1, DEVICE_2, DEVICE_3, DEVICE_4, DEVICE_5, VAULT, device, view};
 use crate::peers::admission::{MemberAdmission, MemberRefusal, fingerprint_hex};
@@ -22,6 +22,7 @@ fn hello(space: &SpaceId, device_id: &str) -> ControlMessage {
         stored: Vec::new(),
         probe: None,
         listening: Vec::new(),
+        build: None,
     }
 }
 
@@ -225,4 +226,48 @@ fn the_tls_handshake_admits_the_devices_of_every_space_but_the_quarantined() {
         .map(|index: u8| fingerprint_hex(&[index; 32]))
         .collect();
     assert_eq!(admission.admitted_fingerprints(), expected);
+}
+
+#[test]
+fn a_coordinator_admits_other_people_only_to_the_shared_spaces_that_enrolled_them() {
+    let quarantined = BTreeSet::from([DEVICE_5.to_string()]);
+    let (admission, open, closed) = admission(&quarantined);
+    let personal = SpaceId::personal(VAULT);
+    let second = fingerprint_hex(&[2; 32]);
+    let third = fingerprint_hex(&[3; 32]);
+
+    let expected: BTreeSet<String> = [1, 3, 4]
+        .into_iter()
+        .map(|index: u8| fingerprint_hex(&[index; 32]))
+        .collect();
+    assert_eq!(
+        admission.shared_fingerprints(),
+        expected,
+        "a device only the personal space enrolled or a quarantined one is left out"
+    );
+    assert_eq!(
+        admission.person_request(&third, &hello(&open, DEVICE_3)),
+        Ok(())
+    );
+    assert_eq!(
+        admission.person_request(&third, &spaces(DEVICE_3, &[open])),
+        Ok(())
+    );
+    assert_eq!(
+        admission.person_request(&third, &hello(&closed, DEVICE_3)),
+        Err(MemberRefusal::Unknown)
+    );
+    // The personal space needs pairing, even for a device its log enrolled.
+    for (fingerprint, device_id) in [(&second, DEVICE_2), (&third, DEVICE_3)] {
+        for request in [
+            hello(&personal, device_id),
+            record_get(&personal, device_id),
+        ] {
+            assert_eq!(
+                admission.person_request(fingerprint, &request),
+                Err(MemberRefusal::Unknown),
+                "{request:?}"
+            );
+        }
+    }
 }

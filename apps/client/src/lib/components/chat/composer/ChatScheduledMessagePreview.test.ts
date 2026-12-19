@@ -9,6 +9,7 @@ function scheduledMessage(overrides: Partial<ChatScheduledMessageRead> = {}): Ch
   return {
     id: "scheduled:1",
     channelId: "channel:1",
+    directConversationId: null,
     replyThreadId: null,
     normalizedMarkdown: "Ship the **release** notes",
     richContent: { schemaVersion: 1, value: {} },

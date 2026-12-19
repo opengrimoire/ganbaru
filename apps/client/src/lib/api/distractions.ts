@@ -152,6 +152,39 @@ export async function getDistractionsExtensionStatus(
   );
 }
 
+/** What the app prepared for the person to load the browser extension. */
+export interface BrowserExtensionInstall {
+  /** Folder the person loads as an unpacked extension. */
+  extensionFolder: string;
+  /** Names of the browsers on this computer that can connect. */
+  browsers: string[];
+}
+
+function parseBrowserExtensionInstall(value: unknown): BrowserExtensionInstall {
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Invalid browser extension install result");
+  }
+  const { extensionFolder, browsers } = value as Record<string, unknown>;
+  if (
+    typeof extensionFolder !== "string"
+    || !Array.isArray(browsers)
+    || !browsers.every((browser): browser is string => typeof browser === "string")
+  ) {
+    throw new Error("Invalid browser extension install result");
+  }
+  return { extensionFolder, browsers };
+}
+
+/** Places the browser extension on this computer and connects it to the installed browsers; safe to repeat. */
+export async function installBrowserExtension(): Promise<BrowserExtensionInstall> {
+  return parseBrowserExtensionInstall(await invoke<unknown>("distractions_install_browser_extension"));
+}
+
+/** Opens the folder that holds the browser extension folder in the file manager. */
+export async function revealBrowserExtension(): Promise<void> {
+  await invoke("distractions_reveal_browser_extension");
+}
+
 export async function listDistractionsDesktopApps(): Promise<DistractionsDesktopAppCandidate[]> {
   return await invoke<DistractionsDesktopAppCandidate[]>("distractions_list_desktop_apps");
 }

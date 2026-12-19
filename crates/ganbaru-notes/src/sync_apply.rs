@@ -33,9 +33,9 @@ use serde_json::Value;
 use sqlx::{Connection, SqliteConnection};
 use std::collections::BTreeSet;
 
-/// Index fingerprint tables whose rows the hook deletes so the next read rebuilds the index.
-const INDEX_STATE_TABLES: [&str; 4] = [
-    "notes_search_index_state",
+/// Link index fingerprint tables whose rows the hook deletes so the next read rebuilds the index.
+/// The search index needs nothing here: its triggers queue the rows sync writes.
+const INDEX_STATE_TABLES: [&str; 3] = [
     "notes_backlink_index_state",
     "notes_unresolved_link_index_state",
     "notes_link_facts_state",
@@ -1124,7 +1124,7 @@ pub async fn queue_page_history(
     Ok(())
 }
 
-/// Deletes the stored fingerprints of the search and link indexes, so the next read rebuilds
+/// Deletes the stored fingerprints of the link indexes, so the next read rebuilds
 /// them from the current rows.
 async fn invalidate_indexes(conn: &mut SqliteConnection) -> Result<(), String> {
     for table in INDEX_STATE_TABLES {

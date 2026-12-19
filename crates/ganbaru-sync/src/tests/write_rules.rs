@@ -458,7 +458,7 @@ fn can_answers_what_the_device_holds_at_the_selected_revision() {
 fn member_row_sql(space: &str, person: &str, name: &str) -> String {
     let key = derived_key(MEMBER_KEY_PREFIX, &[space, person]).unwrap();
     format!(
-        "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
+        "INSERT INTO collaboration_space_members (space_id, person_id, name, hue, sync_key)
          VALUES ({space}, {person}, {name}, 12, {key});",
         space = quoted(space),
         person = quoted(person),
@@ -479,7 +479,7 @@ fn a_member_row_sealed_before_a_readmission_is_admitted_in_either_apply_order() 
         let space = replica.ctx.space.to_hex();
         replica.exec(&member_row_sql(&space, &own, "Ana")).await;
         assert_eq!(seal(&mut replica).await.changes, 1);
-        let published = "SELECT count(*) FROM collab_space_members WHERE name = 'Ana'";
+        let published = "SELECT count(*) FROM collaboration_space_members WHERE name = 'Ana'";
 
         // Applied before the removal and readmission are sequenced.
         anchor.pull(&mut replica).await;
@@ -519,6 +519,22 @@ fn a_member_row_is_written_only_by_its_member_whatever_their_access() {
         // A view-only member publishes their own row but not another person's.
         replica.exec(&member_row_sql(&space, &own, "Ana")).await;
         replica.exec(&member_row_sql(&space, &other, "Bea")).await;
+        let report = seal(&mut replica).await;
+        assert_eq!((report.changes, report.denied_changes), (1, 1));
+
+        // The published contact card follows the same rule: the member's own card seals, while a
+        // card written into another person's row is denied.
+        let third = guest(0x7c).public_key().contact_id();
+        replica
+            .exec(&format!(
+                "UPDATE collaboration_space_members SET card = 'GANB-b3du' WHERE person_id = {own};
+                 {other_row}
+                 UPDATE collaboration_space_members SET card = 'GANB-b3du' WHERE person_id = {third};",
+                own = quoted(&own),
+                third = quoted(&third),
+                other_row = member_row_sql(&space, &third, "Cai"),
+            ))
+            .await;
         let report = seal(&mut replica).await;
         assert_eq!((report.changes, report.denied_changes), (1, 1));
 
@@ -590,7 +606,7 @@ fn context_key(space: &str, position: u8) -> String {
 /// SQL adding the scope context row of `space` at `position`.
 fn context_sql(space: &str, position: u8, title: &str) -> String {
     format!(
-        "INSERT INTO collab_scope_context (space_id, position, kind, title, icon, color, sync_key)
+        "INSERT INTO collaboration_scope_context (space_id, position, kind, title, icon, color, sync_key)
          VALUES ({space}, {position}, 'project', {title}, 'folder', 4, {key});",
         space = quoted(space),
         title = quoted(title),
@@ -598,7 +614,7 @@ fn context_sql(space: &str, position: u8, title: &str) -> String {
     )
 }
 
-const CONTEXT_TITLES: &str = "SELECT position || ':' || title FROM collab_scope_context
+const CONTEXT_TITLES: &str = "SELECT position || ':' || title FROM collaboration_scope_context
      ORDER BY position";
 
 /// A manager's scope context rows live in the space they name and reach every member, while a
@@ -635,11 +651,11 @@ fn only_a_manager_writes_the_scope_context_and_its_rows_converge() {
         let report = seal(&mut editor).await;
         assert_eq!((report.changes, report.denied_changes), (0, 1));
         editor
-            .exec("UPDATE collab_scope_context SET title = 'Renamed' WHERE position = 0")
+            .exec("UPDATE collaboration_scope_context SET title = 'Renamed' WHERE position = 0")
             .await;
         assert_eq!(seal(&mut editor).await.denied_changes, 1);
         editor
-            .exec("DELETE FROM collab_scope_context WHERE position = 0")
+            .exec("DELETE FROM collaboration_scope_context WHERE position = 0")
             .await;
         assert_eq!(seal(&mut editor).await.denied_changes, 1);
 
@@ -647,7 +663,7 @@ fn only_a_manager_writes_the_scope_context_and_its_rows_converge() {
         let mut source = forger_source(&mut anchor, 3).await;
         source.exec(&context_sql(&space, 1, "Program")).await;
         source
-            .exec("DELETE FROM collab_scope_context WHERE position = 0")
+            .exec("DELETE FROM collaboration_scope_context WHERE position = 0")
             .await;
         seal(&mut source).await;
         let create = last_change(&mut source, SCOPE_CONTEXT_TABLE, &context_key(&space, 1)).await;
@@ -668,7 +684,7 @@ fn only_a_manager_writes_the_scope_context_and_its_rows_converge() {
 
         // The manager's rename reaches the member.
         anchor
-            .exec("UPDATE collab_scope_context SET title = 'Launch 2' WHERE position = 0")
+            .exec("UPDATE collaboration_scope_context SET title = 'Launch 2' WHERE position = 0")
             .await;
         assert_eq!(seal(&mut anchor).await.changes, 1);
         follower.pull(&mut anchor).await;

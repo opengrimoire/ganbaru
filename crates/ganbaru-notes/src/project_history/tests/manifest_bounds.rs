@@ -87,7 +87,7 @@ fn manifests_that_repeat_a_row_are_refused() {
 }
 
 #[test]
-fn versions_saved_in_an_older_notes_format_stay_listed_but_refuse_to_open_or_restore() {
+fn versions_of_another_history_schema_stay_listed_but_refuse_to_open_or_restore() {
     crate::test_block_on(async {
         let pool = migrated_pool().await;
         let version_id = checkpointed_version(&pool).await;
@@ -95,7 +95,7 @@ fn versions_saved_in_an_older_notes_format_stay_listed_but_refuse_to_open_or_res
         let (mut manifest, _) = load_manifest_tx(&mut tx, PROJECT_ID, &version_id)
             .await
             .unwrap();
-        manifest.schema_version = 1;
+        manifest.schema_version = crate::project_history::HISTORY_SCHEMA_VERSION + 1;
         let raw = serde_json::to_vec(&manifest).unwrap();
         let manifest_hash = store_bundle_tx(&mut tx, "manifest", &raw).await.unwrap();
         sqlx::query("UPDATE notes_project_history_versions SET manifest_hash = ? WHERE id = ?")
@@ -125,16 +125,19 @@ fn versions_saved_in_an_older_notes_format_stay_listed_but_refuse_to_open_or_res
             notes_load_project_history_tree(&pool, PROJECT_ID.to_string(), version_id.clone())
                 .await
         else {
-            panic!("an older format version opened");
+            panic!("a version of another history schema opened");
         };
-        assert_eq!(open_error, crate::project_history::OLDER_NOTES_FORMAT_ERROR);
+        assert_eq!(
+            open_error,
+            "Notes project history manifest metadata is invalid"
+        );
         let Err(restore_error) = restore::restore_version(&pool, PROJECT_ID, &version_id).await
         else {
-            panic!("an older format version restored");
+            panic!("a version of another history schema restored");
         };
         assert_eq!(
             restore_error,
-            crate::project_history::OLDER_NOTES_FORMAT_ERROR
+            "Notes project history manifest metadata is invalid"
         );
     });
 }

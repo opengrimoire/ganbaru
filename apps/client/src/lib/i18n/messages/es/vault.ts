@@ -1,14 +1,13 @@
 import type {
   dataFolderError as enDataFolderError,
   language as enLanguage,
-  vaultHandoff as enVaultHandoff,
+  syncDevices as enSyncDevices,
   vaultSetup as enVaultSetup,
 } from "../en/vault";
 import type { MessageShape } from "../types";
 
 export const vaultSetup = {
   welcomeHeadline: "Pomodoro guiado por tu calendario",
-  welcomeBody: "Planea tu día como siempre y el Pomodoro correrá solo.",
   film: {
     description:
       "Una breve animación de un día en la app: se dibuja en el calendario una sesión larga justo antes de otra ya planeada con el Pomodoro Creativo, y el panel del evento se abre sobre ella. Al elegir el proyecto Tesis del grupo Universidad, la sesión toma el color del proyecto y su Pomodoro Extendido, así que solo se escribe el título antes de guardar. Las dos sesiones comparten un riel de enfoque que lleva un solo ritmo por ambas, así que los descansos de la segunda sesión se mueven cuando la primera se une a ella y toma el ritmo de su proyecto. La primera sesión pasa por un descanso hasta su final, la segunda continúa hasta completar el día, y luego ambas aparecen junto a los demás eventos de la semana, donde unos íconos marcan las comidas que se repiten, las sesiones con música y las reuniones.",
@@ -37,29 +36,25 @@ export const vaultSetup = {
   },
   blocking: {
     headline: "Sin distracciones mientras trabajas",
-    body: "Los sitios y apps que elijas se bloquean durante el Pomodoro y se desbloquean al terminar.",
     sceneDescription:
       "Una breve animación de un evento del Calendario con Pomodoro, sobre el navegador de una laptop y un teléfono. Bluedit está abierto en el navegador hasta que empieza el evento; entonces la página de bloqueo de Ganbaru lo reemplaza, y Y escrito en la barra de direcciones recibe la misma página. Egogram abierto en el teléfono vuelve a la pantalla de inicio con una notificación, y lo mismo pasa en cada intento. Cuando termina el evento, Y abre en el navegador y Egogram abre como siempre.",
   },
   limits: {
     headline: "Límites compartidos en cada dispositivo",
-    body: "Pon un límite diario o semanal a los sitios y apps que elijas, compartido entre todos tus dispositivos.",
     sceneDescription:
       "Una breve animación de un límite diario de una hora para redes sociales que incluye los sitios de Y y Egogram y la app de Egogram. El tiempo en Y en el navegador de una laptop llena parte de una barra; luego se cierra la pestaña de Y y Egogram en un teléfono llena el resto, cada uno con su color. Al agotarse la hora, Egogram vuelve a la pantalla de inicio con una notificación, y cada vez que se abre de nuevo vuelve ahí al instante. De vuelta en la laptop, Y escrito en una pestaña nueva abre la página de bloqueo de Ganbaru, y lo mismo pasa con el sitio de Egogram.",
     limitName: "Redes sociales",
   },
   music: {
     headline: "Tus playlists empiezan automáticamente",
-    body: "Mezcla música local y de YouTube en tus playlists, y se reproducirán en cuanto empieces una sesión de trabajo o de descanso.",
     sceneDescription:
       "Una breve animación del creador de playlists: una canción de Música local se agrega a la playlist Trabajo (concentración) y luego un video de YouTube a Descanso (tranquilo). En el Calendario, un evento toma el proyecto Tesis, que no tiene música propia, y en su sección de Música se elige Trabajo (concentración) para la concentración y Descanso (tranquilo) para los descansos cortos. Cuando el Pomodoro del evento empieza solo, una notificación muestra que suena automáticamente una canción local de Trabajo (concentración), y cuando empieza el descanso, otra muestra el video de YouTube de Descanso (tranquilo).",
     playingNotice: (track: string, playlist: string) => `Reproduciendo ${track} de ${playlist}`,
   },
   projects: {
-    headline: "Configúralo una vez, úsalo a diario",
-    body: "Define el Pomodoro y las playlists predeterminados de un proyecto, y sus eventos los usarán automáticamente.",
+    headline: "Predeterminados para cada proyecto",
     sceneDescription:
-      "Una breve animación de la configuración del proyecto Novela, abierta desde su vista de lista en los valores predeterminados de eventos, donde el nombre del evento se fija en Sesión de escritura, el color en uno nuevo, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y la configuración se guarda y se cierra. En el Calendario, se arrastra un evento nuevo, y al elegir Novela para él recibe el nombre Sesión de escritura, el color nuevo, 2 horas, el Pomodoro Creativo y las tres playlists.",
+      "Una breve animación de la configuración del proyecto Novela, abierta desde su vista de lista en los valores predeterminados de eventos, donde el nombre del evento se fija en Sesión de escritura, la duración en 2 horas y el Pomodoro en Creativo, se elige una playlist para el enfoque, los descansos cortos y los descansos largos, y la configuración se guarda y se cierra. En el Calendario, se arrastra un evento nuevo, y al elegir Novela para él recibe el color del proyecto, el nombre Sesión de escritura, 2 horas, el Pomodoro Creativo y las tres playlists.",
     project: "Novela",
     eventName: "Sesión de escritura",
     task: {
@@ -80,33 +75,64 @@ export const vaultSetup = {
       done: "Hecho",
     },
   },
+  profile: {
+    headline: "Crea tu perfil",
+  },
+  ownProjects: {
+    headline: "¿En qué trabajas?",
+    ungrouped: "Proyectos sin grupo",
+    projectPlaceholders: {
+      thesis: "Proyecto (p. ej. Tesis)",
+      startup: "Proyecto (p. ej. Startup)",
+      novel: "Proyecto (p. ej. Novela)",
+      physics: "Proyecto (p. ej. Física II)",
+      website: "Proyecto (p. ej. Sitio web)",
+      japanese: "Proyecto (p. ej. Aprender japonés)",
+    },
+    groupPlaceholders: {
+      university: "Grupo (p. ej. Universidad)",
+      company: "Grupo (p. ej. Empresa)",
+      personal: "Grupo (p. ej. Personal)",
+    },
+    createGroup: "Crear un grupo de proyectos",
+    save: "Guardar proyectos",
+    newGroup: "Nuevo grupo",
+    removeProject: (project: string) => project ? `Quitar ${project}` : "Quitar el proyecto",
+    removeGroup: (group: string) => group ? `Quitar el grupo ${group}` : "Quitar el grupo",
+    saveFailed: "No se pudieron guardar algunos proyectos, inténtalo de nuevo.",
+  },
   tasks: {
-    headline: "Organiza tu trabajo en proyectos",
-    body: "Divide una meta grande en tareas pequeñas y sigue cada una de principio a fin.",
+    headline: "Gestiona tus proyectos y tareas",
     sceneDescription:
       "Una breve animación de la vista de lista del proyecto Novela. La tarea Escribir el capítulo 2 se escribe al final de la lista y se agrega, luego se expande para agregarle las subtareas Esbozar las escenas y Escribir el primer borrador. Después, su estado y el de su primera subtarea se cambian a En progreso y su prioridad a Alta desde sus celdas en la tabla.",
   },
   notes: {
     headline: "Notas para cada proyecto",
-    body: "Dale formato a tus páginas con Markdown o comandos (/).",
     sceneDescription:
-      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Mateo, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Mateo en la estación. Más abajo, una fila llamada Mateo se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, un clic derecho en la primera línea abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego el puntero se detiene en Personajes, en la barra superior, para listar las notas y carpetas del proyecto, y en la carpeta Ambientación para mostrar la carpeta y las notas que contiene.",
+      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Llain, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Llain en la estación. Más abajo, una fila llamada Finnar V. Llain se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, un clic derecho en la primera línea abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego el puntero se detiene en Personajes, en la barra superior, para listar las notas y carpetas del proyecto, y en la carpeta Ambientación para mostrar la carpeta y las notas que contiene.",
     sceneDescriptionTouch:
-      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Mateo, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Mateo en la estación. Más abajo, una fila llamada Mateo se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, mantener presionada una palabra de la primera línea la selecciona y abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego, tocar Personajes en la barra superior lista las notas y carpetas del proyecto, y tocar la carpeta Ambientación muestra la carpeta y las notas que contiene.",
+      "Una breve animación de la página Personajes en las notas del proyecto Novela, que empieza con una línea de texto, el encabezado Hilos abiertos y una viñeta. Escribir tres almohadillas y un espacio en la línea siguiente la convierte en el encabezado El secreto de Llain, y debajo se escribe un párrafo. Luego una barra en la línea siguiente abre el menú de barra, una búsqueda corta lo reduce a Aviso, y se elige Aviso para agregar el aviso Decidir qué vio Llain en la estación. Más abajo, una fila llamada Finnar V. Llain se agrega a la base de datos Reparto de la página y recibe el rol Aliado, luego la base de datos cambia a su vista de tablero, que muestra una columna por cada rol y se desplaza de lado hasta la columna Aliado. De vuelta arriba en la página, mantener presionada una palabra de la primera línea la selecciona y abre su menú, donde Cita, dentro de Párrafo, convierte la línea en una cita. Luego, tocar Personajes en la barra superior lista las notas y carpetas del proyecto, y tocar la carpeta Ambientación muestra la carpeta y las notas que contiene.",
     page: "Personajes",
     quote: "En este libro, todos esconden algo.",
     quoteWord: "esconden",
     threads: "Hilos abiertos",
-    bullet: "La carta de Clara desaparece",
-    heading: "El secreto de Mateo",
-    paragraph: "Clara y Tomás crecieron en la misma calle, y solo Mateo sabe por qué dejaron de hablarse.",
+    bullet: "La carta de Unnde desaparece",
+    heading: "El secreto de Llain",
+    paragraph: "Unnde y el Dr. Moore crecieron en la misma calle, y solo Llain sabe por qué dejaron de hablarse.",
     slashQuery: "avi",
-    callout: "Decidir qué vio Mateo en la estación.",
+    callout: "Decidir qué vio Llain en la estación.",
     database: "Reparto",
     name: "Nombre",
     role: "Rol",
-    roles: { lead: "Principal", rival: "Rival", ally: "Aliado" },
-    characters: { clara: "Clara", tomas: "Tomás", mateo: "Mateo" },
+    roles: { lead: "Principal", villain: "Villano", ally: "Aliado" },
+    characters: {
+      unnde: "Miss Unnde Rstanding",
+      hiro: "Hiro",
+      adrahma: "Adrahma Queen",
+      anne: "Anne T. Aggonist",
+      moore: "Dr. Platar Moore",
+      llain: "Finnar V. Llain",
+    },
     navigation: {
       chapters: "Capítulos",
       research: "Investigación",
@@ -122,41 +148,59 @@ export const vaultSetup = {
   },
   quickNotes: {
     headline: "Anótalo antes de que se te escape",
-    body: "Toma notas rápidas en segundos y ordénalas con etiquetas para filtrarlas.",
     sceneDescription:
-      "Una breve animación de las notas rápidas, donde las notas tienen etiquetas como Ideas, Hogar y Salud. Las notas Pasaporte y vuelos y Hotel en Lisboa reciben la etiqueta Viaje, que ya existe, desde sus selectores de etiquetas, lo que les da su color, y al seleccionar el chip Viaje las notas se filtran a las que tienen la etiqueta Viaje. Luego se escribe una nota nueva, Entradas del museo, en el editor, y recibe la etiqueta Viaje.",
-    sceneDescriptionTouch:
-      "Una breve animación de las notas rápidas, donde las notas tienen etiquetas como Ideas, Hogar y Salud y varias comparten la etiqueta Viaje, y al tocar el chip Viaje las notas se filtran a ellas. Luego se escribe una nota nueva, Entradas del museo, en el editor, y recibe la etiqueta Viaje.",
-    tags: { trip: "Viaje", ideas: "Ideas", home: "Hogar", health: "Salud" },
+      "Una breve animación de las notas rápidas, abiertas desde el Calendario, donde una lista de compras se fija sobre notas con las etiquetas Citas, Diario y Referencias, con fotos de flores para dibujar, una idea nueva se escribe, recibe la etiqueta Ideas y un boceto rápido de la interfaz, y el filtro Diario deja solo las entradas del diario, donde una entrada nueva con el color y el fondo de Diario se titula con la fecha de hoy y recibe una breve grabación de voz antes de que el panel se cierre.",
     notes: {
-      gift: { title: "Regalo para Ana", body: "Mencionó una clase de cerámica." },
-      passport: { title: "Pasaporte y vuelos", body: "Renovar el pasaporte antes de mayo." },
-      pitch: { title: "Idea de pódcast", body: "Entrevistas cortas a personas que cambiaron de carrera." },
-      packing: { title: "Qué llevar", body: "Adaptador, protector solar y zapatos cómodos." },
-      dentist: { title: "Llamar al dentista", body: "Preguntar por un jueves en la mañana." },
-      hotel: { title: "Hotel en Lisboa", body: "Cerca del río, con desayuno incluido." },
-      plants: { title: "Idea de app", body: "Un recordatorio de riego que revisa el clima." },
-      sintra: { title: "Excursión a Sintra", body: "Tomar el primer tren desde Rossio." },
-      groceries: { title: "Despensa", body: "Leche de avena, limones, arroz y café." },
-      recipe: { title: "Sopa de lentejas", body: "Comino, limón y un poco de pimentón ahumado." },
-      museum: { title: "Entradas del museo", body: "Reservar el museo del azulejo para el sábado." },
+      kidlin: "«Si puedes escribir un problema con claridad, ya has resuelto la mitad».\n- Ley de Kidlin.",
+      flowers: "Flores que quiero dibujar",
+      groceries: "Compras de la semana",
+      journalYesterday: "Terminé el informe antes de comer y me tomé la tarde libre. Hacía semanas que no me sentía tan bien.",
+      dentist: "Llamar al dentista antes del viernes",
+      dashboard: "Diseño del panel: una barra lateral, tres datos arriba y una gráfica abajo",
+      journalEarlier: "Dormí mal, pero correr por la mañana ayudó. Pasos pequeños.",
     },
+    checklist: { eggs: "Huevos", bread: "Pan", tomatoes: "6 tomates" },
+    referencesTag: "Referencias",
   },
   chat: {
     headline: "Suma la IA solo cuando la quieras",
-    body: "Conversa con agentes de IA como Claude, Codex o Cursor que trabajan dentro de la carpeta de tu proyecto.",
     sceneDescription:
-      "Una breve animación del chat en el proyecto Novela, donde se menciona a Opus en una pregunta sobre lo que Mateo sabe de Clara y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Mateo.",
+      "Una breve animación del chat en el proyecto Novela, donde se menciona a Opus en una pregunta sobre lo que Llain sabe de Unnde y responde en el hilo del mensaje tras leer el capítulo 2 y buscar a Llain.",
     channel: "general",
     roles: { claude: "Comentarios de la historia", codex: "Versiones del libro electrónico" },
-    prompt: "lee el capítulo 2 y dime qué sabe Mateo de Clara.",
+    prompt: "lee el capítulo 2 y dime qué sabe Llain de Unnde.",
+    searchQuery: "Llain",
     chapterPath: "capitulos/02.md",
     reply:
-      "En el capítulo 2, Mateo ve a Clara salir de la estación con la carta, pero nunca se lo cuenta a Tomás. Ese silencio podría preparar su discusión en el capítulo 3.",
+      "En el capítulo 2, Llain ve a Unnde salir de la estación con la carta, pero nunca se lo cuenta al Dr. Moore. Ese silencio podría preparar su discusión en el capítulo 3.",
+  },
+  extension: {
+    headline: "Instala la extensión para bloquear sitios web",
+    installed: "La extensión está instalada y conectada.",
+    notDetected: "La extensión aún no se ha detectado.",
+    disconnected: "La extensión ya se había conectado, así que abre tu navegador para reconectarla.",
+    checkAgain: "Revisar de nuevo",
+    sceneDescription:
+      "Una animación corta de un navegador, donde se llega a la página de extensiones desde el menú en una pestaña nueva, se activa el modo de desarrollador, se carga la carpeta extension y se activa Ganbaru en la lista de extensiones.",
+    scene: {
+      title: "Extensiones",
+      newTab: "Nueva pestaña",
+      newWindow: "Nueva ventana",
+      history: "Historial",
+      bookmarks: "Marcadores",
+      downloads: "Descargas",
+      print: "Imprimir",
+      settings: "Configuración",
+      manageExtensions: "Administrar extensiones",
+      webStore: "Visitar Web Store",
+      developerMode: "Modo de desarrollador",
+      loadUnpacked: "Cargar descomprimida",
+      selectFolder: "Selecciona la carpeta de la extensión",
+      select: "Seleccionar",
+    },
   },
   agents: {
     headline: "Usa los agentes de IA que ya tienes",
-    body: "Ganbaru trabaja con los agentes de IA de esta computadora, con tus propias cuentas.",
     listLabel: "Agentes de IA en esta computadora",
     checkFailed: "Ganbaru no pudo revisar los agentes de IA de esta computadora.",
     setupFailed: "Ganbaru no pudo abrir el formulario de configuración.",
@@ -172,6 +216,10 @@ export const vaultSetup = {
   sourceCode: "Código fuente",
   sourceOpenError: "No se pudo abrir el código fuente. Visita github.com/opengrimoire/ganbaru en tu navegador.",
   continue: "Continuar",
+  openFailed: "Ganbaru no pudo abrir tu bóveda; reintenta o reinicia la aplicación si continúa.",
+  busy: "Tu bóveda está ocupada terminando otro trabajo, así que reintenta en un momento.",
+  openFailedPairing:
+    "Ganbaru no pudo abrir tu bóveda porque los datos de dispositivos de sincronización guardados en esta computadora están dañados o son de otra versión.",
   title: "Elige dónde guardar tus datos",
   defaultLocation: "Carpeta predeterminada",
   useDefaultFolder: "Continuar con la carpeta predeterminada",
@@ -217,12 +265,12 @@ export const dataFolderError = {
     "No se encontró la carpeta. Elige otra o importa una existente.",
   openElsewhere:
     "Esta carpeta está abierta en otra app de Ganbaru. Cierra esa app o elige otra carpeta.",
-  linkedAndroidNewVault:
-    "Este teléfono está vinculado a otros dispositivos. Desvincula primero este teléfono y luego empieza una bóveda nueva.",
-  linkedAndroid:
-    "Este teléfono está vinculado a otros dispositivos. Desvincula primero este teléfono y luego restaura.",
+  enrolledAndroidNewVault:
+    "Este teléfono se sincroniza con otros dispositivos. Quítalo primero de la sincronización y luego empieza una bóveda nueva.",
+  enrolledAndroid:
+    "Este teléfono se sincroniza con otros dispositivos. Quítalo primero de la sincronización y luego restaura.",
   anchorRollback:
-    "Esta computadora es el ancla de tus dispositivos vinculados y esta copia desharía cambios que ellos ya siguen. Traspasa el ancla o quita esos dispositivos y luego restaura.",
+    "Esta computadora es el ancla de tus otros dispositivos y esta copia desharía cambios que ellos ya siguen. Traspasa el ancla o quita esos dispositivos y luego restaura.",
   lostDatabase:
     "Faltan los datos de esta carpeta, así que no se abrió para no empezar de cero. Elige otra carpeta o importa una copia.",
   lostDatabaseMobile:
@@ -237,91 +285,86 @@ export const language = {
   spanishOption: "Español",
 } as const satisfies MessageShape<typeof enLanguage>;
 
-export const vaultHandoff = {
-  heading: "Dispositivos vinculados",
-  description: "Administra tus dispositivos conectados",
+export const syncDevices = {
+  heading: "Dispositivos",
   androidOnboardingTitle: "Conecta este teléfono",
   networkAccessDescription:
     "Permite que Ganbaru reciba conexiones de tu teléfono en esta red.",
   allowNetworkAccess: "Permitir conexión del teléfono",
   networkAccessConfirmTitle: "¿Permitir la conexión del teléfono?",
   networkAccessConfirmMessage:
-    "El firewall de Linux protege tu computadora de conexiones no deseadas. Ganbaru necesita su permiso para vincular tu teléfono con esta computadora mediante tu red local. Linux te pedirá tu contraseña, que Ganbaru nunca ve ni guarda.",
+    "El firewall de Linux protege tu computadora de conexiones no deseadas. Ganbaru necesita su permiso para sincronizar tu teléfono con esta computadora mediante tu red local. Linux te pedirá tu contraseña, que Ganbaru nunca ve ni guarda.",
   networkAccessNetworkConfirmMessage:
     "Permitiste las conexiones del teléfono en otra red que usa las mismas direcciones que esta. ¿Permitirlas también en esta red? Linux no te pedirá tu contraseña.",
-  networkAccessNetworkConfirmation: "Los dispositivos vinculados no pueden conectarse hasta que permitas esta red",
+  networkAccessNetworkConfirmation: "Tus dispositivos no pueden conectarse hasta que permitas esta red",
   networkAccessRevokeTitle: "¿Quitar el acceso a la red local?",
   networkAccessRevokeMessage:
-    "El firewall de Linux permite actualmente que los dispositivos vinculados se conecten con Ganbaru en esta red local. Linux te pedirá tu contraseña para quitar ese permiso. Ganbaru nunca ve ni guarda tu contraseña.",
+    "El firewall de Linux permite actualmente que tus dispositivos se conecten con Ganbaru en esta red local. Linux te pedirá tu contraseña para quitar ese permiso. Ganbaru nunca ve ni guarda tu contraseña.",
   networkAccessRevokeAction: "Quitar acceso",
   networkAccessHeading: "Acceso a la red local",
-  networkAccessAllowed: "Permite que los dispositivos vinculados se conecten a esta computadora",
+  networkAccessAllowed: "Permite que tus dispositivos se conecten a esta computadora",
   networkAccessNotRequired: "No se requiere permiso del firewall",
   networkAccessGranted: "Las conexiones del teléfono están permitidas en esta red.",
   networkAccessRevoked: "Se quitó el acceso para conectar el teléfono.",
   networkAccessManual:
-    "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux.",
-  notLinked: "No hay dispositivos vinculados",
+    "Ganbaru no puede solicitar acceso a la red automáticamente en este sistema Linux",
+  noDevices: "No hay otros dispositivos",
   anchorServer: "Servidor ancla",
   relayServer: "Servidor relé",
   syncSettings: "Ajustes de sincronización",
-  devicesHeading: "Dispositivos",
   desktopDevice: "Computadora",
   androidDevice: "Teléfono",
-  createQr: "Mostrar código QR de vinculación",
-  linkAnotherDevice: "Vincular otro dispositivo",
-  enterCode: "Conectar con una computadora o servidor",
+  syncedDevices: "Dispositivos sincronizados",
+  syncedDevicesDescription: "Dispositivos que mantienen al día una copia de esta bóveda",
+  addDevice: "Añadir dispositivo",
+  joinComputer: "¿Ya usas Ganbaru en otra computadora? Escribe su código",
+  joinServer: "¿Ya tienes tu bóveda en un servidor? Escribe su código de configuración",
   connectTitle: "Conectar con",
   connectTitleYour: "Conectar con tu",
   computerSteps: {
     open: "En tu otra computadora, abre",
-    copy: "Copia su código de vinculación",
+    copy: "Copia su código",
     install: "Instala Ganbaru en tu computadora",
     goTo: "Ve a",
+    enterThisCode: "Escribe ahí este código",
   },
   phoneSteps: {
     install: "Instala Ganbaru en tu teléfono",
   },
-  codePlaceholder: "Código de vinculación",
-  codeInvalid: "Ese código de vinculación no es válido. Copia uno nuevo de la otra computadora e inténtalo de nuevo.",
-  codeExpired: "Ese código de vinculación venció. Obtén uno nuevo de la otra computadora e inténtalo de nuevo.",
+  codePlaceholder: "Código",
+  codeInvalid: "Ese código no es válido. Copia uno nuevo de la otra computadora e inténtalo de nuevo.",
+  codeExpired: "Ese código venció. Obtén uno nuevo de la otra computadora e inténtalo de nuevo.",
   connectAction: "Conectar",
   connectingAction: "Conectando…",
-  copyCode: "Copiar código de vinculación",
-  codeCopied: "Código de vinculación copiado",
-  copyCodeFailed: "No se pudo copiar el código de vinculación.",
-  enrollmentApprovalTitle: "¿Aprobar este dispositivo?",
-  enrollmentApprovalInstructions:
-    "Apruébalo solo si el otro dispositivo muestra este mismo código",
+  copyCode: "Copiar código",
+  codeCopied: "Código copiado",
+  copyCodeFailed: "No se pudo copiar el código.",
   enrollmentCode: "Código de confirmación",
   enrollmentApprove: "Aprobar",
   enrollmentDecline: "Rechazar",
   enrollmentWaitingTitle: "Confirma en tu otro dispositivo",
-  enrollmentWaiting: "Apruébalo ahí si muestra este mismo código",
-  enrollmentDeclined: "La otra computadora rechazó este dispositivo. Obtén ahí un código de vinculación nuevo e inténtalo de nuevo.",
+  enrollmentDeclined: "La otra computadora rechazó este dispositivo. Obtén ahí un código nuevo e inténtalo de nuevo.",
   enrollmentUnanswered:
-    "La otra computadora no aprobó este dispositivo a tiempo. Mantén abierto su código de vinculación e inténtalo de nuevo.",
+    "La otra computadora no aprobó este dispositivo a tiempo. Mantén abierto su código e inténtalo de nuevo.",
   enrollmentBusy: "Otro dispositivo espera aprobación en la otra computadora. Espera a que se responda e inténtalo de nuevo.",
-  enrollmentReplaced: "La otra computadora creó un código de vinculación nuevo. Usa el código nuevo para intentarlo de nuevo.",
+  enrollmentReplaced: "La otra computadora creó un código nuevo. Usa el código nuevo para intentarlo de nuevo.",
   enrollmentGone: "Ese dispositivo dejó de esperar aprobación.",
-  qrDialogTitle: "Conectar otro dispositivo",
-  qrInstructions:
-    "Para conectar un teléfono, escanea este código QR en Ajustes > Datos. Para conectar otra computadora, copia el código de vinculación e introdúcelo en Ajustes > Datos.",
-  qrAlt: "Código QR de vinculación",
+  qrAlt: "Código QR para añadir un dispositivo",
   refreshesIn: (time: string) => `El código se renueva en ${time}`,
   refreshingCode: "Renovando código...",
   scanQr: "Escanear código QR de la computadora",
+  cameraAllow: "Usar cámara",
   cameraStarting: "Iniciando cámara",
   cameraFailed: "No se pudo iniciar la cámara.",
   codeMode: {
     scan: "Escanea",
     paste: "pega",
-    pairingCode: "el código de vinculación",
+    pairingCode: "el código",
     serverCode: "el código que muestra",
   },
-  continueWithoutLinking: "Continuar sin vincular",
-  unlinkedNotice: "Tus datos no tendrán una copia en ningún otro lugar hasta que configures la sincronización o un respaldo en Ajustes > Datos.",
-  unlinkedNoticeAcknowledge: "Entendido",
+  skipForNow: "Omitir por ahora",
+  skipNotice: "Tus datos no tendrán una copia en ningún otro lugar hasta que configures la sincronización o un respaldo en Ajustes > Datos.",
+  skipNoticeAcknowledge: "Entendido",
   continue: "Continuar",
   connectTabs: {
     phone: "tu teléfono",
@@ -362,72 +405,76 @@ export const vaultHandoff = {
     },
   },
   copyHere: "Copiar la bóveda a este dispositivo",
-  copyHereDescription: "Este dispositivo está vinculado. Copia aquí la bóveda vinculada para empezar a sincronizarla.",
-  copied: "La bóveda vinculada ya está en este dispositivo.",
-  copyInProgress: "La bóveda vinculada ya se está copiando a este dispositivo.",
-  firstCopyTitle: "¿Copiar la bóveda vinculada a este dispositivo?",
+  copyHereDescription: "Copia aquí la bóveda sincronizada para empezar a sincronizar este dispositivo.",
+  copied: "La bóveda sincronizada ya está en este dispositivo.",
+  copyInProgress: "La bóveda sincronizada ya se está copiando a este dispositivo.",
+  firstCopyTitle: "¿Copiar la bóveda sincronizada a este dispositivo?",
   firstCopyAndroid:
-    "La bóveda vinculada reemplaza la bóveda de este teléfono, cuyos datos no se pueden combinar con ella. Ganbaru guarda una copia de la bóveda reemplazada en este teléfono, que puedes exportar o eliminar en Ajustes > Datos.",
+    "La bóveda sincronizada reemplaza la bóveda de este teléfono, cuyos datos no se pueden combinar con ella. Ganbaru guarda una copia de la bóveda reemplazada en este teléfono, que puedes exportar o eliminar en Ajustes > Datos.",
   firstCopyDesktop:
-    "Ganbaru copia la bóveda vinculada en su propia carpeta de esta computadora. Tu bóveda actual no cambia y sigue en la lista de bóvedas.",
+    "Ganbaru copia la bóveda sincronizada en su propia carpeta de esta computadora. Tu bóveda actual no cambia y sigue en la lista de bóvedas.",
   firstCopyConfirm: "Copiar bóveda",
-  linkFolder: "Carpeta para la bóveda vinculada",
-  linkFolderDefault: "Ubicación predeterminada",
-  chooseLinkFolder: "Elegir carpeta",
-  useDefaultLinkFolder: "Usar predeterminada",
+  joinFolder: "Carpeta para la bóveda sincronizada",
+  joinFolderDefault: "Ubicación predeterminada",
+  chooseJoinFolder: "Elegir carpeta",
+  useDefaultJoinFolder: "Usar predeterminada",
   retry: "Reintentar",
   cancel: "Cancelar transferencia",
-  unlink: "Desvincular dispositivo",
-  unlinkTitle: "¿Desvincular este dispositivo?",
-  unlinkMessage:
+  remove: "Quitar dispositivo",
+  removeTitle: "¿Quitar este dispositivo?",
+  removeMessage:
     "El dispositivo deja de sincronizarse con esta bóveda. Cada dispositivo conserva los datos que ya tiene.",
   recover: "Conservar esta copia como bóveda propia",
   recoverTitle: "¿Conservar esta copia como bóveda propia?",
   recoverMessage:
-    "Usa esto solo si la computadora coordinadora ya no volverá a estar disponible. Este dispositivo olvida a su coordinador y a sus dispositivos vinculados, y conserva esta copia como su propia bóveda. Los cambios hechos en otros dispositivos ya no se sincronizarán con ella.",
-  workingCopy: "Copiando la bóveda vinculada a este dispositivo...",
-  linkedTitle: (device: string) => `${device} está vinculado`,
-  linkedDescription: "Tus dispositivos ya se sincronizan entre sí",
-  linkedLabel: "vinculado",
-  unlinked: "Dispositivo desvinculado.",
+    "Usa esto solo si la computadora con la que se sincroniza este dispositivo ya no volverá a estar disponible. Este dispositivo deja de sincronizarse con tus otros dispositivos y conserva esta copia como su propia bóveda. Los cambios hechos en otros dispositivos ya no se sincronizarán con ella.",
+  workingCopy: "Copiando la bóveda sincronizada a este dispositivo...",
+  addedTitle: (device: string) => `Se añadió ${device}`,
+  addedDescription: "Tus dispositivos ya se sincronizan entre sí",
+  syncedDetail: "Sincronizado",
+  versionDetail: (version: string) => `v${version}`,
+  unreachableSince: (time: string) => `Sin conexión desde ${time}`,
+  removed: "Dispositivo quitado.",
   revokedByCoordinator:
-    "Este dispositivo fue desvinculado por la computadora coordinadora. Su copia de la bóveda se queda en este dispositivo, pero ya no se sincroniza.",
+    "La computadora con la que se sincronizaba este dispositivo lo quitó de la sincronización. Su copia de la bóveda se queda en este dispositivo, pero ya no se sincroniza.",
   recovered: "Esta copia ahora es una bóveda propia en este dispositivo.",
   localBackup:
-    "Cuando la bóveda vinculada reemplaza la bóveda de este teléfono, Ganbaru guarda una copia de la reemplazada en Ajustes > Datos.",
-  failed: "Falló la acción del dispositivo vinculado.",
+    "Cuando la bóveda sincronizada reemplaza la bóveda de este teléfono, Ganbaru guarda una copia de la reemplazada en Ajustes > Datos.",
+  failed: "Falló la acción del dispositivo.",
   blockerChat: "Termina o detén el trabajo activo de Chat antes de mover la bóveda.",
   blockerTerminal: "Cierra las terminales de Chat en ejecución antes de mover la bóveda.",
   blockerFocus: "Termina o detén la sesión activa de Pomodoro antes de mover la bóveda.",
   blockerTransfer: "Termina o reintenta primero la transferencia actual de la bóveda.",
+  thisDeviceNeedsUpdate: "Este dispositivo necesita una actualización antes de sincronizarse con una versión más reciente de Ganbaru.",
+  otherDeviceNeedsUpdate: "El dispositivo o servidor con el que sincronizas necesita una actualización para funcionar con esta versión de Ganbaru.",
   incompatibleVersions:
-    "Actualiza Ganbaru en ambos dispositivos antes de vincular o transferir datos. Sus formatos de datos son diferentes.",
+    "Actualiza Ganbaru en ambos dispositivos antes de sincronizar o transferir datos. Sus formatos de datos son diferentes.",
   differentCoordinator:
-    "Este dispositivo está vinculado con otra computadora. Desvincúlalo antes de conectarlo con una computadora diferente.",
-  linkedVaultInactive:
-    "Hay otra bóveda abierta en este dispositivo, así que la vinculación está en pausa. Vuelve a abrir la bóveda vinculada para reanudarla.",
+    "Este dispositivo se sincroniza con otra computadora. Quítalo de la sincronización antes de conectarlo con una computadora diferente.",
+  syncedVaultInactive:
+    "Hay otra bóveda abierta en este dispositivo, así que la sincronización está en pausa. Vuelve a abrir la bóveda sincronizada para reanudarla.",
   coordinatorVaultInactive:
-    "La computadora coordinadora tiene otra bóveda abierta. Abre allí la bóveda vinculada y reintenta.",
+    "La computadora con la que se sincroniza este dispositivo tiene otra bóveda abierta. Abre allí la bóveda sincronizada y reintenta.",
   replacedVaultBackupFailed:
-    "La bóveda vinculada no se copió porque este dispositivo no tiene espacio para guardar una copia de su bóveda actual. Libera espacio y reintenta.",
-  linkFolderNotEmpty: "La carpeta elegida no está vacía. Elige una carpeta vacía para la bóveda vinculada.",
-  linkFolderInsideVault:
-    "La carpeta elegida está dentro de otra bóveda. Elige una carpeta fuera de cualquier bóveda para la bóveda vinculada.",
+    "La bóveda sincronizada no se copió porque este dispositivo no tiene espacio para guardar una copia de su bóveda actual. Libera espacio y reintenta.",
+  joinFolderNotEmpty: "La carpeta elegida no está vacía. Elige una carpeta vacía para la bóveda sincronizada.",
+  joinFolderInsideVault:
+    "La carpeta elegida está dentro de otra bóveda. Elige una carpeta fuera de cualquier bóveda para la bóveda sincronizada.",
   bundleRequestLimit:
     "Este dispositivo pidió la bóveda demasiadas veces en la última hora. Espera un rato y vuelve a intentarlo.",
   deviceKeyMissing:
-    "Falta la clave de vinculación de este dispositivo en el llavero del sistema. Desvincula este dispositivo si está vinculado, restablece la sincronización en cada una de sus bóvedas, reinicia Ganbaru y vuelve a vincularlo.",
+    "Falta la clave de sincronización de este dispositivo en el llavero del sistema. Si este dispositivo se sincroniza, quítalo de la sincronización, restablece la sincronización en cada una de sus bóvedas, reinicia Ganbaru y vuelve a añadirlo.",
   identityResetMessage:
-    "¿Empezar la sincronización de nuevo en este dispositivo? Tus datos se quedan aquí y las claves de su identidad anterior dejan de usarse, pero se desvinculan todos tus dispositivos vinculados a esta bóveda y los proyectos compartidos quedan como copias personales. Al vincular este dispositivo con otro se copia aquí esa bóveda, así que los cambios que nunca envió quedan solo en la copia de la bóveda en uso.",
-  identityResetDone: "Se restableció la sincronización; reinicia Ganbaru para crear una clave de vinculación nueva.",
+    "¿Empezar la sincronización de nuevo en este dispositivo? Tus datos se quedan aquí y las claves de su identidad anterior dejan de usarse, pero se quitan todos tus dispositivos que sincronizan esta bóveda y los proyectos compartidos quedan como copias personales. Al añadir este dispositivo a otro se copia aquí esa bóveda, así que los cambios que nunca envió quedan solo en la copia de la bóveda en uso.",
+  identityResetDone: "Se restableció la sincronización; reinicia Ganbaru para crear una clave de sincronización nueva.",
   identityResetFailed: "No se pudo restablecer la sincronización",
   deviceKeyUnavailable:
-    "No se pudo leer la clave de vinculación de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
-  linkingDisabled:
-    "La vinculación de dispositivos está desactivada en este dispositivo porque no se pudieron leer sus datos de vinculación guardados. Tu bóveda sigue funcionando aquí; reinicia la aplicación y, si continúa, vuelve a vincular el dispositivo.",
+    "No se pudo leer la clave de sincronización de este dispositivo desde el llavero del sistema. Desbloquea el llavero o vuelve a iniciar sesión y reintenta.",
+  pairingDisabled:
+    "Añadir dispositivos está desactivado en este dispositivo porque no se pudieron leer sus datos de dispositivos de sincronización guardados. Tu bóveda sigue funcionando aquí; reinicia la aplicación y, si continúa, vuelve a añadir el dispositivo.",
   coordinatorBusy:
-    "La computadora coordinadora está atendiendo demasiadas conexiones en este momento. Espera un momento y reintenta.",
+    "La computadora con la que se sincroniza este dispositivo está atendiendo demasiadas conexiones en este momento. Espera un momento y reintenta.",
   unreachable:
-    "Este dispositivo no pudo comunicarse con la computadora coordinadora. Mantén ambas aplicaciones abiertas en la misma red local y reintenta.",
-  unknownError: "No se pudo abrir la vinculación de dispositivos.",
-} as const satisfies MessageShape<typeof enVaultHandoff>;
+    "Este dispositivo no pudo comunicarse con la computadora con la que se sincroniza. Mantén ambas aplicaciones abiertas en la misma red local y reintenta.",
+  unknownError: "No se pudieron abrir los dispositivos.",
+} as const satisfies MessageShape<typeof enSyncDevices>;

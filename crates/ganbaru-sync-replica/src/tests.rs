@@ -8,10 +8,10 @@ use super::writer::{
 };
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::{DatabaseAccessMode, DatabasePoolRegistry};
-use ganbaru_handoff::key_wrap::{KeyWrapper, TestKeyWrapper, is_key_protection_lost};
 use ganbaru_sync::local::{self, LocalWriterHead};
 use ganbaru_sync::{Engine, SpaceContext, WriterState};
 use ganbaru_sync_contracts::{AdminKeyPair, DeviceKeyPair, RecoverySeed, SpaceId};
+use ganbaru_sync_network::key_wrap::{KeyWrapper, TestKeyWrapper, is_key_protection_lost};
 use sqlx::SqliteConnection;
 use sqlx::pool::PoolConnection;
 use std::path::{Path, PathBuf};
@@ -192,7 +192,7 @@ async fn check(
 
 fn record(last_committed_seq: u64, reserved_through: u64) -> WriterRecord {
     WriterRecord {
-        schema_version: 2,
+        schema_version: 1,
         writer_id: "00".repeat(16),
         certificate: String::new(),
         reserved_through,
@@ -315,7 +315,7 @@ fn file_key_store_keeps_only_sealed_keys_and_reports_unopenable_ones_as_lost() {
         .join("keys")
         .join(format!("device-key-{VAULT_ID}-{DEVICE_ID}.key"));
     let stored = std::fs::read(&path).expect("stored file");
-    assert!(ganbaru_handoff::key_wrap::is_envelope(&stored));
+    assert!(ganbaru_sync_network::key_wrap::is_envelope(&stored));
     assert!(
         !stored
             .windows(pkcs8.as_slice().len())
@@ -338,7 +338,7 @@ fn file_key_store_keeps_only_sealed_keys_and_reports_unopenable_ones_as_lost() {
     keys.write(VAULT_ID, SyncKey::Device, pkcs8.as_slice())
         .expect("store again");
     wrapper
-        .forget(&ganbaru_handoff::key_wrap::vault_keys_alias(VAULT_ID))
+        .forget(&ganbaru_sync_network::key_wrap::vault_keys_alias(VAULT_ID))
         .expect("forget platform key");
     let forgotten = keys.read(VAULT_ID, SyncKey::Device).expect_err("forgotten");
     assert!(is_key_protection_lost(&forgotten), "{forgotten}");
@@ -963,6 +963,44 @@ fn writable_connections_accept_every_domain_and_signal_commits() {
         tokio::time::timeout(Duration::from_secs(5), commits.notified())
             .await
             .expect("a commit signals the sync service");
+        drop(pool);
+        registry.close_all().await.expect("close pools");
+    });
+}
+
+#[test]
+fn reading_the_pass_inputs_signals_no_commit_and_a_local_edit_moves_them() {
+    use super::service::commit_wake::PassInputs;
+    block_on(async {
+        let directory = TestDirectory::new("pass-inputs");
+        let path = directory.path().join("vault.sqlite");
+        let setup = DatabasePoolRegistry::default();
+        create_vault(&setup, &path).await;
+        setup.close_all().await.expect("close setup pools");
+
+        let commits = Arc::new(Notify::new());
+        let registry = DatabasePoolRegistry::default();
+        registry.set_connection_hook(Some(vault_connection_hook(commits.clone())));
+        let pool = registry.connect_path(&path).await.expect("open vault");
+        // Opening the vault may commit, and the stored wake of that commit is not the read's.
+        let _ = tokio::time::timeout(Duration::from_millis(50), commits.notified()).await;
+        let before = PassInputs::read(&pool).await.expect("read inputs");
+        let again = PassInputs::read(&pool).await.expect("read inputs again");
+        assert!(again.quiet_since(&before, 0));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), commits.notified())
+                .await
+                .is_err(),
+            "reading the inputs commits nothing"
+        );
+
+        let mut conn = acquire(&pool).await;
+        add_note(&mut conn, "note-captured").await;
+        drop(conn);
+        let after = PassInputs::read(&pool)
+            .await
+            .expect("read inputs after an edit");
+        assert!(!after.quiet_since(&before, 0));
         drop(pool);
         registry.close_all().await.expect("close pools");
     });

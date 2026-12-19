@@ -8,7 +8,7 @@ fn channel_unread_count_excludes_local_messages() {
         let pool = migrated_pool().await;
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key) VALUES ('group:unread', 'Unread', 'a1');
-             INSERT INTO projects (id, name) VALUES ('project:unread', 'Unread'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:unread', 'group:unread', 'a1');
+             INSERT INTO projects (id, name) VALUES ('project:unread', 'Unread'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project:unread', 'group:unread', 'a1');
              INSERT INTO chat_conversations
                  (id, project_id, conversation_kind, last_activity_at,
                   created_at, updated_at)
@@ -68,7 +68,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
         sqlx::raw_sql(
             "INSERT INTO project_groups (id, name, order_key)
              VALUES ('group:thread-unread', 'Thread unread', 'a1');
-             INSERT INTO projects (id, name) VALUES ('project:thread-unread', 'Thread unread'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:thread-unread', 'group:thread-unread', 'a1');
+             INSERT INTO projects (id, name) VALUES ('project:thread-unread', 'Thread unread'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project:thread-unread', 'group:thread-unread', 'a1');
              INSERT INTO chat_conversations
                  (id, project_id, conversation_kind, last_activity_at,
                   created_at, updated_at)
@@ -142,7 +142,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
         .unwrap();
         let thread_id = ChatReplyThreadId::new("reply-thread:unread").unwrap();
 
-        let local_only = super::reads::read_reply_thread_summary(&pool, &thread_id)
+        let local_only = super::read_reply_thread_summary(&pool, &thread_id)
             .await
             .unwrap();
         assert!(!local_only.unread);
@@ -179,7 +179,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
         .await
         .unwrap();
 
-        let incoming = super::reads::read_reply_thread_summary(&pool, &thread_id)
+        let incoming = super::read_reply_thread_summary(&pool, &thread_id)
             .await
             .unwrap();
         assert!(incoming.unread);
@@ -199,7 +199,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
             read_position,
             ("a3".to_owned(), "item:thread-incoming".to_owned())
         );
-        let read = super::reads::read_reply_thread_summary(&pool, &thread_id)
+        let read = super::read_reply_thread_summary(&pool, &thread_id)
             .await
             .unwrap();
         assert!(!read.unread);
@@ -222,7 +222,7 @@ fn reply_thread_unread_excludes_local_messages_and_tracks_item_positions() {
         .execute(&pool)
         .await
         .unwrap();
-        let local_after_read = super::reads::read_reply_thread_summary(&pool, &thread_id)
+        let local_after_read = super::read_reply_thread_summary(&pool, &thread_id)
             .await
             .unwrap();
         assert!(!local_after_read.unread);
@@ -332,7 +332,7 @@ fn reply_thread_summaries_count_only_live_reply_messages() {
         let pool = migrated_pool().await;
         seed_review_assignment_with_stranded_replies(&pool).await;
         let thread_id = ChatReplyThreadId::new("reply-thread:review").unwrap();
-        let summary = super::reads::read_reply_thread_summary(&pool, &thread_id)
+        let summary = super::read_reply_thread_summary(&pool, &thread_id)
             .await
             .unwrap();
         assert_eq!(
@@ -347,7 +347,7 @@ fn reply_thread_summaries_count_only_live_reply_messages() {
         .execute(&pool)
         .await
         .unwrap();
-        let summary = super::reads::read_reply_thread_summary(&pool, &thread_id)
+        let summary = super::read_reply_thread_summary(&pool, &thread_id)
             .await
             .unwrap();
         assert_eq!(summary.reply_count, 2);
@@ -363,7 +363,7 @@ fn reply_thread_summaries_count_only_live_reply_messages() {
         .execute(&pool)
         .await
         .unwrap();
-        let summary = super::reads::read_reply_thread_summary(&pool, &thread_id)
+        let summary = super::read_reply_thread_summary(&pool, &thread_id)
             .await
             .unwrap();
         assert_eq!(summary.reply_count, 1);
@@ -532,7 +532,7 @@ fn message_search_keeps_messages_whose_author_identity_is_gone() {
     });
 }
 
-/// A mention that arrived for a named agent a linked device deleted concurrently still reads,
+/// A mention that arrived for a named agent an enrolled device deleted concurrently still reads,
 /// naming the absent agent.
 #[test]
 fn a_mention_of_a_deleted_named_agent_still_reads() {
@@ -551,13 +551,13 @@ fn a_mention_of_a_deleted_named_agent_still_reads() {
         .await
         .unwrap();
 
-        let references = super::workflow::read_message_references(
-            &pool,
-            &ganbaru_chat_contracts::models::ChatMessageRevisionId::new("revision:review-reply-2")
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+        let references =
+            super::message_reads::read_revision_references(&pool, &["revision:review-reply-2"])
+                .await
+                .unwrap()
+                .remove("revision:review-reply-2")
+                .unwrap()
+                .references;
         let named = references
             .iter()
             .find_map(|reference| match reference {

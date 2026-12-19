@@ -118,7 +118,7 @@ fn search_keyset_pages_equal_titles_without_full_page_payloads() {
         let plan = sqlx::query(
             "EXPLAIN QUERY PLAN SELECT idx.id
              FROM notes_search_fts
-             JOIN notes_search_index AS idx ON idx.id = notes_search_fts.index_id
+             JOIN notes_search_index AS idx ON idx.search_rowid = notes_search_fts.rowid
              WHERE notes_search_fts MATCH 'needle*' LIMIT 20",
         )
         .fetch_all(&pool)
@@ -370,6 +370,10 @@ fn search_fts_rebuilds_and_indexes_titles_files_and_metadata() {
             .await
             .unwrap();
         sqlx::query("DELETE FROM notes_search_index")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM notes_search_index_state")
             .execute(&pool)
             .await
             .unwrap();

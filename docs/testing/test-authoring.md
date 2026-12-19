@@ -32,19 +32,36 @@ Production wiring and chunk placement belong to type checks and bundle contracts
 
 Use library tests unless behavior belongs specifically to a binary. Add `--lib` to focused Cargo commands so unrelated targets are not built.
 
-Persistence tests use isolated temporary databases with the current schema. Building the schema has a real cost in a debug build, so tests that only need a migrated database copy a template migrated once per test process through the `test-support` feature of `ganbaru-db`: in memory, or written to a new vault file with `write_migrated_database`. Tests of database creation, migration on open, and the schema invariants run the real migrations. Migration tests exercise actual migration files and SQLx checksums.
+Persistence tests use isolated temporary databases with the current schema. Building the schema is costly in a debug build. A test that only needs a migrated database copies a template that the `test-support` feature of `ganbaru-db` migrates once per test process. The copy is in memory, or written to a new vault file with `write_migrated_database`. Tests of database creation, migration on open, and the schema invariants run the real migrations. Migration tests exercise actual migration files and SQLx checksums.
 
-`crates/ganbaru-db/schema-catalog.txt` holds the schema catalog of the complete migration chain, which schema validation uses instead of rebuilding it. After adding a migration, regenerate it with `GANBARU_WRITE_SCHEMA_CATALOG=1 cargo test -p ganbaru-db --lib committed_snapshot_matches_the_migration_chain` and commit the result; without it, that test fails and validation of current vaults falls back to running the chain.
+`crates/ganbaru-db/schema-catalog.txt` holds the schema catalog of the complete migration chain. Schema validation uses it instead of rebuilding the chain. After you add a migration, regenerate the catalog and commit the result:
+
+```sh
+GANBARU_WRITE_SCHEMA_CATALOG=1 cargo test -p ganbaru-db --lib committed_snapshot_matches_the_migration_chain
+```
+
+Without a regenerated catalog, that test fails and validation of current vaults falls back to running the chain.
 
 Fixture optimizations must preserve isolation, foreign keys, migration order, transaction semantics, and cleanup on supported platforms. Do not rewrite an applied migration to simplify a test.
 
 Standard Cargo commands remain portable. An optional linker optimization must retain the standard linker fallback and be measured before repository-wide use.
 
-Provider probe tests must configure their own temporary provider homes and explicit executable paths instead of depending on installed CLIs, `PATH`, or a developer's home directory. Cover invalid-home and missing-executable results separately because configuration validation can fail before executable discovery.
+Provider probe tests must configure their own temporary provider homes and explicit executable paths. They must not depend on installed CLIs, `PATH`, or a developer's home directory. Cover invalid-home and missing-executable results separately, because configuration validation can fail before executable discovery.
 
 ## Authorization and security
 
-Authorization tests exercise intersections, not isolated positive flags. For Chat this includes participant capability, the effective access level with its provider downgrade, destination audience, folder capability, execution target, scratch generation, immutable authorization revision, provider enforcement, host-tool scope, continuation, revocation, and result publication.
+Authorization tests exercise intersections, not isolated positive flags. For Chat, the intersection includes:
+
+- Participant capability.
+- The effective access level with its provider downgrade.
+- Destination audience.
+- Folder capability.
+- Execution target.
+- Scratch generation.
+- Immutable authorization revision.
+- Provider enforcement.
+- Host-tool scope.
+- Continuation, revocation, and result publication.
 
 Cross-channel tests must prove that references, summaries, schedules, and retained context do not widen the destination audience. Filesystem tests cover traversal, symbolic links, absolute paths, worktrees, secondary folders, and cleanup.
 
@@ -54,9 +71,9 @@ Do not shrink realistic security, data-volume, or interoperability bounds only t
 
 ## UI and platform acceptance
 
-Automated tests do not prove that the real Tauri or Android application looks and behaves correctly across native windows, WebViews, system services, input methods, display configurations, and operating-system settings.
+Automated tests do not prove that the real Tauri or Android app looks and behaves correctly. Native windows, WebViews, system services, input methods, display configurations, and operating-system settings all affect the result.
 
-Use focused checks while iterating. User or maintainer acceptance should cover real target platforms and the feature-specific matrices under `docs/testing/`.
+Use focused checks while you iterate. User or maintainer acceptance covers real target platforms and the feature-specific matrices under `docs/testing/`.
 
 Do not launch a development server, Tauri app, or HTTP smoke check as a substitute for requested visual inspection. Pure responsive helper tests are useful when layout depends on measured space, anchors, or collision decisions.
 
@@ -68,4 +85,4 @@ Generate frontend coverage with:
 pnpm --dir apps/client run test:coverage
 ```
 
-Coverage is a diagnostic. Use it to locate untested decisions and branches, not to justify shallow assertions or pursue a percentage without regard to risk. The repository does not define a root Rust coverage command.
+Coverage is a diagnostic. Use it to find untested decisions and branches. Do not use it to justify shallow assertions or to chase a percentage without regard to risk. The repository does not define a root Rust coverage command.

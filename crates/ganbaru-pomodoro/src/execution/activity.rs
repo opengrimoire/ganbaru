@@ -14,7 +14,7 @@ use super::models::{
 pub const FOCUS_ACTIVITY_RUNNING_GRACE_MS: i64 = 10 * 60 * 1000;
 /// How long a pause stays fresh after it started.
 pub const FOCUS_ACTIVITY_PAUSED_GRACE_MS: i64 = 30 * 60 * 1000;
-/// Most activity rows one read returns; one row per linked device keeps this far above use.
+/// Most activity rows one read returns; one row per enrolled device keeps this far above use.
 const MAX_ACTIVITY_ROWS: i64 = 64;
 
 /// What a device is doing, as stored in `pomodoro_device_activity.state`.

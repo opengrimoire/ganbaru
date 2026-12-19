@@ -17,6 +17,8 @@ interface NativeMusicClientContext {
   effect(value: NativeMusicEffect): Promise<void>;
   error(error: unknown): void;
   resetProjection?(): void;
+  /** Called when a lost connection, frame read, or acknowledgement waits for a `host` retry. */
+  unsettled?(): void;
 }
 
 /** Connects presentation to native state and preserves action identity across uncertain replies. */
@@ -30,11 +32,27 @@ export class NativeMusicSessionClient {
   private sessionId: string | null = null;
   private revision = -1;
   private generation = -1;
+  /** The newest accepted snapshot, which a late queue completes. */
+  private latest: NativeMusicSnapshot | null = null;
+  /** Queue revision of the rows last passed on, or null before this session delivered any. */
+  private queueRevision: number | null = null;
   private pending: NativeMusicCommand | NativeMusicStart | null = null;
   private actions: Promise<unknown> = Promise.resolve();
   private epoch = 0;
+  /** A frame read or acknowledgement failed and waits for the next `host`. */
+  private retryPending = false;
 
   constructor(private readonly context: NativeMusicClientContext) {}
+
+  /** Whether a lost connection, frame read, or acknowledgement waits for a `host` retry. */
+  get needsRetry(): boolean {
+    return this.connection.phase === "idle" || this.retryPending;
+  }
+
+  private markUnsettled(): void {
+    this.retryPending = true;
+    this.context.unsettled?.();
+  }
 
   /** The native subscription includes an initial canonical snapshot before later transitions. */
   connect(available = true): Promise<void> {
@@ -101,12 +119,14 @@ export class NativeMusicSessionClient {
     this.acknowledging = null;
     this.stream = Promise.resolve();
     if (id) void musicSessionUnsubscribe(id).catch((error: unknown) => this.context.error(error));
+    this.context.unsettled?.();
   }
 
   /** Drops old-vault presentation and pending requests without replaying them into another vault. */
   reset(): void {
     this.disconnect();
     this.sessionId = null; this.revision = -1; this.generation = -1;
+    this.latest = null; this.queueRevision = null;
     this.pending = null; this.actions = Promise.resolve();
     this.context.resetProjection?.();
   }
@@ -125,7 +145,7 @@ export class NativeMusicSessionClient {
     let valueFromNative: unknown;
     try { valueFromNative = await musicSessionReadFrame(id, notice.sequence); }
     catch (error) {
-      if (epoch === this.epoch) this.context.error(error);
+      if (epoch === this.epoch) { this.context.error(error); this.markUnsettled(); }
       return;
     }
     if (epoch !== this.epoch || !this.isOpen(id)) return;
@@ -164,15 +184,19 @@ export class NativeMusicSessionClient {
     const task = musicSessionAcknowledge(id, sequence).then(() => {
       if (epoch === this.epoch && this.pendingAcknowledgement === sequence) this.pendingAcknowledgement = null;
     }).catch((error: unknown) => {
-      if (epoch === this.epoch) this.context.error(error);
+      if (epoch === this.epoch) { this.context.error(error); this.markUnsettled(); }
     });
     this.acknowledging = task;
     void task.finally(() => { if (this.acknowledging === task) this.acknowledging = null; });
     return task;
   }
 
-  /** Renew presentation availability and retry lost acknowledgements without replaying effects. */
+  /**
+   * Reports whether the window is shown and can run browser decoders, reconnects a lost subscription, and retries
+   * lost frame reads and acknowledgements without replaying effects.
+   */
   async host(available: boolean): Promise<void> {
+    this.retryPending = false;
     await this.connect(available);
     const pendingNotice = this.pendingNotice;
     const expectedEpoch = this.epoch;
@@ -200,12 +224,31 @@ export class NativeMusicSessionClient {
   }
 
   private accept(snapshot: NativeMusicSnapshot): void {
-    if (snapshot.sessionId === this.sessionId && snapshot.revision < this.revision) return;
-    if (snapshot.generation < this.generation) return;
+    const sameSession = snapshot.sessionId === this.sessionId;
+    if ((sameSession && snapshot.revision < this.revision) || snapshot.generation < this.generation) {
+      this.acceptLateQueue(snapshot);
+      return;
+    }
+    if (!sameSession) this.queueRevision = null;
     this.sessionId = snapshot.sessionId;
     this.revision = snapshot.revision;
     this.generation = snapshot.generation;
+    this.latest = snapshot;
+    if (snapshot.queue) this.queueRevision = snapshot.queueRevision;
     this.context.snapshot(snapshot);
+  }
+
+  /**
+   * Keeps the queue of a frame that a newer command reply overtook. The stream sends the rows of a queue revision once
+   * and command replies leave them out, so dropping them with the rest of the frame would leave the queue empty.
+   */
+  private acceptLateQueue(snapshot: NativeMusicSnapshot): void {
+    const latest = this.latest;
+    if (!latest || !snapshot.queue || snapshot.sessionId !== latest.sessionId) return;
+    if (snapshot.queueRevision !== latest.queueRevision || snapshot.queueRevision === this.queueRevision) return;
+    this.queueRevision = snapshot.queueRevision;
+    this.latest = { ...latest, queue: snapshot.queue };
+    this.context.snapshot(this.latest);
   }
 
   private async executePending(): Promise<NativeMusicSnapshot> {
@@ -249,8 +292,11 @@ export class NativeMusicSessionClient {
     return this.enqueue(() => ({ ...start, actionId: crypto.randomUUID() }));
   }
 
-  async observe(observation: NativeMusicObservation): Promise<void> {
+  /** Resolves whether the observation was sent; without a subscription there is nobody to send it to. */
+  async observe(observation: NativeMusicObservation): Promise<boolean> {
     const id = this.subscriptionId;
-    if (id) await musicSessionObserve(id, observation);
+    if (!id) return false;
+    await musicSessionObserve(id, observation);
+    return true;
   }
 }

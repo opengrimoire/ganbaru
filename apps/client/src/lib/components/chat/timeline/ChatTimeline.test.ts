@@ -65,7 +65,7 @@ describe("ChatTimeline", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers reaction, copy, and more actions in the floating user message toolbar", async () => {
+  it("offers copy and more actions, and no reactions, in the floating toolbar of a message that stays on this device", async () => {
     const chat = getChat();
     chat.timelineItems = [message("user-message", null, "user", "Please check this")];
     const target = mountTimeline();
@@ -73,7 +73,6 @@ describe("ChatTimeline", () => {
 
     const actions = [...target.querySelectorAll<HTMLButtonElement>(".chat-user-message .message-action-controls button")];
     expect(actions.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Add reaction",
       "Copy",
       "More Chat actions",
     ]);
@@ -93,7 +92,7 @@ describe("ChatTimeline", () => {
     expect(target.querySelector(".chat-process-toggle")?.textContent).not.toContain("Ran commands");
     const answerActions = target.querySelector(".chat-participant-header + .message-action-controls");
     expect(answerActions?.querySelector('button[aria-label="Copy"]')).not.toBeNull();
-    expect(answerActions?.querySelector('button[aria-label="Add reaction"]')).not.toBeNull();
+    expect(answerActions?.querySelector('button[aria-label="Add reaction"]')).toBeNull();
     expect(answerActions?.textContent?.trim()).toBe("");
     expect(answerActions?.textContent).not.toContain("2s");
     expect(answerActions?.closest(".chat-timeline-row")?.querySelector(".chat-participant-header")).not.toBeNull();
@@ -112,25 +111,6 @@ describe("ChatTimeline", () => {
     target.querySelector<HTMLElement>(".chat-timeline-scroller")?.dispatchEvent(new Event("pointerleave"));
     await tick();
     expect(answerActions?.classList.contains("visible")).toBe(false);
-  });
-
-  it("renders and removes the local participant from a selected reaction", async () => {
-    const chat = getChat();
-    chat.timelineItems = [message("reaction-message", null, "user", "React to this")];
-    chat.toggleSessionMessageReaction("timeline:reaction-message", "emoji:✅", "Alice");
-    const target = mountTimeline();
-    await tick();
-
-    const reaction = target.querySelector<HTMLButtonElement>(".message-reaction-chip");
-    expect(reaction?.textContent).toContain("1");
-    expect(reaction?.getAttribute("aria-pressed")).toBe("true");
-    expect(reaction?.dataset.appTooltip).toBe("You reacted");
-    expect(reaction?.compareDocumentPosition(target.querySelector(".message-action-controls")!))
-      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-
-    reaction?.click();
-    await tick();
-    expect(target.querySelector(".message-reaction-chip")).toBeNull();
   });
 
   it("groups completed tools with the current live tool and preserves their nested rows", async () => {

@@ -1,3 +1,5 @@
+use ganbaru_music_library::root_links::{linked_root_devices, reconcile_root_links};
+use ganbaru_sync::devices::DeviceRef;
 use serde::Serialize;
 use std::collections::BTreeMap;
 #[cfg(desktop)]
@@ -24,6 +26,22 @@ pub struct LocalRootBindingRead {
     pub root_id: String,
     pub folder_path: Option<String>,
     pub status: LocalRootBindingStatus,
+}
+
+/// One device with a folder linked to a local root.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalRootDeviceLink {
+    pub root_id: String,
+    pub device: DeviceRef,
+}
+
+/// This device and every device with a folder linked to a local root of the active vault.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalRootDevicesRead {
+    pub this_device: DeviceRef,
+    pub links: Vec<LocalRootDeviceLink>,
 }
 
 fn validate_root_id(root_id: &str) -> Result<&str, String> {
@@ -117,6 +135,42 @@ fn binding_read(state: &VaultAppState, vault_id: &str, root_id: &str) -> LocalRo
     }
 }
 
+/// The roots `state` binds a folder to in `vault_id`.
+fn bound_root_ids(state: &VaultAppState, vault_id: &str) -> Vec<String> {
+    root_bindings_for_vault(state, vault_id)
+        .map(|bindings| bindings.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+fn link_time_ms() -> Result<i64, String> {
+    i64::try_from(crate::sync::now_ms()?)
+        .map_err(|_| "the device clock is outside the music root link range".to_string())
+}
+
+/// Records in the vault which of its roots this device has a folder bound to, so other devices
+/// can tell whose folder each local source comes from. Fails without writing when the active
+/// vault is no longer `vault_id`.
+async fn record_root_links(app: &tauri::AppHandle, vault_id: &str) -> Result<(), String> {
+    let device_id = crate::vault::ensure_device_id(app)?;
+    let bound = bound_root_ids(&*read_app_state(app)?, vault_id);
+    let pool = crate::db::connect_vault(app).await?;
+    if active_vault_id(app)? != vault_id {
+        return Err("the active vault changed before music root links were recorded".to_string());
+    }
+    reconcile_root_links(&pool, &device_id, &bound, link_time_ms()?)
+        .await
+        .map_err(|error| format!("record music root links: {error}"))
+}
+
+/// Records this device's root links after a binding changed. The binding is already saved, so
+/// a failure is reported here and the links are recorded again when Music opens the vault or
+/// lists root devices.
+async fn record_root_links_after_binding(app: &tauri::AppHandle, vault_id: &str) {
+    if let Err(error) = record_root_links(app, vault_id).await {
+        eprintln!("music root links: {error}");
+    }
+}
+
 fn set_binding(state: &mut VaultAppState, vault_id: &str, root_id: &str, folder_path: String) {
     state
         .music_root_bindings
@@ -161,7 +215,7 @@ pub fn music_local_root_bindings(
 }
 
 #[tauri::command]
-pub fn music_set_local_root_binding(
+pub async fn music_set_local_root_binding(
     app: tauri::AppHandle,
     vault_id: String,
     root_id: String,
@@ -178,23 +232,54 @@ pub fn music_set_local_root_binding(
         super::path_authority::MusicPathKind::Folder,
     )?;
     let folder_path = canonical_existing_directory(&folder_path)?;
-    update_app_state(&app, |state| {
+    let read = update_app_state(&app, |state| {
         set_binding(state, &vault_id, &root_id, folder_path);
         Ok(binding_read(state, &vault_id, &root_id))
-    })
+    })?;
+    record_root_links_after_binding(&app, &vault_id).await;
+    Ok(read)
 }
 
 #[tauri::command]
-pub fn music_clear_local_root_binding(
+pub async fn music_clear_local_root_binding(
     app: tauri::AppHandle,
     vault_id: String,
     root_id: String,
 ) -> Result<LocalRootBindingRead, String> {
     let vault_id = require_active_vault(&app, &vault_id)?;
     let root_id = validate_root_id(&root_id)?.to_string();
-    update_app_state(&app, |state| {
+    let read = update_app_state(&app, |state| {
         clear_binding(state, &vault_id, &root_id);
         Ok(binding_read(state, &vault_id, &root_id))
+    })?;
+    record_root_links_after_binding(&app, &vault_id).await;
+    Ok(read)
+}
+
+/// This device and every device with a folder linked to a local root of the active vault, after
+/// recording this device's own links from its bindings.
+#[tauri::command]
+pub async fn music_local_root_devices(
+    app: tauri::AppHandle,
+    vault_id: String,
+) -> Result<LocalRootDevicesRead, String> {
+    let vault_id = require_active_vault(&app, &vault_id)?;
+    record_root_links(&app, &vault_id).await?;
+    let pool = crate::db::connect_vault(&app).await?;
+    let links = linked_root_devices(&pool)
+        .await
+        .map_err(|error| format!("read music root links: {error}"))?;
+    let own_id = crate::vault::ensure_device_id(&app)?;
+    let devices = crate::sync::devices::read(&app)?;
+    Ok(LocalRootDevicesRead {
+        this_device: devices.describe(&own_id),
+        links: links
+            .into_iter()
+            .map(|link| LocalRootDeviceLink {
+                device: devices.describe(&link.device_id),
+                root_id: link.root_id,
+            })
+            .collect(),
     })
 }
 
@@ -270,6 +355,18 @@ mod tests {
 
         assert!(!app_state.music_root_bindings.contains_key("vault-1"));
         assert!(app_state.music_root_bindings.contains_key("vault-2"));
+    }
+
+    #[test]
+    fn bound_root_ids_name_only_the_vaults_own_bindings() {
+        let mut app_state = state();
+        assert!(bound_root_ids(&app_state, "vault-1").is_empty());
+        set_binding(&mut app_state, "vault-1", "root-b", "/music/b".to_string());
+        set_binding(&mut app_state, "vault-1", "root-a", "/music/a".to_string());
+        set_binding(&mut app_state, "vault-2", "root-c", "/music/c".to_string());
+        assert_eq!(bound_root_ids(&app_state, "vault-1"), ["root-a", "root-b"]);
+        clear_binding(&mut app_state, "vault-1", "root-a");
+        assert_eq!(bound_root_ids(&app_state, "vault-1"), ["root-b"]);
     }
 
     #[test]

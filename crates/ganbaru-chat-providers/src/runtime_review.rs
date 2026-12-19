@@ -1,6 +1,6 @@
 //! Classification of portable provider runtime settings that need device confirmation.
 //!
-//! Portable configuration travels with backups and handoff, so values that can run code, widen
+//! Portable configuration travels with backups and sync, so values that can run code, widen
 //! permissions, or redirect provider traffic apply only after the user confirms them natively on
 //! this device. Per-family allowlists decide which values apply without asking; they never limit
 //! what the user may configure.

@@ -2,13 +2,13 @@ use crate::server::unix_time_ms;
 use crate::store::{
     AdminChange, ClaimAuthority, ClaimRequest, RelayStore, RetentionPolicy, StoreError,
 };
-use ganbaru_handoff::protocol::relay::{
-    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelayRepairDirection, RelaySetupToken,
-};
 use ganbaru_sync_contracts::relay::RELAY_NONCE_BYTES;
 use ganbaru_sync_contracts::{
     AdminKeyPair, RelayAccessKeyPair, RelayAssetHeader, RelayAssetId, RelayRecordHeader, SpaceId,
     SpaceKey, WriterId,
+};
+use ganbaru_sync_network::protocol::relay::{
+    RelayAssetOutcome, RelayPushOutcome, RelayRefusalCode, RelayRepairDirection, RelaySetupToken,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;

@@ -41,9 +41,15 @@
     headingClass,
     quietWhileLoading = false,
     onBeforeOpenSettings,
+    agentId = null,
   }: {
     place: AgentAccessPlace;
     headingClass: string;
+    /**
+     * Shows only this local agent's grants, without the heading and the space description, for a host that lists the
+     * agent itself, such as a project's Agents section.
+     */
+    agentId?: string | null;
     /** Draws nothing until the first read settles, for a host where most places turn out personal. */
     quietWhileLoading?: boolean;
     /** Lets a floating host close itself before Settings opens over it. */
@@ -74,7 +80,12 @@
   /** Whether a read of the shown place has settled once, so a retry shows its progress even where the first read stays quiet. */
   let settled = $state(false);
 
-  const view = $derived(load.phase === "loaded" ? buildAgentGrantsView(load.access, load.local) : null);
+  const view = $derived.by(() => {
+    if (load.phase !== "loaded") return null;
+    const built = buildAgentGrantsView(load.access, load.local);
+    if (agentId === null || built.kind !== "agents") return built;
+    return { ...built, agents: built.agents.filter((agent) => agent.agentId === agentId) };
+  });
   const ceilingOptions = $derived(AGENT_GRANT_CEILINGS.map((ceiling) => ({ value: ceiling, label: t(`chat.agentAccess.levels.${ceiling}`) })));
 
   function samePlace(left: AgentAccessPlace, right: AgentAccessPlace): boolean {
@@ -236,7 +247,7 @@
 
 {#if !(view !== null && view.kind === "blocked" && view.block === "personal") && !(quietWhileLoading && !settled)}
 <section class="grid gap-2" aria-labelledby={headingId} aria-busy={load.phase === "loading" || mutation.phase === "running"}>
-  <h3 id={headingId} class={headingClass}>{t("collaboration.agentGrants.heading")}</h3>
+  <h3 id={headingId} class={agentId === null ? headingClass : "sr-only"}>{t("collaboration.agentGrants.heading")}</h3>
   {#if load.phase === "loaded" && load.rereadFailed}
     <Notice class="text-panel-detail" message={t("collaboration.agentGrants.rereadFailed")} onRetry={() => read(place)} retryLabel={t("collaboration.share.retry")} copy={false} />
   {/if}
@@ -248,8 +259,10 @@
     <p class="grants-detail">{t(`collaboration.agentGrants.block.${view.block}`)}</p>
   {:else if view !== null && view.kind === "agents"}
     {@const spaceId = view.spaceId}
+    {#if agentId === null}
     <p class="grants-detail">{view.spaceTitle === null ? t("collaboration.agentGrants.descriptionUnnamed") : t("collaboration.agentGrants.description", view.spaceTitle)}</p>
-    {#if view.agents.length === 0}
+    {/if}
+    {#if view.agents.length === 0 && agentId === null}
       <p class="grants-detail">
         <span>{t("collaboration.agentGrants.noAgents")}</span>
         <button type="button" class="grants-link" onclick={openAgentSettings}>{t("collaboration.agentGrants.openSettings")}</button>
@@ -259,10 +272,12 @@
       {#each view.agents as agent (agent.agentId)}
         {@const addAt = `${agent.agentId}:add`}
         <li class="grid gap-1">
+          {#if agentId === null}
           <div class="flex min-w-0 items-baseline gap-2">
             <span class="grants-name" dir="auto">{agent.name}</span>
             <span class="grants-detail shrink-0">{agent.providerLabel}</span>
           </div>
+          {/if}
           {#if agent.grants.length === 0}
             <p class="grants-detail">{t("collaboration.agentGrants.notOffered")}</p>
           {/if}
@@ -331,7 +346,7 @@
         </li>
       {/each}
     </ul>
-    {#if view.capReached}
+    {#if view.capReached && agentId === null}
       <p class="grants-detail">{t("collaboration.agentGrants.capReached")}</p>
     {/if}
   {/if}

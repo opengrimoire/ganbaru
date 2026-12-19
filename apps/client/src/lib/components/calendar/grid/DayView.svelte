@@ -8,6 +8,7 @@
     visibleMinuteRangeForScroll,
   } from "$lib/calendar/utils";
   import { createTimelineWheelScroll } from "$lib/calendar/timeline-scroll";
+  import { drawnNowMinute, startNowLineClock } from "$lib/calendar/now-line-clock";
   import TimeGutter from "./TimeGutter.svelte";
   import { calendarZoomKeyAction } from "./zoom-keys";
   import DayColumn from "./DayColumn.svelte";
@@ -23,9 +24,11 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { getWorkspacePaneFocus } from "$lib/workspace-tabs/pane-focus";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import type { Theme } from "$lib/themes";
+  import type { Attachment } from "svelte/attachments";
 
   let {
     anchorDate,
@@ -40,6 +43,7 @@
     onEventUpdate,
     onEventCreate,
     editingId,
+    gridMovesEdit = false,
     previewedIds,
     persistedSegmentsByEvent = new Map<string, PersistedSegment[]>(),
     initialScrollMinute = -1,
@@ -52,6 +56,8 @@
     onDayHeaderClick,
     allowPointerEditing = true,
     mobileLayout = false,
+    peek = false,
+    swipeSlide,
     onMobileTouchEditStart,
     onMobileTouchEditEnd,
   }: {
@@ -67,6 +73,8 @@
     onEventUpdate: (event: CalendarEvent) => void;
     onEventCreate: (start: string, end: string, allDay?: boolean, anchor?: PanelAnchor) => void;
     editingId?: string;
+    /** Whether a touch on the grid moves the open draft or event instead of being ignored while the panel is open. */
+    gridMovesEdit?: boolean;
     previewedIds?: Set<string>;
     persistedSegmentsByEvent?: ReadonlyMap<string, PersistedSegment[]>;
     initialScrollMinute?: number;
@@ -79,6 +87,10 @@
     onDayHeaderClick?: () => void;
     allowPointerEditing?: boolean;
     mobileLayout?: boolean;
+    /** Renders a read-only neighbor period beside the live view during a mobile swipe. */
+    peek?: boolean;
+    /** Lets a mobile swipe move the day columns while the time gutter stays in place. */
+    swipeSlide?: Attachment<HTMLElement>;
     onMobileTouchEditStart?: () => void;
     onMobileTouchEditEnd?: () => void;
   } = $props();
@@ -106,7 +118,7 @@
   }
 
   function updateVisibleMinuteRange() {
-    if (!scrollContainer) return;
+    if (!scrollContainer || !paneShown()) return;
     const range = visibleMinuteRangeForScroll({
       scrollTop: scrollContainer.scrollTop,
       viewportHeight: scrollContainer.clientHeight,
@@ -171,6 +183,32 @@
   let allDayOverlayHeight = $state(0);
   $effect(() => { if (allDayEvents.length === 0) allDayOverlayHeight = 0; });
   const gutterTopHeight = $derived(stickyHeaderHeight);
+
+  /**
+   * Scroll position asked for at mount, as a minute. The scroll area takes the measured header and
+   * all-day row sizes only after the first scroll, so until then the scroll area is too tall and a position near the bottom of the day is
+   * clamped short; it is applied again once they are measured, so a period a swipe mounts there
+   * matches the live one.
+   */
+  let pendingInitialScrollMinute: number | null = null;
+
+  /** Whether the header and all-day rows have their measured sizes. */
+  function headerRowsMeasured(): boolean {
+    return gutterTopHeight > 0 && (allDayEvents.length === 0 || allDayOverlayHeight > 0);
+  }
+
+  // Waits for the DOM update, since the scroll area takes its measured top only in the next render.
+  $effect(() => {
+    if (headerRowsMeasured()) void tick().then(() => applyInitialScroll(true));
+  });
+
+  /** Moves to the mount scroll position, and stops tracking it once the header rows are measured. */
+  function applyInitialScroll(measured: boolean): void {
+    const minute = pendingInitialScrollMinute;
+    if (minute === null || !scrollContainer) return;
+    scrollContainer.scrollTop = scrollTopForMinute(minute, calendarZoom.hourHeight);
+    if (measured) pendingInitialScrollMinute = null;
+  }
   const timezoneCount = $derived(Math.max(1, timezones.length));
   const gridCols = $derived(
     `repeat(${timezoneCount}, ${GUTTER_WIDTH_PER_TIMEZONE}px) 1fr`,
@@ -183,6 +221,7 @@
     const el = headerCell;
     if (!el) return;
     const observer = new ResizeObserver((entries) => {
+      if (!paneShown()) return;
       const w = entries[0].contentBoxSize[0].inlineSize;
       if (w >= 200) dayFormat = "long";
       else if (w >= 100) dayFormat = "short";
@@ -207,40 +246,44 @@
     if (calendarZoom.isAnimating) return;
     if (performance.now() - lastScrollAt < SCROLL_SETTLE_MS) return;
     const now = new Date();
-    currentTimeMinute = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    currentTimeMinute = drawnNowMinute(now, calendarZoom.hourHeight);
     const nowStr = formatDatePart(now);
     if (nowStr !== todayStr) todayStr = nowStr;
   }
 
   const paneFocused = getWorkspacePaneFocus();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it keeps the sizes it last measured. */
+  const paneShown = getWorkspacePaneShown();
+
+  // A kept pane coming back on screen reads its scroll again, which the browser restored without a scroll event.
+  $effect(() => {
+    if (paneShown()) untrack(updateVisibleMinuteRange);
+  });
+
+  // The now-line ticks only while the timeline is on screen, its pane included, and samples once more when it returns.
+  $effect(() => {
+    const element = scrollContainer;
+    if (!element || !paneShown()) return;
+    return startNowLineClock({ element, sample: updateCurrentTime });
+  });
 
   onMount(() => {
-    updateCurrentTime();
-    const interval = setInterval(updateCurrentTime, 1000);
-
-    // Immediately refresh time on wake from sleep / tab re-focus
-    function onVisibilityChange() {
-      if (!document.hidden) updateCurrentTime();
-    }
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!scrollContainer) updateCurrentTime();
 
     if (scrollContainer) {
       // Set --hour-h before any scroll/layout so the initial paint is correct
       scrollContainer.style.setProperty("--hour-h", String(calendarZoom.hourHeight));
 
       // Register scroll container so buttons/keyboard can animate
-      calendarZoom.registerScrollContainer(scrollContainer, 0);
+      if (!peek) calendarZoom.registerScrollContainer(scrollContainer, 0);
 
-      const hourHeight = calendarZoom.hourHeight;
-      if (initialScrollMinute >= 0) {
-        scrollContainer.scrollTop = scrollTopForMinute(initialScrollMinute, hourHeight);
-      } else {
-        const now = new Date();
-        const targetHour = Math.max(0, now.getHours() - 2);
-        scrollContainer.scrollTop = scrollTopForMinute(targetHour * 60, hourHeight);
-      }
+      pendingInitialScrollMinute = initialScrollMinute >= 0 ? initialScrollMinute : Math.max(0, new Date().getHours() - 2) * 60;
+      applyInitialScroll(false);
+      void tick().then(() => applyInitialScroll(untrack(headerRowsMeasured)));
 
       scrollContainer.addEventListener("scroll", handleScroll);
+      // Scrolls during a zoom are not reported, so report the settled position once the zoom commits.
+      scrollContainer.addEventListener("zoomcommit", handleScroll);
       updateVisibleMinuteRange();
       ready = true;
     }
@@ -257,13 +300,12 @@
       if (action === "reset") calendarZoom.reset();
       else calendarZoom.zoomStep(action === "in" ? 1 : -1);
     }
-    window.addEventListener("keydown", handleKeyDown);
+    if (!peek) window.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("keydown", handleKeyDown);
       scrollContainer?.removeEventListener("scroll", handleScroll);
+      scrollContainer?.removeEventListener("zoomcommit", handleScroll);
       timelineWheelScroll.cancel();
     };
   });
@@ -315,7 +357,7 @@
     updateVisibleMinuteRange();
     if (!scrollContainer || !onScrollChange || calendarZoom.isAnimating) return;
     const minute = scrollMinuteFromTop(scrollContainer.scrollTop, calendarZoom.hourHeight);
-    onScrollChange(Math.round(minute));
+    onScrollChange(minute);
   }
 
   const pomodoroStore = getPomodoro();
@@ -341,6 +383,7 @@
     onEventUpdate: (e) => onEventUpdate(e),
     onEventCreate: (s, e, anchor) => onEventCreate(s, e, false, anchor),
     canDrag: (id) => editingId ? id === editingId : !previewedIds || !previewedIds.has(id),
+    openEventId: () => editingId,
     isActiveEvent: isActiveCalendarEvent,
     isEventLocked: isLockedCalendarEvent,
     mobileLayout: () => mobileLayout,
@@ -357,10 +400,13 @@
       height: ALL_DAY_ROW_H,
     };
   }
+
+  /** A neighbor period shows only its day column, so the live time gutter stays the only one. */
+  const slideVisibility = $derived(peek && ready ? "visible" : undefined);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="flex h-full flex-col" style="visibility: {ready ? 'visible' : 'hidden'};">
+<div class="flex h-full flex-col" style="visibility: {ready && !peek ? 'visible' : 'hidden'};">
 <div class="relative min-h-0 flex-1" style="background-color: var(--cal-bg);">
   <div
     class="absolute left-0 right-0 top-0 z-40 grid"
@@ -369,7 +415,7 @@
     <!-- Header row -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      bind:offsetHeight={stickyHeaderHeight}
+      bind:offsetHeight={() => stickyHeaderHeight, (height) => { if (paneShown()) stickyHeaderHeight = height; }}
       class="grid {allDayEvents.length === 0 ? 'border-b border-sidebar' : ''}"
       onwheel={handleHeaderWheel}
       style="
@@ -392,6 +438,8 @@
       <div
         bind:this={headerCell}
         class="relative flex flex-col"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
       >
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
@@ -427,7 +475,7 @@
     {#if allDayEvents.length > 0}
     <!-- All-day banner -->
     <div
-      bind:offsetHeight={allDayOverlayHeight}
+      bind:offsetHeight={() => allDayOverlayHeight, (height) => { if (paneShown()) allDayOverlayHeight = height; }}
       class="grid border-b border-sidebar"
       onwheel={scrollTimelineByWheel}
       style="
@@ -436,10 +484,12 @@
         background-color: var(--cal-bg);
       "
     >
-      <div style="grid-column: span {timezoneCount};"></div>
+      <div class="relative z-1" style="grid-column: span {timezoneCount}; background-color: var(--cal-bg);"></div>
       <div
         data-calendar-edit-close-zone
         class="flex min-w-0 flex-col px-1"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
         style="padding-top: {ALL_DAY_PAD}px; padding-bottom: {ALL_DAY_PAD}px; gap: {ALL_DAY_GAP}px;"
       >
         {#each allDayEvents.slice(0, allDayVisibleCount) as evt (evt.id)}
@@ -471,6 +521,7 @@
     bind:this={scrollContainer}
     data-calendar-scroll-container
     onwheel={scrollTimelineByWheel}
+    data-calendar-scroll
     class="hide-scrollbar absolute inset-x-0 bottom-0 overflow-y-auto overflow-x-hidden"
     style="top: {gutterTopHeight}px; --hour-h: {calendarZoom.hourHeight}; background-color: var(--cal-bg);"
   >
@@ -490,6 +541,8 @@
         data-day-column-shell
         data-calendar-edit-close-zone
         class="relative min-w-0"
+        style:visibility={slideVisibility}
+        {@attach swipeSlide}
         style="border-left: 1px solid var(--cal-gridline);"
       >
         <HourGridlines />
@@ -501,6 +554,7 @@
           isPast={past}
           {currentTimeMinute}
           {editingId}
+          {gridMovesEdit}
           {previewedIds}
           {persistedSegmentsByEvent}
           draggingEventId={drag.draggingEventId}

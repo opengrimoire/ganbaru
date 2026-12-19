@@ -540,38 +540,49 @@ pub async fn chat_delete_thread_permanently(
             "The confirmation title does not match the Chat thread",
         ));
     }
+    delete_thread(&app, &pool, &shell, expected_revision).await
+}
+
+/// Stops the runtime of a thread and deletes it, then its provider session. A provider that
+/// cannot delete the session now leaves a job that retries it.
+pub(super) async fn delete_thread(
+    app: &tauri::AppHandle,
+    pool: &SqlitePool,
+    shell: &ChatThreadShellRead,
+    expected_revision: u64,
+) -> ChatResult<()> {
+    let thread_id = &shell.id;
     let runtimes = app.state::<ganbaru_chat::runtime::ChatRuntimeRegistry>();
     let mutations = app.state::<super::workspace::mutation::ChatWorkspaceMutationRegistry>();
     runtimes
-        .shutdown_thread_and_remove(&thread_id, THREAD_STOP_TIMEOUT, &mutations)
+        .shutdown_thread_and_remove(thread_id, THREAD_STOP_TIMEOUT, &mutations)
         .await?;
     let now = SystemTime::now();
     let cleanup = now
         .checked_add(PERMANENT_DELETE_CLEANUP_GRACE)
         .ok_or_else(|| ChatError::new(ChatErrorCode::Internal, "create cleanup deadline", false))?;
     lifecycle::permanently_delete_thread(
-        &pool,
-        &thread_id,
+        pool,
+        thread_id,
         expected_revision,
         &timestamp(cleanup)?,
         &timestamp(now)?,
     )
     .await?;
     app.state::<super::internal_mcp::InternalMcpRegistry>()
-        .stop_thread_endpoint(&thread_id)
+        .stop_thread_endpoint(thread_id)
         .await;
     app.state::<super::preview::ChatBrowserManager>()
-        .close_thread(&app, &thread_id);
+        .close_thread(app, thread_id);
     synchronize_provider_lifecycle(
-        &app,
-        &pool,
-        &shell,
+        app,
+        pool,
+        shell,
         ProviderLifecycleOperation::Delete,
         json!({}),
         None,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 async fn set_thread_archived(

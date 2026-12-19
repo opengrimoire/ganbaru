@@ -3,15 +3,15 @@
 //! of a vault with a sync space proposes authorization entries, so it runs through the service.
 //!
 //! The recovery seed waits in the device key store only until the user confirms saving its kit;
-//! the vault database keeps the kit's two public keys, which found the charter at first link.
+//! the vault database keeps the kit's two public keys, which found the charter at first enrollment.
 //! The kit commands hold [`ganbaru_sync_replica::authority::RECOVERY_KIT_LOCK`], which founding
 //! and the service's kit replacements take too, so each sees a kit the others finished with.
 
 use std::sync::Arc;
 
-use ganbaru_handoff::protocol::{QrMatrix, qr_matrix_for_bytes};
 use ganbaru_sync::{AuthorizationView, Engine, local};
 use ganbaru_sync_contracts::{KitCode, RecoveryPublicKeys, RecoverySeed};
+use ganbaru_sync_network::protocol::{QrMatrix, qr_matrix_for_bytes};
 use ganbaru_sync_replica::authority;
 use ganbaru_sync_replica::writer::{SyncKey, SyncKeyStore};
 use serde::{Serialize, Serializer};
@@ -80,7 +80,7 @@ async fn authorization(
     conn: &mut SqliteConnection,
     vault_id: &str,
 ) -> Result<Option<AuthorizationView>, String> {
-    let Some(ctx) = local::space_context(conn, vault_id)
+    let Some(ctx) = local::initialized_space_context(conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {
@@ -94,7 +94,7 @@ async fn authorization(
 
 /// Whether the vault's sync space has a charter, which names its kit from then on.
 async fn has_charter(conn: &mut SqliteConnection, vault_id: &str) -> Result<bool, String> {
-    let Some(ctx) = local::space_context(conn, vault_id)
+    let Some(ctx) = local::initialized_space_context(conn, vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {
@@ -134,7 +134,7 @@ enum Protection {
     /// The selected log of the vault's sync space names the kit's recovery admin key.
     Charter(Box<AuthorizationView>),
     /// Without a charter, the vault database keeps these kit keys for the first one.
-    Unlinked(Option<RecoveryPublicKeys>),
+    Unsynced(Option<RecoveryPublicKeys>),
 }
 
 impl Protection {
@@ -143,7 +143,7 @@ impl Protection {
     fn protects(&self, seed: &RecoverySeed) -> Result<bool, String> {
         match self {
             Self::Charter(view) => authority::recovery_kit_active(view, seed),
-            Self::Unlinked(stored) => Ok(*stored == Some(authority::recovery_public_keys(seed)?)),
+            Self::Unsynced(stored) => Ok(*stored == Some(authority::recovery_public_keys(seed)?)),
         }
     }
 }
@@ -168,7 +168,7 @@ async fn lifecycle(
     let stored = stored_keys(conn).await?;
     let protection = match view {
         Some(view) => Protection::Charter(Box::new(view)),
-        None => Protection::Unlinked(stored),
+        None => Protection::Unsynced(stored),
     };
     let waiting = match pending_seed(keys, vault_id).await? {
         Some(seed) => {
@@ -203,7 +203,7 @@ pub(crate) async fn state(
 
 /// Creates the recovery kit of a vault without a sync space, replacing a kit created earlier:
 /// the seed waits in the key store until the user saves the kit, and the vault database keeps
-/// its public keys, which found the charter at first link. A vault with a sync space replaces
+/// its public keys, which found the charter at first enrollment. A vault with a sync space replaces
 /// its kit through the anchor instead.
 pub(crate) async fn create(
     conn: &mut SqliteConnection,
@@ -239,7 +239,7 @@ async fn replace_seed(
     Ok(ReplacedSeed { previous, seed })
 }
 
-/// Stores the public keys of the replaced seed, unless the first link founded a charter since
+/// Stores the public keys of the replaced seed, unless the first enrollment founded a charter since
 /// [`replace_seed`] checked. A creation that fails puts the replaced seed back, unless the
 /// charter founded meanwhile names the new one, so a refused creation never loses the kit the
 /// vault keeps nor leaves an unnamed seed waiting forever.
@@ -339,8 +339,8 @@ pub(crate) async fn confirm_saved(
         Protection::Charter(view) => {
             authority::forget_recovery_seed(keys.as_ref(), &vault_id, &view)
         }
-        Protection::Unlinked(stored) => {
-            authority::forget_unlinked_recovery_seed(keys.as_ref(), &vault_id, stored)
+        Protection::Unsynced(stored) => {
+            authority::forget_unsynced_recovery_seed(keys.as_ref(), &vault_id, stored)
         }
     })
     .await?;

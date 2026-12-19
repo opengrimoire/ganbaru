@@ -23,6 +23,7 @@ import {
   parseRefreshJobProgress,
   parseRelinkPlanSummary,
   parseRelinkPlanWindow,
+  parseRootDevices,
   parseRoots,
   parseSourceSummaries,
   parseSourceRemovalImpact,
@@ -30,6 +31,7 @@ import {
   parseYouTubeSnapshotResult,
   parseAdvancedMembershipReceipt,
   type LocalRootBinding,
+  type MusicLocalRootDevices,
   type MusicBulkMembershipWrite,
   type MusicBulkMembershipEdit,
   type MusicBulkMembershipResult,
@@ -37,7 +39,6 @@ import {
   type MusicBulkSnoozeWrite,
   type MusicAdvancedMembershipWrite,
   type MusicAdvancedMembershipReceipt,
-  type MusicCollectionWrite,
   type MusicInspectorDetail,
   type MusicInterchangeImportResult,
   type MusicItemRepairApply,
@@ -296,8 +297,6 @@ export const getMusicSourceCollections = (offset: number, limit: number): Promis
   call("music_library_source_collections", databaseArgs({ offset, limit }), parseCollections);
 export const getMusicPlaylist = (playlistId: string): Promise<MusicPlaylist> =>
   call("music_library_playlist_detail", databaseArgs({ playlistId }), parsePlaylist);
-export const upsertMusicSourceCollection = (request: MusicCollectionWrite): Promise<MusicWriteReceipt> =>
-  call("music_library_upsert_source_collection", databaseArgs({ request }), parseWriteReceipt);
 
 export const getLocalRootBindings = (vaultId: string, rootIds: string[]): Promise<LocalRootBinding[]> =>
   call("music_local_root_bindings", { vaultId, rootIds }, parseBindings);
@@ -305,3 +304,6 @@ export const setLocalRootBinding = (vaultId: string, rootId: string, folderPath:
   call("music_set_local_root_binding", { vaultId, rootId, folderPath }, parseBindingResult);
 export const clearLocalRootBinding = (vaultId: string, rootId: string): Promise<LocalRootBinding> =>
   call("music_clear_local_root_binding", { vaultId, rootId }, parseBindingResult);
+/** Reads which devices have a folder linked for each local root, linked roots only. */
+export const getMusicLocalRootDevices = (vaultId: string): Promise<MusicLocalRootDevices> =>
+  call("music_local_root_devices", { vaultId }, parseRootDevices);

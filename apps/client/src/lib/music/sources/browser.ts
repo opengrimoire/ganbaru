@@ -7,6 +7,7 @@ import type {
 export const LOCAL_MUSIC_SOURCE_ID = "source-group:local";
 export const YOUTUBE_MUSIC_SOURCE_ID = "source-group:youtube";
 export const SAVED_YOUTUBE_VIDEOS_ID = "source-collection:youtube-saved-videos";
+export const UNLINKED_LOCAL_FILES_ID = "source-collection:local-unlinked";
 
 export type MusicSourceBrowserKind = "group" | "collection" | "folder";
 export type MusicSourceBrowserType = "local" | "youtube";
@@ -16,6 +17,10 @@ export interface MusicSourceBrowserNode {
   kind: MusicSourceBrowserKind;
   sourceType: MusicSourceBrowserType;
   name: string;
+  /** Name the path at the top of Sources shows, which leaves out what only the list needs, such as "(this device)". */
+  pathName: string;
+  /** Another device whose local music group holds the node, or null for this device, unlinked files, and YouTube. */
+  deviceId: string | null;
   collectionId: string | null;
   rootId: string | null;
   relativePath: string;
@@ -26,10 +31,44 @@ export interface MusicSourceBrowserNode {
 }
 
 export interface MusicSourceBrowserNames {
-  local: string;
   youtube: string;
   savedVideos: string;
   unlinkedFiles: string;
+}
+
+/** Another device whose local music Sources lists in a group of its own. */
+export interface MusicSourceOtherDevice {
+  deviceId: string;
+  /** Group label, already localized. */
+  name: string;
+  /** Local roots the device has a folder linked for. */
+  rootIds: ReadonlySet<string>;
+}
+
+/**
+ * The local music groups of Sources: one for this device and one for each other device of the vault, even one that
+ * links no folder yet. This device's group also holds the roots no device links, so no root goes unlisted.
+ */
+export interface MusicSourceLocalGroups {
+  thisDevice: { name: string; pathName: string; rootIds: ReadonlySet<string> };
+  otherDevices: readonly MusicSourceOtherDevice[];
+}
+
+/**
+ * Scopes a node id to the device group it sits in, so a root linked on several devices has distinct nodes. Nodes of
+ * this device keep the bare id.
+ */
+function scopedNodeId(id: string, deviceId: string | null): string {
+  return deviceId === null ? id : `${id}@${deviceId}`;
+}
+
+/**
+ * Node id of the local music group of a device, or of this device for null.
+ *
+ * @param deviceId The device of another group, or null for this device.
+ */
+export function localMusicSourceGroupId(deviceId: string | null): string {
+  return scopedNodeId(LOCAL_MUSIC_SOURCE_ID, deviceId);
 }
 
 interface MutableNode {
@@ -37,6 +76,8 @@ interface MutableNode {
   kind: MusicSourceBrowserKind;
   sourceType: MusicSourceBrowserType;
   name: string;
+  pathName: string;
+  deviceId: string | null;
   collectionId: string | null;
   rootId: string | null;
   relativePath: string;
@@ -53,12 +94,15 @@ function mutableNode(
   collectionId: string | null = null,
   rootId: string | null = null,
   relativePath = "",
+  deviceId: string | null = null,
 ): MutableNode {
   return {
     id,
     kind,
     sourceType,
     name,
+    pathName: name,
+    deviceId,
     collectionId,
     rootId,
     relativePath,
@@ -89,7 +133,11 @@ function freezeTree(node: MutableNode): MusicSourceBrowserNode {
   return { ...node, children, directItems, itemIds: collectItemIds(node) };
 }
 
-function addLocalFolders(collectionNode: MutableNode, items: readonly MusicItemListEntry[]): void {
+function addLocalFolders(
+  collectionNode: MutableNode,
+  items: readonly MusicItemListEntry[],
+  deviceId: string | null,
+): void {
   for (const item of items) {
     const segments = normalizedSegments(item.relativePath);
     segments.pop();
@@ -100,13 +148,14 @@ function addLocalFolders(collectionNode: MutableNode, items: readonly MusicItemL
       let child = parent.children.get(segment);
       if (!child) {
         child = mutableNode(
-          `source-folder:${collectionNode.rootId ?? "unknown"}:${path}`,
+          scopedNodeId(`source-folder:${collectionNode.rootId ?? "unknown"}:${path}`, deviceId),
           "folder",
           "local",
           segment,
           collectionNode.collectionId,
           collectionNode.rootId,
           path,
+          deviceId,
         );
         parent.children.set(segment, child);
       }
@@ -120,42 +169,85 @@ function summaryIssues(summaryById: ReadonlyMap<string, MusicSourceSummary>, col
   return summaryById.get(collectionId)?.openIssueCount ?? 0;
 }
 
-/** Projects canonical library items into the two stable Sources roots. */
-export function buildMusicSourceBrowser(
-  items: readonly MusicItemListEntry[],
-  collections: readonly MusicSourceCollection[],
-  summaries: readonly MusicSourceSummary[],
-  names: MusicSourceBrowserNames,
-): MusicSourceBrowserNode[] {
-  const summaryById = new Map(summaries.map((summary) => [summary.id, summary]));
-  const localRoot = mutableNode(LOCAL_MUSIC_SOURCE_ID, "group", "local", names.local);
-  const youtubeRoot = mutableNode(YOUTUBE_MUSIC_SOURCE_ID, "group", "youtube", names.youtube);
-  const localItems = items.filter((item) => item.sourceKind === "local-file");
-  const youtubeItems = items.filter((item) => item.sourceKind === "youtube-video");
-
-  for (const collection of collections.filter((entry) => entry.kind === "local-root")) {
+/** Builds the local music group of one device from the root collections it lists. */
+function localDeviceGroup(
+  deviceId: string | null,
+  name: string,
+  pathName: string,
+  rootCollections: readonly MusicSourceCollection[],
+  localItems: readonly MusicItemListEntry[],
+  summaryById: ReadonlyMap<string, MusicSourceSummary>,
+): MutableNode {
+  const group = mutableNode(localMusicSourceGroupId(deviceId), "group", "local", name, null, null, "", deviceId);
+  group.pathName = pathName;
+  for (const collection of rootCollections) {
     const rootId = collection.localRootId;
     if (!rootId) continue;
     const node = mutableNode(
-      `source-collection:${collection.id}`,
+      scopedNodeId(`source-collection:${collection.id}`, deviceId),
       "collection",
       "local",
       collection.name,
       collection.id,
       rootId,
+      "",
+      deviceId,
     );
     node.issueCount = summaryIssues(summaryById, collection.id);
-    addLocalFolders(node, localItems.filter((item) => item.localRootId === rootId));
-    localRoot.children.set(collection.id, node);
+    addLocalFolders(node, localItems.filter((item) => item.localRootId === rootId), deviceId);
+    group.children.set(collection.id, node);
+    group.issueCount += node.issueCount;
   }
+  return group;
+}
 
-  const knownLocalRootIds = new Set(collections.flatMap((collection) =>
-    collection.kind === "local-root" && collection.localRootId ? [collection.localRootId] : []));
+/**
+ * Projects canonical library items into Sources: one local music group per device, this device first, then the local
+ * files of no listed source folder, which belong to no device, then the YouTube group. A root linked on several
+ * devices shows under each of them.
+ */
+export function buildMusicSourceBrowser(
+  items: readonly MusicItemListEntry[],
+  collections: readonly MusicSourceCollection[],
+  summaries: readonly MusicSourceSummary[],
+  names: MusicSourceBrowserNames,
+  localGroups: MusicSourceLocalGroups,
+): MusicSourceBrowserNode[] {
+  const summaryById = new Map(summaries.map((summary) => [summary.id, summary]));
+  const youtubeRoot = mutableNode(YOUTUBE_MUSIC_SOURCE_ID, "group", "youtube", names.youtube);
+  const localItems = items.filter((item) => item.sourceKind === "local-file");
+  const youtubeItems = items.filter((item) => item.sourceKind === "youtube-video");
+  const rootCollections = collections.filter((entry) => entry.kind === "local-root" && entry.localRootId);
+  const otherDevices = localGroups.otherDevices
+    .toSorted((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
+  const linkedElsewhere = new Set(otherDevices.flatMap((device) => [...device.rootIds]));
+  const thisDeviceRoot = localDeviceGroup(
+    null,
+    localGroups.thisDevice.name,
+    localGroups.thisDevice.pathName,
+    rootCollections.filter((collection) => {
+      const rootId = collection.localRootId ?? "";
+      return localGroups.thisDevice.rootIds.has(rootId) || !linkedElsewhere.has(rootId);
+    }),
+    localItems,
+    summaryById,
+  );
+  const otherDeviceRoots = otherDevices.map((device) => localDeviceGroup(
+    device.deviceId,
+    device.name,
+    device.name,
+    rootCollections.filter((collection) => device.rootIds.has(collection.localRootId ?? "")),
+    localItems,
+    summaryById,
+  ));
+
+  const knownLocalRootIds = new Set(rootCollections.map((collection) => collection.localRootId));
   const unlinkedLocalItems = localItems.filter((item) => !item.localRootId || !knownLocalRootIds.has(item.localRootId));
+  const unlinkedRoots: MutableNode[] = [];
   if (unlinkedLocalItems.length > 0) {
-    const node = mutableNode("source-collection:local-unlinked", "collection", "local", names.unlinkedFiles);
-    addLocalFolders(node, unlinkedLocalItems);
-    localRoot.children.set(node.id, node);
+    const node = mutableNode(UNLINKED_LOCAL_FILES_ID, "collection", "local", names.unlinkedFiles);
+    addLocalFolders(node, unlinkedLocalItems, null);
+    unlinkedRoots.push(node);
   }
 
   const youtubeCollections = collections.filter((entry) => entry.kind === "youtube-playlist");
@@ -186,16 +278,13 @@ export function buildMusicSourceBrowser(
     youtubeRoot.children.set(node.id, node);
   }
 
-  localRoot.directItems = localItems.filter((item) => !localRoot.children.size);
   youtubeRoot.directItems = youtubeItems.filter((item) => !youtubeRoot.children.size);
-  localRoot.issueCount = summaries.filter((summary) => summary.kind === "local-root")
-    .reduce((total, summary) => total + summary.openIssueCount, 0);
   youtubeRoot.issueCount = summaries.filter((summary) => summary.kind === "youtube-playlist")
     .reduce((total, summary) => total + summary.openIssueCount, 0);
-  return [freezeTree(localRoot), freezeTree(youtubeRoot)];
+  return [thisDeviceRoot, ...otherDeviceRoots, ...unlinkedRoots, youtubeRoot].map(freezeTree);
 }
 
-/** Finds one node in the stable source tree. */
+/** Finds one node in the source tree. */
 export function findMusicSourceBrowserNode(
   nodes: readonly MusicSourceBrowserNode[],
   nodeId: string | null,
@@ -233,7 +322,7 @@ export function musicSourceBrowserItems(node: MusicSourceBrowserNode): MusicItem
   return [...byId.values()];
 }
 
-/** Returns every unique track in the two stable source roots. */
+/** Returns every unique track under the source groups, once even when several device groups list it. */
 export function allMusicSourceBrowserItems(nodes: readonly MusicSourceBrowserNode[]): MusicItemListEntry[] {
   const byId = new Map<string, MusicItemListEntry>();
   nodes.flatMap(musicSourceBrowserItems).forEach((item) => byId.set(item.id, item));

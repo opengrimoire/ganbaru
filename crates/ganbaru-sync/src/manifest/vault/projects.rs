@@ -2,20 +2,22 @@
 //!
 //! Project groups, projects, working folders, the primary folder of each project, sections,
 //! statuses, priorities, tags, tasks, checklist items, dependencies, tag links, custom fields,
-//! their options and values, task assignees, task change events, views, view preferences, and
-//! custom emojis replicate. Priorities, tag links, assignees, values, and view preferences have a
-//! composite primary key and are keyed by `sync_key`; dependencies keep their derived key in `id`.
+//! their options and values, the people of each task with their role, the agents added to each
+//! project, task change events, views, view preferences, and custom emojis replicate. Priorities,
+//! tag links, task people, project agents, values, and view preferences have a composite primary key and are keyed by `sync_key`; dependencies keep
+//! their derived key in `id`.
 //! Collapsed flags and revisions are `Local` columns, and the three command receipt tables stay on
-//! the device. Ids 117 to 159 are reserved.
+//! the device. Ids 118 to 159 are reserved.
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::assets::AssetClass;
 use crate::domains::projects::{
-    MAX_DATE_CHARS, MAX_ENUM_CHARS, MAX_FOLDER_ID_CHARS, MAX_FOLDER_NAME_CHARS, MAX_ICON_BYTES,
-    MAX_ICON_CHARS, MAX_ICON_FILE_BYTES, MAX_ID_CHARS, MAX_LONG_TEXT_CHARS, MAX_NAME_CHARS,
-    MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS, MAX_REPOSITORY_IDENTITY_CHARS,
-    MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
+    IMAGE_MAX_ZOOM, IMAGE_UNIT, MAX_DATE_CHARS, MAX_ENUM_CHARS, MAX_FOLDER_ID_CHARS,
+    MAX_FOLDER_NAME_CHARS, MAX_ICON_BYTES, MAX_ICON_CHARS, MAX_ICON_FILE_BYTES,
+    MAX_ICON_NAME_CHARS, MAX_ID_CHARS, MAX_LONG_TEXT_CHARS, MAX_NAME_CHARS, MAX_PERSON_ENTRIES,
+    MAX_PERSON_NAME_CHARS, MAX_PREFERENCE_CHARS, MAX_RELATIVE_PATH_CHARS,
+    MAX_REPOSITORY_IDENTITY_CHARS, MAX_SELECTED_OPTIONS, MAX_TIME_CHARS, MAX_TITLE_CHARS,
 };
 use crate::manifest::AcyclicSpec;
 use crate::manifest::{
@@ -31,7 +33,7 @@ pub const DOMAIN_NAME: &str = "projects";
 /// Domain adapter name for Projects.
 pub const ADAPTER: &str = "projects";
 
-/// Project group and project icon files and custom emoji images, at most 3 MiB each.
+/// Project group and project image files and custom emoji images, at most 3 MiB each.
 pub const ICON_CLASS: AssetClass = AssetClass {
     name: "project-icons",
     max_bytes: MAX_ICON_FILE_BYTES,
@@ -75,10 +77,12 @@ pub const VIEWS_TABLE: TableId = TableId(112);
 pub const VIEW_PREFERENCES_TABLE: TableId = TableId(113);
 /// `project_custom_emojis`.
 pub const EMOJIS_TABLE: TableId = TableId(114);
-/// `project_task_assignees`.
-pub const ASSIGNEES_TABLE: TableId = TableId(115);
-/// `collab_placements`.
+/// `project_task_people`.
+pub const TASK_PEOPLE_TABLE: TableId = TableId(115);
+/// `collaboration_placements`.
 pub const PLACEMENTS_TABLE: TableId = TableId(116);
+/// `project_agents`.
+pub const AGENTS_TABLE: TableId = TableId(117);
 
 /// Prefix of priority keys, over the project and priority id.
 pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
@@ -86,8 +90,10 @@ pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
 pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 /// Prefix of task tag link keys, over the task and tag.
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
-/// Prefix of task assignee keys, over the task and person id.
-pub const TASK_ASSIGNEE_KEY_PREFIX: &str = "task-assignee";
+/// Prefix of task person keys, over the task, the role, and the person id.
+pub const TASK_PERSON_KEY_PREFIX: &str = "task-person";
+/// Prefix of project agent keys, over the project and agent participant id.
+pub const PROJECT_AGENT_KEY_PREFIX: &str = "project-agent";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
@@ -103,6 +109,9 @@ pub const CHANGE_EVENT_PUBLISHED: &str =
 /// Owned selected options of a custom field value.
 pub const OPTION_VALUES_OWNED: &str = "project_custom_field_option_values";
 
+/// Owned people entries of a person custom field value.
+pub const PERSON_VALUES_OWNED: &str = "project_custom_field_person_values";
+
 /// Project group field groups.
 pub mod group_group {
     use super::{GroupId, group_id};
@@ -111,14 +120,17 @@ pub mod group_group {
     pub const CREATED: GroupId = group_id(0);
     /// `name`.
     pub const NAME: GroupId = group_id(1);
-    /// `icon` and `icon_byte_size`.
-    pub const ICON: GroupId = group_id(2);
     /// `color`.
     pub const COLOR: GroupId = group_id(3);
     /// `order_key`.
     pub const ORDER: GroupId = group_id(4);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(5);
+    /// The image shown instead of the name on a color, with its crop and switch. Id 2 is
+    /// unused.
+    pub const IMAGE: GroupId = group_id(6);
+    /// The icon shown instead of the name on a color, with its switch.
+    pub const ICON: GroupId = group_id(7);
 }
 
 /// Project field groups.
@@ -129,8 +141,6 @@ pub mod project_group {
     pub const CREATED: GroupId = group_id(0);
     /// `name`.
     pub const NAME: GroupId = group_id(2);
-    /// `icon` and `icon_byte_size`.
-    pub const ICON: GroupId = group_id(3);
     /// `color`.
     pub const COLOR: GroupId = group_id(4);
     /// `status`, either active or archived.
@@ -153,6 +163,11 @@ pub mod project_group {
     pub const NOTES_SETTINGS: GroupId = group_id(14);
     /// `updated_at`.
     pub const UPDATED: GroupId = group_id(15);
+    /// The image shown instead of the name on a color, with its crop and switch. Ids 1, 3,
+    /// and 5 are unused.
+    pub const IMAGE: GroupId = group_id(16);
+    /// The icon shown instead of the name on a color, with its switch.
+    pub const ICON: GroupId = group_id(17);
 }
 
 /// Working folder field groups.
@@ -374,14 +389,26 @@ pub mod value_group {
     pub const EXISTS: GroupId = group_id(3);
 }
 
-/// Task assignee field groups.
-pub mod assignee_group {
+/// Task person field groups.
+pub mod task_person_group {
     use super::{GroupId, group_id};
 
-    /// `task_id` and `person_id`, the primary key.
+    /// `task_id`, `role`, and `person_id`, the primary key.
     pub const IDENTITY: GroupId = group_id(0);
     /// `created_at`.
     pub const CREATED: GroupId = group_id(1);
+    /// Existence register.
+    pub const EXISTS: GroupId = group_id(2);
+}
+
+/// Project agent field groups.
+pub mod project_agent_group {
+    use super::{GroupId, group_id};
+
+    /// `project_id` and `agent_id`, the primary key.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `added_by_person_id` and `added_at`.
+    pub const ADDED: GroupId = group_id(1);
     /// Existence register.
     pub const EXISTS: GroupId = group_id(2);
 }
@@ -715,6 +742,25 @@ const BASE: TableSpec = TableSpec {
     creator_bound: false,
 };
 
+/// The image of a project or group: the managed file and its size, the crop center and zoom in
+/// ten thousandths, and whether the image shows instead of the name on the color. The file and
+/// its crop stay when the image is switched off.
+const IMAGE_COLUMNS: &[ColumnSpec] = &[
+    optional_text("image_path", MAX_ICON_CHARS),
+    optional_integer("image_byte_size", 1, MAX_ICON_BYTES),
+    integer("image_center_x", 0, IMAGE_UNIT),
+    integer("image_center_y", 0, IMAGE_UNIT),
+    integer("image_zoom", IMAGE_UNIT, IMAGE_MAX_ZOOM),
+    flag("image_enabled"),
+];
+
+/// The name of the chosen Lucide icon, and whether it shows instead of the name on the color. The
+/// icon stays chosen when it is switched off.
+const ICON_COLUMNS: &[ColumnSpec] = &[
+    optional_text("icon_name", MAX_ICON_NAME_CHARS),
+    flag("icon_enabled"),
+];
+
 /// `project_groups`.
 pub const GROUPS: TableSpec = TableSpec {
     id: GROUPS_TABLE,
@@ -731,26 +777,17 @@ pub const GROUPS: TableSpec = TableSpec {
             "name",
             &[trimmed("name", MAX_NAME_CHARS)],
         ),
-        register(
-            group_group::ICON,
-            "icon",
-            &[
-                trimmed("icon", MAX_ICON_CHARS),
-                optional_integer("icon_byte_size", 1, MAX_ICON_BYTES),
-            ],
-        ),
         register(group_group::COLOR, "color", &[optional_color("color")]),
         order(group_group::ORDER),
         updated(group_group::UPDATED),
+        register(group_group::IMAGE, "image", IMAGE_COLUMNS),
+        register(group_group::ICON, "picture_icon", ICON_COLUMNS),
     ],
     local_columns: &[COLLAPSED],
-    resolutions: &[within(&["icon", "icon_byte_size"], group_group::ICON)],
-    triggers: &[
-        applier_visible("project_groups_icon_size_insert"),
-        applier_visible("project_groups_icon_size_update"),
-        applier_visible("project_groups_order_key_insert"),
-        applier_visible("project_groups_order_key_update"),
-    ],
+    resolutions: &[within(
+        &["image_path", "image_byte_size"],
+        group_group::IMAGE,
+    )],
     ..BASE
 };
 
@@ -771,14 +808,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             "name",
             &[trimmed("name", MAX_NAME_CHARS)],
         )),
-        register(
-            project_group::ICON,
-            "icon",
-            &[
-                trimmed("icon", MAX_ICON_CHARS),
-                optional_integer("icon_byte_size", 1, MAX_ICON_BYTES),
-            ],
-        ),
         register(project_group::COLOR, "color", &[optional_color("color")]),
         register(
             project_group::STATUS,
@@ -848,9 +877,11 @@ pub const PROJECTS: TableSpec = TableSpec {
             ],
         ),
         updated(project_group::UPDATED),
+        register(project_group::IMAGE, "image", IMAGE_COLUMNS),
+        register(project_group::ICON, "picture_icon", ICON_COLUMNS),
     ],
     resolutions: &[
-        within(&["icon", "icon_byte_size"], project_group::ICON),
+        within(&["image_path", "image_byte_size"], project_group::IMAGE),
         within(
             &[
                 "default_pomodoro_mode",
@@ -862,10 +893,6 @@ pub const PROJECTS: TableSpec = TableSpec {
             ],
             project_group::POMODORO_DEFAULTS,
         ),
-    ],
-    triggers: &[
-        applier_visible("projects_icon_size_insert"),
-        applier_visible("projects_icon_size_update"),
     ],
     ..BASE
 };
@@ -998,10 +1025,6 @@ pub const SECTIONS: TableSpec = TableSpec {
         &["hidden_at", "archived_at"],
         section_group::LIFECYCLE,
     )],
-    triggers: &[
-        applier_visible("project_sections_order_key_insert"),
-        applier_visible("project_sections_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1038,10 +1061,6 @@ pub const STATUSES: TableSpec = TableSpec {
         updated(status_group::UPDATED),
     ],
     resolutions: &[within(&["terminal", "category"], status_group::KIND)],
-    triggers: &[
-        applier_visible("project_statuses_order_key_insert"),
-        applier_visible("project_statuses_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1073,10 +1092,6 @@ pub const PRIORITIES: TableSpec = TableSpec {
         ),
         updated(priority_group::UPDATED),
     ],
-    triggers: &[
-        applier_visible("project_priorities_order_key_insert"),
-        applier_visible("project_priorities_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1095,10 +1110,6 @@ pub const TAGS: TableSpec = TableSpec {
         register(tag_group::COLOR, "color", &[optional_color("color")]),
         order(tag_group::ORDER),
         updated(tag_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_tags_order_key_insert"),
-        applier_visible("project_tags_order_key_update"),
     ],
     ..BASE
 };
@@ -1205,10 +1216,6 @@ pub const TASKS: TableSpec = TableSpec {
         within(&["due_reminder_minutes", "due_date"], task_group::SCHEDULE),
         within(&["start_date", "target_end_date"], task_group::SCHEDULE),
     ],
-    triggers: &[
-        applier_visible("project_tasks_order_key_insert"),
-        applier_visible("project_tasks_order_key_update"),
-    ],
     tree: Some(TreeSpec {
         parent_group: task_group::PARENT,
         position_group: None,
@@ -1243,10 +1250,6 @@ pub const CHECKLIST: TableSpec = TableSpec {
         ),
         order(checklist_group::ORDER),
         updated(checklist_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_checklist_items_order_key_insert"),
-        applier_visible("project_checklist_items_order_key_update"),
     ],
     ..BASE
 };
@@ -1313,10 +1316,6 @@ pub const TAG_LINKS: TableSpec = TableSpec {
         register(tag_link_group::CREATED, "created", &[CREATED_AT]),
         exists(tag_link_group::EXISTS),
     ],
-    triggers: &[
-        applier_visible("project_task_tag_links_sync_key_insert"),
-        applier_visible("project_task_tag_links_sync_key_update"),
-    ],
     derived_key: Some(DerivedKey {
         exists_group: tag_link_group::EXISTS,
         prefix: Some(TASK_TAG_KEY_PREFIX),
@@ -1325,13 +1324,13 @@ pub const TAG_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `collab_placements`: where each person arranges a project or shared root in their own
+/// `collaboration_placements`: where each person arranges a project or shared root in their own
 /// sidebar. The key is the root's id and no reference ties it to the root, so the row of a root
 /// of any kind fits and a project's row is removed with the project by its command. A root with
 /// no row sits ungrouped, visible, and unpinned, last in order.
 pub const PLACEMENTS: TableSpec = TableSpec {
     id: PLACEMENTS_TABLE,
-    name: "collab_placements",
+    name: "collaboration_placements",
     groups: &[
         group(
             placement_group::CREATED,
@@ -1351,36 +1350,64 @@ pub const PLACEMENTS: TableSpec = TableSpec {
         register(placement_group::PIN, "pin", &[flag("pinned")]),
         updated(placement_group::UPDATED),
     ],
-    triggers: &[
-        applier_visible("collab_placements_order_key_insert"),
-        applier_visible("collab_placements_order_key_update"),
-    ],
     ..BASE
 };
 
-/// `project_task_assignees`: one row per task and assigned person.
-pub const ASSIGNEES: TableSpec = TableSpec {
-    id: ASSIGNEES_TABLE,
-    name: "project_task_assignees",
+/// `project_task_people`: one row per task, role, and participant, a person or a Chat agent, so the
+/// people of each role form a set that concurrent adds of different participants both join. The
+/// participant id alone tells a person from an agent, so the row stores no kind.
+pub const TASK_PEOPLE: TableSpec = TableSpec {
+    id: TASK_PEOPLE_TABLE,
+    name: "project_task_people",
     key_column: SYNC_KEY_COLUMN,
     groups: &[
         immutable(
-            assignee_group::IDENTITY,
+            task_person_group::IDENTITY,
             "identity",
-            &[row_key("task_id"), row_key("person_id")],
+            &[
+                row_key("task_id"),
+                text("role", MAX_ENUM_CHARS),
+                row_key("participant_id"),
+            ],
             &[cascade("task_id", TASKS_TABLE)],
         ),
-        register(assignee_group::CREATED, "created", &[CREATED_AT]),
-        exists(assignee_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_task_assignees_sync_key_insert"),
-        applier_visible("project_task_assignees_sync_key_update"),
+        register(task_person_group::CREATED, "created", &[CREATED_AT]),
+        exists(task_person_group::EXISTS),
     ],
     derived_key: Some(DerivedKey {
-        exists_group: assignee_group::EXISTS,
-        prefix: Some(TASK_ASSIGNEE_KEY_PREFIX),
-        key_inputs: &["task_id", "person_id"],
+        exists_group: task_person_group::EXISTS,
+        prefix: Some(TASK_PERSON_KEY_PREFIX),
+        key_inputs: &["task_id", "role", "participant_id"],
+    }),
+    ..BASE
+};
+
+/// `project_agents`: one row per agent added to a project, which only then offers the agent.
+pub const AGENTS: TableSpec = TableSpec {
+    id: AGENTS_TABLE,
+    name: "project_agents",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        immutable(
+            project_agent_group::IDENTITY,
+            "identity",
+            &[row_key("project_id"), row_key("agent_id")],
+            &[cascade("project_id", PROJECTS_TABLE)],
+        ),
+        register(
+            project_agent_group::ADDED,
+            "added",
+            &[
+                optional_text("added_by_person_id", MAX_ID_CHARS),
+                timestamp("added_at"),
+            ],
+        ),
+        exists(project_agent_group::EXISTS),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: project_agent_group::EXISTS,
+        prefix: Some(PROJECT_AGENT_KEY_PREFIX),
+        key_inputs: &["project_id", "agent_id"],
     }),
     ..BASE
 };
@@ -1415,10 +1442,6 @@ pub const FIELDS: TableSpec = TableSpec {
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
-    triggers: &[
-        applier_visible("project_custom_fields_order_key_insert"),
-        applier_visible("project_custom_fields_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1443,10 +1466,6 @@ pub const OPTIONS: TableSpec = TableSpec {
     ],
     local_columns: &[REVISION],
     revision_column: Some("revision"),
-    triggers: &[
-        applier_visible("project_custom_field_options_order_key_insert"),
-        applier_visible("project_custom_field_options_order_key_update"),
-    ],
     ..BASE
 };
 
@@ -1463,6 +1482,25 @@ pub const OPTION_VALUES: OwnedTable = OwnedTable {
     }],
     unique: &[],
     max_rows: MAX_SELECTED_OPTIONS,
+    codec: OwnedCodec::Generic,
+    nested: &[],
+    bound: OwnedBound::Static,
+};
+
+/// The entries of a person custom field value, in order: each names a person or a Chat agent by
+/// id or holds an outside name, exactly one of the three.
+pub const PERSON_VALUES: OwnedTable = OwnedTable {
+    table: PERSON_VALUES_OWNED,
+    parent_column: "value_key",
+    order: OwnedOrder::Ordinal("ordinal"),
+    columns: &[
+        optional_text("person_id", MAX_ID_CHARS),
+        optional_text("agent_id", MAX_ID_CHARS),
+        optional_text("name", MAX_PERSON_NAME_CHARS),
+    ],
+    references: &[],
+    unique: &[],
+    max_rows: MAX_PERSON_ENTRIES,
     codec: OwnedCodec::Generic,
     nested: &[],
     bound: OwnedBound::Static,
@@ -1493,9 +1531,8 @@ pub const VALUES: TableSpec = TableSpec {
                     optional_integer("number_value", i64::MIN, i64::MAX),
                     optional_text("date_value", MAX_DATE_CHARS),
                     optional_integer("checkbox_value", 0, 1),
-                    optional_text("person_id", MAX_ID_CHARS),
                 ],
-                tables: &[OPTION_VALUES],
+                tables: &[OPTION_VALUES, PERSON_VALUES],
             },
             references: &[],
             surfaced: false,
@@ -1505,24 +1542,10 @@ pub const VALUES: TableSpec = TableSpec {
         updated(value_group::UPDATED),
         exists(value_group::EXISTS),
     ],
-    // The original check spans four scalar columns; the person column added a second check
-    // over all five, and SQLite cannot widen the first.
-    resolutions: &[
-        within(
-            &["text_value", "number_value", "date_value", "checkbox_value"],
-            value_group::VALUE,
-        ),
-        within(
-            &[
-                "text_value",
-                "number_value",
-                "date_value",
-                "checkbox_value",
-                "person_id",
-            ],
-            value_group::VALUE,
-        ),
-    ],
+    resolutions: &[within(
+        &["text_value", "number_value", "date_value", "checkbox_value"],
+        value_group::VALUE,
+    )],
     derived_key: Some(DerivedKey {
         exists_group: value_group::EXISTS,
         prefix: Some(CUSTOM_FIELD_VALUE_KEY_PREFIX),
@@ -1556,7 +1579,7 @@ pub const CHANGE_EVENTS: TableSpec = TableSpec {
 };
 
 /// `project_views`. Views keep plain ids: default views use `view-{project_id}-{type}`, and two
-/// devices adding one hosted view concurrently keep two.
+/// devices adding one Notes or Chat view concurrently keep two.
 pub const VIEWS: TableSpec = TableSpec {
     id: VIEWS_TABLE,
     name: "project_views",
@@ -1578,10 +1601,6 @@ pub const VIEWS: TableSpec = TableSpec {
         ),
         order(view_group::ORDER),
         updated(view_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_views_order_key_insert"),
-        applier_visible("project_views_order_key_update"),
     ],
     ..BASE
 };
@@ -1608,10 +1627,6 @@ pub const VIEW_PREFERENCES: TableSpec = TableSpec {
         ),
         updated(view_preference_group::UPDATED),
         exists(view_preference_group::EXISTS),
-    ],
-    triggers: &[
-        applier_visible("project_view_preferences_sync_key_insert"),
-        applier_visible("project_view_preferences_sync_key_update"),
     ],
     derived_key: Some(DerivedKey {
         exists_group: view_preference_group::EXISTS,
@@ -1642,17 +1657,11 @@ pub const EMOJIS: TableSpec = TableSpec {
             "asset",
             &[
                 trimmed("asset_path", MAX_ICON_CHARS),
-                optional_integer("asset_byte_size", 1, MAX_ICON_BYTES),
+                integer("asset_byte_size", 1, MAX_ICON_BYTES),
             ],
         ),
         order(emoji_group::ORDER),
         updated(emoji_group::UPDATED),
-    ],
-    triggers: &[
-        applier_visible("project_custom_emojis_asset_size_insert"),
-        applier_visible("project_custom_emojis_asset_size_update"),
-        applier_visible("project_custom_emojis_order_key_insert"),
-        applier_visible("project_custom_emojis_order_key_update"),
     ],
     ..BASE
 };
@@ -1695,17 +1704,17 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         VIEWS,
         VIEW_PREFERENCES,
         EMOJIS,
-        ASSIGNEES,
+        TASK_PEOPLE,
         PLACEMENTS,
+        AGENTS,
     ],
     derived: &[],
     local: &[
         device("project_dependency_cascade_receipts"),
         device("project_reorder_receipts"),
         device("project_task_bulk_receipts"),
-        device("collab_shells"),
+        device("collaboration_shells"),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[ICON_CLASS],
 };

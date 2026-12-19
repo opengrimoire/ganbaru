@@ -186,23 +186,23 @@ pub(crate) fn freeze_for_selection<R: Runtime>(app: &tauri::AppHandle<R>) -> Res
     result
 }
 
-/// Wait for the sole capture/import operation before SQLite is fenced for handoff.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
+/// Wait for the sole capture/import operation before SQLite is fenced for a vault replacement.
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let freeze_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || freeze_for_selection(&freeze_app))
         .await
-        .map_err(|error| format!("Guardian handoff invalidation worker: {error}"))??;
+        .map_err(|error| format!("Guardian vault replacement invalidation worker: {error}"))??;
     let guard = tokio::time::timeout(DRAIN_WAIT, GUARDIAN_SYNC.lock())
         .await
-        .map_err(|_| "Guardian accounting did not drain before vault handoff")?;
+        .map_err(|_| "Guardian accounting did not drain before vault replacement")?;
     drop(guard);
     Ok(())
 }
 
 /// Reactivate from the newly selected native context after database/write fences release.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(control) = control(app) else {

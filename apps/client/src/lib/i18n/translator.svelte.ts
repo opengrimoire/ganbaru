@@ -86,7 +86,7 @@ function applyDocumentLocale(locale: AppLocale, direction: LocaleDirection): voi
 
 /**
  * Applies the saved language preference. An unsupported saved value reads as
- * its normalized preference without being written back, so linked devices
+ * its normalized preference without being written back, so enrolled devices
  * never race to correct the same portable value.
  */
 export async function initializeLocalizationFromConfig(): Promise<boolean> {

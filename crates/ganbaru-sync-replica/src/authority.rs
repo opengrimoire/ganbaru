@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::keys::KitKeys;
-use super::outbox::{Outbox, OutboxEntry, is_final};
+use super::outbox::{Outbox, is_final};
 use super::writer::{
     SelectedHead, SequencedCheck, SyncKey, SyncKeyStore, WriterRecord, ensure_device_key,
     sequenced_check,
@@ -21,10 +21,6 @@ use crate::relay::relay_timely;
 use crate::service::ProposalOrigin;
 use crate::service::blocking;
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_handoff::discovery::DiscoveryKey;
-use ganbaru_handoff::protocol::{
-    DeviceKind as HandoffDeviceKind, MAX_SYNC_FORWARDED_PROPOSALS, encode_sync_proposal,
-};
 use ganbaru_sync::{
     AuthorizationView, ContestEntry, ContestRejection, Engine, HandoverPoint, LocalWriter,
     SpaceContext, SpaceKeyHolder,
@@ -36,6 +32,10 @@ use ganbaru_sync_contracts::{
     Proposal, ProposalRejection, RecoveryKey, RecoveryPublicKeys, RecoverySeed, Remove, SetRole,
     SignedCharter, SignedProposal, SpaceId, VersionVector, sign_charter, sign_device_proposal,
     sign_proposal,
+};
+use ganbaru_sync_network::discovery::DiscoveryKey;
+use ganbaru_sync_network::protocol::{
+    DeviceKind as NetworkDeviceKind, MAX_SYNC_FORWARDED_PROPOSALS, encode_sync_proposal,
 };
 use sqlx::{SqliteConnection, SqlitePool};
 
@@ -57,7 +57,7 @@ pub static RECOVERY_KIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const
 
 /// Reads the anchor keys of a vault, creating each missing one once. Only founding a charter
 /// calls this. `stored_kit` is the kit the vault database keeps, as for a kit created before the
-/// vault linked, and founds the space as it is. Without one, a kit that waits unsaved in the key
+/// vault enrolled, and founds the space as it is. Without one, a kit that waits unsaved in the key
 /// store founds it, and otherwise a new kit is created and waits for the user to save it. The
 /// caller stores the returned kit's public keys in the vault database. Key stores may block, so
 /// callers run this off the async runtime.
@@ -128,11 +128,11 @@ pub fn read_admin_key(
 
 /// What the first anchor founds a space with besides its keys.
 pub struct Founding<'a> {
-    /// Handoff device id of the anchor.
+    /// Device id of the anchor.
     pub device_id: &'a str,
     /// Fingerprint of the TLS certificate the anchor presents.
     pub tls_fingerprint: [u8; TLS_FINGERPRINT_BYTES],
-    /// Discovery key the vault's linked devices share.
+    /// Discovery key the vault's enrolled devices share.
     pub discovery_key: [u8; DISCOVERY_KEY_BYTES],
     /// Vault owner's person key, which signs the charter.
     pub person: &'a PersonKeyPair,
@@ -228,7 +228,7 @@ async fn acquire(pool: &SqlitePool) -> Result<sqlx::pool::PoolConnection<sqlx::S
         .map_err(|error| format!("acquire sync connection: {error}"))
 }
 
-/// A linked device the anchor enrolls as a member.
+/// An enrolled device the anchor enrolls as a member.
 pub struct Enrollment {
     pub device_id: String,
     pub device_key: DevicePublicKey,
@@ -237,16 +237,16 @@ pub struct Enrollment {
     pub device_kind: DeviceKind,
 }
 
-/// The authorization form factor of a handoff device kind. An unknown kind enrolls as mobile,
+/// The authorization form factor of a LAN device kind. An unknown kind enrolls as mobile,
 /// which can never hold an admin role.
-pub fn device_kind(kind: HandoffDeviceKind) -> DeviceKind {
+pub fn device_kind(kind: NetworkDeviceKind) -> DeviceKind {
     match kind {
-        HandoffDeviceKind::Computer => DeviceKind::Desktop,
-        HandoffDeviceKind::Phone | HandoffDeviceKind::Unknown => DeviceKind::Mobile,
+        NetworkDeviceKind::Computer => DeviceKind::Desktop,
+        NetworkDeviceKind::Phone | NetworkDeviceKind::Unknown => DeviceKind::Mobile,
     }
 }
 
-/// The entry that enrolls a linked device as a member.
+/// The entry that enrolls an enrolled device as a member.
 pub fn enroll_entry(enrollment: Enrollment) -> Entry {
     Entry::Enroll(Enroll {
         device_id: enrollment.device_id,
@@ -277,19 +277,19 @@ pub fn remove_entry(device_id: &str) -> Entry {
     })
 }
 
-/// The membership changes a reconciliation of linked devices with the space wants.
+/// The membership changes a reconciliation of enrolled devices with the space wants.
 #[derive(Default)]
 pub struct Reconciliation {
-    /// Linked devices the space does not know.
+    /// Enrolled devices the space does not know.
     pub enroll: Vec<Enrollment>,
-    /// Enrolled devices that are no longer linked.
+    /// Enrolled devices that are no longer enrolled.
     pub remove: Vec<String>,
 }
 
 /// Places a proposal signed by `admin` in the outbox for each change of `changes` that no
 /// proposal exists for yet, waiting or finally rejected, matched by change kind and device id.
 /// A finally rejected change is not proposed again while its rejection stays in the outbox, so
-/// a removed device that links again stays removed. An outbox full of waiting proposals leaves
+/// a removed device that enrolls again stays removed. An outbox full of waiting proposals leaves
 /// the remaining changes for a later pass instead of failing it. Returns how many proposals it
 /// added.
 pub fn queue_reconciliation(
@@ -373,7 +373,7 @@ pub async fn sequence(
     .await
 }
 
-/// [`sequence`] on a linked anchor: a removal's cutoffs cover at least `covered`, the stored
+/// [`sequence`] on an enrolled anchor: a removal's cutoffs cover at least `covered`, the stored
 /// vector the coordinator last reported, since the anchor may store less of a device it
 /// quarantined than the coordinator and members already applied. A device key entry of a device
 /// in `quarantined` is refused, so a device this installation distrusts receives no envelope.
@@ -527,10 +527,11 @@ pub async fn sequence_outbox(
 /// A single proposal larger than this still travels alone.
 const FORWARD_BUDGET_BYTES: usize = 768 * 1024;
 
-/// On a hub that is not the anchor, answers a proposal a linked device sent: the revision when
-/// the selected chain holds it, the final rejection the anchor gave it, or `NotAnchor` after
-/// keeping it in the outbox for the anchor to collect. A full outbox keeps nothing, and the
-/// sender keeps the proposal in its own outbox either way.
+/// On a hub that is not the anchor, answers a proposal an enrolled device sent: the revision when
+/// the selected chain holds it, the final rejection the anchor gave it, `NewerEntry` while the
+/// anchor's Ganbaru is older than it, or `NotAnchor` after keeping it in the outbox for the
+/// anchor to collect. A full outbox keeps nothing, and the sender keeps the proposal in its own
+/// outbox either way.
 pub async fn hold_for_anchor(
     engine: &Engine,
     conn: &mut SqliteConnection,
@@ -538,16 +539,21 @@ pub async fn hold_for_anchor(
     outbox: &mut Outbox,
     proposal: SignedProposal,
 ) -> Result<Result<u64, ProposalRejection>, String> {
-    let hash = proposal.hash();
+    // A child anchor claim lands in the log as the proposal it carries.
     if let Some(revision) = engine
-        .proposal_revision(conn, ctx, &hash)
+        .proposal_revision(conn, ctx, &proposal.sequenced().hash())
         .await
         .map_err(|error| format!("read sync proposal revision: {error}"))?
     {
         return Ok(Ok(revision));
     }
-    if let Some(rejection) = outbox.get(&hash).and_then(OutboxEntry::rejection) {
-        return Ok(Err(rejection));
+    if let Some(entry) = outbox.get(&proposal.hash()) {
+        if let Some(rejection) = entry.rejection() {
+            return Ok(Err(rejection));
+        }
+        if entry.awaits_anchor_update() {
+            return Ok(Err(ProposalRejection::NewerEntry));
+        }
     }
     if outbox.has_room() {
         outbox.add(proposal)?;
@@ -596,7 +602,8 @@ pub async fn collect_forwards(
 }
 
 /// Sequences the proposals a hub forwarded through the anchor's writer and returns the final
-/// rejections, which the next forward reports so the hub stops holding them. Accepted
+/// rejections, which the next forward reports so the hub stops holding them, and the
+/// `NewerEntry` answers, which mark them waiting for this anchor's update there. Accepted
 /// proposals need no report: the hub finds them in the chain once it applies the entries.
 /// Removal cutoffs cover at least `covered`, the hub's stored vector, and device key entries of
 /// devices in `quarantined` are refused, as in [`sequence_covering`].
@@ -624,7 +631,7 @@ pub async fn sequence_forwarded(
             now_ms,
         )
         .await?
-            && is_final(rejection)
+            && (is_final(rejection) || rejection == ProposalRejection::NewerEntry)
         {
             rejected.push((proposal.hash(), rejection));
         }
@@ -828,9 +835,9 @@ pub fn forget_recovery_seed(
 
 /// Deletes the recovery seed of a vault without a sync space once the user saved its kit. The
 /// seed is kept unless `stored`, the kit keys the vault database keeps for charter creation at
-/// first link, are the keys it derives, because forgetting it could leave a founding kit nobody
+/// first enrollment, are the keys it derives, because forgetting it could leave a founding kit nobody
 /// holds. Key stores may block, so callers run this off the async runtime.
-pub fn forget_unlinked_recovery_seed(
+pub fn forget_unsynced_recovery_seed(
     keys: &dyn SyncKeyStore,
     vault_id: &str,
     stored: Option<RecoveryPublicKeys>,
@@ -937,13 +944,13 @@ pub fn recovery_enrollment(
 }
 
 /// The enrolled devices other than `own_device_id`, the anchor, and servers that are not removed and
-/// for which `unlinked` is true. An admin hub proposes their removal. Only an explicit unlink
-/// counts: a device can join through an anchor server without ever linking to this hub, so an
-/// absent link is not a removal.
-pub fn unlinked_devices(
+/// for which `removed` is true. An admin hub proposes their removal. Only an explicit removal
+/// counts: a device can join through an anchor server without ever pairing with this hub, so an
+/// absent pairing is not a removal.
+pub fn unpaired_devices(
     view: &AuthorizationView,
     own_device_id: &str,
-    unlinked: impl Fn(&str) -> bool,
+    removed: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     view.devices
         .iter()
@@ -952,22 +959,22 @@ pub fn unlinked_devices(
                 && device.kind != DeviceKind::Server
                 && device.device_id != view.anchor_device_id
                 && device.device_id != own_device_id
-                && unlinked(&device.device_id)
+                && removed(&device.device_id)
         })
         .map(|device| device.device_id.clone())
         .collect()
 }
 
-/// The devices the selected log removed that `linked` still reports as linked. The coordinator
-/// unlinks them, so pairing never serves a device the log removed, whichever admin proposed the
+/// The devices the selected log removed that `enrolled` still reports as enrolled. The coordinator
+/// removes them, so pairing never serves a device the log removed, whichever admin proposed the
 /// removal.
-pub fn removed_linked_devices(
+pub fn removed_paired_devices(
     view: &AuthorizationView,
-    linked: impl Fn(&str) -> bool,
+    enrolled: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     view.devices
         .iter()
-        .filter(|device| device.removed_revision.is_some() && linked(&device.device_id))
+        .filter(|device| device.removed_revision.is_some() && enrolled(&device.device_id))
         .map(|device| device.device_id.clone())
         .collect()
 }
@@ -1582,6 +1589,20 @@ pub fn device_key_proposal(
     keys: &dyn SpaceKeyHolder,
     now_ms: u64,
 ) -> Result<SignedProposal, String> {
+    device_key_proposal_offering(space, charter, device_id, keys, None, now_ms)
+}
+
+/// The proposal that publishes the device encryption key of `keys` for the device `device_id`
+/// with the admin key `offered` the desktop offers for a take of a Chat channel space, signed
+/// by that device's key.
+pub fn device_key_proposal_offering(
+    space: SpaceId,
+    charter: Digest32,
+    device_id: &str,
+    keys: &dyn SpaceKeyHolder,
+    offered: Option<AdminPublicKey>,
+    now_ms: u64,
+) -> Result<SignedProposal, String> {
     let device = keys.device_key();
     sign_device_proposal(
         &Proposal {
@@ -1592,6 +1613,7 @@ pub fn device_key_proposal(
             entry: Entry::DeviceKey(DeviceKey {
                 device_id: device_id.to_string(),
                 encryption_key: keys.encryption_key(),
+                admin_key: offered,
             }),
         },
         device,
@@ -1631,6 +1653,24 @@ pub async fn publish_device_key(
     outbox: &mut Outbox,
     now_ms: u64,
 ) -> Result<DeviceKeyPublication, String> {
+    publish_device_key_offering(engine, conn, ctx, writer, keys, None, outbox, now_ms).await
+}
+
+/// Publishes the device encryption key of `keys` as [`publish_device_key`] does, with the
+/// admin key `offered` a desktop offers for a take of a Chat channel space. The entry is
+/// published again when the log names another offered key, unless the device already holds
+/// `offered` as its admin role, as it does after its take.
+#[allow(clippy::too_many_arguments)]
+pub async fn publish_device_key_offering(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    ctx: &SpaceContext,
+    writer: &mut LocalWriter<'_>,
+    keys: &dyn SpaceKeyHolder,
+    offered: Option<AdminPublicKey>,
+    outbox: &mut Outbox,
+    now_ms: u64,
+) -> Result<DeviceKeyPublication, String> {
     let Some(view) = engine
         .authorization(conn, ctx)
         .await
@@ -1648,15 +1688,29 @@ pub async fn publish_device_key(
     let Some(device) = live else {
         return Ok(DeviceKeyPublication::Current);
     };
-    if device.encryption_key == Some(encryption_key) {
+    let offered = offered.filter(|key| device.role != DeviceRole::Admin(*key));
+    let offer_current = match offered {
+        None => true,
+        Some(key) => engine
+            .channel_admins(conn, ctx)
+            .await
+            .map_err(|error| format!("read the channel admins: {error}"))?
+            .is_some_and(|admins| {
+                admins.offered.get(&device_id).map(|offer| offer.key) == Some(key)
+            }),
+    };
+    if device.encryption_key == Some(encryption_key) && offer_current {
         return Ok(DeviceKeyPublication::Current);
     }
-    let proposal = device_key_proposal(ctx.space, view.charter, &device_id, keys, now_ms)?;
+    let proposal =
+        device_key_proposal_offering(ctx.space, view.charter, &device_id, keys, offered, now_ms)?;
     if view.anchor_device_id != device_id {
         let queued = outbox
             .find(|entry| {
                 matches!(entry, Entry::DeviceKey(queued)
-                    if queued.device_id == device_id && queued.encryption_key == encryption_key)
+                    if queued.device_id == device_id
+                        && queued.encryption_key == encryption_key
+                        && queued.admin_key == offered)
             })
             .is_some();
         if !queued && outbox.has_room() {

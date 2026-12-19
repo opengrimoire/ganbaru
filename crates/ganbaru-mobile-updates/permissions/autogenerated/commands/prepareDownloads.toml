@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-prepareDownloads"
+description = "Enables the prepareDownloads command without any pre-configured scope."
+commands.allow = ["prepareDownloads"]
+
+[[permission]]
+identifier = "deny-prepareDownloads"
+description = "Denies the prepareDownloads command without any pre-configured scope."
+commands.deny = ["prepareDownloads"]

@@ -187,7 +187,7 @@ impl OpenCodeProviderDriver {
         ProviderFamilyMetadataRead {
             family_id: ProviderFamilyId::new("opencode")
                 .expect("static OpenCode family ID must be valid"),
-            display_name: "OpenCode".to_string(),
+            display_name: crate::registry::OPENCODE_DISPLAY_NAME.to_string(),
             configuration_schema_version: 1,
             supported_platforms: vec![
                 "linux".to_string(),

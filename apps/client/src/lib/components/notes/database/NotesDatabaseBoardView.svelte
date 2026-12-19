@@ -7,6 +7,7 @@
   import { untrack, type Snippet } from "svelte";
   import { databaseResource, notesDatabaseSession, rememberDatabaseScroll } from "$lib/notes/database/session.svelte";
   import NotesDatabaseOptionBadge from "./NotesDatabaseOptionBadge.svelte";
+  import NotesDatabasePeopleCell from "./NotesDatabasePeopleCell.svelte";
   import NotesDatabasePropertyValue from "./NotesDatabasePropertyValue.svelte";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import { COLLECTION_VIEW_SETTINGS_PANEL_WIDTH } from "$lib/components/collections/collection-panel-width";
@@ -487,7 +488,8 @@
               <dl class="grid gap-1.5">
                 {#each visibleColumns as column (column.id)}
                   {@const text = notesDatabaseBoardCardText(row, column)}
-                  {#if text}<div class="flex min-w-0 items-baseline gap-2"><dt class="max-w-24 truncate text-[0.733333rem] text-muted-foreground">{column.name}</dt><dd class="min-w-0 flex-1"><NotesDatabasePropertyValue {row} {column} /></dd></div>{/if}
+                  {#if column.type === "people"}<div class="flex min-w-0 items-center gap-2"><dt class="max-w-24 truncate text-[0.733333rem] text-muted-foreground">{column.name}</dt><dd class="flex min-w-0 flex-1"><NotesDatabasePeopleCell {row} {column} appearance="card" disabled={rowsReadOnly || mutating} onSaved={async () => { await loadBoard(); }} /></dd></div>
+                  {:else if text}<div class="flex min-w-0 items-baseline gap-2"><dt class="max-w-24 truncate text-[0.733333rem] text-muted-foreground">{column.name}</dt><dd class="min-w-0 flex-1"><NotesDatabasePropertyValue {row} {column} /></dd></div>{/if}
                 {/each}
               </dl>
             {/if}

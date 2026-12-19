@@ -1,19 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type {
   ChatMessageRead,
+  ChatMessageReference,
   ChatParticipantKind,
   ChatReplyThreadSummaryRead,
   ChatSharedAuthorRead,
 } from "$lib/chat/contracts";
 import {
   applyReplyThreadSummary,
+  inlineReferenceView,
   isChatMessageReactionValue,
+  chatMessageReactionNames,
+  isChatMessageReactionSelected,
   isOwnMessage,
   isTruncatedChatMessage,
   messageAuthorGroupKey,
   organizationalMessageAuthor,
   organizationalMessageAuthorName,
-  toggleChatMessageReactionParticipant,
   unreadMessageStartIndex,
 } from "./organizational-message-model";
 
@@ -40,7 +43,10 @@ function message(itemId: string, kind: ChatParticipantKind): ChatMessageRead {
     replyThread: null,
     orderKey: "c001",
     awaitingDelivery: false,
+    reactions: [],
+    referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: "2026-08-04T12:00:00.000Z",
   };
 }
@@ -97,10 +103,7 @@ describe("shortened projected messages", () => {
   });
 });
 
-describe("local message reactions", () => {
-  const localParticipant = { participantId: "person:S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwC", displayName: "Alice" };
-  const agent = { participantId: "participant:agent", displayName: "Atlas" };
-
+describe("message reactions", () => {
   it("accepts only Unicode and custom emoji picker values", () => {
     expect(isChatMessageReactionValue("emoji:✅")).toBe(true);
     expect(isChatMessageReactionValue("custom-emoji:focus")).toBe(true);
@@ -108,24 +111,18 @@ describe("local message reactions", () => {
     expect(isChatMessageReactionValue("emoji:  ")).toBe(false);
   });
 
-  it("adds multiple reactions and removes only the local participant when toggled", () => {
-    const existing = [{ value: "emoji:✅", participants: [agent] }];
-    const selected = toggleChatMessageReactionParticipant(existing, "emoji:✅", localParticipant);
-    const withAnother = toggleChatMessageReactionParticipant(selected, "emoji:🙌", localParticipant);
+  it("names the local person by their own name and others by the name known here", () => {
+    const reaction = {
+      people: [
+        { participantId: "person:other", displayName: "Bea", isSelf: false },
+        { participantId: "person:stranger", displayName: null, isSelf: false },
+        { participantId: "person:me", displayName: "Contact name of me", isSelf: true },
+      ],
+    };
 
-    expect(withAnother).toEqual([
-      { value: "emoji:✅", participants: [agent, localParticipant] },
-      { value: "emoji:🙌", participants: [localParticipant] },
-    ]);
-    expect(toggleChatMessageReactionParticipant(withAnother, "emoji:✅", localParticipant)).toEqual([
-      { value: "emoji:✅", participants: [agent] },
-      { value: "emoji:🙌", participants: [localParticipant] },
-    ]);
-  });
-
-  it("removes a reaction when its final participant toggles it off", () => {
-    const selected = toggleChatMessageReactionParticipant([], "custom-emoji:focus", localParticipant);
-    expect(toggleChatMessageReactionParticipant(selected, "custom-emoji:focus", localParticipant)).toEqual([]);
+    expect(chatMessageReactionNames(reaction, "Alice", "Unknown member")).toEqual(["Bea", "Unknown member", "Alice"]);
+    expect(isChatMessageReactionSelected(reaction)).toBe(true);
+    expect(isChatMessageReactionSelected({ people: reaction.people.slice(0, 2) })).toBe(false);
   });
 });
 
@@ -140,6 +137,8 @@ describe("organizational message author names", () => {
     return {
       participantId: "person:bob",
       displayName: "Bob",
+      publishedName: null,
+      fullName: null,
       kind: "person",
       personKey: "key-bob",
       hue: 120,
@@ -184,7 +183,7 @@ describe("organizational message author names", () => {
   it("marks a person who left and keeps their hue", () => {
     const left = { ...remote("Ana"), sharedAuthor: shared({ standing: "left" }) };
     expect(organizationalMessageAuthor(left, labels)).toEqual({
-      kind: "person", name: "Bob", personKey: "key-bob", hue: 120, left: true,
+      kind: "person", name: "Bob", publishedName: null, fullName: null, personKey: "key-bob", hue: 120, left: true,
     });
   });
 
@@ -208,6 +207,8 @@ describe("shared message ownership and grouping", () => {
   const verified = (fields: Partial<ChatSharedAuthorRead>): ChatSharedAuthorRead => ({
     participantId: "person:bob",
     displayName: "Bob",
+    publishedName: null,
+    fullName: null,
     kind: "person",
     personKey: "key-bob",
     hue: 10,
@@ -233,5 +234,72 @@ describe("shared message ownership and grouping", () => {
     expect(messageAuthorGroupKey(first)).not.toBe(messageAuthorGroupKey(second));
     expect(messageAuthorGroupKey({ ...first, sharedAuthor: verified({ participantId: null }) })).toBeNull();
     expect(messageAuthorGroupKey(message("local", "local_user"))).toBe("participant:participant:local");
+  });
+});
+
+describe("inline reference views", () => {
+  const reference: ChatMessageReference = {
+    kind: "channel",
+    metadata: {
+      referenceId: "reference:release",
+      labelSnapshot: "release",
+      startOffset: 0,
+      endOffset: 8,
+      plainTextProjection: "#release",
+    },
+    channelId: "channel:release",
+  };
+
+  it("shows a channel under its current name when this device reads it", () => {
+    expect(inlineReferenceView(reference, "#release", [{ referenceId: "reference:release", title: "launch" }]))
+      .toEqual({ text: "#launch", available: true });
+  });
+
+  it("keeps the posted text and marks the link unavailable when the channel is not on this device", () => {
+    expect(inlineReferenceView(reference, "#release", [{ referenceId: "reference:release", title: null }]))
+      .toEqual({ text: "#release", available: false });
+  });
+
+  it("keeps the posted text for a reference with no listed target", () => {
+    expect(inlineReferenceView(reference, "#release", [{ referenceId: "reference:other", title: null }]))
+      .toEqual({ text: "#release", available: true });
+  });
+});
+
+describe("task and page reference views", () => {
+  const task: ChatMessageReference = {
+    kind: "task",
+    metadata: {
+      referenceId: "reference:task",
+      labelSnapshot: "Ship notes",
+      startOffset: 0,
+      endOffset: 11,
+      plainTextProjection: "#Ship notes",
+    },
+    taskId: "task:ship",
+  };
+  const page: ChatMessageReference = {
+    kind: "notesPage",
+    metadata: { ...task.metadata, referenceId: "reference:page" },
+    pageId: "page:plan",
+  };
+
+  it("shows a task and a page under their current titles with a hash", () => {
+    const targets = [
+      { referenceId: "reference:task", title: "Ship notes today" },
+      { referenceId: "reference:page", title: "Plan" },
+    ];
+    expect(inlineReferenceView(task, "#Ship notes", targets)).toEqual({ text: "#Ship notes today", available: true });
+    expect(inlineReferenceView(page, "#Plan v1", targets)).toEqual({ text: "#Plan", available: true });
+  });
+
+  it("keeps the posted text when the current title is blank", () => {
+    expect(inlineReferenceView(page, "#Plan v1", [{ referenceId: "reference:page", title: "  " }]))
+      .toEqual({ text: "#Plan v1", available: true });
+  });
+
+  it("marks a task that is not on this device unavailable under its posted text", () => {
+    expect(inlineReferenceView(task, "#Ship notes", [{ referenceId: "reference:task", title: null }]))
+      .toEqual({ text: "#Ship notes", available: false });
   });
 });

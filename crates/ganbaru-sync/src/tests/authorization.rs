@@ -226,7 +226,7 @@ async fn assert_devices_replay_the_selected_chain(replica: &mut Replica) {
             .unwrap()
             .content
         else {
-            panic!("a selected entry is not a kind 4 operation");
+            panic!("a selected entry is not an authorization operation");
         };
         match record.proposal.proposal.entry {
             Entry::Enroll(enroll) => {
@@ -638,6 +638,27 @@ fn the_named_admin_desktop_seals_a_handover_from_the_head_it_continues() {
             Err(ProposalRejection::NotAnchor)
         );
         assert_devices_replay_the_selected_chain(&mut other).await;
+    });
+}
+
+#[test]
+fn an_entry_kind_newer_than_the_anchor_waits_for_its_update_instead_of_ending() {
+    block_on(async {
+        let mut hub = Replica::anchor(0, 44).await;
+        let newer = hub
+            .sequence(Entry::Unknown {
+                kind: 200,
+                bytes: vec![1, 2, 3],
+            })
+            .await
+            .unwrap();
+        assert_eq!(newer, Err(ProposalRejection::NewerEntry));
+        assert_ne!(
+            ProposalRejection::NewerEntry.as_u8(),
+            ProposalRejection::Malformed.as_u8()
+        );
+        // Nothing was sealed, so the next entry continues from the same head.
+        hub.sequence(admin_entry(20)).await.unwrap().unwrap();
     });
 }
 

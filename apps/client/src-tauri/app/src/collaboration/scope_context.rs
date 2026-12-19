@@ -11,16 +11,13 @@ use ganbaru_collaboration::{
     scope_context_of_space, scope_of_space, write_scope_context,
 };
 use ganbaru_contacts::{PersonPublicKey, validate_display_text};
-use ganbaru_projects::icons::{MISSING_ICON_FALLBACK, PROJECT_ICON_REFERENCE_PREFIX};
 use ganbaru_projects::shells::{ShellRootKind, fill_shell_from_scope_context, shell_of};
-use ganbaru_sync_contracts::bounds::{
-    MAX_SCOPE_CONTEXT_COLOR, MAX_SCOPE_CONTEXT_ICON_CHARS, MAX_SCOPE_CONTEXT_TITLE_CHARS,
-};
+use ganbaru_sync_contracts::bounds::{MAX_SCOPE_CONTEXT_COLOR, MAX_SCOPE_CONTEXT_TITLE_CHARS};
 use ganbaru_sync_contracts::{Capabilities, ScopeKind, SpaceId};
 use sqlx::SqlitePool;
 
 /// The sync table that holds the scope context, as a pass reports it.
-const SCOPE_CONTEXT_TABLE: &str = "collab_scope_context";
+const SCOPE_CONTEXT_TABLE: &str = "collaboration_scope_context";
 
 /// Writes the scope context of `space` from the rows this device holds, and reports whether a
 /// row changed. A space without a bound scope, a root kind with no ancestor to show, and a
@@ -210,8 +207,8 @@ async fn ancestors_of(
     if kind != ScopeKind::ChatChannel {
         return Ok(None);
     }
-    let project: Option<(String, String, i64)> = sqlx::query_as(
-        "SELECT projects.name, projects.icon, projects.color FROM chat_channels
+    let project: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT projects.name, projects.color FROM chat_channels
          JOIN projects ON projects.id = chat_channels.project_id
          WHERE chat_channels.id = ?",
     )
@@ -219,14 +216,13 @@ async fn ancestors_of(
     .fetch_optional(pool)
     .await
     .map_err(|error| format!("read the project of a shared channel: {error}"))?;
-    Ok(project
-        .map(|(name, icon, color)| project_ancestor(&name, &icon, color).into_iter().collect()))
+    Ok(project.map(|(name, color)| project_ancestor(&name, color).into_iter().collect()))
 }
 
 /// The project as a context ancestor, held to the context bounds: the title is trimmed and
-/// cut to its bound, an icon past its bound or naming a managed icon file (which a member does
-/// not hold) is omitted, and a project whose title is not displayable shows nothing.
-fn project_ancestor(name: &str, icon: &str, color: i64) -> Option<ScopeContextAncestor> {
+/// cut to its bound, and a project whose title is not displayable shows nothing. A project is
+/// told apart by its color here, and a member does not hold its image, so the icon is always omitted.
+fn project_ancestor(name: &str, color: Option<i64>) -> Option<ScopeContextAncestor> {
     let title: String = name
         .trim()
         .chars()
@@ -234,20 +230,13 @@ fn project_ancestor(name: &str, icon: &str, color: i64) -> Option<ScopeContextAn
         .collect();
     let title = title.trim_end().to_owned();
     validate_display_text(&title, 4 * MAX_SCOPE_CONTEXT_TITLE_CHARS).ok()?;
-    let icon = Some(icon.to_owned()).filter(|icon| {
-        !icon.is_empty()
-            && icon != MISSING_ICON_FALLBACK
-            && !icon.starts_with(PROJECT_ICON_REFERENCE_PREFIX)
-            && icon.chars().count() <= MAX_SCOPE_CONTEXT_ICON_CHARS
-            && !icon.contains('\0')
-    });
-    let color = u8::try_from(color)
-        .ok()
+    let color = color
+        .and_then(|color| u8::try_from(color).ok())
         .filter(|color| *color <= MAX_SCOPE_CONTEXT_COLOR);
     Some(ScopeContextAncestor {
         kind: ScopeContextKind::Project,
         title,
-        icon,
+        icon: None,
         color,
     })
 }

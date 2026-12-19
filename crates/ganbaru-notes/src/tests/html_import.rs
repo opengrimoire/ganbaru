@@ -5,14 +5,14 @@ fn html_import_creates_canonical_blocks_rich_text_tables_media_and_toggles() {
     crate::test_block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key)
-             VALUES ('project-group-a', 'Import destinations', 'lucide:folder', 'a1')",
+            "INSERT INTO project_groups (id, name, order_key)
+             VALUES ('project-group-a', 'Import destinations', 'a1')",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, icon, status) VALUES ('project-a', 'Project A', 'lucide:folder', 'active'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'project-group-a', 'a1')",
+            "INSERT INTO projects (id, name, status) VALUES ('project-a', 'Project A', 'active'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'project-group-a', 'a1')",
         )
         .execute(&pool)
         .await

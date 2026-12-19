@@ -79,6 +79,23 @@ function roundPx(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/**
+ * Return whether a focus change takes focus out of the tooltip's anchor. Focus moving elsewhere in the window, such as
+ * a submenu handing focus back to its row, leaves a tooltip the pointer opened in place.
+ *
+ * @param anchor The element the tooltip is shown or pending for.
+ * @param target The element that lost focus.
+ * @param relatedTarget The element that gained focus, if any.
+ */
+export function focusLeavesTooltipAnchor(
+  anchor: Pick<Node, "contains">,
+  target: Node,
+  relatedTarget: Node | null,
+): boolean {
+  if (!anchor.contains(target)) return false;
+  return relatedTarget === null || !anchor.contains(relatedTarget);
+}
+
 /** Return whether a pointer is inside a rendered native horizontal scrollbar. */
 export function isPointInHorizontalScrollbar(
   metrics: HorizontalScrollbarMetrics,

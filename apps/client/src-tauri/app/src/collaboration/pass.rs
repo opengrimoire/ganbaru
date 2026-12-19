@@ -26,16 +26,18 @@ use ganbaru_collaboration::child_checkpoint_grant_message;
 use ganbaru_collaboration::{
     CollaborationRecords, ContactAddress, JoinStatus, Receipt, SenderStanding, ShareableScopes,
     SignedAcceptance, acceptance_message, checkpoint_grant_message, child_enroll_request_message,
-    read_acceptance, read_child_enroll_request,
+    mailbox_body_is_newer, read_acceptance, read_child_enroll_request,
 };
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, TrustKind};
 use ganbaru_sync_contracts::DeviceCertificate;
-use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
+use ganbaru_sync_contracts::mailbox::{
+    MailboxId, MailboxMessage, MailboxMessageKind, OpenedMailboxMessage, SealedMailboxMessage,
+};
 use ganbaru_sync_replica::relay::mailbox::{
-    InboxRefusal, MailboxConnection, MailboxInbox, person_inbox_key, person_owner_key,
+    Admitted, InboxRefusal, MailboxConnection, MailboxInbox, person_inbox_key, person_owner_key,
     seal_for_contact,
 };
-use ganbaru_sync_replica::relay::{RelayError, RelayProblem, RelayTarget};
+use ganbaru_sync_replica::relay::{RelayError, RelayHold, RelayProblem, RelayTarget};
 #[cfg(desktop)]
 use ganbaru_sync_replica::service::{ProposalOrigin, anchors_parent_member};
 use ganbaru_sync_replica::service::{RELAY_LOOPBACK, SyncRuntime, resends};
@@ -72,6 +74,11 @@ pub(crate) struct PassContext<'a> {
 pub(crate) struct InboxMemory {
     inbox: Option<MailboxInbox>,
     mailbox: Option<MailboxId>,
+    /// The mailbox relay while polls leave it alone, and the problem its last poll reported.
+    hold: RelayHold,
+    /// Whether this run already reopened the messages kept for an update. An update needs a
+    /// restart, so once per run reads everything the running build can.
+    deferred_reopened: bool,
 }
 
 impl InboxMemory {
@@ -97,13 +104,28 @@ pub(crate) async fn run(
 ) -> Result<bool, String> {
     let mut changed = false;
     let mut child_requests = ChildRequests::default();
+    if !memory.deferred_reopened {
+        changed |= reopen_deferred(context, &mut child_requests).await?;
+        memory.deferred_reopened = true;
+    }
     if let Some(mailbox) = mailbox_store::load(context.pool).await? {
-        match poll(context, &mailbox, memory, &mut child_requests).await {
-            Ok(polled) => changed |= polled,
-            Err(error) => {
-                // Admitted ids that were never acknowledged must open again on the next poll.
-                memory.forget();
-                eprintln!("collaboration: poll the person mailbox: {error}");
+        let target = relay_target(&mailbox.relay, mailbox.relay_pin);
+        let now_ms = u64::try_from(context.now.timestamp_millis()).unwrap_or(0);
+        if !memory.hold.holds(&target, now_ms) {
+            match poll(context, &mailbox, &target, memory, &mut child_requests).await {
+                Ok(polled) => {
+                    memory.hold.record(&target, None, now_ms);
+                    changed |= polled;
+                }
+                Err(failure) => {
+                    // Admitted ids that were never acknowledged must open again on the next poll.
+                    memory.forget();
+                    // A relay that keeps answering with the same problem is logged once.
+                    let new_problem = memory.hold.record(&target, failure.problem, now_ms);
+                    if new_problem || failure.problem.is_none() {
+                        eprintln!("collaboration: poll the person mailbox: {}", failure.detail);
+                    }
+                }
             }
         }
     }
@@ -167,49 +189,104 @@ pub(crate) fn relay_target(relay: &ganbaru_contacts::RelayAddress, pin: [u8; 32]
     }
 }
 
-/// Polls `mailbox` page by page, routes each admitted message, and acknowledges each page
-/// through the last entry it handled, refused entries included, so a hostile entry is never
-/// served again. An entry refused because the inbox is saturated ends the poll unacknowledged,
-/// with every entry after it. Child enrollment requests are kept in `child_requests` for the
-/// end of the pass instead of being served while the connection waits.
+/// Why a mailbox poll failed: the relay problem behind it when the relay reported one, and the
+/// text the log keeps.
+struct PollFailure {
+    problem: Option<RelayProblem>,
+    detail: String,
+}
+
+impl PollFailure {
+    /// A relay fault during `step`.
+    fn relay(step: &str, error: RelayError) -> Self {
+        Self {
+            problem: Some(error.problem),
+            detail: format!("{step}: {error}"),
+        }
+    }
+}
+
+impl From<String> for PollFailure {
+    fn from(detail: String) -> Self {
+        Self {
+            problem: None,
+            detail,
+        }
+    }
+}
+
+/// Polls `mailbox` at `target` page by page, routes each admitted message, keeps each authentic
+/// message newer than this build for an update, and acknowledges each page through the last
+/// entry it handled, refused entries included, so a hostile entry is never served again. An
+/// entry refused because the inbox is saturated, or newer with no room left to keep it, ends
+/// the poll unacknowledged, with every entry after it. Child enrollment requests are kept in
+/// `child_requests` for the end of the pass instead of being served while the connection waits.
 async fn poll(
     context: &PassContext<'_>,
     mailbox: &PersonMailbox,
+    target: &RelayTarget,
     memory: &mut InboxMemory,
     child_requests: &mut ChildRequests,
-) -> Result<bool, String> {
+) -> Result<bool, PollFailure> {
     let owner = person_owner_key(context.key, &mailbox.id)
         .map_err(|error| format!("derive the mailbox owner key: {error}"))?;
     let pair = person_inbox_key(context.key)
         .map_err(|error| format!("derive the mailbox key: {error}"))?;
-    let target = relay_target(&mailbox.relay, mailbox.relay_pin);
-    let mut connection = MailboxConnection::open(&target, mailbox.id, RELAY_LOOPBACK)
+    let mut connection = MailboxConnection::open(target, mailbox.id, RELAY_LOOPBACK)
         .await
-        .map_err(|error| format!("open the mailbox: {error}"))?;
+        .map_err(|error| PollFailure::relay("open the mailbox", error))?;
     connection
         .authenticate(&owner)
         .await
-        .map_err(|error| format!("authenticate to the mailbox: {error}"))?;
+        .map_err(|error| PollFailure::relay("authenticate to the mailbox", error))?;
     let known = known_senders(context.pool, context.now).await?;
     let now_ms = context.now.timestamp_millis();
     let mut after = mailbox.read_through;
     let mut changed = false;
+    let mut defer_room = mailbox_store::MAX_DEFERRED_MESSAGES
+        .saturating_sub(mailbox_store::deferred_count(context.pool).await?);
     for _ in 0..MAX_POLL_PAGES {
         let page = connection
             .poll(after)
             .await
-            .map_err(|error| format!("poll the mailbox: {error}"))?;
+            .map_err(|error| PollFailure::relay("poll the mailbox", error))?;
         let mut handled = None;
         let mut saturated = false;
         for polled in &page.entries {
             if let Ok(sealed) = &polled.sealed {
                 let inbox = memory.for_mailbox(mailbox, now_ms);
-                match inbox.admit(sealed, &pair, now_ms, |sender| known.contains(sender)) {
-                    Ok(message) => changed |= handle(context, &message, child_requests).await?,
+                let admitted = inbox.admit_or_defer(
+                    sealed,
+                    &pair,
+                    now_ms,
+                    |sender| known.contains(sender),
+                    defer_room > 0,
+                );
+                match admitted {
+                    Ok(Admitted::Message(message)) => {
+                        let received_at_ms = polled.received_at_ms(now_ms);
+                        changed |=
+                            handle(context, &message, received_at_ms, child_requests).await?;
+                    }
+                    Ok(Admitted::Newer(newer)) => {
+                        // Written before the page is acknowledged, so the relay keeps the
+                        // message until this row holds it.
+                        let received_at_ms = polled.received_at_ms(now_ms);
+                        mailbox_store::defer(
+                            context.pool,
+                            &mailbox.id,
+                            &newer,
+                            sealed,
+                            received_at_ms,
+                        )
+                        .await?;
+                        defer_room -= 1;
+                    }
                     Err(InboxRefusal::Saturated) => {
                         // The entry and those after it stay on the relay until tracked ids
-                        // lapse, so a full inbox delays mail but never drops it. Each sender
-                        // holds a bounded share of the ids, so no one contact fills it.
+                        // or kept messages lapse, so a full inbox delays mail but never drops
+                        // it. Each sender holds a bounded share of the ids, so no one contact
+                        // fills it.
                         saturated = true;
                         break;
                     }
@@ -224,12 +301,45 @@ async fn poll(
         connection
             .acknowledge(last)
             .await
-            .map_err(|error| format!("acknowledge the mailbox: {error}"))?;
+            .map_err(|error| PollFailure::relay("acknowledge the mailbox", error))?;
         let seen = memory.for_mailbox(mailbox, now_ms).seen_bytes();
         mailbox_store::acknowledged(context.pool, &mailbox.id, last, &seen).await?;
         after = last;
         if saturated || !page.more {
             break;
+        }
+    }
+    Ok(changed)
+}
+
+/// Reopens the messages kept for an update: one this build reads is routed and removed, one
+/// that no longer opens for the person key or expired is removed, and one still newer stays.
+/// The inbox admitted each kept message once, so they are not admitted again.
+pub(super) async fn reopen_deferred(
+    context: &PassContext<'_>,
+    child_requests: &mut ChildRequests,
+) -> Result<bool, String> {
+    let now_ms = context.now.timestamp_millis();
+    let kept = mailbox_store::deferred(context.pool, now_ms).await?;
+    if kept.is_empty() {
+        return Ok(false);
+    }
+    let pair = person_inbox_key(context.key)
+        .map_err(|error| format!("derive the mailbox key: {error}"))?;
+    let mut changed = false;
+    for entry in kept {
+        let opened = SealedMailboxMessage::decode(&entry.sealed)
+            .and_then(|sealed| sealed.open_any(&entry.mailbox, &pair, now_ms));
+        match opened {
+            Ok(OpenedMailboxMessage::Readable(message)) if !mailbox_body_is_newer(&message) => {
+                changed |= handle(context, &message, entry.received_at_ms, child_requests).await?;
+                mailbox_store::remove_deferred(context.pool, &entry.message_id).await?;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("collaboration: kept mailbox message dropped: {error}");
+                mailbox_store::remove_deferred(context.pool, &entry.message_id).await?;
+            }
         }
     }
     Ok(changed)
@@ -257,15 +367,17 @@ pub(crate) async fn known_senders(
         .collect())
 }
 
-/// Handles one admitted message: a child enrollment request that opens is kept in
-/// `child_requests`, and every other message is routed at once.
+/// Handles one admitted message that reached this person at `received_at_ms`: a child
+/// enrollment request that opens is kept in `child_requests`, and every other message is routed
+/// at once.
 pub(super) async fn handle(
     context: &PassContext<'_>,
     message: &MailboxMessage,
+    received_at_ms: i64,
     child_requests: &mut ChildRequests,
 ) -> Result<bool, String> {
     if message.kind != MailboxMessageKind::ChildEnrollRequest {
-        return route(context, message).await;
+        return route(context, message, received_at_ms).await;
     }
     match read_child_enroll_request(message, context.now.timestamp_millis()) {
         Ok(request) => child_requests.keep(message.sender, request),
@@ -274,11 +386,14 @@ pub(super) async fn handle(
     Ok(false)
 }
 
-/// Routes one admitted message by its kind. A message that does not verify for its route is
-/// logged and dropped; only store failures end the pass.
+/// Routes one admitted message by its kind. `received_at_ms` is when the message reached this
+/// person: the relay's storage time, bounded by this device's clock, for a message polled from
+/// the mailbox. A message that does not verify for its route is logged and dropped; only store
+/// failures end the pass.
 pub(super) async fn route(
     context: &PassContext<'_>,
     message: &MailboxMessage,
+    received_at_ms: i64,
 ) -> Result<bool, String> {
     match message.kind {
         MailboxMessageKind::ContactRequest => {
@@ -295,7 +410,7 @@ pub(super) async fn route(
         MailboxMessageKind::Invitation => receive_invitation(context, message).await,
         MailboxMessageKind::Acceptance => answer_acceptance(context, message).await,
         MailboxMessageKind::CodeRedemption => {
-            super::codes::receive_redemption(context, message).await
+            super::codes::receive_redemption(context, message, received_at_ms).await
         }
         MailboxMessageKind::CodeRefusal => {
             super::codes::refusal::receive_code_refusal(context, message)

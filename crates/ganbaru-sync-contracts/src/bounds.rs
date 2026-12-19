@@ -25,7 +25,7 @@ pub const MAX_BLOB_FIELD_BYTES: usize = 320 * 1024;
 pub const MAX_FIELDS_PER_VALUE: usize = 16;
 /// Number of field groups a table may declare; group ids are `0..MAX_GROUPS`.
 pub const MAX_GROUPS: u8 = 64;
-/// Largest device identifier in a writer certificate, matching the handoff identifier rule.
+/// Largest device identifier in a writer certificate, matching the device identifier rule.
 pub const MAX_DEVICE_ID_BYTES: usize = 160;
 /// Largest order key in bytes.
 pub const MAX_ORDER_KEY_BYTES: usize = 128;
@@ -34,12 +34,12 @@ pub const MAX_ORDER_KEY_BYTES: usize = 128;
 pub const MAX_WRITERS_PER_SPACE: usize = 4_096;
 /// Writers one device may certify in a space over its lifetime. An installation mints a
 /// successor only after a restore, a copied database, a lost key, or a clone, so this is far
-/// above honest use while it keeps one linked device from flooding the space.
+/// above honest use while it keeps one enrolled device from flooding the space.
 pub const MAX_WRITERS_PER_DEVICE: usize = 64;
 /// Highest authorization revision, log stamp, or writer sequence the store can hold, since
 /// SQLite integers are signed 64 bit.
 pub const MAX_LOG_POSITION: u64 = i64::MAX.unsigned_abs();
-/// Largest device label in an enrollment, matching the handoff device label rule.
+/// Largest device label in an enrollment, matching the device label rule.
 pub const MAX_DEVICE_LABEL_BYTES: usize = 128;
 /// Length of a TLS certificate fingerprint: the SHA-256 of the DER certificate.
 pub const TLS_FINGERPRINT_BYTES: usize = 32;
@@ -51,7 +51,7 @@ pub const MAX_CERTIFICATE_BYTES: usize =
 /// Largest device certificate encoding: the longest device id.
 pub const MAX_DEVICE_CERTIFICATE_BYTES: usize =
     1 + 32 + (1 + MAX_DEVICE_ID_BYTES) + 32 + TLS_FINGERPRINT_BYTES + 32 + 1 + 8 + 64;
-/// Largest DER TLS certificate a person device entry carries, matching the handoff certificate
+/// Largest DER TLS certificate a person device entry carries, matching the pairing certificate
 /// bound.
 pub const MAX_TLS_CERTIFICATE_BYTES: usize = 16 * 1024;
 /// Largest ASN.1 ECDSA P-256 signature: a sequence of two 33-byte integers.

@@ -40,7 +40,7 @@
     type ChatRestorePreviewRead,
   } from "$lib/chat/contracts";
   import { defaultChatConfiguration, parseChatChangeNotification } from "$lib/chat/validation";
-  import { hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
+  import { hasOnlyShortcutModifier, isSidebarToggleShortcut } from "$lib/keyboard-shortcuts";
   import { firstFocusable, trapTabFocus } from "$lib/chat/focus-navigation";
   import {
     isChatCheckpointRestoreRequest,
@@ -75,19 +75,17 @@
   import { getPomodoro } from "$lib/stores/pomodoro.svelte";
   import { attentionSignals, type ChatAttentionSignal } from "$lib/chat/notifications/gate";
   import { getChatQuietStatus } from "$lib/chat/notifications/quiet-status.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
 
   let {
-    projectSidebar = undefined,
+    projectViews = undefined,
     projectViewSwitcher = undefined,
   }: {
+    /** Desktop strip of the project's views, shown in the channel header when Chat shows inside a project. */
+    projectViews?: Snippet;
     /**
-     * Projects sidebar from a host that opens Chat as one place of a project. It replaces the channel rail, so the
-     * header breadcrumb carries channel navigation. The snippet receives the handler for a project switch.
-     */
-    projectSidebar?: Snippet<[() => void]>;
-    /**
-     * Phone switcher between the views of the project that hosts Chat. The phone keeps the channel sheet, so hosting
-     * there only adds the switcher to the action row.
+     * Phone switcher between the project's views, shown in the action row when Chat shows inside a project. The
+     * phone keeps the channel sheet.
      */
     projectViewSwitcher?: Snippet;
   } = $props();
@@ -98,6 +96,8 @@
   const paneEvents = useChatPaneEvents();
   const preferences = getPreferences();
   const projects = useProjects();
+  /** Whether the pane is on screen; a kept hidden Chat follows the selected project only once it shows again. */
+  const paneShown = getWorkspacePaneShown();
   const settings = getSettingsLauncher();
   const localExecutionAvailable = platformHasCapability(
     BUILD_PLATFORM_PROFILE,
@@ -190,9 +190,8 @@
   const replyThreadBesideFeed = $derived(chat.openReplyThreadId !== null && !replyThreadTab);
   const auxiliaryPairOpen = $derived(replyThreadBesideFeed && chat.inspectorOpen);
   const timelineDensity = $derived(chat.settings?.configuration.behavior.timelineDensity ?? "comfortable");
-  const projectHosted = $derived(projectSidebar !== undefined && !mobileShell && !replyThreadTab);
   const visibleRailOpen = $derived(
-    replyThreadTab ? false : projectHosted ? false : mobileShell ? mobileRailOpen : auxiliaryPairOpen ? transientRailOpen : chat.railOpen,
+    replyThreadTab ? false : mobileShell ? mobileRailOpen : auxiliaryPairOpen ? transientRailOpen : chat.railOpen,
   );
   const observeRailOpenForHover = suppressHoverOnToggle();
   $effect(() => observeRailOpenForHover(visibleRailOpen));
@@ -200,7 +199,7 @@
   const railUsesMobilePanel = $derived(
     mobileShell && layout.railPresentation === "sheet",
   );
-  const railDocked = $derived(projectHosted || (layout.railPresentation === "column" && !mobileShell && !replyThreadTab));
+  const railDocked = $derived(layout.railPresentation === "column" && !mobileShell && !replyThreadTab);
   const railIsModal = $derived(
     layout.railPresentation === "sheet" && !railUsesMobilePanel && visibleRailOpen,
   );
@@ -328,7 +327,7 @@
 
   $effect(() => {
     const projectId = projects.selectedProjectId;
-    if (chat.loading) return;
+    if (chat.loading || !paneShown()) return;
     untrack(() => {
       const request = ++projectSyncRequest;
       projectSyncError = null;
@@ -358,47 +357,35 @@
   }
 
   /**
-   * Closes the workspace tab that shows the reply thread on its own. When it is this window's only tab, its channel
-   * opens in a tab first, so closing the thread never closes the window.
+   * Closes the active tab, which shows the reply thread on its own. This window's only tab goes to the thread's channel
+   * instead, so closing the thread never closes the window.
    */
   function closeReplyThreadTab(): void {
+    if (tabs.tabs.length > 1) {
+      tabs.close(tabs.activeTabId);
+      return;
+    }
     const channel = chat.selectedChannel;
-    const replyThreadId = chat.replyThreadTabId;
-    const tab = tabs.tabs.find(({ location: { item } }) =>
-      item?.type === "chat-reply-thread" && item.id === replyThreadId && item.channelId === channel?.id,
-    );
-    if (tab && tabs.tabs.length > 1) {
-      tabs.close(tab.id);
-      return;
-    }
     if (!channel) return;
-    if (tab) {
-      tabs.openLocation("item", { kind: "chat", projectId: channel.projectId, item: { type: "chat-channel", id: channel.id } });
-      tabs.close(tab.id);
-      return;
-    }
     void chat.selectChannel(channel.id).catch((error: unknown) => {
       layoutError = chatErrorMessage(error);
     });
   }
 
   function openRail(): void {
-    if (projectHosted) return;
     if (mobileShell) mobileRailOpen = true;
     else if (auxiliaryPairOpen) transientRailOpen = true;
     else chat.railOpen = true;
   }
 
   function closeRail(): void {
-    if (projectHosted) return;
     if (mobileShell) mobileRailOpen = false;
     else if (auxiliaryPairOpen) transientRailOpen = false;
     else chat.railOpen = false;
   }
 
   function toggleRail(): void {
-    if (projectHosted) projects.sidebarCollapsed = !projects.sidebarCollapsed;
-    else if (visibleRailOpen) closeRail();
+    if (visibleRailOpen) closeRail();
     else openRail();
   }
 
@@ -496,7 +483,7 @@
     else if (state === "failed") politeAnnouncement = t("chat.accessibility.turnFailed");
   });
 
-  // One pane speaks background work, so a split of two Chat tabs announces each change once.
+  // One pane speaks background work, so a split showing Chat twice announces each change once.
   const tabs = getWorkspaceTabs();
   const announcesBackgroundWork = getWorkspacePaneScope() === "primary";
   const quietStatus = getChatQuietStatus();
@@ -569,7 +556,7 @@
       containerWidth: shellWidth,
       containerHeight: shellHeight,
       fontScale,
-      railOpen: projectHosted ? !projects.sidebarCollapsed : visibleRailOpen,
+      railOpen: visibleRailOpen,
       inspectorOpen: chat.inspectorOpen,
       inspectorWidth: displayedInspectorWidth,
       replyThreadOpen: replyThreadBesideFeed,
@@ -696,6 +683,11 @@
       paneEvents.dispatchEvent(new Event("ganbaru:chat-stop-requested"));
       return;
     }
+    if (!event.defaultPrevented && isSidebarToggleShortcut(event)) {
+      event.preventDefault();
+      toggleRail();
+      return;
+    }
     if (isEditingTarget(event.target)) return;
     if (hasOnlyShortcutModifier(event) && event.key.toLowerCase() === "n") {
       event.preventDefault();
@@ -720,11 +712,6 @@
       const next = nextThreadIndex(index, chat.listedActiveChannels.length, event.key === "ArrowDown" ? "next" : "previous");
       const channel = chat.listedActiveChannels[next];
       if (channel) void chat.selectChannel(channel.id);
-      return;
-    }
-    if (hasOnlyShortcutModifier(event) && event.key.toLowerCase() === "b") {
-      event.preventDefault();
-      toggleRail();
       return;
     }
     if (hasOnlyShortcutModifier(event, { shift: true }) && event.key.toLowerCase() === "j") {
@@ -1164,7 +1151,7 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div bind:this={rootElement} class="chat-workspace @container/chat-shell relative grid h-full min-h-0 overflow-hidden" class:resizing-panels={resizingInspector || resizingReplyThread || resizingBottomPanel} class:panel-transitions-enabled={panelTransitionsEnabled} data-chat-workspace data-density={timelineDensity} data-layout={layout.variant} data-rail-presentation={layout.railPresentation} data-inspector-presentation={layout.inspectorPresentation} data-reply-thread-presentation={layout.replyThreadPresentation} data-active-surface={layout.activeSurface} data-rail-open={visibleRailOpen} data-rail-docked={railDocked} data-canvas-edge={!mobileShell} data-project-sidebar={projectHosted} data-reply-thread-tab={replyThreadTab} style={`container-type:inline-size;container-name:chat-shell;--chat-panel-transition-duration:${PANEL_TRANSITION_MS}ms;--chat-bottom-min-height:${MIN_BOTTOM_PANEL_HEIGHT}px;--chat-inspector-width:${displayedInspectorWidth}px;--chat-reply-thread-width:${displayedReplyThreadWidth}px;${canvasEdgeWidth === null ? "" : `--chat-canvas-edge-width:${canvasEdgeWidth}px;`}`}>
+<div bind:this={rootElement} class="chat-workspace @container/chat-shell relative grid h-full min-h-0 overflow-hidden" class:resizing-panels={resizingInspector || resizingReplyThread || resizingBottomPanel} class:panel-transitions-enabled={panelTransitionsEnabled} data-chat-workspace data-density={timelineDensity} data-layout={layout.variant} data-rail-presentation={layout.railPresentation} data-inspector-presentation={layout.inspectorPresentation} data-reply-thread-presentation={layout.replyThreadPresentation} data-active-surface={layout.activeSurface} data-rail-open={visibleRailOpen} data-rail-docked={railDocked} data-canvas-edge={!mobileShell} data-reply-thread-tab={replyThreadTab} style={`container-type:inline-size;container-name:chat-shell;--chat-panel-transition-duration:${PANEL_TRANSITION_MS}ms;--chat-bottom-min-height:${MIN_BOTTOM_PANEL_HEIGHT}px;--chat-inspector-width:${displayedInspectorWidth}px;--chat-reply-thread-width:${displayedReplyThreadWidth}px;${canvasEdgeWidth === null ? "" : `--chat-canvas-edge-width:${canvasEdgeWidth}px;`}`}>
   <div class="chat-canvas" aria-hidden="true"></div>
 {#if WorkspaceObserver}<WorkspaceObserver />{/if}
   <div class="sr-only" aria-live="polite" aria-atomic="true">{politeAnnouncement}</div>
@@ -1179,20 +1166,20 @@
     <ChatWorkspaceHeader
       bind:editingTitle={headerEditingTitle}
       explorerExpanded={layout.railPresentation === "column" && visibleRailOpen}
-      showRailButton={!projectHosted && layout.railPresentation === "sheet" && (railUsesMobilePanel || !visibleRailOpen)}
+      showRailButton={layout.railPresentation === "sheet" && (railUsesMobilePanel || !visibleRailOpen)}
       reserveGlobalActions={!chat.inspectorOpen && !threadColumnOpen}
       mobilePresentation={mobileShell}
       onOpenRail={openRail}
       trailingActions={mobileShell ? headerActions : undefined}
       projectViewSwitcher={mobileShell ? projectViewSwitcher : undefined}
+      projectViews={mobileShell ? undefined : projectViews}
     />
   </div>
   {#if railUsesMobilePanel}
     <ChatChannelRail presentation="panel" expanded={visibleRailOpen} showCollapsedStrip={false} onExpand={openRail} onCollapse={closeRail} />
   {:else}
-    <div bind:this={railShell} class="chat-rail-shell" class:closed={!visibleRailOpen} class:explorer-chrome={railDocked} role={railIsModal ? "dialog" : undefined} aria-modal={railIsModal ? "true" : undefined} aria-label={railIsModal ? t("chat.title") : undefined} onkeydown={(event) => { if (!projectHosted && layout.railPresentation === "sheet") handleRailKeydown(event); }}>
-      {#if projectSidebar && projectHosted}{@render projectSidebar(() => {})}{/if}
-      <ChatChannelRail presentation={layout.railPresentation} expanded={visibleRailOpen} showCollapsedStrip={!projectHosted && layout.railPresentation === "column"} onExpand={openRail} onCollapse={closeRail} />
+    <div bind:this={railShell} class="chat-rail-shell" class:closed={!visibleRailOpen} class:explorer-chrome={railDocked} role={railIsModal ? "dialog" : undefined} aria-modal={railIsModal ? "true" : undefined} aria-label={railIsModal ? t("chat.title") : undefined} onkeydown={(event) => { if (layout.railPresentation === "sheet") handleRailKeydown(event); }}>
+      <ChatChannelRail presentation={layout.railPresentation} expanded={visibleRailOpen} showCollapsedStrip={layout.railPresentation === "column"} onExpand={openRail} onCollapse={closeRail} />
     </div>
   {/if}
   <main class="main-shell relative flex min-w-0 flex-col">
@@ -1393,10 +1380,6 @@
   .chat-workspace[data-layout="minimum_recovery"] .chat-rail-shell, .chat-workspace[data-layout="minimum_recovery"] .chat-rail-shell.closed, .chat-workspace[data-layout="minimum_recovery"] .chat-inspector-shell.open { width: 100cqw; min-width: 0; box-shadow: none; }
   .chat-workspace[data-layout="minimum_recovery"] .chat-inspector-content-shell { width: 100cqw; }
   .chat-workspace[data-layout="minimum_recovery"][data-active-surface="rail"] .main-shell, .chat-workspace[data-layout="minimum_recovery"][data-active-surface="inspector"] .main-shell { display: none; }
-  /* A hosting Projects sidebar sizes its own column and stays docked at every width. */
-  .chat-workspace[data-project-sidebar="true"] { --chat-rail-column-width: auto; }
-  .chat-workspace[data-project-sidebar="true"] .chat-rail-shell, .chat-workspace[data-project-sidebar="true"] .chat-rail-shell.closed { position: relative; inset: auto; z-index: auto; grid-row: 1 / 5; width: auto; min-width: 0; box-shadow: none; transform: none; }
-  .chat-workspace[data-project-sidebar="true"][data-active-surface="rail"] .main-shell { display: flex; }
   /* A reply thread tab keeps the rail and channel header mounted for its channel's tab but shows only the thread, from the top edge. */
   .chat-workspace[data-reply-thread-tab="true"] { --chat-rail-column-width: 0px; }
   .chat-workspace[data-reply-thread-tab="true"] :is(.chat-primary-header, .chat-rail-shell) { display: none; }

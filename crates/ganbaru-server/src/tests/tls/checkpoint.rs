@@ -5,7 +5,7 @@
 use super::{Client, issue_token, refusal, start_relay};
 use crate::server::ConnectionLimits;
 use crate::tests::{access, admin, space_id};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_network::protocol::relay::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_PROTOCOL_VERSION, RelayCheckpointLocator,
     RelayCheckpointSecret, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
     encode_relay_bytes,

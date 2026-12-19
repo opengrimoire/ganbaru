@@ -7,17 +7,19 @@
 use super::super::provider_agents::{DeviceProviders, read_device_providers};
 use super::super::*;
 use crate::chat::revocation::drain_access_revocation_jobs;
-use ganbaru_chat::conversion::{channel_membership_key, membership_key};
 use ganbaru_chat::coordination::access::{APP_AGENT_SETTINGS_ID, resolve_agent_access};
 use ganbaru_chat::coordination::agent_settings::{
     agent_is_present, read_app_agent_settings, read_channel_agent_members,
     read_channel_agent_settings, read_channel_push_approvals, read_project_agent_settings,
 };
+use ganbaru_chat::derived_keys::{channel_membership_key, membership_key};
 use ganbaru_chat::sync_effects::{
     revoke_exceeding_authorizations, revoke_lapsed_push_approvals,
     revoke_lapsed_remembered_approvals,
 };
+use ganbaru_projects::agents::project_has_agent;
 use ganbaru_sync::domains::chat::MAX_INSTRUCTIONS_CHARS;
+use ganbaru_sync_contracts::chat_agents::published_agent_key;
 use sqlx::{SqliteConnection, SqlitePool};
 
 #[tauri::command]
@@ -243,7 +245,9 @@ pub async fn chat_add_channel_agent(
     )
     .await?;
     space_guard::require_shareable_member(home, &request.agent_id)?;
-    let conversation_id = channel_conversation_id(&pool, &request.channel_id).await?;
+    let channel = super::super::super::channels::read_channel(&pool, &request.channel_id).await?;
+    require_project_agent(&pool, &channel.project_id, &request.agent_id).await?;
+    let conversation_id = channel.conversation_id;
     let now = now_timestamp()?;
     let mut transaction = pool.begin().await.map_err(persistence_error)?;
     add_agent_to_conversation(
@@ -411,6 +415,50 @@ pub(in crate::chat::organization) async fn add_agent_to_conversation(
     .execute(&mut *connection)
     .await
     .map_err(persistence_error)?;
+    Ok(())
+}
+
+/// Refuses an agent that is not on the roster of project `project_id`, under its own id or the
+/// id it is published under in the project's space.
+async fn require_project_agent(
+    pool: &SqlitePool,
+    project_id: &str,
+    agent_id: &ChatParticipantId,
+) -> ChatResult<()> {
+    let roster_error = |error: String| ChatError::new(ChatErrorCode::Persistence, error, true);
+    let own = crate::projects::guard::own_person_id(pool)
+        .await
+        .map_err(roster_error)?;
+    let published = own
+        .as_deref()
+        .and_then(|own| published_agent_key(own, agent_id.as_str()));
+    let mut connection = pool.acquire().await.map_err(persistence_error)?;
+    for id in std::iter::once(agent_id.as_str().to_string()).chain(published) {
+        if project_has_agent(&mut connection, project_id, &id)
+            .await
+            .map_err(roster_error)?
+        {
+            return Ok(());
+        }
+    }
+    Err(ChatError::new(
+        ChatErrorCode::Permission,
+        "Add the agent to the project in Project settings first",
+        false,
+    ))
+}
+
+/// Revokes uncovered work after memberships outside Chat's own commands were removed, and stops
+/// the runs it revoked.
+pub(crate) async fn revoke_after_membership_removal(
+    app: &tauri::AppHandle,
+    pool: &SqlitePool,
+) -> ChatResult<()> {
+    let now = now_timestamp()?;
+    let mut transaction = pool.begin().await.map_err(persistence_error)?;
+    revoke_uncovered(&mut transaction, &now).await?;
+    transaction.commit().await.map_err(persistence_error)?;
+    drain_revocations(app, pool).await;
     Ok(())
 }
 

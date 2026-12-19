@@ -118,7 +118,10 @@ pub async fn update_data_source_table_view(
         data_source_id,
         database_id,
         Some(&view.id),
-        &NoteDataSourceViewWindowRequest::default(),
+        &NoteDataSourceViewWindowRequest {
+            people_names: update.people_names.clone(),
+            ..Default::default()
+        },
     )
     .await?;
     tx.commit()
@@ -193,6 +196,9 @@ pub async fn update_data_source_rows_property(
         "data source properties",
     )?)?;
     let property = schema_property(&schema, &update.property_id)?;
+    if property.property_type == "people" {
+        return Err("People properties are edited one row at a time".to_string());
+    }
     for page_id in &page_ids {
         write_row_property_tx(
             &mut tx,
@@ -369,8 +375,11 @@ async fn load_table_view_tx(
         &schema,
         &schema_properties,
         &filters,
-        &presentation,
-        group_property,
+        data_sources::layouts::table::presentation::CalculationLayout {
+            presentation: &presentation,
+            group_property,
+        },
+        &window_request.people_names,
     )
     .await?;
     let row_ids = window
@@ -884,10 +893,11 @@ pub(crate) fn property_value_from_edit(
         "multi_select" => edit_multi_option_payload(property, value)?,
         "relation" => data_sources::relations::canonical_relation_payload(value)?,
         "date" => edit_date_payload(value, previous_date)?,
+        "people" => data_sources::people::people_payload(value)?,
         "url" | "email" | "phone_number" => edit_nullable_text_payload(value, &property.name)?,
         "place" => edit_place_payload(value)?,
-        "files" | "people" | "created_time" | "created_by" | "last_edited_time"
-        | "last_edited_by" | "unique_id" | "rollup" | "formula" | "button" => {
+        "files" | "created_time" | "created_by" | "last_edited_time" | "last_edited_by"
+        | "unique_id" | "rollup" | "formula" | "button" => {
             return Err("this property is read-only in the table view".to_string());
         }
         other => return Err(format!("unsupported row property type: {other}")),
@@ -930,7 +940,8 @@ fn canonical_property_payload(property_type: &str, value: &Value) -> Result<Valu
                 ))
             }
         }
-        "multi_select" | "files" | "people" => {
+        "people" => data_sources::people::people_payload(value),
+        "multi_select" | "files" => {
             if value.is_array() {
                 Ok(value.clone())
             } else {

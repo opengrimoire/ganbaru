@@ -56,6 +56,9 @@ export interface ShareParent {
   foundable: boolean;
 }
 
+/** Where a new invite code goes: to the clipboard, or only into the list of codes, whose row copies it. */
+export type CodeDelivery = "copy" | "list";
+
 /**
  * A change the dialog asks for. Each is one command, or two for a first share, followed by a reload of the access
  * list. `share` on an invite or a code is the membership to found the scope with when it is not shared yet, and null
@@ -63,8 +66,11 @@ export interface ShareParent {
  */
 export type ShareRequest =
   | { kind: "invite"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null }
-  /** Issues a one-time invitation code at the level chosen in the invite row. */
-  | { kind: "issueCode"; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null }
+  /**
+   * Issues a one-time invitation code at the level chosen in the invite row. `delivery` copies it to the clipboard, or
+   * leaves it to the list of codes, where its row offers the copy.
+   */
+  | { kind: "issueCode"; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null; share: FirstShare | null; delivery: CodeDelivery }
   | { kind: "setLevel"; personKey: string; level: GrantableAccessLevel; accessEndsAt: UtcTimestamp | null }
   /** Carries the capabilities the person holds now, so a custom set is never rewritten to a preset. */
   | { kind: "setEndDate"; personKey: string; capabilities: readonly CollaborationCapability[]; accessEndsAt: UtcTimestamp | null }
@@ -74,10 +80,18 @@ export type ShareRequest =
   | { kind: "stopSharing" }
   /** Asks again for an earlier share inside a shared project to join it, after the project share left it out. */
   | { kind: "adoptEarlier"; share: ScopeRef }
+  /** Makes again a people change of this device that waited too long to be accepted, when it still fits the scope. */
+  | { kind: "sendAgain"; personKey: string }
   /** Reads the list again after a command already succeeded; never repeats the command. */
   | { kind: "reload" }
   /** Asks sync to run now and reads the list again, after sharing took too long to finish. */
   | { kind: "finishSharing" };
+
+/**
+ * How long a load or change runs before the controls it holds show as disabled. A change that ends sooner, as most do,
+ * leaves the rows it does not touch as they were instead of dimming them all for a moment.
+ */
+export const BUSY_REVEAL_DELAY_MS = 300;
 
 /** How long a share may stay finishing before the dialog says it didn't finish and offers a retry. */
 export const SHARE_FINISH_TIMEOUT_MS = 30_000;
@@ -208,6 +222,7 @@ export type RequestPlace =
   | { kind: "code" }
   | { kind: "stop" }
   | { kind: "list" }
+  | { kind: "lapsed"; personKey: string }
   | { kind: "finish" };
 
 /**
@@ -226,6 +241,8 @@ export function requestPlace(request: ShareRequest): RequestPlace {
       return { kind: "list" };
     case "finishSharing":
       return { kind: "finish" };
+    case "sendAgain":
+      return { kind: "lapsed", personKey: request.personKey };
     case "withdraw":
       return { kind: "row", key: `invitation:${request.invitationId}` };
     case "adoptEarlier":
@@ -241,7 +258,15 @@ export function requestPlace(request: ShareRequest): RequestPlace {
 /** Whether two places are the same, so a component can ask whether a spinner or error is its own. */
 export function samePlace(left: RequestPlace, right: RequestPlace): boolean {
   if (left.kind !== right.kind) return false;
-  return left.kind !== "row" || (right.kind === "row" && left.key === right.key);
+  if (left.kind === "row") return right.kind === "row" && left.key === right.key;
+  if (left.kind === "lapsed") return right.kind === "lapsed" && left.personKey === right.personKey;
+  return true;
+}
+
+/** Whether a ready dialog shows the finishing spinner, which must end in success, a stall, or a failure of its own. */
+export function showsFinishing(state: Extract<ShareState, { phase: "ready" }>): boolean {
+  if (state.access.sharing !== "pending" || state.result.kind === "finishStalled") return false;
+  return state.result.kind !== "failed" || requestPlace(state.result.request).kind !== "finish";
 }
 
 /** Whether the failure on screen can be retried; a refusal that would fail again offers only dismissal. */
@@ -463,8 +488,12 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
         return { phase: "loadFailed", target: state.target, token: state.token, error: event.error };
       }
       if (state.phase === "submitting" && state.token === event.token) {
-        const result: ShareResult = { kind: "failed", request: state.request, retry: event.retry ?? state.request, error: event.error };
-        return readyState(state.target, state.token, event.access ?? state.access, state.summary, withOutcome(choicesOf(state), event.earlier), result);
+        const access = event.access ?? state.access;
+        // A command that outran the share is answered by the finishing spinner: "not shared" would contradict it.
+        const result: ShareResult = event.error.code === "not_shared" && access.sharing === "pending"
+          ? { kind: "none" }
+          : { kind: "failed", request: state.request, retry: event.retry ?? state.request, error: event.error };
+        return readyState(state.target, state.token, access, state.summary, withOutcome(choicesOf(state), event.earlier), result);
       }
       return state;
     case "retry":
@@ -483,8 +512,7 @@ export function transition(state: ShareState, event: ShareEvent): ShareState {
         request: state.result.kind === "failed" ? state.result.retry : { kind: "finishSharing" },
       };
     case "finishStalled":
-      if (state.phase !== "ready" || state.token !== event.token || state.access.sharing !== "pending") return state;
-      if (state.result.kind !== "none") return state;
+      if (state.phase !== "ready" || state.token !== event.token || !showsFinishing(state)) return state;
       return { ...state, result: { kind: "finishStalled" } };
     case "dismissResult":
       if (state.phase !== "ready" || state.result.kind === "none") return state;

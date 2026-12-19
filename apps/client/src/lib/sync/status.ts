@@ -1,3 +1,4 @@
+import { Temporal } from "@js-temporal/polyfill";
 import type {
   SyncDegradedReason,
   SyncDeviceRef,
@@ -10,7 +11,9 @@ import type {
 import type { AppLocale } from "$lib/i18n/locales";
 import { formatDateTime, formatNumber, formatRelativeMinutes } from "$lib/i18n/formatters";
 import type { Translate, TranslationKey } from "$lib/i18n/translator.svelte";
+import { type DeviceNames, deviceNames } from "./device-names.svelte";
 import type { SyncPresentationRegistry } from "./presentation-registry";
+import type { ServerRole } from "./server-update";
 
 const MINUTE_MS = 60_000;
 const RELATIVE_LIMIT_MINUTES = 60;
@@ -92,10 +95,67 @@ export function canRequestSync(status: SyncStatusView): boolean {
  * @param device The device reference from the native side.
  * @param ownLabel Label for this device.
  * @param unknownLabel Label for a device whose name is unknown here.
+ * @param names Names the user gave their devices, which win over enrolled labels.
  */
-export function syncDeviceName(device: SyncDeviceRef, ownLabel: string, unknownLabel: string): string {
+export function syncDeviceName(
+  device: SyncDeviceRef,
+  ownLabel: string,
+  unknownLabel: string,
+  names: DeviceNames = deviceNames(),
+): string {
   if (device.ownDevice) return ownLabel;
-  return device.deviceLabel ?? unknownLabel;
+  return names[device.deviceId] ?? device.deviceLabel ?? unknownLabel;
+}
+
+/**
+ * The name a device shows to the other devices: the name the user gave it, else its enrolled label.
+ *
+ * @param device The device reference from the native side.
+ * @param names Names the user gave their devices.
+ */
+export function syncDeviceGivenName(device: SyncDeviceRef, names: DeviceNames = deviceNames()): string | null {
+  return names[device.deviceId] ?? device.deviceLabel;
+}
+
+/**
+ * The app version a device last reported: this device's own build, else the build the device reported to this one.
+ *
+ * @param status The sync status with the builds this device saw.
+ * @param device The device reference from the native side.
+ */
+export function syncDeviceVersion(status: SyncStatusView, device: SyncDeviceRef): string | null {
+  if (device.ownDevice) return status.builds.thisDevice?.appVersion ?? null;
+  return status.builds.devices.find((build) => build.device.deviceId === device.deviceId)?.appVersion ?? null;
+}
+
+/**
+ * When another device stopped answering this one, as its last contact in milliseconds, or null while it answers or
+ * nothing was heard from it since the app started. This device never counts.
+ *
+ * @param status The sync status with the builds and reachability this device saw.
+ * @param device The device reference from the native side.
+ */
+export function syncDeviceUnreachableSince(status: SyncStatusView, device: SyncDeviceRef): number | null {
+  if (device.ownDevice) return null;
+  const build = status.builds.devices.find((entry) => entry.device.deviceId === device.deviceId);
+  return build?.reachable === false ? build.observedAtMs : null;
+}
+
+/**
+ * Whether sync cannot reach any other device: this device is offline, or every other device it heard from since the
+ * app started stopped answering.
+ */
+export function syncCannotReachDevices(status: SyncStatusView): boolean {
+  if (status.state === "offline") return true;
+  if (status.state === "off" || status.paused) return false;
+  const known = status.builds.devices.filter((build) => !build.device.ownDevice && build.reachable !== null);
+  return known.length > 0 && known.every((build) => build.reachable === false);
+}
+
+/** Formats a time as `YYYY-MM-DD HH:MM` in this device's time zone. */
+export function syncShortTimestamp(ms: number, timeZone: string = Temporal.Now.timeZoneId()): string {
+  const time = Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(timeZone).toPlainDateTime();
+  return `${time.toPlainDate().toString()} ${time.toPlainTime().toString({ smallestUnit: "minute" })}`;
 }
 
 /**
@@ -112,20 +172,20 @@ export function syncClockAheadLines(t: Translate, status: SyncStatusView): strin
 }
 
 /**
- * Describes each linked device the coordinator does not count toward stability, keyed by
+ * Describes each enrolled device the coordinator does not count toward stability, keyed by
  * device id: a dormant device that will need a fresh copy of the vault, or one that must be
- * linked again.
+ * added again.
  */
 export function syncUncountedDeviceLines(t: Translate, status: SyncStatusView): { deviceId: string; line: string }[] {
   return status.uncountedDevices.map(({ device, standing }) => {
     const name = syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"));
-    const line = standing === "dormant" ? t("sync.uncounted.dormant", name) : t("sync.uncounted.relinkRequired", name);
+    const line = standing === "dormant" ? t("sync.uncounted.dormant", name) : t("sync.uncounted.addAgainRequired", name);
     return { deviceId: device.deviceId, line };
   });
 }
 
 /**
- * Describes when each linked device last acknowledged, keyed by device id, with the time the
+ * Describes when each enrolled device last acknowledged, keyed by device id, with the time the
  * coordinator stored that acknowledgement. Empty away from the coordinator.
  */
 export function syncDeviceAcknowledgementLines(
@@ -141,6 +201,125 @@ export function syncDeviceAcknowledgementLines(
       : t("sync.acknowledgement.last", name, formatSyncTime(t, locale, lastAcknowledgedAtMs, nowMs));
     return { deviceId: device.deviceId, line };
   });
+}
+
+/** The status error codes a version gap reports, which the version lines already explain. */
+const VERSION_ERROR_CODES: readonly SyncErrorCode[] = ["serverNeedsUpdate", "deviceNeedsUpdate"];
+
+/** Whether `code` reports a version gap that {@link syncVersionLines} explains. */
+export function isSyncVersionErrorCode(code: SyncErrorCode | null): boolean {
+  return code !== null && VERSION_ERROR_CODES.includes(code);
+}
+
+/** Whether any side of sync needs an update, which the sync button marks with a warning. */
+export function syncHasVersionProblem(status: SyncStatusView): boolean {
+  const versions = status.versions;
+  return (
+    versions.thisDevice.length > 0 ||
+    versions.olderDevices.length > 0 ||
+    versions.serverNeedsUpdate ||
+    versions.relayNeedsUpdate
+  );
+}
+
+/**
+ * Names who needs an update in one short headline, this device first, or `null` without a version problem.
+ */
+export function syncVersionHeadline(t: Translate, status: SyncStatusView): string | null {
+  const versions = status.versions;
+  if (versions.thisDevice.length > 0) return t("sync.versions.thisDevice");
+  const [device, ...others] = versions.olderDevices;
+  if (device !== undefined) {
+    return others.length > 0
+      ? t("sync.versions.devices")
+      : t("sync.versions.device", syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice")));
+  }
+  if (versions.serverNeedsUpdate) return t("sync.versions.server");
+  if (versions.relayNeedsUpdate) return t("sync.versions.relay");
+  return null;
+}
+
+/** One version problem in a sentence, naming the self-hosted server it asks to update, if any. */
+export interface SyncVersionLine {
+  text: string;
+  /** The server that needs an update, whose steps can be shown, or null when a device does. */
+  server: ServerRole | null;
+}
+
+/**
+ * Explains each version problem in one sentence. Held operations are left to {@link syncHeldLines}, which counts them.
+ */
+export function syncVersionLines(t: Translate, status: SyncStatusView): SyncVersionLine[] {
+  const versions = status.versions;
+  const deviceLine = (text: string): SyncVersionLine => ({ text, server: null });
+  const lines = versions.thisDevice
+    .filter((source) => source !== "heldOperations")
+    .map((source) => deviceLine(t(`sync.versions.newer.${source}`)));
+  for (const device of versions.olderDevices) {
+    lines.push(
+      deviceLine(
+        t("sync.versions.olderDevice", syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"))),
+      ),
+    );
+  }
+  if (versions.serverNeedsUpdate) lines.push({ text: t("sync.versions.olderServer"), server: "anchor" });
+  if (versions.relayNeedsUpdate) lines.push({ text: t("sync.versions.olderRelay"), server: "relay" });
+  return lines;
+}
+
+/** One sync warning as the sync control lists it: who or what is affected, then what happened, with counts. */
+export interface SyncWarning {
+  key: string;
+  title: string;
+  detail: string;
+}
+
+/**
+ * Lists the sync warnings the sync control shows: version problems, this device first, then held changes, which
+ * carry their counts.
+ */
+export function syncWarnings(t: Translate, status: SyncStatusView): SyncWarning[] {
+  const versions = status.versions;
+  const thisDevice = t("sync.warnings.updateNeeded");
+  const warnings: SyncWarning[] = versions.thisDevice
+    .filter((source) => source !== "heldOperations")
+    .map((source) => ({ key: `newer-${source}`, title: thisDevice, detail: t(`sync.warnings.newer.${source}`) }));
+  if (status.held.newerFormat > 0) {
+    warnings.push({ key: "held-format", title: thisDevice, detail: t("sync.heldNewerFormat", status.held.newerFormat) });
+  }
+  if (status.held.newerManifest > 0) {
+    warnings.push({
+      key: "held-manifest",
+      title: thisDevice,
+      detail: t("sync.warnings.heldNewerManifest", status.held.newerManifest),
+    });
+  }
+  for (const device of versions.olderDevices) {
+    const name = syncDeviceName(device, t("sync.recovery.thisDevice"), t("sync.recovery.otherDevice"));
+    warnings.push({ key: `older-${device.deviceId}`, title: t("sync.warnings.deviceUpdateNeeded", name), detail: t("sync.warnings.older") });
+  }
+  if (versions.serverNeedsUpdate) {
+    warnings.push({ key: "older-server", title: t("sync.warnings.serverUpdateNeeded"), detail: t("sync.warnings.older") });
+  }
+  if (versions.relayNeedsUpdate) {
+    warnings.push({ key: "older-relay", title: t("sync.warnings.relayUpdateNeeded"), detail: t("sync.warnings.older") });
+  }
+  if (status.held.invalid > 0) {
+    warnings.push({ key: "held-invalid", title: t("sync.warnings.invalid"), detail: t("sync.heldInvalid", status.held.invalid) });
+  }
+  return warnings;
+}
+
+/**
+ * Labels the service state, naming who needs an update instead of a bare offline or error when a version gap is
+ * the cause.
+ */
+export function syncHeadline(t: Translate, status: SyncStatusView): string {
+  if (status.state === "offline" || status.state === "error") {
+    const headline = syncVersionHeadline(t, status);
+    if (headline !== null) return headline;
+  }
+  return syncStateLabel(t, status.state);
 }
 
 /** Labels the service state. */
@@ -247,6 +426,7 @@ export const SYNC_ERROR_MESSAGE_KEYS = {
   bootstrapRequired: "sync.bootstrapRequired",
   coordinatorRemoved: "sync.coordinatorRemoved",
   serverNeedsUpdate: "sync.server.errors.serverNeedsUpdate",
+  deviceNeedsUpdate: "sync.deviceNeedsUpdate",
   forkClaimUnproven: "sync.forkClaimUnproven",
 } as const satisfies Record<SyncErrorCode, TranslationKey>;
 

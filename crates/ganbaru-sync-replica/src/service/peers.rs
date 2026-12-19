@@ -14,12 +14,12 @@ use crate::quarantine::PullSkips;
 use crate::quarantine::Quarantine;
 use crate::records::{RecordExchange, RecordLink};
 use crate::writer::SyncFiles;
-use ganbaru_handoff::pairing::{CoordinatorPin, PairingManager};
-use ganbaru_handoff::protocol::MemberEndpoint;
-use ganbaru_handoff::protocol::{MAX_COORDINATOR_ENDPOINTS, MAX_MEMBER_ENDPOINTS};
 use ganbaru_sync::local;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
-use ganbaru_sync_contracts::{DeviceKind, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_contracts::{DeviceKind, OlderSide, SpaceId, VersionVector, WriterId};
+use ganbaru_sync_network::pairing::{CoordinatorPin, PairingManager};
+use ganbaru_sync_network::protocol::MemberEndpoint;
+use ganbaru_sync_network::protocol::{MAX_COORDINATOR_ENDPOINTS, MAX_MEMBER_ENDPOINTS};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -79,7 +79,7 @@ pub async fn selected_authorization<H: SyncHost>(
         .acquire()
         .await
         .map_err(|error| format!("acquire sync connection: {error}"))?;
-    let Some(ctx) = local::space_context(&mut conn, &vault_id)
+    let Some(ctx) = local::initialized_space_context(&mut conn, &vault_id)
         .await
         .map_err(|error| format!("read sync space: {error}"))?
     else {
@@ -131,13 +131,17 @@ struct SharedAuthorization {
     space: SpaceId,
     view: AuthorizationView,
     departing: Vec<String>,
+    /// Whether the space binds a member child space that `own_device_id` anchors.
+    anchors_child: bool,
 }
 
-/// The selected authorization state of each shared space the active vault holds. A shared
-/// space without a selected log is left out, since it enrolls no device yet.
+/// The selected authorization state of each shared space the active vault holds, and whether
+/// it binds a member child space `own_device_id` anchors. A shared space without a selected
+/// log is left out, since it enrolls no device yet.
 async fn shared_authorizations<H: SyncHost>(
     host: &H,
     vault_id: &str,
+    own_device_id: &str,
 ) -> Result<Vec<SharedAuthorization>, String> {
     let pool = host.connect_for_sync().await?;
     let mut conn = pool
@@ -160,10 +164,16 @@ async fn shared_authorizations<H: SyncHost>(
                 .pending_removal_devices(&mut conn, ctx)
                 .await
                 .map_err(|error| format!("read the pending sync removal: {error}"))?;
+            let anchors_child = local::bound_children(&mut conn, ctx.space)
+                .await
+                .map_err(|error| format!("read the children of a shared space: {error}"))?
+                .iter()
+                .any(|child| child.anchor_device_id.as_deref() == Some(own_device_id));
             views.push(SharedAuthorization {
                 space: ctx.space,
                 view,
                 departing,
+                anchors_child,
             });
         }
     }
@@ -183,29 +193,47 @@ pub async fn member_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmi
     let admission =
         MemberAdmission::new(&vault_id, &view, quarantined.devices()).served_by(&own_device_id);
     Ok(Some(
-        shared_authorizations(host, &vault_id).await?.iter().fold(
-            admission,
-            |admission, shared| {
-                admission
+        shared_authorizations(host, &vault_id, &own_device_id)
+            .await?
+            .iter()
+            .fold(admission, |admission, shared| {
+                let admission = admission
                     .with_space(shared.space, &shared.view)
-                    .with_departing(shared.space, &shared.departing)
-            },
-        ),
+                    .with_departing(shared.space, &shared.departing);
+                if shared.anchors_child {
+                    admission.anchoring_child_of(shared.space)
+                } else {
+                    admission
+                }
+            }),
     ))
 }
 
 #[cfg(desktop)]
-/// Admission from the selected log alone, for the coordinator listener, which applies the
-/// quarantine through its own list with a last-known fallback. `None` while sync does not run
-/// there.
+/// Admission from the selected logs alone, for the coordinator listener, which applies the
+/// quarantine through its own list with a last-known fallback. The shared spaces let other
+/// people's devices reach the spaces that enrolled them. `None` while sync does not run there.
 pub async fn log_admission<H: SyncHost>(host: &H) -> Result<Option<MemberAdmission>, String> {
     let Some((vault_id, view)) = selected_authorization(host).await? else {
         return Ok(None);
     };
     let own_device_id = host.pairing().device_id()?;
+    let admission =
+        MemberAdmission::new(&vault_id, &view, &BTreeSet::new()).served_by(&own_device_id);
     Ok(Some(
-        MemberAdmission::new(&vault_id, &view, &std::collections::BTreeSet::new())
-            .served_by(&own_device_id),
+        shared_authorizations(host, &vault_id, &own_device_id)
+            .await?
+            .iter()
+            .fold(admission, |admission, shared| {
+                let admission = admission
+                    .with_space(shared.space, &shared.view)
+                    .with_departing(shared.space, &shared.departing);
+                if shared.anchors_child {
+                    admission.anchoring_child_of(shared.space)
+                } else {
+                    admission
+                }
+            }),
     ))
 }
 
@@ -292,6 +320,12 @@ pub struct MemberPassOutcome {
     /// What this device knows after a complete exchange with that anchor, which a long poll to
     /// it starts from while the coordinator is away.
     pub anchor_known: Option<VersionVector>,
+    /// Members that refused the exchange over a protocol version, with the older side.
+    pub version_gaps: Vec<(String, OlderSide)>,
+    /// Builds the members that answered reported running, by device id.
+    pub builds: Vec<(String, ganbaru_sync_network::protocol::PeerBuild)>,
+    /// Whether each dialed member answered, even when it then refused the exchange.
+    pub reach: Vec<(String, bool)>,
 }
 
 /// Exchanges with the members the pass plan picks, at most the device kind's limit at once.
@@ -386,6 +420,8 @@ pub async fn exchange_with_members<H: SyncHost>(
             Some((peer, fingerprint))
         })
         .collect();
+    let own_build = pass.host.build();
+    let own_build = own_build.as_ref();
     let dialer = pass.host.dialer();
     let transport = |peer: &PlannedPeer, fingerprint: &str| MemberTransport {
         manager: pass.manager.clone(),
@@ -414,6 +450,7 @@ pub async fn exchange_with_members<H: SyncHost>(
                     state: pass.records,
                     peer: &peer.device_id,
                 }),
+                build: own_build,
             };
             (peer.device_id.clone(), session.exchange().await)
         }
@@ -422,9 +459,17 @@ pub async fn exchange_with_members<H: SyncHost>(
     let mut reported = Vec::new();
     let mut anchor_answered = false;
     for (device_id, result) in join_all(exchanges.collect()).await {
+        let answered = match &result {
+            Ok(_) => true,
+            Err(error) => ganbaru_sync_network::protocol::version_refusal(error).is_some(),
+        };
+        outcome.reach.push((device_id.clone(), answered));
         match result {
             Ok(Exchange::Done(done)) => {
                 outcome.pulled += done.pulled;
+                if let Some(build) = &done.peer_build {
+                    outcome.builds.push((device_id.clone(), build.clone()));
+                }
                 if device_id == view.anchor_device_id {
                     anchor_answered = true;
                     record_direct_anchor_marks(
@@ -457,7 +502,12 @@ pub async fn exchange_with_members<H: SyncHost>(
                 fork.writer.to_hex(),
                 fork.keep_through
             ),
-            Err(error) => eprintln!("sync: exchange with member {device_id}: {error}"),
+            Err(error) => {
+                if let Some(side) = ganbaru_sync_network::protocol::version_refusal(&error) {
+                    outcome.version_gaps.push((device_id.clone(), side));
+                }
+                eprintln!("sync: exchange with member {device_id}: {error}");
+            }
         }
     }
     if anchor_answered {
@@ -511,7 +561,7 @@ pub(super) async fn record_direct_anchor_marks(
 /// How a pass reaches the anchor its pin names.
 #[derive(Debug, PartialEq, Eq)]
 struct AnchorDial {
-    /// Handoff device id of the anchor.
+    /// Device id of the anchor.
     device_id: String,
     /// The certificate fingerprint every dial to the anchor pins.
     fingerprint: String,
@@ -525,7 +575,7 @@ struct AnchorDial {
 /// book after a handover. The coordinator pin is only read, so a handover never changes it.
 fn anchor_dial(
     anchor: &AnchorPin,
-    pin: &ganbaru_handoff::pairing::CoordinatorPin,
+    pin: &ganbaru_sync_network::pairing::CoordinatorPin,
     known: &PeerEndpoints,
 ) -> AnchorDial {
     let anchor_is_coordinator = anchor.device_id == pin.device_id;
@@ -599,7 +649,7 @@ where
 
 /// The member desktops a device may take a vault copy from after the coordinator it enrolled
 /// with, from the selected log of the active vault `vault_id`. Empty while the active vault is
-/// another one or sync does not run there, as on a first link: without the log no other
+/// another one or sync does not run there, as on a first enrollment: without the log no other
 /// device's certificate is known, so the coordinator is the only source.
 pub async fn bootstrap_members<H: SyncHost>(
     host: &H,
@@ -630,7 +680,7 @@ pub async fn bootstrap_members<H: SyncHost>(
 
 /// Whether a vault copy may come from the coordinator this device enrolled with, see
 /// [`coordinator_allowed`]. `pinned_charter` is the hash of the charter the coordinator pin
-/// holds. Without a selected log of `vault_id`, as on a first link, the coordinator stays a
+/// holds. Without a selected log of `vault_id`, as on a first enrollment, the coordinator stays a
 /// source.
 pub async fn bootstrap_coordinator_allowed<H: SyncHost>(
     host: &H,
@@ -685,7 +735,7 @@ fn server_source(
 }
 
 /// Whether the selected log names a server as the anchor. A coordinator that handed the anchor
-/// to a server reaches it directly, so it takes the anchor back as a linked desktop does.
+/// to a server reaches it directly, so it takes the anchor back as an enrolled desktop does.
 pub(super) fn anchored_by_server(view: &AuthorizationView) -> bool {
     view.devices.iter().any(|device| {
         device.device_id == view.anchor_device_id && device.kind == DeviceKind::Server
@@ -775,7 +825,7 @@ impl BundleSource {
     }
 }
 
-/// Where a linked device reads the live execution of a Chat work assignment from.
+/// Where an enrolled device reads the live execution of a Chat work assignment from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatLiveTarget {
     /// The executing desktop is the coordinator this device is pinned to.
@@ -830,7 +880,7 @@ pub fn chat_live_target(
 
 /// The active vault and where to read the live execution `executing_device_id` runs, see
 /// [`chat_live_target`]. `None` while sync does not run in the active vault, or when this device
-/// is linked to a coordinator of another vault.
+/// syncs through a coordinator of another vault.
 pub async fn chat_live_target_of<H: SyncHost>(
     host: &H,
     executing_device_id: &str,
@@ -867,10 +917,10 @@ mod tests {
     };
     use crate::peers::anchor_pin::AnchorPin;
     use crate::peers::book::PeerEndpoints;
-    use ganbaru_handoff::pairing::CoordinatorPin;
     use ganbaru_sync::EnrolledDevice;
     use ganbaru_sync_contracts::authorization::{Server, ServerMode};
     use ganbaru_sync_contracts::{AdminPublicKey, DevicePublicKey, DeviceRole};
+    use ganbaru_sync_network::pairing::CoordinatorPin;
 
     fn anchor(device_id: &str, fingerprint: char) -> AnchorPin {
         AnchorPin {
@@ -912,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn a_handover_reaches_the_new_anchor_through_the_peer_book_without_relinking() {
+    fn a_handover_reaches_the_new_anchor_through_the_peer_book_without_re_enrolling() {
         let pin = pin();
         let mut known = PeerEndpoints::default();
         known.observe(
@@ -930,7 +980,7 @@ mod tests {
                 endpoints: vec!["192.168.1.30:43821".to_string()],
             }
         );
-        // The pin stays as linked: same coordinator.
+        // The pin stays as enrolled: same coordinator.
         assert_eq!(pin.device_id, "device-old-anchor");
         // Until a member reports the new anchor, it has no endpoints to dial.
         let unknown = anchor_dial(
@@ -975,6 +1025,7 @@ mod tests {
             recovery_admin_key: AdminPublicKey::from_bytes([9; 32]),
             kit_admin_key: AdminPublicKey::from_bytes([9; 32]),
             retired_admin_keys: BTreeSet::new(),
+            offered_admin_keys: BTreeSet::new(),
             devices: vec![
                 enrolled("device-coordinator", 1, DeviceKind::Desktop, false),
                 enrolled("device-self", 2, DeviceKind::Mobile, false),

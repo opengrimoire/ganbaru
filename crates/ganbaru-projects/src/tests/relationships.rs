@@ -50,7 +50,7 @@ fn task_tag_link_rejects_tags_from_another_project() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-b', 'Project B', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
+            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
         )
         .execute(&pool)
         .await
@@ -204,7 +204,7 @@ fn forgetting_event_activity_before_a_project_share_keeps_the_other_history() {
         insert_project_graph_fixture(&pool).await;
         insert_dentist_event(&pool).await;
         sqlx::raw_sql(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-b', 'Project B', 'lucide:folder');
+            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B');
              INSERT INTO project_sections (id, project_id, name, order_key)
              VALUES ('section-b', 'project-b', 'General', 'a1');
              INSERT INTO project_statuses (id, project_id, name, category, order_key, terminal)
@@ -335,7 +335,7 @@ fn task_event_link_rejects_event_from_another_project() {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-b', 'Project B', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
+            "INSERT INTO projects (id, name) VALUES ('project-b', 'Project B'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-b', 'group-a', 'a2')",
         )
         .execute(&pool)
         .await

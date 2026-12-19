@@ -602,9 +602,10 @@ fn native_render_window_flags_events_whose_resolved_music_plays() {
         let pool = pool().await;
         sqlx::raw_sql("INSERT INTO calendar_events(id, title, start_time, end_time, timezone, calendar_id)
             VALUES('quiet', 'Quiet', '2024-03-09T16:00:00Z', '2024-03-09T17:00:00Z', 'UTC', 'native-calendar');
+            INSERT INTO music_playlists(id, name, order_key, created_at_ms, updated_at_ms) VALUES('native-playlist', 'Focus', 'a0', 1, 1);
             INSERT INTO music_context_assignments(owner_kind, owner_id, phase, behavior, playlist_id, provenance_kind, updated_at_ms, sync_key)
-            VALUES('event-snapshot', 'series', 'focus', 'play-automatically', 'playlist-default-start-of-day', 'copied-project', 1, lower(hex(randomblob(16)))),
-                  ('event-snapshot', 'quiet', 'focus', 'play-automatically', 'playlist-default-start-of-day', 'copied-project', 1, lower(hex(randomblob(16)))),
+            VALUES('event-snapshot', 'series', 'focus', 'play-automatically', 'native-playlist', 'copied-project', 1, lower(hex(randomblob(16)))),
+                  ('event-snapshot', 'quiet', 'focus', 'play-automatically', 'native-playlist', 'copied-project', 1, lower(hex(randomblob(16)))),
                   ('event-override', 'quiet', 'focus', 'pause-music', NULL, 'explicit', 1, lower(hex(randomblob(16))));")
             .execute(&pool).await.unwrap();
         let window = window("2024-03-09", "2024-03-09");
@@ -628,5 +629,372 @@ fn native_render_window_flags_events_whose_resolved_music_plays() {
                 .iter()
                 .all(|event| event.has_music_playlist == 0)
         );
+    });
+}
+
+#[test]
+fn recurring_window_sends_each_template_once_and_refers_to_it_by_position() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("
+            WITH RECURSIVE n(value) AS (VALUES(1) UNION ALL SELECT value+1 FROM n WHERE value<30)
+            INSERT INTO calendar_events(id, title, start_time, end_time, timezone, calendar_id, rrule)
+            SELECT printf('6f1c2b7e-40d3-4c55-9a10-%012d', value), 'Daily series', '2024-03-01T15:00:00Z', '2024-03-01T15:30:00Z',
+                   'UTC', 'native-calendar', 'FREQ=DAILY' FROM n;
+            INSERT INTO calendar_event_overrides(id, parent_event_id, recurrence_id, title)
+            VALUES('renamed', 'series', '2024-03-10T13:00:00Z', 'Renamed');")
+            .execute(&pool).await.unwrap();
+        let result = snapshot(&pool, &window("2024-03-09", "2024-03-15"), false).await;
+        let value = serde_json::to_value(&result).unwrap();
+        let rows = value["occurrences"].as_array().unwrap();
+        assert_eq!(rows.len(), result.occurrences.len());
+        for (row, occurrence) in rows.iter().zip(&result.occurrences) {
+            let template =
+                value["events"][usize::try_from(row[0].as_u64().unwrap()).unwrap()]["id"]
+                    .as_str()
+                    .unwrap();
+            let date = row[2].as_str().unwrap();
+            let id = if row[1] == 1 {
+                template.to_owned()
+            } else {
+                format!("{template}::{date}")
+            };
+            assert_eq!(template, occurrence.template_id);
+            assert_eq!(id, occurrence.id);
+            assert_eq!(date, occurrence.recurrence_date);
+            assert_eq!(row[3], occurrence.start_time);
+            assert_eq!(row[4], occurrence.end_time);
+            let override_id = row[5]
+                .as_u64()
+                .map(|index| &value["overrides"][usize::try_from(index).unwrap()]["id"]);
+            assert_eq!(
+                override_id.and_then(serde_json::Value::as_str),
+                occurrence.override_id.as_deref()
+            );
+        }
+        // What the same occurrences cost as records that repeat their template's identity.
+        let repeated: Vec<_> = result
+            .occurrences
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "template_id": row.template_id, "id": row.id,
+                    "recurring_parent_id": row.recurring_parent_id,
+                    "recurrence_date": row.recurrence_date, "start_time": row.start_time,
+                    "end_time": row.end_time, "override_id": row.override_id,
+                })
+            })
+            .collect();
+        let repeated = serde_json::to_vec(&repeated).unwrap().len();
+        let sent = serde_json::to_vec(rows).unwrap().len();
+        println!(
+            "{} occurrences: {repeated} bytes repeated, {sent} bytes sent",
+            rows.len()
+        );
+        assert!(sent * 3 < repeated, "{sent} of {repeated} bytes");
+    });
+}
+
+#[test]
+fn window_refuses_to_send_an_occurrence_the_frontend_would_misidentify() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        let window = window("2024-03-09", "2024-03-15");
+        for corrupt in [
+            (|row: &mut NativeOccurrence| row.id = "other".into()) as fn(&mut NativeOccurrence),
+            |row| row.template_id = "other".into(),
+            |row| row.recurring_parent_id = Some("other".into()),
+            |row| row.override_id = Some("other".into()),
+        ] {
+            let mut result = snapshot(&pool, &window, false).await;
+            assert!(serde_json::to_value(&result).is_ok());
+            corrupt(&mut result.occurrences[1]);
+            assert!(serde_json::to_value(&result).is_err());
+        }
+    });
+}
+
+/// The template selection before it read through indexes, kept to prove the indexed form selects
+/// the same templates.
+const UNINDEXED_SELECTED_SOURCE_SQL: &str = r#"
+    FROM calendar_events ce
+    LEFT JOIN calendar_event_pomodoro_configs pc ON pc.event_id = ce.id
+    LEFT JOIN calendar_event_pomodoro_config_count_rhythms pcc ON pcc.event_id = ce.id
+    WHERE (json_extract(?1, '$.purpose') <> 'focus' OR pc.event_id IS NOT NULL)
+    AND (json_extract(?1, '$.purpose') <> 'music' OR
+         (pc.event_id IS NULL AND ce.all_day = 0 AND ce.status <> 'cancelled'))
+    AND (json_extract(?1, '$.purpose') <> 'notifications' OR EXISTS (
+      SELECT 1 FROM calendar_event_notifications n WHERE n.event_id = ce.id
+    )) AND (
+      (ce.rrule IS NOT NULL AND ce.rrule <> '')
+      OR EXISTS (SELECT 1 FROM calendar_event_rdates r WHERE r.event_id = ce.id)
+      OR EXISTS (SELECT 1 FROM calendar_event_overrides o WHERE o.parent_event_id = ce.id)
+      OR (ce.all_day = 1 AND substr(ce.end_time, 1, 10) >= json_extract(?1, '$.start_date')
+          AND substr(ce.start_time, 1, 10) <= json_extract(?1, '$.end_date'))
+      OR (ce.all_day <> 1
+          AND julianday(ce.end_time) >= julianday(json_extract(?1, '$.start_utc'))
+              + json_extract(?1, '$.minimum_home_offset_days')
+          AND julianday(ce.start_time) < julianday(json_extract(?1, '$.end_exclusive_utc'))
+              + json_extract(?1, '$.maximum_home_offset_days'))
+    )
+"#;
+
+async fn selected_ids(pool: &SqlitePool, source: &str, selection: &str) -> Vec<String> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT ce.id {source} ORDER BY ce.id"
+    )))
+    .bind(selection)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn indexed_selection_matches_the_unindexed_one_on_zone_and_all_day_edges() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("INSERT INTO calendar_events(id, title, start_time, end_time, timezone, calendar_id, all_day, rrule, status)
+            VALUES ('utc-inside', '', '2024-06-12T10:00:00Z', '2024-06-12T11:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('offset-edge', '', '2024-06-10T23:30:00-11:00', '2024-06-11T00:30:00-11:00', 'Pacific/Pago_Pago', 'native-calendar', 0, '', 'confirmed'),
+                   ('label-east', '', '2024-06-17 00:15', '2024-06-17 00:45', 'Pacific/Kiritimati', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('label-west', '', '2024-06-09 23:00', '2024-06-09 23:30', 'America/Adak', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('long-span', '', '2024-01-01T00:00:00Z', '2024-12-31T00:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'cancelled'),
+                   ('far-past', '', '2023-01-01T09:00:00Z', '2023-01-01T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('far-future', '', '2025-06-12T09:00:00Z', '2025-06-12T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('ends-at-start', '', '2024-06-09T22:00:00Z', '2024-06-10T00:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('day-inside', '', '2024-06-12', '2024-06-13', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-before', '', '2024-06-08', '2024-06-09', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-ends-on-start', '', '2024-06-09', '2024-06-10', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-starts-on-end', '', '2024-06-16', '2024-06-17', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-span', '', '2024-05-01', '2024-07-01', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('day-after', '', '2024-06-18', '2024-06-19', 'UTC', 'native-calendar', 1, NULL, 'confirmed'),
+                   ('ruled-far', '', '2020-01-01T09:00:00Z', '2020-01-01T10:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=WEEKLY', 'confirmed'),
+                   ('rdate-only', '', '2020-01-01T09:00:00Z', '2020-01-01T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('override-only', '', '2020-01-01', '2020-01-02', 'UTC', 'native-calendar', 1, '', 'confirmed'),
+                   ('focus-inside', '', '2024-06-13T09:00:00Z', '2024-06-13T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+                   ('noticed-inside', '', '2024-06-14T09:00:00Z', '2024-06-14T10:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed');
+            INSERT INTO calendar_event_rdates(event_id, occurrence_start, id) VALUES ('rdate-only', '2024-06-12T09:00:00Z', 'rdate-1');
+            INSERT INTO calendar_event_overrides(parent_event_id, recurrence_id, id, start_time, end_time)
+                VALUES ('override-only', '2020-01-01', 'override-1', '2024-06-12', '2024-06-13');
+            INSERT INTO calendar_event_pomodoro_configs(event_id, rhythm_kind, rhythm_source)
+                VALUES ('focus-inside', 'count', 'custom'), ('ruled-far', 'count', 'custom');
+            INSERT INTO calendar_event_notifications(id, event_id, offset_minutes)
+                VALUES ('notice-1', 'noticed-inside', 10), ('notice-2', 'day-inside', 0);")
+            .execute(&pool).await.unwrap();
+        let mut selected_total = 0;
+        for (start, end) in [
+            ("2024-06-10", "2024-06-16"),
+            ("2024-06-01", "2024-06-30"),
+            ("2019-12-31", "2020-01-01"),
+        ] {
+            let window = window(start, end);
+            for purpose in [
+                WindowPurpose::Render,
+                WindowPurpose::Focus,
+                WindowPurpose::Notifications,
+                WindowPurpose::Music,
+            ] {
+                let selection = selection(&window, purpose).unwrap();
+                let indexed = selected_ids(&pool, SELECTED_SOURCE_SQL, &selection).await;
+                let unindexed =
+                    selected_ids(&pool, UNINDEXED_SELECTED_SOURCE_SQL, &selection).await;
+                assert_eq!(indexed, unindexed, "{start}..{end} {selection}");
+                selected_total += indexed.len();
+            }
+        }
+        // The fixtures exercise selection: windows select most templates, not none.
+        assert!(selected_total > 30, "{selected_total}");
+        pool.close().await;
+    });
+}
+
+#[test]
+fn window_selection_reaches_events_only_through_indexes() {
+    use ganbaru_db::test_support::plan_guard;
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        plan_guard::clear_statistics(&pool).await.unwrap();
+        let sql = admission_sql();
+        let plan = plan_guard::explain(&pool, &sql).await.unwrap();
+        let scans: Vec<String> =
+            plan_guard::growing_scans(&sql, &[], &plan, plan_guard::GROWING_TABLES)
+                .into_iter()
+                .map(|scan| scan.detail)
+                .collect();
+        // Recurring templates, recurrence dates, and overrides are always selected; each of
+        // these reads only an index whose size follows recurrence, not every event.
+        assert_eq!(
+            scans,
+            [
+                "SCAN calendar_events USING INDEX idx_calendar_events_recurring",
+                "SCAN calendar_event_rdates USING COVERING INDEX sqlite_autoindex_calendar_event_rdates_1",
+                "SCAN calendar_event_overrides USING COVERING INDEX sqlite_autoindex_calendar_event_overrides_1",
+            ],
+            "{plan:#?}"
+        );
+        pool.close().await;
+    });
+}
+
+/// The deliveries the Android scheduler builds from a window, as `buildNativeCalendarNotifications` does before
+/// its cap: `(fire time, occurrence id)` for each distinct offset of each occurrence that is not cancelled.
+fn scheduler_deliveries(result: &NativeCalendarWindow, now_ms: i64) -> Vec<(i64, String)> {
+    let mut deliveries = Vec::new();
+    for occurrence in &result.occurrences {
+        let event = result
+            .events
+            .iter()
+            .find(|event| event.id == occurrence.template_id)
+            .unwrap();
+        let status = occurrence
+            .override_id
+            .as_deref()
+            .and_then(|id| result.overrides.iter().find(|row| row.id == id))
+            .and_then(|row| row.status.as_deref())
+            .unwrap_or(&event.status);
+        let Some(text) = event.notifications.as_deref() else {
+            continue;
+        };
+        if status == "cancelled" {
+            continue;
+        }
+        let offsets: BTreeSet<i64> = serde_json::from_str::<Vec<i64>>(text)
+            .unwrap()
+            .into_iter()
+            .filter(|minutes| *minutes >= 0)
+            .collect();
+        // The test window renders in UTC, so an all-day start is midnight UTC of its date.
+        let start_ms = DateTime::parse_from_rfc3339(&occurrence.start_time)
+            .unwrap()
+            .timestamp_millis();
+        for minutes in offsets {
+            let deadline = start_ms - minutes * 60_000;
+            if deadline < now_ms - NOTIFICATION_CATCH_UP_MS {
+                continue;
+            }
+            deliveries.push((
+                deadline.max(now_ms + NOTIFICATION_MIN_FUTURE_MS),
+                occurrence.id.clone(),
+            ));
+        }
+    }
+    deliveries.sort();
+    deliveries
+}
+
+#[test]
+fn notification_window_keeps_every_occurrence_of_the_earliest_deliveries_on_recurring_heavy_data() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("DELETE FROM calendar_events;
+            INSERT INTO calendar_events(id, title, start_time, end_time, timezone, calendar_id, all_day, rrule, status) VALUES
+              ('standup', 'Standup', '2025-06-02T09:00:00Z', '2025-06-02T09:15:00Z', 'UTC', 'native-calendar', 0, 'FREQ=DAILY', 'confirmed'),
+              ('lunch', 'Lunch', '2025-06-02T12:00:00Z', '2025-06-02T13:00:00Z', 'Europe/Madrid', 'native-calendar', 0, 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'confirmed'),
+              ('review', 'Review', '2025-06-06T16:00:00Z', '2025-06-06T17:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=WEEKLY', 'confirmed'),
+              ('journal', 'Journal', '2025-06-01', '2025-06-02', 'UTC', 'native-calendar', 1, 'FREQ=DAILY', 'confirmed'),
+              ('ended', 'Ended', '2025-01-01T08:00:00Z', '2025-01-01T09:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=DAILY;UNTIL=20260301T000000Z', 'confirmed'),
+              ('called-off', 'Called off', '2026-02-01T10:00:00Z', '2026-02-01T11:00:00Z', 'UTC', 'native-calendar', 0, 'FREQ=DAILY', 'cancelled'),
+              ('far-reminder', 'Trip', '2026-11-20T08:00:00Z', '2026-11-20T09:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed'),
+              ('late-single', 'Dentist', '2026-09-01T08:00:00Z', '2026-09-01T09:00:00Z', 'UTC', 'native-calendar', 0, NULL, 'confirmed');
+            INSERT INTO calendar_event_notifications(id, event_id, offset_minutes) VALUES
+              ('a', 'standup', 10), ('b', 'standup', 0), ('c', 'standup', 10), ('d', 'lunch', 30), ('e', 'lunch', 1440),
+              ('f', 'review', 10080), ('g', 'review', -5), ('h', 'journal', 0), ('i', 'journal', 600), ('j', 'ended', 5),
+              ('k', 'called-off', 0), ('l', 'far-reminder', 432000), ('m', 'late-single', 15);
+            INSERT INTO calendar_event_overrides(id, parent_event_id, recurrence_id, status) VALUES
+              ('skip', 'standup', '2026-01-08T09:00:00Z', 'cancelled'),
+              ('back', 'called-off', '2026-02-03T10:00:00Z', 'confirmed');")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let window = window("2026-01-04", "2027-01-05");
+        let read_window = async || {
+            let mut tx = pool.begin().await.unwrap();
+            let source = read(&mut tx, &window, WindowPurpose::Notifications, false)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            source.expand(&window).unwrap()
+        };
+        for now in [
+            "2026-01-05T08:59:59.000Z",
+            "2026-01-07T23:30:00.000Z",
+            "2026-06-15T12:00:00.000Z",
+        ] {
+            let now_ms = DateTime::parse_from_rfc3339(now)
+                .unwrap()
+                .timestamp_millis();
+            let whole = read_window().await;
+            let mut trimmed = read_window().await;
+            trimmed.keep_earliest_deliveries(now_ms);
+
+            let expected = scheduler_deliveries(&whole, now_ms);
+            assert!(expected.len() > NOTIFICATION_DELIVERY_CAP, "{now}");
+            let cap_fire = expected[NOTIFICATION_DELIVERY_CAP - 1].0;
+            let needed: BTreeSet<&str> = expected
+                .iter()
+                .filter(|(fire, _)| *fire <= cap_fire)
+                .map(|(_, id)| id.as_str())
+                .collect();
+            let kept: BTreeSet<&str> = trimmed
+                .occurrences
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect();
+            assert!(
+                needed.is_subset(&kept),
+                "{now}: {:?}",
+                needed.difference(&kept).collect::<Vec<_>>()
+            );
+            // Every delivery the scheduler could keep is kept, with the same fire time, so its earliest deliveries
+            // are the ones the whole window gives.
+            let kept_deliveries = scheduler_deliveries(&trimmed, now_ms);
+            assert_eq!(
+                kept_deliveries
+                    .iter()
+                    .filter(|(fire, _)| *fire <= cap_fire)
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .filter(|(fire, _)| *fire <= cap_fire)
+                    .collect::<Vec<_>>(),
+                "{now}"
+            );
+            assert!(
+                trimmed.occurrences.len() <= NOTIFICATION_DELIVERY_CAP + 8,
+                "{now}: kept {} of {}",
+                trimmed.occurrences.len(),
+                whole.occurrences.len()
+            );
+            assert!(trimmed.overrides.iter().all(|row| {
+                kept.iter()
+                    .any(|id| id.starts_with(row.parent_event_id.as_str()))
+            }));
+        }
+    });
+}
+
+#[test]
+fn notification_window_keeps_everything_when_fewer_deliveries_than_the_cap_are_certain() {
+    crate::test_support::block_on(async {
+        let pool = pool().await;
+        sqlx::raw_sql("INSERT INTO calendar_event_notifications(id, event_id, offset_minutes) VALUES('notice', 'series', 10);")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let window = window("2024-03-09", "2024-03-15");
+        let mut tx = pool.begin().await.unwrap();
+        let source = read(&mut tx, &window, WindowPurpose::Notifications, false)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut result = source.expand(&window).unwrap();
+        let before = result.occurrences.len();
+        result.keep_earliest_deliveries(
+            DateTime::parse_from_rfc3339("2024-03-01T00:00:00Z")
+                .unwrap()
+                .timestamp_millis(),
+        );
+        assert_eq!(result.occurrences.len(), before);
+        assert_eq!(result.events.len(), 1);
     });
 }

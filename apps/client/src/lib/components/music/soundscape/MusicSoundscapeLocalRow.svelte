@@ -6,6 +6,7 @@
   import type { MusicSoundscapeDefinition } from "$lib/music/soundscape/contracts";
   import { NEW_LAYER_ICON } from "$lib/music/soundscape/presentation";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
+  import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import MusicSoundscapeChip from "./MusicSoundscapeChip.svelte";
   import MusicSoundscapeIcon from "./MusicSoundscapeIcon.svelte";
 
@@ -24,6 +25,8 @@
   let iconDraft = $state(NEW_LAYER_ICON);
   const playing = $derived(soundscape.playingLayerId === definition.id);
   const available = $derived(definition.availability === "available");
+  // An Android loop is a private copy, so there is no file to show.
+  const canRevealFile = platformHasCapability(BUILD_PLATFORM_PROFILE, "music.local-file-reveal");
 
   onMount(() => {
     const escape = (event: KeyboardEvent) => {
@@ -76,7 +79,7 @@
     <IconPicker value={iconDraft} onChange={(value) => iconDraft = value} ariaLabel={t("music.soundscape.soundIcon")} showUpload={false} showRemove={false}>
       {#snippet trigger({ open, toggle, panelId })}<button type="button" class="grid size-(--control-height) shrink-0 place-items-center rounded-floating-item bg-secondary/40 text-foreground hover:bg-accent" aria-label={t("music.soundscape.soundIcon")} aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId} onclick={toggle}><MusicSoundscapeIcon icon={iconDraft} size={14} /></button>{/snippet}
     </IconPicker>
-    <input class="field min-w-0 flex-1 px-2 text-xs" bind:value={nameDraft} aria-label={t("music.soundscape.name")} maxlength="200" />
+    <input class="field min-w-0 flex-1 px-2 text-sm" bind:value={nameDraft} aria-label={t("music.soundscape.name")} maxlength="200" />
     <button type="button" class="h-(--control-height) shrink-0 rounded-floating-item px-2 hover:bg-accent" onclick={() => editing = false}>{t("common.cancel")}</button>
     <button type="submit" disabled={!nameDraft.trim() || soundscape.saving} class="h-(--control-height) shrink-0 rounded-floating-item bg-primary px-2 text-primary-foreground disabled:opacity-40">{t("music.soundscape.saveName")}</button>
   </form>
@@ -94,7 +97,7 @@
   >
     {#snippet menu(close)}
       <button type="button" role="menuitem" class="menu-item" onclick={() => { close(); startEditing(); }}>{t("music.soundscape.editSound")}</button>
-      {#if definition.localPath}<button type="button" role="menuitem" class="menu-item" onclick={() => { close(); if (definition.localPath) void revealLocalFile(definition.localPath); }}>{t("music.soundscape.showFile")}</button>{/if}
+      {#if definition.localPath && canRevealFile}<button type="button" role="menuitem" class="menu-item" onclick={() => { close(); if (definition.localPath) void revealLocalFile(definition.localPath); }}>{t("music.soundscape.showFile")}</button>{/if}
       <div class="menu-separator" role="separator"></div>
       <button type="button" role="menuitem" class="menu-item menu-item-destructive" onclick={() => { close(); onRemove(definition); }}>{t("music.soundscape.remove")}</button>
     {/snippet}

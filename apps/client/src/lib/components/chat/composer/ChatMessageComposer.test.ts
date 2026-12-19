@@ -55,7 +55,10 @@ function workingReplyThread(): ChatReplyThreadPageRead {
       replyThread: null,
       orderKey: "c001",
       awaitingDelivery: false,
+      reactions: [],
+      referenceTargets: [],
       editedAt: null,
+      deletedAt: null,
       createdAt: timestamp,
     },
     replies: [],
@@ -350,6 +353,7 @@ describe("ChatMessageComposer", () => {
     return {
       id: "scheduled:1",
       channelId: "channel:1",
+      directConversationId: null,
       replyThreadId: null,
       normalizedMarkdown: "Post the weekly status",
       richContent: { schemaVersion: 1, value: {} },

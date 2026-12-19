@@ -410,7 +410,7 @@ fn summaries_issues_and_inspector_return_composed_data_without_row_queries() {
         assert_eq!(sources[0].open_issue_count, 1);
         assert_eq!(roots[0].name, "Soundtracks");
         assert_eq!(collections[0].kind, MusicCollectionKind::LocalRoot);
-        assert_eq!(playlist_detail.intended_uses, vec![MusicIntendedUse::Focus]);
+        assert_eq!(playlist_detail.icon, "lucide:laptop");
         assert_eq!(issues[0].id, "availability:item-1");
         assert_eq!(detail.locations.len(), 1);
         assert_eq!(detail.memberships.len(), 1);
@@ -551,7 +551,6 @@ fn search_rebuild_repairs_stale_rows_and_incremental_membership_metadata() {
                 shuffle_enabled: true,
                 mix_enabled: false,
                 repeat_mode: MusicRepeatMode::All,
-                intended_uses: vec![MusicIntendedUse::General],
                 expected_version: 1,
                 updated_at_ms: 1_700_000_200_000,
             },

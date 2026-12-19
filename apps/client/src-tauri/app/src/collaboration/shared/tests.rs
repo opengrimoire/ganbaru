@@ -126,7 +126,7 @@ async fn a_joined_root_reads_as_not_owned_with_the_granted_capabilities() {
     insert_person(&pool, 2, &alice, true, None, false).await;
     insert_person(&pool, 2, &bob, false, Some(Capabilities::COMMENT), false).await;
     sqlx::query(
-        "INSERT INTO collab_shells (root_id, root_kind, context_kind, context_title)
+        "INSERT INTO collaboration_shells (root_id, root_kind, context_kind, context_title)
          VALUES ('c1', 'chat_channel', 'project', 'Garden')",
     )
     .execute(&pool)

@@ -18,6 +18,8 @@
   import { useCalendarZoom } from "$lib/stores/calendar-zoom.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { getMobileCalendarPomodoro } from "$lib/stores/mobile-calendar-pomodoro.svelte";
+  import { MOBILE_CALENDAR_CORNER_BUTTON_CLASS } from "$lib/components/mobile/calendar-pomodoro";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
   import { onDestroy, onMount, tick, untrack } from "svelte";
@@ -36,6 +38,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import CalendarHeader from "./CalendarHeader.svelte";
   import { portal } from "$lib/utils/portal";
+  import { cancelPendingTouchHolds, touchHoldActive, touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import WeekView from "$lib/components/calendar/grid/WeekView.svelte";
   import DayView from "$lib/components/calendar/grid/DayView.svelte";
   import MonthView from "$lib/components/calendar/grid/MonthView.svelte";
@@ -47,19 +50,24 @@
   import { mark as perfMark } from "$lib/stores/perf-log.svelte";
   import { hasOnlyShortcutModifier } from "$lib/keyboard-shortcuts";
   import { getCalendarNavHandle } from "$lib/calendar/nav-handle.svelte";
-  import { PENDING_CREATE_ID } from "./display-events";
+  import { isPendingCreateEventId, PENDING_CREATE_ID } from "./display-events";
   import {
     activePomodoroSaveWouldStopSession,
     endActiveEventWouldStopProductivity,
     isActiveTimedCalendarEvent,
   } from "$lib/components/calendar/view/active-event-end";
-  import { getCalendarEventEditLock } from "./event-edit-permissions";
+  import { getCalendarEventEditLock, hasCalendarEventStarted } from "./event-edit-permissions";
   import {
     DEFAULT_DAY_HEADER_RETURN_MODE,
     type DayHeaderReturnMode,
   } from "$lib/components/calendar/view/view-navigation";
   import { createCalendarViewToastController } from "$lib/components/calendar/view/toasts.svelte";
-  import { createCalendarViewModelBuilder, calendarViewModelDays } from "$lib/components/calendar/view/model";
+  import {
+    buildCalendarViewModel,
+    createCalendarViewModelBuilder,
+    calendarViewModelDays,
+    type CalendarViewModel,
+  } from "$lib/components/calendar/view/model";
   import { createCalendarViewConfirmationController } from "$lib/components/calendar/view/confirmation.svelte";
   import {
     createCalendarOutsideCloseAction,
@@ -86,14 +94,21 @@
   import { CalendarViewDeleteController } from "$lib/components/calendar/view/delete-controller.svelte";
   import { CalendarViewNavigationController } from "$lib/components/calendar/view/navigation-controller";
   import { CalendarViewViewportController } from "$lib/components/calendar/view/viewport-controller.svelte";
+  import { recallCalendarView, rememberCalendarView } from "$lib/components/calendar/view/view-memory";
   import { CalendarViewSaveController } from "$lib/components/calendar/view/save-controller.svelte";
   import {
     buildCalendarSaveFreeze,
     projectCalendarDisplay,
     projectCalendarSurfaceStatuses,
+    reuseUnchangedCalendarEvents,
     visibleCalendarEvents,
   } from "$lib/components/calendar/view/display-projection";
   import { CalendarMobileSwipeController } from "$lib/components/calendar/view/mobile-swipe-controller";
+  import { CalendarPinchZoomController } from "$lib/components/calendar/view/mobile-pinch-zoom";
+  import { CalendarSwipePager, SETTLE_EASING_POINTS } from "$lib/components/calendar/view/mobile-swipe-pager.svelte";
+  import { swipeNowDot } from "$lib/components/calendar/view/mobile-swipe-now-dot";
+  import { DEFAULT_CLICK_EVENT_MINUTES } from "$lib/components/calendar/grid/timed-event-drag-controller.svelte";
+  import type { CalendarSwipeDirection } from "$lib/components/calendar/mobile-gestures";
 
   const paneScope = getWorkspacePaneScope();
   const calendarStore = useCalendar();
@@ -108,6 +123,7 @@
   const theme = getTheme();
   const preferences = getPreferences();
   const mobileBackStack = getMobileBackStack();
+  const mobilePomodoro = getMobileCalendarPomodoro();
   const { t } = getLocalization();
   const calendarBannerClass = "shrink-0 border-b border-border bg-popover px-3 py-2 text-sm";
   const toasts = createCalendarViewToastController();
@@ -175,16 +191,21 @@
     }
   }
 
-  const initialAnchorDate = new Date();
+  /** A pane's main Calendar comes back where it was; a Calendar inside a project view starts fresh. */
+  const remembersPlace = untrack(() => eventFilter === undefined);
+  const recalledPlace = remembersPlace ? recallCalendarView(paneScope) : null;
 
   function getInitialViewMode(): CalendarViewMode {
     return initialViewMode ?? (mobileLayout ? "day" : preferences.calendarViewMode);
   }
 
-  let viewMode: CalendarViewMode = $state(getInitialViewMode());
-  let dayHeaderReturnMode: DayHeaderReturnMode = $state(DEFAULT_DAY_HEADER_RETURN_MODE);
-  let anchorDate: Date = $state(initialAnchorDate);
+  let viewMode: CalendarViewMode = $state(recalledPlace?.viewMode ?? getInitialViewMode());
+  let dayHeaderReturnMode: DayHeaderReturnMode = $state(
+    recalledPlace?.dayHeaderReturnMode ?? DEFAULT_DAY_HEADER_RETURN_MODE,
+  );
+  let anchorDate: Date = $state(recalledPlace?.anchorDate ?? new Date());
   const viewportController = new CalendarViewViewportController(getLocalTimezone);
+  if (recalledPlace) viewportController.scrollMinute = recalledPlace.scrollMinute;
 
   function getFocusIdleDefaults() {
     return {
@@ -210,6 +231,8 @@
   const panelCommitHidden = $derived(committingDisplay.panelHidden);
   /** Whether a touch is moving, resizing, or drawing an event on the mobile grid. */
   let mobileGridEditing = $state(false);
+  /** Mounted event panel, for opening its collapsed mobile sheet from a tap on the edited event or draft. */
+  let eventPanel = $state<{ revealSheet: () => boolean } | undefined>();
   const saveDisplayFreeze = $derived(committingDisplay.frozenEvents);
 
   // Visible viewport window. Navigation commits this target only after the
@@ -308,12 +331,17 @@
     return identities;
   });
 
-  const visibleEvents = $derived(projectCalendarSurfaceStatuses({
-    events: displayResult.events,
-    identityByCalendarId: calendarIdentityById,
-    pendingStatus: panelLifecycle.surfaceStatus,
-    pendingEventId: panelLifecycle.surfaceStatusEventId,
-  }));
+  // Identity-stable, so opening the panel or editing one occurrence leaves the other day columns untouched.
+  let lastVisibleEvents: CalendarEvent[] = [];
+  const visibleEvents = $derived.by(() => {
+    lastVisibleEvents = reuseUnchangedCalendarEvents(lastVisibleEvents, projectCalendarSurfaceStatuses({
+      events: displayResult.events,
+      identityByCalendarId: calendarIdentityById,
+      pendingStatus: panelLifecycle.surfaceStatus,
+      pendingEventId: panelLifecycle.surfaceStatusEventId,
+    }));
+    return lastVisibleEvents;
+  });
   const persistedSegments = createPersistedPomodoroSegmentsController({
     getSegmentVersion: () => pomodoro.segmentVersion,
     visibleStoreEventsForWindow,
@@ -356,6 +384,8 @@
     if (key === lastSameAnchorPrefetchKey) return;
     lastSameAnchorPrefetchKey = key;
     targetController.prefetchSameAnchor({ mode: viewMode, date: anchorDate });
+    // A swipe shows the neighbor periods as soon as it starts, so the phone loads them ahead.
+    if (mobileLayout) untrack(() => calendarStore.prefetchWindows(unloadedNeighborWindows()));
   });
   let bootUsablePaintMarked = false;
 
@@ -548,9 +578,18 @@
     onClose: handlePanelClose,
   });
 
-  /** Whether a touch layout keeps an open timed draft through grid taps, holds, and scrolls, moving it instead. */
+  /**
+   * Whether a touch layout keeps the open timed draft or event through grid taps, holds, and scrolls, moving it instead;
+   * an event that started or is locked keeps its time, so a tap on the grid closes it.
+   */
+  const mobileGridMovesEdit = $derived(mobileDraftFollowsGrid());
+
   function mobileDraftFollowsGrid(): boolean {
-    return mobileLayout && session.state.mode === "create" && !session.changes?.allDay;
+    if (!mobileLayout) return false;
+    const editState = session.state;
+    if (editState.mode === "create") return !session.changes?.allDay;
+    if (editState.mode !== "edit" || selectedEditLock.locked || panelEvent?.allDay) return false;
+    return !hasCalendarEventStarted(editState.instanceEvent);
   }
 
   // Merged event for the panel (original + changes, so panel sees drag/resize updates)
@@ -718,10 +757,147 @@
     });
   }
 
+  function swipeViewportWidth(): number {
+    return viewportController.viewWrapper?.clientWidth ?? window.innerWidth;
+  }
+
+  /** A neighbor period drawn beside the live view while a swipe moves it. */
+  interface SwipePeek {
+    direction: CalendarSwipeDirection;
+    mode: CalendarViewMode;
+    anchorDate: Date;
+    days: Date[];
+    model: CalendarViewModel;
+  }
+
+  /** Anchors of the neighbor periods, fixed when a swipe starts so a commit does not redraw them. */
+  let swipePeekAnchors = $state<{ mode: CalendarViewMode; back: Date; forward: Date } | null>(null);
+  /** Clip of the neighbor layer to the live day area, measured at rest when a swipe starts. */
+  let swipePeekClip = $state("none");
+  /** Live day area at rest, measured when a swipe starts. */
+  let swipeDayArea: DOMRect | null = null;
+  let swipeTrack = $state<HTMLElement | null>(null);
+  const swipeNowDotAttachment = swipeNowDot({
+    active: () => swipePager.peeking,
+    settle: () => (swipePager.phase.kind === "settling" ? swipePager.phase.motion : null),
+    settleEasing: SETTLE_EASING_POINTS,
+    track: () => swipeTrack,
+    dayArea: () => swipeDayArea,
+  });
+
+  function rangeDaysFor(mode: CalendarViewMode, date: Date): Date[] {
+    if (mode === "week") return getWeekDays(date);
+    if (mode === "workweek") return getWorkCycleDays(date);
+    return [];
+  }
+
+  /** Windows of the neighbor periods a swipe reveals that the store has not loaded yet. */
+  function unloadedNeighborWindows(): Array<ReturnType<typeof computeViewWindow>> {
+    const mode = targetController.currentState().mode;
+    return (["back", "forward"] as const)
+      .map((direction) => computeViewWindow(targetController.targetAnchorForNavigation(direction), mode))
+      .filter((window) => !calendarStore.hasWindow(window.start, window.end));
+  }
+
+  function buildSwipePeek(direction: CalendarSwipeDirection, mode: CalendarViewMode, date: Date): SwipePeek {
+    const peekWindow = computeViewWindow(date, mode);
+    const days = rangeDaysFor(mode, date);
+    const events = projectCalendarSurfaceStatuses({
+      events: visibleStoreEventsForWindow(peekWindow),
+      identityByCalendarId: calendarIdentityById,
+      pendingStatus: undefined,
+      pendingEventId: undefined,
+    });
+    const model = buildCalendarViewModel({
+      key: {
+        storeVersion: calendarStore.indexVersion,
+        windowStart: peekWindow.start.toString(),
+        windowEnd: peekWindow.end.toString(),
+        timezone: getLocalTimezone(),
+        mode,
+      },
+      events,
+      visibleDays: calendarViewModelDays(mode, date, days),
+    });
+    return { direction, mode, anchorDate: date, days, model };
+  }
+
+  const swipePeeks = $derived.by((): SwipePeek[] => {
+    const anchors = swipePeekAnchors;
+    if (!anchors) return [];
+    return [
+      buildSwipePeek("back", anchors.mode, anchors.back),
+      buildSwipePeek("forward", anchors.mode, anchors.forward),
+    ];
+  });
+
+  /** Handler for the read-only neighbor periods, which are inert and never raise events. */
+  function ignoreSwipePeekEvent(): void {}
+
+  const swipePager = new CalendarSwipePager({
+    getViewportWidth: swipeViewportWidth,
+    navigate: (direction) => {
+      perfMark("nav.start", { dir: direction, source: "touch" });
+      return targetController.request(
+        { mode: targetController.currentState().mode, date: targetController.targetAnchorForNavigation(direction) },
+        { history: false, reason: "nav" },
+      );
+    },
+    afterRender: () => tick(),
+  });
+
+  $effect(() => {
+    if (!swipePager.peeking) swipePeekAnchors = null;
+  });
+
+  /** Width of the gutter edge that stays in place while the day columns slide, the gridline width. */
+  const GUTTER_EDGE_WIDTH = 1;
+
+  /**
+   * Clips the neighbor layer to the live day area, so neighbor days entering from the left slide
+   * under the time gutter instead of over it. The clip stays fixed for the whole swipe, so it never
+   * lags behind the moving days. It starts past the gutter edge, so the gutter edge stays in view.
+   */
+  function neighborLayerClip(days: DOMRect | null): string {
+    const wrapper = viewportController.viewWrapper;
+    if (!wrapper || !days) return "none";
+    const view = wrapper.getBoundingClientRect();
+    const left = Math.max(0, days.left - view.left + GUTTER_EDGE_WIDTH);
+    const right = Math.max(0, view.right - days.right);
+    return `inset(0 ${right}px 0 ${left}px)`;
+  }
+
+  /** Slide role of the live day columns; desktop never swipes, so its view has none. */
+  const liveSwipeSlide = $derived(mobileLayout ? swipePager.slide("live") : undefined);
+
   const mobileSwipe = new CalendarMobileSwipeController({
     canStart: () => mobileLayout && session.state.mode === "closed" && !confirm.action,
-    navigate: (direction) => navigate(direction, "touch"),
-    getViewportWidth: () => viewportController.viewWrapper?.clientWidth ?? window.innerWidth,
+    canClaim: () => swipePager.idle,
+    onPress: swipePager.hurry,
+    onSwipeStart: () => {
+      const mode = targetController.currentState().mode;
+      swipePeekAnchors = {
+        mode,
+        back: targetController.targetAnchorForNavigation("back"),
+        forward: targetController.targetAnchorForNavigation("forward"),
+      };
+      calendarStore.prefetchWindows(unloadedNeighborWindows());
+      swipeDayArea = swipePager.liveDayArea();
+      swipePeekClip = neighborLayerClip(swipeDayArea);
+      swipePager.start();
+    },
+    onSwipeMove: swipePager.move,
+    onSwipeRelease: swipePager.release,
+    onSwipeAbort: swipePager.abort,
+  });
+
+  const mobilePinch = new CalendarPinchZoomController({
+    canStart: () => mobileLayout && !confirm.action && swipePager.idle && !mobileSwipe.claimed && !touchHoldActive(),
+    onPinchStart: () => {
+      mobileSwipe.reset();
+      cancelPendingTouchHolds();
+    },
+    zoom: calendarZoom,
   });
 
   function handleMobileContextMenu(event: MouseEvent): void {
@@ -739,8 +915,17 @@
   }
 
   onDestroy(() => {
+    if (remembersPlace) {
+      rememberCalendarView(paneScope, {
+        anchorDate,
+        viewMode,
+        dayHeaderReturnMode,
+        scrollMinute: viewportController.scrollMinute,
+      });
+    }
     viewAlive = false;
     mobileSwipe.reset();
+    swipePager.destroy();
     nativeEditor.reset();
     directEditor.reset();
     deleteEditor.reset();
@@ -942,7 +1127,7 @@
       ? Math.ceil((today.getHours() * 60 + today.getMinutes()) / 30) * 30
       : 9 * 60;
     start.setMinutes(startMinute);
-    const end = new Date(start.getTime() + 30 * 60 * 1000);
+    const end = new Date(start.getTime() + DEFAULT_CLICK_EVENT_MINUTES * 60 * 1000);
     const rect = target.getBoundingClientRect();
     void handleEventCreate(
       `${formatDatePart(start)} ${formatMinuteOfDay(start.getHours() * 60 + start.getMinutes())}`,
@@ -958,7 +1143,11 @@
 
   async function handleEventClick(event: CalendarEvent, rect?: DOMRect): Promise<void> {
     if (panelCommitHidden) return;
-    if (event.id === PENDING_CREATE_ID || event.id.startsWith(PENDING_CREATE_ID + "::")) return;
+    if (isPendingCreateEventId(event.id)) {
+      // A tap on the draft opens its collapsed sheet; the release of a drag on it does not.
+      if (mobileLayout && Date.now() - dragController.lastDragEndTime >= CREATE_CLOSE_GUARD_MS) eventPanel?.revealSheet();
+      return;
+    }
 
     // Already editing this exact event. A clean panel is just a peek and can
     // be toggled closed. Dirty edits stay open so the event click does not
@@ -966,6 +1155,7 @@
     if (session.state.mode === "edit" && (
       session.state.originalEvent.id === event.id || editingId === event.id
     )) {
+      if (mobileLayout && eventPanel?.revealSheet()) return;
       if (!session.dirty) handlePanelClose();
       return;
     }
@@ -1160,14 +1350,20 @@
     toasts.showSaveErrorToast(toastId, label);
   }
 
+  /** Whether a deletion is being reviewed before it commits; the panel hides from the press on. */
+  let deleteReviewing = $state(false);
+
   async function handleDelete(id: string, scope?: RecurringScope): Promise<void> {
     try {
+      deleteReviewing = true;
       if (session.state.mode !== "edit" || session.state.instanceEvent.id !== id) throw new Error("Calendar deletion selection changed");
       const input = currentDeleteDraft(scope);
       const review = await deleteEditor.reviewDeletion(input);
       if (!review.deletion) throw new Error("Native Calendar deletion review is unavailable");
       const outcome = review.deletion.outcome;
       if (review.deletion.requiresActiveStop) {
+        // The stop confirmation asks about the open event, so the panel shows again beneath it.
+        deleteReviewing = false;
         requestConfirm(
           outcome === "archive"
             ? t("calendar.view.stopBeforeArchived")
@@ -1193,6 +1389,7 @@
 
       await deleteController.execute(input, review, false);
     } catch (error) { reportDeleteError(error); }
+    finally { deleteReviewing = false; }
   }
 
   $effect(() => {
@@ -1331,12 +1528,19 @@
   <div
     bind:this={viewportController.viewWrapper}
     class="min-w-0 flex-1 overflow-hidden"
-    style="background-color: var(--cal-bg); touch-action: {mobileLayout ? 'pan-y pinch-zoom' : 'auto'};"
+    style="background-color: var(--cal-bg); touch-action: {mobileLayout ? 'pan-y' : 'auto'};"
+    {@attach touchHoldScrollGuard}
+    {@attach mobilePinch.attach}
+    {@attach mobileSwipe.scrollGuard}
     onpointerdowncapture={mobileSwipe.handleStart}
     onclickcapture={mobileSwipe.handleClick}
     oncontextmenu={handleMobileContextMenu}
   >
-    <div class="h-full min-h-0">
+    <div
+      bind:this={swipeTrack}
+      class="swipe-track relative h-full min-h-0"
+      data-swiping={swipePager.peeking ? "" : undefined}
+    >
     {#if viewMode === "week" || viewMode === "workweek"}
       <WeekView
         {anchorDate}
@@ -1348,6 +1552,7 @@
         timezones={viewportController.timezones}
         timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
         editingId={visualEditingId}
+        gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
         initialScrollMinute={viewportController.scrollMinute}
@@ -1363,6 +1568,7 @@
         onWheelNavigate={handleWheelNavigate}
         onDayHeaderClick={handleWeekDayHeaderClick}
         {mobileLayout}
+        swipeSlide={liveSwipeSlide}
         onMobileTouchEditStart={handleMobileTouchEditStart}
         onMobileTouchEditEnd={handleMobileTouchEditEnd}
       />
@@ -1376,6 +1582,7 @@
         timezones={viewportController.timezones}
         timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
         editingId={visualEditingId}
+        gridMovesEdit={mobileGridMovesEdit}
         {previewedIds}
         persistedSegmentsByEvent={persistedSegments.byEvent}
         initialScrollMinute={viewportController.scrollMinute}
@@ -1392,33 +1599,102 @@
         onDayHeaderClick={handleDayHeaderClick}
         allowPointerEditing={true}
         {mobileLayout}
+        swipeSlide={liveSwipeSlide}
         onMobileTouchEditStart={handleMobileTouchEditStart}
         onMobileTouchEditEnd={handleMobileTouchEditEnd}
       />
     {:else}
-      <MonthView
-        {anchorDate}
-        {eventsByDay}
-        theme={theme.current}
-        onDayClick={handleDayClickFromMonth}
-        onEventClick={handleEventClick}
-        onEventPrefetch={handleEventPrefetch}
-        onRequestPanelClose={handlePanelClose}
-        onWheelNavigate={handleWheelNavigate}
-      />
+      <div class="h-full" {@attach liveSwipeSlide}>
+        <MonthView
+          {anchorDate}
+          {eventsByDay}
+          theme={theme.current}
+          onDayClick={handleDayClickFromMonth}
+          onEventClick={handleEventClick}
+          onEventPrefetch={handleEventPrefetch}
+          onRequestPanelClose={handlePanelClose}
+          onWheelNavigate={handleWheelNavigate}
+        />
+      </div>
+    {/if}
+    {#each swipePeeks as peek (peek.direction)}
+      <!-- Overlays the live view without painting; only its slides show, entering beside the live days. -->
+      <div class="pointer-events-none invisible absolute inset-0 z-45" style:clip-path={swipePeekClip} inert aria-hidden="true">
+        {#if peek.mode === "week" || peek.mode === "workweek"}
+          <WeekView
+            anchorDate={peek.anchorDate}
+            days={peek.days}
+            events={peek.model.events}
+            positionedTimedEventsByDay={peek.model.positionedTimedEventsByDay}
+            positionedAllDayEvents={peek.model.positionedAllDayEvents}
+            theme={theme.current}
+            timezones={viewportController.timezones}
+            timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
+            persistedSegmentsByEvent={persistedSegments.byEvent}
+            initialScrollMinute={viewportController.scrollMinute}
+            onEventClick={ignoreSwipePeekEvent}
+            onEventUpdate={ignoreSwipePeekEvent}
+            onEventCreate={ignoreSwipePeekEvent}
+            {mobileLayout}
+            swipeSlide={swipePager.slide(peek.direction)}
+            peek
+          />
+        {:else if peek.mode === "day"}
+          <DayView
+            anchorDate={peek.anchorDate}
+            events={peek.model.events}
+            positionedTimedEventsByDay={peek.model.positionedTimedEventsByDay}
+            allDayEventsByDay={peek.model.allDayEventsByDay}
+            theme={theme.current}
+            timezones={viewportController.timezones}
+            timezoneAbbreviationMode={viewportController.timezoneAbbreviationMode}
+            persistedSegmentsByEvent={persistedSegments.byEvent}
+            initialScrollMinute={viewportController.scrollMinute}
+            onEventClick={ignoreSwipePeekEvent}
+            onEventUpdate={ignoreSwipePeekEvent}
+            onEventCreate={ignoreSwipePeekEvent}
+            {mobileLayout}
+            swipeSlide={swipePager.slide(peek.direction)}
+            peek
+          />
+        {:else}
+          <div class="h-full" style:visibility="visible" {@attach swipePager.slide(peek.direction)}>
+            <MonthView
+              anchorDate={peek.anchorDate}
+              eventsByDay={peek.model.eventsByDay}
+              theme={theme.current}
+              onDayClick={ignoreSwipePeekEvent}
+              onEventClick={ignoreSwipePeekEvent}
+            />
+          </div>
+        {/if}
+      </div>
+    {/each}
+    {#if mobileLayout}
+      <!-- Current-time dot that stays above the time gutter while the day columns slide. -->
+      <div
+        class="pointer-events-none absolute left-0 top-0 z-46 size-2.5 rounded-full"
+        style="background-color: var(--cal-current-time);"
+        aria-hidden="true"
+        {@attach swipeNowDotAttachment}
+      ></div>
     {/if}
     </div>
   </div>
 
   {#if mobileLayout}
-    <button
-      type="button"
-      aria-label={t("mobile.createEvent")}
-      onclick={(event) => openMobileEventCreate(event.currentTarget)}
-      class="absolute bottom-4 right-4 z-50 flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-floating active:opacity-85"
-    >
-      <Plus size={25} strokeWidth={2} aria-hidden="true" />
-    </button>
+    <!-- The phone shell's Pomodoro square stacks above the create button. -->
+    <div class="absolute bottom-4 right-4 z-50 flex flex-col items-center gap-3">
+      {#if mobilePomodoro.current}{@render mobilePomodoro.current()}{/if}
+      <button
+        type="button"
+        aria-label={t("mobile.createEvent")}
+        onclick={(event) => openMobileEventCreate(event.currentTarget)}
+        class={MOBILE_CALENDAR_CORNER_BUTTON_CLASS}
+      >
+        <Plus size={25} strokeWidth={2} aria-hidden="true" />
+      </button>
+    </div>
   {/if}
 
   {#if confirm.action}
@@ -1438,9 +1714,11 @@
     {@const Panel = panelLifecycle.component}
     {@const render = panelRender}
     <Panel
+      bind:this={eventPanel}
       {mobileLayout}
       gridEditing={mobileGridEditing}
       revealEventId={visualEditingId}
+      followsGrid={mobileDraftFollowsGrid()}
       parked={render.parked}
       mode={render.mode}
       panelSessionKey={render.sessionKey}
@@ -1466,6 +1744,8 @@
       onSave={handlePanelSave}
       {confirmMeetingMusic}
       deletionOutcome={currentDeletePreview()?.deletion?.outcome}
+      deletionOutcomePending={!currentDeletePreview() && !deleteEditor.error}
+      concealed={saveController.saving || deleteReviewing || deleteController.completing}
       onDelete={render.mode === "edit" && !render.parked ? handleDelete : undefined}
       onEndEvent={render.mode === "edit" && !render.parked && render.endActiveEventAvailable
         ? handleEndEvent
@@ -1505,3 +1785,15 @@
   {/if}
 
 </div>
+
+<style>
+  /* The floating dot stands in for the dots the day columns paint while they slide. */
+  .swipe-track[data-swiping] :global([data-now-dot]) {
+    visibility: hidden;
+  }
+
+  /* The gutter keeps its edge while the first day column, which paints it at rest, slides away. */
+  .swipe-track[data-swiping] :global([data-gutter-edge]) {
+    display: block;
+  }
+</style>

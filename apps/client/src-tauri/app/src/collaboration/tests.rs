@@ -8,8 +8,8 @@ use super::commands::{
 };
 use super::mailbox::{self, PersonMailbox};
 use super::pass::{
-    ChildRequests, PassContext, handle, resend_acceptances, route, sender_standing,
-    serve_child_requests,
+    ChildRequests, PassContext, handle, reopen_deferred, resend_acceptances, route,
+    sender_standing, serve_child_requests,
 };
 use crate::contacts::collaboration as records_store;
 use crate::contacts::identity::LocalIdentity;
@@ -23,13 +23,16 @@ use ganbaru_collaboration::{
     accept_invitation, acceptance_message, child_enroll_request_message, invitation_message,
 };
 use ganbaru_contacts::{PersonKeyPair, RelayAddress, TrustKind};
-use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, MailboxMessageKind};
+use ganbaru_sync_contracts::mailbox::{
+    MailboxId, MailboxMessage, MailboxMessageKind, NewerMailboxMessage,
+};
 use ganbaru_sync_contracts::{
     AdminKeyPair, AdminPublicKey, Capabilities, Charter, DeviceCertificate, DeviceKeyPair,
     DeviceKind, EncryptionKeyPair, Entry, PersonDevice, Proposal, RowKey, ScopeKind, ScopeRoot,
     SignedCharter, SignedDeviceCertificate, SpaceId, SpaceKind, device_id_for_fingerprint,
     sign_charter, sign_device_certificate, sign_device_proposal, tls_fingerprint,
 };
+use ganbaru_sync_replica::relay::mailbox::person_inbox_key;
 use ganbaru_sync_replica::service::{SyncRuntime, resends};
 use sqlx::SqlitePool;
 
@@ -424,7 +427,9 @@ async fn route_as(
             .single()
             .unwrap(),
     };
-    route(&context, message).await.unwrap()
+    route(&context, message, NOW_MS + DAY_MS / 12)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -552,8 +557,14 @@ async fn a_child_request_from_a_non_member_does_not_delay_a_following_invitation
     // No sync service runs here, so a request that reached it would wait out the whole upload
     // wait; the poll keeps it instead and the invitation behind it is routed at once.
     let handled = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        assert!(!handle(&context, &request, &mut kept).await.unwrap());
-        handle(&context, &message, &mut kept).await.unwrap()
+        assert!(
+            !handle(&context, &request, NOW_MS + DAY_MS / 12, &mut kept)
+                .await
+                .unwrap()
+        );
+        handle(&context, &message, NOW_MS + DAY_MS / 12, &mut kept)
+            .await
+            .unwrap()
     })
     .await
     .expect("the poll does not wait for the child request");
@@ -743,6 +754,7 @@ fn contact_with_trust(kind: &str, expires_at: Option<&str>) -> crate::contacts::
         public_key: "ada".to_owned(),
         display_name: "Ada".to_owned(),
         color: 0,
+        card: None,
         state: "active".to_owned(),
         invite_trust: kind.to_owned(),
         invite_trust_expires_at: expires_at.map(str::to_owned),
@@ -1031,4 +1043,100 @@ async fn only_a_finished_invitation_is_hidden_and_its_record_stays() {
     );
     declined.prune(expires_at_ms);
     assert!(!declined.hides(&id));
+}
+
+/// Keeps `message` sealed by `sender` into `mailbox` for `recipient` as a poll that found it
+/// newer would.
+async fn keep_sealed(
+    pool: &SqlitePool,
+    mailbox: &MailboxId,
+    sender: &PersonKeyPair,
+    recipient: &PersonKeyPair,
+    message: &MailboxMessage,
+) {
+    let pair = person_inbox_key(recipient).unwrap();
+    let sealed = message.seal(sender, mailbox, &pair.public_key()).unwrap();
+    let newer = NewerMailboxMessage {
+        message_id: message.message_id,
+        created_at_ms: message.created_at_ms,
+        expires_at_ms: message.expires_at_ms,
+        sender: message.sender,
+    };
+    mailbox::defer(pool, mailbox, &newer, &sealed, message.created_at_ms)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn kept_messages_are_routed_once_this_build_reads_them_and_the_rest_wait() {
+    let world = World::new();
+    let pool = migrated_memory_pool().await;
+    insert_contact(&pool, &world.owner, "active", "until_revoked", None).await;
+    let mailbox_id = MailboxId::from_bytes([4; 16]);
+    let invitation = world.issue(&mut CollaborationRecords::default());
+    let readable = invitation_message(&invitation, NOW_MS).unwrap();
+    keep_sealed(&pool, &mailbox_id, &world.owner, &world.guest, &readable).await;
+    let mut newer =
+        invitation_message(&world.issue(&mut CollaborationRecords::default()), NOW_MS).unwrap();
+    newer.body[0] = u8::MAX;
+    keep_sealed(&pool, &mailbox_id, &world.owner, &world.guest, &newer).await;
+    let other_mailbox =
+        invitation_message(&world.issue(&mut CollaborationRecords::default()), NOW_MS).unwrap();
+    keep_sealed(
+        &pool,
+        &MailboxId::from_bytes([5; 16]),
+        &world.owner,
+        &world.owner,
+        &other_mailbox,
+    )
+    .await;
+    assert_eq!(mailbox::deferred_count(&pool).await.unwrap(), 3);
+
+    let identity = identity_of(&world.guest);
+    let runtime = SyncRuntime::default();
+    let scopes = scopes();
+    let code_refusals = crate::collaboration::codes::refusal::CodeRefusals::default();
+    let context = PassContext {
+        pool: &pool,
+        identity: &identity,
+        key: &world.guest,
+        runtime: &runtime,
+        device_id: world.guest_device.id(),
+        scopes: &scopes,
+        code_refusals: &code_refusals,
+        now: Utc
+            .timestamp_millis_opt(NOW_MS + DAY_MS / 12)
+            .single()
+            .unwrap(),
+    };
+    let mut child_requests = ChildRequests::default();
+    assert!(
+        reopen_deferred(&context, &mut child_requests)
+            .await
+            .unwrap()
+    );
+    let received = records_store::load(&pool).await.unwrap();
+    assert!(received.inbox.get(&invitation.invitation.id).is_some());
+    // The readable message was routed and the one sealed for another key dropped; the newer
+    // one waits.
+    let kept = mailbox::deferred(&pool, NOW_MS).await.unwrap();
+    assert_eq!(
+        kept.iter()
+            .map(|entry| entry.message_id)
+            .collect::<Vec<_>>(),
+        vec![newer.message_id]
+    );
+    assert!(
+        !reopen_deferred(&context, &mut child_requests)
+            .await
+            .unwrap()
+    );
+    assert_eq!(mailbox::deferred_count(&pool).await.unwrap(), 1);
+    // A kept message leaves with its expiry.
+    assert!(
+        mailbox::deferred(&pool, newer.expires_at_ms)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

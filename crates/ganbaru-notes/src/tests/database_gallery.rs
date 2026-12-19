@@ -160,6 +160,7 @@ fn gallery_database_view_persists_card_preview_filters_and_sorts() {
             None,
             None,
             NoteDataSourceGalleryViewUpdate {
+                people_names: Default::default(),
                 filter: vec![],
                 sorts: vec![],
                 configuration: NoteDataSourceGalleryConfigurationUpdate {
@@ -184,6 +185,7 @@ fn gallery_database_view_persists_card_preview_filters_and_sorts() {
             None,
             None,
             NoteDataSourceGalleryViewUpdate {
+                people_names: Default::default(),
                 filter: vec![
                     serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                         "property_id": "title", "condition": "contains", "value": "a"

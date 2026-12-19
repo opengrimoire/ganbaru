@@ -70,7 +70,7 @@ fn is_app_document(origins: &[AppOrigin], url: &Url) -> bool {
 }
 
 /// Whether the guard leaves this webview's navigation to its owner.
-fn is_exempt(label: &str) -> bool {
+pub(crate) fn is_exempt(label: &str) -> bool {
     label.starts_with(PREVIEW_LABEL_PREFIX)
 }
 

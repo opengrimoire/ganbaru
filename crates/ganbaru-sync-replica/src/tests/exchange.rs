@@ -16,9 +16,6 @@ use crate::quarantine::PullSkips;
 use crate::recovery::{RecoveredRow, RecoveryRestorers, RestoreFuture};
 use crate::writer::{ActiveWriter, SuccessorPlan, create_writer};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::protocol::{
-    ControlMessage, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncRefusalCode,
-};
 use ganbaru_quick_notes::images;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::local;
@@ -31,6 +28,9 @@ use ganbaru_sync_contracts::{
     AdminKeyPair, DeviceKeyPair, DeviceKind, ProposalRejection, RecoverySeed, SignedCertificate,
     VersionVector, WriterCertificate, WriterId, WriterKeyPair, device_id_for_fingerprint,
     sign_certificate,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncRefusalCode,
 };
 use sha2::{Digest as _, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -373,6 +373,7 @@ impl Replica {
             pull_skips: None,
             max_bytes,
             listening: &[],
+            build: None,
             records: None,
         }
         .exchange()
@@ -402,6 +403,7 @@ impl Replica {
             pull_skips: Some(skips),
             max_bytes: MAX_EXCHANGE_BYTES,
             listening: &[],
+            build: None,
             records: None,
         }
         .exchange()
@@ -586,14 +588,14 @@ fn contact_source(contact: HubContact) -> HubContactSource {
         if vault_id == VAULT_ID {
             Ok(contact.clone())
         } else {
-            Err("no linked device uses this vault".to_string())
+            Err("no enrolled device uses this vault".to_string())
         }
     })
 }
 
 fn done(exchange: Exchange) -> Exchanged {
     match exchange {
-        Exchange::Done(done) => done,
+        Exchange::Done(done) => *done,
         Exchange::Fork(fork) | Exchange::UnprovenFork(fork) => panic!("unexpected fork: {fork:?}"),
     }
 }
@@ -847,6 +849,63 @@ fn wait_returns_once_the_hub_stores_new_operations() {
 }
 
 #[test]
+fn own_vault_hubs_answer_their_build_and_record_the_build_a_hello_reports() {
+    use crate::peer_builds::HubBuildNotes;
+    use ganbaru_sync_network::protocol::{BuildPlatform, PeerBuild};
+    block_on(async {
+        let mut hub_replica = Replica::new("hub-builds", HUB_DEVICE).await;
+        hub_replica.seal_note("note-hub").await;
+        let phone_build = PeerBuild {
+            app_version: "1.2.0".to_string(),
+            platform: BuildPlatform::Android,
+        };
+        let hub_build = PeerBuild {
+            app_version: "1.3.0-beta.2".to_string(),
+            platform: BuildPlatform::Desktop,
+        };
+        let hello = |build: Option<PeerBuild>| ControlMessage::SyncHello {
+            protocol_version: PROTOCOL_VERSION,
+            space_id: space_hex(),
+            device_id: PHONE_DEVICE.to_string(),
+            manifest_version: Engine::vault().manifest().version,
+            stored: Vec::new(),
+            probe: None,
+            listening: Vec::new(),
+            build,
+        };
+        let notes = HubBuildNotes::default();
+        let hub = SyncHub::new(open_hub(&hub_replica), watch::Sender::new(0))
+            .with_contact(contact_source(test_contact()))
+            .with_builds(Some(hub_build.clone()), notes.clone());
+        match hub.respond(hello(Some(phone_build.clone()))).await {
+            ControlMessage::SyncState { build, .. } => assert_eq!(build, Some(hub_build.clone())),
+            other => panic!("expected a sync state, got {other:?}"),
+        }
+        let noted = notes.take();
+        assert_eq!(noted.len(), 1);
+        assert_eq!(noted[PHONE_DEVICE].0, phone_build);
+        assert!(notes.take().is_empty(), "taking the notes spends them");
+
+        match hub.respond(hello(None)).await {
+            ControlMessage::SyncState { build, .. } => assert_eq!(build, Some(hub_build)),
+            other => panic!("expected a sync state, got {other:?}"),
+        }
+        assert!(
+            notes.take().is_empty(),
+            "a hello without a build records nothing"
+        );
+
+        let quiet = SyncHub::new(open_hub(&hub_replica), watch::Sender::new(0))
+            .with_contact(contact_source(test_contact()));
+        match quiet.respond(hello(Some(phone_build))).await {
+            ControlMessage::SyncState { build, .. } => assert_eq!(build, None),
+            other => panic!("expected a sync state, got {other:?}"),
+        }
+        hub_replica.close().await;
+    });
+}
+
+#[test]
 fn sync_states_carry_the_coordinator_contact_from_its_source() {
     block_on(async {
         let mut hub_replica = Replica::new("hub-contact", HUB_DEVICE).await;
@@ -860,6 +919,7 @@ fn sync_states_carry_the_coordinator_contact_from_its_source() {
             stored: Vec::new(),
             probe: None,
             listening: vec!["192.168.1.40:43821".to_string()],
+            build: None,
         };
         let wait = ControlMessage::SyncWait {
             protocol_version: PROTOCOL_VERSION,
@@ -1113,7 +1173,7 @@ fn a_fork_inside_compacted_operations_is_refused_as_a_bootstrap() {
 }
 
 #[test]
-fn hub_refuses_foreign_geneses_unlinked_writers_and_other_vaults() {
+fn hub_refuses_foreign_geneses_removed_writers_and_other_vaults() {
     block_on(async {
         let mut hub_replica = Replica::new("hub-refuse", HUB_DEVICE).await;
         let mut phone = Replica::new("phone-refuse", PHONE_DEVICE).await;
@@ -1158,7 +1218,7 @@ fn hub_refuses_foreign_geneses_unlinked_writers_and_other_vaults() {
             .await
             .expect("remove the phone");
         // A removed device reaches no hub service, so nothing past the cutoff arrives from it.
-        phone.seal_note("note-after-unlink").await;
+        phone.seal_note("note-after-removal").await;
         let error = phone
             .exchange(&transport, &phone_ids())
             .await
@@ -1166,7 +1226,7 @@ fn hub_refuses_foreign_geneses_unlinked_writers_and_other_vaults() {
         assert!(error.contains("member_removed"), "{error}");
         assert_eq!(hub_replica.stored().await.get(&phone.writer.id()), cutoff);
         hub_replica.apply().await;
-        assert!(!hub_replica.has_note("note-after-unlink").await);
+        assert!(!hub_replica.has_note("note-after-removal").await);
         hub_replica.close().await;
         phone.close().await;
     });
@@ -2310,7 +2370,7 @@ fn reset_sync_state_founds_a_new_space_that_republishes_every_row() {
             .await
             .expect("initialize space");
         hub.engine
-            .refuse_legacy_state(&mut conn, &hub.ctx)
+            .refuse_unreadable_writers(&mut conn, &hub.ctx)
             .await
             .expect("the reset space is current");
         hub.engine
@@ -2463,7 +2523,7 @@ fn a_reset_interrupted_after_the_database_is_cleared_is_repaired_on_the_next_sta
                 .await
                 .expect("initialize space");
             hub.engine
-                .refuse_legacy_state(&mut conn, &hub.ctx)
+                .refuse_unreadable_writers(&mut conn, &hub.ctx)
                 .await
                 .expect("the reset space is current");
             hub.engine

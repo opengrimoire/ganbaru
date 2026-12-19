@@ -55,6 +55,7 @@
     experimentalPresetsEnabled = false,
     onToggle,
     onExpand,
+    allowReadOnlyExpand = false,
     onChange,
   }: {
     enabled: boolean;
@@ -75,6 +76,8 @@
     experimentalPresetsEnabled?: boolean;
     onToggle: () => void;
     onExpand: () => void;
+    /** Lets a read-only panel open the section to show its details, which stay unchangeable. */
+    allowReadOnlyExpand?: boolean;
     onChange: () => void;
   } = $props();
   const sectionSlide = eventPanelSectionSlide();
@@ -386,7 +389,7 @@
       <Timer size={14} />
     </button>
     <button onclick={onExpand}
-      class="flex flex-1 items-center gap-2.5 px-3 py-2 text-left {readonlyInteractiveClass}">
+      class="flex flex-1 items-center gap-2.5 px-3 py-2 text-left {readonlyInteractiveClass} {allowReadOnlyExpand ? 'readonly-interactive' : ''}">
       <span class="translate-y-[1.13px] text-[0.8rem] {enabled ? 'text-foreground' : 'text-muted-foreground'}">{t("calendar.pomodoro.title")}</span>
       <span class="ml-auto translate-y-[1.13px] truncate text-[0.733333rem] text-muted-foreground">{summary}</span>
     </button>

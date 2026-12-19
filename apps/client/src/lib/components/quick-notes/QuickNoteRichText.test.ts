@@ -18,4 +18,19 @@ describe("QuickNoteRichText", () => {
     expect(html.match(/data-notes-editor-line="true"/gu)).toHaveLength(3);
     expect(html.match(/data-notes-editor-sentinel="empty-line"/gu)).toHaveLength(2);
   });
+
+  it("marks heading lines, including an empty heading line, and leaves body lines unmarked", () => {
+    const html = render(QuickNoteRichText, {
+      props: {
+        runs: [
+          { ...plain("Title\n\n"), heading: 1 as const },
+          { ...plain("body\n"), heading: undefined },
+          { ...plain("Small"), heading: 2 as const },
+        ],
+      },
+    }).body;
+    expect(html.match(/data-heading="1"/gu)).toHaveLength(2);
+    expect(html.match(/data-heading="2"/gu)).toHaveLength(1);
+    expect(html.match(/data-notes-editor-line="true"/gu)).toHaveLength(4);
+  });
 });

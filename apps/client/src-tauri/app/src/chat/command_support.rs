@@ -22,7 +22,7 @@ pub(crate) async fn chat_pool(app: tauri::AppHandle, db_url: String) -> ChatResu
 /// Makes sure the vault has the local person's Chat participant before a command reads or
 /// writes. The participant derives from the person identity, so one read of the identity row
 /// settles the common case without touching the operating system key store; the identity is
-/// created only when the vault has none. A vault that cannot create one, such as a linked device
+/// created only when the vault has none. A vault that cannot create one, such as an enrolled device
 /// before its first copy, fails with `identity_missing_error`.
 pub(crate) async fn ensure_local_chat_person<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,

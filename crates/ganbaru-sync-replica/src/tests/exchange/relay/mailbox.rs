@@ -1,22 +1,24 @@
 //! Relay mailboxes end to end against an in-process relay: a person creates a mailbox with a
 //! setup token and the owner key derived from its person secret, another person deposits a
 //! sealed contact request, the owner polls, admits, acknowledges, and removes it, and relay
-//! refusals reach the client as relay problems.
+//! refusals reach the client as relay problems. An admin of a space the relay holds creates a
+//! mailbox without a token.
 
 use super::{TestRelay, start_relay};
-use crate::relay::RelayProblem;
 use crate::relay::mailbox::{
-    MailboxConnection, MailboxContent, MailboxInbox, create_mailbox, deposit_message,
+    MailboxConnection, MailboxContent, MailboxInbox, create_mailbox, create_mailbox_authorized,
+    deposit_message,
 };
+use crate::relay::{Claimant, RelayProblem, claim_space};
 use crate::tests::block_on;
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_server::server::unix_time_ms;
+use ganbaru_sync_contracts::mailbox::{ContactRequestBody, MailboxId, mailbox_owner_key};
+use ganbaru_sync_contracts::{AdminKeyPair, EncryptionKeyPair, SpaceId, SpaceKey};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::relay::{
     RELAY_SETUP_TOKEN_LIFETIME, RelayDepositOutcome, RelaySetupToken,
 };
-use ganbaru_server::server::unix_time_ms;
-use ganbaru_sync_contracts::EncryptionKeyPair;
-use ganbaru_sync_contracts::mailbox::{ContactRequestBody, MailboxId, mailbox_owner_key};
 
 async fn issue_token(relay: &TestRelay) -> RelaySetupToken {
     let token = RelaySetupToken::generate().expect("setup token");
@@ -154,5 +156,88 @@ fn a_wrong_person_secret_cannot_read_the_mailbox() {
             .await
             .unwrap_err();
         assert_eq!(error.problem, RelayProblem::Unreachable);
+    });
+}
+
+#[test]
+fn a_vault_admin_creates_a_mailbox_on_its_relay_without_a_setup_token() {
+    block_on(async {
+        let relay = start_relay("mailbox-authorized").await;
+        let vault = SpaceId::from_bytes([21; 16]);
+        let admin = AdminKeyPair::from_seed(&[22; 32]).expect("admin key");
+        let first = SpaceKey::generate(1).expect("space key");
+        let token = issue_token(&relay).await;
+        claim_space(
+            &relay.target,
+            vault,
+            LoopbackPolicy::Allow,
+            &token,
+            &first,
+            &admin,
+            &[admin.public_key()],
+        )
+        .await
+        .expect("claim the vault's space");
+
+        let person_secret = [23u8; 32];
+        let mailbox = MailboxId::generate().expect("mailbox id");
+        let owner = mailbox_owner_key(&person_secret, &mailbox).expect("owner key");
+        let claimant = Claimant {
+            space: vault,
+            admin: &admin,
+        };
+        create_mailbox_authorized(
+            &relay.target,
+            mailbox,
+            LoopbackPolicy::Allow,
+            &claimant,
+            &owner,
+        )
+        .await
+        .expect("create the mailbox");
+        let mut connection = MailboxConnection::open(&relay.target, mailbox, LoopbackPolicy::Allow)
+            .await
+            .expect("open mailbox");
+        connection.authenticate(&owner).await.expect("authenticate");
+        assert!(connection.poll(0).await.expect("poll").entries.is_empty());
+
+        // The mailbox exists, so creating it again is refused as already claimed.
+        let error = create_mailbox_authorized(
+            &relay.target,
+            mailbox,
+            LoopbackPolicy::Allow,
+            &claimant,
+            &owner,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.problem, RelayProblem::AlreadyClaimed);
+
+        // A key outside the space's admin set and a space the relay does not hold get the same
+        // admin refusal.
+        let other = MailboxId::generate().expect("mailbox id");
+        let other_owner = mailbox_owner_key(&person_secret, &other).expect("owner key");
+        let stranger = AdminKeyPair::from_seed(&[24; 32]).expect("stranger key");
+        for claimant in [
+            Claimant {
+                space: vault,
+                admin: &stranger,
+            },
+            Claimant {
+                space: SpaceId::from_bytes([25; 16]),
+                admin: &admin,
+            },
+        ] {
+            let error = create_mailbox_authorized(
+                &relay.target,
+                other,
+                LoopbackPolicy::Allow,
+                &claimant,
+                &other_owner,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.problem, RelayProblem::AdminRefused);
+        }
     });
 }

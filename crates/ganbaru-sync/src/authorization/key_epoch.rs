@@ -85,7 +85,7 @@ pub(crate) async fn key_epoch_standing(
     Ok(KeyEpochStanding::Undecided)
 }
 
-/// The record of `bytes` when it is a kind 4 envelope of `space` whose record opens key epoch
+/// The record of `bytes` when it is an authorization envelope of `space` whose record opens key epoch
 /// `epoch` under `charter` and is signed by a device key.
 fn key_epoch_record(
     bytes: &[u8],

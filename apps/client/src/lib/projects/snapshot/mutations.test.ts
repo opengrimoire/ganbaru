@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { applyProjectMutation } from "./mutations";
-import type { ProjectCustomField, ProjectMutation, ProjectsSnapshot, ProjectTask } from "$lib/projects/types";
+import type {
+  ProjectCustomField,
+  ProjectMutation,
+  ProjectsSnapshot,
+  ProjectTask,
+  ProjectTaskPerson,
+  ProjectTaskPersonRole,
+} from "$lib/projects/types";
 
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -49,11 +56,11 @@ describe("applyProjectMutation", () => {
     const initial = emptySnapshot();
     const result = applyProjectMutation(initial, mutation({
       groups: [{
-        id: "group-1", name: "Work", icon: "lucide:folder", orderKey: "1000", collapsed: false,
+        id: "group-1", name: "Work", orderKey: "1000", collapsed: false,
         createdAt: "created", updatedAt: "updated",
       }],
       taskTagLinks: [{ taskId: "task-1", tagId: "tag-1", createdAt: "created" }],
-      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "value", updatedAt: "updated" }],
+      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "value", personEntries: [], updatedAt: "updated" }],
       eventLinks: [{ taskId: "task-1", eventId: "event-1", linkKind: "scheduled", createdAt: "created" }],
     }));
 
@@ -66,9 +73,9 @@ describe("applyProjectMutation", () => {
 
   it("applies removals and their local cascade before replacement rows", () => {
     const initial = mutation({
-      groups: [{ id: "group-1", name: "Work", icon: "lucide:folder", orderKey: "1000", collapsed: false, createdAt: "c", updatedAt: "u" }],
+      groups: [{ id: "group-1", name: "Work", orderKey: "1000", collapsed: false, createdAt: "c", updatedAt: "u" }],
       projects: [{
-        id: "project-1", groupId: "group-1", name: "Project", icon: "lucide:folder", orderKey: "1000",
+        id: "project-1", groupId: "group-1", name: "Project", orderKey: "1000",
         status: "active", defaultEventName: null, defaultEventTimeMode: "timed",
         defaultEventDurationMinutes: null, defaultPomodoroMode: "preset", defaultIdleSettingsSource: "global",
         defaultIdlePauseEnabled: true, defaultIdleThresholdMinutes: 5, createdAt: "c", updatedAt: "u",
@@ -102,7 +109,7 @@ describe("applyProjectMutation", () => {
 
   it("clears scalar and option values before applying the authoritative replacement", () => {
     const initial = mutation({
-      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "old", updatedAt: "old" }],
+      customFieldValues: [{ taskId: "task-1", fieldId: "field-1", textValue: "old", personEntries: [], updatedAt: "old" }],
       customFieldOptionValues: [{ taskId: "task-1", fieldId: "field-1", optionId: "option-old" }],
     }).changed;
     const result = applyProjectMutation(initial, mutation({
@@ -129,5 +136,24 @@ describe("applyProjectMutation", () => {
 
     expect(result.views).toEqual([view("view-b", "Backlog")]);
     expect(result.viewPreferences.map((entry) => entry.viewId)).toEqual(["view-b"]);
+  });
+
+  it("keeps reviewers apart from assignees when one role of the same person is added or removed", () => {
+    const person = (taskId: string, role: ProjectTaskPersonRole, participantId: string): ProjectTaskPerson =>
+      ({ taskId, role, kind: "person", participantId, createdAt: "c" });
+    const roles = (snapshot: ProjectsSnapshot, role: ProjectTaskPersonRole) =>
+      snapshot.taskPeople.filter((row) => row.role === role).map((row) => row.participantId).sort();
+    const initial = mutation({
+      taskPeople: [person("task-1", "assignee", "person:ana"), person("task-1", "reviewer", "person:ana")],
+    }).changed;
+    const added = applyProjectMutation(initial, mutation({ taskPeople: [person("task-1", "reviewer", "person:bo")] }));
+    expect(roles(added, "reviewer")).toEqual(["person:ana", "person:bo"]);
+    expect(roles(added, "assignee")).toEqual(["person:ana"]);
+
+    const removed = applyProjectMutation(added, mutation({}, [
+      { kind: "task_person", taskId: "task-1", role: "reviewer", participantId: "person:ana" },
+    ]));
+    expect(roles(removed, "reviewer")).toEqual(["person:bo"]);
+    expect(roles(removed, "assignee")).toEqual(["person:ana"]);
   });
 });

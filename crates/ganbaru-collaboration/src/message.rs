@@ -122,3 +122,32 @@ pub fn read_code_refusal(
     check_message(message, MailboxMessageKind::CodeRefusal, now_ms)?;
     CodeRefusal::decode(&message.body)
 }
+
+/// Whether the body of `message` starts with a format version newer than this build reads, so
+/// the recipient keeps the message for an update instead of refusing it as malformed. Contact
+/// bodies carry no version byte, and reserved kinds never reach a reader.
+pub fn mailbox_body_is_newer(message: &MailboxMessage) -> bool {
+    let current = match message.kind {
+        MailboxMessageKind::Invitation => crate::invitation::INVITATION_VERSION,
+        MailboxMessageKind::Acceptance => crate::acceptance::ACCEPTANCE_VERSION,
+        MailboxMessageKind::CodeRedemption | MailboxMessageKind::CodeRefusal => {
+            crate::code::CODE_VERSION
+        }
+        MailboxMessageKind::CheckpointGrant => crate::checkpoint_grant::CHECKPOINT_GRANT_VERSION,
+        MailboxMessageKind::TransferOffer | MailboxMessageKind::TransferAnswer => {
+            crate::transfer::TRANSFER_VERSION
+        }
+        MailboxMessageKind::ChildEnrollRequest => crate::child_enroll::CHILD_ENROLL_REQUEST_VERSION,
+        MailboxMessageKind::ChildCheckpointGrant => {
+            crate::child_enroll::CHILD_CHECKPOINT_GRANT_VERSION
+        }
+        MailboxMessageKind::ContactRequest
+        | MailboxMessageKind::ContactResponse
+        | MailboxMessageKind::EnrollmentRequest
+        | MailboxMessageKind::ApprovalNotice => return false,
+    };
+    message
+        .body
+        .first()
+        .is_some_and(|version| *version > current)
+}

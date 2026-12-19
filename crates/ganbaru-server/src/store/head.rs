@@ -4,8 +4,8 @@
 //! answer went asks again.
 
 use super::{RelayStore, StoreResult, refuse, space_row};
-use ganbaru_handoff::protocol::relay::RelayRefusalCode;
 use ganbaru_sync_contracts::{AdminPublicKey, RelayHeadHeader, RelayHeadId, SpaceId};
+use ganbaru_sync_network::protocol::relay::RelayRefusalCode;
 use sqlx::Connection;
 
 /// Heads one space keeps.

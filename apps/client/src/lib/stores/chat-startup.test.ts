@@ -70,7 +70,7 @@ function message(channelId: string): ChatMessageRead {
     },
     authorLabelSnapshot: "User", sharedAuthor: null, normalizedMarkdown: "Saved local history",
     richContent: { schemaVersion: 1, value: {} }, attachmentIds: [], references: [],
-    replyThread: null, orderKey: "c001", awaitingDelivery: false, editedAt: null,
+    replyThread: null, orderKey: "c001", awaitingDelivery: false, reactions: [], referenceTargets: [], editedAt: null, deletedAt: null,
     createdAt: "2026-09-22T12:00:00Z",
   };
 }
@@ -194,6 +194,41 @@ describe("Chat startup", () => {
     expect(chat.channelMessages).toEqual([message("general")]);
     expect(chatApi.recoverInterruptedChatTurns).toHaveBeenCalledOnce();
     expect(chatApi.recoverChatAssignmentDispatchJobs).toHaveBeenCalledOnce();
+  });
+
+  it("shows no conversation once the only channel is archived, and returns to it when the archive restored it", async () => {
+    vi.mocked(chatApi.listChatNavigationChannels).mockResolvedValue([channel()]);
+    const archived = { ...channel(), archivedAt: "2026-09-23T12:00:00Z", revision: 2 };
+    vi.spyOn(chatApi, "archiveChatChannel").mockResolvedValue(archived);
+    vi.spyOn(chatApi, "listChatChannels").mockImplementation(async (_projectId, listsArchived) => listsArchived ? [archived] : []);
+    vi.spyOn(chatApi, "restoreChatChannel").mockResolvedValue({ ...channel(), revision: 3 });
+    await chat.ensureLoaded();
+    expect(chat.selectedProjectHasNoChannels).toBe(false);
+
+    await chat.archiveChannel(chat.selectedChannel!);
+    expect(chat.selectedChannelId).toBeNull();
+    expect(chat.selectedProjectHasNoChannels).toBe(true);
+
+    chat.openChannelArchive();
+    await vi.waitFor(() => expect(chat.archivedChannels).toHaveLength(1));
+    await chat.restoreChannel(chat.archivedChannels[0]!);
+    expect(chat.selectedChannelId).toBeNull();
+    await chat.closeChannelArchive();
+    expect(chat.selectedChannelId).toBe("general");
+    expect(chat.selectedProjectHasNoChannels).toBe(false);
+  });
+
+  it("leaves the previous project's channel when the next project has no active channel", async () => {
+    await chat.ensureLoaded();
+    vi.spyOn(chatApi, "listChatChannels").mockResolvedValue([]);
+    projects.selectedProjectId = "empty";
+    try {
+      await chat.syncProjectSelection("empty");
+      expect(chat.selectedChannelId).toBeNull();
+      expect(chat.selectedProjectHasNoChannels).toBe(true);
+    } finally {
+      projects.selectedProjectId = "project";
+    }
   });
 
   it("keeps one draft thread per working folder so a channel's terminal has a scope", async () => {

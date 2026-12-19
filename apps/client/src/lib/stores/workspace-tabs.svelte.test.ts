@@ -2,9 +2,9 @@
 
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { View } from "$lib/navigation";
+import { availableAppViews } from "$lib/navigation";
 import type { TabWindowHandlers, WorkspaceTabWindows } from "$lib/windows/tab-windows";
-import type { WorkspaceTab } from "$lib/workspace-tabs/model";
+import { kindLocation, type WorkspaceTab } from "$lib/workspace-tabs/model";
 import type { WorkspaceLocationAdapter, WorkspaceTabs } from "./workspace-tabs.svelte";
 
 /** Each test connects to a vault of its own, so no tabs carry over from the one before. */
@@ -55,6 +55,9 @@ const adapter: WorkspaceLocationAdapter = {
   apply: async () => undefined,
 };
 
+/** What a test changes in the connection. */
+type ConnectionOverrides = Partial<Parameters<WorkspaceTabs["connect"]>[0]>;
+
 interface Harness {
   tabs: WorkspaceTabs;
   windows: FakeWindows | undefined;
@@ -63,7 +66,7 @@ interface Harness {
 
 let cleanups: (() => void)[] = [];
 
-async function connect(withWindows = true): Promise<Harness> {
+async function connect(withWindows = true, overrides: ConnectionOverrides = {}): Promise<Harness> {
   const { setActiveVaultIdentity } = await import("$lib/vault/active-vault");
   setActiveVaultIdentity(VAULT_ID);
   const { getWorkspaceTabs } = await import("./workspace-tabs.svelte");
@@ -71,7 +74,7 @@ async function connect(withWindows = true): Promise<Harness> {
   const windows = withWindows ? fakeWindows() : undefined;
   const requestWindowClose = vi.fn();
   cleanups.push($effect.root(() => {
-    tabs.connect({ adapter, windows, requestWindowClose, flushPendingEdits: async () => undefined });
+    tabs.connect({ adapter, windows, requestWindowClose, flushPendingEdits: async () => undefined, ...overrides });
   }));
   flushSync();
   return { tabs, windows, requestWindowClose };
@@ -79,9 +82,9 @@ async function connect(withWindows = true): Promise<Harness> {
 
 /** Two tabs, so either may leave without closing the window. */
 function openSecondTab(tabs: WorkspaceTabs): [WorkspaceTab, WorkspaceTab] {
-  const kinds = tabs.splitKinds();
-  const other = kinds.find((kind) => kind !== tabs.activeTab.location.kind) ?? kinds[0];
-  tabs.openKind(other as View);
+  const kinds = availableAppViews();
+  const other = kinds.find((kind) => kind !== tabs.activeTab.location?.kind) ?? kinds[0];
+  tabs.openLocation(kindLocation(other));
   const [first, second] = tabs.tabs;
   if (!first || !second) throw new Error("expected two tabs");
   return [first, second];
@@ -319,5 +322,300 @@ describe("workspace tab drags", () => {
     setActiveVaultIdentity("another-vault");
 
     expect(tabs.liveDrag).toBeNull();
+  });
+});
+
+describe("opening places in tabs", () => {
+  const page = { kind: "notes", projectId: null, item: { type: "notes-page", id: "page" } } as const;
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  });
+
+  it("opens a new tab even when another tab already shows the place, like a browser", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const shown = tabs.activeTab.id;
+    openSecondTab(tabs);
+    const count = tabs.tabs.length;
+
+    tabs.openLocation(page);
+
+    expect(tabs.tabs).toHaveLength(count + 1);
+    expect(tabs.activeTabId).not.toBe(shown);
+    expect(tabs.activeTab.location).toEqual(page);
+  });
+
+  it("adds a background tab even when a tab already shows the place, leaving the current one in front", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const shown = tabs.activeTab.id;
+    const count = tabs.tabs.length;
+
+    tabs.openLocation(page, { background: true });
+
+    expect(tabs.tabs).toHaveLength(count + 1);
+    expect(tabs.activeTabId).toBe(shown);
+    expect(tabs.tabs.filter((tab) => tab.location?.item?.id === "page")).toHaveLength(2);
+  });
+});
+
+describe("new tabs and the address field", () => {
+  const page = { kind: "notes", projectId: null, item: { type: "notes-page", id: "page" } } as const;
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+  });
+
+  afterEach(() => {
+    cleanups.forEach((cleanup) => cleanup());
+    cleanups = [];
+  });
+
+  it("opens a blank new tab after the active one, showing its address field", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    tabs.activate(first.id);
+
+    tabs.newTab("after-active");
+
+    expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id, tabs.activeTabId, second.id]);
+    expect(tabs.activeTab.location).toBeNull();
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+  });
+
+  it("puts a new tab from the button after every other tab", async () => {
+    const { tabs } = await connect();
+    const [first] = openSecondTab(tabs);
+    tabs.activate(first.id);
+
+    tabs.newTab("end");
+
+    expect(tabs.tabs.at(-1)?.id).toBe(tabs.activeTabId);
+  });
+
+  it("takes the new tab to a place in place, and puts the label back", async () => {
+    const { tabs } = await connect();
+    tabs.newTab();
+    const blank = tabs.activeTabId;
+    const count = tabs.tabs.length;
+
+    tabs.navigate(page);
+
+    expect(tabs.tabs).toHaveLength(count);
+    expect(tabs.activeTabId).toBe(blank);
+    expect(tabs.activeTab.location).toEqual(page);
+    expect(tabs.address).toBeNull();
+  });
+
+  it("counts navigations and places opened in front, but not blank, background, or switched tabs", async () => {
+    const { tabs } = await connect();
+    const [first] = openSecondTab(tabs);
+    const before = tabs.navigationRequests;
+    tabs.activate(first.id);
+    tabs.newTab();
+    tabs.openLocation(page, { background: true });
+    expect(tabs.navigationRequests).toBe(before);
+
+    tabs.navigate(page);
+    tabs.openLocation(page);
+
+    expect(tabs.navigationRequests).toBe(before + 2);
+  });
+
+  it("shows the address field of a tab with a place only while it is being edited", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    expect(tabs.address).toBeNull();
+
+    tabs.editAddress();
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+
+    tabs.closeAddress();
+    expect(tabs.address).toBeNull();
+  });
+
+  it("stops editing the address when another tab comes to the front", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    tabs.editAddress();
+
+    tabs.activate(tabs.activeTabId === first.id ? second.id : first.id);
+
+    expect(tabs.address).toBeNull();
+  });
+
+  it("keeps a new tab's address field when the field is dismissed", async () => {
+    const { tabs } = await connect();
+    tabs.newTab();
+
+    tabs.closeAddress();
+
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+  });
+
+  it("does not remember a blank tab as closed", async () => {
+    const { tabs } = await connect();
+    openSecondTab(tabs);
+    const closedCount = tabs.closed.length;
+    tabs.newTab();
+
+    tabs.close(tabs.activeTabId);
+
+    expect(tabs.closed).toHaveLength(closedCount);
+  });
+});
+
+describe("tab menu actions", () => {
+  const page = { kind: "notes", projectId: null, item: { type: "notes-page", id: "page" } } as const;
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+  });
+
+  afterEach(() => {
+    cleanups.forEach((cleanup) => cleanup());
+    cleanups = [];
+  });
+
+  it("opens a new tab beside the active one with its address field ready", async () => {
+    const { tabs } = await connect();
+    const active = tabs.activeTabId;
+
+    tabs.openNewInSplit();
+
+    expect(tabs.activeTabId).not.toBe(active);
+    expect(tabs.activeTab.location).toBeNull();
+    expect(tabs.address?.tabId).toBe(tabs.activeTabId);
+    expect(tabs.splitOf(active)).not.toBeNull();
+  });
+
+  it("remounts the shown pane on reload and leaves a new tab alone", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const scope = tabs.paneScope(tabs.activeTabId);
+    const before = tabs.paneReloads[scope];
+
+    tabs.reload();
+    expect(tabs.paneReloads[scope]).toBe(before + 1);
+
+    tabs.newTab();
+    const blankScope = tabs.paneScope(tabs.activeTabId);
+    const blankBefore = tabs.paneReloads[blankScope];
+    tabs.reload();
+    expect(tabs.paneReloads[blankScope]).toBe(blankBefore);
+  });
+
+  it("shows a hidden tab instead of reloading it", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    const hidden = tabs.activeTabId === first.id ? second.id : first.id;
+
+    tabs.reload(hidden);
+
+    expect(tabs.activeTabId).toBe(hidden);
+  });
+
+  it("duplicates a tab right after it, keeping its place", async () => {
+    const { tabs } = await connect();
+    tabs.openLocation(page);
+    const original = tabs.activeTabId;
+
+    tabs.duplicate(original);
+
+    const index = tabs.tabs.findIndex((tab) => tab.id === original);
+    expect(tabs.tabs[index + 1]?.location).toEqual(page);
+    expect(tabs.activeTabId).toBe(tabs.tabs[index + 1]?.id);
+  });
+
+  it("moves a pinned tab to the start and takes it out of its group", async () => {
+    const { tabs } = await connect();
+    const [, second] = openSecondTab(tabs);
+    const groupId = tabs.createGroup(second.id);
+    expect(groupId).not.toBeNull();
+
+    tabs.setPinned(second.id, true);
+
+    expect(tabs.tabs[0]?.id).toBe(second.id);
+    expect(tabs.tabs[0]?.pinned).toBe(true);
+    expect(tabs.tabs[0]?.groupId).toBeNull();
+    expect(tabs.groups).toHaveLength(0);
+  });
+
+  it("closes the tabs after a tab and keeps the window when some remain", async () => {
+    const { tabs, requestWindowClose } = await connect();
+    const [first] = openSecondTab(tabs);
+    tabs.newTab("end");
+
+    tabs.closeMany(tabs.tabIdsAfter(first.id));
+
+    expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id]);
+    expect(requestWindowClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("workspace tab limits set by the shell", () => {
+  const PHONE_KINDS = availableAppViews().filter((kind) => kind !== "calendar");
+
+  beforeEach(() => {
+    vaultCount += 1;
+    VAULT_ID = `vault-${vaultCount}`;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  });
+
+  it("starts on the first kind its tabs can show", async () => {
+    const { getNavigation } = await import("./navigation.svelte");
+    getNavigation().navigate("calendar");
+
+    const { tabs } = await connect(false, { tabKinds: PHONE_KINDS });
+
+    expect(tabs.kinds).toEqual(PHONE_KINDS);
+    expect(tabs.tabs.map((tab) => tab.location?.kind)).toEqual([PHONE_KINDS[0]]);
+    expect(getNavigation().current).toBe(PHONE_KINDS[0]);
+  });
+
+  it("hands a kind its tabs leave out to the shell and keeps the tabs as they are", async () => {
+    const { getNavigation } = await import("./navigation.svelte");
+    const showOutsideTabs = vi.fn();
+    const { tabs } = await connect(false, { tabKinds: PHONE_KINDS, showOutsideTabs });
+    const before = tabs.tabs;
+    const requests = tabs.navigationRequests;
+
+    tabs.navigate(kindLocation("calendar"));
+    tabs.openLocation(kindLocation("calendar"));
+    tabs.openLocation(kindLocation("calendar"), { background: true });
+    getNavigation().navigate("calendar");
+
+    expect(showOutsideTabs.mock.calls).toEqual([["calendar"], ["calendar"], ["calendar"], ["calendar"]]);
+    expect(tabs.tabs).toEqual(before);
+    expect(tabs.navigationRequests).toBe(requests);
+    expect(getNavigation().current).toBe(PHONE_KINDS[0]);
+  });
+
+  it("opens no new tab while the shell shows something in its place", async () => {
+    let intercepts = true;
+    const { tabs } = await connect(false, { interceptNewTab: () => intercepts });
+
+    tabs.newTab();
+    tabs.openNewInSplit();
+    expect(tabs.tabs).toHaveLength(1);
+
+    intercepts = false;
+    tabs.newTab();
+    expect(tabs.tabs).toHaveLength(2);
   });
 });

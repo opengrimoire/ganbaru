@@ -6,7 +6,7 @@
  * streams its reply.
  */
 
-import { cursorClick, cursorRest, WELCOME_CURSOR_TRAVEL_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, cursorRise, WELCOME_CURSOR_TRAVEL_MS, type WelcomeCursorScript } from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import { PROJECTS_CURSOR_REST_ANCHOR } from "./welcome-projects-scene";
 
@@ -36,28 +36,28 @@ export const CHAT_SCENE_STEPS: readonly ChatSceneStepKey[] = ["read", "search"];
 export const CHAT_BEATS = {
   /** The composer is clicked, and an at sign opens the reference picker. */
   editorTap: 900,
-  mentionTyped: 1400,
+  mentionTyped: 1700,
   /**
    * A query narrows the picker to Opus, and Opus is accepted, which turns the query into a mention: with Enter, as
    * the picker completes its highlighted row from the keyboard, or with a tap on a phone.
    */
-  queryTypeStart: 2100,
-  queryTypeEnd: 2400,
-  pick: 2900,
+  queryTypeStart: 2400,
+  queryTypeEnd: 2700,
+  pick: 3650,
   /** The question is typed after the mention and sent, which posts it to the channel. */
-  typeStart: 3200,
-  typeEnd: 4600,
-  sendTap: 5300,
+  typeStart: 4390,
+  typeEnd: 5790,
+  sendTap: 6740,
   /** The message's reply thread opens beside the channel, or over it where there is no room for both. */
-  threadOpen: 5600,
+  threadOpen: 7040,
   /** Opus's reply starts with a thought, reads the chapter, then searches the manuscript. */
-  replyStart: 6100,
-  readStart: 6700,
-  searchStart: 7500,
+  replyStart: 7540,
+  readStart: 8140,
+  searchStart: 8940,
   /** The work folds into one line, the reply streams in, and the turn ends. */
-  fold: 8300,
-  streamEnd: 10100,
-  end: 11100,
+  fold: 9740,
+  streamEnd: 11540,
+  end: 12540,
 } as const;
 
 const B = CHAT_BEATS;
@@ -233,14 +233,14 @@ export function chatStreamedReply(elapsed: number, reply: string): string {
   return words.slice(0, shown).join(" ");
 }
 
-/** The scene's touches, each from 0 to 1 as it shows. */
+/** A phone scene's taps, each from 0 to 1 as it presses. */
 export interface ChatSceneTouches {
   editor: number;
   pick: number;
   send: number;
 }
 
-/** A phone scene's touches at `elapsed`. */
+/** A phone scene's taps at `elapsed`. */
 export function chatTouches(elapsed: number): ChatSceneTouches {
   return {
     editor: filmTap(elapsed, B.editorTap),
@@ -259,7 +259,33 @@ const CHAT_CURSOR_THREAD_REST = B.threadOpen + CHAT_THREAD_OPEN_MS + WELCOME_CUR
  */
 export const CHAT_CURSOR: WelcomeCursorScript = [
   cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("chat-editor", B.editorTap, { glyph: "text", after: 0 }),
+  cursorClick("chat-editor", B.editorTap, { glyph: "text", after: 0, stays: true }),
   cursorClick("chat-send", B.sendTap, { after: B.typeEnd }),
+  cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+];
+
+/** The phone touch's target on the picker's row for the agent the scene mentions. */
+export const CHAT_PICK_TARGET = "chat-pick";
+
+/**
+ * The phone finger's ways down to the keyboard: once the composer is tapped, while the at sign and the query are typed,
+ * and once Opus is picked, while the question is typed.
+ */
+const CHAT_MENTION_KEYBOARD = cursorKeyboard(B.editorTap, B.queryTypeEnd);
+const CHAT_QUESTION_KEYBOARD = cursorKeyboard(B.pick, B.typeEnd);
+
+/**
+ * The phone's touch through the scene, on the desktop pointer's path with the phone's one extra tap: it taps into the
+ * composer and drops out of view to the keyboard while the at sign and the query are typed. Once they are, it comes
+ * back up to tap Opus, where a desktop accepts it with Enter, drops to the keyboard again while the question is typed,
+ * comes back up once it is to tap Send, and rests over the thread as Opus replies.
+ */
+export const CHAT_TOUCH: WelcomeCursorScript = [
+  cursorRest("chat-panel", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  cursorClick("chat-editor", B.editorTap, { after: 0 }),
+  CHAT_MENTION_KEYBOARD,
+  cursorClick(CHAT_PICK_TARGET, B.pick, cursorRise(CHAT_MENTION_KEYBOARD)),
+  CHAT_QUESTION_KEYBOARD,
+  cursorClick("chat-send", B.sendTap, cursorRise(CHAT_QUESTION_KEYBOARD)),
   cursorRest("chat-thread", CHAT_CURSOR_THREAD_REST, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
 ];

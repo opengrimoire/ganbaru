@@ -1,19 +1,20 @@
 //! Mailbox sessions. A connection names one mailbox; anyone may then deposit sealed messages,
-//! a holder of a setup token may create it, and its owner may authenticate to poll,
-//! acknowledge, and remove. Every mailbox request except the hello is charged to the source's
-//! rate limit before any store work, failed ones included, and a rate refusal closes the
-//! connection. The relay checks only a message's clear framing; its contents are sealed to
-//! the owner.
+//! a holder of a setup token or an admin of a space claimed with one may create it, and its owner
+//! may authenticate to poll, acknowledge, and remove. Every mailbox request except the hello is
+//! charged to the source's rate limit before any store work, failed ones included, and a rate
+//! refusal closes the connection. The relay checks only a message's clear framing; its contents
+//! are sealed to the owner.
 
 use super::{Next, Phase, Session, bad_request, refused, store_failure, unix_time_ms};
-use ganbaru_handoff::protocol::relay::{
-    MailboxBinding, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION,
-    RelayMailboxEntry, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
-    decode_relay_mailbox, decode_relay_mailbox_owner_key, decode_relay_signature,
-    encode_relay_bytes,
-};
 use ganbaru_sync_contracts::MailboxOwnerPublicKey;
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_MESSAGE_BYTES, MailboxId, SealedMailboxMessage};
+use ganbaru_sync_network::protocol::relay::{
+    MailboxBinding, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN,
+    RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION, RelayMailboxEntry, RelayRefusalCode,
+    RelayRequest, RelayResponse, check_relay_version, decode_relay_admin_key, decode_relay_bytes,
+    decode_relay_mailbox, decode_relay_mailbox_owner_key, decode_relay_signature,
+    decode_relay_space, encode_relay_bytes,
+};
 
 impl Session {
     fn mailbox_binding(&self, mailbox: MailboxId) -> MailboxBinding {
@@ -44,8 +45,8 @@ impl Session {
         protocol_version: u16,
         mailbox: &str,
     ) -> (RelayResponse, Next) {
-        if protocol_version != RELAY_PROTOCOL_VERSION {
-            return refused(RelayRefusalCode::Version, "unsupported relay protocol");
+        if let Err(gap) = check_relay_version(protocol_version) {
+            return (RelayResponse::version_refused(&gap), Next::Close);
         }
         // A relay with no mailbox capacity serves no mailbox, including ones created before the
         // operator turned mailboxes off.
@@ -113,6 +114,26 @@ impl Session {
                     Err(error) => store_failure(error),
                 }
             }
+            RelayRequest::MailboxCreateAuthorized {
+                claimant,
+                claimant_signer,
+                claimant_signature,
+                owner_key,
+                signature,
+            } => {
+                if let Err(refusal) = self.charge_mailbox_rate() {
+                    return refusal;
+                }
+                self.create_authorized(
+                    mailbox,
+                    &claimant,
+                    &claimant_signer,
+                    &claimant_signature,
+                    &owner_key,
+                    &signature,
+                )
+                .await
+            }
             RelayRequest::MailboxDeposit { message } => {
                 if let Err(refusal) = self.charge_mailbox_rate() {
                     return refusal;
@@ -151,6 +172,62 @@ impl Session {
                 "authenticate as the mailbox owner first",
             ),
             _ => bad_request("this request is not for a mailbox connection"),
+        }
+    }
+
+    /// Creates `mailbox` on the authority of an admin of `claimant`. Both signatures verify
+    /// before the store is read, and the store decides whether the signer is an admin of a
+    /// space that may claim.
+    async fn create_authorized(
+        &mut self,
+        mailbox: MailboxId,
+        claimant: &str,
+        claimant_signer: &str,
+        claimant_signature: &str,
+        owner_key: &str,
+        signature: &str,
+    ) -> (RelayResponse, Next) {
+        let parsed = (|| -> Result<_, String> {
+            Ok((
+                decode_relay_space(claimant)?,
+                decode_relay_admin_key(claimant_signer)?,
+                decode_relay_signature(claimant_signature)?,
+                decode_relay_mailbox_owner_key(owner_key)?,
+                decode_relay_signature(signature)?,
+            ))
+        })();
+        let (claimant, claimant_signer, claimant_signature, owner, signature) = match parsed {
+            Ok(parsed) => parsed,
+            Err(error) => return bad_request(&error),
+        };
+        let binding = self.mailbox_binding(mailbox);
+        if !owner.verify(RELAY_MAILBOX_CREATE_DOMAIN, &binding.payload(), &signature) {
+            return refused(
+                RelayRefusalCode::Authentication,
+                "mailbox owner signature is invalid",
+            );
+        }
+        let payload = binding.claim_payload(&claimant, &owner);
+        if !claimant_signer.verify(RELAY_MAILBOX_CLAIM_DOMAIN, &payload, &claimant_signature) {
+            return refused(
+                RelayRefusalCode::AdminSignature,
+                "claimant signature is invalid",
+            );
+        }
+        match self
+            .shared
+            .store
+            .create_mailbox_authorized(
+                &mailbox,
+                &owner,
+                &claimant,
+                &claimant_signer,
+                unix_time_ms(),
+            )
+            .await
+        {
+            Ok(()) => (RelayResponse::MailboxCreated, Next::Continue),
+            Err(error) => store_failure(error),
         }
     }
 
@@ -202,9 +279,10 @@ impl Session {
                     messages: page
                         .messages
                         .into_iter()
-                        .map(|(seq, message)| RelayMailboxEntry {
-                            seq,
-                            message: encode_relay_bytes(&message),
+                        .map(|stored| RelayMailboxEntry {
+                            seq: stored.seq,
+                            message: encode_relay_bytes(&stored.message),
+                            stored_at_ms: stored.stored_at_ms,
                         })
                         .collect(),
                     more: page.more,

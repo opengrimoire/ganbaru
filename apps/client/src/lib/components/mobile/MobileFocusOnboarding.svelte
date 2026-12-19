@@ -6,7 +6,8 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import OnboardingNav, { type OnboardingNavPrimary } from "$lib/components/vault/OnboardingNav.svelte";
   import WelcomeSceneStep from "$lib/components/vault/welcome/WelcomeSceneStep.svelte";
-  import { ONBOARDING_SECONDARY_BUTTON_CLASS } from "$lib/vault/welcome-layout";
+  import { cn } from "$lib/utils";
+  import { WELCOME_LINK_CLASS } from "$lib/vault/welcome-layout";
   import FocusAccessGuide from "./focus-access/FocusAccessGuide.svelte";
   import MobileOnboardingProgress from "./MobileOnboardingProgress.svelte";
   import {
@@ -19,37 +20,37 @@
     type FocusStepState,
   } from "./focus-access-review";
   import {
-    FOCUS_ACCESS_STEP_ORDER,
     focusAccessGranted,
     focusAccessSensitive,
     focusAccessSteps,
     type FocusAccessStatuses,
     type FocusAccessStep,
   } from "$lib/mobile/focus-access-steps";
+  import { readFocusAccessStatuses, UNREAD_FOCUS_ACCESS_STATUSES } from "$lib/mobile/focus-access-statuses";
+  import { setOnboardingPermissionCount } from "$lib/mobile/onboarding-permissions.svelte";
   import {
-    mobileDistractionsAccessStatus,
     openMobileDistractionsAccessibilitySettings,
     openMobileDistractionsUsageAccessSettings,
   } from "$lib/scheduling/mobile-distractions";
   import {
     completeMobileFocusOnboarding,
     markMobileFocusAccessReviewed,
-    mobileBackgroundExecutionStatus,
     openMobileBackgroundExecutionSettings,
   } from "$lib/scheduling/mobile-background-execution";
   import {
-    mobileNotificationAccessStatus,
     openMobileExactAlarmSettings,
     requestMobileNotificationPermission,
     resolveMobileNotificationAccess,
   } from "$lib/scheduling/mobile-notification-access";
 
   /**
-   * Android Focus access onboarding: one screen per access Android does not already report as on, each with why it
-   * matters, a drawing of the system screens it opens, and, for sensitive access, what Ganbaru sees and never sees.
+   * Android Focus access onboarding: one screen per access Android does not already report as on, each titled by
+   * its place among them, with why it matters, a drawing of the system screens it opens, and, for sensitive access,
+   * what Ganbaru sees and never sees.
    * The screen for sensitive access is its disclosure, shown immediately before the system settings open. The screens
    * share the welcome screens' navigation, with Back between them, and a screen whose access is already on, reached by
-   * going back or forward, says so and only continues. Its first screen shows Back disabled, since the
+   * going back or forward, says so and only continues. The settings open only after a short countdown the first time a
+   * screen shows, so people read it instead of tapping through. Its first screen shows Back disabled, since the
    * screens before it cannot be chosen again.
    */
   let { onComplete }: { onComplete: () => void } = $props();
@@ -59,12 +60,13 @@
   const { t } = getLocalization();
   const storage = safeStorage();
 
-  let statuses = $state<FocusAccessStatuses>({ background: null, notifications: null, distractions: null });
+  let statuses = $state<FocusAccessStatuses>(UNREAD_FOCUS_ACCESS_STATUSES);
   let steps = $state<FocusAccessStep[] | null>(null);
   let stepState = $state.raw<FocusStepState>(FIRST_FOCUS_STEP);
   const index = $derived(stepState.index);
   const outcome = $derived(stepState.outcome);
   const opening = $derived(stepState.open === "opening");
+  const readingLeft = $derived(stepState.readingLeft);
   const openFailed = $derived(stepState.open === "failed");
   let unavailable = $state(false);
   let review = $state<FocusAccessReview>(NO_FOCUS_ACCESS_REVIEW);
@@ -94,19 +96,9 @@
   }
 
   async function refresh(): Promise<void> {
-    const [background, notifications, distractions] = await Promise.allSettled([
-      mobileBackgroundExecutionStatus(),
-      mobileNotificationAccessStatus(),
-      mobileDistractionsAccessStatus(),
-    ]);
-    const failures = [background, notifications, distractions].filter((result) => result.status === "rejected");
-    for (const failure of failures) console.warn("Android Focus access status failed", failure.reason);
-    unavailable = failures.length > 0;
-    statuses = {
-      background: background.status === "fulfilled" ? background.value : statuses.background,
-      notifications: notifications.status === "fulfilled" ? notifications.value : statuses.notifications,
-      distractions: distractions.status === "fulfilled" ? distractions.value : statuses.distractions,
-    };
+    const read = await readFocusAccessStatuses(statuses);
+    unavailable = !read.complete;
+    statuses = read.statuses;
   }
 
   /** Rereads every access status for the error notice and reports whether all of them are readable now. */
@@ -129,6 +121,13 @@
   function dispatchStep(event: FocusStepEvent): void {
     stepState = transitionFocusStep(stepState, event);
   }
+
+  // Counts the reading time down while a step is on screen; leaving the step or the screen stops the pending second.
+  $effect(() => {
+    if (current === null || stepState.readingLeft === 0) return;
+    const timer = window.setTimeout(() => dispatchStep({ type: "secondPassed" }), 1_000);
+    return () => window.clearTimeout(timer);
+  });
 
   /** Shows the step at `next`, already marked as on when Android reports its access on. */
   function arrive(next: number): void {
@@ -174,7 +173,7 @@
 
   /** Opens the system screen for the step, or asks for notifications in place while Android still can. */
   async function openStep(step: FocusAccessStep): Promise<void> {
-    if (opening) return;
+    if (opening || readingLeft > 0) return;
     dispatchStep({ type: "openStarted" });
     try {
       if (step === "notifications" && statuses.notifications?.permission === "prompt") {
@@ -211,17 +210,6 @@
     }
   }
 
-  function stepTitle(step: FocusAccessStep): string {
-    switch (step) {
-      case "notifications": return t("mobile.focusOnboarding.notificationsTitle");
-      case "exact-alarm": return t("mobile.focusOnboarding.exactAlarmTitle");
-      case "autostart": return t("mobile.focusOnboarding.autostartTitle");
-      case "battery": return t("mobile.focusOnboarding.batteryTitle");
-      case "usage-access": return t("mobile.focusOnboarding.usageAccessTitle");
-      case "app-blocking": return t("mobile.focusOnboarding.appBlockingTitle");
-    }
-  }
-
   function stepBody(step: FocusAccessStep): string {
     switch (step) {
       case "notifications": return t("mobile.focusOnboarding.notificationsBody", appLabel);
@@ -243,7 +231,8 @@
 
   /**
    * The step's primary action: continue once its access is on, or once the person came back from settings Android
-   * cannot check; otherwise open its settings, or ask for notifications in place while Android still can.
+   * cannot check; otherwise open its settings, or ask for notifications in place while Android still can, once the
+   * step's reading time passed.
    */
   function primaryAction(step: FocusAccessStep): OnboardingNavPrimary {
     if (outcome === "granted" || continueAfterReturn) {
@@ -252,6 +241,14 @@
     const action = step === "notifications" && statuses.notifications?.permission === "prompt"
       ? t("mobile.focusOnboarding.notificationsAction")
       : t("mobile.focusOnboarding.openSettings");
+    if (readingLeft > 0) {
+      return {
+        label: t("mobile.focusOnboarding.actionCountdown", action, readingLeft),
+        onClick: () => void openStep(step),
+        waiting: true,
+        arrow: false,
+      };
+    }
     return {
       label: outcome === "returned" && detectable ? t("mobile.focusOnboarding.stillOffAction", action) : action,
       onClick: () => void openStep(step),
@@ -275,6 +272,7 @@
     void refresh().then(() => {
       steps = focusAccessSteps(statuses);
       if (steps.length === 0) complete();
+      else setOnboardingPermissionCount(steps.length);
     });
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("blur", handleBlur);
@@ -290,10 +288,10 @@
 </script>
 
 <main
-  class="mobile-viewport-height flex w-screen flex-col overflow-hidden bg-background pb-(--safe-area-bottom) pt-(--safe-area-top) text-foreground"
+  class="flex h-dvh w-screen flex-col overflow-hidden bg-background pb-(--safe-area-bottom) pt-(--safe-area-top) text-foreground"
   style="padding-left: var(--safe-area-left); padding-right: var(--safe-area-right);"
 >
-  <MobileOnboardingProgress stage="permissions" screen={current ? FOCUS_ACCESS_STEP_ORDER.indexOf(current) : 0}>
+  <MobileOnboardingProgress stage="permissions" screen={index}>
     {#if steps === null || current === null}
       <div class="flex h-full items-center justify-center text-sm">
         <Loading layout="inline" showLabel label={t("mobile.focusOnboarding.checkingAccess")} />
@@ -302,13 +300,10 @@
       {@const step = current}
       {@const boundary = stepBoundary(step)}
       <div class="@container flex h-full flex-col">
-        {#if steps.length > 1}
-          <p class="sr-only">{t("mobile.focusOnboarding.permissionProgress", index + 1, steps.length)}</p>
-        {/if}
         <div class="relative min-h-0 flex-1 overflow-hidden">
           <div class="absolute inset-0">
             {#key step}
-              <WelcomeSceneStep headline={stepTitle(step)} body={stepBody(step)}>
+              <WelcomeSceneStep headline={t("mobile.focusOnboarding.permissionProgress", index + 1, steps.length)} body={stepBody(step)} asideBelow>
                 {#snippet details()}
                   {#if boundary}
                     <!-- The data line comes last so the two lines about what the app does follow its description. -->
@@ -332,7 +327,7 @@
           backLocked
           backDisabled={opening}
         >
-          {#snippet secondary()}
+          {#snippet aside()}
             {#if outcome === "granted"}
               <p class="flex min-h-11 items-center justify-center gap-2 text-sm font-medium text-foreground" role="status">
                 <Check size={16} strokeWidth={2} class="shrink-0 text-primary" aria-hidden="true" />
@@ -342,19 +337,23 @@
               {#if outcome === "returned" && detectable}
                 <p class="sr-only" role="status">{t("mobile.focusOnboarding.stillOff")}</p>
               {/if}
-              {#if openFailed}
-                <p class="text-center text-sm text-destructive" role="alert">{t("mobile.focusOnboarding.openError")}</p>
-              {:else if unavailable}
-                <Notice class="text-sm" message={t("mobile.focusOnboarding.statusError")} copy={false} onRetry={retryStatus} />
-              {/if}
               <button
                 type="button"
-                class={ONBOARDING_SECONDARY_BUTTON_CLASS}
+                class={cn(WELCOME_LINK_CLASS, "min-h-11 px-4 active:underline")}
                 disabled={opening}
                 onclick={() => (continueAfterReturn ? void openStep(step) : advance())}
               >
                 {continueAfterReturn ? t("mobile.focusOnboarding.openAgain") : t("mobile.focusOnboarding.notNow")}
               </button>
+            {/if}
+          {/snippet}
+          {#snippet secondary()}
+            {#if outcome !== "granted"}
+              {#if openFailed}
+                <p class="text-center text-sm text-destructive" role="alert">{t("mobile.focusOnboarding.openError")}</p>
+              {:else if unavailable}
+                <Notice class="text-sm" message={t("mobile.focusOnboarding.statusError")} copy={false} onRetry={retryStatus} />
+              {/if}
             {/if}
           {/snippet}
         </OnboardingNav>

@@ -1,6 +1,6 @@
 # Explicit state machines
 
-Lifecycle state is modeled explicitly. When a value moves through phases (a turn, an outbox entry, a save, a linking flow), the phases are one type and every move goes through one transition owner.
+Lifecycle state is modeled explicitly. When a value moves through phases (a turn, an outbox entry, a save, adding a device), the phases are one type and every move goes through one transition owner.
 
 ## Rules
 
@@ -13,4 +13,4 @@ Lifecycle state is modeled explicitly. When a value moves through phases (a turn
 
 ## Reason
 
-Scattered flags allowed contradictory combinations (an unlink confirmation without a target, a held outbox entry that was also rejected, a session marked ready while still stopping) that no code path intended. A single state type makes those combinations unrepresentable, a single transition owner makes every legal move reviewable in one place, and pure transition functions are cheap to test exhaustively, which matters because agents cannot inspect the running UI.
+Scattered flags allowed contradictory combinations (a device removal confirmation without a target, a held outbox entry that was also rejected, a session marked ready while still stopping) that no code path intended. A single state type makes those combinations unrepresentable, a single transition owner makes every legal move reviewable in one place, and pure transition functions are cheap to test exhaustively, which matters because agents cannot inspect the running UI.

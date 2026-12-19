@@ -3,12 +3,12 @@
 
 use super::proposal::proven_admin;
 use super::{Next, Session, bad_request, refused, store_failure};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::relay::{MAX_RELAY_HEAD_BYTES, RELAY_HEAD_ID_BYTES};
+use ganbaru_sync_contracts::{RelayHeadId, RelayHeadRecord, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_HEAD_PUT_DOMAIN, RelayAdminProof, RelayRefusalCode, RelayResponse, decode_relay_bytes,
     encode_relay_bytes,
 };
-use ganbaru_sync_contracts::relay::{MAX_RELAY_HEAD_BYTES, RELAY_HEAD_ID_BYTES};
-use ganbaru_sync_contracts::{RelayHeadId, RelayHeadRecord, SpaceId};
 
 impl Session {
     /// Stores a head of the `space` this session authenticated to at `epoch`.

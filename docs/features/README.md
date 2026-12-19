@@ -1,6 +1,6 @@
 # Feature documentation
 
-Feature documents describe intended product behavior and the reasons behind it. They are normative unless a section is explicitly labeled as current implementation status. Status labels (Implemented, Partial, Planned, Deferred) follow the [documentation status vocabulary](../README.md#status-language).
+Feature documents describe intended product behavior and the reasons behind it. They are normative, except for sections labeled as current implementation status. This page owns the current status of each feature. Status labels (Implemented, Partial, Planned, Deferred) follow the [documentation status vocabulary](../README.md#status-language).
 
 Source paths, schema inventories, cache tuning, device test matrices, and delivery history belong in architecture, data, performance, testing, or roadmap documentation. Feature specs keep security bounds and limits when those bounds affect user expectations or protect durable data.
 
@@ -20,10 +20,23 @@ Source paths, schema inventories, cache tuning, device test matrices, and delive
 | Localization | Partial | [Localization](localization.md) |
 | Workspace tabs | Partial | [Workspace tabs](workspace-tabs.md) |
 | Quick notes | Implemented | [Quick notes](quick-notes.md) |
+| Notifications | Implemented | [Notifications](notifications.md) |
 | Profile | Implemented | [Profile](profile.md) |
 | Contacts and invitations | Partial | [Contacts and invitations](collaboration/README.md) |
 
-Linked devices share a vault with no owner and no read-only copy: each starts from a snapshot copy of the linked vault and then writes every domain. Quick notes, portable preferences with the profile picture, user themes, contacts, the Music library, Projects with working folder bindings, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, and Chat organizational content sync concurrently, editable on every linked device, and Android also exchanges in the background. Notes replicates in full (structure, databases, comments and suggestions, and assets), editable on every linked device; text merging is planned. A Notes page, a project, a Chat channel, or a Chat conversation can also be shared with contacts, directly or through the sharer's relay, the kinds a release shares ([Contacts and invitations](collaboration/README.md)). Linked devices follow coordinator address changes, find the coordinator on the LAN, connect over private and overlay networks such as Tailscale, and exchange directly with each other on the LAN while the coordinator is off. An anchor desktop orders device enrollment and removal, with admin roles, a recovery kit, anchor handover, quarantine, and late changes from removed devices. Acknowledged operations are compacted once every counted device holds them, unreferenced managed assets are collected daily, and a vault lock keeps a second Ganbaru app out of an open vault. This is implemented in source, with physical multi-device acceptance pending. An optional [self-hosted server](../platforms/server/README.md) delivers beyond the LAN as an encrypted relay or an always-on anchor, implemented in source with physical acceptance pending. See [Device linking and synchronization](../data/sync.md).
+### Multiple devices and sharing
+
+Your devices share a vault with no owner and no read-only copy. Each device starts from a snapshot copy of the synced vault and then writes every domain. See [Sync](../data/sync.md).
+
+- Quick notes, portable preferences with the profile picture, user themes, contacts, the Music library, Projects with working folder bindings, Calendar, distraction rules, daily distraction usage totals, distraction block history, Focus history with device activity, and Chat organizational content sync concurrently and are editable on every device. Android also exchanges in the background.
+- Notes replicates in full (structure, databases, comments and suggestions, and assets) and is editable on every device. Text merging is planned.
+- A Notes page, a project, a Chat channel, or a Chat conversation can be shared with contacts, directly or through the sharer's relay. These are the kinds a release shares; see [Contacts and invitations](collaboration/README.md).
+- Devices follow coordinator address changes, find the coordinator on the LAN, and connect over private and overlay networks such as Tailscale. While the coordinator is off, devices exchange directly with each other on the LAN.
+- An anchor desktop orders device enrollment and removal, with admin roles, a recovery kit, anchor handover, quarantine, and late changes from removed devices.
+- Devices compact acknowledged operations once every counted device holds them, and collect unreferenced managed assets daily.
+- A vault lock keeps a second Ganbaru app out of an open vault.
+
+This is implemented in source, with physical multi-device acceptance pending. An optional [self-hosted server](../platforms/server/README.md) delivers beyond the LAN as an encrypted relay or an always-on anchor, implemented in source with physical acceptance pending.
 
 ## Planned product surfaces
 

@@ -7,15 +7,15 @@ use super::{
     sha256_of, unexpected,
 };
 use crate::assets::{AssetStore, AssetStoreError, blocking, partition_held, write_staged};
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_ASSET_QUERY, RelayAssetOutcome, RelayRefusalCode, RelayRequest, RelayResponse,
-    decode_relay_asset, decode_relay_bytes, encode_relay_asset, encode_relay_bytes,
-};
 use ganbaru_sync::RelayKeys;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync_contracts::bounds::RELAY_ASSET_CHUNK_BYTES;
 use ganbaru_sync_contracts::relay::MAX_RELAY_ASSET_CHUNK_BYTES;
 use ganbaru_sync_contracts::{RelayAssetId, relay_asset_chunk_count};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_ASSET_QUERY, RelayAssetOutcome, RelayRefusalCode, RelayRequest, RelayResponse,
+    decode_relay_asset, decode_relay_bytes, encode_relay_asset, encode_relay_bytes,
+};
 use sqlx::SqliteConnection;
 use std::collections::BTreeSet;
 use std::sync::Arc;

@@ -6,6 +6,7 @@
     calculateTooltipContentWidth,
     calculateTooltipPosition,
     deriveTooltipPalette,
+    focusLeavesTooltipAnchor,
     isPointInHorizontalScrollbar,
     tooltipSurfaceColorFor,
     type TooltipPalette,
@@ -17,7 +18,7 @@
   const { t } = getLocalization();
 
   const tooltipId = "app-global-tooltip";
-  const hoverDelayMs = 350;
+  const hoverDelayMs = 700;
   const dragEventTypes = ["dragstart", "dragenter", "dragover"] as const;
   const maxSurfaceLookupDepth = 12;
   const maxTooltipWidthRem = 18;
@@ -473,7 +474,9 @@
     };
 
     const handleFocusOut = (event: FocusEvent) => {
-      if (isStillInsideAnchor(event)) return;
+      if (!anchor || !(event.target instanceof Node)) return;
+      const relatedTarget = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+      if (!focusLeavesTooltipAnchor(anchor, event.target, relatedTarget)) return;
       hideTooltip();
     };
 

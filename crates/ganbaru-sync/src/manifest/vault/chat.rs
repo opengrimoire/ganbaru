@@ -1,7 +1,7 @@
 //! Chat: table ids 352 to 447.
 //!
 //! The identity and policy tables replicate: participants, AI agents, and agent policy revisions
-//! (tables 352 to 354; 355 and 356 are retired). An agent is a provider: it names its provider
+//! (tables 352 to 354; 355 and 356 are unused). An agent is a provider: it names its provider
 //! family and points at its default model revision through a plain register. Revisions are
 //! immutable rows; display numbers come from `(created_at, id)` order.
 //!
@@ -10,7 +10,7 @@
 //! access level and instructions, and concurrent access edits keep the narrower level.
 //!
 //! Conversations, their memberships, AI channel memberships, and channels replicate too (tables
-//! 360 to 362 and 364; 363 is retired). The two membership tables use a `sync_key` derived from
+//! 360 to 362 and 364; 363 is unused). The two membership tables use a `sync_key` derived from
 //! their key columns. Concurrent edits of one membership keep the removal, and an AI channel
 //! membership carries only its presence and an optional model for the channel.
 //!
@@ -48,12 +48,16 @@
 //! Provider device status replicates (table 402): one row per device and provider family that
 //! only the device it names writes, holding whether that device can run the family, a bounded
 //! catalog of model names and option labels, and the plan limits it last saw, so a device that
-//! runs no agents can show what a linked desktop would run.
+//! runs no agents can show what an enrolled desktop would run.
 //!
 //! Execution, drafts, review history, provider state, receipts, dispatch claims, cleanup jobs,
 //! and the audience counters stay on the device as `Local` tables, and message search is
 //! `Derived`. Replicas write Chat like the owner; device-local state never leaves the device.
-//! Ids 359, 367 to 369, 382 to 389, 391 to 394, 398, and 403 to 447 are reserved.
+//! Message reactions replicate (table 384): one row per message, reacting person, and reaction,
+//! keyed by a derived `sync_key` and written only by the reacting person's devices. Removing a
+//! reaction writes its existence register, so adding it again revives the same row.
+//!
+//! Ids 359, 367 to 369, 385 to 389, 391 to 394, 398, and 403 to 447 are reserved.
 
 use ganbaru_sync_contracts::bounds::MAX_DEVICE_ID_BYTES;
 use ganbaru_sync_contracts::chat_provider_status::{
@@ -83,9 +87,10 @@ use crate::domains::chat::{
     MAX_DELEGATION_OBJECTIVE_CHARS, MAX_DISPLAY_NAME_CHARS, MAX_ENUM_CHARS,
     MAX_ENVIRONMENT_ID_CHARS, MAX_ID_CHARS, MAX_INSTRUCTIONS_CHARS, MAX_JSON_CHARS,
     MAX_LABEL_CHARS, MAX_MESSAGE_ATTACHMENTS, MAX_MESSAGE_MARKDOWN_BYTES, MAX_MODEL_LABEL_CHARS,
-    MAX_PROVIDER_INSTANCE_CHARS, MAX_REASON_CHARS, MAX_RELATIVE_PATH_CHARS,
-    MAX_RESOLVED_INSTRUCTIONS_CHARS, MAX_RICH_CONTENT_BYTES, MAX_SCHEDULED_REFERENCES,
-    MAX_SCHEDULED_REQUEST_BYTES, MAX_SEMANTIC_PAYLOAD_BYTES, SHA256_HEX_CHARS,
+    MAX_PARTICIPANT_ID_BYTES, MAX_PROVIDER_INSTANCE_CHARS, MAX_REACTION_CHARS, MAX_REASON_CHARS,
+    MAX_RELATIVE_PATH_CHARS, MAX_RESOLVED_INSTRUCTIONS_CHARS, MAX_RICH_CONTENT_BYTES,
+    MAX_SCHEDULED_REFERENCES, MAX_SCHEDULED_REQUEST_BYTES, MAX_SEMANTIC_PAYLOAD_BYTES,
+    SHA256_HEX_CHARS,
 };
 use crate::manifest::vault::projects::{FOLDERS_TABLE, PROJECTS_TABLE};
 use crate::manifest::{
@@ -146,6 +151,12 @@ pub const PARTICIPANT_TARGETS_TABLE: TableId = TableId(377);
 pub const FOLDER_TARGETS_TABLE: TableId = TableId(378);
 /// `chat_workspace_path_reference_targets`.
 pub const PATH_TARGETS_TABLE: TableId = TableId(379);
+/// `chat_task_reference_targets`.
+pub const TASK_TARGETS_TABLE: TableId = TableId(382);
+/// `chat_notes_page_reference_targets`.
+pub const PAGE_TARGETS_TABLE: TableId = TableId(383);
+/// `chat_message_reactions`.
+pub const REACTIONS_TABLE: TableId = TableId(384);
 /// `chat_conversation_read_cursors`.
 pub const CONVERSATION_CURSORS_TABLE: TableId = TableId(380);
 /// `chat_reply_thread_read_cursors`.
@@ -177,6 +188,8 @@ pub const REPLY_THREAD_KEY_PREFIX: &str = "reply-thread";
 pub const CONVERSATION_CURSOR_KEY_PREFIX: &str = "conversation-read-cursor";
 /// Prefix of reply thread read cursor keys, over the reply thread and participant.
 pub const REPLY_CURSOR_KEY_PREFIX: &str = "reply-thread-read-cursor";
+/// Prefix of message reaction keys, over the message, the reacting person, and the reaction.
+pub const REACTION_KEY_PREFIX: &str = "chat-message-reaction";
 /// Prefix of assignment input ids, over the routed message.
 pub const ASSIGNMENT_INPUT_KEY_PREFIX: &str = "assignment-input";
 /// Prefix of scheduled message recurrence ids, over the scheduled message.
@@ -406,6 +419,18 @@ pub mod timeline_group {
     pub const CREATED: GroupId = group_id(0);
     /// The attachments of a message revision, as owned rows. Other timeline tables have none.
     pub const ATTACHMENTS: GroupId = group_id(1);
+}
+
+/// Message reaction field groups.
+pub mod reaction_group {
+    use super::{GroupId, group_id};
+
+    /// `message_item_id`, `person_id`, and `emoji`.
+    pub const IDENTITY: GroupId = group_id(0);
+    /// `created_at`.
+    pub const CREATED: GroupId = group_id(1);
+    /// Whether the row exists.
+    pub const EXISTS: GroupId = group_id(2);
 }
 
 /// Read cursor field groups, shared by conversation and reply thread cursors.
@@ -753,6 +778,14 @@ const fn derived_index(name: &'static str) -> DomainTrigger {
     }
 }
 
+/// A trigger that queues device-local cleanup and keeps firing during apply.
+const fn device_queue(name: &'static str) -> DomainTrigger {
+    DomainTrigger {
+        name,
+        policy: TriggerPolicy::DeviceQueue,
+    }
+}
+
 const fn gated(name: &'static str) -> DomainTrigger {
     DomainTrigger {
         name,
@@ -983,8 +1016,8 @@ const PROJECT_COLUMNS: &[ColumnSpec] = &[optional_row_key("project_id")];
 /// The reference of a `project` group, deleting the row with its project.
 const PROJECT_REFERENCES: &[ReferenceColumn] = &[cascade("project_id", PROJECTS_TABLE)];
 
-/// `chat_conversations`, archive-only and deleted with their project. An archive wins over a
-/// concurrent unarchive.
+/// `chat_conversations`, deleted with their project or alone once their channel is archived, and
+/// their channel goes with them. An archive wins over a concurrent unarchive.
 pub const CONVERSATIONS: TableSpec = TableSpec {
     id: CONVERSATIONS_TABLE,
     name: "chat_conversations",
@@ -1236,11 +1269,11 @@ pub const REMEMBERED_APPROVALS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// `chat_channels`, archive-only. A default channel's ids derive from its project, so devices
-/// that create it concurrently create one row, and every other channel creates its own
-/// conversation, so one channel per conversation needs only a local insert trigger. An archive
-/// wins over a concurrent unarchive. The channel's agent access is null while it inherits its
-/// project's, and concurrent access edits keep the narrower level.
+/// `chat_channels`, deleted with their conversation. A default channel's ids derive from its
+/// project, so devices that create it concurrently create one row, and every other channel creates
+/// its own conversation, so one channel per conversation needs only a local insert trigger. An
+/// archive wins over a concurrent unarchive. The channel's agent access is null while it inherits
+/// its project's, and concurrent access edits keep the narrower level.
 pub const CHANNELS: TableSpec = TableSpec {
     id: CHANNELS_TABLE,
     name: "chat_channels",
@@ -1658,6 +1691,63 @@ pub const PATH_TARGETS: TableSpec = TableSpec {
     ..TARGET
 };
 
+/// `chat_task_reference_targets`: the project task a message links, kept without a foreign key
+/// so a deleted task leaves the label the message posted.
+pub const TASK_TARGETS: TableSpec = TableSpec {
+    id: TASK_TARGETS_TABLE,
+    name: "chat_task_reference_targets",
+    groups: &[immutable(
+        timeline_group::CREATED,
+        &[row_key("task_id")],
+        &[],
+    )],
+    ..TARGET
+};
+
+/// `chat_notes_page_reference_targets`: the Notes page a message links, kept without a foreign
+/// key so a deleted page leaves the label the message posted.
+pub const PAGE_TARGETS: TableSpec = TableSpec {
+    id: PAGE_TARGETS_TABLE,
+    name: "chat_notes_page_reference_targets",
+    groups: &[immutable(
+        timeline_group::CREATED,
+        &[row_key("page_id")],
+        &[],
+    )],
+    ..TARGET
+};
+
+/// `chat_message_reactions`: one person's reaction to one message, keyed by the message, the
+/// person, and the reaction, and deleted with its message.
+pub const REACTIONS: TableSpec = TableSpec {
+    id: REACTIONS_TABLE,
+    name: "chat_message_reactions",
+    key_column: SYNC_KEY_COLUMN,
+    groups: &[
+        identity(
+            reaction_group::IDENTITY,
+            &[
+                row_key("message_item_id"),
+                text("person_id", MAX_PARTICIPANT_ID_BYTES),
+                text("emoji", MAX_REACTION_CHARS),
+            ],
+            &[cascade("message_item_id", MESSAGES_TABLE)],
+        ),
+        register(
+            reaction_group::CREATED,
+            "created",
+            &[timestamp("created_at")],
+        ),
+        exists(reaction_group::EXISTS),
+    ],
+    derived_key: Some(DerivedKey {
+        exists_group: reaction_group::EXISTS,
+        prefix: Some(REACTION_KEY_PREFIX),
+        key_inputs: &["message_item_id", "person_id", "emoji"],
+    }),
+    ..BASE
+};
+
 /// The columns of a read cursor's `read` group: `''` for both when nothing is read.
 const READ_COLUMNS: &[ColumnSpec] = &[
     text("last_read_order_key", MAX_ORDER_KEY_BYTES),
@@ -1737,7 +1827,10 @@ pub const SCHEDULED_ATTACHMENT_REFERENCES: OwnedTable = OwnedTable {
 };
 
 /// `chat_scheduled_message_references`, the mention spans of one scheduled message in order.
-/// A row whose participant, channel, or working folder is gone is not materialized.
+/// A row whose participant, channel, or working folder is gone is not materialized; a task or
+/// Notes page mention keeps no foreign key, so the send refuses it once its target is gone. A
+/// person mention names its person in `person_id`, which has no participant row on other
+/// people's devices, so the send refuses it once the person no longer reads the conversation.
 pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
     table: "chat_scheduled_message_references",
     parent_column: "scheduled_message_id",
@@ -1755,6 +1848,9 @@ pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
         optional_text("path_kind", MAX_ENUM_CHARS),
         optional_text("relative_path", MAX_RELATIVE_PATH_CHARS),
         optional_text("execution_environment_id", MAX_ENVIRONMENT_ID_CHARS),
+        optional_row_key("task_id"),
+        optional_row_key("page_id"),
+        optional_row_key("person_id"),
     ],
     references: &[
         OwnedReference {
@@ -1777,7 +1873,8 @@ pub const SCHEDULED_REFERENCES: OwnedTable = OwnedTable {
     bound: OwnedBound::Domain,
 };
 
-/// `chat_scheduled_messages`. The executing device sends the message, posting it under ids
+/// `chat_scheduled_messages`. Each row is bound to one channel, optionally in a reply thread, or
+/// to one direct conversation. The executing device sends the message, posting it under ids
 /// derived from the scheduled message and deleting the row in one transaction. Claims and
 /// retries stay in the device's `chat_scheduled_message_dispatch` row; only the executing device
 /// writes a failure.
@@ -1789,13 +1886,15 @@ pub const SCHEDULED: TableSpec = TableSpec {
             scheduled_group::CREATED,
             &[
                 text("client_command_id", MAX_ID_CHARS),
-                row_key("channel_id"),
+                optional_row_key("channel_id"),
+                optional_row_key("direct_conversation_id"),
                 optional_row_key("reply_thread_id"),
                 optional_text("executing_device_id", MAX_DEVICE_ID_BYTES),
                 timestamp("created_at"),
             ],
             &[
                 cascade("channel_id", CHANNELS_TABLE),
+                cascade("direct_conversation_id", CONVERSATIONS_TABLE),
                 cascade("reply_thread_id", REPLY_THREADS_TABLE),
             ],
         ),
@@ -1820,13 +1919,20 @@ pub const SCHEDULED: TableSpec = TableSpec {
         ),
         updated(scheduled_group::UPDATED),
     ],
-    resolutions: &[Resolution::DuplicateRepair {
-        columns: &["client_command_id"],
-        collation: Collation::Binary,
-    }],
+    resolutions: &[
+        Resolution::DuplicateRepair {
+            columns: &["client_command_id"],
+            collation: Collation::Binary,
+        },
+        within(
+            &["channel_id", "direct_conversation_id", "reply_thread_id"],
+            scheduled_group::CREATED,
+        ),
+    ],
     redirects: true,
     triggers: &[
         applier_visible("chat_scheduled_messages_reply_thread_insert"),
+        applier_visible("chat_scheduled_messages_direct_conversation_insert"),
         gated("chat_scheduled_messages_failure_names_its_error_insert"),
         gated("chat_scheduled_messages_failure_names_its_error_update"),
     ],
@@ -2212,6 +2318,9 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         PARTICIPANT_TARGETS,
         FOLDER_TARGETS,
         PATH_TARGETS,
+        TASK_TARGETS,
+        PAGE_TARGETS,
+        REACTIONS,
         CONVERSATION_CURSORS,
         REPLY_CURSORS,
         SCHEDULED,
@@ -2222,7 +2331,10 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         AGENT_USAGE_DAILY,
         PROVIDER_STATUS,
     ],
-    derived: &["chat_communication_search_fts"],
+    derived: &[
+        "chat_communication_search_fts",
+        "chat_communication_search_rows",
+    ],
     local: &[
         device("chat_access_revocation_jobs", &[]),
         device(
@@ -2244,6 +2356,7 @@ pub const DOMAIN: DomainManifest = DomainManifest {
                 gated("chat_agent_run_authorization_target_insert"),
                 gated("chat_agent_run_execution_target_insert"),
                 applier_visible("chat_agent_run_id_immutable"),
+                device_queue("chat_agent_runs_deleted_cleanup"),
                 gated("chat_agent_run_usage_working_insert"),
                 gated("chat_agent_run_usage_working_update"),
             ],
@@ -2424,16 +2537,18 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         ),
         device(
             "chat_scratch_generations",
-            &[applier_visible(
-                "chat_scratch_generation_identity_immutable",
-            )],
+            &[
+                applier_visible("chat_scratch_generation_identity_immutable"),
+                device_queue("chat_scratch_generations_deleted_cleanup"),
+            ],
         ),
         device(
             "chat_scratch_scopes",
             &[applier_visible("chat_scratch_scope_identity_immutable")],
         ),
+        // After the tables whose deletes fill it, so emptying them for a snapshot copy leaves no job.
+        device("chat_deleted_run_cleanup_jobs", &[]),
     ],
     engine: &[],
-    unconverted: &[],
     assets: &[ATTACHMENTS_CLASS],
 };

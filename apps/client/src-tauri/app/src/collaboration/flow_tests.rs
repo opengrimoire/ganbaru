@@ -15,7 +15,7 @@ use super::scoped::{
 };
 use crate::contacts::collaboration as records_store;
 use crate::sync::host::{HeadlessHost, SyncHost};
-use crate::vault::handoff::transport::tests::TestDirectory;
+use crate::sync::lan::transport::tests::TestDirectory;
 use crate::vault::process_managers::ProcessManagers;
 use ganbaru_collaboration::{ChildSpaces, IssuedState, ShareableScopes};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey, RelayAddress};
@@ -32,10 +32,14 @@ use std::time::Duration;
 pub(super) const VAULT_ID: &str = "vault-flow";
 const DEVICE_ID: &str = "device-flow-desktop";
 const TIMESTAMP: &str = "2027-01-01T00:00:00.000Z";
+/// A local Chat agent no member of a shared space can resolve.
+const LOCAL_AGENT: &str = "agent:0123456789abcdef0123456789abcdef";
+/// A local Chat agent of the sharer on the project's roster, which the share publishes.
+const ROSTER_AGENT: &str = "agent:fedcba9876543210fedcba9876543210";
 /// Most passes a command waits through before the test fails.
 pub(super) const MAX_PASSES: usize = 20;
 
-/// An unlinked coordinator vault in `config_dir` holding the person identity and one project.
+/// An unsynced coordinator vault in `config_dir` holding the person identity and one project.
 pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: &PersonKeyPair) {
     let database = crate::vault::activate_test_vault(
         config_dir,
@@ -52,22 +56,6 @@ pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: 
         .connect_path(&database)
         .await
         .expect("migrate the vault");
-    let folder = database.parent().expect("vault folder");
-    ganbaru_projects::conversion::convert(&pool, folder)
-        .await
-        .expect("convert projects");
-    ganbaru_calendar::conversion::convert(&pool)
-        .await
-        .expect("convert calendar");
-    ganbaru_notes::sync_keys::convert(&pool)
-        .await
-        .expect("convert notes");
-    ganbaru_chat::conversion::convert(&pool)
-        .await
-        .expect("convert chat");
-    ganbaru_chat::attachment_files::convert(&pool, folder)
-        .await
-        .expect("convert chat attachments");
     sqlx::query(
         "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
          VALUES (1, ?, '2026-01-01T00:00:00Z')",
@@ -92,7 +80,7 @@ pub(super) async fn coordinator(config_dir: &Path, person_pkcs8: &[u8], person: 
 pub(super) async fn add_project(pool: &SqlitePool, id: &str) {
     sqlx::query(
         "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?1, ?1, ?2, ?2);
-         INSERT INTO collab_placements (id, order_key, created_at, updated_at)
+         INSERT INTO collaboration_placements (id, order_key, created_at, updated_at)
          VALUES (?1, 'a0', ?2, ?2);
          INSERT INTO project_sections (id, project_id, name, created_at, updated_at, order_key)
          VALUES (?1 || '-section', ?1, 'Section', ?2, ?2, 'a0');
@@ -196,6 +184,8 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
         .expect("mark server sync");
     let runtime = SyncRuntime::default();
     spawned_pass(&host, &runtime).await.expect("founding pass");
+    let mut changes = runtime.collaboration_changes();
+    changes.mark_unchanged();
     let pool = host.connect_for_sync().await.expect("vault pool");
     let target = ScopeTarget {
         kind: ScopeKind::Project,
@@ -217,11 +207,13 @@ async fn a_shared_project_issues_an_invitation_whose_invitee_the_scope_lists() {
     )
     .await
     .expect("share the project");
-    // The pass reserves the root with the charter and binds it once the founding applies.
-    let shared = access_after_passes(&host, &runtime, &pool, &target, &alice, |view| {
-        view["sharing"] == "shared"
-    })
-    .await;
+    // The share ends once the root is bound, so the invitation that follows finds it shared,
+    // and the pass that bound it tells the collaboration lists.
+    let shared = access(&pool, &target, &alice).await;
+    assert!(
+        changes.has_changed().expect("change signal"),
+        "binding the root is a collaboration change"
+    );
     assert_eq!(shared["sharing"], "shared", "{shared}");
     assert_eq!(shared["isOwner"], true, "{shared}");
     let again = share(
@@ -939,7 +931,7 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
          VALUES
             ('activity-scheduled', 'task-planned', 'scheduled', 'event_id', NULL,
              'personal-event', ?1, ?2),
-            ('activity-unlinked', 'task-planned', 'event_unlinked', 'event_id',
+            ('activity-unsynced', 'task-planned', 'event_unlinked', 'event_id',
              'personal-event', NULL, ?1, ?2),
             ('activity-date', 'task-planned', 'updated', 'start_date', NULL, '2027-01-02', ?1,
              NULL)",
@@ -993,6 +985,44 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
             .any(|(key, actor)| key == "activity-date" && actor.is_none()),
         "a refused share adopts nothing"
     );
+    ganbaru_projects::task_people::add_task_person(
+        &pool,
+        ganbaru_projects::task_people::TaskPersonRole::Assignee,
+        "task-planned".to_string(),
+        LOCAL_AGENT.to_string(),
+    )
+    .await
+    .expect("assign a local agent");
+    sqlx::query(
+        "INSERT INTO chat_participants
+           (id, participant_kind, display_name, created_at, updated_at)
+         VALUES (?1, 'ai_agent', 'Planner', ?2, ?2)",
+    )
+    .bind(ROSTER_AGENT)
+    .bind(TIMESTAMP)
+    .execute(&pool)
+    .await
+    .expect("insert the roster agent");
+    sqlx::query(
+        "INSERT INTO chat_agents (participant_id, provider_family_id, created_at, updated_at)
+         VALUES (?1, 'claude', ?2, ?2)",
+    )
+    .bind(ROSTER_AGENT)
+    .bind(TIMESTAMP)
+    .execute(&pool)
+    .await
+    .expect("insert the roster agent's provider");
+    ganbaru_projects::agents::add_project_agent(&pool, "shared", ROSTER_AGENT, None)
+        .await
+        .expect("add the agent to the roster");
+    ganbaru_projects::task_people::add_task_person(
+        &pool,
+        ganbaru_projects::task_people::TaskPersonRole::Reviewer,
+        "task-planned".to_string(),
+        ROSTER_AGENT.to_string(),
+    )
+    .await
+    .expect("assign the roster agent");
     let folder = |key: &str| ScopeTarget {
         kind: ScopeKind::NotesFolder,
         root_key: key.to_string(),
@@ -1058,30 +1088,98 @@ async fn a_project_share_brings_in_earlier_shares_and_a_removal_takes_its_people
     )
     .await
     .expect("share the project");
-    let effects = serde_json::to_value(&outcome).expect("serialize the outcome");
+    let outcome = serde_json::to_value(&outcome).expect("serialize the outcome");
+    let effects = &outcome["earlierShares"];
     assert_eq!(
         effects[0]["effect"], "joined",
         "the anchor sequenced the link before the command answered: {effects}"
     );
     assert_eq!(effects[1]["effect"], "kept_separate", "{effects}");
     assert_eq!(
+        outcome["removedAgents"], 1,
+        "the share takes off the local agent no member can resolve: {outcome}"
+    );
+    let published =
+        ganbaru_sync_contracts::chat_agents::published_agent_key(&own.contact_id(), ROSTER_AGENT)
+            .expect("derive the published agent id");
+    let assigned: Vec<(String, String)> =
+        sqlx::query_as("SELECT role, participant_id FROM project_task_people")
+            .fetch_all(&pool)
+            .await
+            .expect("read the task people");
+    assert_eq!(
+        assigned,
+        [("reviewer".to_string(), published.clone())],
+        "the share keeps the roster agent under its published id"
+    );
+    let roster: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT agent_id, added_by_person_id FROM project_agents")
+            .fetch_all(&pool)
+            .await
+            .expect("read the roster");
+    assert_eq!(roster, [(published.clone(), Some(own.contact_id()))]);
+    let directory: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT agent_id, name, provider_label FROM collaboration_space_agents WHERE person_id = ?",
+    )
+    .bind(own.contact_id())
+    .fetch_all(&pool)
+    .await
+    .expect("read the published agents");
+    assert_eq!(
+        directory,
+        [(
+            published.clone(),
+            "Planner".to_string(),
+            "Claude Code".to_string()
+        )],
+        "the founding publishes the roster agent with no grants"
+    );
+    assert_eq!(
         task_activity(&pool).await,
-        ["updated:start_date"],
-        "the share forgets the personal event activity and keeps the task's dates"
+        [
+            "updated:assignees",
+            "updated:assignees",
+            "updated:reviewers",
+            "updated:start_date"
+        ],
+        "the share forgets the personal event activity, keeps the task's dates, records the \
+         agent it took off, and records nothing for the agent it published"
     );
-    let adopted = task_activity_actors(&pool).await;
-    assert_eq!(adopted.len(), 1);
-    let (key, actor) = &adopted[0];
-    assert_eq!(actor.as_deref(), Some(own.contact_id().as_str()));
-    assert!(
-        ganbaru_sync_contracts::key_commits_to(key, &own.contact_id()),
-        "the share records the sharer as the actor of history with none, under the sharer's key: \
-         {key}"
-    );
+    let history = task_activity_actors(&pool).await;
+    assert_eq!(history.len(), 4);
+    for (key, actor) in &history {
+        assert_eq!(actor.as_deref(), Some(own.contact_id().as_str()));
+        assert!(
+            ganbaru_sync_contracts::key_commits_to(key, &own.contact_id()),
+            "the share records the sharer as the actor of history with none, under the \
+             sharer's key: {key}"
+        );
+    }
     let shared_view = access_after_passes(&host, &runtime, &pool, &project, &alice, |view| {
         view["sharing"] == "shared"
     })
     .await;
+    let homed: Vec<String> = sqlx::query_scalar(
+        "SELECT row.row_key FROM sync_rows row
+         JOIN sync_scopes scope ON scope.space_id = row.space_id
+         WHERE scope.scope_kind = 'project' AND scope.root_key = 'shared'
+           AND row.state = 'live'
+           AND row.row_key IN (SELECT sync_key FROM collaboration_space_agents
+                               UNION SELECT sync_key FROM project_task_people)",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the space's rows");
+    assert_eq!(
+        homed.len(),
+        2,
+        "the space holds the published agent and the task person naming it: {homed:?}"
+    );
+    let refused: i64 = sqlx::query_scalar("SELECT count(*) FROM sync_refused_rows")
+        .fetch_one(&pool)
+        .await
+        .expect("count the refused rows");
+    assert_eq!(refused, 0);
     let live: Vec<_> = shared_view["earlierShares"]
         .as_array()
         .expect("earlier shares")

@@ -122,7 +122,7 @@ export function toUserThemeSnapshot(source: Theme): UserTheme {
 /**
  * Prepare an imported theme as a new theme. The file's id is replaced with
  * `id`, so importing a file never collides with a theme that exists or was
- * deleted on any linked device, and the name gets a numeric suffix when
+ * deleted on any enrolled device, and the name gets a numeric suffix when
  * another theme already uses it.
  */
 export function importedTheme(

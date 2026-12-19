@@ -8,8 +8,9 @@ use crate::assets::AssetStore;
 use crate::recovery::RecoveryRestorers;
 use crate::writer::{SyncFiles, SyncKeyStore};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
-use ganbaru_handoff::pairing::PairingManager;
 use ganbaru_sync::{ChangeNotice, Engine};
+use ganbaru_sync_contracts::SignedCharter;
+use ganbaru_sync_network::pairing::PairingManager;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -61,13 +62,6 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         pool: &SqlitePool,
     ) -> impl Future<Output = Result<bool, String>> + Send;
 
-    /// Refuses a vault whose domain rows still hold placeholder keys or unconverted files, which
-    /// cannot replicate.
-    fn assert_converted(
-        &self,
-        pool: &SqlitePool,
-    ) -> impl Future<Output = Result<(), String>> + Send;
-
     /// Repairs the Notes structure around the Notes rows that applies changed and returns the
     /// tables the repair changed. Keys that still fail stay pending for a later pass.
     fn repair_notes(
@@ -116,6 +110,12 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         async {}
     }
 
+    /// Whether contact mailbox messages of a newer version wait in the vault for an update of
+    /// this device. A host without a contact mailbox has none.
+    fn mailbox_awaits_update(&self) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
+
     /// Whether this host is a headless always-on server, which links no device on its own: it
     /// keeps enrolled devices it has no link to, and its log does not wait for members to return.
     fn is_server(&self) -> bool {
@@ -162,6 +162,25 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         async {}
     }
 
+    /// Writes the rows the shared space `charter` founds starts with, in the vault behind
+    /// `pool`, once its charter is installed and before its baseline is sealed, so the rows
+    /// travel with the baseline. Finishing a founding calls it, and a founding resumed after a
+    /// crash calls it again, so it must be idempotent. A failure is logged and leaves the
+    /// founding standing. A host that writes nothing does nothing.
+    fn space_founded(
+        &self,
+        _pool: &SqlitePool,
+        _charter: &SignedCharter,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
+    /// The application version and platform this host runs, reported to the own vault's
+    /// enrolled devices during sync. A host without a release version reports none.
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
+        None
+    }
+
     /// Whether a relay pass runs on a metered network, which keeps it to small asset files.
     /// A host that cannot be on a metered network reports `false`.
     fn relay_metered(&self) -> bool {
@@ -199,11 +218,11 @@ pub trait SyncHost: Clone + Send + Sync + 'static {
         SyncFiles::new(self.sync_directory()?, vault_id)
     }
 
-    /// Whether this device seals for the active vault, which it does while it is linked in it or
+    /// Whether this device seals for the active vault, which it does while it is enrolled in it or
     /// after recovering it through a server, which leaves no link.
     fn sync_enabled(&self) -> Result<bool, String> {
         let vault_id = self.active_vault_id()?;
-        Ok(self.pairing().is_linked_for(&vault_id)?
+        Ok(self.pairing().is_enrolled_for(&vault_id)?
             || self.sync_files(&vault_id)?.server_sync_path().exists())
     }
 }

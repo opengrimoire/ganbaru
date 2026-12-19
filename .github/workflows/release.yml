@@ -76,7 +76,7 @@ jobs:
         if: matrix.runner == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libunwind-dev libgstreamer1.0-dev gstreamer1.0-plugins-base
 
       - name: install workspace dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -89,7 +89,10 @@ jobs:
 
       - name: build Linux helpers
         if: matrix.runner == 'ubuntu-22.04'
-        run: cargo build --release --locked -p ganbaru-linking-firewall -p ganbaru-sandbox
+        run: cargo build --release --locked -p ganbaru-sync-firewall -p ganbaru-sandbox -p ganbaru-package-update
+
+      - name: build browser extension host
+        run: cargo build --release --locked -p ganbaru-native-messaging
 
       - name: build release bundle
         run: pnpm --dir apps/client tauri build --config src-tauri/tauri.release.conf.json -- --locked

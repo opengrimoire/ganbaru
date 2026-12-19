@@ -9,7 +9,7 @@
   const { t } = getLocalization();
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.welcomeHeadline")} body={t("vaultSetup.welcomeBody")}>
+<WelcomeSceneStep headline={t("vaultSetup.welcomeHeadline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={FILM_SCENE_MIN_WIDTH}

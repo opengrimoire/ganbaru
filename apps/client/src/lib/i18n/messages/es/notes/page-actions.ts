@@ -6,7 +6,7 @@ export const pageActions = {
   renamePage: "Renombrar nota",
   duplicatePage: "Duplicar",
   duplicatePageTitle: (title: string) => `Copia de ${title}`,
-  movePageTo: "Mover a",
+  movePageTo: "Mover dentro de una nota",
   noPageMoveTargets: "No hay destinos",
   movePageToTarget: (title: string) => `Mover nota a ${title}`,
   movePageToFolder: "Mover a carpeta",
@@ -74,6 +74,7 @@ export const pageActions = {
   refusedNoIdentity: "Tu identidad de persona todavía no está lista, así que las notas compartidas no pueden cambiar.",
   refusedAcrossSpaces: "Moverlo cambiaría quién puede verlo, así que se queda donde está.",
   refusedSharedSubpages: "Una página dentro se comparte por separado, así que esto no puede ir a otro espacio.",
+  refusedNotNameable: "Solo se pueden agregar personas con acceso a esta página y agentes que pueda usar.",
   restorePage: (title: string) => `Restaurar ${title}`,
   restoreMovesToWorkspace:
     "Se restaurará en el espacio porque su nota principal está en la papelera.",

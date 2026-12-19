@@ -185,17 +185,17 @@ async fn seed_database_view(pool: &SqlitePool) {
 
 async fn seed_project_context(pool: &SqlitePool) {
     sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, order_key)
-         VALUES (?, 'Agent context', 'lucide:folder', 'a1')",
+        "INSERT INTO project_groups (id, name, order_key)
+         VALUES (?, 'Agent context', 'a1')",
     )
     .bind(PROJECT_GROUP_ID)
     .execute(pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, name, icon, status)
-         VALUES (?1, 'Agent bridge project', 'lucide:folder', 'active');
-         INSERT INTO collab_placements (id, group_id, order_key) VALUES (?1, ?2, 'a1')",
+        "INSERT INTO projects (id, name, status)
+         VALUES (?1, 'Agent bridge project', 'active');
+         INSERT INTO collaboration_placements (id, group_id, order_key) VALUES (?1, ?2, 'a1')",
     )
     .bind(PROJECT_ID)
     .bind(PROJECT_GROUP_ID)

@@ -37,6 +37,7 @@ fn local_rows_keep_bare_digests_asset_ids_and_json_references() {
         let mut conn = pool.acquire().await.unwrap();
 
         let kept = engine.kept_asset_digests(&mut conn).await.unwrap();
+        super::asset_scan::check(&engine, &mut conn).await;
 
         let expected = [bare, id, listed, nested]
             .into_iter()
@@ -119,30 +120,6 @@ fn malformed_local_asset_columns_are_refused() {
         vec!["fixture_asset_pins: only a Local table declares asset columns"]
     );
     assert!(local_asset_problems(&FIXTURE_DOMAIN).is_empty());
-}
-
-#[test]
-fn an_unconverted_table_declares_only_asset_columns_and_no_other_class() {
-    let pins = [DeviceTable {
-        name: "fixture_asset_pins",
-        seed: None,
-        triggers: &[],
-        assets: &[],
-    }];
-    let pins: &'static [DeviceTable] = Box::leak(Box::new(pins));
-    let classified = DomainManifest {
-        local: pins,
-        unconverted: pins,
-        ..FIXTURE_DOMAIN
-    };
-
-    assert_eq!(
-        local_asset_problems(&classified),
-        vec![
-            "fixture_asset_pins: an unconverted table is declared only for its asset columns",
-            "fixture_asset_pins: an unconverted table is not also classified",
-        ]
-    );
 }
 
 /// A second class the fixture domain could declare, which its asset id columns do not list.

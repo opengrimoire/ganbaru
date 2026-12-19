@@ -6,7 +6,7 @@ use super::requests::{
     self, CARD_REVOKED_CODE, INVALID_REQUEST_CODE, MAX_PENDING_RECEIVED, PeerReply, StatusOutcome,
 };
 use super::store::{self, ContactState, NewContact, RequestDirection, TrustGrant};
-use crate::vault::handoff::protocol::{ContactRequestOutcome, ControlMessage};
+use crate::sync::lan::protocol::{ContactRequestOutcome, ControlMessage};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ganbaru_collaboration::CollaborationError;
@@ -66,11 +66,17 @@ impl Person {
     }
 
     fn card(&self) -> SignedCard {
+        self.card_with_full_name("")
+    }
+
+    /// The card this person hands out, sharing `full_name`.
+    fn card_with_full_name(&self, full_name: &str) -> SignedCard {
         sign_card(
             &ContactCard {
                 public_key: self.key.public_key(),
                 display_name: self.name.to_string(),
                 color: 7,
+                full_name: full_name.to_string(),
                 nonce: self.nonce(),
                 endpoint_hint: "127.0.0.1:43821".to_string(),
                 coordinator_fingerprint: Some([9u8; 32]),
@@ -1179,7 +1185,7 @@ async fn accepting_rechecks_the_stored_card_before_granting_trust() {
     let key = requester.key.public_key().to_text();
     let genuine = requester.card();
     let foreign = impostor.card();
-    // Rows as a linked device could replicate them: another person's card, a card that does
+    // Rows as an enrolled device could replicate them: another person's card, a card that does
     // not decode, and the right card with a digest that does not match it.
     let tampered = [
         (
@@ -1884,5 +1890,165 @@ async fn collaboration_records_survive_a_reload_and_never_move_back() {
         collaboration::load(&pool).await.unwrap(),
         ended,
         "a stale copy keeps the later state"
+    );
+}
+
+#[tokio::test]
+async fn contact_reads_carry_the_full_name_of_the_stored_card() {
+    let pool = migrated_memory_pool().await;
+    let ada = Person::new("Ada");
+    let grace = Person::new("Grace");
+    let other = Person::new("Other");
+    insert_contact_with_card(&pool, &ada, &ada.card().text()).await;
+    insert_contact_with_card(
+        &pool,
+        &grace,
+        &grace.card_with_full_name("Grace Hopper").text(),
+    )
+    .await;
+    insert_contact_with_card(
+        &pool,
+        &other,
+        &ada.card_with_full_name("Ada Lovelace").text(),
+    )
+    .await;
+
+    let full_names = |views: Vec<super::ContactView>| {
+        views
+            .into_iter()
+            .map(|view| (view.display_name, view.full_name))
+            .collect::<Vec<_>>()
+    };
+    let views = super::contact_views(store::list_contacts(&pool).await.unwrap());
+    assert_eq!(
+        full_names(views),
+        [
+            ("Ada".to_string(), None),
+            ("Grace".to_string(), Some("Grace Hopper".to_string())),
+            ("Other".to_string(), None),
+        ],
+        "a card with no full name, or one signed by someone else, shares none"
+    );
+
+    insert_contact_with_card(&pool, &ada, &ada.card_with_full_name("Ada Lovelace").text()).await;
+    let views = super::contact_views(store::list_contacts(&pool).await.unwrap());
+    assert_eq!(views[0].full_name.as_deref(), Some("Ada Lovelace"));
+}
+
+#[tokio::test]
+async fn a_received_request_carries_the_full_name_of_its_card() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let requester = Person::new("Requester");
+    let request_id = "request-full-name";
+    requests::receive_request(
+        &pool,
+        &recipient.identity,
+        store::now(),
+        &encode_nonce(&recipient.nonce()),
+        &requester.card_with_full_name("Requester Full").text(),
+        request_id,
+        &requester.request_signature(&recipient.nonce(), request_id),
+    )
+    .await
+    .unwrap();
+
+    let views = super::request_views(&store::list_requests(&pool).await.unwrap());
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].full_name.as_deref(), Some("Requester Full"));
+}
+
+#[tokio::test]
+async fn a_person_known_only_from_a_shared_space_can_be_blocked_and_unblocked() {
+    let pool = migrated_memory_pool().await;
+    let recipient = Person::new("Recipient");
+    let member = Person::new("Member");
+    let key = member.key.public_key().to_text();
+
+    let unknown = requests::block_person(&pool, &key, store::now()).await;
+    assert!(
+        matches!(unknown, Err(ContactsError::Failed(_))),
+        "{unknown:?}"
+    );
+
+    sqlx::query(
+        "INSERT INTO collaboration_space_members (space_id, person_id, name, hue, sync_key)
+         VALUES ('0123456789abcdef0123456789abcdef', ?, 'Mallory', 200, 'test:member')",
+    )
+    .bind(member.key.public_key().contact_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    requests::block_person(&pool, &key, store::now())
+        .await
+        .unwrap();
+    let blocked = store::contact_by_key(&pool, &key).await.unwrap().unwrap();
+    assert_eq!(blocked.state, "blocked");
+    assert_eq!(blocked.display_name, "Mallory");
+    assert_eq!(blocked.color, 17, "hue 200 falls in palette slot 17 of 32");
+    assert!(blocked.card.is_none());
+    assert!(store::blocked_keys(&pool).await.unwrap().contains(&key));
+
+    // Their contact requests are dropped like a blocked contact's.
+    deliver(&pool, &recipient, &member, "member-request").await;
+    assert!(store::list_requests(&pool).await.unwrap().is_empty());
+
+    // Unblocking leaves no contact behind.
+    let removed = store::remove_contact(
+        &pool,
+        &blocked.id,
+        blocked.revision,
+        ContactState::Blocked,
+        store::now(),
+    )
+    .await
+    .unwrap();
+    assert!(removed);
+    assert!(store::contact_by_key(&pool, &key).await.unwrap().is_none());
+    assert!(store::list_contacts(&pool).await.unwrap().is_empty());
+    assert!(store::blocked_keys(&pool).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_person_is_named_by_their_contact_name_else_by_a_shared_space() {
+    let pool = migrated_memory_pool().await;
+    let member = Person::new("Member");
+    let person = member.key.public_key();
+    assert_eq!(
+        store::known_person_name(&pool, &person).await.unwrap(),
+        None
+    );
+
+    sqlx::query(
+        "INSERT INTO collaboration_space_members (space_id, person_id, name, hue, sync_key)
+         VALUES ('0123456789abcdef0123456789abcdef', ?, 'Mallory', 200, 'test:member')",
+    )
+    .bind(person.contact_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        store::known_person_name(&pool, &person)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("Mallory")
+    );
+
+    requests::block_person(&pool, &person.to_text(), store::now())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE contacts SET display_name = 'Mal' WHERE public_key = ?")
+        .bind(person.to_text())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store::known_person_name(&pool, &person)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("Mal"),
+        "the contact name comes before the published one"
     );
 }

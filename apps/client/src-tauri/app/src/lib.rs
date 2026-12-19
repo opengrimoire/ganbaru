@@ -15,9 +15,14 @@ mod distractions;
 mod file_drops;
 #[cfg(all(test, desktop))]
 mod first_use_contracts;
+// Desktop test builds compile it with the mobile runtime root, which registers its commands.
+#[cfg(any(mobile, all(test, desktop)))]
+#[cfg_attr(not(mobile), allow(dead_code))]
+mod mobile_updates;
 mod music;
 #[cfg(desktop)]
 mod native_dialogs;
+mod navigation;
 #[cfg(desktop)]
 mod navigation_guard;
 mod notes;
@@ -26,6 +31,8 @@ mod pomodoro;
 mod profile_images;
 mod projects;
 mod quick_notes;
+#[cfg(all(test, desktop))]
+mod scale_guards;
 #[cfg(desktop)]
 mod sound_effects;
 mod sync;
@@ -37,6 +44,8 @@ mod tray;
 #[cfg(desktop)]
 mod updates;
 mod vault;
+#[cfg(any(mobile, test))]
+mod view_snapshot;
 
 /// Makes ring the process TLS provider. `install_default` fails only when a provider is already
 /// set, and that one is ring as well: it is the only provider the workspace enables, and rustls

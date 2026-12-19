@@ -16,13 +16,13 @@ use crate::client::SyncTransport;
 use crate::hub::SyncHub;
 use crate::tests::{acquire, add_note, block_on};
 use crate::wire::{asset_to_wire, bytes_to_wire};
-use ganbaru_handoff::protocol::{
-    ControlMessage, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAsset,
-};
 use ganbaru_quick_notes::images;
 use ganbaru_sync::Engine;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::manifest::vault::quick_notes::IMAGES_CLASS;
+use ganbaru_sync_network::protocol::{
+    ControlMessage, PROTOCOL_VERSION, SYNC_ASSET_CHUNK_BYTES, SyncAsset,
+};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::SystemTime;

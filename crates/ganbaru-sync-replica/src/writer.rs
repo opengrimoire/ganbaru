@@ -4,7 +4,7 @@
 use super::keys::SpaceKeys;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ganbaru_handoff::key_wrap::{self, KeyWrapper};
+use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync::local::LocalWriterHead;
 use ganbaru_sync::{
     Engine, LocalWriter, SequenceReservation, SpaceContext, SpaceKeyHolder, WriterState,
@@ -14,6 +14,7 @@ use ganbaru_sync_contracts::{
     SignedCharter, SpaceId, WriterCertificate, WriterId, WriterKeyPair, generate_writer_index,
     sign_certificate,
 };
+use ganbaru_sync_network::key_wrap::{self, KeyWrapper};
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 use std::collections::HashMap;
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
-const RECORD_SCHEMA_VERSION: u32 = 2;
+const RECORD_SCHEMA_VERSION: u32 = 1;
 /// Sequences one reservation write makes durable ahead of sealing.
 pub(super) const RESERVATION_BLOCK: u64 = 256;
 
@@ -56,7 +57,6 @@ pub struct SequencedEntry {
     /// Hash of the charter the log starts from, base64url without padding.
     pub charter: String,
     /// Epoch of the entry; a handover the anchor seals opens the next one.
-    #[serde(default)]
     pub epoch: u32,
     /// Revision of the entry.
     pub revision: u64,
@@ -378,7 +378,7 @@ impl SyncKeyStore for KeyringStore {
 
 /// Key store of one private file per secret, used on Android and in tests. Each file holds only
 /// the envelope the vault's platform key sealed, never the secret itself; a file that does not
-/// open reports [`ganbaru_handoff::key_wrap::KEY_PROTECTION_LOST_ERROR`].
+/// open reports [`ganbaru_sync_network::key_wrap::KEY_PROTECTION_LOST_ERROR`].
 pub struct FileKeyStore {
     directory: PathBuf,
     device_id: String,
@@ -536,6 +536,31 @@ impl SyncFiles {
         }
     }
 
+    /// The charter this device keeps for a founding of a shared space rooted at `root` that has
+    /// not finished, see [`SpaceFiles::founding_path`]. A member's founding is kept while the
+    /// parent's anchor has not sequenced its bind, so this answers whether such a founding still
+    /// waits. A kept file that does not decode is passed over.
+    pub fn kept_founding_for(
+        &self,
+        root: &ganbaru_sync_contracts::ScopeRoot,
+    ) -> Result<Option<SignedCharter>, String> {
+        Ok(self.kept_foundings()?.into_iter().find(|charter| {
+            matches!(&charter.charter.kind, ganbaru_sync_contracts::SpaceKind::Shared { root: kept, .. } if kept == root)
+        }))
+    }
+
+    /// Every charter this device keeps for a founding of a shared space that has not finished,
+    /// see [`Self::kept_founding_for`]. A kept file that does not decode is passed over.
+    pub fn kept_foundings(&self) -> Result<Vec<SignedCharter>, String> {
+        let mut kept = Vec::new();
+        for space in self.stored_spaces()? {
+            if let KeptFounding::Charter(charter) = self.space(&space).read_founding()? {
+                kept.push(*charter);
+            }
+        }
+        Ok(kept)
+    }
+
     /// Directory of the vault's device-local sync files.
     pub fn vault_directory(&self) -> PathBuf {
         self.directory.join(&self.vault_id)
@@ -564,6 +589,11 @@ impl SyncFiles {
     /// The devices this installation quarantined.
     pub fn quarantine_path(&self) -> PathBuf {
         self.vault_directory().join("quarantine.json")
+    }
+
+    /// The builds the vault's enrolled devices and relay last reported.
+    pub fn builds_path(&self) -> PathBuf {
+        self.vault_directory().join("builds.json")
     }
 
     /// Where the other members of the vault last listened.
@@ -649,6 +679,12 @@ impl SpaceFiles {
         self.space_directory().join("transfer.json")
     }
 
+    /// Where the anchors of the member-founded child spaces this space binds listen, as the
+    /// space's anchor last reported them.
+    pub fn child_anchors_path(&self) -> PathBuf {
+        self.space_directory().join("child-anchors.json")
+    }
+
     /// The discovery keys the log names and when this device first saw the current one.
     pub fn discovery_keys_path(&self) -> PathBuf {
         self.space_directory().join("discovery.json")
@@ -714,6 +750,51 @@ impl SpaceFiles {
         }
     }
 
+    /// The admin a person stepping down as the owner of a Chat channel space named to take its
+    /// anchor, kept from the leave until this device's person left the channel.
+    pub fn step_down_path(&self) -> PathBuf {
+        self.space_directory().join("step-down.key")
+    }
+
+    /// Keeps `successor` at [`Self::step_down_path`], creating the space's directory.
+    pub fn write_step_down(&self, successor: &PersonPublicKey) -> Result<(), String> {
+        self.create_directory()?;
+        ganbaru_atomic_files::write_file_atomically(
+            &self.step_down_path(),
+            successor.as_bytes(),
+            ganbaru_atomic_files::FileAccess::OwnerOnly,
+        )
+        .map_err(|error| format!("keep the admin named to take the channel: {error}"))
+    }
+
+    /// The admin kept at [`Self::step_down_path`], `None` when none is kept. A symbolic link, a
+    /// file that is not regular, and bytes that are no person key are refused.
+    pub fn read_step_down(&self) -> Result<Option<PersonPublicKey>, String> {
+        let bytes = match ganbaru_atomic_files::read_regular_file_capped(
+            &self.step_down_path(),
+            64,
+            ganbaru_atomic_files::FinalSymlink::Refuse,
+        ) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("read the admin named to take the channel: {error}")),
+        };
+        PersonPublicKey::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| "the admin named to take the channel is malformed".to_string())
+    }
+
+    /// Removes the admin at [`Self::step_down_path`]; a missing one is already removed.
+    pub fn remove_step_down(&self) -> Result<(), String> {
+        match std::fs::remove_file(self.step_down_path()) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!(
+                "remove the admin named to take the channel: {error}"
+            )),
+        }
+    }
+
     /// Creates the space's directory owner-only when it is missing.
     pub fn create_directory(&self) -> Result<(), String> {
         ganbaru_atomic_files::create_private_directories(&self.space_directory())
@@ -774,7 +855,7 @@ pub(crate) fn write_record(path: &Path, record: &WriterRecord) -> Result<(), Str
         ganbaru_atomic_files::create_private_directories(parent)
             .map_err(|error| format!("create the space sync directory: {error}"))?;
     }
-    ganbaru_handoff::pairing::write_private_file_atomically(path, &bytes)
+    ganbaru_sync_network::pairing::write_private_file_atomically(path, &bytes)
 }
 
 /// Whether the database still holds the chain the record describes. A copied or restored

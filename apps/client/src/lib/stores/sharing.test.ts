@@ -58,6 +58,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     isChild: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
     ...overrides,
   };
 }
@@ -78,6 +79,8 @@ function member(personKey: string, isSelf: boolean, name: string | null): ScopeM
     capabilities: [],
     accessEndsAt: null,
     isSelf,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
   };
 }
 
@@ -192,7 +195,7 @@ describe("sharing store", () => {
   it("shares a private scope with its first invite once the summary is shown", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
     api.shareSummary.mockResolvedValue(counts);
-    api.shareScope.mockResolvedValue([]);
+    api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
     api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);
@@ -205,12 +208,25 @@ describe("sharing store", () => {
     store.close();
   });
 
+  it("says how many local agents a project share took off its tasks", async () => {
+    api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
+    api.shareSummary.mockResolvedValue(counts);
+    api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 2 });
+    api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    await store.submit(invite("inherit"));
+    expect(store.toast).toMatchObject({ kind: "agentsRemoved", count: 2 });
+    store.close();
+  });
+
   it("keeps the chosen earlier shares out of a project share and shows what it did until the list says", async () => {
     const plan = { kind: "notes_page", rootKey: "n1", title: "Plan", others: 2, effect: "joins" } as const;
     const planRef: ScopeRef = { kind: "notes_page", rootKey: "n1" };
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access({ sharing: "pending" }));
     api.shareSummary.mockResolvedValue({ ...counts, earlierShares: [plan] });
-    api.shareScope.mockResolvedValue([{ ...plan, effect: "kept_separate" }]);
+    api.shareScope.mockResolvedValue({ earlierShares: [{ ...plan, effect: "kept_separate" }], removedAgents: 0 });
     api.issueInvitation.mockResolvedValue({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);
@@ -256,7 +272,7 @@ describe("sharing store", () => {
   it("retries a failed invite after a successful first share without sharing again", async () => {
     api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access());
     api.shareSummary.mockResolvedValue(counts);
-    api.shareScope.mockResolvedValue([]);
+    api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
     api.issueInvitation.mockRejectedValueOnce({ code: "relay_unavailable", message: "down" }).mockResolvedValueOnce({ id: "a".repeat(32), expiresAt: null, delivered: true, text: "" });
     const store = await sharing();
     store.open(projectOne);
@@ -323,7 +339,7 @@ describe("sharing store", () => {
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null });
+    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" });
     expect(clipboard.writeTextToClipboard).toHaveBeenCalledWith("secret");
     expect(store.toast).toMatchObject({ kind: "codeCopied" });
     expect(store.state).toMatchObject({ result: { kind: "none" } });
@@ -337,8 +353,26 @@ describe("sharing store", () => {
     const store = await sharing();
     store.open(projectOne);
     await settle();
-    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null });
+    await store.submit({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" });
     expect(store.state).toMatchObject({ result: { kind: "codeShown", text: "secret" } });
+    store.close();
+  });
+
+  it("leaves a code made for the list of codes off the clipboard", async () => {
+    api.loadScopeAccess.mockResolvedValue(access());
+    api.createInvitationCode.mockResolvedValue({ text: "secret", expiresAt: null });
+    const store = await sharing();
+    store.open(projectOne);
+    await settle();
+    await store.submit({ kind: "issueCode", level: "can_edit", accessEndsAt: null, share: null, delivery: "list" });
+    expect(api.createInvitationCode).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), null);
+    expect(clipboard.writeTextToClipboard).not.toHaveBeenCalled();
+    await store.submit({ kind: "issueCode", level: "full_access", accessEndsAt: null, share: null, delivery: "list" });
+    const fullAccessExpiry = api.createInvitationCode.mock.lastCall?.[2];
+    expect(typeof fullAccessExpiry).toBe("string");
+    expect(Date.parse(String(fullAccessExpiry)) - Date.now()).toBeGreaterThan(23 * 3_600_000);
+    expect(Date.parse(String(fullAccessExpiry)) - Date.now()).toBeLessThanOrEqual(24 * 3_600_000);
+    expect(store.state).toMatchObject({ result: { kind: "none" } });
     store.close();
   });
 
@@ -416,6 +450,27 @@ describe("finishing a share", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(sync.syncNow).toHaveBeenCalledTimes(1);
       expect(store.state).toMatchObject({ phase: "ready", access: { sharing: "shared" }, result: { kind: "none" } });
+      store.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["not_shared", "relay_unavailable"] as const)("bounds a finishing share whose first invite failed with %s", async (code) => {
+    vi.useFakeTimers();
+    try {
+      api.loadScopeAccess.mockResolvedValueOnce(privateAccess()).mockResolvedValue(access({ sharing: "pending" }));
+      api.shareSummary.mockResolvedValue(counts);
+      api.shareScope.mockResolvedValue({ earlierShares: [], removedAgents: 0 });
+      api.issueInvitation.mockRejectedValue({ code, message: "x" });
+      const store = await sharing();
+      store.open(projectOne);
+      await vi.advanceTimersByTimeAsync(0);
+      await store.submit(invite("inherit"));
+      expect(store.access?.sharing).toBe("pending");
+      expect(store.failure?.error.code).toBe(code === "not_shared" ? undefined : code);
+      await vi.advanceTimersByTimeAsync(SHARE_FINISH_TIMEOUT_MS);
+      expect(store.state).toMatchObject({ phase: "ready", result: { kind: "finishStalled" } });
       store.close();
     } finally {
       vi.useRealTimers();

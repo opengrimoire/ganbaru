@@ -1,7 +1,7 @@
 //! Reset sync state on the coordinator. Vaults that hold sync state the current build refuses,
 //! or a person who wants to start the space over, clear the engine tables and this
 //! installation's writer state of every space; the next pass founds a new personal space with a
-//! new charter and republishes every current row. Every other device of the vault unlinks and
+//! new charter and republishes every current row. Every other device of the vault leaves sync and
 //! pairs again, because it pinned the old charter. Shared spaces and other people's devices are
 //! untouched: this device takes part in a shared space again once a member enrolls it again.
 
@@ -36,7 +36,7 @@ pub fn forget_high_water(files: &SpaceFiles) -> Result<(), String> {
 
 /// Refuses to found a new space while the writer record still names the high-water of a log:
 /// the database lost its charter, to a backup from before the space was founded or to Reset
-/// local data, and a new charter would leave every linked device refusing it. Restoring a
+/// local data, and a new charter would leave every enrolled device refusing it. Restoring a
 /// database that holds the log lets sync continue; only Reset sync state founds anew.
 pub fn refuse_refounding(record: Option<&WriterRecord>) -> Result<(), String> {
     if record.is_some_and(|record| record.sequenced.is_some()) {

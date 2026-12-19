@@ -282,6 +282,13 @@ fn validate_property(group: GroupId, fields: &[Field]) -> Result<(), AdapterErro
 
 fn validate_value(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
     match (group, fields) {
+        (value_group::VALUE, [value_type, value]) if text(value_type)? == "people" => {
+            let value = ganbaru_sync_contracts::json::parse::<serde_json::Value>(text(value)?)
+                .map_err(|_| AdapterError("notes property value"))?;
+            ganbaru_sync_contracts::notes_people::notes_people_entries(&value)
+                .map(|_| ())
+                .map_err(|_| AdapterError("notes people value"))
+        }
         (value_group::VALUE, [_, value]) => json(value, "notes property value"),
         _ => Ok(()),
     }
@@ -912,6 +919,11 @@ impl DomainAdapter for NotesAdapter {
             preview: preview(table, values),
         }
     }
+
+    /// Restoring a project brings its pages and folders back with it.
+    fn restored_with_root(&self, _same_domain: bool) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
@@ -989,6 +1001,40 @@ mod tests {
             assert!(
                 adapter
                     .validate(PAGES_TABLE, page_group::LIFECYCLE, &invalid)
+                    .is_err(),
+                "{invalid:?} should be held invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn people_values_follow_the_entry_rules() {
+        let adapter = NotesAdapter;
+        let people = |value_type: &str, payload: &str| value(vec![t(value_type), t(payload)]);
+        for valid in [
+            people("people", "[]"),
+            people(
+                "people",
+                r#"[{"id":"person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},{"name":"Ada"}]"#,
+            ),
+            people("people", r#"[{"object":"user","id":"u1","name":"Grace"}]"#),
+            people("rich_text", r#"[{"name":"Ada"},{"name":"Ada"}]"#),
+        ] {
+            adapter
+                .validate(VALUES_TABLE, value_group::VALUE, &valid)
+                .unwrap();
+        }
+        for invalid in [
+            people("people", "{}"),
+            people(
+                "people",
+                r#"[{"id":"person:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","name":"Bob"}]"#,
+            ),
+            people("people", r#"[{"name":"Ada"},{"name":"Ada"}]"#),
+        ] {
+            assert!(
+                adapter
+                    .validate(VALUES_TABLE, value_group::VALUE, &invalid)
                     .is_err(),
                 "{invalid:?} should be held invalid"
             );

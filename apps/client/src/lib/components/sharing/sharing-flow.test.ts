@@ -43,6 +43,7 @@ function shared(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     isChild: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
     ...overrides,
   };
 }
@@ -150,7 +151,7 @@ describe("share dialog transitions", () => {
       const blocked = privateReady(target, shared({ sharing: "private", shareBlock }));
       expect(blocked).toMatchObject({ phase: "ready", summary: { status: "none" } });
       expect(transition(blocked, { type: "submit", token: 2, request: invite("inherit") })).toBe(blocked);
-      expect(transition(blocked, { type: "submit", token: 2, request: { kind: "issueCode", level: "can_edit", accessEndsAt: null, share: { membership: "inherit", keepSeparate: [] } } })).toBe(blocked);
+      expect(transition(blocked, { type: "submit", token: 2, request: { kind: "issueCode", level: "can_edit", accessEndsAt: null, share: { membership: "inherit", keepSeparate: [] }, delivery: "copy" } })).toBe(blocked);
     }
     expect(transition(privateReady(), { type: "submit", token: 2, request: invite("inherit") }).phase).toBe("submitting");
   });
@@ -218,7 +219,7 @@ describe("share dialog transitions", () => {
   });
 
   it("keeps a code that could not reach the clipboard on screen until dismissed", () => {
-    const submitting = transition(opened(target, shared()), { type: "submit", token: 2, request: { kind: "issueCode", level: "can_view", accessEndsAt: null, share: null } });
+    const submitting = transition(opened(target, shared()), { type: "submit", token: 2, request: { kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" } });
     const shown = transition(submitting, { type: "submitted", token: 2, access: shared(), outcome: { kind: "codeShown", text: "code", expiresAt: null } });
     expect(shown).toMatchObject({ result: { kind: "codeShown", text: "code" } });
     expect(transition(shown, { type: "dismissResult" })).toMatchObject({ result: { kind: "none" } });
@@ -234,14 +235,18 @@ describe("request places", () => {
     expect(requestPlace(remove)).toEqual({ kind: "row", key: "member:k" });
     expect(requestPlace({ kind: "withdraw", invitationId: "i" })).toEqual({ kind: "row", key: "invitation:i" });
     expect(requestPlace(invite(null))).toEqual({ kind: "invite" });
-    expect(requestPlace({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null })).toEqual({ kind: "code" });
+    expect(requestPlace({ kind: "issueCode", level: "can_view", accessEndsAt: null, share: null, delivery: "copy" })).toEqual({ kind: "code" });
     expect(requestPlace({ kind: "stopSharing" })).toEqual({ kind: "stop" });
     expect(requestPlace({ kind: "reload" })).toEqual({ kind: "list" });
+    expect(requestPlace({ kind: "sendAgain", personKey: "k" })).toEqual({ kind: "lapsed", personKey: "k" });
   });
 
   it("compares rows by key", () => {
     expect(samePlace({ kind: "row", key: "a" }, { kind: "row", key: "a" })).toBe(true);
     expect(samePlace({ kind: "row", key: "a" }, { kind: "row", key: "b" })).toBe(false);
+    expect(samePlace({ kind: "lapsed", personKey: "a" }, { kind: "lapsed", personKey: "a" })).toBe(true);
+    expect(samePlace({ kind: "lapsed", personKey: "a" }, { kind: "lapsed", personKey: "b" })).toBe(false);
+    expect(samePlace({ kind: "lapsed", personKey: "a" }, { kind: "row", key: "a" })).toBe(false);
     expect(samePlace({ kind: "invite" }, { kind: "code" })).toBe(false);
   });
 });
@@ -286,6 +291,21 @@ describe("a finishing share past its bound", () => {
     const stalled = transition(pending(), { type: "finishStalled", token: 1 });
     expect(transition(stalled, { type: "refreshed", token: 1, access: shared() })).toMatchObject({ result: { kind: "none" }, access: { sharing: "shared" } });
     expect(transition(stalled, { type: "refreshed", token: 1, access: shared({ sharing: "pending" }) })).toMatchObject({ result: { kind: "finishStalled" } });
+  });
+
+  it("reports a command that outran the share as finishing, and still stalls beside another failure", () => {
+    const invite: ShareRequest = { kind: "invite", personKey: "k1", level: "can_edit", accessEndsAt: null, share: { membership: "inherit", keepSeparate: [] } };
+    const submitting = transition(opened(target, privateAccess), { type: "summarized", token: 1, summary });
+    const running = transition(submitting, { type: "submit", token: 2, request: invite });
+    const failed = (code: "not_shared" | "no_mailbox") =>
+      transition(running, { type: "failed", token: 2, error: { code }, retry: { ...invite, share: null }, access: shared({ sharing: "pending" }) });
+    expect(failed("not_shared")).toMatchObject({ phase: "ready", access: { sharing: "pending" }, result: { kind: "none" } });
+    const other = failed("no_mailbox");
+    expect(other).toMatchObject({ result: { kind: "failed" } });
+    expect(transition(other, { type: "finishStalled", token: 2 })).toMatchObject({ result: { kind: "finishStalled" } });
+    const sync = transition(opened(target, shared({ sharing: "pending" })), { type: "submit", token: 2, request: { kind: "finishSharing" } });
+    const own = transition(sync, { type: "failed", token: 2, error: { code: "failed" } });
+    expect(transition(own, { type: "finishStalled", token: 2 })).toBe(own);
   });
 
   it("asks for sync only while sharing is finishing", () => {

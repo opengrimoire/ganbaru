@@ -21,7 +21,9 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(desktop)]
 mod completion;
 mod context;
-#[cfg(desktop)]
+#[cfg(all(test, desktop))]
+pub(crate) use context::{quiet_check_vault_work, read_snapshot as read_calendar_snapshot};
+#[cfg(not(target_os = "ios"))]
 mod context_soundscape;
 mod delivery;
 mod focus;
@@ -67,6 +69,11 @@ enum Request {
     Unsubscribe {
         window: String,
         id: String,
+    },
+    /// A closed window drops its subscription whatever its id.
+    #[cfg(desktop)]
+    ReleaseWindow {
+        window: String,
     },
     Host {
         window: String,
@@ -122,7 +129,7 @@ struct Owner {
     #[cfg(desktop)]
     completion_duck: Option<completion::CompletionDuck>,
     /// Music volume setting last pushed to the soundscape engine, which plays relative to it.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     soundscape_master: Option<f64>,
 }
 
@@ -135,7 +142,7 @@ fn now_ms() -> i64 {
 }
 
 /// Fence manual background starts and recovery against the current native vault lifecycle.
-#[cfg(desktop)]
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn background_output_guard(
     app: &tauri::AppHandle,
 ) -> Result<Box<dyn Fn() -> bool + Send>, String> {
@@ -218,7 +225,7 @@ pub(crate) fn setup(app: &tauri::AppHandle) {
             lifecycle,
             #[cfg(desktop)]
             completion_duck: None,
-            #[cfg(desktop)]
+            #[cfg(not(target_os = "ios"))]
             soundscape_master: None,
         };
         let mut interval = tokio::time::interval(OBSERVATION_INTERVAL);
@@ -307,8 +314,29 @@ pub(crate) fn dispatch_control(
         .map_err(|error| format!("enqueue music control: {error}"))
 }
 
+/// Drops the Music subscription of a closed window, which never unsubscribes itself.
+#[cfg(desktop)]
+pub(crate) fn release_window_subscription<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    window_label: &str,
+) {
+    let Some(runtime) = app.try_state::<MusicSessionState>() else {
+        return;
+    };
+    let message = Message {
+        request: Request::ReleaseWindow {
+            window: window_label.into(),
+        },
+        expected_vault: None,
+        reply: None,
+    };
+    if runtime.sender.try_send(message).is_err() {
+        eprintln!("Release the Music subscription of a closed window: the owner queue is full");
+    }
+}
+
 /// Stops the owner before a vault pool can close or another device can become writer.
-pub(crate) async fn stop_for_vault_handoff<R: Runtime>(
+pub(crate) async fn stop_for_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<MusicSessionState>() else {
@@ -347,7 +375,7 @@ fn resume_owner(runtime: &MusicSessionState) -> Result<(), String> {
 }
 
 /// Re-enables playback only after the vault coordinator finishes activation or recovery.
-pub(crate) fn resume_after_vault_handoff<R: Runtime>(
+pub(crate) fn resume_after_vault_replacement<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
     let Some(runtime) = app.try_state::<MusicSessionState>() else {
@@ -374,9 +402,10 @@ pub(crate) fn reconcile_committed_focus(
         .map_err(|error| format!("enqueue committed Focus music: {error}"))
 }
 
-/// Reads Calendar context on the next observation tick instead of waiting for the poll interval.
+/// Wakes the Calendar soundtrack check on the next observation tick after a Calendar or soundtrack
+/// assignment change, and makes it read again whether any assignment exists.
 #[cfg(desktop)]
-pub(crate) fn calendar_changed(app: &tauri::AppHandle) -> Result<(), String> {
+pub(crate) fn calendar_changed<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(), String> {
     let runtime = app
         .try_state::<MusicSessionState>()
         .ok_or_else(|| "Music owner is not initialized".to_string())?;
@@ -659,7 +688,7 @@ impl Owner {
         }
         self.subscriptions.invalidate_context();
         // Only the first context of this process is a new launch; later contexts reopen
-        // a vault this process already played, such as after a handoff or a vault switch.
+        // a vault this process already played, such as after a snapshot copy or a vault switch.
         let selection = if self.vault_id.is_none() {
             persistence::RestoreSelection::Next
         } else {
@@ -690,6 +719,19 @@ impl Owner {
             .await
             .map_err(|error| MusicLibraryError::runtime("attach Android music service", error))?;
         let pool = self.pool.as_ref().expect("session pool initialized");
+        // Bindings live in app state, so links they imply may be missing from a vault opened
+        // after a restore, a snapshot copy, or an app that stopped before recording them.
+        let bound: Vec<String> = self.roots.keys().cloned().collect();
+        if let Err(error) = ganbaru_music_library::root_links::reconcile_root_links(
+            pool,
+            &self.device_id,
+            &bound,
+            now_ms(),
+        )
+        .await
+        {
+            eprintln!("music root links: {error}");
+        }
         if let Some(saved) = persistence::load_checkpoint(pool, &self.device_id).await?
             && let Some(definition) = &saved.queue
         {
@@ -715,6 +757,19 @@ impl Owner {
         Ok(())
     }
 
+    /// Marks the browser host gone once its window left, outside vault quiescence.
+    async fn release_lost_browser_host(&mut self) -> MusicLibraryResult<()> {
+        if self.state.browser_host
+            && !self.subscriptions.browser_available(now_ms())
+            && self.pool.is_some()
+            && !self.frozen
+        {
+            self.intent(SessionIntent::BrowserHost { available: false }, None)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn handle(
         &mut self,
         request: Request,
@@ -727,7 +782,7 @@ impl Owner {
                 sequence,
                 reply,
             } => {
-                let result = self.subscriptions.read(&window, &id, sequence, now_ms());
+                let result = self.subscriptions.read(&window, &id, sequence);
                 let _ = reply.send(result);
                 return Ok(self.state.projection(false, now_ms()));
             }
@@ -736,21 +791,19 @@ impl Owner {
                 id,
                 sequence,
             } => {
-                self.subscriptions
-                    .acknowledge(&window, &id, sequence, now_ms())?;
+                self.subscriptions.acknowledge(&window, &id, sequence)?;
                 self.subscriptions.flush(now_ms());
                 return Ok(self.state.projection(false, now_ms()));
             }
             Request::Unsubscribe { window, id } => {
                 self.subscriptions.unsubscribe(&window, &id);
-                if self.state.browser_host
-                    && !self.subscriptions.browser_available(now_ms())
-                    && self.pool.is_some()
-                    && !self.frozen
-                {
-                    self.intent(SessionIntent::BrowserHost { available: false }, None)
-                        .await?;
-                }
+                self.release_lost_browser_host().await?;
+                return Ok(self.state.projection(false, now_ms()));
+            }
+            #[cfg(desktop)]
+            Request::ReleaseWindow { window } => {
+                self.subscriptions.release_window(&window);
+                self.release_lost_browser_host().await?;
                 return Ok(self.state.projection(false, now_ms()));
             }
             #[cfg(desktop)]
@@ -804,8 +857,8 @@ impl Owner {
                 "Music is suspended while this vault is changing",
             ));
         }
-        // Browser host lease renewals arrive every second. When they already belong to the
-        // established vault context, revalidating device state and bindings adds nothing.
+        // Host renewals arrive every second while a browser source plays. When they already
+        // belong to the established vault context, revalidating device state and bindings adds nothing.
         let renews_established_host = matches!(request, Request::Host { .. })
             && self.pool.is_some()
             && expected_vault.is_some()
@@ -848,6 +901,8 @@ impl Owner {
                     self.intent(SessionIntent::BrowserHost { available }, None)
                         .await?;
                 }
+                // A window shown again gets the position it missed while hidden at once.
+                self.subscriptions.flush(now_ms());
             }
             Request::Start(start) => self.start(start).await?,
             Request::Command(command) => {
@@ -931,6 +986,8 @@ impl Owner {
             | Request::Acknowledge { .. }
             | Request::ReadFrame { .. }
             | Request::Unsubscribe { .. } => (),
+            #[cfg(desktop)]
+            Request::ReleaseWindow { .. } => (),
             #[cfg(desktop)]
             Request::CalendarChanged => (),
         }
@@ -1214,10 +1271,12 @@ impl Owner {
                     generation: self.state.generation + 1,
                 })
                 .await
-                .map_err(|error| MusicLibraryError::runtime("stop handoff music", error));
+                .map_err(|error| {
+                    MusicLibraryError::runtime("stop music before vault replacement", error)
+                });
             result = result.and(stopped);
         }
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         {
             result = result.and(self.stop_context_soundscape().await);
         }
@@ -1291,8 +1350,17 @@ impl Owner {
             })?;
             crate::tray::publish_music_session(&self.app, &snapshot)
                 .map_err(|error| MusicLibraryError::runtime("publish Music tray", error))?;
-            self.push_soundscape_master();
         }
+        #[cfg(not(target_os = "ios"))]
+        self.push_soundscape_master();
+        self.subscriptions.lease_browser(
+            snapshot.backend == Some(SessionBackend::Browser)
+                && matches!(
+                    snapshot.status,
+                    SessionStatus::Playing | SessionStatus::Loading
+                ),
+            now_ms(),
+        );
         self.subscriptions.publish(snapshot);
         self.subscriptions.flush(now_ms());
         Ok(())
@@ -1300,7 +1368,7 @@ impl Owner {
 
     /// Keeps the soundscape at its preset level relative to the Music volume setting, which applies
     /// even while Music is paused or empty; mute silences both.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     fn push_soundscape_master(&mut self) {
         let master = if self.state.muted {
             0.0
@@ -1329,7 +1397,7 @@ impl Owner {
     ///
     /// The Music state is already installed here, so an unreadable preference leaves the
     /// soundscape alone instead of failing the Music change.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     async fn follow_music_with_soundscape(&self, prior: SessionStatus) {
         let playing = |status| matches!(status, SessionStatus::Playing | SessionStatus::Loading);
         if playing(prior) && self.state.status == SessionStatus::Paused {

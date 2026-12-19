@@ -49,6 +49,20 @@ internal class CalendarNotificationCancelArgs {
   var ids: List<Int> = listOf()
 }
 
+@InvokeArg
+internal class QuickNoteReminderArgs {
+  var id: Int = 0
+  lateinit var title: String
+  var body: String = ""
+  lateinit var noteId: String
+  var scheduledAtEpochMs: Long = 0
+}
+
+@InvokeArg
+internal class QuickNoteReminderBatchArgs {
+  var reminders: List<QuickNoteReminderArgs> = listOf()
+}
+
 internal class PomodoroNotificationPhaseArgs {
   lateinit var id: String
   lateinit var phase: String
@@ -202,9 +216,19 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
 
   @Command
   fun ensureCalendarChannel(invoke: Invoke) {
+    ensureReminderChannel(invoke, CALENDAR_CHANNEL_ID, "Calendar")
+  }
+
+  @Command
+  fun ensureQuickNoteReminderChannel(invoke: Invoke) {
+    ensureReminderChannel(invoke, QUICK_NOTE_REMINDER_CHANNEL_ID, "Quick note reminder")
+  }
+
+  /** Creates or renames a high-importance channel that plays the device's default notification sound. */
+  private fun ensureReminderChannel(invoke: Invoke, channelId: String, label: String) {
     val args = invoke.parseArgs(CalendarChannelArgs::class.java)
     if (args.name.isBlank()) {
-      invoke.reject("Calendar notification channel name cannot be blank")
+      invoke.reject("$label notification channel name cannot be blank")
       return
     }
 
@@ -216,7 +240,7 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
         .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
         .build()
       val channel = NotificationChannel(
-        CALENDAR_CHANNEL_ID,
+        channelId,
         args.name,
         NotificationManager.IMPORTANCE_HIGH,
       ).apply {
@@ -232,7 +256,7 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
       notificationManager.createNotificationChannel(channel)
       invoke.resolve()
     } catch (error: Exception) {
-      invoke.reject(error.message ?: "Failed to create Calendar notification channel")
+      invoke.reject(error.message ?: "Failed to create $label notification channel")
     }
   }
 
@@ -289,6 +313,56 @@ class MobileNotificationsPlugin(private val activity: Activity) : Plugin(activit
     val args = invoke.parseArgs(CalendarNotificationCancelArgs::class.java)
     CalendarNotificationScheduler.cancel(activity, args.ids)
     invoke.resolve()
+  }
+
+  @Command
+  fun scheduleQuickNoteReminders(invoke: Invoke) {
+    val args = invoke.parseArgs(QuickNoteReminderBatchArgs::class.java)
+    try {
+      for (reminder in args.reminders) {
+        QuickNoteReminderScheduler.schedule(
+          activity,
+          QuickNoteReminderDelivery(
+            id = reminder.id,
+            title = reminder.title,
+            body = reminder.body,
+            noteId = reminder.noteId,
+            scheduledAtEpochMs = reminder.scheduledAtEpochMs,
+          ),
+        )
+      }
+      invoke.resolveObject(args.reminders.map { it.id })
+    } catch (error: Exception) {
+      invoke.reject(error.message ?: "Failed to schedule Quick note reminders")
+    }
+  }
+
+  @Command
+  fun pendingQuickNoteReminders(invoke: Invoke) {
+    val pending = QuickNoteReminderScheduler.pending(activity).map { reminder ->
+      JSObject().apply {
+        put("id", reminder.id)
+        put("title", reminder.title)
+        put("body", reminder.body)
+        put("noteId", reminder.noteId)
+        put("scheduledAtEpochMs", reminder.scheduledAtEpochMs)
+      }
+    }
+    invoke.resolveObject(pending)
+  }
+
+  @Command
+  fun cancelQuickNoteReminders(invoke: Invoke) {
+    val args = invoke.parseArgs(CalendarNotificationCancelArgs::class.java)
+    QuickNoteReminderScheduler.cancel(activity, args.ids)
+    invoke.resolve()
+  }
+
+  @Command
+  fun takeQuickNoteReminderAction(invoke: Invoke) {
+    invoke.resolveObject(JSObject().apply {
+      put("noteId", QuickNoteReminderScheduler.takeAction(activity))
+    })
   }
 
   @Command

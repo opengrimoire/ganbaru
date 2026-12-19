@@ -9,6 +9,7 @@ const REFUSAL_MESSAGES = {
   no_identity: "notes.refusedNoIdentity",
   across_spaces: "notes.refusedAcrossSpaces",
   shared_subpages: "notes.refusedSharedSubpages",
+  not_nameable: "notes.refusedNotNameable",
 } as const satisfies Record<NotesRefusalCode, TranslationKey>;
 
 /** A Notes failure ready to show: a localized message and optional technical detail for copying. */

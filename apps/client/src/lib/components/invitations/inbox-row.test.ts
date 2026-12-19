@@ -24,7 +24,7 @@ describe("join pause", () => {
 describe("pending answers", () => {
   it("names the answer running for one invitation only", () => {
     expect(pendingInvitationAnswer({ kind: "decline", id: "a" }, "a")).toBe("decline");
-    expect(pendingInvitationAnswer({ kind: "leave", id: "a" }, "a")).toBe("leave");
+    expect(pendingInvitationAnswer({ kind: "leave", id: "a", successors: [] }, "a")).toBe("leave");
     expect(pendingInvitationAnswer({ kind: "accept", id: "a" }, "b")).toBeNull();
     expect(pendingInvitationAnswer({ kind: "answerTransfer", offerId: "a", accept: true }, "a")).toBeNull();
     expect(pendingInvitationAnswer(null, "a")).toBeNull();

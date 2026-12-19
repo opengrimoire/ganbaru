@@ -123,22 +123,14 @@ mod tests {
     /// `ganbaru-sync-replica` pin what each gap does.
     const ACCEPTED_CHILD_GAPS: &[(&str, GapEffect)] = &[
         (
-            "a device without the person key cannot certify itself, so it never enrolls in a child",
-            GapEffect::Availability,
-        ),
-        (
-            "a device linked to the parent's anchor never asks to enroll in a child, which misses \
-             a child founded before an anchor handover outside the founder's personal log",
+            "a device without the person key, or enrolled with the parent's anchor, asks for nothing \
+             and reaches a child only through the personal enrollment rows, so it holds none of \
+             the child's rows until a device of its person holding the key is live there",
             GapEffect::Availability,
         ),
         (
             "relay enrollment needs a relay named on the child, a desktop anchor, a contact of \
              the anchoring person, a LAN exchange to confirm, and spaced requests",
-            GapEffect::Availability,
-        ),
-        (
-            "the founder's other linked devices are enrolled by the founding but receive no \
-             delivery of the child's charter and rows",
             GapEffect::Availability,
         ),
         (

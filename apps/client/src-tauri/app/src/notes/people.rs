@@ -68,6 +68,16 @@ pub(crate) async fn for_page<R: Runtime>(
     page_id: &str,
 ) -> Result<NotesPeopleIndex, String> {
     let space = guard::home_space(pool, &Item::page(page_id)).await?;
+    for_space(app, pool, space).await
+}
+
+/// Reads the people index for views of a row living in `space`, or in a personal row when
+/// `space` is `None`.
+pub(crate) async fn for_space<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+    space: Option<SpaceId>,
+) -> Result<NotesPeopleIndex, String> {
     let own = crate::contacts::identity::load_identity_row(pool)
         .await?
         .and_then(|row| PersonPublicKey::from_text(&row.public_key).ok());

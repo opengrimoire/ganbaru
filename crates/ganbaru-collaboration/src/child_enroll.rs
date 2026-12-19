@@ -27,8 +27,8 @@ use ganbaru_sync_contracts::ids::ID_BYTES;
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxMessage, MailboxMessageKind};
 use ganbaru_sync_contracts::{CodecError, DevicePublicKey, Entry, SignedProposal, SpaceId};
 
-const CHILD_ENROLL_REQUEST_VERSION: u8 = 1;
-const CHILD_CHECKPOINT_GRANT_VERSION: u8 = 1;
+pub(crate) const CHILD_ENROLL_REQUEST_VERSION: u8 = 1;
+pub(crate) const CHILD_CHECKPOINT_GRANT_VERSION: u8 = 1;
 /// Largest encoded child enrollment request: what one mailbox body holds.
 pub const MAX_CHILD_ENROLL_REQUEST_BYTES: usize = MAX_MAILBOX_BODY_BYTES;
 /// Exact length of an encoded child checkpoint grant.

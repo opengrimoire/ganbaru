@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ganbaru_music_notification_channel">Music playback</string>
+    <string name="ganbaru_soundscape_notification_channel">Soundscape</string>
+    <string name="ganbaru_soundscape_playing">Soundscape playing</string>
+    <string name="ganbaru_soundscape_paused">Soundscape paused</string>
+    <string name="ganbaru_soundscape_pause">Pause</string>
+    <string name="ganbaru_soundscape_resume">Resume</string>
+    <string name="ganbaru_soundscape_stop">Stop</string>
 </resources>

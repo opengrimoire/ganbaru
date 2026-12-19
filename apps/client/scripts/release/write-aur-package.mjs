@@ -19,7 +19,7 @@ const PACKAGE_DESCRIPTION =
   "Local, privacy-first productivity app for reducing procrastination and burnout";
 const MAINTAINER = "Victor Benito Garcia Rocha <victorbenitogr@gmail.com>";
 const INSTALL_SCRIPT_NAME = `${PACKAGE_NAME}.install`;
-const LINKING_FIREWALL_HELPER_PATH = "/usr/lib/ganbaru/ganbaru-linking-firewall";
+const SYNC_FIREWALL_HELPER_PATH = "/usr/lib/ganbaru/ganbaru-sync-firewall";
 
 /**
  * Reads a required environment variable without exposing its value.
@@ -125,6 +125,7 @@ function writeAurFiles(version, checksum) {
       '  bsdtar -xf data.tar.* -C "$pkgdir"',
       "",
       '  rm -rf "$pkgdir/usr/lib/ganbaru/package-repo"',
+      '  rm -f "$pkgdir/usr/lib/ganbaru/ganbaru-package-update"',
       '  rmdir "$pkgdir/usr/lib/ganbaru" 2>/dev/null || true',
       '  rmdir "$pkgdir/usr/lib" 2>/dev/null || true',
       "}",
@@ -167,10 +168,10 @@ function writeAurFiles(version, checksum) {
   writeFileSync(
     path.join(AUR_DIR, INSTALL_SCRIPT_NAME),
     [
-      "# Removes the device linking firewall rules the app added. Upgrades keep them.",
+      "# Removes the device sync firewall rules the app added. Upgrades keep them.",
       "pre_remove() {",
-      `  if [ -x ${LINKING_FIREWALL_HELPER_PATH} ]; then`,
-      `    ${LINKING_FIREWALL_HELPER_PATH} --manage-linking-firewall revoke-all || true`,
+      `  if [ -x ${SYNC_FIREWALL_HELPER_PATH} ]; then`,
+      `    ${SYNC_FIREWALL_HELPER_PATH} --manage-sync-firewall revoke-all || true`,
       "  fi",
       "}",
       "",

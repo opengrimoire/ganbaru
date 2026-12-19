@@ -1,4 +1,4 @@
-import type { ChatChannelRead } from "../contracts";
+import type { ChatChannelRead, ChatReferenceItemRead, ChatReferenceItemsRead } from "../contracts";
 import { CHAT_CHANNEL_AUDIENCES, CHAT_WORK_ASSIGNMENT_STATES } from "../contracts";
 import { parseChatConversationMembership } from "./organizational";
 import {
@@ -44,4 +44,21 @@ export function parseChatChannel(value: unknown, label = "Chat channel"): ChatCh
 
 export function parseChatChannels(value: unknown, label = "Chat channels"): ChatChannelRead[] {
   return readArray(value, label, parseChatChannel);
+}
+
+function parseChatReferenceItem(value: unknown, label: string): ChatReferenceItemRead {
+  const record = readRecord(value, label);
+  return {
+    id: readIdentifier(record.id, `${label}.id`),
+    title: readString(record.title, `${label}.title`),
+  };
+}
+
+/** Validates the tasks and Notes pages a `#` query returned. */
+export function parseChatReferenceItems(value: unknown, label = "Chat reference items"): ChatReferenceItemsRead {
+  const record = readRecord(value, label);
+  return {
+    tasks: readArray(record.tasks, `${label}.tasks`, parseChatReferenceItem),
+    pages: readArray(record.pages, `${label}.pages`, parseChatReferenceItem),
+  };
 }

@@ -2,14 +2,14 @@
 //!
 //! A listener accepts the TLS certificates of devices the selected log enrolled and this
 //! installation did not quarantine. A device the log removed is served record exchange only.
-//! A non-anchor listener serves only sync requests, so pairing, other handoff, and contact
+//! A non-anchor listener serves only sync requests, so pairing, snapshot, and contact
 //! requests are refused there.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ganbaru_handoff::protocol::ControlMessage;
 use ganbaru_sync::AuthorizationView;
 use ganbaru_sync_contracts::{SpaceId, device_id_matches};
+use ganbaru_sync_network::protocol::ControlMessage;
 
 use crate::wire::DEVICE_HELD;
 
@@ -126,6 +126,8 @@ pub struct MemberAdmission {
     shared: BTreeMap<SpaceId, BTreeMap<String, Enrolled>>,
     /// The anchor device each shared space's selected log names.
     shared_anchors: BTreeMap<SpaceId, String>,
+    /// The shared spaces whose log binds a member child space this listener's device anchors.
+    child_parents: BTreeSet<SpaceId>,
     quarantined: BTreeSet<String>,
     anchor_device_id: String,
     /// The device whose listener this admission serves, once [`Self::served_by`] names it.
@@ -145,6 +147,7 @@ impl MemberAdmission {
             by_fingerprint: enrollments(view),
             shared: BTreeMap::new(),
             shared_anchors: BTreeMap::new(),
+            child_parents: BTreeSet::new(),
             quarantined: quarantined.clone(),
             anchor_device_id: view.anchor_device_id.clone(),
             own_device_id: None,
@@ -182,6 +185,15 @@ impl MemberAdmission {
         self
     }
 
+    /// Marks `parent` as the parent of a member child space this listener's device founded and
+    /// anchors, so the parent's members ask it, over the parent's channel, to enroll them in
+    /// that child.
+    #[must_use]
+    pub fn anchoring_child_of(mut self, parent: SpaceId) -> Self {
+        self.child_parents.insert(parent);
+        self
+    }
+
     /// The admission of the listener of `own_device_id`, which takes authorization proposals
     /// for each space whose selected log names it as the anchor.
     #[must_use]
@@ -215,7 +227,7 @@ impl MemberAdmission {
     }
 
     /// The certificate fingerprints a TLS handshake may complete with, in the lowercase hex
-    /// form of [`ganbaru_handoff::pairing::certificate_fingerprint`]: the devices of every
+    /// form of [`ganbaru_sync_network::pairing::certificate_fingerprint`]: the devices of every
     /// space. A removed device still completes it, for record exchange only.
     pub fn admitted_fingerprints(&self) -> BTreeSet<String> {
         std::iter::once(&self.by_fingerprint)
@@ -224,6 +236,35 @@ impl MemberAdmission {
             .filter(|(_, enrolled)| !self.quarantined.contains(&enrolled.device_id))
             .map(|(fingerprint, _)| fingerprint.clone())
             .collect()
+    }
+
+    /// The certificate fingerprints of the devices the shared spaces enrolled and this
+    /// installation did not quarantine: other people's devices, which a coordinator listener
+    /// admits for those spaces alone.
+    pub fn shared_fingerprints(&self) -> BTreeSet<String> {
+        self.shared
+            .values()
+            .flatten()
+            .filter(|(_, enrolled)| !self.quarantined.contains(&enrolled.device_id))
+            .map(|(fingerprint, _)| fingerprint.clone())
+            .collect()
+    }
+
+    /// Whether a connection whose certificate pairing does not link may have `request`
+    /// answered: [`Self::request`] for a request that names a shared space, or the space
+    /// handshake, which the hub answers with the spaces that name the device. A request for
+    /// the personal space needs an enrolled device.
+    pub fn person_request(
+        &self,
+        fingerprint: &str,
+        request: &ControlMessage,
+    ) -> Result<(), MemberRefusal> {
+        if let Some((space_id, _)) = request.sync_peer()
+            && SpaceId::from_hex(space_id).is_none_or(|space| space == self.space)
+        {
+            return Err(MemberRefusal::Unknown);
+        }
+        self.request(fingerprint, request)
     }
 
     /// The device of the personal space a certificate with `fingerprint` belongs to, if it may
@@ -288,10 +329,11 @@ impl MemberAdmission {
     /// enrolled in that space, and only record exchange when the space's selected log removed
     /// that device. A space the listener does not hold is answered like one that never
     /// enrolled the device. The space handshake names no space and is answered for a device
-    /// any space enrolled. A proposal or child enrollment is answered only by the listener of
-    /// the anchor of the space it names, and a forward request never, since the coordinator
-    /// holds proposals for an anchor that is not reachable directly. A phone runs a member listener only while the
-    /// app is in the foreground.
+    /// any space enrolled. A proposal or adopted list is answered only by the listener of the
+    /// anchor of the space it names, a child enrollment also by the listener of a device that
+    /// anchors a member child space of it, and a forward request never, since the coordinator
+    /// holds proposals for an anchor that is not reachable directly. A phone runs a member
+    /// listener only while the app is in the foreground.
     pub fn request(
         &self,
         fingerprint: &str,
@@ -310,9 +352,12 @@ impl MemberAdmission {
         };
         let enrolled = self.enrolled_in(devices, fingerprint, request.is_record_exchange())?;
         match request {
-            ControlMessage::SyncPropose { .. }
-            | ControlMessage::SyncChildEnroll { .. }
-            | ControlMessage::SyncAdoptedChildren { .. }
+            ControlMessage::SyncChildEnroll { .. }
+                if !self.anchors(&space) && !self.child_parents.contains(&space) =>
+            {
+                return Err(MemberRefusal::Proposal);
+            }
+            ControlMessage::SyncPropose { .. } | ControlMessage::SyncAdoptedChildren { .. }
                 if !self.anchors(&space) =>
             {
                 return Err(MemberRefusal::Proposal);

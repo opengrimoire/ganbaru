@@ -4,7 +4,7 @@
   import X from "@lucide/svelte/icons/x";
   import { tick, untrack } from "svelte";
   import * as chatApi from "$lib/api/chat";
-  import type { ChatAgentRunRead, ChatThreadShellRead } from "$lib/chat/contracts";
+  import type { ChatAgentRunRead, ChatMessageRead, ChatThreadShellRead } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import {
     agentRunRestart,
@@ -36,6 +36,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { useChat } from "$lib/stores/chat.svelte";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import ChatAgentRunStatus from "./ChatAgentRunStatus.svelte";
   import ChatRemoteWorkRow from "./ChatRemoteWorkRow.svelte";
   import ChatLiveExecution from "./ChatLiveExecution.svelte";
@@ -66,6 +67,8 @@
   } = $props();
 
   const chat = useChat();
+  /** Whether the pane is on screen; a kept hidden pane reads zero sizes, so it neither measures nor scrolls. */
+  const paneShown = getWorkspacePaneShown();
   const localization = getLocalization();
   const { t } = localization;
   /** A phone shows the thread in a sheet that a swipe down closes, so it leaves out the header row and its tab. */
@@ -110,7 +113,7 @@
     ?? page?.thread.participants.find((participant) => participant.kind === "ai_agent")
     ?? null);
   const executionRun = $derived(latestRenderableAgentRun(page?.agentRuns ?? []));
-  /** Active work that no run in this thread stands for, such as work another linked device runs. */
+  /** Active work that no run in this thread stands for, such as work another enrolled device runs. */
   const workWithoutRun = $derived(activeWorkWithoutRun(assignment, page?.agentRuns ?? []));
   const hasPrivateScratch = $derived((page?.agentRuns ?? []).some((run) => (
     run.scratchGenerationId !== null
@@ -140,7 +143,7 @@
     || exactExecutionError !== null
     || actionError !== null,
   );
-  /** Work of the thread this device reads from the linked desktop that executes it, on a device that executes nothing. */
+  /** Work of the thread this device reads from the enrolled desktop that executes it, on a device that executes nothing. */
   const remoteWork = $derived(localExecutionAvailable
     ? []
     : remoteReplyWork(page?.replies ?? [], assignment, REMOTE_REPLY_WORK_LIMIT));
@@ -164,13 +167,23 @@
   const destination = $derived(chat.openReplyThreadId
     ? `reply-thread:${chat.openReplyThreadId}`
     : "reply-thread:none");
+
+  /** Loads a message the local person wrote in this thread into the thread composer. */
+  function editMessage(message: ChatMessageRead): void {
+    chat.requestPostedMessageEdit(destination, message);
+  }
+
+  /** Deletes a message the local person wrote in this thread. */
+  function deleteMessage(message: ChatMessageRead): Promise<ChatMessageRead> {
+    return chat.deleteOrganizationalMessage(message.itemId);
+  }
   const preferences = getPreferences();
   /** Changes to remount the composer after its draft was replaced from outside, such as by an answer choice. */
   let composerRevision = $state(0);
   const answerableQuestion = $derived(answerableHostQuestion(page?.replies ?? [], assignment));
-  /** Approvals this device answered on the linked desktop, hidden until the synced work row moves on. */
+  /** Approvals this device answered on the enrolled desktop, hidden until the synced work row moves on. */
   let answeredRemoteApprovals = $state<readonly string[]>([]);
-  /** The approval a phone can answer on the linked desktop that runs the thread's work. */
+  /** The approval a phone can answer on the enrolled desktop that runs the thread's work. */
   const remoteApproval = $derived.by(() => {
     if (localExecutionAvailable) return null;
     const approval = answerableRemoteApproval(page?.replies ?? [], assignment);
@@ -250,6 +263,13 @@
     chat.setOrganizationalScrollPosition(destination, scroller.scrollTop);
   }
 
+  /** Scrolls the thread to its end and remembers that place, while its pane is on screen. */
+  function pinToEnd(element: HTMLDivElement, key: string): void {
+    if (!paneShown()) return;
+    element.scrollTop = element.scrollHeight;
+    chat.setOrganizationalScrollPosition(key, element.scrollTop);
+  }
+
   function scrollToBottomForUserAction(): void {
     const element = scroller;
     const key = destination;
@@ -257,8 +277,7 @@
     followingEnd = true;
     void tick().then(() => {
       if (element !== scroller || key !== destination) return;
-      element.scrollTop = element.scrollHeight;
-      chat.setOrganizationalScrollPosition(key, element.scrollTop);
+      pinToEnd(element, key);
     });
   }
 
@@ -313,8 +332,7 @@
     if (!element || restoredDestination !== key || !followingEnd) return;
     void tick().then(() => {
       if (element !== scroller || key !== destination || !followingEnd) return;
-      element.scrollTop = element.scrollHeight;
-      chat.setOrganizationalScrollPosition(key, element.scrollTop);
+      pinToEnd(element, key);
     });
   }
 
@@ -453,12 +471,20 @@
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (restoredDestination !== key || !followingEnd) return;
-      element.scrollTop = element.scrollHeight;
-      chat.setOrganizationalScrollPosition(key, element.scrollTop);
+      pinToEnd(element, key);
     });
     observer.observe(element);
     if (content) observer.observe(content);
     return () => observer.disconnect();
+  });
+
+  // A kept pane coming back on screen follows the end through what arrived while it was hidden.
+  $effect(() => {
+    if (!paneShown()) return;
+    untrack(() => {
+      const element = scroller;
+      if (element && restoredDestination === destination && followingEnd) pinToEnd(element, destination);
+    });
   });
 
   $effect(() => {
@@ -466,6 +492,7 @@
     renderEntries;
     chat.timelineItems;
     chat.timelinePages;
+    chat.timelineRowChanges;
     followNewContentIfAtBottom();
   });
 
@@ -535,7 +562,7 @@
       <div bind:this={canvas} class="thread-canvas">
         {#if page.previousCursor}<button type="button" class="load-older" onclick={() => void chat.loadOlderReplyThreadMessages()}>{t("chat.organization.loadOlder")}</button>{/if}
         <div class="date-divider"><span>{formatDateTime(localization.locale, Date.parse(page.rootMessage.createdAt), { dateStyle: "full" })}</span></div>
-        <ChatOrganizationalMessage message={page.rootMessage} showReplyStrip={false} currentResponseSettings onActionError={reportMessageActionError} />
+        <ChatOrganizationalMessage message={page.rootMessage} showReplyStrip={false} currentResponseSettings onActionError={reportMessageActionError} onEdit={editMessage} onDelete={deleteMessage} />
         {#if assignment?.delegation}<ChatDelegationOrigin delegation={assignment.delegation} onOpenThread={openThread} />{/if}
         {#if runLocationLabel}<p class="run-location" data-run-location>{runLocationLabel}</p>{/if}
         {#each renderEntries as entry, index (entry.key)}
@@ -551,12 +578,14 @@
               currentResponseSettings
               grouped={previousEntry?.kind === "message" && shouldGroupReplyMessages(previousEntry.message, entry.message)}
               onActionError={reportMessageActionError}
+              onEdit={editMessage}
+              onDelete={deleteMessage}
               answerChoices={answerableQuestion?.messageItemId === entry.message.itemId ? answerableQuestion.choices : []}
               onChooseAnswer={answerableQuestion?.messageItemId === entry.message.itemId ? chooseAnswer : undefined}
               onRetryFailure={retryableFailureKey === entry.key ? retryFailedWork : undefined}
             />
           {:else if entry.kind === "live"}
-            <!-- A phone reads each run from the linked desktop that executes it and keeps it once settled. -->
+            <!-- A phone reads each run from the enrolled desktop that executes it and keeps it once settled. -->
             <ChatLiveExecution
               assignmentId={entry.assignmentId}
               work={workWithoutRun?.id === entry.assignmentId ? workWithoutRun : null}
@@ -592,7 +621,7 @@
           {/if}
         {/each}
         {#if workWithoutRun && localExecutionAvailable}
-          <!-- Work another linked device runs shows its row here; a phone shows it with its live run above. -->
+          <!-- Work another enrolled device runs shows its row here; a phone shows it with its live run above. -->
           <ChatRemoteWorkRow
             work={workWithoutRun}
             agent={executionAgent}

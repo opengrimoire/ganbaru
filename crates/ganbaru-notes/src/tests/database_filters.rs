@@ -97,6 +97,7 @@ async fn view_csv(pool: &SqlitePool) -> crate::models::NoteDataSourceCsvExportDt
             database_id: None,
             view_id: None,
             scope: Some("view".to_string()),
+            people_names: Default::default(),
         },
     )
     .await
@@ -434,6 +435,7 @@ fn database_filters_reject_stale_computed_empty_predicates_in_windows_and_view_e
                     database_id: None,
                     view_id: None,
                     scope: Some("view".to_string()),
+                    people_names: Default::default(),
                 },
             )
             .await
@@ -450,6 +452,7 @@ fn database_filters_reject_stale_computed_empty_predicates_in_windows_and_view_e
                     database_id: None,
                     view_id: None,
                     scope: Some("all".to_string()),
+                    people_names: Default::default(),
                 },
             )
             .await

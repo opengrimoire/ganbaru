@@ -8,8 +8,8 @@
 
 use super::head::SignedHeadRequest;
 use super::{
-    RELAY_NONCE_BYTES, RelayError, check_epoch, open_payload, random_nonce, read_version,
-    seal_payload,
+    RELAY_NONCE_BYTES, RelayError, byte_window, check_epoch, open_payload, random_nonce,
+    read_version, seal_payload,
 };
 use crate::authorization::SignedProposal;
 use crate::codec::{CodecError, Reader, Writer};
@@ -22,7 +22,7 @@ use std::fmt;
 /// Magic bytes that open every relay proposal record.
 pub const RELAY_PROPOSAL_MAGIC: &[u8; 4] = b"GBSP";
 /// Relay proposal record format version.
-pub const RELAY_PROPOSAL_VERSION: u8 = 2;
+pub const RELAY_PROPOSAL_VERSION: u8 = 1;
 /// AAD domain of relay proposal records, followed by a zero byte and the clear header.
 pub const RELAY_PROPOSAL_DOMAIN: &[u8] = b"ganbaru-sync/relay-proposal/v1";
 /// Length of a relay proposal record id.
@@ -104,7 +104,11 @@ impl RelayProposalHeader {
         if reader.take(RELAY_PROPOSAL_MAGIC.len())? != RELAY_PROPOSAL_MAGIC {
             return Err(CodecError::Malformed("relay proposal magic").into());
         }
-        read_version(reader, RELAY_PROPOSAL_VERSION)?;
+        read_version(
+            reader,
+            "relay proposal",
+            byte_window(RELAY_PROPOSAL_VERSION),
+        )?;
         let space = SpaceId::from_bytes(reader.array()?);
         let id = RelayProposalId(reader.array()?);
         let epoch = reader.u32()?;

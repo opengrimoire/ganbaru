@@ -1,6 +1,6 @@
 import type { UserThemeWrite } from "$lib/api/themes";
 
-/** A part of a saved theme that linked devices replicate and merge on its own. */
+/** A part of a saved theme that enrolled devices replicate and merge on its own. */
 export type ThemeSaveGroup = "name" | "icon" | "content";
 
 /** Every group a theme save can change, in display order. */

@@ -5,7 +5,7 @@
   import { listDatabaseRollbacks, pendingFlaggedRollbacks } from "$lib/vault/state";
 
   /**
-   * Tells the user at startup that a handoff replaced this vault with drastically less data, and
+   * Tells the user at startup that a snapshot copy from another device replaced this vault with drastically less data, and
    * opens Settings > Data, where the kept copy can be restored or its notice dismissed.
    */
   const { t } = getLocalization();

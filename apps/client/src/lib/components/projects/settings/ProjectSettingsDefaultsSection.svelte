@@ -1,6 +1,4 @@
 <script lang="ts">
-  import EventColorPicker from "$lib/components/calendar/EventColorPicker.svelte";
-  import type { EventColor } from "$lib/calendar/types";
   import { commitIntegerDraft, panelInputKeydown } from "$lib/calendar/event-panel-utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import {
@@ -39,19 +37,17 @@
     FOCUS_IDLE_THRESHOLD_MINUTES_OPTIONS,
     type FocusIdleThresholdMinutes,
   } from "$lib/stores/preference-options";
-  import type { Theme } from "$lib/themes";
+  import { getPreferences } from "$lib/stores/preferences.svelte";
+  import { cn } from "$lib/utils";
   import ProjectSettingsSectionHeading from "./ProjectSettingsSectionHeading.svelte";
   import ProjectSettingsPlaylistRows from "./ProjectSettingsPlaylistRows.svelte";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment";
 
   let {
-    theme,
     pomodoroOptions,
     pomodoroPresetLabel,
-    projectColorDraft = $bindable<EventColor | undefined>(),
     projectDefaultEventNameDraft = $bindable<string>(),
-    projectDefaultEventNamePlaceholder,
     projectEventTimeModeDraft = $bindable<ProjectDefaultEventTimeMode>(),
     projectDurationDraft = $bindable<string>(),
     projectPomodoroModeDraft = $bindable<ProjectDefaultPomodoroMode>(),
@@ -74,12 +70,9 @@
     idleDetectionAvailable = true,
     projectEditable = true,
   }: {
-    theme: Theme;
     pomodoroOptions: readonly PomodoroPresetKey[];
     pomodoroPresetLabel: (preset: PomodoroPresetKey) => string;
-    projectColorDraft: EventColor | undefined;
     projectDefaultEventNameDraft: string;
-    projectDefaultEventNamePlaceholder?: string;
     projectEventTimeModeDraft: ProjectDefaultEventTimeMode;
     projectDurationDraft: string;
     projectPomodoroModeDraft: ProjectDefaultPomodoroMode;
@@ -105,6 +98,12 @@
   } = $props();
 
   const { t } = getLocalization();
+  const preferences = getPreferences();
+
+  const usesGlobalIdleSettings = $derived(projectIdleSettingsSourceDraft === "global");
+  /** The idle values the project follows: the global Focus settings, or its own. */
+  const shownIdlePauseEnabled = $derived(usesGlobalIdleSettings ? preferences.focusIdlePauseOnEventCreate : projectIdlePauseEnabledDraft);
+  const shownIdleThresholdMinutes = $derived(usesGlobalIdleSettings ? preferences.focusIdleThresholdMinutes : projectIdleThresholdMinutesDraft);
 
   type SelectOption = { value: string; label: string; summary?: string };
   type PomodoroSelectValue = "none" | PomodoroPresetKey | "custom";
@@ -471,25 +470,10 @@
       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.defaultEventName")}</span>
       <input
         bind:value={projectDefaultEventNameDraft}
-        placeholder={projectDefaultEventNamePlaceholder ?? t("common.none")}
+        placeholder={t("common.none")}
         aria-label={t("projects.settings.defaultEventName")}
         class="field w-44 min-w-0 px-2.5 text-left font-medium text-foreground max-[480px]:w-full"
         onpointerdown={moveTextInputCaretToPointer}
-      />
-    </div>
-
-    <div class="flex items-center justify-between gap-4 px-1 py-1 max-[480px]:flex-col max-[480px]:items-stretch max-[480px]:gap-2">
-      <div class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.color")}</div>
-      <EventColorPicker
-        closeOnPick
-        color={projectColorDraft}
-        {theme}
-        ariaLabel={t("projects.settings.selectColor")}
-        displayLabel
-        class="w-44 max-[480px]:w-full"
-        onSelect={(color) => {
-          projectColorDraft = color;
-        }}
       />
     </div>
 
@@ -571,23 +555,28 @@
       onChange={setUseGlobalIdleSettings}
     />
 
-    {#if projectIdleSettingsSourceDraft === "custom"}
+    <!-- Global idle settings stay visible but off, so the person can see what the project follows. -->
+    <div class={cn("flex flex-col gap-1.5", usesGlobalIdleSettings && "cursor-not-allowed opacity-50")}>
       <SwitchField
         label={t("projects.settings.idlePauseDefault")}
-        checked={projectIdlePauseEnabledDraft}
+        checked={shownIdlePauseEnabled}
+        disabled={usesGlobalIdleSettings}
         onChange={(checked) => {
           projectIdlePauseEnabledDraft = checked;
         }}
       />
 
-      <Select
-        label={t("projects.settings.idleThreshold")}
-        value={String(projectIdleThresholdMinutesDraft)}
-        options={idleThresholdOptions}
-        onChange={setIdleThresholdMinutes}
-        class="w-44"
-      />
-    {/if}
+      <div class={cn("flex flex-col", !usesGlobalIdleSettings && !shownIdlePauseEnabled && "cursor-not-allowed opacity-50")}>
+        <Select
+          label={t("projects.settings.idleThreshold")}
+          value={String(shownIdleThresholdMinutes)}
+          options={idleThresholdOptions}
+          disabled={usesGlobalIdleSettings || !shownIdlePauseEnabled}
+          onChange={setIdleThresholdMinutes}
+          class="w-44"
+        />
+      </div>
+    </div>
     {/if}
     </fieldset>
 

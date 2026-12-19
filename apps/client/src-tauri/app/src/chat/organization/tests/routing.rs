@@ -266,7 +266,7 @@ fn a_queued_reply_waits_out_of_the_thread_and_enters_it_after_the_turn_output() 
         .fetch_one(&pool)
         .await
         .unwrap();
-        let waiting = super::super::reads::read_message(&pool, &posted.item_id)
+        let waiting = super::super::message_reads::read_message(&pool, &posted.item_id)
             .await
             .unwrap();
         assert!(
@@ -308,7 +308,7 @@ fn a_queued_reply_waits_out_of_the_thread_and_enters_it_after_the_turn_output() 
             "the thread shows when it continued the work"
         );
         assert_ne!(created_at, posted_at);
-        let continued = super::super::reads::read_message(&pool, &posted.item_id)
+        let continued = super::super::message_reads::read_message(&pool, &posted.item_id)
             .await
             .unwrap();
         assert!(
@@ -495,8 +495,8 @@ fn a_scheduled_message_cannot_choose_its_routing() {
     });
 }
 
-/// Stores the linked device `device_id` of `kind`, numbered `index` for its unique keys.
-async fn insert_linked_device(pool: &SqlitePool, index: u8, device_id: &str, kind: &str) {
+/// Stores the enrolled device `device_id` of `kind`, numbered `index` for its unique keys.
+async fn insert_enrolled_device(pool: &SqlitePool, index: u8, device_id: &str, kind: &str) {
     sqlx::query(
         "INSERT OR IGNORE INTO sync_spaces (space_id, vault_id, created_at_ms)
          VALUES (zeroblob(16), 'vault', 0)",
@@ -542,8 +542,8 @@ fn a_phone_mention_runs_on_the_desktop_that_last_ran_the_agent() {
     tauri::async_runtime::block_on(async {
         let pool = review_thread_without_assignment().await;
         seed_assignment_on_old_owner(&pool, "completed").await;
-        insert_linked_device(&pool, 1, "device:old", "desktop").await;
-        insert_linked_device(&pool, 2, "device:other", "desktop").await;
+        insert_enrolled_device(&pool, 1, "device:old", "desktop").await;
+        insert_enrolled_device(&pool, 2, "device:other", "desktop").await;
 
         let executor =
             mention_from_phone(&pool, &["device:phone", "device:old", "device:other"]).await;
@@ -557,24 +557,24 @@ fn a_phone_mention_skips_a_past_executor_that_no_longer_writes_chat() {
     tauri::async_runtime::block_on(async {
         let pool = review_thread_without_assignment().await;
         seed_assignment_on_old_owner(&pool, "completed").await;
-        insert_linked_device(&pool, 1, "device:desk", "desktop").await;
+        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
 
         let executor = mention_from_phone(&pool, &["device:phone", "device:desk"]).await;
 
         assert_eq!(
             executor.as_deref(),
             Some("device:desk"),
-            "the only linked desktop runs it"
+            "the only enrolled desktop runs it"
         );
     });
 }
 
 #[test]
-fn a_phone_mention_without_history_runs_only_when_one_desktop_is_linked() {
+fn a_phone_mention_without_history_runs_only_when_one_desktop_is_enrolled() {
     tauri::async_runtime::block_on(async {
         let pool = review_thread_without_assignment().await;
-        insert_linked_device(&pool, 1, "device:desk", "desktop").await;
-        insert_linked_device(&pool, 2, "device:server", "server").await;
+        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+        insert_enrolled_device(&pool, 2, "device:server", "server").await;
         assert_eq!(
             mention_from_phone(&pool, &["device:phone", "device:desk", "device:server"])
                 .await
@@ -583,8 +583,8 @@ fn a_phone_mention_without_history_runs_only_when_one_desktop_is_linked() {
         );
 
         let pool = review_thread_without_assignment().await;
-        insert_linked_device(&pool, 1, "device:desk", "desktop").await;
-        insert_linked_device(&pool, 2, "device:laptop", "desktop").await;
+        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
+        insert_enrolled_device(&pool, 2, "device:laptop", "desktop").await;
         assert_eq!(
             mention_from_phone(&pool, &["device:phone", "device:desk", "device:laptop"]).await,
             None,
@@ -598,8 +598,8 @@ fn a_phone_mention_ignores_work_that_never_started_on_a_desktop() {
     tauri::async_runtime::block_on(async {
         let pool = review_thread_without_assignment().await;
         seed_assignment_on_old_owner(&pool, "cancelled").await;
-        insert_linked_device(&pool, 1, "device:old", "desktop").await;
-        insert_linked_device(&pool, 2, "device:other", "desktop").await;
+        insert_enrolled_device(&pool, 1, "device:old", "desktop").await;
+        insert_enrolled_device(&pool, 2, "device:other", "desktop").await;
 
         assert_eq!(
             mention_from_phone(&pool, &["device:phone", "device:old", "device:other"]).await,
@@ -613,7 +613,7 @@ fn a_phone_mention_ignores_work_that_never_started_on_a_desktop() {
 fn a_phone_mention_starts_on_the_desktop_it_names() {
     tauri::async_runtime::block_on(async {
         let pool = review_thread_without_assignment().await;
-        insert_linked_device(&pool, 1, "device:desk", "desktop").await;
+        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
         let writers = chat_writers_of(&["device:phone", "device:desk"]);
         let phone = PostingDevice {
             id: "device:phone",
@@ -696,7 +696,7 @@ async fn publish_desktop_status(pool: &SqlitePool, device_id: &str, available: b
 fn a_phone_agent_read_shows_the_status_of_the_desktop_that_would_run_it() {
     tauri::async_runtime::block_on(async {
         let pool = review_thread_without_assignment().await;
-        insert_linked_device(&pool, 1, "device:desk", "desktop").await;
+        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
         super::takeover::insert_sync_writer(
             &pool,
             1,
@@ -707,25 +707,25 @@ fn a_phone_agent_read_shows_the_status_of_the_desktop_that_would_run_it() {
         publish_desktop_status(&pool, "device:desk", true).await;
         let agent_id = ChatParticipantId::new("participant:review-agent".to_string()).unwrap();
         let phone =
-            super::super::reads::LocalProviderInstances::linked_reader("device:phone".to_string());
+            super::super::reads::LocalProviderInstances::peer_reader("device:phone".to_string());
 
         let read = super::super::reads::read_agent(&pool, &agent_id, &phone)
             .await
             .unwrap();
-        let linked = read
-            .linked_provider_status
+        let peer = read
+            .device_provider_status
             .expect("the desktop shares its status");
-        assert_eq!(linked.device_id, "device:desk");
-        assert!(linked.available);
-        assert_eq!(linked.models[0].display_name, "GPT-5");
+        assert_eq!(peer.device_id, "device:desk");
+        assert!(peer.available);
+        assert_eq!(peer.models[0].display_name, "GPT-5");
 
         let desktop = super::super::reads::LocalProviderInstances::new();
         let read = super::super::reads::read_agent(&pool, &agent_id, &desktop)
             .await
             .unwrap();
         assert!(
-            read.linked_provider_status.is_none(),
-            "a device that runs agents reads no linked status"
+            read.device_provider_status.is_none(),
+            "a device that runs agents reads no device status"
         );
     });
 }
@@ -734,7 +734,7 @@ fn a_phone_agent_read_shows_the_status_of_the_desktop_that_would_run_it() {
 fn a_phone_agent_read_ignores_a_desktop_that_no_longer_writes_chat() {
     tauri::async_runtime::block_on(async {
         let pool = review_thread_without_assignment().await;
-        insert_linked_device(&pool, 1, "device:desk", "desktop").await;
+        insert_enrolled_device(&pool, 1, "device:desk", "desktop").await;
         super::takeover::insert_sync_writer(
             &pool,
             1,
@@ -745,11 +745,11 @@ fn a_phone_agent_read_ignores_a_desktop_that_no_longer_writes_chat() {
         publish_desktop_status(&pool, "device:desk", true).await;
         let agent_id = ChatParticipantId::new("participant:review-agent".to_string()).unwrap();
         let phone =
-            super::super::reads::LocalProviderInstances::linked_reader("device:phone".to_string());
+            super::super::reads::LocalProviderInstances::peer_reader("device:phone".to_string());
 
         let read = super::super::reads::read_agent(&pool, &agent_id, &phone)
             .await
             .unwrap();
-        assert!(read.linked_provider_status.is_none());
+        assert!(read.device_provider_status.is_none());
     });
 }

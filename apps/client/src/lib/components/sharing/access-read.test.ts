@@ -15,6 +15,7 @@ function access(overrides: Partial<ScopeAccess> = {}): ScopeAccess {
     isChild: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
     ...overrides,
   };
 }
@@ -33,6 +34,8 @@ function member(personKey: string, overrides: Partial<ScopeMember> = {}): ScopeM
     capabilities: [],
     accessEndsAt: null,
     isSelf: false,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
     ...overrides,
   };
 }

@@ -464,7 +464,10 @@ async fn export_one(
     }
     let space_files = files.space(&ctx.space);
     space_files.create_directory()?;
-    ganbaru_handoff::pairing::write_private_file_atomically(&space_files.carry_path(), &bytes)?;
+    ganbaru_sync_network::pairing::write_private_file_atomically(
+        &space_files.carry_path(),
+        &bytes,
+    )?;
     Ok(exported)
 }
 

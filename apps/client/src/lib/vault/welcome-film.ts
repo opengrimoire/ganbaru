@@ -8,7 +8,7 @@
 
 import { createPresetPomodoroConfig, DEFAULT_POMODORO_PRESET_KEY, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
 import { computeDayTimelineBands } from "$lib/pomodoro/segments";
-import { cursorClick, cursorRest, type WelcomeCursorScript } from "./welcome-cursor";
+import { cursorClick, cursorKeyboard, cursorRest, cursorRise, type WelcomeCursorScript } from "./welcome-cursor";
 import type { WelcomeEventPanelFrame } from "./welcome-event-panel";
 
 /** One point of a curve: `[x, y]`, with x strictly increasing across a curve. */
@@ -36,23 +36,27 @@ const FILM_OPENING_BEATS = {
   projectTap: 2450,
   groupTap: 3350,
   projectPick: 4250,
-  /** The title is typed, then a tap on Save saves the event and closes the panel. */
-  typeStart: 5000,
-  typeEnd: 5950,
-  createSaved: 6750,
+  /**
+   * The title is focused, with a tap on a phone, and typed once a phone's finger is on its keyboard, then a tap on Save
+   * saves the event and closes the panel.
+   */
+  titleTap: 5000,
+  typeStart: 5740,
+  typeEnd: 6690,
+  createSaved: 7640,
   /** The current time reaches the session and Focus starts. */
-  focusStart: 7550,
+  focusStart: 8290,
   /** The break screen covers the app for the length of the break. */
-  breakStart: 8950,
-  breakEnd: 10050,
+  breakStart: 9690,
+  breakEnd: 10790,
   /**
    * A tap on the Focus ring opens its menu, and a tap on its first item pauses Focus. A while later the app's paused
    * notification arrives, and a tap on its Resume button resumes Focus.
    */
-  pauseTap: 10650,
-  pauseStart: 11730,
-  notificationIn: 13230,
-  resumeAt: 14610,
+  pauseTap: 11390,
+  pauseStart: 12470,
+  notificationIn: 13970,
+  resumeAt: 15350,
 } as const;
 
 /** How long the drawn event's finished screen shows. */
@@ -74,6 +78,12 @@ const FILM_SETTLE_MINUTES = 2;
 
 /** How strongly the break screen shows over the app at the middle of a break the session fast-forwards through. */
 export const FILM_BREAK_TINT_MAX = 0.5;
+
+/** A scene's beats laid out one after another, each the given milliseconds after the one before. */
+export function filmBeats<const Key extends string>(gaps: readonly (readonly [Key, number])[]): Readonly<Record<Key, number>> {
+  let at = 0;
+  return Object.fromEntries(gaps.map(([key, gap]) => [key, (at += gap)])) as Record<Key, number>;
+}
 
 /** How long a tap on the Focus ring or its menu takes, and how quickly the touch fades in and out. */
 export const FILM_TAP_MS = 260;
@@ -293,6 +303,11 @@ export function filmSpan(elapsed: number, start: number, end: number): number {
 /** Eases a 0 to 1 progress so it starts and ends gently. */
 export function easeInOutCubic(progress: number): number {
   return progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
+}
+
+/** Eases a 0 to 1 progress more gently than {@link easeInOutCubic}, with a calm, even middle and no sharp peak of speed. */
+export function easeInOutSine(progress: number): number {
+  return 0.5 - Math.cos(Math.PI * Math.min(1, Math.max(0, progress))) / 2;
 }
 
 /** A Focus event elsewhere in the film's week, in minutes of its day, with the preset it runs. */
@@ -592,13 +607,13 @@ export function filmEventPanelFrame(elapsed: number, title: string): WelcomeEven
     pane: filmProjectPicker(elapsed),
     picked,
     typed: filmTypedTitle(elapsed, title),
-    typing: elapsed >= FILM_BEATS.typeStart,
+    typing: elapsed >= FILM_BEATS.titleTap,
     caretOn: filmCaretOn(elapsed, FILM_BEATS.typeEnd),
     touches: {
       project: filmTap(elapsed, FILM_BEATS.projectTap),
       group: filmTap(elapsed, FILM_BEATS.groupTap),
       projectPick: filmTap(elapsed, FILM_BEATS.projectPick),
-      title: filmTap(elapsed, FILM_BEATS.typeStart),
+      title: filmTap(elapsed, FILM_BEATS.titleTap),
       sheetDrag: 0,
       music: 0,
       save: filmTap(elapsed, FILM_BEATS.createSaved),
@@ -655,9 +670,43 @@ export function filmCursorScript(): WelcomeCursorScript {
     cursorClick("panel-project", FILM_BEATS.projectTap, { after: FILM_BEATS.panelOpen }),
     cursorRest("panel-group", FILM_BEATS.groupTap, { anchor: [0.4, 0.5] }),
     cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
-    cursorClick("panel-title", FILM_BEATS.typeStart, { after: FILM_BEATS.projectPick, anchor: [0.9, 0.5], glyph: "text" }),
+    cursorClick("panel-title", FILM_BEATS.titleTap, { after: FILM_BEATS.projectPick, anchor: [0.9, 0.5], glyph: "text", stays: true }),
     cursorClick("panel-save", FILM_BEATS.createSaved, { after: FILM_BEATS.typeEnd }),
     cursorClick("film-ring", ringTap, { after: FILM_BEATS.breakEnd }),
+    cursorClick("film-ring-pause", FILM_BEATS.pauseStart, { after: ringTap, anchor: [0.4, 0.5] }),
+    cursorClick("notification-action-0", FILM_BEATS.resumeAt, { after: FILM_BEATS.notificationIn, hides: true }),
+  ];
+}
+
+/**
+ * The phone's touch through the film, on the same taps the desktop pointer clicks: it presses on the empty morning and
+ * drags the session out by its bottom edge, taps the project trigger once the sheet has risen, the project's group and
+ * then the project in the picker, and taps in the title, then drops out of view to the keyboard while the title is typed
+ * and comes back up to save. It then taps the Focus ring in the Calendar toolbar, its pause item, and Resume on the paused
+ * notification. It is built on call for the same reason as {@link filmCursorScript}.
+ */
+export function filmTouchScript(): WelcomeCursorScript {
+  const { createStart, createEnd } = FILM_BEATS;
+  const ringTap = FILM_BEATS.pauseTap + FILM_TAP_MS;
+  const keyboard = cursorKeyboard(FILM_BEATS.titleTap, FILM_BEATS.typeEnd);
+  return [
+    cursorRest("film-grid", 0, { anchor: [0.72, 0.55] }),
+    cursorRest("film-slot", createStart - FILM_CURSOR_AIM_MS, { anchor: [0.6, 1], travel: createStart - FILM_CURSOR_AIM_MS }),
+    {
+      target: "film-drag",
+      anchor: [0.6, 1],
+      depart: createStart,
+      arrive: createEnd,
+      follow: true,
+      press: { start: createStart, end: createEnd },
+    },
+    cursorClick("panel-project", FILM_BEATS.projectTap, { after: FILM_BEATS.panelOpen + FILM_SHEET_RISE_MS }),
+    cursorClick("panel-group", FILM_BEATS.groupTap, { after: FILM_BEATS.projectTap, anchor: [0.4, 0.5] }),
+    cursorClick("panel-project-pick", FILM_BEATS.projectPick, { after: FILM_BEATS.groupTap, anchor: [0.4, 0.5] }),
+    cursorClick("panel-title", FILM_BEATS.titleTap, { after: FILM_BEATS.projectPick, anchor: [0.25, 0.5] }),
+    keyboard,
+    cursorClick("panel-save", FILM_BEATS.createSaved, cursorRise(keyboard)),
+    cursorClick("phone-ring", ringTap, { after: FILM_BEATS.breakEnd }),
     cursorClick("film-ring-pause", FILM_BEATS.pauseStart, { after: ringTap, anchor: [0.4, 0.5] }),
     cursorClick("notification-action-0", FILM_BEATS.resumeAt, { after: FILM_BEATS.notificationIn, hides: true }),
   ];

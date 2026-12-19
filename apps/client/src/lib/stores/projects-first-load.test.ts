@@ -43,7 +43,7 @@ const backend = vi.hoisted(() => {
       const task = emptySnapshot().tasks[0];
       return Promise.resolve({
         task,
-        relatedTasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [],
+        relatedTasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [],
         customFieldOptions: [], customFieldValues: [], customFieldOptionValues: [],
         dependencies: [], eventLinks: [], taskChangeEvents: [],
       } satisfies ProjectTaskDetailData);
@@ -73,7 +73,6 @@ function emptySnapshot(): ProjectsSnapshot {
     groups: [{
       id: "group-1",
       name: "Group",
-      icon: "lucide:folder",
       orderKey: "0",
       collapsed: false,
       createdAt: "2026-01-01T00:00:00Z",
@@ -83,7 +82,6 @@ function emptySnapshot(): ProjectsSnapshot {
       id: "project-1",
       groupId: "group-1",
       name: "Project",
-      icon: "lucide:folder",
       color: 8,
       orderKey: "0",
       status: "active",
@@ -110,7 +108,7 @@ function emptySnapshot(): ProjectsSnapshot {
     }],
     checklistItems: [],
     tags: [],
-    taskTagLinks: [], taskAssignees: [],
+    taskTagLinks: [], taskPeople: [],
     customFields: [],
     customFieldOptions: [],
     customFieldValues: [],
@@ -133,7 +131,7 @@ function optionalData(
     projectId,
     checklistItems: [],
     tags: [],
-    taskTagLinks: [], taskAssignees: [],
+    taskTagLinks: [], taskPeople: [],
     customFields: [],
     customFieldOptions: [],
     customFieldValues: [],
@@ -189,13 +187,13 @@ describe("Projects initial loading", () => {
     const task = {...emptySnapshot().tasks[0], detailLoaded: true};
     const page: ProjectTaskViewPage = {
       projectId: "project-1", view: "list", tasks: [task], totalCount: 1, matchedCount: 1, archivedCount: 0,
-      columnCounts: [], matchedEventIds: [], taskTagLinks: [], taskAssignees: [], customFieldValues: [], customFieldOptionValues: [],
+      columnCounts: [], matchedEventIds: [], taskTagLinks: [], taskPeople: [], customFieldValues: [], customFieldOptionValues: [],
       dependencies: [], eventLinks: [], tags: [], customFields: [], customFieldOptions: [],
     };
     vi.mocked(loadProjectTaskView).mockResolvedValue(page);
     const initialRevision = projects.taskMutationRevision;
     await projects.loadTaskView({...PROJECT_TASK_FILTER_DEFAULTS, projectId: "project-1", view: "list", pageSize: 100, columnCursors: {}, showArchived: false,
-      visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18", candidateEventIds: []});
+      visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18", utcOffsetMinutes: 0, candidateEventIds: []});
     expect(projects.taskMutationRevision).toBe(initialRevision);
     const mutation = (title: string): ProjectMutation => ({changed: {...emptySnapshot(), groups: [], projects: [], tasks: [{...task, title}]}, removals: [], calendarEventProjectAssignments: []});
     vi.mocked(updateProjectTask).mockResolvedValueOnce(mutation("Updated"));
@@ -238,19 +236,15 @@ describe("Projects split panes", () => {
 
     const page: ProjectTaskViewPage = {
       projectId: "project-2", view: "list", tasks: [], totalCount: 0, matchedCount: 0, archivedCount: 0,
-      columnCounts: [], matchedEventIds: [], taskTagLinks: [], taskAssignees: [], customFieldValues: [], customFieldOptionValues: [],
+      columnCounts: [], matchedEventIds: [], taskTagLinks: [], taskPeople: [], customFieldValues: [], customFieldOptionValues: [],
       dependencies: [], eventLinks: [], tags: [], customFields: [], customFieldOptions: [],
     };
     const primaryPage = primary.taskViewPage;
     vi.mocked(loadProjectTaskView).mockResolvedValueOnce(page);
     await secondary.loadTaskView({...PROJECT_TASK_FILTER_DEFAULTS, projectId: "project-2", view: "list", pageSize: 100,
-      columnCursors: {}, showArchived: false, visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18",
+      columnCursors: {}, showArchived: false, visibleSectionIds: [], today: "2026-07-11", weekEnd: "2026-07-18", utcOffsetMinutes: 0,
       candidateEventIds: []});
     expect(secondary.taskViewPage).toEqual(page);
     expect(primary.taskViewPage).toBe(primaryPage);
-
-    const collapsed = primary.sidebarCollapsed;
-    secondary.sidebarCollapsed = !collapsed;
-    expect(primary.sidebarCollapsed).toBe(collapsed);
   });
 });

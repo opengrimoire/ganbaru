@@ -2,14 +2,17 @@
 //! signature, lifetimes, reserved kinds, framing bounds, and the contact body decoders.
 
 use super::fixtures::XorShift;
+use super::golden::assert_vector;
 use super::mutation::mutate;
 use crate::codec::CodecError;
 use crate::crypto::{CryptoError, EncryptionKeyPair, SPACE_KEY_BYTES, TAG_BYTES};
+use crate::ids::hex;
 use crate::mailbox::{
     ContactRequestBody, ContactResponseBody, ContactResponseOutcome, MAILBOX_CLOCK_TOLERANCE_MS,
-    MAILBOX_HEADER_BYTES, MAILBOX_MESSAGE_VERSION, MAILBOX_SIGNATURE_DOMAIN,
+    MAILBOX_HEADER_BYTES, MAILBOX_MESSAGE_VERSION, MAILBOX_SEAL_VERSION, MAILBOX_SIGNATURE_DOMAIN,
     MAX_MAILBOX_BODY_BYTES, MAX_MAILBOX_MESSAGE_BYTES, MAX_MAILBOX_MESSAGE_LIFETIME_MS,
-    MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, SealedMailboxMessage,
+    MailboxError, MailboxId, MailboxMessage, MailboxMessageKind, NewerMailboxMessage,
+    OpenedMailboxMessage, RETIRED_MAILBOX_KINDS, SealedMailboxMessage, decode_plaintext_retiring,
     mailbox_message_info, mailbox_owner_key,
 };
 use crate::signing::domain_message;
@@ -69,7 +72,7 @@ fn seal_raw(
     let key_id = recipient.public_key().key_id();
     let mut header = Vec::with_capacity(MAILBOX_HEADER_BYTES);
     header.extend_from_slice(b"GBMX");
-    header.push(MAILBOX_MESSAGE_VERSION);
+    header.push(MAILBOX_SEAL_VERSION);
     let (encapsulated, ciphertext) =
         hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
             &OpModeS::Base,
@@ -99,6 +102,16 @@ fn signed_plaintext(
     signed.extend_from_slice(message.sender.as_bytes());
     signed.extend_from_slice(&(message.body.len() as u32).to_be_bytes());
     signed.extend_from_slice(&message.body);
+    sign_plaintext(signed, sender, mailbox, recipient)
+}
+
+/// `signed` followed by `sender`'s mailbox signature over it for `recipient` in `mailbox`.
+fn sign_plaintext(
+    mut signed: Vec<u8>,
+    sender: &PersonKeyPair,
+    mailbox: &MailboxId,
+    recipient: &EncryptionKeyPair,
+) -> Vec<u8> {
     let mut payload = recipient.public_key().as_bytes().to_vec();
     payload.extend_from_slice(mailbox.as_bytes());
     payload.extend_from_slice(&signed);
@@ -303,18 +316,17 @@ fn hostile_plaintext_is_refused_without_panicking() {
         open(&trailing),
         Err(MailboxError::Codec(CodecError::Trailing))
     );
+    // A changed kind or version breaks the signature, so it never passes for a newer message.
     let mut kind = good.clone();
     kind[1] = 0;
-    assert_eq!(
-        open(&kind),
-        Err(MailboxError::Codec(CodecError::Malformed(
-            "mailbox message kind"
-        )))
-    );
+    assert_eq!(open(&kind), Err(MailboxError::Signature));
     let mut version = good.clone();
     version[0] = 9;
+    assert_eq!(open(&version), Err(MailboxError::Signature));
+    let mut zero = good.clone();
+    zero[0] = 0;
     assert_eq!(
-        open(&version),
+        open(&zero),
         Err(MailboxError::Codec(CodecError::Malformed(
             "mailbox plaintext version"
         )))
@@ -402,24 +414,139 @@ fn messages_outside_their_lifetime_are_refused() {
 }
 
 #[test]
-fn reserved_kinds_are_refused_until_their_formats_exist() {
+fn reserved_kinds_open_as_newer_until_their_formats_exist() {
     let sender = person(1);
     for kind in [
         MailboxMessageKind::EnrollmentRequest,
         MailboxMessageKind::ApprovalNotice,
     ] {
         assert_eq!(MailboxMessageKind::from_code(kind.code()), Some(kind));
-        let sealed = MailboxMessage::new(kind, sender.public_key(), NOW_MS, vec![1, 2, 3])
-            .unwrap()
+        let original =
+            MailboxMessage::new(kind, sender.public_key(), NOW_MS, vec![1, 2, 3]).unwrap();
+        let sealed = original
             .seal(&sender, &mailbox(1), &encryption(2).public_key())
             .unwrap();
         assert_eq!(
             sealed.open(&mailbox(1), &encryption(2), NOW_MS),
-            Err(MailboxError::UnsupportedKind(kind))
+            Err(MailboxError::Newer)
+        );
+        assert_eq!(
+            sealed.open_any(&mailbox(1), &encryption(2), NOW_MS),
+            Ok(OpenedMailboxMessage::Newer(newer_of(&original)))
         );
     }
     assert_eq!(MailboxMessageKind::from_code(0), None);
     assert_eq!(MailboxMessageKind::from_code(14), None);
+}
+
+/// The fixed prefix a newer-message result carries for `message`.
+fn newer_of(message: &MailboxMessage) -> NewerMailboxMessage {
+    NewerMailboxMessage {
+        message_id: message.message_id,
+        created_at_ms: message.created_at_ms,
+        expires_at_ms: message.expires_at_ms,
+        sender: message.sender,
+    }
+}
+
+#[test]
+fn an_authentic_message_of_an_unknown_kind_opens_as_newer() {
+    let sender = person(1);
+    let recipient = encryption(2);
+    let original = message(&sender);
+    let mut signed = signed_plaintext(&original, &sender, &mailbox(1), &recipient);
+    signed.truncate(signed.len() - 64);
+    signed[1] = 200;
+    let plaintext = sign_plaintext(signed, &sender, &mailbox(1), &recipient);
+    let sealed = seal_raw(&plaintext, &mailbox(1), &recipient);
+    assert_eq!(
+        sealed.open_any(&mailbox(1), &recipient, NOW_MS),
+        Ok(OpenedMailboxMessage::Newer(newer_of(&original)))
+    );
+    assert_eq!(
+        sealed.open(&mailbox(1), &recipient, NOW_MS),
+        Err(MailboxError::Newer)
+    );
+}
+
+#[test]
+fn the_signed_plaintext_matches_its_golden_vector_and_opens() {
+    let sender = person(1);
+    let recipient = encryption(2);
+    let original = MailboxMessage {
+        message_id: [5; 16],
+        ..message(&sender)
+    };
+    let plaintext = signed_plaintext(&original, &sender, &mailbox(1), &recipient);
+    assert_vector("mailbox-plaintext", &hex(&plaintext));
+    assert_eq!(
+        decode_plaintext_retiring(&plaintext, &mailbox(1), &recipient.public_key(), &[]),
+        Ok(OpenedMailboxMessage::Readable(original))
+    );
+}
+
+#[test]
+fn retired_kind_numbers_are_never_assigned_and_their_messages_are_dropped() {
+    for code in RETIRED_MAILBOX_KINDS {
+        assert_eq!(MailboxMessageKind::from_code(*code), None, "{code}");
+    }
+    let sender = person(1);
+    let recipient = encryption(2);
+    let original = message(&sender);
+    let mut signed = signed_plaintext(&original, &sender, &mailbox(1), &recipient);
+    signed.truncate(signed.len() - 64);
+    signed[1] = 200;
+    let plaintext = sign_plaintext(signed, &sender, &mailbox(1), &recipient);
+    let decode = |retired: &[u8]| {
+        decode_plaintext_retiring(&plaintext, &mailbox(1), &recipient.public_key(), retired)
+    };
+    assert_eq!(
+        decode(&[]),
+        Ok(OpenedMailboxMessage::Newer(newer_of(&original)))
+    );
+    assert_eq!(
+        decode(&[200]),
+        Err(MailboxError::Codec(CodecError::Malformed(
+            "retired mailbox message kind"
+        )))
+    );
+}
+
+#[test]
+fn an_authentic_message_of_a_newer_version_opens_as_newer_whatever_follows_its_prefix() {
+    let sender = person(1);
+    let recipient = encryption(2);
+    let original = message(&sender);
+    let prefix = 1 + 1 + 16 + 8 + 8 + 32;
+    let current = signed_plaintext(&original, &sender, &mailbox(1), &recipient);
+    for tail in [vec![0; 4], vec![0xff; 9], vec![7; 600]] {
+        let mut signed = current[..prefix].to_vec();
+        signed[0] = MAILBOX_MESSAGE_VERSION + 1;
+        signed[1] = 250;
+        signed.extend_from_slice(&tail);
+        let plaintext = sign_plaintext(signed, &sender, &mailbox(1), &recipient);
+        let sealed = seal_raw(&plaintext, &mailbox(1), &recipient);
+        assert_eq!(
+            sealed.open_any(&mailbox(1), &recipient, NOW_MS),
+            Ok(OpenedMailboxMessage::Newer(newer_of(&original)))
+        );
+        assert_eq!(
+            sealed.open_any(&mailbox(1), &recipient, original.expires_at_ms),
+            Err(MailboxError::Expired)
+        );
+        let mut forged = plaintext.clone();
+        let last = forged.len() - 1;
+        forged[last] ^= 1;
+        assert_eq!(
+            seal_raw(&forged, &mailbox(1), &recipient).open_any(&mailbox(1), &recipient, NOW_MS),
+            Err(MailboxError::Signature)
+        );
+        let foreign = seal_raw(&plaintext, &mailbox(5), &encryption(3));
+        assert_eq!(
+            foreign.open_any(&mailbox(5), &encryption(3), NOW_MS),
+            Err(MailboxError::Signature)
+        );
+    }
 }
 
 #[test]

@@ -17,6 +17,7 @@ import {
   durationMinutes,
   snapToGrid,
   snapSimpleClickStartMinute,
+  createSelectionRange,
   clampMinute,
   eventsForDay,
   allDayEventsForDay,
@@ -1323,5 +1324,37 @@ describe("dayNameFormatForWidth", () => {
     expect(dayNameFormatForWidth(36)).toBe("narrow");
     expect(dayNameFormatForWidth(35)).toBe("none");
     expect(dayNameFormatForWidth(0)).toBe("none");
+  });
+});
+
+describe("createSelectionRange", () => {
+  it("starts as the slot the press landed in", () => {
+    expect(createSelectionRange(608, 609, 15)).toEqual({ startMinute: 600, endMinute: 615 });
+    expect(createSelectionRange(614, 614, 15)).toEqual({ startMinute: 600, endMinute: 615 });
+  });
+
+  it("grows down through the slot under the pointer", () => {
+    expect(createSelectionRange(608, 631, 15)).toEqual({ startMinute: 600, endMinute: 645 });
+  });
+
+  it("grows up to the start of the pressed slot", () => {
+    expect(createSelectionRange(608, 571, 15)).toEqual({ startMinute: 570, endMinute: 600 });
+    expect(createSelectionRange(480, 360, 15)).toEqual({ startMinute: 360, endMinute: 480 });
+  });
+
+  it("returns to the start of the pressed slot after growing down and moving back up", () => {
+    expect(createSelectionRange(480, 600, 15)).toEqual({ startMinute: 480, endMinute: 615 });
+    expect(createSelectionRange(480, 365, 15)).toEqual({ startMinute: 360, endMinute: 480 });
+  });
+
+  it("follows the zoom's slot length", () => {
+    expect(createSelectionRange(608, 608, 5)).toEqual({ startMinute: 605, endMinute: 610 });
+    expect(createSelectionRange(608, 608, 30)).toEqual({ startMinute: 600, endMinute: 630 });
+  });
+
+  it("stays inside the day", () => {
+    expect(createSelectionRange(1435, 1500, 15)).toEqual({ startMinute: 1425, endMinute: 1440 });
+    expect(createSelectionRange(5, -40, 15)).toEqual({ startMinute: 0, endMinute: 15 });
+    expect(createSelectionRange(20, -40, 15)).toEqual({ startMinute: 0, endMinute: 15 });
   });
 });

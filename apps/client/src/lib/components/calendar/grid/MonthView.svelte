@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { tick } from "svelte";
   import type { CalendarEvent } from "$lib/calendar/types";
   import type { DayNameFormat } from "$lib/calendar/utils";
@@ -283,7 +284,10 @@
     monthMoreModal = undefined;
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleMonthMoreModalKeydown(e: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (!monthMoreModal) return;
     if (e.target instanceof Element && e.target.closest(".panel-root, .confirm-dialog") !== null) return;
     if (e.key === "Escape") {

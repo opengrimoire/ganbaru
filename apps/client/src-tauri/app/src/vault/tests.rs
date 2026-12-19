@@ -18,6 +18,23 @@ pub(super) fn unique_path(suffix: &str) -> PathBuf {
     path
 }
 
+#[cfg(desktop)]
+#[test]
+fn default_location_uses_the_home_folder_when_the_system_names_no_documents_folder() {
+    let documents = PathBuf::from("localized-documents");
+    let home = PathBuf::from("home");
+
+    assert_eq!(
+        documents_or_home_folder(Some(documents.clone()), Some(home.clone())),
+        Ok(documents)
+    );
+    assert_eq!(
+        documents_or_home_folder(None, Some(home.clone())),
+        Ok(home.join("Documents"))
+    );
+    assert!(documents_or_home_folder(None, None).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn app_config_directory_is_created_and_kept_owner_only() {
@@ -135,10 +152,10 @@ fn opening_a_vault_rejects_symlinked_fixed_entries() {
 #[cfg(unix)]
 #[test]
 fn opening_a_vault_through_a_symlinked_root_still_works() {
-    let vault = unique_path("linked-root");
+    let vault = unique_path("enrolled-root");
     fs::create_dir_all(&vault).unwrap();
     let created = initialize_vault(&vault).unwrap();
-    let alias = unique_path("linked-root-alias");
+    let alias = unique_path("enrolled-root-alias");
     std::os::unix::fs::symlink(&vault, &alias).unwrap();
 
     let opened = vault_info_from_path(&alias).unwrap();
@@ -184,13 +201,15 @@ fn initialize_vault_creates_manifest_database_and_dirs_without_config() {
 #[cfg(desktop)]
 fn background_vault_resolution_waits_for_selection_but_rejects_invalid_manifests() {
     let path = unique_path("background-vault");
-    assert_eq!(available_vault_path(None).unwrap(), None);
-    assert_eq!(available_vault_path(Some(path.clone())).unwrap(), None);
+    assert!(available_vault_path(None).unwrap().is_none());
+    assert!(available_vault_path(Some(path.clone())).unwrap().is_none());
     fs::create_dir_all(&path).unwrap();
     assert!(available_vault_path(Some(path.clone())).is_err());
     initialize_vault(&path).unwrap();
     assert_eq!(
-        available_vault_path(Some(path.clone())).unwrap(),
+        available_vault_path(Some(path.clone()))
+            .unwrap()
+            .map(|(root, _)| root),
         Some(path.clone())
     );
     fs::write(path.join(VAULT_MANIFEST_FILE), "invalid json").unwrap();
@@ -507,7 +526,7 @@ fn app_state_requires_current_nullable_fields() {
     let current = serde_json::to_value(VaultAppState::default()).expect("serialize app state");
     assert!(serde_json::from_value::<VaultAppState>(current.clone()).is_ok());
 
-    for field in ["deviceId", "activeVaultPath"] {
+    for field in ["deviceId", "activeVaultPath", "starterVaultId"] {
         let mut incomplete = current.clone();
         incomplete.as_object_mut().unwrap().remove(field);
 
@@ -684,11 +703,11 @@ fn the_device_id_derives_from_the_pairing_identity_and_outlives_unreadable_pairi
     fs::create_dir_all(&root).unwrap();
     let device_id = ensure_device_id_in(&root).expect("mint device id");
     assert_eq!(
-        ganbaru_handoff::pairing::ensure_device_identity(&root).expect("pairing identity"),
+        ganbaru_sync_network::pairing::ensure_device_identity(&root).expect("pairing identity"),
         device_id
     );
 
-    fs::write(root.join("vault-handoff.json"), b"unreadable").unwrap();
+    fs::write(root.join("sync-pairing.json"), b"unreadable").unwrap();
     assert_eq!(
         ensure_device_id_in(&root).expect("cached device id"),
         device_id

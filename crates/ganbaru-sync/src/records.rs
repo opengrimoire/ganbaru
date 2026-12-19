@@ -33,7 +33,7 @@ use crate::sql;
 /// What a stored envelope is to the record store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
-    /// A kind 4 authorization record.
+    /// An authorization record.
     Record,
     /// A writer certificate, carried by its genesis operation.
     Certificate,
@@ -447,53 +447,63 @@ pub(crate) async fn walked(
     Ok(())
 }
 
+/// The wanted set of space `?1` with charter hash `?2`, as kind and key rows.
+const WANTED_SET: &str =
+    "SELECT 'entry' AS kind, r.previous_entry_hash AS key FROM sync_auth_envelopes r
+     WHERE r.space_id = ?1 AND r.role = 'record' AND r.previous_entry_hash != ?2
+       AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
+                       WHERE p.space_id = ?1 AND p.role = 'record'
+                         AND p.entry_hash = r.previous_entry_hash)
+     UNION
+     SELECT 'envelope', e.previous_hash FROM sync_auth_envelopes e
+     WHERE e.space_id = ?1 AND e.seq > 1
+       AND (e.role = 'evidence'
+            OR EXISTS (SELECT 1 FROM sync_auth_envelopes t
+                       WHERE t.space_id = ?1 AND t.writer_id = e.writer_id
+                         AND t.seq = e.seq AND t.envelope_hash != e.envelope_hash))
+       AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
+                       WHERE p.space_id = ?1 AND p.envelope_hash = e.previous_hash)
+     UNION
+     SELECT 'writer', e.writer_id FROM sync_auth_envelopes e
+     WHERE e.space_id = ?1
+       AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes c
+                       WHERE c.space_id = ?1 AND c.role = 'certificate'
+                         AND c.writer_id = e.writer_id)";
+
 /// Recomputes what the store lacks: the entry each record continues from, the envelope each
-/// fork continues from, and a certificate of each stored writer.
+/// fork continues from, and a certificate of each stored writer. A wanted set that already
+/// matches is left alone, so a refresh that finds nothing new commits nothing.
 pub(crate) async fn refresh_wanted(
     conn: &mut SqliteConnection,
     space: SpaceId,
     charter_hash: &Digest32,
 ) -> SyncResult<()> {
     let space_bytes = space.as_bytes().as_slice();
+    let wanted: Vec<(String, Vec<u8>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT kind, key FROM ({WANTED_SET}) ORDER BY kind, key"
+    )))
+    .bind(space_bytes)
+    .bind(charter_hash.as_slice())
+    .fetch_all(&mut *conn)
+    .await?;
+    let stored: Vec<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT kind, key FROM sync_auth_wanted WHERE space_id = ? ORDER BY kind, key",
+    )
+    .bind(space_bytes)
+    .fetch_all(&mut *conn)
+    .await?;
+    if stored == wanted {
+        return Ok(());
+    }
     sqlx::query("DELETE FROM sync_auth_wanted WHERE space_id = ?")
         .bind(space_bytes)
         .execute(&mut *conn)
         .await?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO sync_auth_wanted (space_id, kind, key)
-         SELECT ?1, 'entry', r.previous_entry_hash FROM sync_auth_envelopes r
-         WHERE r.space_id = ?1 AND r.role = 'record' AND r.previous_entry_hash != ?2
-           AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
-                           WHERE p.space_id = ?1 AND p.role = 'record'
-                             AND p.entry_hash = r.previous_entry_hash)",
-    )
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO sync_auth_wanted (space_id, kind, key) SELECT ?1, kind, key FROM ({WANTED_SET})"
+    )))
     .bind(space_bytes)
     .bind(charter_hash.as_slice())
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO sync_auth_wanted (space_id, kind, key)
-         SELECT ?1, 'envelope', e.previous_hash FROM sync_auth_envelopes e
-         WHERE e.space_id = ?1 AND e.seq > 1
-           AND (e.role = 'evidence'
-                OR EXISTS (SELECT 1 FROM sync_auth_envelopes t
-                           WHERE t.space_id = ?1 AND t.writer_id = e.writer_id
-                             AND t.seq = e.seq AND t.envelope_hash != e.envelope_hash))
-           AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes p
-                           WHERE p.space_id = ?1 AND p.envelope_hash = e.previous_hash)",
-    )
-    .bind(space_bytes)
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query(
-        "INSERT OR IGNORE INTO sync_auth_wanted (space_id, kind, key)
-         SELECT DISTINCT ?1, 'writer', e.writer_id FROM sync_auth_envelopes e
-         WHERE e.space_id = ?1
-           AND NOT EXISTS (SELECT 1 FROM sync_auth_envelopes c
-                           WHERE c.space_id = ?1 AND c.role = 'certificate'
-                             AND c.writer_id = e.writer_id)",
-    )
-    .bind(space_bytes)
     .execute(&mut *conn)
     .await?;
     Ok(())

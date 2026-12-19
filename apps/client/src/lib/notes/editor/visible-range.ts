@@ -65,10 +65,12 @@ export function notesRetainedItemHeight(
   item: NotesMeasuredRangeItem,
   measuredHeights: ReadonlyMap<string, number>,
 ): number {
-  const measured = measuredHeights.get(item.id);
-  const candidate = measured !== undefined && Number.isFinite(measured)
-    ? measured
-    : item.estimatedHeight;
+  return notesRetainedHeight(measuredHeights.get(item.id), item.estimatedHeight);
+}
+
+/** Resolve one height from a measurement, when there is one, and the outline estimate. */
+export function notesRetainedHeight(measured: number | undefined, estimatedHeight: number): number {
+  const candidate = measured !== undefined && Number.isFinite(measured) ? measured : estimatedHeight;
   return Math.max(MIN_ITEM_HEIGHT, Number.isFinite(candidate) ? candidate : MIN_ITEM_HEIGHT);
 }
 

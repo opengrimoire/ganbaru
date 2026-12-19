@@ -1,8 +1,11 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import type { OwnProjectsEditor } from "$lib/vault/own-projects-editor.svelte";
   import { loadWelcomeAgentsStep } from "$lib/vault/welcome-agents-loader";
-  import { clampWelcomeStep, welcomeProgress, welcomeStageSteps, type WelcomeStage } from "$lib/vault/welcome-steps";
+  import { loadWelcomeExtensionStep } from "$lib/vault/welcome-extension-loader";
+  import { loadWelcomeOwnProjectsStep } from "$lib/vault/welcome-own-projects-loader";
+  import { clampWelcomeStep, welcomeProgress, welcomeReplaySteps, welcomeStageSteps, type WelcomeStage, type WelcomeStep } from "$lib/vault/welcome-steps";
   import OnboardingNav, { type OnboardingNavPrimary } from "./OnboardingNav.svelte";
   import WelcomeAboutStep from "./welcome/WelcomeAboutStep.svelte";
   import WelcomeBlockingStep from "./welcome/WelcomeBlockingStep.svelte";
@@ -12,6 +15,7 @@
   import WelcomeLimitsStep from "./welcome/WelcomeLimitsStep.svelte";
   import WelcomeMusicStep from "./welcome/WelcomeMusicStep.svelte";
   import WelcomeNotesStep from "./welcome/WelcomeNotesStep.svelte";
+  import WelcomeProfileStep from "./welcome/WelcomeProfileStep.svelte";
   import WelcomeProjectsStep from "./welcome/WelcomeProjectsStep.svelte";
   import WelcomeQuickNotesStep from "./welcome/WelcomeQuickNotesStep.svelte";
   import WelcomeTasksStep from "./welcome/WelcomeTasksStep.svelte";
@@ -23,7 +27,9 @@
    * screen's primary action is `last`, such as the default location on the data screen; the shell's other data choices
    * sit in the data screen itself. `step` is bindable so a shell can start on a later screen or show the progress in
    * its own chrome; with `showStepDots`, the navigation shows it across every first-use screen instead. The tour's
-   * first screen shows Back disabled, since the screens before it cannot be chosen again.
+   * first screen shows Back disabled, since the screens before it cannot be chosen again. With `replay`, the tour leaves
+   * out the coding agents screen and counts its screens with their own dots, as a temporary entry to replay the onboarding
+   * tour during development.
    */
   let {
     stage,
@@ -32,6 +38,9 @@
     data,
     last,
     lastBackDisabled = false,
+    lastSecondary,
+    replay = false,
+    onDisplayNameSaved,
   }: {
     stage: WelcomeStage;
     step?: number;
@@ -41,34 +50,68 @@
     last: OnboardingNavPrimary;
     /** Keeps Back off the last screen while its action is running. */
     lastBackDisabled?: boolean;
+    /** What the last screen shows above its primary action, such as why that action failed. */
+    lastSecondary?: Snippet;
+    /** Temporary entry to replay the onboarding tour during development, without the coding agents screen. */
+    replay?: boolean;
+    /** Runs once the profile screen saved a new display name, where Notes may already hold the previous one. */
+    onDisplayNameSaved?: () => Promise<unknown>;
   } = $props();
 
   const { t } = getLocalization();
-  const steps = $derived(welcomeStageSteps(stage));
-  const index = $derived(clampWelcomeStep(stage, step));
+  const steps = $derived(replay ? welcomeReplaySteps() : welcomeStageSteps(stage));
+  const index = $derived(replay ? clampReplayStep(step, steps.length) : clampWelcomeStep(stage, step));
   const current = $derived(steps[index]);
   const onLast = $derived(index === steps.length - 1);
-  const progress = $derived(showStepDots ? welcomeProgress(stage, index) : undefined);
+  let profileReady = $state(false);
+  /** The projects typed on their screen, kept while the person moves between screens and saved as they leave it. */
+  let ownProjects = $state.raw<OwnProjectsEditor | null>(null);
+  const saving = $derived(ownProjects?.saving ?? false);
+  onDestroy(() => ownProjects?.dispose());
+  let navHeight = $state(0);
+  /** Whether the screen still needs something before the person can move on. */
+  const blocked = $derived(current === "profile" && !profileReady);
+  /** A repeated project name turns Continue off, while Enter still saves and so goes to the name to correct. */
+  const projectNameTaken = $derived(current === "ownProjects" && (ownProjects?.nameTaken ?? false));
+  const progress = $derived(
+    !showStepDots ? undefined : replay ? { index, count: steps.length } : welcomeProgress(stage, index),
+  );
 
-  // The agents screen loads its own module, so the screen before it starts the load and Continue shows it at once.
+  function clampReplayStep(value: number, count: number): number {
+    return Number.isFinite(value) ? Math.min(count - 1, Math.max(0, Math.trunc(value))) : 0;
+  }
+
+  // Some screens load their own module, so the screen before each starts the load and Continue shows it at once.
   $effect(() => {
-    const agentsIndex = steps.indexOf("agents");
-    if (agentsIndex === -1 || index < agentsIndex - 1) return;
-    loadWelcomeAgentsStep().catch((error: unknown) => {
-      console.warn("Could not load the coding agents welcome screen:", error);
-    });
+    if (nearing("extension")) preload(loadWelcomeExtensionStep());
+    if (nearing("agents")) preload(loadWelcomeAgentsStep());
+    if (nearing("ownProjects")) preload(loadWelcomeOwnProjectsStep());
   });
 
-  function next(): void {
-    if (!onLast) step = index + 1;
+  function nearing(target: WelcomeStep): boolean {
+    const targetIndex = (steps as readonly WelcomeStep[]).indexOf(target);
+    return targetIndex !== -1 && index >= targetIndex - 1;
+  }
+
+  function preload(loading: Promise<unknown>): void {
+    loading.catch((error: unknown) => {
+      console.warn("Could not load the next welcome screen:", error);
+    });
+  }
+
+  async function next(): Promise<void> {
+    if (onLast || blocked || saving) return;
+    const following = index + 1;
+    if (current === "ownProjects" && ownProjects !== null && !await ownProjects.save()) return;
+    step = following;
   }
 
   function back(): void {
-    if (index > 0) step = index - 1;
+    if (index > 0 && !saving) step = index - 1;
   }
 </script>
 
-<div class="@container flex h-full flex-col">
+<div class="@container flex h-full flex-col" style:--onboarding-nav-height="{navHeight}px">
   <div class="relative min-h-0 flex-1 overflow-hidden">
     <div class="absolute inset-0">
       {#if current === "data"}
@@ -81,12 +124,22 @@
         <WelcomeBlockingStep />
       {:else if current === "limits"}
         <WelcomeLimitsStep />
+      {:else if current === "extension"}
+        {#await loadWelcomeExtensionStep() then WelcomeExtensionStep}
+          <WelcomeExtensionStep />
+        {/await}
       {:else if current === "music"}
         <WelcomeMusicStep />
       {:else if current === "projects"}
         <WelcomeProjectsStep />
       {:else if current === "tasks"}
         <WelcomeTasksStep />
+      {:else if current === "profile"}
+        <WelcomeProfileStep bind:canContinue={profileReady} onContinue={next} {onDisplayNameSaved} />
+      {:else if current === "ownProjects"}
+        {#await loadWelcomeOwnProjectsStep() then WelcomeOwnProjectsStep}
+          <WelcomeOwnProjectsStep bind:editor={ownProjects} onContinue={next} />
+        {/await}
       {:else if current === "notes"}
         <WelcomeNotesStep />
       {:else if current === "quickNotes"}
@@ -104,10 +157,12 @@
   </div>
 
   <OnboardingNav
-    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next }}
+    bind:height={navHeight}
+    primary={onLast ? last : { label: t("vaultSetup.continue"), onClick: next, disabled: blocked || projectNameTaken, busy: saving }}
     onBack={index > 0 ? back : undefined}
-    backLocked={stage === "tour"}
-    backDisabled={onLast && lastBackDisabled}
+    backLocked={stage === "tour" && !replay}
+    backDisabled={saving || (onLast && lastBackDisabled)}
+    secondary={onLast ? lastSecondary : undefined}
     {progress}
   />
 </div>

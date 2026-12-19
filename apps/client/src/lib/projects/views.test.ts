@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ProjectView, ProjectViewType } from "./types";
 import {
   canAddProjectViewType,
-  isProjectHostedViewType,
+  isProjectContentViewType,
   isProjectTaskViewType,
   isProjectViewType,
   projectViewAddOptions,
@@ -27,14 +27,14 @@ const VIEWS = [
 ];
 
 describe("project views", () => {
-  it("recognizes task, hosted, and unknown view types", () => {
+  it("recognizes task, content, and unknown view types", () => {
     expect(isProjectViewType("gantt")).toBe(true);
     expect(isProjectViewType("web")).toBe(false);
     expect(isProjectViewType(undefined)).toBe(false);
     expect(isProjectTaskViewType("dashboard")).toBe(true);
     expect(isProjectTaskViewType("notes")).toBe(false);
-    expect(isProjectHostedViewType("chat")).toBe(true);
-    expect(isProjectHostedViewType("calendar")).toBe(false);
+    expect(isProjectContentViewType("chat")).toBe(true);
+    expect(isProjectContentViewType("calendar")).toBe(false);
   });
 
   it("lists one project's views by order, breaking ties by id", () => {
@@ -43,7 +43,7 @@ describe("project views", () => {
     expect(projectViewsFor(VIEWS, null, ["notes", "chat"])).toEqual([]);
   });
 
-  it("keeps hosted views only where the window can host their feature", () => {
+  it("keeps content views only where the window can show them", () => {
     expect(projectViewsFor(VIEWS, "project-a", ["chat"]).map((entry) => entry.id))
       .toEqual(["overview", "list", "week", "chat"]);
     expect(projectViewsFor(VIEWS, "project-a", []).map((entry) => entry.id))
@@ -68,7 +68,7 @@ describe("project views", () => {
     expect(projectViewForType(projectViews, week, "calendar")).toBeUndefined();
   });
 
-  it("allows repeated task views and one view per hosted type", () => {
+  it("allows repeated task views and one view per content type", () => {
     const projectViews = projectViewsFor(VIEWS, "project-a", ["notes", "chat"]);
     expect(canAddProjectViewType(projectViews, "list")).toBe(true);
     expect(canAddProjectViewType(projectViews, "gantt")).toBe(true);
@@ -77,7 +77,7 @@ describe("project views", () => {
     expect(canAddProjectViewType([], "notes")).toBe(true);
   });
 
-  it("offers every task type and the hosted types this window can host, marking hosted views already present", () => {
+  it("offers every task type and the content types this window can show, marking content views already present", () => {
     const projectViews = projectViewsFor(VIEWS, "project-a", ["notes", "chat"]);
     expect(projectViewAddOptions(projectViews, ["notes", "chat"])).toEqual([
       { viewType: "dashboard", available: true },
@@ -106,7 +106,7 @@ describe("project views", () => {
     expect(reorderedProjectViewIds(VIEWS, "project-a", "removed", "list", "before")).toBeNull();
   });
 
-  it("moves a view past its visible neighbor while hidden hosted views keep their place in the full order", () => {
+  it("moves a view past its visible neighbor while hidden content views keep their place in the full order", () => {
     const visible = projectViewsFor(VIEWS, "project-a", []);
     expect(projectViewIdsMovedByStep(VIEWS, visible, "week", -1)).toEqual(["overview", "week", "list", "notes", "chat"]);
     expect(projectViewIdsMovedByStep(VIEWS, visible, "list", 1)).toEqual(["overview", "notes", "week", "list", "chat"]);

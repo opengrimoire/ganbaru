@@ -78,6 +78,12 @@ describe("Notes cover selection", () => {
     ]);
   });
 
+  it("draws designs without group opacity, whose offscreen layers corrupt on some Android GPUs", async () => {
+    await mountCoverMenu();
+    expect(document.querySelectorAll("svg g").length).toBeGreaterThan(0);
+    expect(document.querySelectorAll("svg g[opacity]")).toHaveLength(0);
+  });
+
   it("fades only overflowing edges and refreshes when filtered content changes size", async () => {
     await mountCoverMenu();
     const scroll = document.querySelector<HTMLDivElement>(".cover-design-scroll")!;
@@ -158,7 +164,7 @@ describe("Notes cover selection", () => {
     const { onSelect, onClose } = await mountCoverMenu();
     button("Theme colors").click();
     await tick();
-    expect(document.querySelectorAll(".swatch-selected")).toHaveLength(1);
+    expect(document.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
     button("Theme color 1").click();
     await vi.waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith(createNotesDesignCover("contours", 0)));
     await tick();

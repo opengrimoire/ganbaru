@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
 import {
   CHAT_BEATS,
   CHAT_CURSOR,
+  CHAT_PICK_TARGET,
+  CHAT_TOUCH,
   CHAT_SCENE_AGENTS,
   CHAT_SCENE_MENTIONED,
   CHAT_SCENE_QUERY,
@@ -35,8 +38,8 @@ import {
 } from "./welcome-chat-scene";
 
 const B = CHAT_BEATS;
-const QUESTION = "read chapter 2 and tell me what Mateo knows about Clara.";
-const REPLY = "In chapter 2, Mateo sees Clara leave the station with the letter.";
+const QUESTION = "read chapter 2 and tell me what Llain knows about Unnde.";
+const REPLY = "In chapter 2, Llain sees Unnde leave the station with the letter.";
 
 /** Every step of the scene, for properties that must hold throughout. */
 function moments(step = 10): number[] {
@@ -191,8 +194,30 @@ describe("welcome chat scene", () => {
   });
 
   it("leaves Opus to the keyboard, waits for the question before Send, and for the thread before resting on it", () => {
-    expect(CHAT_CURSOR.some((stop) => stop.target === "chat-pick")).toBe(false);
+    expect(CHAT_CURSOR.some((stop) => stop.target === CHAT_PICK_TARGET)).toBe(false);
     expect(CHAT_CURSOR.find((stop) => stop.target === "chat-send")?.depart).toBeGreaterThanOrEqual(B.typeEnd);
     expect(CHAT_CURSOR.find((stop) => stop.target === "chat-thread")?.depart).toBeGreaterThanOrEqual(B.threadOpen + CHAT_THREAD_OPEN_MS);
+  });
+
+  it("taps with the phone's touch on each phone tap, Opus included once the picker has narrowed to it", () => {
+    expect(welcomeCursorScriptOrdered(CHAT_TOUCH)).toBe(true);
+    expect(CHAT_TOUCH.filter((stop) => stop.press).map((stop) => [stop.target, stop.press?.start, stop.press?.end])).toEqual([
+      ["chat-editor", B.editorTap - FILM_TAP_MS, B.editorTap],
+      [CHAT_PICK_TARGET, B.pick - FILM_TAP_MS, B.pick],
+      ["chat-send", B.sendTap - FILM_TAP_MS, B.sendTap],
+    ]);
+    for (const elapsed of moments()) {
+      expect(welcomeCursorFrame(CHAT_TOUCH, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(Math.max(...Object.values(chatTouches(elapsed))));
+    }
+    const pick = CHAT_TOUCH.find((stop) => stop.target === CHAT_PICK_TARGET);
+    expect(pick && chatPickerNarrowed(pick.arrive)).toBe(true);
+    expect(CHAT_TOUCH.find((stop) => stop.target === "chat-thread")).toEqual(CHAT_CURSOR.find((stop) => stop.target === "chat-thread"));
+  });
+
+  it("drops the phone's touch out of view to the keyboard while the mention and the question are typed, and brings it back for each tap", () => {
+    expectTouchLeavesForTyping(CHAT_TOUCH, [
+      { start: B.mentionTyped, end: B.queryTypeEnd },
+      { start: B.typeStart, end: B.typeEnd },
+    ]);
   });
 });

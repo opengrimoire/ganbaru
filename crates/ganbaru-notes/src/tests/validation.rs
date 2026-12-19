@@ -789,7 +789,7 @@ fn notes_validation_accepts_readable_app_object_mention_ids() {
     assert_eq!(
         validation::validate_block_payload(
             "paragraph",
-            &object_mention("project", "project-routine-chores")
+            &object_mention("project", "project-chores")
         ),
         Ok(())
     );

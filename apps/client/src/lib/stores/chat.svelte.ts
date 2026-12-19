@@ -13,6 +13,7 @@ import type {
   ChatReplyThreadId,
   ChatReplyThreadPageRead,
   ChatMessageRead,
+  ChatMessageReference,
   ChatMessageSearchResultRead,
   ChatScheduledMessageDispatchRead,
   ChatScheduledMessageId,
@@ -53,15 +54,12 @@ import { listenForChatChanges, publishChatChanges, type ChatWindowChanges } from
 import { listenForChatSyncChanges, onChatSyncChanged } from "$lib/chat/sync-events";
 import { CHAT_PROVIDER_STATUS_SYNC_TABLE, CHAT_SYNC_TABLES } from "$lib/chat/sync-presentation";
 import { listenSyncApplied } from "$lib/api/sync";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 import { ChatPaneStores, chatWindowChanges, type ChatChangeIds } from "$lib/stores/chat/pane-stores";
 import type { WorkspacePaneScope } from "$lib/workspace-tabs/model";
 import { getWorkspacePaneScope } from "$lib/workspace-tabs/pane-scope";
 import { registerWindowCloseFlusher } from "$lib/windows/close-flush";
 import { AsyncFrameKeyedCoalescer } from "$lib/chat/timeline/frame-coalescer";
-import {
-  toggleChatMessageReactionParticipant,
-  type ChatMessageReaction,
-} from "$lib/chat/timeline/organizational-message-model";
 import { localChatParticipant } from "$lib/chat/agents/local-participant.svelte";
 import { providerBecameReady, readyProviderInstances } from "$lib/chat/agents/agent-setup";
 import { getProjectsStore, type ProjectsStore } from "$lib/stores/projects.svelte";
@@ -78,7 +76,7 @@ import {
 } from "$lib/stores/chat/organizational-controller.svelte";
 import { ChatCommunicationController } from "$lib/stores/chat/communication-controller.svelte";
 import { ChatReviewQueueController } from "$lib/stores/chat/review-queue-controller.svelte";
-import { channelNeedsVisit, type ChatBatchAcceptSummary } from "$lib/chat/review-queue/model";
+import { channelNeedsVisit } from "$lib/chat/review-queue/model";
 import { ChatTimelineController } from "$lib/stores/chat/timeline-controller.svelte";
 import { ExactExecutionReadCache, type ExactExecutionRead } from "$lib/chat/timeline/reply-thread-model";
 import {
@@ -88,6 +86,12 @@ import {
   planNativeRefresh,
   type ChatNativeChange,
 } from "$lib/stores/chat/native-change-routing";
+import {
+  chatChangeKey,
+  chatReadClaim,
+  type ChatChangeKey,
+  type ChatReadClaim,
+} from "$lib/chat/notifications/background-reads";
 import { ChatConfigurationController } from "$lib/stores/chat/configuration-controller.svelte";
 import { ChatChannelNavigationController } from "$lib/stores/chat/channel-navigation-controller.svelte";
 import { ChatThreadCollectionController } from "$lib/stores/chat/thread-collection-controller.svelte";
@@ -113,14 +117,16 @@ export interface ChatDirectConversationTarget {
   projectId: string;
   /** The other person's name, which titles the conversation. */
   title: string;
-  /** Where its setup stands, once the Private section has read it, so the pane says when messages reach nobody yet. */
+  /** Where its setup stands, once the sidebar has read it, so the pane says when messages reach nobody yet. */
   standing: DirectConversationStanding | null;
 }
 
-/** The unsent text of a direct conversation, as the composer document and its Markdown. */
+/** The unsent message of a direct conversation: the composer document, its Markdown, its channel links, and the attachments imported for it. */
 export interface ChatDirectDraft {
   document: ChatComposerDocument;
   markdown: string;
+  references: readonly ChatMessageReference[];
+  attachments: readonly ChatAttachmentRead[];
 }
 
 /** What a pane shows: one channel, or one direct conversation in place of a channel. */
@@ -156,7 +162,7 @@ class ChatSharedState {
   private readyProviders: Set<ProviderInstanceId> | null = null;
 
   /**
-   * Starts the work a linked device sent here that waited for its provider, once a provider turns ready on this
+   * Starts the work an enrolled device sent here that waited for its provider, once a provider turns ready on this
    * device. The first settings of a vault only record the ready providers, since loading Chat already recovers work.
    */
   private startWorkForReadyProviders(): void {
@@ -226,14 +232,8 @@ class ChatSharedState {
     this.archivedAgents = archivedAgents;
     return true;
   }
-  /** The vault-wide queue of work that waits for the person, which every pane's rail shows. */
-  readonly reviewQueue = new ChatReviewQueueController({
-    onReviewed: (channelIds) => {
-      const changes = chatWindowChanges({ channelIds });
-      publishChatChanges(changes);
-      for (const store of paneStores.all()) store.refreshFromOtherPane(changes);
-    },
-  });
+  /** The vault-wide queue of work that waits for the person, which the notifications list shows. */
+  readonly reviewQueue = new ChatReviewQueueController();
 }
 
 const shared = new ChatSharedState();
@@ -309,7 +309,6 @@ export class ChatStore {
   /** The reply thread each channel had open when it was left, in memory for this app session. */
   private readonly openReplyThreadByChannel = new Map<ChatChannelId, ChatReplyThreadId>();
   private channelReadPromise: { channelId: ChatChannelId; promise: Promise<void> } | null = null;
-  private sessionMessageReactions = $state<Record<string, ChatMessageReaction[]>>({});
   private loadPromise: Promise<void> | null = null;
   private readonly nativeChanges = new AsyncFrameKeyedCoalescer<string, ChatNativeChange>(
     (threadId, change) => this.refreshNativeChange(threadId, change),
@@ -346,6 +345,7 @@ export class ChatStore {
       currentProjectId: () => this.projects.selectedProjectId,
       selectedChannelId: () => this.selectedChannelId,
       selectChannel: (channelId) => this.selectChannel(channelId),
+      clearSelection: () => this.clearSelection(),
       onChanged: (channelId) => this.publishChanges({ channelIds: [channelId] }),
     });
     this.communicationController = new ChatCommunicationController({
@@ -369,6 +369,7 @@ export class ChatStore {
         this.publishChanges({ channelIds: [channel.id] });
       },
       loadChannelMessages: (channelId, force) => this.loadChannelMessages(channelId, force),
+      applyChannelMessage: (message) => this.communicationController.applyChannelMessage(message),
       loadReplyThread: (replyThreadId, force) => this.loadReplyThread(replyThreadId, force),
       openReplyThread: (replyThreadId) => this.openReplyThread(replyThreadId),
     });
@@ -543,6 +544,8 @@ export class ChatStore {
   set timelinePages(pages: ChatTimelinePageRead[]) { this.timelineController.pages = pages; }
   get timelineItems(): ChatTimelineItemRead[] { return this.timelineController.items; }
   set timelineItems(items: ChatTimelineItemRead[]) { this.timelineController.items = items; }
+  /** Changes with every change to the loaded timeline rows, including a streamed row replaced in place. */
+  get timelineRowChanges(): number { return this.timelineController.rowChanges; }
   get timelineLoading(): boolean { return this.timelineController.loading; }
   set timelineLoading(loading: boolean) { this.timelineController.loading = loading; }
   get timelineError(): string | null { return this.timelineController.error; }
@@ -599,6 +602,16 @@ export class ChatStore {
 
   channelsForProject(projectId: string): ChatChannelRead[] {
     return this.channelNavigationController.channelsForProject(projectId);
+  }
+
+  /** Reads the channels of any of `projectIds` this pane does not know yet, for views that list several projects. */
+  async ensureProjectChannels(projectIds: readonly string[]): Promise<void> {
+    if (!this.loaded) return;
+    try {
+      await this.channelNavigationController.ensureProjects(projectIds);
+    } catch (error: unknown) {
+      console.error("Chat could not list the channels of new projects", error);
+    }
   }
 
   archivedChannelsForProject(projectId: string): ChatChannelRead[] {
@@ -672,7 +685,6 @@ export class ChatStore {
     this.projectSelectionProjectId = null;
     this.projectSelectionPromise = null;
     this.channelReadPromise = null;
-    this.sessionMessageReactions = {};
     this.selectedTarget = null;
     this.openReplyThreadId = null;
     this.openReplyThreadByChannel.clear();
@@ -847,6 +859,13 @@ export class ChatStore {
     if (this.projects.selectedProjectId !== projectId || channelRequest !== this.channelSelectionRequest) return;
     const selected = this.initialChannel(projectId);
     if (selected) await this.selectChannel(selected.id);
+    else this.clearSelection();
+  }
+
+  /** Whether the selected project's active channels were read and every one of them is archived or deleted. */
+  get selectedProjectHasNoChannels(): boolean {
+    const projectId = this.projects.selectedProjectId;
+    return projectId !== null && this.channelNavigationController.hasNoActiveChannels(projectId);
   }
 
   /** The channel a project opens to: its remembered channel, else its default channel, else its first one. */
@@ -863,13 +882,27 @@ export class ChatStore {
    * read never replaces the conversation, and takes the channel's reply thread and provider thread off screen.
    */
   openDirectConversation(target: ChatDirectConversationTarget): void {
+    this.leaveShownChannel();
+    this.channelArchiveOpen = false;
+    this.selectedTarget = { kind: "direct", ...target };
+  }
+
+  /** Shows no conversation, such as in a project whose channels are all archived. */
+  private clearSelection(): void {
+    this.leaveShownChannel();
+    this.selectedTarget = null;
+    this.selectedWorkingFolderId = null;
+    this.primaryWorkingFolder = null;
+    this.composerRuntimeController.discardDraft();
+  }
+
+  /** Ends any channel selection still loading and takes the channel's reply thread and provider thread off screen. */
+  private leaveShownChannel(): void {
     this.channelSelectionRequest += 1;
     this.settledChannelSelectionRequest = this.channelSelectionRequest;
     this.hideReplyThread();
     this.replyThreadTabId = null;
-    this.channelArchiveOpen = false;
     this.dropThreadSelection();
-    this.selectedTarget = { kind: "direct", ...target };
   }
 
   /**
@@ -883,19 +916,20 @@ export class ChatStore {
     const sameStanding = current !== null
       && current.state === standing.state
       && current.partnerAdmitted === standing.partnerAdmitted
-      && current.canFinish === standing.canFinish;
+      && current.canFinish === standing.canFinish
+      && current.partnerKey === standing.partnerKey;
     if (target.title === title && sameStanding) return;
     this.selectedTarget = { ...target, title, standing };
   }
 
-  /** The unsent text of direct conversation `conversationId`, kept while the pane shows other places. */
+  /** The unsent message of direct conversation `conversationId`, kept while the pane shows other places. */
   directDraft(conversationId: ChatConversationId): ChatDirectDraft | null {
     return this.directDrafts.get(conversationId) ?? null;
   }
 
-  /** Keeps the unsent text of direct conversation `conversationId`; empty text forgets it. */
+  /** Keeps the unsent message of direct conversation `conversationId`; a draft with no text and no attachment is forgotten. */
   saveDirectDraft(conversationId: ChatConversationId, draft: ChatDirectDraft): void {
-    if (draft.markdown.trim().length === 0) this.directDrafts.delete(conversationId);
+    if (draft.markdown.trim().length === 0 && draft.attachments.length === 0) this.directDrafts.delete(conversationId);
     else this.directDrafts.set(conversationId, draft);
   }
 
@@ -917,7 +951,7 @@ export class ChatStore {
     if (direct?.conversationId !== conversationId) return;
     const channel = this.initialChannel(direct.projectId);
     if (channel) await this.selectChannel(channel.id);
-    else this.selectedTarget = null;
+    else this.clearSelection();
   }
 
   async loadProjectChannels(projectId: string): Promise<boolean> {
@@ -1076,24 +1110,6 @@ export class ChatStore {
     return promise;
   }
 
-  messageReactionsFor(messageKey: string): readonly ChatMessageReaction[] {
-    return this.sessionMessageReactions[messageKey] ?? [];
-  }
-
-  toggleSessionMessageReaction(messageKey: string, value: string, displayName: string): void {
-    const normalizedKey = messageKey.trim();
-    if (!normalizedKey) return;
-    const current = this.sessionMessageReactions[normalizedKey] ?? [];
-    this.sessionMessageReactions[normalizedKey] = toggleChatMessageReactionParticipant(
-      current,
-      value,
-      {
-        participantId: localChatParticipant.id ?? "",
-        displayName: displayName.trim(),
-      },
-    );
-  }
-
   /** Lists and selects a channel a collaboration command created, such as a private channel. */
   async adoptCreatedChannel(channel: ChatChannelRead): Promise<void> {
     await this.channelNavigationController.adopt(channel);
@@ -1136,6 +1152,52 @@ export class ChatStore {
     const result = await this.organizationalController.post(destination, options);
     await this.markSelectedChannelRead();
     return result;
+  }
+
+  /** The posted message waiting to load into a composer for editing, or `null`. */
+  get postedMessageEditRequest(): import("./chat/organizational-controller.svelte").ChatPostedEditRequest | null {
+    return this.organizationalController.postedEditRequest;
+  }
+
+  /** Asks the composer of `destination` to load a posted message for editing. */
+  requestPostedMessageEdit(destination: string, message: import("$lib/chat/contracts").ChatMessageRead): void {
+    this.organizationalController.requestPostedEdit(destination, message);
+  }
+
+  /** Clears a handled edit request, leaving a newer one in place. */
+  settlePostedMessageEdit(token: number): void {
+    this.organizationalController.settlePostedEdit(token);
+  }
+
+  /** Saves new content for a posted message in the selected channel and rereads what shows it. */
+  async editOrganizationalMessage(
+    request: import("$lib/chat/contracts").EditChatMessageRequest,
+  ): Promise<import("$lib/chat/contracts").ChatMessageRead> {
+    const channelId = this.selectedChannelId;
+    const message = await this.organizationalController.editPosted(request);
+    this.publishChannelChange(channelId);
+    return message;
+  }
+
+  /** Deletes a posted message in the selected channel and rereads what shows it. */
+  async deleteOrganizationalMessage(
+    itemId: import("$lib/chat/contracts").ChatConversationItemId,
+  ): Promise<import("$lib/chat/contracts").ChatMessageRead> {
+    const channelId = this.selectedChannelId;
+    const message = await this.organizationalController.deletePosted(itemId);
+    this.publishChannelChange(channelId);
+    return message;
+  }
+
+  /** Adds or removes the local person's reaction on a posted message and rereads what shows it. */
+  async toggleOrganizationalMessageReaction(
+    itemId: import("$lib/chat/contracts").ChatConversationItemId,
+    reaction: string,
+  ): Promise<import("$lib/chat/contracts").ChatMessageRead> {
+    const channelId = this.selectedChannelId;
+    const message = await this.organizationalController.togglePostedReaction(itemId, reaction);
+    this.publishChannelChange(channelId);
+    return message;
   }
 
   async scheduleOrganizationalMessage(
@@ -1473,22 +1535,19 @@ export class ChatStore {
     return () => isNewest() && channelRequest === this.channelSelectionRequest;
   }
 
+
   /**
-   * Accepts the selected reviews of the queue against the revisions it showed, then rereads the queue. Work that
-   * changed since then is counted as stale and stays in the queue.
+   * Rereads the vault-wide review queue and resolves once the read settled; a failure sets `reviewQueueError`.
+   *
+   * @param claim The reader and native change notice that asked for the read, so the notice's other readers share it.
    */
-  async acceptReviewItems(assignmentIds: readonly ChatWorkAssignmentId[]): Promise<ChatBatchAcceptSummary> {
-    return shared.reviewQueue.acceptReviewItems(assignmentIds);
+  reloadReviewQueue(claim: ChatReadClaim | null = null): Promise<void> {
+    return shared.reviewQueue.refresh(claim);
   }
 
-  /** Rereads the vault-wide review queue and resolves once the read settled; a failure sets `reviewQueueError`. */
-  reloadReviewQueue(): Promise<void> {
-    return shared.reviewQueue.refresh();
-  }
-
-  /** Rereads the vault-wide review queue; overlapping requests from every pane coalesce. */
-  private refreshReviewQueue(): void {
-    void shared.reviewQueue.refresh();
+  /** Rereads the vault-wide review queue; overlapping requests from every pane and window reader coalesce. */
+  private refreshReviewQueue(claim: ChatReadClaim | null = null): void {
+    void shared.reviewQueue.refresh(claim);
   }
 
   async archiveChannel(channel: ChatChannelRead): Promise<void> {
@@ -1499,12 +1558,22 @@ export class ChatStore {
     return this.channelNavigationController.restore(channel);
   }
 
+  /** Deletes an archived channel and everything posted in it. */
+  async deleteChannel(channel: ChatChannelRead): Promise<void> {
+    return this.channelNavigationController.delete(channel);
+  }
+
   openChannelArchive(): void {
     this.channelNavigationController.openArchive(this.projects.selectedProjectId);
   }
 
-  closeChannelArchive(): void {
+  /** Leaves the archive for the shown conversation, or for a channel restored there when none is shown. */
+  async closeChannelArchive(): Promise<void> {
     this.channelNavigationController.closeArchive();
+    const projectId = this.projects.selectedProjectId;
+    if (this.selectedTarget !== null || this.selectedThreadId !== null || projectId === null) return;
+    const channel = this.initialChannel(projectId);
+    if (channel) await this.selectChannel(channel.id);
   }
 
   async saveProvider(configuration: ProviderInstanceConfig): Promise<ProviderInstanceRead | null> {
@@ -1759,17 +1828,25 @@ export class ChatStore {
         this.threadCollectionController.upsert(thread);
       }
     }
-    if (plan.organizational) await this.handleOrganizationChange();
+    if (plan.organizational) {
+      await this.handleOrganizationChange(
+        change.sequence === null ? null : chatChangeKey({ threadId, sequence: change.sequence }),
+      );
+    }
     if (threadId !== this.selectedThreadId) return;
     if (plan.timeline) await this.timelineController.refreshLatest(threadId);
     if (plan.interaction) await this.refreshInteraction(threadId);
   }
 
-  /** Rereads the review queue, push request states, the open channel, and the open reply thread after organizational rows changed natively. */
-  async handleOrganizationChange(): Promise<void> {
+  /**
+   * Rereads the review queue, push request states, the open channel, and the open reply thread after organizational rows changed natively.
+   *
+   * @param changeKey The native change notice that reported the change, so the window's other readers of the review queue share one read.
+   */
+  async handleOrganizationChange(changeKey: ChatChangeKey | null = null): Promise<void> {
     this.organizationalController.pushRequestsVersion += 1;
     this.organizationalController.agentSettingsVersion += 1;
-    this.refreshReviewQueue();
+    this.refreshReviewQueue(chatReadClaim(changeKey, "chat-store"));
     const channelId = this.selectedChannelId;
     if (channelId) await this.loadChannelMessages(channelId, true);
     if (this.openReplyThreadId) await this.loadReplyThread(this.openReplyThreadId, true);
@@ -1808,7 +1885,7 @@ export class ChatStore {
   }
 
   /**
-   * Starts rereading Chat rows that linked devices changed through sync, and settings after a turn changed a
+   * Starts rereading Chat rows that enrolled devices changed through sync, and settings after a turn changed a
    * provider's last use or plan limits, once per store. Pane stores live as long as
    * the WebView, so the listeners are never removed and end with it.
    */
@@ -1828,11 +1905,15 @@ export class ChatStore {
     void listenForChatSyncChanges(refresh).catch((error: unknown) => {
       console.error("Chat could not listen for changes other windows made outside Chat", error);
     });
+    // A catch-up applies a burst of notices; the first rereads at once and the rest fold into one more reread.
+    const refreshReplicated = coalesceRefresh(() => this.refreshFromSync(), (error: unknown) => {
+      console.error("Chat refresh after sync failed", error);
+    });
     void listenSyncApplied((tables) => {
-      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refresh();
+      if (tables.some((table) => CHAT_SYNC_TABLES.includes(table))) refreshReplicated();
       else if (this.owner && this.loaded && tables.includes(CHAT_PROVIDER_STATUS_SYNC_TABLE)) {
         void this.refreshAgents().catch((error: unknown) => {
-          console.error("Chat could not reread agents after a linked desktop shared its providers", error);
+          console.error("Chat could not reread agents after an enrolled desktop shared its providers", error);
         });
       }
     }).catch((error: unknown) => {
@@ -1862,6 +1943,8 @@ export class ChatStore {
     const channels = await chatApi.listChatNavigationChannels();
     if (!isCurrentVault()) return;
     this.channelNavigationController.refreshNavigation(channels);
+    await this.channelNavigationController.refreshArchived();
+    if (!isCurrentVault()) return;
     this.refreshReviewQueue();
     if (this.owner) await this.refreshAgents();
     const channelId = this.selectedChannelId;
@@ -1871,7 +1954,7 @@ export class ChatStore {
       if (channelId !== shownChannelId || shownProjectId === null) return;
       const next = this.initialChannel(shownProjectId);
       if (next) await this.selectChannel(next.id);
-      else this.selectedTarget = null;
+      else this.clearSelection();
       return;
     }
     this.organizationalController.scheduledMessagesVersion += 1;
@@ -1921,6 +2004,7 @@ export class ChatStore {
       if (isCurrentVault()) this.channelNavigationController.upsert(channel);
     } catch (error: unknown) {
       if (chatErrorCode(error) !== "not_found") throw error;
+      if (isCurrentVault()) await this.channelNavigationController.removeDeleted(channelId);
     }
   }
 

@@ -112,6 +112,10 @@ pub struct NoteDataSourceCsvExportRequest {
     pub database_id: Option<String>,
     pub view_id: Option<String>,
     pub scope: Option<String>,
+    /// Names the export writes for the people People values reference. The native layer fills
+    /// it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 #[derive(Clone, Serialize)]
@@ -274,6 +278,10 @@ pub struct NoteDataSourceTableViewUpdate {
     pub filter: Vec<NoteDataSourceTableFilter>,
     pub sorts: Vec<NoteDataSourceTableSort>,
     pub configuration: NoteDataSourceTableConfigurationUpdate,
+    /// Names the returned view sorts, filters, and groups People values by. The native layer
+    /// fills it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -282,6 +290,10 @@ pub struct NoteDataSourceViewWindowRequest {
     pub page_size: Option<i64>,
     pub range_start: Option<String>,
     pub range_end: Option<String>,
+    /// Names sorts and filters read for the people People values reference. The native layer
+    /// fills it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 pub struct NoteDataSourceRowWindow {
@@ -312,6 +324,10 @@ pub struct NoteDataSourceBoardViewUpdate {
     pub filter: Vec<NoteDataSourceTableFilter>,
     pub sorts: Vec<NoteDataSourceTableSort>,
     pub configuration: NoteDataSourceBoardConfigurationUpdate,
+    /// Names the returned view sorts, filters, and groups People values by. The native layer
+    /// fills it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 #[derive(Deserialize)]
@@ -335,6 +351,10 @@ pub struct NoteDataSourceGalleryViewUpdate {
     pub filter: Vec<NoteDataSourceTableFilter>,
     pub sorts: Vec<NoteDataSourceTableSort>,
     pub configuration: NoteDataSourceGalleryConfigurationUpdate,
+    /// Names the returned view sorts, filters, and groups People values by. The native layer
+    /// fills it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 #[derive(Clone, Deserialize)]
@@ -351,6 +371,10 @@ pub struct NoteDataSourceListViewUpdate {
     pub filter: Vec<NoteDataSourceTableFilter>,
     pub sorts: Vec<NoteDataSourceTableSort>,
     pub configuration: NoteDataSourceListConfigurationUpdate,
+    /// Names the returned view sorts, filters, and groups People values by. The native layer
+    /// fills it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 #[derive(Clone, Deserialize)]
@@ -367,6 +391,10 @@ pub struct NoteDataSourceCalendarViewUpdate {
     pub filter: Vec<NoteDataSourceTableFilter>,
     pub sorts: Vec<NoteDataSourceTableSort>,
     pub configuration: NoteDataSourceCalendarConfigurationUpdate,
+    /// Names the returned view sorts, filters, and groups People values by. The native layer
+    /// fills it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 #[derive(Clone, Deserialize)]
@@ -386,6 +414,10 @@ pub struct NoteDataSourceTimelineViewUpdate {
     pub filter: Vec<NoteDataSourceTableFilter>,
     pub sorts: Vec<NoteDataSourceTableSort>,
     pub configuration: NoteDataSourceTimelineConfigurationUpdate,
+    /// Names the returned view sorts, filters, and groups People values by. The native layer
+    /// fills it; the interface never sends it.
+    #[serde(skip)]
+    pub people_names: crate::data_sources::people::PeopleNames,
 }
 
 #[derive(Deserialize)]

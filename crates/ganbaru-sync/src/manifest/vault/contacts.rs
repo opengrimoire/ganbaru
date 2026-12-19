@@ -405,6 +405,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         ],
         assets: &[],
     }],
-    unconverted: &[],
     assets: &[],
 };

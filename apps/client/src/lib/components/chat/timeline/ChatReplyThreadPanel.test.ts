@@ -72,7 +72,10 @@ function message(
     replyThread: null,
     orderKey: `c${String(position).padStart(3, "0")}`,
     awaitingDelivery: false,
+    reactions: [],
+    referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: `2026-08-04T17:0${position}:00.000Z`,
   };
 }
@@ -296,6 +299,9 @@ describe("ChatReplyThreadPanel", () => {
     await tick();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="More Chat actions"]')?.click();
+    // The root message is the reader's own, so More opens its menu and Sent from is one of its entries.
+    await tick();
+    document.body.querySelector<HTMLButtonElement>('[data-message-menu-action="sent-from"]')?.click();
 
     await vi.waitFor(() => {
       expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
@@ -336,6 +342,9 @@ describe("ChatReplyThreadPanel", () => {
     expect(target.querySelector("[data-notice-dismiss]")).toBeNull();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="More Chat actions"]')?.click();
+    // The root message is the reader's own, so More opens its menu and Sent from is one of its entries.
+    await tick();
+    document.body.querySelector<HTMLButtonElement>('[data-message-menu-action="sent-from"]')?.click();
     await vi.waitFor(() => {
       expect(target?.textContent).toContain("Could not read which devices sent this message");
     });
@@ -663,7 +672,7 @@ describe("ChatReplyThreadPanel", () => {
     expect(target.querySelector("[data-run-outcome]")).toBeNull();
   });
 
-  it("shows the state of work another linked device runs and stops it from the thread", async () => {
+  it("shows the state of work another enrolled device runs and stops it from the thread", async () => {
     const remoteWork = {
       id: "assignment:remote",
       replyThreadId: page.thread.id,

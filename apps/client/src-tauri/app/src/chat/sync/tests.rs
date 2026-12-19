@@ -36,13 +36,13 @@ async fn migrated_pool() -> SqlitePool {
 /// device writes concurrently share one key.
 #[test]
 fn chat_derives_sync_keys_with_the_manifest_prefixes() {
-    use ganbaru_chat::conversion;
+    use ganbaru_chat::derived_keys;
     assert_eq!(
-        conversion::MEMBERSHIP_KEY_PREFIX,
+        derived_keys::MEMBERSHIP_KEY_PREFIX,
         chat::MEMBERSHIP_KEY_PREFIX
     );
     assert_eq!(
-        conversion::CHANNEL_MEMBERSHIP_KEY_PREFIX,
+        derived_keys::CHANNEL_MEMBERSHIP_KEY_PREFIX,
         chat::CHANNEL_MEMBERSHIP_KEY_PREFIX
     );
     assert_eq!(
@@ -50,13 +50,14 @@ fn chat_derives_sync_keys_with_the_manifest_prefixes() {
         chat::REPLY_THREAD_KEY_PREFIX
     );
     assert_eq!(
-        conversion::CONVERSATION_CURSOR_KEY_PREFIX,
+        derived_keys::CONVERSATION_CURSOR_KEY_PREFIX,
         chat::CONVERSATION_CURSOR_KEY_PREFIX
     );
     assert_eq!(
-        conversion::REPLY_CURSOR_KEY_PREFIX,
+        derived_keys::REPLY_CURSOR_KEY_PREFIX,
         chat::REPLY_CURSOR_KEY_PREFIX
     );
+    assert_eq!(derived_keys::REACTION_KEY_PREFIX, chat::REACTION_KEY_PREFIX);
 }
 
 #[test]
@@ -231,7 +232,7 @@ async fn seed_applied_attachment_revision(pool: &SqlitePool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "UPDATE sync_apply_state SET applying = 1 WHERE singleton = 1;
          INSERT INTO project_groups (id, name, order_key) VALUES ('group:sync', 'Sync', 'a1');
-         INSERT INTO projects (id, name) VALUES ('project:sync', 'Sync'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project:sync', 'group:sync', 'a1');
+         INSERT INTO projects (id, name) VALUES ('project:sync', 'Sync'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project:sync', 'group:sync', 'a1');
          INSERT INTO project_working_folders
              (id, project_id, display_name, kind, managed_relative_path)
          VALUES ('folder:sync', 'project:sync', 'Sync', 'managed', 'projects/sync');

@@ -27,16 +27,35 @@ pub(super) async fn migrated_memory_pool() -> SqlitePool {
     pool
 }
 
+/// The image value of a project or group that has none.
+pub(super) fn no_image() -> ProjectImage {
+    ProjectImage {
+        path: None,
+        center_x: 5_000,
+        center_y: 5_000,
+        zoom: 10_000,
+        enabled: true,
+    }
+}
+
+/// The icon value of a project or group that has none.
+pub(super) fn no_icon() -> ProjectPictureIcon {
+    ProjectPictureIcon {
+        name: None,
+        enabled: false,
+    }
+}
+
 pub(super) async fn insert_project_graph_fixture(pool: &SqlitePool) {
     sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, order_key)
-         VALUES ('group-a', 'Group A', 'lucide:folder', 'a1')",
+        "INSERT INTO project_groups (id, name, order_key)
+         VALUES ('group-a', 'Group A', 'a1')",
     )
     .execute(pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Project A', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
+        "INSERT INTO projects (id, name) VALUES ('project-a', 'Project A'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
     )
     .execute(pool)
     .await
@@ -142,23 +161,23 @@ pub(super) fn task_update_from_row(task: &ProjectTaskRow) -> ProjectTaskUpdate {
     }
 }
 
-mod assignees;
-mod conversion;
 mod custom_fields;
 mod dependency_cascade;
 mod emojis;
+mod images;
 mod placement;
+mod project_agents;
 mod project_lifecycle;
 mod project_working_folders;
 mod relationships;
 mod reorder;
-mod routine;
 mod structure;
 mod sync_keys;
 mod task_bulk;
 mod task_completion;
 mod task_copy;
 mod task_lifecycle;
+mod task_people;
 mod task_reminders;
 mod task_summaries;
 mod task_views;

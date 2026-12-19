@@ -1038,7 +1038,11 @@ fn row_property_value(
             .and_then(|value| value.get(property_type))
             .cloned()
             .unwrap_or(Value::Null),
-        "multi_select" | "files" | "people" => raw
+        "people" => ganbaru_sync_contracts::notes_people::imported_notes_people(
+            raw.and_then(|value| value.get(property_type))
+                .unwrap_or(&Value::Null),
+        ),
+        "multi_select" | "files" => raw
             .and_then(|value| value.get(property_type))
             .cloned()
             .unwrap_or_else(|| Value::Array(Vec::new())),

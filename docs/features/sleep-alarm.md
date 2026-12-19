@@ -1,12 +1,12 @@
 # Sleep alarm
 
-Sleep alarm is a planned mobile feature for dependable wake-up delivery and an optional transition into the morning diary, Music, and morning distraction rules.
+**Planned.** Sleep alarm is a mobile feature for dependable wake-up delivery. It can lead into the morning diary, Music, and morning distraction rules, each optional.
 
 ## Platform boundary
 
-The alarm belongs on the phone likely to remain near the user overnight. Desktop does not require the user to leave a computer running to provide this feature.
+The alarm belongs on the phone that likely stays near the user overnight. Desktop does not require the user to leave a computer running for this feature.
 
-The Android design requires a native alarm, notification, audio, reboot, permission, and exact-delivery contract before implementation. It remains useful with graceful fallback when exact access is unavailable and never bypasses system silent or Do Not Disturb policy without explicit platform support and user control.
+Before implementation, the Android design needs a native contract for alarm, notification, audio, reboot, permission, and exact delivery. The feature stays useful with graceful fallback when exact alarm access is unavailable. It never bypasses system silent or Do Not Disturb policy without explicit platform support and user control.
 
 ## Morning flow
 
@@ -16,23 +16,23 @@ The Android design requires a native alarm, notification, audio, reboot, permiss
 4. An optional wake-up [Music](music/README.md) assignment can start.
 5. Planned [morning distraction rules](distractions/rules-and-activation.md) can activate.
 
-Every follow-up is separately configurable. Dismissing an alarm does not force diary disclosure, Music, or blocker activation that the user did not enable.
+Each follow-up has its own setting. Dismissing an alarm never forces diary disclosure, Music, or blocker activation that the user did not enable.
 
 ## Evening flow
 
-Setting the next alarm can offer the optional evening diary and a neutral wind-down review. The alarm remains saved even if the diary is skipped.
+Setting the next alarm can offer the optional evening diary and a neutral wind-down review. The alarm stays saved even if the user skips the diary.
 
 ## Sleep-window estimate
 
-Alarm configuration time is not bedtime and must not be labeled sleep duration. The feature can record:
+Alarm configuration time is not bedtime and must not carry a sleep duration label. The feature can record:
 
 - Explicit intended bedtime or sleep-window start.
 - Alarm time.
 - Snooze and dismissal time.
 - Optional user correction and self-reported sleep quality.
 
-The interval from intended bedtime to dismissal is a rough sleep-window estimate, not measured sleep. It does not know sleep onset, wake periods, or sleep quality. UI and AI context must preserve that distinction.
+The interval from intended bedtime to dismissal is a rough sleep-window estimate, not measured sleep. It does not know sleep onset, wake periods, or sleep quality. UI and AI context must keep that distinction.
 
 ## Privacy
 
-Sleep intent and diary data remain private personal information. Project participants, reports, channels, and agents do not receive it through project access. An explicit personal planning action can use a coarse derived capacity signal after showing what will be shared with the selected provider.
+Sleep intent and diary data are private personal information. Project participants, reports, channels, and agents never receive them through project access. An explicit personal planning action can use a coarse derived capacity signal after it shows what goes to the selected provider.

@@ -8,13 +8,24 @@ import {
   listenWindowSync,
 } from "$lib/windows/sync-transport";
 import { listenSyncApplied } from "$lib/api/sync";
-import { invalidateQuickNotesInitialSnapshot } from "$lib/quick-notes/initial-snapshot";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
+import {
+  invalidateQuickNotesInitialSnapshot,
+  patchQuickNotesInitialSnapshot,
+  type QuickNotesResidentPatch,
+} from "$lib/quick-notes/initial-snapshot";
 
 const QUICK_NOTES_SYNC_EVENT = "quick-notes-window-sync";
 /** Replicated table of the notes themselves. */
 export const QUICK_NOTES_TABLE = "quick_notes";
 /** Replicated tables whose changes refresh Quick notes. */
-export const QUICK_NOTES_TABLES: ReadonlySet<string> = new Set([QUICK_NOTES_TABLE, "quick_note_tags", "quick_note_images"]);
+export const QUICK_NOTES_TABLES: ReadonlySet<string> = new Set([
+  QUICK_NOTES_TABLE,
+  "quick_note_tags",
+  "quick_note_images",
+  "quick_note_checklist_items",
+  "quick_note_reminders",
+]);
 
 interface QuickNotesSyncPayload {
   kind: "data-changed";
@@ -35,8 +46,15 @@ export function onLocalQuickNotesChange(onChange: () => void): () => void {
   };
 }
 
-export function publishQuickNotesChanged(): void {
-  invalidateQuickNotesInitialSnapshot();
+/**
+ * Tells this window's listeners and the other windows that Quick notes changed.
+ *
+ * @param patch - The saved change, when it keeps every note in its place, so resident views take it without a read;
+ *   without one they are dropped and read again.
+ */
+export function publishQuickNotesChanged(patch?: QuickNotesResidentPatch): void {
+  if (patch) patchQuickNotesInitialSnapshot(patch);
+  else invalidateQuickNotesInitialSnapshot();
   for (const listener of localChangeListeners) listener();
   void emitWindowSync(
     QUICK_NOTES_SYNC_EVENT,
@@ -49,7 +67,7 @@ export function touchesQuickNotes(tables: readonly string[]): boolean {
   return tables.some((table) => QUICK_NOTES_TABLES.has(table));
 }
 
-/** Runs `onChange` after another window or a linked device changes Quick notes. */
+/** Runs `onChange` after another window or an enrolled device changes Quick notes. */
 export async function listenForQuickNotesChanges(onChange: () => void): Promise<() => void> {
   const changed = (): void => {
     invalidateQuickNotesInitialSnapshot();
@@ -60,9 +78,13 @@ export async function listenForQuickNotesChanges(onChange: () => void): Promise<
     if (!isWindowSyncEnvelope(envelope, isPayload) || !isForeignWindowSyncEnvelope(envelope)) return;
     changed();
   });
+  // A catch-up applies a burst of notices; the first reloads at once and the rest fold into one more reload.
+  const replicated = coalesceRefresh(changed, (error: unknown) => {
+    console.warn("Quick notes reload after sync failed", error);
+  });
   try {
     const stopReplicated = await listenSyncApplied((tables) => {
-      if (touchesQuickNotes(tables)) changed();
+      if (touchesQuickNotes(tables)) replicated();
     });
     return () => {
       stopWindows();

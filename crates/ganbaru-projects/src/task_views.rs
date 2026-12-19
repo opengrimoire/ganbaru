@@ -1,12 +1,18 @@
-use super::custom_fields::SELECTED_OPTIONS_SQL;
+mod dashboard;
+
+use super::custom_fields::{CUSTOM_FIELD_VALUES_SQL, SELECTED_OPTIONS_SQL};
 use super::models::*;
 use super::mutations::ensure_project_exists_in_pool;
 use super::task_completion::task_completed_at_sql;
 use super::validation::{require_non_empty, sql_like_contains_pattern, validate_enum};
+use dashboard::{dashboard_aggregates, dashboard_task_summaries};
 
-const LIST_PAGE_SIZE_MAX: i64 = 100;
+/// Most List rows one read returns. A reload of the loaded range reads up to this many rows at once, so it matches
+/// the frontend range bound.
+const LIST_PAGE_SIZE_MAX: i64 = 2_000;
 const KANBAN_COLUMN_PAGE_SIZE_MAX: i64 = 50;
-const DASHBOARD_SAMPLE_SIZE: i64 = 30;
+/// Largest distance from UTC, in minutes, a local time can have.
+const UTC_OFFSET_MINUTES_MAX: i32 = 18 * 60;
 const GANTT_LAYOUT_TASK_LIMIT: i64 = 10_000;
 
 const SUMMARY_SELECT: &str = concat!(
@@ -23,7 +29,8 @@ const SUMMARY_SELECT: &str = concat!(
 const SCALAR_VALUE_EXISTS: &str = "SELECT 1 FROM project_custom_field_values fv
      WHERE (fv.text_value IS NOT NULL OR fv.number_value IS NOT NULL
             OR fv.date_value IS NOT NULL OR fv.checkbox_value IS NOT NULL
-            OR fv.person_id IS NOT NULL)
+            OR EXISTS(SELECT 1 FROM project_custom_field_person_values pv
+                      WHERE pv.value_key = fv.sync_key))
        AND fv.task_id = t.id AND fv.field_id = ";
 /// Prefix of a subquery that finds a selected option of task `t`, read through its value row and ignoring an
 /// option of another field; the caller binds the field id.
@@ -42,6 +49,9 @@ fn validate_task_view_request(request: &ProjectTaskViewRequest) -> Result<(), St
     require_non_empty(request.project_id.trim(), "project_id")?;
     if request.page_size <= 0 {
         return Err("page_size must be positive".to_string());
+    }
+    if request.utc_offset_minutes.abs() > UTC_OFFSET_MINUTES_MAX {
+        return Err("utc_offset_minutes is out of range".to_string());
     }
     validate_enum(
         request.status_filter.as_str(),
@@ -117,6 +127,37 @@ fn validate_task_view_request(request: &ProjectTaskViewRequest) -> Result<(), St
     }
     if request.candidate_event_ids.len() > 2_000 {
         return Err("candidate_event_ids exceeds 2000 entries".to_string());
+    }
+    validate_dashboard_slices(&request.dashboard_slices)?;
+    Ok(())
+}
+
+fn validate_dashboard_slices(slices: &ProjectDashboardSlices) -> Result<(), String> {
+    let values = [
+        &slices.status_id,
+        &slices.priority,
+        &slices.assignee,
+        &slices.tag_id,
+        &slices.task_type,
+    ];
+    if values
+        .iter()
+        .any(|value| value.as_deref().is_some_and(|value| value.len() > 200))
+    {
+        return Err("dashboard slice exceeds 200 characters".to_string());
+    }
+    if let Some(status_id) = slices.status_id.as_deref() {
+        require_non_empty(status_id.trim(), "dashboard status slice")?;
+    }
+    if let Some(priority) = slices.priority.as_deref() {
+        require_non_empty(priority.trim(), "dashboard priority slice")?;
+    }
+    if let Some(task_type) = slices.task_type.as_deref() {
+        validate_enum(
+            task_type,
+            "dashboard type slice",
+            &["task", "milestone", "bug", "habit"],
+        )?;
     }
     Ok(())
 }
@@ -401,7 +442,7 @@ fn push_order(
 
 /// Preserve numeric ordering and use option names when sorting a custom property.
 fn push_custom_column_sort(query: &mut sqlx::QueryBuilder<sqlx::Sqlite>, field_id: &str) {
-    query.push("COALESCE((SELECT COALESCE(fv.number_value, fv.checkbox_value, NULLIF(fv.date_value, ''), NULLIF(LOWER(fv.text_value), ''), fv.person_id) FROM project_custom_field_values fv WHERE fv.task_id = t.id AND fv.field_id = ")
+    query.push("COALESCE((SELECT COALESCE(fv.number_value, fv.checkbox_value, NULLIF(fv.date_value, ''), NULLIF(LOWER(fv.text_value), ''), (SELECT LOWER(COALESCE(pv.name, pv.person_id, pv.agent_id)) FROM project_custom_field_person_values pv WHERE pv.value_key = fv.sync_key ORDER BY pv.ordinal LIMIT 1)) FROM project_custom_field_values fv WHERE fv.task_id = t.id AND fv.field_id = ")
         .push_bind(field_id)
         .push(" LIMIT 1), (SELECT GROUP_CONCAT(name, ', ') FROM (SELECT LOWER(o.name) AS name FROM project_custom_field_values ov JOIN project_custom_field_option_values sel ON sel.value_key = ov.sync_key JOIN project_custom_field_options o ON o.id = sel.option_id AND o.field_id = ov.field_id WHERE ov.task_id = t.id AND ov.field_id = ")
         .push_bind(field_id).push(" ORDER BY o.order_key, o.id)))");
@@ -481,28 +522,28 @@ async fn load_summary_page(
         .map_err(|e| format!("load project task view page: {e}"))
 }
 
-/// The assignees of tasks `task_ids`, grouped by task and oldest first within each, so every read lists a task's
-/// assignees in the same order.
-async fn load_assignees_for_task_ids(
+/// The people of every role on tasks `task_ids`, grouped by task and oldest first within each, so
+/// every read lists a task's people in the same order.
+async fn load_people_for_task_ids(
     pool: &sqlx::SqlitePool,
     task_ids: &[String],
-) -> Result<Vec<ProjectTaskAssigneeRow>, String> {
+) -> Result<Vec<ProjectTaskPersonRow>, String> {
     if task_ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT task_id, person_id, created_at FROM project_task_assignees WHERE task_id IN (",
+        "SELECT task_id, role, participant_id, created_at FROM project_task_people WHERE task_id IN (",
     );
     let mut separated = query.separated(", ");
     for task_id in task_ids {
         separated.push_bind(task_id);
     }
-    separated.push_unseparated(") ORDER BY task_id, created_at, person_id");
+    separated.push_unseparated(") ORDER BY task_id, created_at, role, participant_id");
     query
-        .build_query_as::<ProjectTaskAssigneeRow>()
+        .build_query_as::<ProjectTaskPersonRow>()
         .fetch_all(pool)
         .await
-        .map_err(|e| format!("load project task assignees: {e}"))
+        .map_err(|e| format!("load project task people: {e}"))
 }
 
 async fn load_rows_for_task_ids<T>(
@@ -543,14 +584,9 @@ async fn attach_window_relationships(
         &task_ids,
     )
     .await?;
-    page.task_assignees = load_assignees_for_task_ids(pool, &task_ids).await?;
-    page.custom_field_values = load_rows_for_task_ids(
-        pool,
-        "SELECT * FROM project_custom_field_values",
-        "task_id",
-        &task_ids,
-    )
-    .await?;
+    page.task_people = load_people_for_task_ids(pool, &task_ids).await?;
+    page.custom_field_values =
+        load_rows_for_task_ids(pool, CUSTOM_FIELD_VALUES_SQL, "value.task_id", &task_ids).await?;
     page.custom_field_option_values =
         load_rows_for_task_ids(pool, SELECTED_OPTIONS_SQL, "value.task_id", &task_ids).await?;
     if !task_ids.is_empty() {
@@ -587,51 +623,6 @@ async fn attach_window_relationships(
     Ok(())
 }
 
-async fn dashboard_aggregates(
-    pool: &sqlx::SqlitePool,
-    request: &ProjectTaskViewRequest,
-) -> Result<ProjectDashboardTaskAggregates, String> {
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut query, request, None);
-    query.push(
-        " SELECT
-            COUNT(*) AS total,
-            COALESCE(SUM(CASE WHEN s.terminal <> 0 THEN 1 ELSE 0 END), 0) AS completed,
-            COALESCE(SUM(CASE WHEN s.terminal = 0 THEN COALESCE(m.estimate_minutes, 0) ELSE 0 END), 0) AS open_estimate_minutes,
-            COALESCE(SUM(CASE WHEN s.category = 'blocked' OR TRIM(COALESCE(m.blocker_reason, '')) <> '' OR EXISTS(SELECT 1 FROM project_task_dependencies d WHERE d.blocked_task_id = m.id) THEN 1 ELSE 0 END), 0) AS blocked,
-            COALESCE(SUM(CASE WHEN s.terminal = 0 AND m.due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
-            COALESCE(SUM(CASE WHEN s.terminal = 0 AND m.due_date IS NOT NULL AND NOT EXISTS(SELECT 1 FROM project_task_event_links el WHERE el.task_id = m.id AND el.link_kind = 'scheduled') THEN 1 ELSE 0 END), 0) AS unscheduled_due,
-            COALESCE(SUM(CASE WHEN s.terminal = 0 AND m.estimate_minutes IS NULL THEN 1 ELSE 0 END), 0) AS missing_estimate
-          FROM matched m JOIN project_statuses s ON s.id = m.status_id",
-    );
-    let row: (i64, i64, i64, i64, i64, i64, i64) = query
-        .build_query_as()
-        .bind(&request.today)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| format!("load project dashboard aggregates: {e}"))?;
-    let mut status_query = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
-    push_filtered_cte(&mut status_query, request, None);
-    status_query.push(" SELECT status_id, COUNT(*) FROM matched GROUP BY status_id");
-    let status_counts = status_query
-        .build_query_as::<(String, i64)>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("load project dashboard status counts: {e}"))?
-        .into_iter()
-        .collect();
-    Ok(ProjectDashboardTaskAggregates {
-        total: row.0,
-        completed: row.1,
-        open_estimate_minutes: row.2,
-        blocked: row.3,
-        overdue: row.4,
-        unscheduled_due: row.5,
-        missing_estimate: row.6,
-        status_counts,
-    })
-}
-
 /// Complete-result counts and numeric reductions for built-in list columns.
 #[derive(sqlx::FromRow)]
 struct ListColumnAggregateRow {
@@ -647,6 +638,7 @@ struct ListColumnAggregateRow {
     scheduled_filled: i64,
     dependencies_filled: i64,
     assignee_filled: i64,
+    reviewer_filled: i64,
 }
 
 /// Complete-result reductions for one custom field, including empty filtered results.
@@ -671,7 +663,8 @@ async fn list_column_calculations(
         COUNT(estimate_minutes) AS estimate_filled, CAST(SUM(estimate_minutes) AS REAL) AS estimate_sum, CAST(AVG(estimate_minutes) AS REAL) AS estimate_average, CAST(MIN(estimate_minutes) AS REAL) AS estimate_minimum, CAST(MAX(estimate_minutes) AS REAL) AS estimate_maximum,
         COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_event_links el WHERE el.task_id = matched.id AND el.link_kind = 'scheduled')), 0) AS scheduled_filled,
         COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_dependencies d WHERE d.blocking_task_id = matched.id OR d.blocked_task_id = matched.id)), 0) AS dependencies_filled,
-        COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_assignees a WHERE a.task_id = matched.id)), 0) AS assignee_filled
+        COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_people a WHERE a.task_id = matched.id AND a.role = 'assignee')), 0) AS assignee_filled,
+        COALESCE(SUM(EXISTS(SELECT 1 FROM project_task_people r WHERE r.task_id = matched.id AND r.role = 'reviewer')), 0) AS reviewer_filled
         FROM matched");
     let row = query
         .build_query_as::<ListColumnAggregateRow>()
@@ -689,7 +682,7 @@ async fn list_column_calculations(
         ("scheduled", row.scheduled_filled),
         ("dependencies", row.dependencies_filled),
         ("assignee", row.assignee_filled),
-        ("reviewer", row.total),
+        ("reviewer", row.reviewer_filled),
     ] {
         let numeric = column == "estimate";
         result.push(ProjectTaskColumnCalculations {
@@ -705,7 +698,8 @@ async fn list_column_calculations(
     let mut fields = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
     push_filtered_cte(&mut fields, request, None);
     fields.push(" SELECT f.id AS field_id,
-        COUNT(DISTINCT CASE WHEN v.number_value IS NOT NULL OR v.checkbox_value IS NOT NULL OR v.person_id IS NOT NULL
+        COUNT(DISTINCT CASE WHEN v.number_value IS NOT NULL OR v.checkbox_value IS NOT NULL
+          OR EXISTS(SELECT 1 FROM project_custom_field_person_values pv WHERE pv.value_key = v.sync_key)
           OR NULLIF(TRIM(v.text_value), '') IS NOT NULL OR NULLIF(TRIM(v.date_value), '') IS NOT NULL
           OR EXISTS(SELECT 1 FROM project_custom_field_option_values sel
                     JOIN project_custom_field_options oo ON oo.id = sel.option_id AND oo.field_id = f.id
@@ -766,7 +760,7 @@ pub async fn load_task_view(
         column_calculations: Vec::new(),
         matched_event_ids: Vec::new(),
         task_tag_links: Vec::new(),
-        task_assignees: Vec::new(),
+        task_people: Vec::new(),
         custom_field_values: Vec::new(),
         custom_field_option_values: Vec::new(),
         dependencies: Vec::new(),
@@ -852,11 +846,9 @@ pub async fn load_task_view(
             }
         }
         ProjectViewId::Dashboard => {
-            let mut rows =
-                load_summary_page(pool, &request, None, None, DASHBOARD_SAMPLE_SIZE, false).await?;
-            rows.truncate(DASHBOARD_SAMPLE_SIZE as usize);
-            page.tasks = rows;
-            page.aggregates = Some(dashboard_aggregates(pool, &request).await?);
+            let aggregates = dashboard_aggregates(pool, &request).await?;
+            page.tasks = dashboard_task_summaries(pool, &request.project_id, &aggregates).await?;
+            page.aggregates = Some(aggregates);
         }
         ProjectViewId::Gantt => {
             let mut gantt_request = request.clone();
@@ -896,6 +888,17 @@ pub async fn load_task_view(
     Ok(page)
 }
 
+/// The tasks a task detail shows beside the task: itself, its parent, its subtasks, and both ends of its
+/// dependencies. Each id set is an indexed lookup, so the read does not grow with the project. It binds the project,
+/// the task, its parent, and the task three more times. The unary plus keeps the planner on the id lookups rather
+/// than a project index.
+pub(crate) const RELATED_TASKS_FILTER: &str = "+t.project_id = ? AND t.id IN (
+       SELECT ? UNION SELECT ?
+       UNION SELECT child.id FROM project_tasks child WHERE child.parent_task_id = ?
+       UNION SELECT d.blocked_task_id FROM project_task_dependencies d WHERE d.blocking_task_id = ?
+       UNION SELECT d.blocking_task_id FROM project_task_dependencies d WHERE d.blocked_task_id = ?
+     ) ORDER BY t.section_order_key, t.created_at LIMIT 200";
+
 pub async fn load_task_detail(
     pool: &sqlx::SqlitePool,
     task_id: &str,
@@ -909,18 +912,12 @@ pub async fn load_task_detail(
         .ok_or_else(|| "project task not found".to_string())?;
     let project_id = task.project_id.clone();
     let related_tasks = sqlx::query_as::<_, ProjectTaskSummaryRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {SUMMARY_SELECT} FROM project_tasks t
-         WHERE t.project_id = ? AND (
-           t.id = ? OR t.parent_task_id = ? OR t.id = ?
-           OR EXISTS(SELECT 1 FROM project_task_dependencies d
-                     WHERE (d.blocking_task_id = ? AND d.blocked_task_id = t.id)
-                        OR (d.blocked_task_id = ? AND d.blocking_task_id = t.id))
-         ) ORDER BY t.section_order_key, t.created_at LIMIT 200"
+        "SELECT {SUMMARY_SELECT} FROM project_tasks t WHERE {RELATED_TASKS_FILTER}"
     )))
     .bind(&project_id)
     .bind(task_id.trim())
-    .bind(task_id.trim())
     .bind(task.parent_task_id.as_deref().unwrap_or("\0"))
+    .bind(task_id.trim())
     .bind(task_id.trim())
     .bind(task_id.trim())
     .fetch_all(pool)
@@ -948,7 +945,7 @@ pub async fn load_task_detail(
         &task_ids,
     )
     .await?;
-    let task_assignees = load_assignees_for_task_ids(pool, &task_ids).await?;
+    let task_people = load_people_for_task_ids(pool, &task_ids).await?;
     let custom_fields = sqlx::query_as::<_, ProjectCustomFieldRow>(
         "SELECT * FROM project_custom_fields WHERE project_id = ? ORDER BY order_key, id",
     )
@@ -965,13 +962,8 @@ pub async fn load_task_detail(
     .fetch_all(pool)
     .await
     .map_err(|e| format!("load project task detail custom field options: {e}"))?;
-    let custom_field_values = load_rows_for_task_ids(
-        pool,
-        "SELECT * FROM project_custom_field_values",
-        "task_id",
-        &task_ids,
-    )
-    .await?;
+    let custom_field_values =
+        load_rows_for_task_ids(pool, CUSTOM_FIELD_VALUES_SQL, "value.task_id", &task_ids).await?;
     let custom_field_option_values =
         load_rows_for_task_ids(pool, SELECTED_OPTIONS_SQL, "value.task_id", &task_ids).await?;
     let dependencies = sqlx::query_as::<_, ProjectTaskDependencyRow>(
@@ -1004,7 +996,7 @@ pub async fn load_task_detail(
         checklist_items,
         tags,
         task_tag_links,
-        task_assignees,
+        task_people,
         custom_fields,
         custom_field_options,
         custom_field_values,

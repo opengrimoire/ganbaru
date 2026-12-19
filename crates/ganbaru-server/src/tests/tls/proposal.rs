@@ -3,12 +3,12 @@
 use super::super::proposal::lane_proposal;
 use super::{Client, access, admin, issue_token, refusal, space_id, start_relay};
 use crate::server::ConnectionLimits;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_PROPOSAL_DEPOSIT_DOMAIN, RELAY_PROPOSAL_PULL_DOMAIN, RelayAdminProof, RelayRefusalCode,
     RelayRequest, RelayResponse, encode_relay_bytes,
 };
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
-use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
 use std::time::Duration;
 
 fn proof(signer: &AdminKeyPair, domain: &[u8], payload: &[u8]) -> RelayAdminProof {

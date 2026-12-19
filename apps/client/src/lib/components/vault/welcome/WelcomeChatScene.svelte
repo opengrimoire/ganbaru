@@ -1,8 +1,9 @@
 <script lang="ts" module>
+  import { WELCOME_MIN_CANVAS_W } from "$lib/vault/welcome-canvas";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
 
   /** Canvas geometry in logical pixels: a width and a height the room chooses between these bounds. */
-  const MIN_CANVAS_W = BUILD_PLATFORM_PROFILE.shell === "mobile" ? 360 : 480;
+  const MIN_CANVAS_W = BUILD_PLATFORM_PROFILE.shell === "mobile" ? WELCOME_MIN_CANVAS_W : 480;
   const MAX_CANVAS_W = 920;
   const MIN_CANVAS_H = 470;
   const MAX_CANVAS_H = 650;
@@ -20,12 +21,10 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock3 from "@lucide/svelte/icons/clock-3";
-  import Feather from "@lucide/svelte/icons/feather";
   import FileText from "@lucide/svelte/icons/file-text";
   import Folder from "@lucide/svelte/icons/folder";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Hash from "@lucide/svelte/icons/hash";
-  import Heart from "@lucide/svelte/icons/heart";
   import MessageCircle from "@lucide/svelte/icons/message-circle";
   import MessageSquareShare from "@lucide/svelte/icons/message-square-share";
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
@@ -36,6 +35,7 @@
   import Search from "@lucide/svelte/icons/search";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import Smile from "@lucide/svelte/icons/smile";
+  import UserRound from "@lucide/svelte/icons/user-round";
   import Square from "@lucide/svelte/icons/square";
   import SquareArrowOutUpRight from "@lucide/svelte/icons/square-arrow-out-up-right";
   import X from "@lucide/svelte/icons/x";
@@ -43,12 +43,15 @@
   import { REPLY_THREAD_SHEET_PEEK_RATIO } from "$lib/components/chat/timeline/reply-thread-sheet";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
   import LocalPersonAvatar from "$lib/components/contacts/LocalPersonAvatar.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
+  import { COMPACT_IDENTITY_AVATAR_SIZE } from "$lib/icon-sizing";
+  import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import WelcomeCursor from "$lib/components/vault/welcome/WelcomeCursor.svelte";
+  import WelcomePhoneBottomBar, { WELCOME_PHONE_BOTTOM_BAR_H } from "$lib/components/vault/welcome/WelcomePhoneBottomBar.svelte";
   import WelcomePhoneTopBar from "$lib/components/vault/welcome/WelcomePhoneTopBar.svelte";
   import WelcomeTitleBar, { type WelcomeTitleTab } from "$lib/components/vault/welcome/WelcomeTitleBar.svelte";
-  import WelcomeTouch from "$lib/components/vault/welcome/WelcomeTouch.svelte";
   import { formatDateTime, formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -56,6 +59,8 @@
   import {
     CHAT_BEATS,
     CHAT_CURSOR,
+    CHAT_PICK_TARGET,
+    CHAT_TOUCH,
     CHAT_SCENE_AGENTS,
     CHAT_SCENE_MENTIONED,
     CHAT_SCENE_WORKED_SECONDS,
@@ -75,7 +80,6 @@
     chatStreamedReply,
     chatThinkingShown,
     chatThreadShown,
-    chatTouches,
     chatWorking,
     type ChatSceneAgent,
   } from "$lib/vault/welcome-chat-scene";
@@ -99,19 +103,19 @@
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
   const TOP_BAR_H = mobileShell ? 48 : 36;
+  /** The phone's bottom bar, which desktop does not draw. */
+  const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
   /** The workspace header and the desktop thread header, as `--toolbar-h` sizes them on each shell. */
   const HEADER_H = mobileShell ? 56 : 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
-  /** The title bar's tabs: the Calendar, and the Novel project's, which is showing. */
-  const TITLE_TABS: readonly WelcomeTitleTab[] = [{ kind: "calendar", active: false }, { kind: "chat", active: true }];
   /** The header's identity icons, as the breadcrumb draws them, and the phone header's icons. */
   const IDENTITY_ICON_SIZE = 14;
   const IDENTITY_ICON_STROKE_WIDTH = 1.5;
-  const MOBILE_ICON_SIZE = 16;
-  const MOBILE_ICON_STROKE_WIDTH = 1.75;
-  /** The members trigger's avatars, as the header stacks them. */
-  const MEMBER_AVATAR_SIZE = 18;
+  const MOBILE_ICON_SIZE = 20;
+  const MOBILE_ICON_STROKE_WIDTH = 1.5;
+  /** The members trigger icon, as the header draws it. */
+  const MEMBERS_ICON_SIZE = mobileShell ? MOBILE_ICON_SIZE : 16;
   /** A message's avatar, a reference picker row's, and a reply strip's, as Chat draws them. */
   const MESSAGE_AVATAR_SIZE = 34;
   const PICKER_AVATAR_SIZE = 28;
@@ -142,10 +146,12 @@
   const userName = $derived(preferences.profileDisplayName.trim() || t("chat.timeline.you"));
   const projectName = $derived(t("vaultSetup.projects.project"));
   const channelName = $derived(t("vaultSetup.chat.channel"));
+  /** The title bar's tabs: the Calendar, and the Novel project's channel, which is showing. */
+  const titleTabs = $derived<readonly WelcomeTitleTab[]>([{ place: null, active: false }, { place: channelName, active: true }]);
   const question = $derived(t("vaultSetup.chat.prompt"));
   const reply = $derived(t("vaultSetup.chat.reply"));
   const chapterPath = $derived(t("vaultSetup.chat.chapterPath"));
-  const searchQuery = $derived(t("vaultSetup.notes.characters.mateo"));
+  const searchQuery = $derived(t("vaultSetup.chat.searchQuery"));
   const mention = `@${CHAT_SCENE_MENTIONED.name}`;
   const agentRoles = $derived<Readonly<Record<ChatSceneAgent["key"], string>>>({
     opus: t("vaultSetup.chat.roles.claude"),
@@ -169,7 +175,6 @@
   const folded = $derived(chatStepsFolded(elapsed));
   const streamed = $derived(chatStreamedReply(elapsed, reply));
   const shimmer = $derived(chatShimmerPosition(elapsed, chatActiveSince(elapsed)));
-  const touches = $derived(chatTouches(elapsed));
   const sendPress = $derived(filmTap(elapsed, CHAT_BEATS.sendTap));
   /** A phone taps Opus in the picker; the desktop accepts it with Enter, so nothing presses there. */
   const pickPress = $derived(mobileShell ? filmTap(elapsed, CHAT_BEATS.pick) : 0);
@@ -182,7 +187,7 @@
   const threadPresentation = $derived(
     chatLayoutDecision({
       containerWidth: canvasW,
-      containerHeight: canvasH - TOP_BAR_H,
+      containerHeight: canvasH - TOP_BAR_H - BOTTOM_BAR_H,
       fontScale: 1,
       railOpen: false,
       inspectorOpen: false,
@@ -204,7 +209,7 @@
   /** The picker's rows: the channel's agents, then the project's working folder, narrowed by the typed query. */
   const pickerAgents = $derived(narrowed ? [CHAT_SCENE_MENTIONED] : CHAT_SCENE_AGENTS);
 
-  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone has touches and no hover. */
+  /** Whether the desktop pointer has left the canvas, where it hovers the named parts under it. A phone's touch hovers nothing. */
   const cursorAway = $derived(welcomeCursorFrame(CHAT_CURSOR, elapsed).away);
   let cursorPoint = $state<WelcomeCursorPoint | null>(null);
   let hover = $state<readonly string[]>(WELCOME_NO_HOVER);
@@ -245,6 +250,13 @@
 </script>
 
 <!-- An activity line of the turn: its icon, then its text, which shimmers while the step runs. -->
+{#snippet membersIcon()}
+  <span class="members-icon">
+    <UserRound size={MEMBERS_ICON_SIZE} strokeWidth={1.5} />
+    <span class="members-count tabular-nums">{formatNumber(localization.locale, CHAT_SCENE_AGENTS.length + 1)}</span>
+  </span>
+{/snippet}
+
 {#snippet step(icon: typeof FileText, text: string, active: boolean)}
   {@const Icon = icon}
   <span class={cn("process-step", active && "active")}>
@@ -292,7 +304,6 @@
         style={pressStyle(press, hasContent && hovered(`${prefix}:send`))}
       >
         <ArrowUp size={16} />
-        {#if mobileShell && !inThread}<WelcomeTouch opacity={touches.send} />{/if}
       </span>
     {/if}
   </div>
@@ -367,11 +378,11 @@
     style:height={`${canvasH}px`}
   >
     {#if mobileShell}
-      <!-- The phone's top bar, with the Novel project's context switcher. -->
-      <WelcomePhoneTopBar height={TOP_BAR_H} identity="project" />
+      <!-- The phone's top bar, with the Novel project's context switcher and the channel in the address. -->
+      <WelcomePhoneTopBar height={TOP_BAR_H} place={`#${channelName}`} />
     {:else}
       <!-- The title bar's tabs, with the project's Chat showing, and its utilities. -->
-      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={TITLE_TABS} />
+      <WelcomeTitleBar height={TOP_BAR_H} endPadding={TITLE_BAR_END_PX} tabs={titleTabs} />
     {/if}
 
     <div class="relative flex min-h-0 flex-1">
@@ -386,20 +397,17 @@
             <span class="flex h-12 w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground">
               <PanelLeft size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} />
             </span>
-            <span class="flex h-12 min-w-0 flex-1 items-center gap-1.5 px-1.5 text-foreground">
-              <Hash size={MOBILE_ICON_SIZE} strokeWidth={MOBILE_ICON_STROKE_WIDTH} class="shrink-0" />
-              <span class="min-w-0 truncate text-xs font-medium">{channelName}</span>
-            </span>
-            <span class="members"><span class="members-stack"><LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />{#each CHAT_SCENE_AGENTS as agent (agent.key)}<ChatModelAvatar familyId={agent.familyId} label={agent.name} size={MEMBER_AVATAR_SIZE} />{/each}</span><span class="members-count tabular-nums">{formatNumber(localization.locale, CHAT_SCENE_AGENTS.length + 1)}</span></span>
+            <span class="min-w-0 flex-1"></span>
+            <span class="members mobile">{@render membersIcon()}</span>
           {:else}
             <span class="flex h-7 min-w-0 items-center gap-0.5 overflow-hidden text-identity font-medium">
               <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:group") && "bg-accent")} data-scene-hover="crumb:group">
-                <Heart size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+                <ProjectAvatar place={{ name: t("vaultSetup.film.personalGroup"), color: WELCOME_PLACE_COLORS.personal }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
                 <span class="truncate">{t("vaultSetup.film.personalGroup")}</span>
               </span>
               <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
               <span class={cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5", hovered("crumb:project") && "bg-accent")} data-scene-hover="crumb:project">
-                <Feather size={IDENTITY_ICON_SIZE} strokeWidth={IDENTITY_ICON_STROKE_WIDTH} class="shrink-0" />
+                <ProjectAvatar place={{ name: projectName, color: WELCOME_PLACE_COLORS.novel }} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
                 <span class="truncate">{projectName}</span>
               </span>
               <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
@@ -412,11 +420,7 @@
             <span class="flex-1"></span>
             <span class={cn("header-button", hovered("folder") && "hovered")} data-scene-hover="folder"><FolderOpen size={HEADER_ACTION_ICON_SIZE} /></span>
             <span class={cn("members h-7 rounded-md", hovered("members") && "hovered")} data-scene-hover="members">
-              <span class="members-stack">
-                <LocalPersonAvatar size={MEMBER_AVATAR_SIZE} />
-                {#each CHAT_SCENE_AGENTS as agent (agent.key)}<ChatModelAvatar familyId={agent.familyId} label={agent.name} size={MEMBER_AVATAR_SIZE} />{/each}
-              </span>
-              <span class="members-count tabular-nums">{formatNumber(localization.locale, CHAT_SCENE_AGENTS.length + 1)}</span>
+              {@render membersIcon()}
             </span>
           {/if}
         </div>
@@ -440,7 +444,6 @@
                     <div class={cn("organizational-editor", draftEmpty && "empty")} data-placeholder={t("chat.organization.messageChannel")}>
                       {#if draft.mention}<span class="reference-atom">{mention}</span>{" "}{draft.text}{:else}{draft.query}{/if}{#if caretOn}<WelcomeCaret />{/if}
                     </div>
-                    {#if mobileShell}<WelcomeTouch opacity={touches.editor} />{/if}
                   </div>
 
                   {#if pickerShown > 0}
@@ -450,6 +453,7 @@
                         <div class="picker-group menu-label">{t("chat.organization.channelParticipants")}</div>
                         {#each pickerAgents as agent (agent.key)}
                           <span
+                            data-cursor={agent.key === CHAT_SCENE_MENTIONED.key ? CHAT_PICK_TARGET : undefined}
                             class="menu-item"
                             data-highlighted={highlightedAgent === agent.key ? "" : undefined}
                             data-scene-hover={`pick:${agent.key}`}
@@ -457,7 +461,6 @@
                           >
                             <span class="candidate-icon"><ChatModelAvatar familyId={agent.familyId} label={agent.name} size={PICKER_AVATAR_SIZE} /></span>
                             <span class="candidate-copy"><strong>{agent.name}</strong><small>{agentRoles[agent.key]}</small></span>
-                            {#if mobileShell && agent.key === CHAT_SCENE_MENTIONED.key}<WelcomeTouch opacity={touches.pick} />{/if}
                           </span>
                         {/each}
                         {#if !narrowed}
@@ -511,6 +514,11 @@
       {/if}
     </div>
 
+    {#if mobileShell}
+      <!-- The phone's bottom bar, in the Projects section. -->
+      <WelcomePhoneBottomBar current="projects" />
+    {/if}
+
     {#if mobileShell && threadShown > 0}
       <!-- The reply thread in a sheet that rises nearly full over the dimmed channel, as a phone opens it. -->
       <div class="surface-backdrop absolute inset-0 z-40" style:opacity={threadShown}></div>
@@ -526,20 +534,23 @@
       </div>
     {/if}
 
-    {#if !mobileShell}
-      <WelcomeCursor script={CHAT_CURSOR} {elapsed} width={canvasW} bind:position={cursorPoint} />
-    {/if}
+    <WelcomeCursor
+      script={mobileShell ? CHAT_TOUCH : CHAT_CURSOR}
+      {elapsed}
+      width={canvasW}
+      kind={mobileShell ? "touch" : "pointer"}
+      bind:position={cursorPoint}
+    />
   </div>
 </div>
 
 <style>
-  .members { display: flex; flex: 0 0 auto; align-items: center; gap: 0.3rem; padding-inline: 0.3rem 0.5rem; color: var(--foreground); }
+  .members { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; min-width: 1.75rem; padding-inline: 0.25rem; color: var(--foreground); }
   .members.hovered { background-color: var(--accent); }
-  .members-stack { display: flex; align-items: center; }
-  .members-stack > :global(span) { flex: 0 0 auto; border-radius: 22%; box-shadow: 0 0 0 1.5px var(--cal-bg); }
-  .members.hovered .members-stack > :global(span) { box-shadow: 0 0 0 1.5px var(--accent); }
-  .members-count { font-size: 0.733333rem; font-weight: 500; }
-  .members-stack > :global(span + span) { margin-inline-start: -0.3rem; }
+  .members-icon { display: flex; align-items: flex-end; }
+  .members-count { margin-inline-start: 0.0625rem; margin-block-end: -0.1875rem; font-size: 0.625rem; font-weight: 600; line-height: 1; }
+  .members.mobile { width: var(--mobile-chrome-column); height: 3rem; }
+  .members.mobile .members-count { font-size: 0.6875rem; }
   .header-button { display: flex; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 0.375rem; color: var(--foreground); }
   .header-button.hovered { background-color: var(--accent); }
   .global-actions { position: absolute; top: 0; right: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; background: var(--cal-bg); padding-right: 0.75rem; }
@@ -610,8 +621,9 @@
   .thread-composer { display: flex; flex: 0 0 auto; justify-content: center; padding: 0.5rem 0.5rem 0.75rem; }
   .thread-separator { position: absolute; top: 0; bottom: 0; left: 0; z-index: 1; width: 1px; background: var(--border); }
 
-  /* The phone thread sheet and its grabber, as the bottom sheet draws them. */
-  .thread-sheet { position: absolute; inset-inline: 0; bottom: 0; display: flex; flex-direction: column; overflow: clip; background: var(--cal-bg); box-shadow: var(--floating-shadow); }
+  /* The phone thread sheet and its grabber, as the bottom sheet draws them. Its own compositor layer keeps Android WebView
+     from painting the backdrop twice behind it, which would leave a darker band above the sheet. */
+  .thread-sheet { position: absolute; inset-inline: 0; bottom: 0; display: flex; flex-direction: column; overflow: clip; background: var(--cal-bg); box-shadow: var(--floating-shadow); will-change: opacity; }
   .sheet-handle { display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; gap: 0.6rem; padding-block: 0.75rem 0.5625rem; }
   .sheet-grabber { width: 2.25rem; height: 2px; border-radius: 9999px; background: var(--foreground); }
   .sheet-title { color: var(--foreground); font-size: calc(0.875rem * var(--type-scale)); font-weight: 500; line-height: 1; }

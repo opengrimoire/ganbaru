@@ -517,3 +517,162 @@ fn a_released_hold_seals_with_no_later_local_write() {
         .await;
     });
 }
+
+/// The dialer of a device of a person: its personal link to the person's coordinator, and the
+/// member listeners of the network.
+struct OwnDialer {
+    coordinator: Arc<dyn SyncDialer>,
+    member: Arc<dyn SyncDialer>,
+}
+
+impl SyncDialer for OwnDialer {
+    fn coordinator<'a>(
+        &'a self,
+        manager: &'a PairingManager,
+        message: ControlMessage,
+    ) -> DialFuture<'a> {
+        self.coordinator.coordinator(manager, message)
+    }
+
+    fn member<'a>(
+        &'a self,
+        manager: &'a PairingManager,
+        endpoints: &'a [String],
+        fingerprint: &'a str,
+        message: ControlMessage,
+    ) -> DialFuture<'a> {
+        self.member.member(manager, endpoints, fingerprint, message)
+    }
+}
+
+/// A second computer of Alice enrolled with her desktop, which anchors the project, opening the
+/// person key when `holds_person_key`, as a server would not.
+async fn link_tower(network: &Network, alice: &Person, holds_person_key: bool) -> Device {
+    let dialer = Arc::new(OwnDialer {
+        coordinator: Link::new().dialer(&alice.device),
+        member: network.dialer(),
+    });
+    let tower = Device::of_person(
+        "alice-tower",
+        dialer,
+        holds_person_key,
+        ALICE_SEED,
+        ALICE_VAULT,
+    )
+    .await;
+    network.attach(&tower);
+    link_to(&alice.device, &tower, "Tower").await;
+    tower
+}
+
+/// Whether `device` holds a writer of its own in `space`, which it needs to seal there.
+async fn writes_in(device: &Device, space: SpaceId) -> bool {
+    device
+        .state
+        .lock()
+        .await
+        .spaces
+        .states
+        .get(&space)
+        .is_some_and(|state| state.writer.is_some())
+}
+
+/// A private channel reaches every device of its founder through the personal enrollment
+/// rows, whether the founding enrolled the device or it was enrolled after, and with or without
+/// the person key on it: the device reads the channel's rows and writes back to Alice's
+/// desktop. Bob, a project member the channel does not list, learns nothing of it.
+async fn reaches_every_device_of_its_founder(enrolled_before: bool, holds_person_key: bool) {
+    let relay = start_relay().await;
+    let network = Network::default();
+    let (inviter, bob, _) = joined_with_folder(&network, &relay).await;
+    let alice = &inviter.alice;
+    let rows = PrivateRows::of(alice, Held::Channel);
+    create_held(alice, &rows).await;
+    let early = if enrolled_before {
+        let tower = link_tower(&network, alice, holds_person_key).await;
+        let mut joined = false;
+        for _ in 0..3 * SETTLE_ROUNDS {
+            alice.device.pass().await;
+            tower.pass().await;
+            if writes_in(&tower, inviter.space()).await {
+                joined = true;
+                break;
+            }
+        }
+        assert!(joined, "the tower joins the project before the founding");
+        Some(tower)
+    } else {
+        None
+    };
+    let (child, _) = found_private(&inviter, &rows).await;
+    let tower = match early {
+        Some(tower) => tower,
+        None => link_tower(&network, alice, holds_person_key).await,
+    };
+    let mut reached = false;
+    for _ in 0..4 * SETTLE_ROUNDS {
+        alice.device.pass().await;
+        tower.pass().await;
+        bob.device.pass().await;
+        if writes_in(&tower, child).await
+            && tower.count("chat_channels", &rows.channel).await == 1
+            && tower.count("chat_conversation_items", &rows.item).await == 1
+        {
+            reached = true;
+            break;
+        }
+    }
+    assert!(
+        reached,
+        "the private channel reaches the tower: writer {}, channel {}, item {}, spaces {:?}",
+        writes_in(&tower, child).await,
+        tower.count("chat_channels", &rows.channel).await,
+        tower.count("chat_conversation_items", &rows.item).await,
+        tower.runtime.space_statuses(),
+    );
+    assert!(all_in(&tower, child, &rows.keys()).await);
+    assert!(!rows_in(&tower, inviter.space(), &rows.keys()).await);
+
+    let posted = "2027-01-02T00:00:00.000Z";
+    sqlx::query("UPDATE chat_channels SET topic = 'from the tower', updated_at = ? WHERE id = ?")
+        .bind(posted)
+        .bind(&rows.channel)
+        .execute(&tower.pool)
+        .await
+        .expect("edit the channel on the tower");
+    let mut written = false;
+    for _ in 0..SETTLE_ROUNDS {
+        tower.pass().await;
+        alice.device.pass().await;
+        let topic: String = sqlx::query_scalar("SELECT topic FROM chat_channels WHERE id = ?")
+            .bind(&rows.channel)
+            .fetch_one(&alice.device.pool)
+            .await
+            .expect("read the channel");
+        if topic == "from the tower" {
+            written = true;
+            break;
+        }
+    }
+    assert!(written, "the tower's edit reaches Alice's desktop");
+
+    for _ in 0..2 {
+        bob.device.pass().await;
+        alice.device.pass().await;
+    }
+    assert!(!holds(&bob, child).await);
+    assert_learns_nothing_of(&bob, BOB_VAULT, child, &rows).await;
+}
+
+#[test]
+fn a_private_channel_reaches_a_computer_its_founding_enrolled() {
+    block_on(|| reaches_every_device_of_its_founder(true, true));
+}
+
+#[test]
+fn a_private_channel_reaches_a_device_enrolled_later_without_the_person_key() {
+    block_on(|| reaches_every_device_of_its_founder(false, false));
+}
+
+mod joined_siblings;
+mod member_founded;

@@ -1,13 +1,13 @@
 //! Fork claims of the coordinator about the phone's writer: only signed proof retires it.
 
 use super::{
-    HubSpace, PASS_WAIT, VAULT_ID, count_rows, hub_vault, insert_note, installation_device,
-    phone_vault, serving_hub,
+    HubSpace, PASS_WAIT, VAULT_ID, count_rows, counting_hub, hub_vault, insert_note,
+    installation_device, phone_vault,
 };
 use crate::sync::host::{HeadlessHost, SyncHost};
+use crate::sync::lan::pairing::PinnedCharter;
+use crate::sync::lan::transport::tests::{LocalPair, TestDirectory};
 use crate::sync::status::{SyncErrorCode, SyncState};
-use crate::vault::handoff::pairing::PinnedCharter;
-use crate::vault::handoff::transport::tests::{LocalPair, TestDirectory};
 use crate::vault::process_managers::ProcessManagers;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_db::DatabasePoolRegistry;
@@ -22,20 +22,29 @@ use ganbaru_sync_replica::writer::{
 };
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Weak};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex, Weak};
 
-/// A phone linked to a coordinator serving `hub_pool`, after the passes that pushed its writer.
-struct LinkedPhone {
+/// A phone enrolled with a coordinator serving `hub_pool`, after the passes that pushed its writer.
+pub(super) struct EnrolledPhone {
     _hub_directory: TestDirectory,
     hub_registry: DatabasePoolRegistry,
     hub_pool: SqlitePool,
     hub_space: HubSpace,
     _pair: LocalPair,
-    config_dir: PathBuf,
-    phone_database: PathBuf,
+    pub(super) config_dir: PathBuf,
+    pub(super) phone_database: PathBuf,
 }
 
-async fn linked_phone(label: &str) -> LinkedPhone {
+async fn enrolled_phone(label: &str) -> EnrolledPhone {
+    enrolled_phone_counting(label, Arc::default()).await
+}
+
+/// [`enrolled_phone`] whose coordinator adds each request it answers to `requests`.
+pub(super) async fn enrolled_phone_counting(
+    label: &str,
+    requests: Arc<AtomicUsize>,
+) -> EnrolledPhone {
     let (person_pkcs8, person) = PersonKeyPair::generate().expect("person key");
     let hub_directory = TestDirectory::new(label);
     let hub_registry = DatabasePoolRegistry::default();
@@ -49,13 +58,14 @@ async fn linked_phone(label: &str) -> LinkedPhone {
     .await;
     let pair = LocalPair::start_with_hub_charter(
         desktop_root,
-        Some(serving_hub(
+        Some(counting_hub(
             hub_pool.clone(),
             hub_directory.path().join("assets"),
             &hub_space.coordinator,
+            requests,
         )),
         PinnedCharter {
-            charter: ganbaru_handoff::protocol::encode_sync_charter(&hub_space.charter),
+            charter: ganbaru_sync_network::protocol::encode_sync_charter(&hub_space.charter),
             person_key: person.public_key().to_text(),
         },
     )
@@ -69,11 +79,11 @@ async fn linked_phone(label: &str) -> LinkedPhone {
     hub_space
         .enroll_phone(&hub_pool, &config_dir, phone_key)
         .await;
-    for label in ["the priming pass", "the linked pass"] {
+    for label in ["the priming pass", "the enrolled pass"] {
         let pass = run_pass(&config_dir, label).await;
         assert_eq!(pass.status.state(), SyncState::Idle, "{:?}", pass.status);
     }
-    LinkedPhone {
+    EnrolledPhone {
         _hub_directory: hub_directory,
         hub_registry,
         hub_pool,
@@ -84,7 +94,7 @@ async fn linked_phone(label: &str) -> LinkedPhone {
     }
 }
 
-fn open_host(config_dir: &Path) -> HeadlessHost {
+pub(super) fn open_host(config_dir: &Path) -> HeadlessHost {
     HeadlessHost::open_with(config_dir, &ProcessManagers::default()).expect("open headless host")
 }
 
@@ -125,7 +135,7 @@ async fn phone_writer_rows(config_dir: &Path, pool: &SqlitePool) -> i64 {
         .expect("count phone writers")
 }
 
-impl LinkedPhone {
+impl EnrolledPhone {
     async fn open_phone(&self) -> (DatabasePoolRegistry, SqlitePool) {
         let registry = DatabasePoolRegistry::default();
         let pool = registry
@@ -135,7 +145,7 @@ impl LinkedPhone {
         (registry, pool)
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         drop(self.hub_pool);
         self.hub_registry
             .close_all()
@@ -196,22 +206,22 @@ async fn seal_note(
 
 #[tokio::test]
 async fn unproven_fork_claim_keeps_the_writer_and_reports_it() {
-    let linked = linked_phone("headless-unproven-fork").await;
-    let writer = recorded_writer(&linked.config_dir);
+    let enrolled = enrolled_phone("headless-unproven-fork").await;
+    let writer = recorded_writer(&enrolled.config_dir);
     // The coordinator claims one more operation of the phone's writer than it sealed, and
     // holds no operation there.
     let raised =
         sqlx::query("UPDATE sync_writers SET stored_seq = stored_seq + 1 WHERE device_id = ?")
-            .bind(installation_device(&linked.config_dir))
-            .execute(&linked.hub_pool)
+            .bind(installation_device(&enrolled.config_dir))
+            .execute(&enrolled.hub_pool)
             .await
             .expect("raise the claimed head")
             .rows_affected();
     assert_eq!(raised, 1);
 
     for label in ["the claimed pass", "the next pass"] {
-        let pass = run_pass(&linked.config_dir, label).await;
-        assert_eq!(recorded_writer(&linked.config_dir), writer, "{label}");
+        let pass = run_pass(&enrolled.config_dir, label).await;
+        assert_eq!(recorded_writer(&enrolled.config_dir), writer, "{label}");
         assert_eq!(
             pass.status.state(),
             SyncState::Error,
@@ -225,22 +235,22 @@ async fn unproven_fork_claim_keeps_the_writer_and_reports_it() {
             pass.status
         );
     }
-    let (registry, pool) = linked.open_phone().await;
+    let (registry, pool) = enrolled.open_phone().await;
     assert_eq!(
-        phone_writer_rows(&linked.config_dir, &pool).await,
+        phone_writer_rows(&enrolled.config_dir, &pool).await,
         1,
         "no successor writer was sealed"
     );
     drop(pool);
     registry.close_all().await.expect("close phone pools");
-    linked.close().await;
+    enrolled.close().await;
 }
 
 #[tokio::test]
 async fn refused_reseal_consumes_no_writer() {
-    let linked = linked_phone("headless-refused-reseal").await;
-    let writer_id = recorded_writer(&linked.config_dir);
-    let (registry, pool) = linked.open_phone().await;
+    let enrolled = enrolled_phone("headless-refused-reseal").await;
+    let writer_id = recorded_writer(&enrolled.config_dir);
+    let (registry, pool) = enrolled.open_phone().await;
     let ctx = local::space_context(
         &mut pool.acquire().await.expect("phone connection"),
         VAULT_ID,
@@ -248,7 +258,7 @@ async fn refused_reseal_consumes_no_writer() {
     .await
     .expect("read phone space")
     .expect("phone space context");
-    let mut writer = phone_writer(&linked.config_dir, &pool, &ctx).await;
+    let mut writer = phone_writer(&enrolled.config_dir, &pool, &ctx).await;
 
     // A copy of the phone continues the same writer with another note, and the coordinator
     // stores that branch before the phone's own.
@@ -283,8 +293,8 @@ async fn refused_reseal_consumes_no_writer() {
     clone_registry.close_all().await.expect("close the copy");
     Engine::vault()
         .store(
-            &mut linked.hub_pool.acquire().await.expect("hub connection"),
-            &linked.hub_space.ctx,
+            &mut enrolled.hub_pool.acquire().await.expect("hub connection"),
+            &enrolled.hub_space.ctx,
             &clone_op,
             now_ms().expect("clock"),
         )
@@ -304,25 +314,28 @@ async fn refused_reseal_consumes_no_writer() {
         .execute(&pool)
         .await
         .expect("lower the applied head");
-    let writers = phone_writer_rows(&linked.config_dir, &pool).await;
+    let writers = phone_writer_rows(&enrolled.config_dir, &pool).await;
     drop(pool);
     registry.close_all().await.expect("close phone pools");
 
-    let refused = try_pass(&linked.config_dir, "the forked pass")
+    let refused = try_pass(&enrolled.config_dir, "the forked pass")
         .await
         .map(|pass| pass.status);
-    let (registry, pool) = linked.open_phone().await;
+    let (registry, pool) = enrolled.open_phone().await;
     assert!(
         count_rows(&pool, "SELECT COUNT(*) FROM sync_fork_evidence").await > 0,
         "the phone holds proof of the fork: {refused:?}"
     );
     assert_eq!(
-        recorded_writer(&linked.config_dir),
+        recorded_writer(&enrolled.config_dir),
         writer_id,
         "a refused re-seal keeps the writer: {refused:?}"
     );
-    assert_eq!(phone_writer_rows(&linked.config_dir, &pool).await, writers);
+    assert_eq!(
+        phone_writer_rows(&enrolled.config_dir, &pool).await,
+        writers
+    );
     drop(pool);
     registry.close_all().await.expect("close phone pools");
-    linked.close().await;
+    enrolled.close().await;
 }

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseChatConversationPeople,
   parseChatCustomAgentRemoval,
   parseChatDirectConversationPage,
-  parseChatLinkedProviderStatus,
+  parseChatDeviceProviderStatus,
+  parseChatMessageReference,
   parseChatReplyThreadPage,
   parseChatReviewQueue,
   parseChatSecretRequests,
@@ -138,7 +140,10 @@ describe("delegated work reads", () => {
       replyThread: null,
       orderKey: "c001",
       awaitingDelivery: false,
+      reactions: [],
+      referenceTargets: [],
       editedAt: null,
+      deletedAt: null,
       createdAt: TIMESTAMP,
     };
     const pageWire = (delegatedChildren: unknown[]) => ({
@@ -164,6 +169,8 @@ describe("delegated work reads", () => {
     const sharedAuthor = {
       participantId: "person:bob",
       displayName: "Bob",
+      publishedName: null,
+      fullName: "Bob Lee",
       kind: "published_agent",
       personKey: "key-bob",
       hue: 359,
@@ -183,6 +190,12 @@ describe("delegated work reads", () => {
       .toThrow("Chat reply thread page.delegatedChildren[0].state");
     expect(() => parseChatReplyThreadPage({ ...pageWire([]), delegatedChildren: undefined }))
       .toThrow("Chat reply thread page.delegatedChildren");
+    const withTargets = (targets: unknown) => ({ ...pageWire([]), rootMessage: { ...message, referenceTargets: targets } });
+    const targets = [{ referenceId: "reference:a", title: "general" }, { referenceId: "reference:b", title: null }];
+    expect(parseChatReplyThreadPage(withTargets(targets)).rootMessage.referenceTargets).toEqual(targets);
+    expect(() => parseChatReplyThreadPage(withTargets([{ referenceId: "reference:a", title: 3 }])))
+      .toThrow("referenceTargets[0].title");
+    expect(() => parseChatReplyThreadPage(withTargets(undefined))).toThrow("referenceTargets");
   });
 });
 
@@ -214,6 +227,12 @@ describe("parseChatReviewQueue", () => {
     kind: "review",
     projectId: "project:alpha",
     projectName: "Alpha",
+    projectPicture: {
+      color: 4,
+      iconName: "rocket",
+      iconShown: true,
+      image: { path: "project-icons/alpha.png", centerX: 2500, centerY: 5000, zoom: 20000, shown: false },
+    },
     channelId: "channel:general",
     channelName: "general",
     replyThreadId: "reply-thread:review",
@@ -236,6 +255,14 @@ describe("parseChatReviewQueue", () => {
       failureCount: 7,
       truncated: true,
     });
+  });
+
+  it("reads a queue from a native build that sends no project picture as one without a picture", () => {
+    const { projectPicture: _picture, ...older } = review;
+    expect(parseChatReviewQueue({ items: [older], total: 1, failureCount: 0, truncated: false }).items[0]!.projectPicture)
+      .toEqual({ color: null, iconName: null, iconShown: false, image: null });
+    expect(() => parseChatReviewQueue({ items: [{ ...review, projectPicture: { ...review.projectPicture, iconShown: "yes" } }], total: 1, failureCount: 0, truncated: false }))
+      .toThrow("iconShown");
   });
 
   it("refuses unknown kinds, negative counts, and missing ids", () => {
@@ -294,7 +321,7 @@ describe("parseChatCustomAgentRemoval", () => {
   });
 });
 
-describe("parseChatLinkedProviderStatus", () => {
+describe("parseChatDeviceProviderStatus", () => {
   const statusWire = {
     deviceId: "device:desk",
     available: true,
@@ -310,8 +337,8 @@ describe("parseChatLinkedProviderStatus", () => {
     usageLimits: null,
   };
 
-  it("reads the status a linked desktop shares", () => {
-    const status = parseChatLinkedProviderStatus(statusWire);
+  it("reads the status an enrolled desktop shares", () => {
+    const status = parseChatDeviceProviderStatus(statusWire);
     expect(status.deviceId).toBe("device:desk");
     expect(status.available).toBe(true);
     expect(status.models.map((model) => model.displayName)).toEqual(["GPT-5"]);
@@ -319,9 +346,9 @@ describe("parseChatLinkedProviderStatus", () => {
   });
 
   it("refuses a status without its availability or with a malformed model", () => {
-    expect(() => parseChatLinkedProviderStatus({ ...statusWire, available: "yes" })).toThrow();
-    expect(() => parseChatLinkedProviderStatus({ ...statusWire, models: [{ id: "gpt-5" }] })).toThrow();
-    expect(() => parseChatLinkedProviderStatus({ ...statusWire, deviceId: "" })).toThrow();
+    expect(() => parseChatDeviceProviderStatus({ ...statusWire, available: "yes" })).toThrow();
+    expect(() => parseChatDeviceProviderStatus({ ...statusWire, models: [{ id: "gpt-5" }] })).toThrow();
+    expect(() => parseChatDeviceProviderStatus({ ...statusWire, deviceId: "" })).toThrow();
   });
 });
 
@@ -336,5 +363,45 @@ describe("parseChatDirectConversationPage", () => {
   it("refuses a page without a known posting standing", () => {
     expect(() => parseChatDirectConversationPage(pageWire)).toThrow();
     expect(() => parseChatDirectConversationPage({ ...pageWire, posting: "maybe" })).toThrow();
+  });
+});
+
+describe("parseChatMessageReference", () => {
+  const metadata = {
+    referenceId: "reference:1",
+    labelSnapshot: "Plan",
+    startOffset: 0,
+    endOffset: 5,
+    plainTextProjection: "#Plan",
+  };
+
+  it("reads task and Notes page links with their target ids", () => {
+    expect(parseChatMessageReference({ kind: "task", metadata, taskId: "task:1" }))
+      .toEqual({ kind: "task", metadata, taskId: "task:1" });
+    expect(parseChatMessageReference({ kind: "notesPage", metadata, pageId: "page:1" }))
+      .toEqual({ kind: "notesPage", metadata, pageId: "page:1" });
+  });
+
+  it("refuses a task or page link without its target id", () => {
+    expect(() => parseChatMessageReference({ kind: "task", metadata, pageId: "page:1" })).toThrow();
+    expect(() => parseChatMessageReference({ kind: "notesPage", metadata, pageId: "" })).toThrow();
+  });
+});
+
+describe("Chat conversation people", () => {
+  it("reads each person's key and hue and leaves them null when unknown", () => {
+    expect(parseChatConversationPeople([
+      { participantId: "person:me", displayName: null, publishedName: null, fullName: null, personKey: null, hue: null, isSelf: true },
+      { participantId: "person:ana", displayName: "Ana", publishedName: "Ana R", fullName: "Ana Ruiz", personKey: "key-ana", hue: 210, isSelf: false },
+    ])).toEqual([
+      { participantId: "person:me", displayName: null, publishedName: null, fullName: null, personKey: null, hue: null, isSelf: true },
+      { participantId: "person:ana", displayName: "Ana", publishedName: "Ana R", fullName: "Ana Ruiz", personKey: "key-ana", hue: 210, isSelf: false },
+    ]);
+  });
+
+  it("refuses a hue outside the color wheel", () => {
+    expect(() => parseChatConversationPeople([
+      { participantId: "person:ana", displayName: "Ana", publishedName: "Ana R", fullName: "Ana Ruiz", personKey: "key-ana", hue: 360, isSelf: false },
+    ])).toThrow();
   });
 });

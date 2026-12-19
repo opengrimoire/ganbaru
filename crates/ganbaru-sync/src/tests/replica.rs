@@ -16,6 +16,7 @@ use ganbaru_sync_contracts::{
 use sqlx::sqlite::SqliteOwnedBuf;
 use sqlx::{AssertSqlSafe, Connection, SqliteConnection};
 
+use super::asset_scan;
 use super::authorization::{forge, view};
 use super::fixture::{NODE_MAX_DEPTH, after_local_edit, fixture_pool, test_engine};
 use crate::manifest::Manifest;
@@ -1430,11 +1431,13 @@ impl Replica {
             self.index
         );
         let kept = self
-            .count(
+            .count(&format!(
                 "SELECT count(*) FROM sync_ops o JOIN sync_writers w
                      ON w.space_id = o.space_id AND w.writer_id = o.writer_id
-                 WHERE length(o.envelope) = 0 AND o.kind NOT IN (0, 3)",
-            )
+                 WHERE length(o.envelope) = 0 AND o.kind NOT IN ({}, {})",
+                ganbaru_sync_contracts::OperationKind::Changes.as_u8(),
+                ganbaru_sync_contracts::OperationKind::Acknowledgement.as_u8(),
+            ))
             .await;
         assert_eq!(
             kept, 0,
@@ -1455,8 +1458,10 @@ impl Replica {
         );
     }
 
-    /// Domain tables only.
+    /// Domain tables only. Also asserts that the asset sweep would keep the files these rows
+    /// reference.
     pub(super) async fn domain_dump(&mut self) -> Vec<(&'static str, Vec<String>)> {
+        asset_scan::check(&self.engine, &mut self.conn).await;
         let mut dump = self.dump().await;
         dump.retain(|(table, _)| !table.starts_with("sync_"));
         dump

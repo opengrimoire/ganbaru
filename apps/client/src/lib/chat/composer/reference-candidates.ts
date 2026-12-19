@@ -7,10 +7,14 @@ import type {
   ChatAiAgentRead,
   ChatAssignmentTargetRead,
   ChatChannelRead,
+  ChatConversationPersonRead,
   ChatMessageReference,
   ChatParticipantRead,
+  ChatReferenceItemRead,
+  ChatReferenceItemsRead,
   ProjectWorkingFolderPathRead,
 } from "$lib/chat/contracts";
+import { listsAmongProjectChannels } from "$lib/chat/private-conversations";
 
 /** One entry the reference picker offers for an `@` or `#` trigger. */
 export type ReferenceCandidate =
@@ -25,11 +29,40 @@ export type ReferenceCandidate =
     }
   | {
       key: string;
+      kind: "person";
+      group: string;
+      label: string;
+      description: string;
+      participantId: string;
+      /** The person's public key as text, which picks their contact color, when known. */
+      personKey: string | null;
+      /** The hue the person shows in, when known. */
+      hue: number | null;
+      isSelf: boolean;
+    }
+  | {
+      key: string;
       kind: "channel";
       group: string;
       label: string;
       description: string;
       channel: ChatChannelRead;
+    }
+  | {
+      key: string;
+      kind: "task";
+      group: string;
+      label: string;
+      description: string;
+      taskId: string;
+    }
+  | {
+      key: string;
+      kind: "notesPage";
+      group: string;
+      label: string;
+      description: string;
+      pageId: string;
     }
   | {
       key: string;
@@ -79,6 +112,105 @@ export function groupReferenceCandidates(candidates: readonly ReferenceCandidate
   return groups;
 }
 
+/** How channel candidates are labeled and ordered for one composer. */
+export interface ChannelCandidateOptions {
+  /** The project the composer writes in, whose channels list first under `currentProjectGroup`. */
+  currentProjectId: string | null;
+  currentProjectGroup: string;
+  /** The group and project a channel belongs to, shown as its description and matched by the query. */
+  ancestry: (channel: ChatChannelRead) => string;
+}
+
+/**
+ * The `#` candidates among `channels` that match `query`: open channels everyone in their project reads,
+ * the current project's first, then by group and name.
+ */
+export function channelReferenceCandidates(
+  channels: readonly ChatChannelRead[],
+  query: string,
+  options: ChannelCandidateOptions,
+): ReferenceCandidate[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  return channels
+    .filter((channel) => channel.archivedAt === null && listsAmongProjectChannels(channel))
+    .filter((channel) => matchesQuery(normalized, channel.name, options.ancestry(channel)))
+    .map((channel): ReferenceCandidate & { kind: "channel" } => {
+      const ancestry = options.ancestry(channel);
+      return {
+        key: `channel:${channel.id}`,
+        kind: "channel",
+        group: channel.projectId === options.currentProjectId ? options.currentProjectGroup : ancestry,
+        label: `#${channel.name}`,
+        description: ancestry,
+        channel,
+      };
+    })
+    .sort((left, right) => Number(left.channel.projectId !== options.currentProjectId)
+      - Number(right.channel.projectId !== options.currentProjectId)
+      || left.group.localeCompare(right.group)
+      || left.label.localeCompare(right.label));
+}
+
+/** How the task and page candidates of one `#` query are grouped and described. */
+export interface ItemCandidateOptions {
+  taskGroup: string;
+  pageGroup: string;
+  /** The project the items belong to, shown under each title. */
+  description: string;
+}
+
+/**
+ * The `#` candidates for the tasks and Notes pages a search returned, tasks first, each kept in
+ * the order the search ranked it. Items with a blank title are left out, since a link needs a label.
+ */
+export function itemReferenceCandidates(
+  items: ChatReferenceItemsRead,
+  options: ItemCandidateOptions,
+): ReferenceCandidate[] {
+  const titled = (entries: readonly ChatReferenceItemRead[]) => entries
+    .map((entry) => ({ id: entry.id, title: entry.title.trim() }))
+    .filter((entry) => entry.title.length > 0);
+  return [
+    ...titled(items.tasks).map((task): ReferenceCandidate => ({
+      key: `task:${task.id}`,
+      kind: "task",
+      group: options.taskGroup,
+      label: `#${task.title}`,
+      description: options.description,
+      taskId: task.id,
+    })),
+    ...titled(items.pages).map((page): ReferenceCandidate => ({
+      key: `notes-page:${page.id}`,
+      kind: "notesPage",
+      group: options.pageGroup,
+      label: `#${page.title}`,
+      description: options.description,
+      pageId: page.id,
+    })),
+  ];
+}
+
+/**
+ * Orders the `#` picker: the current project's channels, then its tasks and pages, then the
+ * channels of other projects.
+ *
+ * @param channels Channel candidates as `channelReferenceCandidates` ordered them.
+ * @param items Task and page candidates of the current project.
+ * @param currentProjectGroup The group label of the current project's channels.
+ */
+export function hashReferenceCandidates(
+  channels: readonly ReferenceCandidate[],
+  items: readonly ReferenceCandidate[],
+  currentProjectGroup: string,
+): ReferenceCandidate[] {
+  const current = channels.filter((candidate) => candidate.group === currentProjectGroup);
+  const other = channels.filter((candidate) => candidate.group !== currentProjectGroup);
+  return [...current, ...items, ...other];
+}
+
+/** Candidate kinds a `#` trigger offers, whose links read as `#label`. */
+const HASH_CANDIDATE_KINDS: ReadonlySet<ReferenceCandidate["kind"]> = new Set(["channel", "task", "notesPage"]);
+
 /** Whether the picker shows the candidate without letting it be chosen. */
 export function candidateIsDisabled(candidate: ReferenceCandidate): boolean {
   return candidate.kind === "executionEnvironment" && !candidate.target.eligible;
@@ -123,7 +255,7 @@ export function candidateReference(candidate: ReferenceCandidate): ChatMessageRe
     labelSnapshot: candidate.label.replace(/^[@#]/u, ""),
     startOffset: 0,
     endOffset: 0,
-    plainTextProjection: candidate.kind === "channel"
+    plainTextProjection: HASH_CANDIDATE_KINDS.has(candidate.kind)
       ? candidate.label
       : `@${candidate.label.replace(/^@/u, "")}`,
   };
@@ -135,8 +267,19 @@ export function candidateReference(candidate: ReferenceCandidate): ChatMessageRe
         participantId: candidate.participant.id,
         participantKind: candidate.participant.kind,
       };
+    case "person":
+      return {
+        kind: "participant",
+        metadata,
+        participantId: candidate.participantId,
+        participantKind: candidate.isSelf ? "local_user" : "human",
+      };
     case "channel":
       return { kind: "channel", metadata, channelId: candidate.channel.id };
+    case "task":
+      return { kind: "task", metadata, taskId: candidate.taskId };
+    case "notesPage":
+      return { kind: "notesPage", metadata, pageId: candidate.pageId };
     case "workingFolder":
       return { kind: "workingFolder", metadata, workingFolderId: candidate.workingFolderId };
     case "workspacePath":
@@ -175,4 +318,47 @@ export function inferAssignmentTarget(
     if (target) return target;
   }
   return targets.find((target) => target.isDefault && target.eligible) ?? null;
+}
+
+/** Labels for the people a conversation's `@` picker offers. */
+export interface PersonCandidateLabels {
+  /** The group the people show under. */
+  group: string;
+  /** The line under another person's name. */
+  description: string;
+  /** The line under the local person's name. */
+  selfDescription: string;
+  /** The local person's display name. */
+  selfName: string;
+  /** The name for a person this device knows no name for. */
+  unknownName: string;
+}
+
+/**
+ * Builds the `@` candidates for the people who can read a conversation, in the order given, keeping those whose
+ * name matches `query` and skipping participant IDs in `excluded`, such as people the channel roster already offers.
+ */
+export function personReferenceCandidates(
+  people: readonly ChatConversationPersonRead[],
+  query: string,
+  labels: PersonCandidateLabels,
+  excluded: ReadonlySet<string> = new Set(),
+): ReferenceCandidate[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  return people.flatMap((person): ReferenceCandidate[] => {
+    if (excluded.has(person.participantId)) return [];
+    const label = person.isSelf ? labels.selfName : person.displayName?.trim() || labels.unknownName;
+    if (normalized && !label.toLocaleLowerCase().includes(normalized)) return [];
+    return [{
+      key: `participant:${person.participantId}`,
+      kind: "person",
+      group: labels.group,
+      label,
+      description: person.isSelf ? labels.selfDescription : labels.description,
+      participantId: person.participantId,
+      personKey: person.personKey,
+      hue: person.hue,
+      isSelf: person.isSelf,
+    }];
+  });
 }

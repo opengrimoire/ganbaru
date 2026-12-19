@@ -34,7 +34,7 @@ import {
   type ChatAgentRunRead,
   type ChatAssignmentInputRead,
   type ChatAiAgentRead,
-  type ChatLinkedProviderStatusRead,
+  type ChatDeviceProviderStatusRead,
   type ChatCustomAgentRemoval,
   type ChatAssignmentDelegationRead,
   type ChatAgentUsageDayRead,
@@ -48,6 +48,10 @@ import {
   type ChatDelegatedChildRead,
   type ChatExecutionTarget,
   type ChatMessageRead,
+  type ChatReferenceTargetRead,
+  type ChatMessageReactionRead,
+  type ChatReactionPersonRead,
+  type ChatConversationPersonRead,
   type ChatSharedAuthorRead,
   type ChatMessageReference,
   type ChatMessageSearchResultRead,
@@ -100,6 +104,7 @@ import {
   readVersionedJson,
 } from "./readers";
 import { compareCodeUnits } from "$lib/utils/order-key";
+import { parseProjectPicture } from "./project-picture";
 import { parseChatScheduledRecurrence } from "./scheduling";
 
 const AGENT_RUN_STATES = [
@@ -183,17 +188,17 @@ export function parseChatAiAgent(value: unknown, label = "Chat AI agent"): ChatA
       `${label}.activeAssignmentCount`,
     ),
     hiddenAt: readNullable(record.hiddenAt, `${label}.hiddenAt`, readUtcTimestamp),
-    linkedProviderStatus: record.linkedProviderStatus === undefined
+    deviceProviderStatus: record.deviceProviderStatus === undefined
       ? null
-      : readNullable(record.linkedProviderStatus, `${label}.linkedProviderStatus`, parseChatLinkedProviderStatus),
+      : readNullable(record.deviceProviderStatus, `${label}.deviceProviderStatus`, parseChatDeviceProviderStatus),
   };
 }
 
-/** Reads what a linked desktop shares about one provider family. */
-export function parseChatLinkedProviderStatus(
+/** Reads what an enrolled desktop shares about one provider family. */
+export function parseChatDeviceProviderStatus(
   value: unknown,
-  label = "Chat linked provider status",
-): ChatLinkedProviderStatusRead {
+  label = "Chat device provider status",
+): ChatDeviceProviderStatusRead {
   const record = readRecord(value, label);
   return {
     deviceId: readIdentifier(record.deviceId, `${label}.deviceId`),
@@ -411,7 +416,15 @@ export function parseChatMessageReference(
   const record = readRecord(value, label);
   const kind = readEnum(
     record.kind,
-    ["participant", "channel", "workingFolder", "workspacePath", "executionEnvironment"] as const,
+    [
+      "participant",
+      "channel",
+      "workingFolder",
+      "workspacePath",
+      "executionEnvironment",
+      "task",
+      "notesPage",
+    ] as const,
     `${label}.kind`,
   );
   const metadataRecord = readRecord(record.metadata, `${label}.metadata`);
@@ -462,6 +475,10 @@ export function parseChatMessageReference(
           `${label}.executionEnvironmentId`,
         ),
       };
+    case "task":
+      return { kind, metadata, taskId: readIdentifier(record.taskId, `${label}.taskId`) };
+    case "notesPage":
+      return { kind, metadata, pageId: readIdentifier(record.pageId, `${label}.pageId`) };
   }
 }
 
@@ -830,6 +847,8 @@ function parseChatSharedAuthor(value: unknown, label: string): ChatSharedAuthorR
   return {
     participantId: readNullable(record.participantId, `${label}.participantId`, readIdentifier),
     displayName: readNullable(record.displayName, `${label}.displayName`, readString),
+    publishedName: readNullable(record.publishedName, `${label}.publishedName`, readString),
+    fullName: readNullable(record.fullName, `${label}.fullName`, readString),
     kind: readEnum(record.kind, CHAT_SHARED_AUTHOR_KINDS, `${label}.kind`),
     personKey: readNullable(record.personKey, `${label}.personKey`, readIdentifier),
     hue: readNullable(record.hue, `${label}.hue`, readSharedAuthorHue),
@@ -846,6 +865,15 @@ function readSharedAuthorHue(value: unknown, label: string): number {
   const hue = readNonNegativeSafeInteger(value, label);
   if (hue >= SHARED_AUTHOR_HUES) throw new Error(`${label} must be below ${SHARED_AUTHOR_HUES}`);
   return hue;
+}
+
+/** Parses what the reading device holds of one reference's target. */
+function parseChatReferenceTarget(value: unknown, label: string): ChatReferenceTargetRead {
+  const record = readRecord(value, label);
+  return {
+    referenceId: readIdentifier(record.referenceId, `${label}.referenceId`),
+    title: readNullable(record.title, `${label}.title`, readString),
+  };
 }
 
 export function parseChatMessage(value: unknown, label = "Chat message"): ChatMessageRead {
@@ -868,12 +896,54 @@ export function parseChatMessage(value: unknown, label = "Chat message"): ChatMe
       normalizedMarkdown,
       `${label}.references`,
     ),
+    referenceTargets: readArray(record.referenceTargets, `${label}.referenceTargets`, parseChatReferenceTarget),
     replyThread: readNullable(record.replyThread, `${label}.replyThread`, parseChatReplyThreadSummary),
     orderKey: readOrderKey(record.orderKey, `${label}.orderKey`),
     editedAt: readNullable(record.editedAt, `${label}.editedAt`, readUtcTimestamp),
+    deletedAt: readNullable(record.deletedAt, `${label}.deletedAt`, readUtcTimestamp),
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
     awaitingDelivery: readBoolean(record.awaitingDelivery, `${label}.awaitingDelivery`),
+    reactions: readArray(record.reactions, `${label}.reactions`, parseChatMessageReaction),
   };
+}
+
+/** Parses one reaction value on a message with the people who left it. */
+function parseChatMessageReaction(value: unknown, label: string): ChatMessageReactionRead {
+  const record = readRecord(value, label);
+  const reaction = readString(record.value, `${label}.value`);
+  if (!/^(?:emoji|custom-emoji):\S/u.test(reaction)) throw new Error(`${label}.value must be a reaction`);
+  return {
+    value: reaction,
+    people: readArray(record.people, `${label}.people`, parseChatReactionPerson),
+  };
+}
+
+function parseChatReactionPerson(value: unknown, label: string): ChatReactionPersonRead {
+  const record = readRecord(value, label);
+  return {
+    participantId: readIdentifier(record.participantId, `${label}.participantId`),
+    displayName: readNullable(record.displayName, `${label}.displayName`, readString),
+    isSelf: readBoolean(record.isSelf, `${label}.isSelf`),
+  };
+}
+
+/** Parses the people who can read a conversation, the local person first. */
+export function parseChatConversationPeople(
+  value: unknown,
+  label = "Chat conversation people",
+): ChatConversationPersonRead[] {
+  return readArray(value, label, (entry, entryLabel) => {
+    const person = parseChatReactionPerson(entry, entryLabel);
+    if (!person.participantId.startsWith("person:")) throw new Error(`${entryLabel}.participantId must name a person`);
+    const record = readRecord(entry, entryLabel);
+    return {
+      ...person,
+      publishedName: readNullable(record.publishedName, `${entryLabel}.publishedName`, readString),
+      fullName: readNullable(record.fullName, `${entryLabel}.fullName`, readString),
+      personKey: readNullable(record.personKey, `${entryLabel}.personKey`, readIdentifier),
+      hue: readNullable(record.hue, `${entryLabel}.hue`, readSharedAuthorHue),
+    };
+  });
 }
 
 export function parseChatChannelPage(value: unknown, label = "Chat channel page"): ChatChannelPageRead {
@@ -1022,6 +1092,7 @@ function parseReviewQueueItem(value: unknown, label: string): ChatReviewQueueIte
     kind: readEnum(record.kind, CHAT_REVIEW_QUEUE_KINDS, `${label}.kind`),
     projectId: readIdentifier(record.projectId, `${label}.projectId`),
     projectName: readString(record.projectName, `${label}.projectName`),
+    projectPicture: parseProjectPicture(record.projectPicture, `${label}.projectPicture`),
     channelId: readIdentifier(record.channelId, `${label}.channelId`),
     channelName: readString(record.channelName, `${label}.channelName`),
     replyThreadId: readIdentifier(record.replyThreadId, `${label}.replyThreadId`),
@@ -1156,7 +1227,7 @@ export function parseChatScheduledMessage(
   const normalizedMarkdown = readString(record.normalizedMarkdown, `${label}.normalizedMarkdown`);
   return {
     id: readIdentifier(record.id, `${label}.id`),
-    channelId: readIdentifier(record.channelId, `${label}.channelId`),
+    ...readScheduledDestination(record, label),
     replyThreadId: readNullable(record.replyThreadId, `${label}.replyThreadId`, readIdentifier),
     normalizedMarkdown,
     richContent: readVersionedJson(record.richContent, `${label}.richContent`),
@@ -1173,6 +1244,26 @@ export function parseChatScheduledMessage(
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
     recurrence: readNullable(record.recurrence, `${label}.recurrence`, parseChatScheduledRecurrence),
   };
+}
+
+/**
+ * Reads the destination of a scheduled message, which names exactly one channel or one direct
+ * conversation.
+ */
+function readScheduledDestination(
+  record: Record<string, unknown>,
+  label: string,
+): Pick<ChatScheduledMessageRead, "channelId" | "directConversationId"> {
+  const channelId = readNullable(record.channelId, `${label}.channelId`, readIdentifier);
+  const directConversationId = readNullable(
+    record.directConversationId,
+    `${label}.directConversationId`,
+    readIdentifier,
+  );
+  if ((channelId === null) === (directConversationId === null)) {
+    throw new Error(`${label} must name exactly one channel or direct conversation`);
+  }
+  return { channelId, directConversationId };
 }
 
 function parseChatMessageReferencesForText(
@@ -1204,6 +1295,11 @@ export function parseChatScheduledMessageDispatch(
     processedCount: readNonNegativeSafeInteger(record.processedCount, `${label}.processedCount`),
     dispatchedCount: readNonNegativeSafeInteger(record.dispatchedCount, `${label}.dispatchedCount`),
     dispatchedChannelIds: readArray(record.dispatchedChannelIds, `${label}.dispatchedChannelIds`, readIdentifier),
+    dispatchedConversationIds: readArray(
+      record.dispatchedConversationIds,
+      `${label}.dispatchedConversationIds`,
+      readIdentifier,
+    ),
     nextDispatchAt: readNullable(record.nextDispatchAt, `${label}.nextDispatchAt`, readUtcTimestamp),
   };
 }

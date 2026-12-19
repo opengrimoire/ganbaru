@@ -1,6 +1,6 @@
 # Algorithms
 
-This directory specifies deterministic domain decisions that must stay consistent across UI, Rust services, recovery, imports, and tests. Algorithm documents explain inputs, outputs, ordering, edge cases, and rationale. They do not mirror helper functions or persistence DDL.
+These documents specify deterministic domain decisions. The UI, Rust services, recovery, imports, and tests must all apply them the same way. Each document gives inputs, outputs, ordering, edge cases, and reasons. It does not mirror helper functions or persistence DDL.
 
 ## Calendar
 
@@ -25,20 +25,20 @@ This directory specifies deterministic domain decisions that must stay consisten
 
 ## Reading algorithm status
 
-These documents describe the intended product contract. A note labeled implementation gap identifies a known divergence in current code. Do not remove a desired invariant merely to match an accidental implementation detail: resolve the product decision, update code and tests, then remove the gap note.
+These documents describe the intended product contract. A note labeled implementation gap marks a known divergence in current code. Do not remove a desired invariant only to match an accidental implementation detail. Resolve the product decision, update code and tests, then remove the gap note.
 
-Data ownership and persistence are indexed in [Data documentation](../data/README.md). Feature documents own user-visible workflows and copy.
+[Data documentation](../data/README.md) indexes data ownership and persistence. Feature documents own user-visible workflows and copy.
 
 ## Writing algorithm specifications
 
-A durable algorithm document should include:
+An algorithm document should include:
 
 - Normalized inputs and outputs.
 - Deterministic ordering and tie-breakers.
 - Time, timezone, and boundary semantics.
 - Hard resource bounds.
-- Persistence effects only where they are part of correctness.
+- Persistence effects, only where they are part of correctness.
 - Examples that cover non-obvious cases.
 - Known implementation or conformance gaps.
 
-Avoid performance claims without measurements and exact source inventories that become stale after ordinary refactors.
+Do not make performance claims without measurements. Do not list exact source files, because they go stale after ordinary refactors.

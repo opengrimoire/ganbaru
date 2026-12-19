@@ -33,6 +33,7 @@ mod ledger;
 pub mod limits;
 mod message;
 mod people;
+mod private_start;
 mod project_shares;
 mod resend;
 mod scope_context;
@@ -51,8 +52,7 @@ pub use acceptance::{
 };
 pub use address::ContactAddress;
 pub use channels::{
-    MAX_PRIVATE_CHANNEL_MEMBERS, PrivateAdmission, PrivateConversationKind, PrivateMembersError,
-    plan_private_members,
+    PrivateAdmission, PrivateConversationKind, PrivateMembersError, plan_private_members,
 };
 pub use checkpoint_grant::{
     CHECKPOINT_GRANT_BYTES, CHECKPOINT_GRANT_FIELD_BYTES, CheckpointGrant,
@@ -65,8 +65,9 @@ pub use child_enroll::{
 };
 pub use code::{
     CODE_ID_BYTES, CODE_REFUSAL_BYTES, CODE_SIGNATURE_DOMAIN, CODE_TEXT_PREFIX, CODE_TOKEN_BYTES,
-    CODE_VERSION, CodeBook, CodeId, CodeRefusal, CodeState, InvitationCode, IssuedCode,
-    MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, PendingApproval, REDEMPTION_SIGNATURE_DOMAIN, Redemption,
+    CODE_VERSION, CodeBook, CodeId, CodeRefusal, CodeRefusalReason, CodeState, InvitationCode,
+    IssuedCode, MAX_CODE_BYTES, MAX_REDEMPTION_BYTES, PendingApproval, REDEMPTION_SIGNATURE_DOMAIN,
+    Redemption,
 };
 pub use contact_mail::{
     MailboxContactAnswer, MailboxContactRequest, MailboxContactResponse, read_contact_request,
@@ -84,11 +85,18 @@ pub use ledger::{
     Issued, IssuedInvitation, IssuedState, Revocation,
 };
 pub use message::{
-    acceptance_message, code_refusal_message, invitation_message, read_acceptance,
-    read_code_refusal, read_invitation, read_redemption, redemption_message,
+    acceptance_message, code_refusal_message, invitation_message, mailbox_body_is_newer,
+    read_acceptance, read_code_refusal, read_invitation, read_redemption, redemption_message,
 };
 pub use people::{
     COLOR_HUES, PeopleSources, PersonEntry, PersonSource, PersonView, key_hue, shows_name,
+};
+pub use private_start::{
+    FINISHED_START_RETENTION_MS, MAX_START_CONVERSATION_ID_BYTES, MAX_START_MEMBERS,
+    MAX_START_NAME_BYTES, MAX_START_PASSED_DESKTOPS, MAX_START_PROJECT_ID_BYTES,
+    MAX_START_STATE_RANK, MAX_START_TOPIC_BYTES, PRIVATE_START_ID_BYTES, PrivateStart,
+    PrivateStartId, PrivateStartRequest, PrivateStartState, START_CLAIM_LEASE_MS,
+    START_FAILOVER_MS, StartCandidate, StartFailure, choose_start_actor,
 };
 pub use project_shares::{
     Adoption, EarlierShare, MAX_EARLIER_SHARES, MAX_PROJECT_WALK, earlier_shares_in_project,
@@ -105,7 +113,7 @@ pub use space_read::{
 };
 pub use store::{
     CollaborationRecords, RecordKind, StoredCode, StoredRecord, code_row, issued_row, join_row,
-    received_row,
+    received_row, start_row,
 };
 pub use transfer::{
     MAX_TRANSFER_ANSWER_BYTES, TRANSFER_OFFER_BYTES, TRANSFER_OFFER_ID_BYTES, TakingDevice,

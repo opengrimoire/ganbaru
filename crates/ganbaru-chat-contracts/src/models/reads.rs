@@ -221,7 +221,7 @@ pub struct ChatTimelineDeltaRead {
     pub thread_revision: u64,
 }
 
-/// The live execution of one work assignment, read by a linked phone from the device that
+/// The live execution of one work assignment, read by an enrolled phone from the device that
 /// executes it. Rows carry only the presentation fields the read-only timeline needs, with long
 /// text shortened, and no request, approval, provider, environment, or folder data.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

@@ -2,8 +2,8 @@
 //!
 //! A redeemed code is listed in Received as waiting until an invitation from its inviter
 //! arrives, the person removes it, or the inviter's approval window lapses. A refusal from the
-//! inviter marks it revoked, and it stays listed as revoked until it is removed or lapses. The trace lives in a
-//! native-owned entry of the device preference file, so it survives a restart and never
+//! inviter marks it revoked or expired, and it stays listed that way until it is removed or
+//! lapses. The trace lives in a native-owned entry of the device preference file, so it survives a restart and never
 //! replicates, and redeeming a code this device already redeemed is refused before anything is
 //! sent. The stored entry is untrusted input: a malformed, oversized, or other-version entry
 //! reads as empty.
@@ -12,7 +12,7 @@ use super::codes::parse_code_id;
 use super::commands::invitation_id_text;
 use super::{CollaborationError, WAITING_DEVICE_ENTRY};
 use ganbaru_collaboration::limits::MAX_INVITATION_LIFETIME_MS;
-use ganbaru_collaboration::{CollaborationRecords, shows_name};
+use ganbaru_collaboration::{CodeRefusalReason, CollaborationRecords, shows_name};
 use ganbaru_contacts::{MAX_DISPLAY_NAME_BYTES, PersonPublicKey};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use tauri::{AppHandle, Runtime};
 
 /// Version of the stored shape. A stored entry of another version is replaced.
-const WAITING_VERSION: u64 = 2;
+const WAITING_VERSION: u64 = 1;
 /// Most waiting codes kept. Recording one more drops the one that lapses first.
 const MAX_WAITING: usize = 64;
 /// Most invitation ids remembered per code as already listed when it was redeemed.
@@ -50,6 +50,8 @@ pub(crate) enum WaitingState {
     Waiting,
     /// The inviter answered that it revoked the code, so no approval follows.
     Revoked,
+    /// The inviter answered that the code had expired when the redemption reached it.
+    Expired,
 }
 
 impl WaitingState {
@@ -57,6 +59,7 @@ impl WaitingState {
         match self {
             Self::Waiting => "waiting",
             Self::Revoked => "revoked",
+            Self::Expired => "expired",
         }
     }
 
@@ -64,6 +67,7 @@ impl WaitingState {
         match text {
             "waiting" => Some(Self::Waiting),
             "revoked" => Some(Self::Revoked),
+            "expired" => Some(Self::Expired),
             _ => None,
         }
     }
@@ -169,21 +173,30 @@ impl WaitingLedger {
         self.codes.len() != before
     }
 
-    /// Marks `code_id` revoked when `inviter_key`, the person whose refusal arrived, is the
-    /// inviter this device redeemed it from. Returns whether a waiting code changed.
-    pub(crate) fn mark_revoked(&mut self, code_id: &str, inviter_key: &str) -> bool {
+    /// Marks `code_id` refused for `reason` when `inviter_key`, the person whose refusal
+    /// arrived, is the inviter this device redeemed it from. Returns whether a waiting code
+    /// changed.
+    pub(crate) fn mark_refused(
+        &mut self,
+        code_id: &str,
+        inviter_key: &str,
+        reason: CodeRefusalReason,
+    ) -> bool {
         match self.codes.get_mut(code_id) {
             Some(entry)
                 if entry.inviter_key == inviter_key && entry.state == WaitingState::Waiting =>
             {
-                entry.state = WaitingState::Revoked;
+                entry.state = match reason {
+                    CodeRefusalReason::Revoked => WaitingState::Revoked,
+                    CodeRefusalReason::Expired => WaitingState::Expired,
+                };
                 true
             }
             _ => false,
         }
     }
 
-    /// The codes still waiting, not yet revoked, each with the inviter it was redeemed from.
+    /// The codes still waiting, not yet refused, each with the inviter it was redeemed from.
     pub(crate) fn awaiting_refusal(&self) -> impl Iterator<Item = (&str, &str)> {
         self.codes
             .iter()
@@ -359,16 +372,27 @@ mod tests {
     fn only_the_inviter_of_a_waiting_code_marks_it_revoked() {
         let mut ledger = WaitingLedger::default();
         ledger.record(code_id('1'), entry(1, NOW + 10), NOW);
-        assert!(!ledger.mark_revoked(&code_id('1'), &key(2)));
-        assert!(!ledger.mark_revoked(&code_id('2'), &key(1)));
+        assert!(!ledger.mark_refused(&code_id('1'), &key(2), CodeRefusalReason::Revoked));
+        assert!(!ledger.mark_refused(&code_id('2'), &key(1), CodeRefusalReason::Revoked));
         assert_eq!(ledger.views(NOW)[0].state, WaitingState::Waiting);
-        assert!(ledger.mark_revoked(&code_id('1'), &key(1)));
-        assert!(!ledger.mark_revoked(&code_id('1'), &key(1)));
+        assert!(ledger.mark_refused(&code_id('1'), &key(1), CodeRefusalReason::Revoked));
+        assert!(!ledger.mark_refused(&code_id('1'), &key(1), CodeRefusalReason::Revoked));
         let restored = WaitingLedger::parse(Some(&ledger.to_value()));
         assert_eq!(restored, ledger);
         assert_eq!(restored.views(NOW)[0].state, WaitingState::Revoked);
         assert!(restored.holds(&code_id('1'), NOW));
         assert!(restored.views(NOW + 10).is_empty());
+    }
+
+    #[test]
+    fn an_expired_refusal_marks_the_code_expired_and_survives_a_restart() {
+        let mut ledger = WaitingLedger::default();
+        ledger.record(code_id('1'), entry(1, NOW + 10), NOW);
+        assert!(ledger.mark_refused(&code_id('1'), &key(1), CodeRefusalReason::Expired));
+        assert!(!ledger.mark_refused(&code_id('1'), &key(1), CodeRefusalReason::Revoked));
+        let restored = WaitingLedger::parse(Some(&ledger.to_value()));
+        assert_eq!(restored.views(NOW)[0].state, WaitingState::Expired);
+        assert_eq!(restored.awaiting_refusal().count(), 0);
     }
 
     fn code_id(byte: char) -> String {
@@ -432,18 +456,19 @@ mod tests {
             .collect();
         for value in [
             json!(null),
-            json!({ "version": 1, "codes": {} }),
-            json!({ "version": 2, "codes": {}, "extra": true }),
-            json!({ "version": 2, "codes": { "xyz": good } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": "nope", "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": "x".repeat(MAX_DISPLAY_NAME_BYTES + 1), "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": ["ABC"], "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": oversized_known, "lapsesAtMs": 5, "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": "5", "state": "waiting" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting", "extra": 1 } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "extra": 1 } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "declined" } } }),
-            json!({ "version": 2, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": 1 } } }),
+            json!({ "version": 0, "codes": { code_id('1'): good } }),
+            json!({ "version": WAITING_VERSION + 1, "codes": { code_id('1'): good } }),
+            json!({ "version": WAITING_VERSION, "codes": {}, "extra": true }),
+            json!({ "version": WAITING_VERSION, "codes": { "xyz": good } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": "nope", "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": "x".repeat(MAX_DISPLAY_NAME_BYTES + 1), "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": ["ABC"], "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": oversized_known, "lapsesAtMs": 5, "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": "5", "state": "waiting" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "waiting", "extra": 1 } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "extra": 1 } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": "declined" } } }),
+            json!({ "version": WAITING_VERSION, "codes": { code_id('1'): { "inviterKey": key(1), "inviterName": null, "knownInvitationIds": [], "lapsesAtMs": 5, "state": 1 } } }),
         ] {
             assert_eq!(
                 WaitingLedger::parse(Some(&value)),
@@ -454,9 +479,9 @@ mod tests {
         let many: Map<String, Value> = (0..=MAX_WAITING)
             .map(|index| (format!("{index:032x}"), good.clone()))
             .collect();
-        let value = json!({ "version": 2, "codes": many });
+        let value = json!({ "version": WAITING_VERSION, "codes": many });
         assert_eq!(WaitingLedger::parse(Some(&value)), WaitingLedger::default());
-        let valid = json!({ "version": 2, "codes": { code_id('1'): good } });
+        let valid = json!({ "version": WAITING_VERSION, "codes": { code_id('1'): good } });
         assert_eq!(WaitingLedger::parse(Some(&valid)).codes.len(), 1);
     }
 }

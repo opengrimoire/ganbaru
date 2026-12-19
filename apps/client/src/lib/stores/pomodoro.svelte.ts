@@ -1,13 +1,12 @@
 import { NativeFocusClient, reportIdleOverlayVisible, type FocusControlScope } from "$lib/api/focus";
 import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSegmentForRail, focusSnapshotAgeMs, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
+import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusSnapshotAgeMs, mergeFocusRailSegments, type FocusIntent, type FocusProjection } from "$lib/pomodoro/native-focus";
 import { DEFAULT_POMODORO_CONFIG, type PomodoroConfig } from "$lib/pomodoro/rhythm";
 import type { PersistedSegment } from "$lib/calendar/types";
 
-const MAX_PRESENTATION_SEGMENTS = 128;
 const FOCUS_EXTENSION_SECONDS = 180;
 let projection = $state.raw<FocusProjection | null>(null);
-let segments = $state<PersistedSegment[]>([]);
+let segments = $state.raw<PersistedSegment[]>([]);
 let segmentVersion = $state(0);
 let visualNow = $state(0);
 let receivedAt = 0;
@@ -30,12 +29,7 @@ function acceptProjection(next: FocusProjection): void {
   connectionError = next.error;
   if (previous?.vaultGeneration !== next.vaultGeneration) segments = [];
   const snapshot = next.snapshot;
-  if (snapshot) {
-    const mapped = new Map(segments.map((segment) => [segment.id, segment]));
-    for (const changed of snapshot.changedSegments) mapped.set(changed.id, focusSegmentForRail(changed, snapshot.run?.occurrenceId ?? ""));
-    if (snapshot.segment) mapped.set(snapshot.segment.id, focusSegmentForRail(snapshot.segment, snapshot.run?.occurrenceId ?? ""));
-    segments = [...mapped.values()].slice(-MAX_PRESENTATION_SEGMENTS);
-  }
+  if (snapshot) segments = mergeFocusRailSegments(segments, snapshot);
   if (previous?.vaultGeneration !== next.vaultGeneration || previous?.snapshot?.revision !== snapshot?.revision) segmentVersion += 1;
   syncVisualClock();
 }
@@ -57,6 +51,12 @@ function beginPresentation(): void {
   visualNow = performance.now();
   syncVisualClock();
   void client.initialize().catch(recordFailure);
+  // The mobile shell checks the stream through `recoverMobileRun` when the app returns to the foreground.
+  if (BUILD_PLATFORM_PROFILE.shell === "desktop" && typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void client.resume().catch(recordFailure);
+    });
+  }
 }
 function command(intent: FocusIntent): Promise<void> { return client.command(intent); }
 function dispatch(intent: FocusIntent): void { void command(intent).catch(recordFailure); }
@@ -155,15 +155,16 @@ export function getPomodoro() {
       });
     },
     /** Native Calendar resolves configuration; editor drafts cannot become execution input. */
-    async startScheduledSession() { await command({ kind: "start_scheduled", occurrenceId: null }); },
     setActiveIdleThresholdMinutes(minutes: number) { dispatch({ kind: "set_idle_timeout", minutes }); },
     async stopSession() { await command({ kind: "stop" }); },
     pause() { dispatch({ kind: "pause" }); },
     start() { dispatch({ kind: projection?.snapshot?.mode === "manual_pause" ? "resume" : "advance" }); },
     skip() { dispatch({ kind: "advance" }); },
     addFocusTime(seconds: number = FOCUS_EXTENSION_SECONDS) { dispatch({ kind: "extend_focus", seconds }); },
-    async cleanupOrphans() { await client.initialize(); await client.refresh(); },
-    async recoverMobileRun() { beginPresentation(); await client.initialize(); return client.refresh(); },
+    /** Subscribe and read the startup projection once; native execution reconciles orphans on its own tick. */
+    async cleanupOrphans() { await client.initialize(); },
+    /** Start the presentation, or check its stream and read the projection once when the app returns. */
+    async recoverMobileRun() { beginPresentation(); await client.initialize(); await client.resume(); },
     prepareForMobileBackground() { presentationActive = false; syncVisualClock(); },
     get nativeSnapshot() { return projection?.snapshot ?? null; },
     async controlOverlay(intent: FocusIntent, scope: FocusControlScope) { await client.command(intent, scope); },

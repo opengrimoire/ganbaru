@@ -5,13 +5,14 @@ import type {
   PrivateConversation,
   PrivateConversationState,
   PrivateConversations,
+  PrivateStart,
   ScopeMember,
 } from "$lib/api/collaboration";
 import type { ChatChannelRead, ChatDirectConversationPageRead, ChatMessageRead } from "$lib/chat/contracts";
 
 /**
  * Whether a channel lists among its project's channels in navigation, pickers, and `#` references; a private or held
- * channel lists only in the Private section, so it appears once and never next to channels everyone in the project reads.
+ * channel lists after them with its setup state, never in personal sections or the order everyone in the project shares.
  */
 export function listsAmongProjectChannels(channel: Pick<ChatChannelRead, "audience">): boolean {
   return channel.audience === "project";
@@ -34,6 +35,10 @@ export interface DirectConversationStanding {
   partnerAdmitted: boolean;
   /** Whether finishing the setup can do anything from this device. */
   canFinish: boolean;
+  /** The other person's public key, null when the conversation lists nobody else. */
+  partnerKey: string | null;
+  /** Whether the other person is no longer in the project, which leaves the conversation read only. */
+  partnerLeft: boolean;
 }
 
 /** The standing of a direct conversation from its rail row. */
@@ -42,7 +47,23 @@ export function directConversationStanding(row: PrivateConversationRow): DirectC
     state: row.conversation.state,
     partnerAdmitted: row.waiting.length === 0,
     canFinish: row.canFinish,
+    partnerKey: directPartnerKey(row.conversation),
+    partnerLeft: row.conversation.partnerLeft,
   };
+}
+
+/** The public key of the other person in a direct conversation, null for a private channel or an empty listing. */
+export function directPartnerKey(conversation: Pick<PrivateConversation, "kind" | "people">): string | null {
+  return conversation.kind === "direct" ? (conversation.people[0]?.personKey ?? null) : null;
+}
+
+/** Whether `conversation` is a direct conversation with a person the reader blocked. */
+export function directPartnerBlocked(
+  conversation: Pick<PrivateConversation, "kind" | "people">,
+  blockedKeys: ReadonlySet<string>,
+): boolean {
+  const partner = directPartnerKey(conversation);
+  return partner !== null && blockedKeys.has(partner);
 }
 
 /** What a direct conversation says about its reach: nothing once it reaches the other person. */
@@ -157,12 +178,75 @@ export function privateConversationRows(
     });
 }
 
-/** The project members a private conversation may list: active members other than the reader, ordered by name. */
-export function privateCandidates(members: readonly ScopeMember[], unknownName: string, locale: string): PrivatePersonLabel[] {
+/**
+ * The direct conversations a switcher lists, ordered by title, keeping those whose title contains `query` in the
+ * reader's locale.
+ */
+export function directConversationRows(
+  view: PrivateConversations,
+  unknownName: string,
+  locale: string,
+  query = "",
+): PrivateConversationRow[] {
+  const needle = query.trim().toLocaleLowerCase(locale);
+  return privateConversationRows(view, unknownName, locale).filter((row) =>
+    row.conversation.kind === "direct" && (needle === "" || row.title.toLocaleLowerCase(locale).includes(needle)));
+}
+
+/** What the rail shows for one private conversation an enrolled computer has yet to found. */
+export interface PrivateStartRow {
+  start: PrivateStart;
+  /** The channel name, or the other person's name for a direct conversation. */
+  title: string;
+}
+
+/** Presents the starts of a project in the order the list gives, oldest first. */
+export function privateStartRows(view: Pick<PrivateConversations, "starts">, unknownName: string): PrivateStartRow[] {
+  return view.starts.map((start) => ({
+    start,
+    title: start.kind === "channel"
+      ? labelOf(start.name, unknownName)
+      : labelOf(start.people[0]?.name ?? null, unknownName),
+  }));
+}
+
+/**
+ * Whether a new private conversation here is recorded as a start that one of the person's enrolled computers founds,
+ * rather than founded on this device.
+ */
+export function startsOnEnrolledDesktop(view: Pick<PrivateConversations, "route">): boolean {
+  return view.route === "enrolled_desktop";
+}
+
+/** Whether a start of the direct conversation with `personKey` waits for an enrolled computer or for its conversation to arrive, so asking again adds nothing. */
+export function directStartWaiting(view: Pick<PrivateConversations, "starts">, personKey: string): boolean {
+  return view.starts.some((start) => start.kind === "direct" && start.failure === null && start.people[0]?.personKey === personKey);
+}
+
+/** A project member a private conversation may list, with the hue of their avatar. */
+export interface PrivateCandidate {
+  personKey: string;
+  name: string;
+  /** Hue in degrees, 0 to 359. */
+  hue: number;
+}
+
+/**
+ * The project members a private conversation may list: active members other than the reader and the people they
+ * blocked, ordered by name.
+ *
+ * @param blockedKeys The public keys of the people the reader blocked.
+ */
+export function privateCandidates(
+  members: readonly ScopeMember[],
+  unknownName: string,
+  locale: string,
+  blockedKeys: ReadonlySet<string>,
+): PrivateCandidate[] {
   const collator = new Intl.Collator(locale, { sensitivity: "base" });
   return members
-    .filter((member) => member.status === "active" && !member.isSelf)
-    .map((member) => ({ personKey: member.personKey, name: labelOf(member.name, unknownName), admitted: false }))
+    .filter((member) => member.status === "active" && !member.isSelf && !blockedKeys.has(member.personKey))
+    .map((member) => ({ personKey: member.personKey, name: labelOf(member.name, unknownName), hue: member.hue }))
     .sort((left, right) => collator.compare(left.name, right.name) || left.personKey.localeCompare(right.personKey));
 }
 
@@ -182,12 +266,9 @@ export function listedNames(
   return new Intl.ListFormat(locale).format(rest > 0 ? [...shown, more(rest)] : shown);
 }
 
-/** Toggles `personKey` in a picked set, refusing to grow past `max` people. */
-export function togglePicked(picked: ReadonlySet<string>, personKey: string, max: number): ReadonlySet<string> {
-  const next = new Set(picked);
-  if (next.has(personKey)) next.delete(personKey);
-  else if (next.size < max) next.add(personKey);
-  return next;
+/** Whether this device can start a private conversation in the project: it is shared and nothing blocks a start here. */
+export function canStartPrivateConversation(view: Pick<PrivateConversations, "projectShared" | "block">): boolean {
+  return view.projectShared && view.block === null;
 }
 
 /** The messages a direct conversation shows, oldest first, with the cursor of the page before the oldest one. */

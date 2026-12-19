@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Archive from "@lucide/svelte/icons/archive";
   import FolderSearch from "@lucide/svelte/icons/folder-search";
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import Settings from "@lucide/svelte/icons/settings";
@@ -12,7 +13,9 @@
   import { getNavigation } from "$lib/stores/navigation.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getSettingsLauncher } from "$lib/stores/settings-launcher.svelte";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import Notice from "$lib/components/ui/Notice.svelte";
+  import ProjectCreatePrompt from "$lib/components/projects/ProjectCreatePrompt.svelte";
 
   const { t } = getLocalization();
   const chat = useChat();
@@ -21,7 +24,7 @@
   const settings = getSettingsLauncher();
   /** The last failed action and the first-use target it acted on; shown only while that target is still shown. */
   let operationError = $state.raw<{ target: string; message: string } | null>(null);
-  const firstUse = $derived(resolveChatFirstUseState({ providers: chat.settings?.providerInstances ?? [], workingFolders: chat.workingFolders, selectedProjectId: projects.selectedProjectId, selectedProjectArchived: projects.selectedProject?.status === "archived", selectedWorkingFolderId: chat.selectedWorkingFolderId, selectedThreadId: chat.selectedThreadId, threads: [...chat.activeThreads, ...chat.archivedThreads] }));
+  const firstUse = $derived(resolveChatFirstUseState({ providers: chat.settings?.providerInstances ?? [], workingFolders: chat.workingFolders, selectedProjectId: projects.selectedProjectId, selectedProjectArchived: projects.selectedProject?.status === "archived", selectedProjectHasNoChannels: chat.selectedProjectHasNoChannels, selectedWorkingFolderId: chat.selectedWorkingFolderId, selectedThreadId: chat.selectedThreadId, threads: [...chat.activeThreads, ...chat.archivedThreads] }));
   const firstUseTarget = $derived(targetKey(firstUse));
   const visibleOperationError = $derived(operationError?.target === firstUseTarget ? operationError.message : null);
 
@@ -81,10 +84,14 @@
     {#if firstUse.kind !== "no_thread" && firstUse.kind !== "provider_unavailable"}<div class="mb-4 flex size-12 items-center justify-center rounded-2xl border border-border bg-card"><MessageSquare size={22} /></div>{/if}
     {#if firstUse.kind === "no_provider"}
       <h2 class="text-lg font-semibold">{t("chat.firstUse.noProviderTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProviderDescription")}</p><div class="mt-5 flex flex-wrap justify-center gap-2"><button type="button" class="chat-primary-button" onclick={() => settings.open("agents", { agentsSubsection: "providers" })}><Settings size={15} />{t("chat.firstUse.setUpProvider")}</button></div><div class="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground"><span>Codex</span><span>Claude</span><span>Cursor</span><span>OpenCode</span></div>
+    {:else if firstUse.kind === "no_project" && projects.loaded && projects.projects.length === 0}
+      <ProjectCreatePrompt mobileLayout={BUILD_PLATFORM_PROFILE.shell === "mobile"} />
     {:else if firstUse.kind === "no_project"}
       <h2 class="text-lg font-semibold">{t("chat.firstUse.noProjectTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProjectDescription")}</p><button type="button" class="chat-primary-button mt-5" onclick={() => navigation.navigate("projects")}>{t("chat.firstUse.openProjects")}</button>
     {:else if firstUse.kind === "archived_project"}
       <h2 class="text-lg font-semibold">{t("chat.firstUse.archivedProjectTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.archivedProjectDescription")}</p><button type="button" class="chat-primary-button mt-5" onclick={() => navigation.navigate("projects")}>{t("chat.firstUse.openProjects")}</button>
+    {:else if firstUse.kind === "no_channels"}
+      <h2 class="text-lg font-semibold">{t("chat.firstUse.noChannelsTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noChannelsDescription")}</p><button type="button" class="chat-primary-button mt-5" onclick={() => chat.openChannelArchive()}><Archive size={15} />{t("chat.firstUse.openChannelArchive")}</button>
     {:else if firstUse.kind === "missing_binding"}
       <h2 class="text-lg font-semibold">{t("chat.firstUse.missingBindingTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.missingBindingDescription", firstUse.workingFolder.workingFolder.displayName)}</p>{#if firstUse.workingFolder.workingFolder.repositoryIdentity}<code class="mt-3 max-w-full truncate text-xs text-muted-foreground">{firstUse.workingFolder.workingFolder.repositoryIdentity}</code>{/if}<button type="button" class="chat-primary-button mt-5" onclick={() => run(() => firstUse.workingFolder.workingFolder.kind === "managed" ? chat.recreateManagedWorkingFolder(firstUse.workingFolder.workingFolder.id) : chat.rebindWorkingFolder(firstUse.workingFolder.workingFolder.id, t("chat.firstUse.chooseWorkingFolder")))}><FolderSearch size={15} />{firstUse.workingFolder.workingFolder.kind === "managed" ? t("chat.firstUse.recreateFolder") : t("chat.firstUse.locateFolder")}</button>
     {:else if firstUse.kind === "provider_unavailable"}

@@ -1,3 +1,5 @@
+import type { CubicBezierPoints } from "$lib/utils/cubic-bezier";
+
 /** Resting positions of a bottom sheet, from lowest to highest: `peek` shows the sheet's summary and `full` the whole sheet. */
 export type BottomSheetDetent = "peek" | "full";
 
@@ -15,6 +17,10 @@ export interface BottomSheetSample {
   time: number;
 }
 
+/** Duration of a sheet settling to a new height or leaving the screen as it closes, in milliseconds. */
+export const BOTTOM_SHEET_SETTLE_MS = 280;
+/** Curve of that settle: it starts at speed, as if carrying on from the release, and eases into place. */
+export const BOTTOM_SHEET_SETTLE_EASING: CubicBezierPoints = [0.2, 0.8, 0.2, 1];
 /** How far ahead the release velocity carries the sheet before it picks a detent, in milliseconds. */
 export const BOTTOM_SHEET_PROJECTION_MS = 200;
 /** Share of the peek height below which a released sheet closes or collapses instead of settling. */

@@ -6,6 +6,8 @@ import {
   pickReadableForeground,
   relativeLuminance,
 } from "$lib/color/math";
+import { isAgentParticipantId } from "$lib/chat/agents/agent-participant-id";
+import { isPersonId } from "$lib/contacts/person-id";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import { resolveAppTokens, type Theme } from "$lib/themes";
 import type {
@@ -192,17 +194,38 @@ export function projectTaskHistoryFieldLabel(fieldName: string, t: Translate): s
   if (fieldName === "event_id") return t("projects.history.fields.event");
   if (fieldName === "blocking_task_id") return t("projects.history.fields.dependency");
   if (fieldName === "assignees") return t("projects.history.fields.assignees");
+  if (fieldName === "reviewers") return t("projects.history.fields.reviewers");
   return fieldName;
 }
 
-/** Resolves a person id from task history to how the interface names them; null when no source names them. */
+/** Resolves a person or agent id from task history to how the interface names them; null when no source names them. */
 export type PersonLabelLookup = (personId: string) => PersonLabel | null;
 
 const NO_PERSON_LABELS: PersonLabelLookup = () => null;
 
-/** The name of person `personId` inside a history sentence, or the localized fallback when nothing names them. */
-function historyPersonName(personId: string, people: PersonLabelLookup, t: Translate): string {
-  return people(personId)?.name ?? t("projects.history.someone");
+/**
+ * The name of person or agent `participantId` inside a history sentence, or the localized fallback when nothing names
+ * them.
+ */
+function historyPersonName(participantId: string, people: PersonLabelLookup, t: Translate): string {
+  const name = people(participantId)?.name;
+  if (name) return name;
+  return isAgentParticipantId(participantId) ? t("projects.history.removedAgent") : t("projects.history.someone");
+}
+
+/**
+ * A custom field value inside a history sentence. A person field records its entries as a list of person ids, agent
+ * ids, and outside names, so each person id reads as that person's name, or as you, and each agent id as the agent's
+ * name.
+ */
+function historyCustomFieldValue(value: string, people: PersonLabelLookup, t: Translate): string {
+  return value
+    .split(", ")
+    .map((part) => {
+      if (!isPersonId(part) && !isAgentParticipantId(part)) return part;
+      return people(part)?.isSelf ? t("contacts.you") : historyPersonName(part, people, t);
+    })
+    .join(", ");
 }
 
 function assigneeEventLabel(event: ProjectTaskChangeEvent, t: Translate, people: PersonLabelLookup): string | null {
@@ -218,8 +241,22 @@ function assigneeEventLabel(event: ProjectTaskChangeEvent, t: Translate, people:
   return null;
 }
 
+function reviewerEventLabel(event: ProjectTaskChangeEvent, t: Translate, people: PersonLabelLookup): string | null {
+  if (event.fieldName !== "reviewers") return null;
+  const added = event.newValue;
+  const removed = event.oldValue;
+  if (added) {
+    return people(added)?.isSelf ? t("projects.history.reviewerAddedSelf") : t("projects.history.reviewerAdded", historyPersonName(added, people, t));
+  }
+  if (removed) {
+    return people(removed)?.isSelf ? t("projects.history.reviewerRemovedSelf") : t("projects.history.reviewerRemoved", historyPersonName(removed, people, t));
+  }
+  return null;
+}
+
 /**
- * One sentence for a task change. Assignee changes name the person through `people`, and the viewer reads as you.
+ * One sentence for a task change. Assignee and reviewer changes name the person through `people`, and the viewer reads
+ * as you.
  */
 export function projectTaskHistoryEventLabel(
   event: ProjectTaskChangeEvent,
@@ -228,9 +265,13 @@ export function projectTaskHistoryEventLabel(
 ): string {
   const assignee = assigneeEventLabel(event, t, people);
   if (assignee !== null) return assignee;
+  const reviewer = reviewerEventLabel(event, t, people);
+  if (reviewer !== null) return reviewer;
   const field = event.fieldName ? projectTaskHistoryFieldLabel(event.fieldName, t) : "";
-  const oldValue = event.oldValue ?? t("projects.history.emptyValue");
-  const newValue = event.newValue ?? t("projects.history.emptyValue");
+  const customField = event.fieldName?.startsWith("custom_field:") ?? false;
+  const named = (value: string): string => (customField ? historyCustomFieldValue(value, people, t) : value);
+  const oldValue = event.oldValue === undefined ? t("projects.history.emptyValue") : named(event.oldValue);
+  const newValue = event.newValue === undefined ? t("projects.history.emptyValue") : named(event.newValue);
   if (event.eventType === "created") return t("projects.history.created");
   if (event.eventType === "scheduled") return t("projects.history.scheduled");
   if (event.eventType === "event_unlinked") return t("projects.history.eventUnlinked");

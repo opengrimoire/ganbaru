@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { pairingFrameCrop, pairingFrameToLuma } from "./pairing-camera";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cameraAllowedWithoutAsking, pairingFrameCrop, pairingFrameToLuma } from "./pairing-camera";
 
 describe("pairingFrameToLuma", () => {
   it("converts bounded RGBA pixels to grayscale", () => {
@@ -50,5 +50,29 @@ describe("pairingFrameCrop", () => {
     expect(() => pairingFrameCrop(Number.NaN, 720)).toThrow(
       "Invalid pairing camera dimensions",
     );
+  });
+});
+
+describe("cameraAllowedWithoutAsking", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubPermission(query: () => Promise<{ state: PermissionState }>): void {
+    vi.stubGlobal("navigator", { permissions: { query } });
+  }
+
+  it("allows the camera only when its permission is granted", async () => {
+    stubPermission(() => Promise.resolve({ state: "granted" }));
+    await expect(cameraAllowedWithoutAsking()).resolves.toBe(true);
+    stubPermission(() => Promise.resolve({ state: "prompt" }));
+    await expect(cameraAllowedWithoutAsking()).resolves.toBe(false);
+    stubPermission(() => Promise.resolve({ state: "denied" }));
+    await expect(cameraAllowedWithoutAsking()).resolves.toBe(false);
+  });
+
+  it("treats a permission the WebView cannot report as not granted", async () => {
+    stubPermission(() => Promise.reject(new TypeError("camera is not a permission name here")));
+    await expect(cameraAllowedWithoutAsking()).resolves.toBe(false);
   });
 });

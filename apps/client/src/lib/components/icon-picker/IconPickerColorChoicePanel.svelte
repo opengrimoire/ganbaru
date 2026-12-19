@@ -1,14 +1,16 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { EVENT_COLOR_OPTIONS } from "$lib/calendar/utils";
-  import type { EventColor } from "$lib/calendar/types";
+  import Check from "@lucide/svelte/icons/check";
   import type { IconPickerColor } from "$lib/projects/icons/picker";
   import type { ProjectLucideIconNode } from "$lib/projects/icons/lucide-catalog.generated";
   import { serializeProjectIcon } from "$lib/projects/icons/values";
+  import type { Theme } from "$lib/themes";
   import { portal } from "$lib/utils/portal";
   import LucideNodeIcon from "./LucideNodeIcon.svelte";
   import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
 
+  /** Asks for a color for the icon just chosen: the automatic color with a preview of the icon, then the palette. */
   let {
     rootElement = $bindable<HTMLElement | undefined>(),
     style,
@@ -18,11 +20,12 @@
     iconNode = null,
     preview,
     disabled = false,
+    selected = null,
+    theme,
     iconColorLabel,
-    iconColorStyle,
     automaticIconColor,
     automaticLabel,
-    columns,
+    touch = false,
     onSelect,
   }: {
     rootElement?: HTMLElement;
@@ -32,13 +35,17 @@
     label: string;
     slug?: string;
     iconNode?: readonly ProjectLucideIconNode[] | null;
+    /** Draws the automatic choice's preview in place of the icon. */
     preview?: Snippet<[IconPickerColor]>;
     disabled?: boolean;
+    /** The color the chooser currently uses, marked with a check. */
+    selected?: IconPickerColor | null;
+    theme: Theme;
     iconColorLabel: (color: IconPickerColor) => string;
-    iconColorStyle: (color: EventColor) => string;
     automaticIconColor: string;
     automaticLabel: string;
-    columns: number;
+    /** Uses swatches sized for touch. */
+    touch?: boolean;
     onSelect: (color: IconPickerColor) => void;
   } = $props();
 </script>
@@ -46,7 +53,7 @@
 <div
   bind:this={rootElement}
   use:portal={portalTarget}
-  class="surface-floating fixed z-100 overflow-y-auto p-2.5"
+  class="surface-floating fixed z-100 overflow-y-auto p-2"
   {style}
   role="dialog"
   data-app-floating-surface
@@ -55,8 +62,9 @@
   <button
     type="button"
     {disabled}
-    class="flex h-5.5 w-full items-center justify-center gap-2 rounded-floating-item text-foreground hover:bg-accent"
+    class="menu-item"
     aria-label={automaticLabel}
+    aria-pressed={selected === "default"}
     data-app-tooltip-disabled="true"
     onclick={(event) => {
       event.stopPropagation();
@@ -79,39 +87,18 @@
         />
       {/if}
     </span>
-    <span class="min-w-0 truncate">{automaticLabel}</span>
+    <span class="min-w-0 flex-1 truncate">{automaticLabel}</span>
+    {#if selected === "default"}<Check size={12} strokeWidth={2.5} class="shrink-0" aria-hidden="true" />{/if}
   </button>
-  <div class="-mx-1 mt-[0.3rem] h-px bg-border/70" aria-hidden="true"></div>
-  <div class="mt-2 grid gap-2" style={`grid-template-columns: repeat(${columns}, 1.375rem);`}>
-    {#each EVENT_COLOR_OPTIONS as color}
-      <button
-        type="button"
-        {disabled}
-        class="flex size-5.5 items-center justify-center rounded-floating-item hover:bg-accent"
-        aria-label={iconColorLabel(color)}
-        data-app-tooltip-disabled="true"
-        onclick={(event) => {
-          event.stopPropagation();
-          onSelect(color);
-        }}
-      >
-        {#if preview}
-          {@render preview(color)}
-        {:else if iconNode}
-          <LucideNodeIcon
-            {iconNode}
-            size={16}
-            strokeWidth={1.75}
-            style={iconColorStyle(color)}
-          />
-        {:else}
-          <ProjectIcon
-            name={serializeProjectIcon({ kind: "lucide", slug, color })}
-            size={16}
-            strokeWidth={1.75}
-          />
-        {/if}
-      </button>
-    {/each}
+  <div class="mt-1 px-1 pb-1">
+    <ColorSwatchGrid
+      selected={selected === "default" ? null : selected}
+      {theme}
+      {label}
+      swatchLabel={(color) => iconColorLabel(color)}
+      {touch}
+      {disabled}
+      onSelect={(color) => onSelect(color)}
+    />
   </div>
 </div>

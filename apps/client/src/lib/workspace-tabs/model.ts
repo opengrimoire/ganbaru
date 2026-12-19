@@ -1,21 +1,24 @@
+import { PALETTE_SIZE, type EventColor } from "$lib/calendar/types";
 import { isView, type View } from "$lib/navigation";
 
-/** How specific a tab is: a whole kind, one project inside a kind, or one item. */
-export type WorkspaceTabLevel = "kind" | "project" | "item";
-
-/** A single place inside a kind that a tab can point at. */
-export type WorkspaceTabItem =
-  | { type: "project-view"; id: string }
+/** What Notes or Chat shows: a page, a channel, or one reply thread on its own with the channel it belongs to. */
+export type ProjectContentPlace =
   | { type: "notes-page"; id: string }
-  | { type: "notes-folder"; id: string }
   | { type: "chat-channel"; id: string }
-  /** One Chat reply thread shown on its own, with the channel it belongs to. */
   | { type: "chat-reply-thread"; id: string; channelId: string };
 
-export type WorkspaceTabItemType = WorkspaceTabItem["type"];
+/**
+ * What a tab shows inside its kind: a project view, with the page or channel open in it when it is the project's Notes
+ * or Chat, or the bare place when Notes or Chat shows it outside a project.
+ */
+export type WorkspaceTabItem = { type: "project-view"; id: string; place?: ProjectContentPlace } | ProjectContentPlace;
 
-/** Serializable location a tab restores into the singleton view stores. */
+/** Where a tab is, in a form that is saved with the tab and restores into the view stores of the pane showing it. */
 export interface WorkspaceTabLocation {
+  /**
+   * The view the tab opens. A project's Notes and Chat are views of `projects`; `notes` and `chat` show only what has no
+   * project, or a project that cannot show the view here.
+   */
   kind: View;
   projectId: string | null;
   item: WorkspaceTabItem | null;
@@ -23,20 +26,29 @@ export interface WorkspaceTabLocation {
 
 export interface WorkspaceTab {
   id: string;
-  level: WorkspaceTabLevel;
-  /** A locked tab keeps its scope; navigating outside it opens another tab. */
-  locked: boolean;
-  location: WorkspaceTabLocation;
-  /** Last known item name, rendered while the tab is inactive. Kind and project tabs have none and show their kind. */
+  /** Where the tab is, or null for a new tab that has not gone anywhere yet, which shows only its search field. */
+  location: WorkspaceTabLocation | null;
+  /** Last known name of the item the tab shows, rendered while the tab is inactive, or null when it shows no item. */
   title: string | null;
   /** Last known name of the project the tab shows, rendered beside its label. */
   projectTitle: string | null;
+  /** Whether the tab stays at the start of the strip, compact and without a close button. */
+  pinned: boolean;
+  /** The group the tab belongs to, or null. A pinned tab belongs to none. */
+  groupId: string | null;
+}
+
+/** A named, colored set of tabs that sit together in the strip. */
+export interface WorkspaceTabGroup {
+  id: string;
+  /** Name shown on the group's label, which may be empty. */
+  title: string;
+  /** Event palette slot the group is drawn in. */
+  color: EventColor;
 }
 
 /** A closed tab kept for reopening at its former position. */
 export interface ClosedWorkspaceTab {
-  level: WorkspaceTabLevel;
-  locked: boolean;
   location: WorkspaceTabLocation;
   title: string | null;
   projectTitle: string | null;
@@ -64,6 +76,8 @@ export interface WorkspaceTabsState {
   closed: ClosedWorkspaceTab[];
   /** Split views; a tab belongs to at most one. */
   splits: readonly WorkspaceTabSplit[];
+  /** Tab groups, each with at least one tab. */
+  groups: readonly WorkspaceTabGroup[];
 }
 
 export type WorkspaceTabPlacement = "before" | "after";
@@ -77,112 +91,61 @@ export const MIN_SPLIT_RATIO = 0.15;
 const SPLIT_ORIENTATIONS: readonly WorkspaceSplitOrientation[] = ["side-by-side", "stacked"];
 const MAX_ID_LENGTH = 1_024;
 const MAX_TITLE_LENGTH = 200;
+const MAX_GROUP_TITLE_LENGTH = 80;
+/**
+ * Event palette slots a tab group can take, in the order new groups use them: gray, blue, red, yellow, green, pink,
+ * purple, cyan, and orange.
+ */
+export const WORKSPACE_TAB_GROUP_COLORS: readonly EventColor[] = [30, 17, 3, 8, 12, 1, 22, 16, 7];
 /** Kinds opened when a vault has no saved tabs yet. */
 export const DEFAULT_WORKSPACE_TAB_KINDS: readonly View[] = ["calendar"];
-
-const ITEM_TYPES_BY_KIND: Readonly<Record<View, readonly WorkspaceTabItemType[]>> = {
-  calendar: [],
-  projects: ["project-view"],
-  notes: ["notes-page", "notes-folder"],
-  chat: ["chat-channel", "chat-reply-thread"],
-};
-const LEVELS: readonly WorkspaceTabLevel[] = ["kind", "project", "item"];
 
 /** Return the location a kind opens at before any project or item is chosen. */
 export function kindLocation(kind: View): WorkspaceTabLocation {
   return { kind, projectId: null, item: null };
 }
 
-export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
+/** Return the projects that tabs of Projects hold, shown or not. */
+export function tabProjectIds(tabs: readonly Pick<WorkspaceTab, "location">[]): string[] {
+  return tabs.flatMap(({ location }) => location?.kind === "projects" && location.projectId ? [location.projectId] : []);
+}
+
+function samePlace(a: ProjectContentPlace | null, b: ProjectContentPlace | null): boolean {
   if (!a || !b) return a === b;
   if (a.type !== b.type || a.id !== b.id) return false;
   return a.type !== "chat-reply-thread" || (b.type === "chat-reply-thread" && a.channelId === b.channelId);
 }
 
-export function sameTabLocation(a: WorkspaceTabLocation, b: WorkspaceTabLocation): boolean {
+/** Return the page or channel a project view item shows, or null. */
+export function contentPlaceOf(item: WorkspaceTabItem | null): ProjectContentPlace | null {
+  return item?.type === "project-view" ? item.place ?? null : null;
+}
+
+export function sameTabItem(a: WorkspaceTabItem | null, b: WorkspaceTabItem | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.type !== b.type || a.id !== b.id) return false;
+  if (a.type === "project-view") return samePlace(a.place ?? null, contentPlaceOf(b));
+  if (a.type === "chat-reply-thread") return b.type === "chat-reply-thread" && a.channelId === b.channelId;
+  return true;
+}
+
+export function sameTabLocation(a: WorkspaceTabLocation | null, b: WorkspaceTabLocation | null): boolean {
+  if (!a || !b) return a === b;
   return a.kind === b.kind && a.projectId === b.projectId && sameTabItem(a.item, b.item);
-}
-
-/**
- * Return whether a location keeps its tab on its item without a lock. A reply thread tab shows one thread and never
- * follows navigation, so another place opens in another tab and the tab never shows a lock.
- */
-export function locationKeepsItem(location: WorkspaceTabLocation): boolean {
-  return location.item?.type === "chat-reply-thread";
-}
-
-/**
- * Return where a new tab opens from what a view shows now. A reply thread belongs to the tab that was opened for it, so
- * a new tab opens at the thread's channel instead of becoming a second copy of that thread tab.
- */
-export function newTabLocation(location: WorkspaceTabLocation): WorkspaceTabLocation {
-  const item = location.item;
-  if (item?.type !== "chat-reply-thread") return location;
-  return { ...location, item: { type: "chat-channel", id: item.channelId } };
-}
-
-/** Whether a tab at this level and location can be locked: it shows a project or item and is not already kept on it. */
-function lockable(level: WorkspaceTabLevel, location: WorkspaceTabLocation): boolean {
-  return level !== "kind" && !locationKeepsItem(location);
-}
-
-/** Return whether a location stays inside the scope a tab's level, lock, and item define. */
-export function isWithinTabScope(tab: WorkspaceTab, location: WorkspaceTabLocation): boolean {
-  if (tab.location.kind !== location.kind) return false;
-  if (locationKeepsItem(tab.location)) return sameTabItem(tab.location.item, location.item);
-  if (!tab.locked || tab.level === "kind") return true;
-  if (tab.level === "project") return tab.location.projectId === location.projectId;
-  return sameTabItem(tab.location.item, location.item);
-}
-
-/** Return whether an open tab already shows what a new tab at this level and location would show. */
-export function tabMatchesTarget(
-  tab: WorkspaceTab,
-  level: WorkspaceTabLevel,
-  location: WorkspaceTabLocation,
-): boolean {
-  if (tab.level !== level || tab.location.kind !== location.kind) return false;
-  if (level === "kind") return true;
-  if (level === "project") return tab.location.projectId === location.projectId;
-  return sameTabItem(tab.location.item, location.item);
-}
-
-/**
- * Lower a level its location cannot support: items need an item and projects need a project. A location that keeps
- * its tab on its item is always shown at the item level.
- */
-export function supportedTabLevel(level: WorkspaceTabLevel, location: WorkspaceTabLocation): WorkspaceTabLevel {
-  if (locationKeepsItem(location)) return "item";
-  if (level === "item" && location.item) return "item";
-  if (level !== "kind" && location.projectId) return "project";
-  return "kind";
-}
-
-/**
- * Return the level a tab keeps once locked, or null when it shows nothing to lock to. A kind tab narrows to
- * its project, or to its item when it has no project, so locking always pins what the tab shows now. A tab its
- * location already keeps on its item has nothing to lock.
- */
-export function workspaceTabLockLevel(tab: Pick<WorkspaceTab, "level" | "location">): WorkspaceTabLevel | null {
-  if (locationKeepsItem(tab.location)) return null;
-  if (tab.level !== "kind") return tab.level;
-  if (tab.location.projectId) return "project";
-  return tab.location.item ? "item" : null;
 }
 
 export function createWorkspaceTab(
   id: string,
-  location: WorkspaceTabLocation,
-  options: { level?: WorkspaceTabLevel; locked?: boolean; title?: string | null; projectTitle?: string | null } = {},
+  location: WorkspaceTabLocation | null,
+  options: { title?: string | null; projectTitle?: string | null; pinned?: boolean; groupId?: string | null } = {},
 ): WorkspaceTab {
-  const level = supportedTabLevel(options.level ?? "kind", location);
   return {
     id,
-    level,
-    locked: lockable(level, location) && options.locked === true,
     location,
     title: options.title ?? null,
     projectTitle: options.projectTitle ?? null,
+    pinned: options.pinned ?? false,
+    groupId: options.pinned ? null : options.groupId ?? null,
   };
 }
 
@@ -195,7 +158,7 @@ export function defaultWorkspaceTabsState(
   const kinds = defaults.length > 0 ? defaults : availableKinds.slice(0, 1);
   const tabs = (kinds.length > 0 ? kinds : ["calendar" as const])
     .map((kind) => createWorkspaceTab(createId(), kindLocation(kind)));
-  return { tabs, activeTabId: tabs[0].id, closed: [], splits: [] };
+  return { tabs, activeTabId: tabs[0].id, closed: [], splits: [], groups: [] };
 }
 
 /** Return the split a tab belongs to, or null. */
@@ -220,22 +183,59 @@ export function clampSplitRatio(ratio: number): number {
   return Math.min(1 - MIN_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, ratio));
 }
 
+/** Clear group memberships that name no group, and pinned tabs' memberships, then drop groups left without tabs. */
+function normalizeGroupMembership(state: WorkspaceTabsState): {
+  tabs: WorkspaceTab[];
+  groups: readonly WorkspaceTabGroup[];
+} {
+  const groupIds = new Set(state.groups.map((group) => group.id));
+  const tabs = state.tabs.map((tab) => (
+    tab.groupId !== null && (tab.pinned || !groupIds.has(tab.groupId)) ? { ...tab, groupId: null } : tab
+  ));
+  const used = new Set(tabs.map((tab) => tab.groupId));
+  const groups = state.groups.filter((group, index) => (
+    used.has(group.id) && state.groups.findIndex((candidate) => candidate.id === group.id) === index
+  ));
+  return { tabs, groups: groups.length === state.groups.length ? state.groups : groups };
+}
+
+/** Order tabs as the strip draws them: pinned tabs first, then the rest with each group's tabs together. */
+function orderStrip(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
+  const ordered: WorkspaceTab[] = tabs.filter((tab) => tab.pinned);
+  const placedGroups = new Set<string>();
+  for (const tab of tabs) {
+    if (tab.pinned) continue;
+    if (tab.groupId === null) {
+      ordered.push(tab);
+    } else if (!placedGroups.has(tab.groupId)) {
+      placedGroups.add(tab.groupId);
+      ordered.push(...tabs.filter((member) => !member.pinned && member.groupId === tab.groupId));
+    }
+  }
+  return ordered;
+}
+
 /**
- * Keep splits consistent with the strip: drop splits whose tabs are gone or claimed twice, and pull each split's
- * second tab right after its first. Returns the same state when nothing changed.
+ * Keep the strip consistent: pinned tabs first and outside groups, each group's tabs together, groups without tabs
+ * dropped, splits only between tabs that are pinned alike and in the same group, splits whose tabs are gone or
+ * claimed twice dropped, and each split's second tab right after its first. Returns the same state when nothing
+ * changed.
  */
-export function normalizeWorkspaceSplits(state: WorkspaceTabsState): WorkspaceTabsState {
-  const ids = new Set(state.tabs.map((tab) => tab.id));
+export function normalizeWorkspaceTabs(state: WorkspaceTabsState): WorkspaceTabsState {
+  const membership = normalizeGroupMembership(state);
+  const byId = new Map(membership.tabs.map((tab) => [tab.id, tab]));
   const claimed = new Set<string>();
   const splits = state.splits.filter(({ tabIds: [first, second] }) => {
-    if (first === second || !ids.has(first) || !ids.has(second) || claimed.has(first) || claimed.has(second)) {
-      return false;
-    }
+    const a = byId.get(first);
+    const b = byId.get(second);
+    if (!a || !b || first === second || claimed.has(first) || claimed.has(second)) return false;
+    if (a.pinned !== b.pinned || a.groupId !== b.groupId) return false;
     claimed.add(first);
     claimed.add(second);
     return true;
   });
-  let tabs = state.tabs;
+  const strip = orderStrip(membership.tabs);
+  let tabs = strip.every((tab, index) => tab === state.tabs[index]) ? state.tabs : strip;
   for (const { tabIds: [first, second] } of splits) {
     const firstIndex = tabs.findIndex((tab) => tab.id === first);
     const secondIndex = tabs.findIndex((tab) => tab.id === second);
@@ -245,8 +245,8 @@ export function normalizeWorkspaceSplits(state: WorkspaceTabsState): WorkspaceTa
     without.splice(without.findIndex((tab) => tab.id === first) + 1, 0, moving);
     tabs = without;
   }
-  if (tabs === state.tabs && splits.length === state.splits.length) return state;
-  return { ...state, tabs, splits };
+  if (tabs === state.tabs && splits.length === state.splits.length && membership.groups === state.groups) return state;
+  return { ...state, tabs, splits: splits.length === state.splits.length ? state.splits : splits, groups: membership.groups };
 }
 
 export function activeWorkspaceTab(state: WorkspaceTabsState): WorkspaceTab {
@@ -269,7 +269,8 @@ export type WorkspaceTabInsertPosition = "end" | "after-active" | { afterId: str
 /**
  * Insert a tab, activating it unless `activate` is false. A position after a tab that no longer exists
  * falls back to after the active tab, and a position after a tab in a split lands after the whole split.
- * Returns the same state when the tab limit is reached.
+ * A tab inserted after a grouped tab joins its group, as a browser opens a tab from a grouped tab; a tab after a
+ * pinned tab lands right after the pinned tabs. Returns the same state when the tab limit is reached.
  */
 export function insertWorkspaceTab(
   state: WorkspaceTabsState,
@@ -285,8 +286,9 @@ export function insertWorkspaceTab(
   const activeIndex = tabs.findIndex((candidate) => candidate.id === activeBlockEnd);
   const afterIndex = anchorIndex >= 0 ? anchorIndex : activeIndex;
   const index = position !== "end" && afterIndex >= 0 ? afterIndex + 1 : tabs.length;
-  tabs.splice(index, 0, tab);
-  return { ...state, tabs, activeTabId: activate ? tab.id : state.activeTabId };
+  const anchor = position !== "end" ? tabs[afterIndex] : undefined;
+  tabs.splice(index, 0, anchor?.groupId ? { ...tab, pinned: false, groupId: anchor.groupId } : tab);
+  return normalizeWorkspaceTabs({ ...state, tabs, activeTabId: activate ? tab.id : state.activeTabId });
 }
 
 /** Replace one tab, returning the same state when nothing changed. */
@@ -298,29 +300,28 @@ export function updateWorkspaceTab(
   const index = state.tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return state;
   const current = state.tabs[index];
-  const merged = { ...current, ...patch };
-  const level = supportedTabLevel(merged.level, merged.location);
-  const next = { ...merged, level, locked: lockable(level, merged.location) && merged.locked };
+  const next = { ...current, ...patch };
   if (
-    next.level === current.level
-    && next.locked === current.locked
-    && next.title === current.title
+    next.title === current.title
     && next.projectTitle === current.projectTitle
+    && next.pinned === current.pinned
+    && next.groupId === current.groupId
     && sameTabLocation(next.location, current.location)
   ) return state;
   const tabs = [...state.tabs];
   tabs[index] = next;
-  return { ...state, tabs };
+  const updated = { ...state, tabs };
+  return next.pinned === current.pinned && next.groupId === current.groupId ? updated : normalizeWorkspaceTabs(updated);
 }
 
+/** Remember a closed tab for reopening. A new tab that never went anywhere has nothing to reopen. */
 function rememberClosed(
   closed: readonly ClosedWorkspaceTab[],
   tab: WorkspaceTab,
   index: number,
 ): ClosedWorkspaceTab[] {
+  if (!tab.location) return [...closed];
   const entry: ClosedWorkspaceTab = {
-    level: tab.level,
-    locked: tab.locked,
     location: tab.location,
     title: tab.title,
     projectTitle: tab.projectTitle,
@@ -385,12 +386,13 @@ export function takeWorkspaceTab(state: WorkspaceTabsState, id: string): Workspa
   if (tabs.length === 0) return null;
   const activeTabId = state.activeTabId === id ? neighborTabId(state, id) ?? tabs[0].id : state.activeTabId;
   const splits = state.splits.filter((split) => !split.tabIds.includes(id));
-  return { ...state, tabs, activeTabId, splits };
+  return normalizeWorkspaceTabs({ ...state, tabs, activeTabId, splits });
 }
 
 /**
  * Move a tab before or after another one. A tab in a split moves together with its partner, and a target in a
- * split stands for the whole split, so nothing lands between the two.
+ * split stands for the whole split, so nothing lands between the two. The moved tabs take the target's pinning and
+ * group, so dropping a tab among a group's tabs adds it to the group and dropping it among pinned tabs pins it.
  */
 export function moveWorkspaceTab(
   state: WorkspaceTabsState,
@@ -400,7 +402,15 @@ export function moveWorkspaceTab(
 ): WorkspaceTabsState {
   const block = tabBlockIds(state, id);
   if (block.includes(targetId)) return state;
-  const moving = state.tabs.filter((tab) => block.includes(tab.id));
+  const target = state.tabs.find((tab) => tab.id === targetId);
+  if (!target) return state;
+  const moving = state.tabs
+    .filter((tab) => block.includes(tab.id))
+    .map((tab) => (
+      tab.pinned === target.pinned && tab.groupId === target.groupId
+        ? tab
+        : { ...tab, pinned: target.pinned, groupId: target.groupId }
+    ));
   if (moving.length === 0) return state;
   const targetBlock = tabBlockIds(state, targetId);
   const anchorId = placement === "before" ? targetBlock[0] : targetBlock[targetBlock.length - 1];
@@ -409,7 +419,43 @@ export function moveWorkspaceTab(
   if (targetIndex < 0) return state;
   tabs.splice(placement === "before" ? targetIndex : targetIndex + 1, 0, ...moving);
   if (tabs.every((tab, index) => tab === state.tabs[index])) return state;
-  return { ...state, tabs };
+  return normalizeWorkspaceTabs({ ...state, tabs });
+}
+
+/** Where a run of tabs lands: before or after other tabs, and the pinning and group it takes there. */
+export interface WorkspaceTabsPlace {
+  anchorIds: readonly string[];
+  placement: WorkspaceTabPlacement;
+  pinned: boolean;
+  groupId: string | null;
+}
+
+/**
+ * Move `ids`, with their split partners, as one run before the first of `place.anchorIds` or after the last of them,
+ * giving them the place's pinning and group. A phone's tab grid uses it to drop a tab beside a whole group without
+ * joining it, or to move a group's tabs together. Returns the same state when nothing moves.
+ */
+export function placeWorkspaceTabs(
+  state: WorkspaceTabsState,
+  ids: readonly string[],
+  place: WorkspaceTabsPlace,
+): WorkspaceTabsState {
+  const moving = new Set(ids.flatMap((id) => tabBlockIds(state, id)));
+  const anchors = state.tabs.filter((tab) => place.anchorIds.includes(tab.id) && !moving.has(tab.id));
+  if (moving.size === 0 || anchors.length === 0) return state;
+  const anchorId = place.placement === "before" ? anchors[0].id : anchors[anchors.length - 1].id;
+  const run = state.tabs
+    .filter((tab) => moving.has(tab.id))
+    .map((tab) => (
+      tab.pinned === place.pinned && tab.groupId === place.groupId
+        ? tab
+        : { ...tab, pinned: place.pinned, groupId: place.groupId }
+    ));
+  const tabs = state.tabs.filter((tab) => !moving.has(tab.id));
+  const anchorIndex = tabs.findIndex((tab) => tab.id === anchorId);
+  tabs.splice(place.placement === "before" ? anchorIndex : anchorIndex + 1, 0, ...run);
+  if (tabs.every((tab, index) => tab === state.tabs[index])) return state;
+  return normalizeWorkspaceTabs({ ...state, tabs });
 }
 
 /**
@@ -432,7 +478,7 @@ export function splitWorkspaceTabs(state: WorkspaceTabsState, currentId: string,
     orientation: existing?.orientation ?? "side-by-side",
     ratio: existing?.ratio ?? DEFAULT_SPLIT_RATIO,
   };
-  return { ...placed, activeTabId: currentId, splits: [...placed.splits, split] };
+  return normalizeWorkspaceTabs({ ...placed, activeTabId: currentId, splits: [...placed.splits, split] });
 }
 
 /**
@@ -442,8 +488,8 @@ export function splitWorkspaceTabs(state: WorkspaceTabsState, currentId: string,
 export type WorkspacePaneScope = "primary" | "secondary";
 
 /**
- * Whether two locations show through the same stores: tabs of one kind, the same view, such as Notes hosted in
- * Projects, or two views that follow the selected project, which every view except Calendar does.
+ * Whether two locations show through the same stores: tabs of one kind, the same view, such as Notes inside
+ * a project and on its own, or two views that follow the selected project, which every view except Calendar does.
  */
 export function sharesViewStores(
   a: WorkspaceTabLocation,
@@ -465,7 +511,8 @@ export function secondaryScopeTabId(
   current: string | null,
   paneView: (location: WorkspaceTabLocation) => View,
 ): string | null {
-  if (!partner || !sharesViewStores(active.location, partner.location, paneView)) return null;
+  if (!partner?.location || !active.location) return null;
+  if (!sharesViewStores(active.location, partner.location, paneView)) return null;
   return current === active.id || current === partner.id ? current : partner.id;
 }
 
@@ -521,6 +568,168 @@ export function resizeWorkspaceSplit(state: WorkspaceTabsState, id: string, rati
   return replaceSplit(state, id, (split) => ({ ...split, ratio: clampSplitRatio(ratio) }));
 }
 
+/**
+ * Pin or unpin a tab. Pinning ends its split and takes it out of its group; it moves to the end of the pinned
+ * tabs, and an unpinned tab moves to the start of the others.
+ */
+export function setWorkspaceTabPinned(state: WorkspaceTabsState, id: string, pinned: boolean): WorkspaceTabsState {
+  const tab = state.tabs.find((candidate) => candidate.id === id);
+  if (!tab || tab.pinned === pinned) return state;
+  const unsplit = pinned ? unsplitWorkspaceTab(state, id) : state;
+  return updateWorkspaceTab(unsplit, id, { pinned, groupId: null });
+}
+
+/**
+ * Put a copy of a tab right after it, or after its split, in its group and pinned alike. The copy is activated
+ * unless `activate` is false. Returns the same state when the tab limit is reached.
+ */
+export function duplicateWorkspaceTab(
+  state: WorkspaceTabsState,
+  id: string,
+  copyId: string,
+  activate = true,
+): WorkspaceTabsState {
+  const tab = state.tabs.find((candidate) => candidate.id === id);
+  if (!tab) return state;
+  const copy: WorkspaceTab = { ...tab, id: copyId };
+  if (!canAddWorkspaceTab(state)) return state;
+  const tabs = [...state.tabs];
+  const blockEnd = tabBlockIds(state, id).at(-1);
+  tabs.splice(tabs.findIndex((candidate) => candidate.id === blockEnd) + 1, 0, copy);
+  return normalizeWorkspaceTabs({ ...state, tabs, activeTabId: activate ? copyId : state.activeTabId });
+}
+
+/** Return the group a tab belongs to, or null. */
+export function workspaceTabGroup(state: WorkspaceTabsState, id: string): WorkspaceTabGroup | null {
+  const groupId = state.tabs.find((tab) => tab.id === id)?.groupId;
+  return groupId ? state.groups.find((group) => group.id === groupId) ?? null : null;
+}
+
+/** Return the palette slot a new group takes: the first group color no group uses yet, cycling when all are taken. */
+export function nextWorkspaceTabGroupColor(groups: readonly WorkspaceTabGroup[]): EventColor {
+  const unused = WORKSPACE_TAB_GROUP_COLORS.find((color) => !groups.some((group) => group.color === color));
+  return unused ?? WORKSPACE_TAB_GROUP_COLORS[groups.length % WORKSPACE_TAB_GROUP_COLORS.length];
+}
+
+function groupTitle(title: string): string {
+  return title.trim().slice(0, MAX_GROUP_TITLE_LENGTH);
+}
+
+/** The tabs that join a group with `ids`: those tabs and their split partners. */
+function withSplitPartners(state: WorkspaceTabsState, ids: readonly string[]): Set<string> {
+  return new Set(ids.flatMap((id) => tabBlockIds(state, id)));
+}
+
+/**
+ * Put tabs in a new group, together with their split partners. The group sits where the first of them is, and
+ * pinned tabs are unpinned to join it. Returns the same state when no tab exists or the group id is taken.
+ */
+export function createWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  tabIds: readonly string[],
+  group: WorkspaceTabGroup,
+): WorkspaceTabsState {
+  if (state.groups.some((candidate) => candidate.id === group.id)) return state;
+  const members = withSplitPartners(state, tabIds);
+  const first = state.tabs.find((tab) => members.has(tab.id));
+  if (!first) return state;
+  const joined = state.tabs.map((tab) => (members.has(tab.id) ? { ...tab, pinned: false, groupId: group.id } : tab));
+  const rest = joined.filter((tab) => !members.has(tab.id));
+  const anchor = joined.findIndex((tab) => tab.id === first.id);
+  const before = joined.slice(0, anchor).filter((tab) => !members.has(tab.id));
+  const tabs = [...before, ...joined.filter((tab) => members.has(tab.id)), ...rest.slice(before.length)];
+  const created = { ...group, title: groupTitle(group.title) };
+  return normalizeWorkspaceTabs({ ...state, tabs, groups: [...state.groups, created] });
+}
+
+/** Rename a group, or recolor it, returning the same state when nothing changed. */
+export function editWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  groupId: string,
+  patch: Partial<Pick<WorkspaceTabGroup, "title" | "color">>,
+): WorkspaceTabsState {
+  const group = state.groups.find((candidate) => candidate.id === groupId);
+  if (!group) return state;
+  const next = { ...group, ...patch, title: patch.title === undefined ? group.title : groupTitle(patch.title) };
+  if (next.title === group.title && next.color === group.color) return state;
+  return { ...state, groups: state.groups.map((candidate) => (candidate === group ? next : candidate)) };
+}
+
+/**
+ * Add a tab, with its split partner, to the end of an existing group, or take it out of its group with
+ * `groupId` null, which places it right after the group.
+ */
+export function setWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  id: string,
+  groupId: string | null,
+): WorkspaceTabsState {
+  const tab = state.tabs.find((candidate) => candidate.id === id);
+  if (!tab || tab.groupId === groupId) return state;
+  if (groupId !== null && !state.groups.some((group) => group.id === groupId)) return state;
+  const members = withSplitPartners(state, [id]);
+  const leftGroup = groupId ?? tab.groupId;
+  const changed = state.tabs.map((candidate) => (
+    members.has(candidate.id) ? { ...candidate, pinned: false, groupId } : candidate
+  ));
+  const moving = changed.filter((candidate) => members.has(candidate.id));
+  const rest = changed.filter((candidate) => !members.has(candidate.id));
+  const lastOfGroup = rest.findLastIndex((candidate) => candidate.groupId === leftGroup);
+  if (lastOfGroup < 0) return normalizeWorkspaceTabs({ ...state, tabs: changed });
+  rest.splice(lastOfGroup + 1, 0, ...moving);
+  return normalizeWorkspaceTabs({ ...state, tabs: rest });
+}
+
+/** Take every tab out of a group and drop the group, keeping the tabs where they are. */
+export function ungroupWorkspaceTabGroup(state: WorkspaceTabsState, groupId: string): WorkspaceTabsState {
+  if (!state.groups.some((group) => group.id === groupId)) return state;
+  const tabs = state.tabs.map((tab) => (tab.groupId === groupId ? { ...tab, groupId: null } : tab));
+  return normalizeWorkspaceTabs({ ...state, tabs, groups: state.groups.filter((group) => group.id !== groupId) });
+}
+
+/** Return the ids of a group's tabs, in strip order. */
+export function workspaceTabGroupTabIds(state: WorkspaceTabsState, groupId: string): string[] {
+  return state.tabs.filter((tab) => tab.groupId === groupId).map((tab) => tab.id);
+}
+
+/** Return the ids of the tabs after a tab and its split, which "Close tabs to the right" closes. */
+export function workspaceTabIdsAfter(state: WorkspaceTabsState, id: string): string[] {
+  const blockEnd = tabBlockIds(state, id).at(-1);
+  const index = state.tabs.findIndex((tab) => tab.id === blockEnd);
+  return index < 0 ? [] : state.tabs.slice(index + 1).map((tab) => tab.id);
+}
+
+/**
+ * Close several tabs, remembering each for reopening, nearest the end first so their former positions stay right.
+ * Returns null when no tab would remain, which the caller turns into closing the window.
+ */
+export function closeWorkspaceTabs(state: WorkspaceTabsState, ids: readonly string[]): WorkspaceTabsState | null {
+  const closing = new Set(ids);
+  if (state.tabs.every((tab) => closing.has(tab.id))) return null;
+  let next = state;
+  for (const tab of [...state.tabs].reverse()) {
+    if (!closing.has(tab.id)) continue;
+    const closed = closeWorkspaceTab(next, tab.id);
+    if (closed) next = closed;
+  }
+  return next;
+}
+
+/**
+ * Close tabs where closing every tab leaves `blank` in their place, as a phone browser does, so the window always
+ * has a tab. The closed tabs are remembered, so they can be reopened.
+ */
+export function closeWorkspaceTabsToNewTab(
+  state: WorkspaceTabsState,
+  ids: readonly string[],
+  blank: WorkspaceTab,
+): WorkspaceTabsState {
+  const closing = new Set(ids);
+  if (!state.tabs.every((tab) => closing.has(tab.id))) return closeWorkspaceTabs(state, ids) ?? state;
+  const withBlank = normalizeWorkspaceTabs({ ...state, tabs: [...state.tabs, blank], activeTabId: blank.id });
+  return closeWorkspaceTabs(withBlank, ids) ?? withBlank;
+}
+
 /** Reopen a remembered tab at its former position, the most recent one by default. */
 export function reopenWorkspaceTab(
   state: WorkspaceTabsState,
@@ -530,15 +739,13 @@ export function reopenWorkspaceTab(
   const entry = state.closed[closedIndex];
   if (!entry || !canAddWorkspaceTab(state)) return null;
   const tab = createWorkspaceTab(createId(), entry.location, {
-    level: entry.level,
-    locked: entry.locked,
     title: entry.title,
     projectTitle: entry.projectTitle,
   });
   const tabs = [...state.tabs];
   tabs.splice(Math.min(entry.index, tabs.length), 0, tab);
   const closed = state.closed.filter((_, index) => index !== closedIndex);
-  return { state: normalizeWorkspaceSplits({ ...state, tabs, activeTabId: tab.id, closed }), tab };
+  return { state: normalizeWorkspaceTabs({ ...state, tabs, activeTabId: tab.id, closed }), tab };
 }
 
 /** Return the tab next to the active one, wrapping around the ends. */
@@ -569,11 +776,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseTabItem(value: unknown, kind: View): WorkspaceTabItem | null | undefined {
+const NOTES_PLACE_TYPES: readonly ProjectContentPlace["type"][] = ["notes-page"];
+const CHAT_PLACE_TYPES: readonly ProjectContentPlace["type"][] = ["chat-channel", "chat-reply-thread"];
+
+function parseTabItem(value: unknown, kind: Exclude<View, "calendar">): WorkspaceTabItem | null | undefined {
+  if (kind === "notes") return parseContentPlace(value, NOTES_PLACE_TYPES);
+  if (kind === "chat") return parseContentPlace(value, CHAT_PLACE_TYPES);
   if (value === null || value === undefined) return null;
   if (!isRecord(value)) return undefined;
   const id = boundedId(value.id);
-  const type = ITEM_TYPES_BY_KIND[kind].find((candidate) => candidate === value.type);
+  const place = parseContentPlace(value.place, [...NOTES_PLACE_TYPES, ...CHAT_PLACE_TYPES]);
+  if (!id || value.type !== "project-view" || place === undefined) return undefined;
+  return place ? { type: "project-view", id, place } : { type: "project-view", id };
+}
+
+function parseContentPlace(
+  value: unknown,
+  types: readonly ProjectContentPlace["type"][],
+): ProjectContentPlace | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value)) return undefined;
+  const id = boundedId(value.id);
+  const type = types.find((candidate) => candidate === value.type);
   if (!id || !type) return undefined;
   if (type !== "chat-reply-thread") return { type, id };
   const channelId = boundedId(value.channelId);
@@ -591,10 +815,6 @@ export function parseWorkspaceTabLocation(value: unknown): WorkspaceTabLocation 
   return { kind, projectId, item };
 }
 
-function parseLevel(value: unknown): WorkspaceTabLevel | null {
-  return LEVELS.find((level) => level === value) ?? null;
-}
-
 function parseTitle(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value.slice(0, MAX_TITLE_LENGTH) : null;
 }
@@ -603,29 +823,33 @@ function parseTitle(value: unknown): string | null {
 export function parseWorkspaceTab(value: unknown, availableKinds: readonly View[]): WorkspaceTab | null {
   if (!isRecord(value)) return null;
   const id = boundedId(value.id);
-  const level = parseLevel(value.level);
-  const location = parseWorkspaceTabLocation(value.location);
-  if (!id || !level || !location || !availableKinds.includes(location.kind)) return null;
+  const location = value.location === null ? null : parseWorkspaceTabLocation(value.location);
+  if (!id || (value.location !== null && (!location || !availableKinds.includes(location.kind)))) return null;
   return createWorkspaceTab(id, location, {
-    level,
-    locked: value.locked === true,
     title: parseTitle(value.title),
     projectTitle: parseTitle(value.projectTitle),
+    pinned: value.pinned === true,
+    groupId: optionalId(value.groupId) ?? null,
   });
+}
+
+function parseGroup(value: unknown): WorkspaceTabGroup | null {
+  if (!isRecord(value)) return null;
+  const id = boundedId(value.id);
+  const color = value.color;
+  if (!id || typeof value.title !== "string") return null;
+  if (typeof color !== "number" || !Number.isInteger(color) || color < 0 || color >= PALETTE_SIZE) return null;
+  return { id, title: groupTitle(value.title), color };
 }
 
 function parseClosedTab(value: unknown, availableKinds: readonly View[]): ClosedWorkspaceTab | null {
   if (!isRecord(value)) return null;
-  const level = parseLevel(value.level);
   const location = parseWorkspaceTabLocation(value.location);
   const index = typeof value.index === "number" && Number.isInteger(value.index) && value.index >= 0
     ? Math.min(value.index, MAX_WORKSPACE_TABS)
     : null;
-  if (!level || !location || index === null || !availableKinds.includes(location.kind)) return null;
-  const supported = supportedTabLevel(level, location);
+  if (!location || index === null || !availableKinds.includes(location.kind)) return null;
   return {
-    level: supported,
-    locked: lockable(supported, location) && value.locked === true,
     location,
     title: parseTitle(value.title),
     projectTitle: parseTitle(value.projectTitle),
@@ -666,7 +890,8 @@ export function parseWorkspaceTabsState(
   if (tabs.length === 0) return null;
   const activeTabId = tabs.find((tab) => tab.id === value.activeTabId)?.id ?? tabs[0].id;
   const splits = Array.isArray(value.splits) ? value.splits.flatMap((entry) => parseSplit(entry) ?? []) : [];
-  return normalizeWorkspaceSplits({ tabs, activeTabId, closed: [], splits });
+  const groups = Array.isArray(value.groups) ? value.groups.flatMap((entry) => parseGroup(entry) ?? []) : [];
+  return normalizeWorkspaceTabs({ tabs, activeTabId, closed: [], splits, groups });
 }
 
 function parseSplit(value: unknown): WorkspaceTabSplit | null {
@@ -684,6 +909,7 @@ export function serializeWorkspaceTabsState(state: WorkspaceTabsState): string {
     tabs: state.tabs,
     activeTabId: state.activeTabId,
     splits: state.splits,
+    groups: state.groups,
   });
 }
 

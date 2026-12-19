@@ -145,11 +145,11 @@ fn headers_encode_to_frozen_bytes_and_decode() {
     let prefix: [u8; HEADER_PREFIX_BYTES] = bytes[..HEADER_PREFIX_BYTES].try_into().unwrap();
     assert_eq!(BackupHeader::length(&prefix).unwrap(), bytes.len());
 
-    let unlinked = fixed_header(None, &recovery);
-    let bytes = unlinked.to_bytes();
+    let unsynced = fixed_header(None, &recovery);
+    let bytes = unsynced.to_bytes();
     assert_eq!(bytes.len(), HEADER_PREFIX_BYTES + KEY_ENVELOPE_BYTES);
-    assert_vector("backup-header-unlinked", &hex(&bytes));
-    assert_eq!(BackupHeader::decode(&bytes).unwrap(), unlinked);
+    assert_vector("backup-header-unsynced", &hex(&bytes));
+    assert_eq!(BackupHeader::decode(&bytes).unwrap(), unsynced);
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn backups_round_trip_at_zero_one_and_many_chunks() {
 }
 
 #[test]
-fn unlinked_backups_open_only_with_the_kit() {
+fn unsynced_backups_open_only_with_the_kit() {
     let recovery = pair(6);
     let (header, frames) = seal_frames(None, &recovery, b"zip");
     assert_eq!(header.epoch, 0);

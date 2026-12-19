@@ -335,6 +335,12 @@ export default defineConfig({
           ? "src/lib/api/profile-image-picker.mobile.ts"
           : "src/lib/api/profile-image-picker.ts",
       ),
+      "$lib/api/project-picture-picker": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/api/project-picture-picker.mobile.ts"
+          : "src/lib/api/project-picture-picker.ts",
+      ),
       "$lib/components/settings/SettingsSectionRenderer.svelte": path.resolve(
         configDir,
         isMobileBuild
@@ -388,6 +394,12 @@ export default defineConfig({
         isMobileBuild
           ? "src/lib/api/collaboration-events.mobile.ts"
           : "src/lib/api/collaboration-events.ts",
+      ),
+      "$lib/vault/welcome-extension-loader": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/vault/welcome-extension-loader.mobile.ts"
+          : "src/lib/vault/welcome-extension-loader.ts",
       ),
       "$lib/vault/welcome-agents-loader": path.resolve(
         configDir,
@@ -461,24 +473,6 @@ export default defineConfig({
           ? "src/lib/components/notes/project-platform-importers.mobile.ts"
           : "src/lib/components/notes/project-platform-importers.ts",
       ),
-      "$lib/components/music/soundscape/MusicSoundscapeControl.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/components/music/soundscape/MusicSoundscapeControl.mobile.svelte"
-          : "src/lib/components/music/soundscape/MusicSoundscapeControl.svelte",
-      ),
-      "$lib/components/music/soundscape/MusicSoundscapeBuilder.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/components/music/soundscape/MusicSoundscapeBuilder.mobile.svelte"
-          : "src/lib/components/music/soundscape/MusicSoundscapeBuilder.svelte",
-      ),
-      "$lib/stores/soundscape.svelte": path.resolve(
-        configDir,
-        isMobileBuild
-          ? "src/lib/stores/soundscape.mobile.svelte.ts"
-          : "src/lib/stores/soundscape.svelte.ts",
-      ),
       "$lib/stores/music-player/external-controls": path.resolve(
         configDir,
         isMobileBuild
@@ -490,6 +484,12 @@ export default defineConfig({
         isMobileBuild
           ? "src/lib/stores/music-player/device-volume.mobile.ts"
           : "src/lib/stores/music-player/device-volume.ts",
+      ),
+      "$lib/stores/music-player/track-artwork": path.resolve(
+        configDir,
+        isMobileBuild
+          ? "src/lib/stores/music-player/track-artwork.mobile.ts"
+          : "src/lib/stores/music-player/track-artwork.ts",
       ),
       "$lib/components/music/builder/MusicItemRepairDialog.svelte": path.resolve(
         configDir,

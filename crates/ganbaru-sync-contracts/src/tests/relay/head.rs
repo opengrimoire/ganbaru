@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::DeviceKeyPair;
+use crate::compatibility::OlderSide;
 use crate::relay::{
     HeadNonce, HeadRequest, LogHead, MAX_RELAY_HEAD_BYTES, MAX_RELAY_HEAD_PLAINTEXT_BYTES,
     RELAY_HEAD_HEADER_BYTES, RelayHeadHeader, RelayHeadId, RelayHeadRecord, RelayProposalBody,
@@ -249,10 +250,10 @@ fn head_record_contents_bounds_and_versions_are_typed_rejections() {
     );
     let mut newer = bytes.clone();
     newer[4] = 2;
-    assert_eq!(
+    assert!(matches!(
         RelayHeadRecord::decode(&newer).unwrap_err(),
-        RelayError::Version(2)
-    );
+        RelayError::Version(gap) if gap.remote == 2 && gap.older() == OlderSide::Local
+    ));
     let mut no_epoch = bytes.clone();
     no_epoch[RELAY_HEAD_HEADER_BYTES - 4..RELAY_HEAD_HEADER_BYTES].fill(0);
     assert_eq!(

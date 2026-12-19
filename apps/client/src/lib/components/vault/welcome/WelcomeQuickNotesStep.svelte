@@ -11,12 +11,12 @@
   import WelcomeScene from "./WelcomeScene.svelte";
   import WelcomeSceneStep from "./WelcomeSceneStep.svelte";
 
-  /** The welcome screen on Quick notes: notes tagged with a new tag, then filtered down to it, on a loop. */
+  /** The welcome screen on Quick notes: notes sorted by the default tags, a pinned list, and a new note written with a sketch and a voice recording, on a loop. */
   const { t } = getLocalization();
   const mobileShell = BUILD_PLATFORM_PROFILE.shell === "mobile";
 </script>
 
-<WelcomeSceneStep headline={t("vaultSetup.quickNotes.headline")} body={t("vaultSetup.quickNotes.body")}>
+<WelcomeSceneStep headline={t("vaultSetup.quickNotes.headline")}>
   <WelcomeScene
     class="flex-1"
     minWidth={QUICK_NOTES_SCENE_MIN_WIDTH}
@@ -26,7 +26,7 @@
     duration={quickNotesSceneEnd(mobileShell)}
     hold={QUICK_NOTES_END_HOLD_MS}
     still={quickNotesSceneStill(mobileShell)}
-    description={t(mobileShell ? "vaultSetup.quickNotes.sceneDescriptionTouch" : "vaultSetup.quickNotes.sceneDescription")}
+    description={t("vaultSetup.quickNotes.sceneDescription")}
   >
     {#snippet frame(elapsed, width, height)}<WelcomeQuickNotesScene {elapsed} {width} {height} />{/snippet}
   </WelcomeScene>

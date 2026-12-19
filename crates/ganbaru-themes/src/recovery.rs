@@ -1,4 +1,4 @@
-//! Restoring a theme that a linked device deleted while another device still edited it.
+//! Restoring a theme that an enrolled device deleted while another device still edited it.
 
 use std::collections::HashSet;
 

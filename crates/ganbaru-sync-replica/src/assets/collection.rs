@@ -4,17 +4,19 @@
 //! row or retained version references its digest, while a row of a `Local` table names it
 //! through a declared asset column, while a transfer touched it within the grace,
 //! or while it is younger than the grace, which covers a file written just before the row that
-//! references it commits. References are read before and after the directories are listed,
-//! and a file goes only when neither read keeps it, so a row that commits during the listing
-//! keeps its file. The sweep holds the [`ArchiveGate`], so no archive reads the vault while
-//! files go.
+//! references it commits. The directories are listed first, and only files older than the grace
+//! are looked up, so a sweep without such a file reads nothing from the vault. References are
+//! read after the listing in bounded batches, and the read only counts when no row changed until
+//! its last batch, so a row that commits during the listing or the read keeps its file. The sweep
+//! holds the [`ArchiveGate`], so no archive reads the vault while files go.
 
 use crate::backup::ArchiveGate;
 use ganbaru_atomic_files::is_temporary_file_name;
-use ganbaru_sync::Engine;
-use ganbaru_sync::assets::{AssetClass, AssetRef, is_sha256_hex};
-use sqlx::SqlitePool;
-use std::collections::{HashMap, HashSet};
+use ganbaru_sync::assets::{AssetClass, AssetDigest, AssetRef, AssetReferenceScan, is_sha256_hex};
+use ganbaru_sync::{ChangeMark, Engine, SyncError};
+use sqlx::pool::PoolConnection;
+use sqlx::{Sqlite, SqlitePool};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -25,15 +27,13 @@ use std::time::{Duration, Instant, SystemTime};
 /// the row that references it, or received before the operation that references it, survives.
 pub const UNREFERENCED_ASSET_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// A class and digest, which name an asset file regardless of its extension.
-type DigestKey = (&'static str, String);
-
 /// Assets that transfers of this process touched recently: received, kept as already held, or
-/// confirmed as held for a transfer. A presence answer to a peer touches nothing. The sweep spares them within its grace, since the operation
-/// that references such an asset may not have arrived yet while its file is old.
+/// confirmed as held for a transfer. A presence answer to a peer touches nothing. The sweep spares
+/// them within its grace, since the operation that references such an asset may not have arrived
+/// yet while its file is old.
 #[derive(Debug, Default)]
 pub struct InFlightAssets {
-    touched: Mutex<HashMap<DigestKey, Instant>>,
+    touched: Mutex<HashMap<AssetDigest, Instant>>,
 }
 
 impl InFlightAssets {
@@ -77,12 +77,14 @@ pub struct AssetSweep<'a> {
 /// The sweep waits for `gate`, then asks `admit` for each class that some adapter reports
 /// references for. A class `admit` refuses is skipped, and the permit it returns is held until
 /// the sweep ends. Only regular files named `{sha256}.{ext}` are candidates, so staged
-/// temporary files and anything else in an asset directory stay.
+/// temporary files and anything else in an asset directory stay. Without a candidate older
+/// than the grace the vault is not read.
 ///
 /// # Errors
 ///
 /// Returns an error when the references cannot be read or a directory cannot be listed or
-/// cleaned; files removed before the error stay removed, since none of them was referenced.
+/// cleaned. Nothing is removed unless every reference was read; files removed before a failed
+/// removal stay removed, since none of them was referenced.
 pub async fn collect_unreferenced_assets<P>(
     gate: &ArchiveGate,
     sweep: AssetSweep<'_>,
@@ -107,23 +109,25 @@ pub async fn collect_unreferenced_assets<P>(
     if classes.is_empty() {
         return Ok(0);
     }
-    let before = kept_digests(sweep).await?;
     let root = sweep.vault_root.to_path_buf();
     let (grace, now) = (sweep.grace, sweep.now);
-    let candidates = tokio::task::spawn_blocking(move || {
-        unreferenced_candidates(&root, &classes, &before, grace, now)
-    })
-    .await
-    .map_err(|error| format!("asset sweep worker: {error}"))??;
+    let candidates =
+        tokio::task::spawn_blocking(move || aged_candidates(&root, &classes, grace, now))
+            .await
+            .map_err(|error| format!("asset sweep worker: {error}"))??;
     if candidates.is_empty() {
         return Ok(0);
     }
-    // A row that commits while the directories are listed names a file the first read missed,
-    // so only files that neither read keeps go.
-    let after = kept_digests(sweep).await?;
+    // The references are read after the listing, so a row that committed meanwhile keeps its
+    // file.
+    let listed = candidates.iter().map(|(key, _)| key.clone()).collect();
+    let unnamed = unnamed_files(sweep, listed).await?;
+    if unnamed.is_empty() {
+        return Ok(0);
+    }
     let in_flight = Arc::clone(sweep.in_flight);
     let removed = tokio::task::spawn_blocking(move || {
-        remove_candidates(candidates, &after, &in_flight, grace)
+        remove_candidates(candidates, &unnamed, &in_flight, grace)
     })
     .await
     .map_err(|error| format!("asset sweep worker: {error}"))?;
@@ -132,30 +136,69 @@ pub async fn collect_unreferenced_assets<P>(
 }
 
 /// A file the sweep may remove: its class and digest, and its path.
-type Candidate = (DigestKey, PathBuf);
+type Candidate = (AssetDigest, PathBuf);
 
-/// The class and digest of every file the sweep keeps, read in one transaction.
-async fn kept_digests(sweep: AssetSweep<'_>) -> Result<HashSet<DigestKey>, String> {
-    let mut conn = sweep
+/// How often the references are read in batches that let other work use the connection. Any
+/// write in between may have moved a reference past the read, so it starts over, and after
+/// these attempts one read holds the connection to the end.
+const RELEASED_READS: usize = 2;
+
+/// The files of `listed` that no value of the vault names.
+async fn unnamed_files(
+    sweep: AssetSweep<'_>,
+    listed: BTreeSet<AssetDigest>,
+) -> Result<BTreeSet<AssetDigest>, String> {
+    for _ in 0..RELEASED_READS {
+        if let Some(unnamed) = read_released(sweep, listed.clone()).await? {
+            return Ok(unnamed);
+        }
+    }
+    let mut conn = acquire(sweep).await?;
+    let mut scan = AssetReferenceScan::new(sweep.engine, listed).map_err(unreadable)?;
+    let before = ChangeMark::read(&mut conn).await.map_err(unreadable)?;
+    while scan.next_batch(&mut conn).await.map_err(unreadable)? {}
+    if ChangeMark::read(&mut conn).await.map_err(unreadable)? != before {
+        return Err("the vault changed outside its connection during an asset sweep".to_string());
+    }
+    Ok(scan.into_unnamed())
+}
+
+/// Reads the references of `listed` with the connection released between batches, or `None`
+/// when a row changed before the last batch.
+async fn read_released(
+    sweep: AssetSweep<'_>,
+    listed: BTreeSet<AssetDigest>,
+) -> Result<Option<BTreeSet<AssetDigest>>, String> {
+    let mut scan = AssetReferenceScan::new(sweep.engine, listed).map_err(unreadable)?;
+    let mut read_from = None;
+    loop {
+        let mut conn = acquire(sweep).await?;
+        let mark = ChangeMark::read(&mut conn).await.map_err(unreadable)?;
+        if *read_from.get_or_insert(mark) != mark {
+            return Ok(None);
+        }
+        if !scan.next_batch(&mut conn).await.map_err(unreadable)? {
+            return Ok(Some(scan.into_unnamed()));
+        }
+    }
+}
+
+async fn acquire(sweep: AssetSweep<'_>) -> Result<PoolConnection<Sqlite>, String> {
+    sweep
         .pool
         .acquire()
         .await
-        .map_err(|error| format!("acquire vault connection: {error}"))?;
-    Ok(sweep
-        .engine
-        .kept_asset_digests(&mut conn)
-        .await
-        .map_err(|error| format!("read referenced assets: {error}"))?
-        .into_iter()
-        .collect())
+        .map_err(|error| format!("acquire vault connection: {error}"))
 }
 
-/// Files of `classes` named `{sha256}.{ext}` that `live` does not keep and that are regular
-/// files older than the grace.
-fn unreferenced_candidates(
+fn unreadable(error: SyncError) -> String {
+    format!("read referenced assets: {error}")
+}
+
+/// Files of `classes` named `{sha256}.{ext}` that are regular files older than the grace.
+fn aged_candidates(
     root: &Path,
     classes: &[&'static AssetClass],
-    live: &HashSet<DigestKey>,
     grace: Duration,
     now: SystemTime,
 ) -> Result<Vec<Candidate>, String> {
@@ -172,30 +215,26 @@ fn unreferenced_candidates(
             let Some(digest) = asset_digest(&entry.file_name()) else {
                 continue;
             };
-            let key = (class.name, digest);
-            if live.contains(&key) {
-                continue;
-            }
             let path = entry.path();
             if aged_regular_file(&path, grace, now)? {
-                candidates.push((key, path));
+                candidates.push(((class.name, digest), path));
             }
         }
     }
     Ok(candidates)
 }
 
-/// Removes each candidate that `live` does not keep and no transfer touched within `grace`,
-/// and returns how many it removed.
+/// Removes each candidate of `unnamed` that no transfer touched within `grace`, and returns how
+/// many it removed.
 fn remove_candidates(
     candidates: Vec<Candidate>,
-    live: &HashSet<DigestKey>,
+    unnamed: &BTreeSet<AssetDigest>,
     in_flight: &InFlightAssets,
     grace: Duration,
 ) -> Result<usize, String> {
     let mut removed = 0;
     for (key, path) in candidates {
-        if !live.contains(&key) && remove_unless_touched(in_flight, &key, &path, grace)? {
+        if unnamed.contains(&key) && remove_unless_touched(in_flight, &key, &path, grace)? {
             removed += 1;
         }
     }
@@ -234,7 +273,7 @@ fn aged_regular_file(path: &Path, grace: Duration, now: SystemTime) -> Result<bo
 /// gone or keeps it.
 fn remove_unless_touched(
     in_flight: &InFlightAssets,
-    key: &DigestKey,
+    key: &AssetDigest,
     path: &Path,
     grace: Duration,
 ) -> Result<bool, String> {

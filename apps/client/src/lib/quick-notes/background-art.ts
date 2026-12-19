@@ -1,0 +1,851 @@
+import type { QuickNoteBackground } from "./types";
+
+/** One flat shape of a background scene. Shapes are opaque, so a later shape hides the ones under it. */
+export interface QuickNoteBackgroundShape {
+  /** SVG path data in scene units. */
+  d: string;
+  /** Share of the scene's ink mixed into the note color to paint this shape, from 0 (the note color) upward. */
+  tone: number;
+  /** Line width in scene units; the path is filled when absent. */
+  stroke?: number;
+}
+
+/** A background scene: its shapes from back to front and the square of it a picker tile shows. */
+export interface QuickNoteBackgroundScene {
+  shapes: readonly QuickNoteBackgroundShape[];
+  /** Left, top, and side of the square a picker tile shows, in scene units. */
+  focus: { x: number; y: number; size: number };
+}
+
+/**
+ * Size of the box every scene is composed in. The box sits at the bottom right corner of a note,
+ * and each scene keeps its mass in the lower half and toward the right, so the place where a
+ * note's text starts stays flat color.
+ */
+export const QUICK_NOTE_BACKGROUND_VIEW = { width: 400, height: 300 } as const;
+
+/**
+ * Deepest tone a shape may have. The ink is chosen so that note text stays readable over this
+ * much of it, which makes every shape safe to sit under text.
+ */
+export const QUICK_NOTE_BACKGROUND_MAX_DEPTH = 0.65;
+
+/**
+ * Left edge that ground and patterns reach, far past the box, so a note wider than the scene stays filled. A short
+ * note shrinks the scene to a fraction of its width, so this reaches across a wide, single-line box such as the
+ * composer above the notes.
+ */
+const FAR_LEFT = -6400;
+const RIGHT = QUICK_NOTE_BACKGROUND_VIEW.width;
+const BOTTOM = QUICK_NOTE_BACKGROUND_VIEW.height;
+
+type Point = readonly [x: number, y: number];
+
+function fixed(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function radians(degrees: number): number {
+  return degrees * Math.PI / 180;
+}
+
+/** An ellipse outline, drawn clockwise so it joins other clockwise outlines of the same shape. */
+function ellipse(cx: number, cy: number, rx: number, ry: number, rotation = 0): string {
+  const dx = rx * Math.cos(radians(rotation));
+  const dy = rx * Math.sin(radians(rotation));
+  const arc = `A${fixed(rx)} ${fixed(ry)} ${fixed(rotation)} 1 1`;
+  return `M${fixed(cx - dx)} ${fixed(cy - dy)}${arc} ${fixed(cx + dx)} ${fixed(cy + dy)}${arc} ${fixed(cx - dx)} ${fixed(cy - dy)}Z`;
+}
+
+function circle(cx: number, cy: number, radius: number): string {
+  return ellipse(cx, cy, radius, radius);
+}
+
+/** A circle outline drawn counter-clockwise, which cuts a hole in a clockwise outline of the same shape. */
+function circleHole(cx: number, cy: number, radius: number): string {
+  const r = fixed(radius);
+  return `M${fixed(cx - radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx + radius)} ${fixed(cy)}A${r} ${r} 0 1 0 ${fixed(cx - radius)} ${fixed(cy)}Z`;
+}
+
+/** A rectangle outline, drawn clockwise. */
+function rect(x: number, y: number, width: number, height: number): string {
+  return `M${fixed(x)} ${fixed(y)}h${fixed(width)}v${fixed(height)}h${fixed(-width)}Z`;
+}
+
+/** A rectangle outline with rounded corners, drawn clockwise. */
+function roundRect(x: number, y: number, width: number, height: number, radius: number): string {
+  const r = fixed(Math.min(radius, width / 2, height / 2));
+  const corner = (dx: number, dy: number): string => `a${r} ${r} 0 0 1 ${fixed(dx * r)} ${fixed(dy * r)}`;
+  return `M${fixed(x + r)} ${fixed(y)}h${fixed(width - 2 * r)}${corner(1, 1)}v${fixed(height - 2 * r)}${corner(-1, 1)}h${fixed(-(width - 2 * r))}${corner(-1, -1)}v${fixed(-(height - 2 * r))}${corner(1, -1)}Z`;
+}
+
+/** A closed outline through the given corners. */
+function polygon(points: readonly Point[]): string {
+  return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}Z`;
+}
+
+/** An open line through the given points, for stroked shapes. */
+function polyline(points: readonly Point[]): string {
+  return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}`;
+}
+
+const PATH_COMMAND = /([MLHVQCSTAZmlhvqcstaz])([^MLHVQCSTAZmlhvqcstaz]*)/g;
+const PATH_NUMBER = /-?\d*\.?\d+/g;
+/** How many numbers one segment of each path command takes. */
+const SEGMENT_SIZE: Readonly<Record<string, number>> = { m: 2, l: 2, t: 2, h: 1, v: 1, q: 4, s: 4, c: 6, a: 7 };
+
+/**
+ * Path data drawn around its own origin, placed in the scene: scaled, turned clockwise by `angle`
+ * degrees, then moved so its origin lands on the given point. An object is drawn upright once and
+ * placed leaning wherever a scene needs it.
+ */
+function place(d: string, x: number, y: number, angle = 0, scale = 1): string {
+  const cos = Math.cos(radians(angle)) * scale;
+  const sin = Math.sin(radians(angle)) * scale;
+  const turned = (px: number, py: number): string => `${fixed(px * cos - py * sin)} ${fixed(px * sin + py * cos)}`;
+  const moved = (px: number, py: number): string => `${fixed(x + px * cos - py * sin)} ${fixed(y + px * sin + py * cos)}`;
+  let currentX = 0;
+  let currentY = 0;
+  let startX = 0;
+  let startY = 0;
+  let placed = "";
+  for (const [, command, body] of d.matchAll(PATH_COMMAND)) {
+    const key = command.toLowerCase();
+    const absolute = command !== key;
+    if (key === "z") {
+      placed += "Z";
+      currentX = startX;
+      currentY = startY;
+      continue;
+    }
+    const numbers = (body.match(PATH_NUMBER) ?? []).map(Number);
+    const size = SEGMENT_SIZE[key];
+    const point = absolute ? moved : turned;
+    for (let index = 0; index + size <= numbers.length; index += size) {
+      const segment = numbers.slice(index, index + size);
+      let endX = segment[size - 2];
+      let endY = segment[size - 1];
+      if (key === "h") {
+        endX = segment[0];
+        endY = absolute ? currentY : 0;
+        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
+      } else if (key === "v") {
+        endX = absolute ? currentX : 0;
+        endY = segment[0];
+        placed += `${absolute ? "L" : "l"}${point(endX, endY)}`;
+      } else if (key === "a") {
+        placed += `${command}${fixed(segment[0] * scale)} ${fixed(segment[1] * scale)} ${fixed(segment[2] + angle)} ${segment[3]} ${segment[4]} ${point(endX, endY)}`;
+      } else {
+        const pairs: string[] = [];
+        for (let pair = 0; pair < size; pair += 2) pairs.push(point(segment[pair], segment[pair + 1]));
+        const letter = key === "m" && index > 0 ? (absolute ? "L" : "l") : command;
+        placed += `${letter}${pairs.join(" ")}`;
+      }
+      currentX = absolute ? endX : currentX + endX;
+      currentY = absolute ? endY : currentY + endY;
+      if (key === "m" && index === 0) {
+        startX = currentX;
+        startY = currentY;
+      }
+    }
+  }
+  return placed;
+}
+
+/** A pointed leaf from its base toward an angle in degrees, as wide as `width` at the middle. */
+function leaf(x: number, y: number, angle: number, length: number, width: number): string {
+  const cos = Math.cos(radians(angle));
+  const sin = Math.sin(radians(angle));
+  const tipX = x + length * cos;
+  const tipY = y + length * sin;
+  const midX = x + length * 0.45 * cos;
+  const midY = y + length * 0.45 * sin;
+  return `M${fixed(x)} ${fixed(y)}Q${fixed(midX - width * sin)} ${fixed(midY + width * cos)} ${fixed(tipX)} ${fixed(tipY)}Q${fixed(midX + width * sin)} ${fixed(midY - width * cos)} ${fixed(x)} ${fixed(y)}Z`;
+}
+
+/** A four-pointed star. */
+function sparkle(cx: number, cy: number, radius: number): string {
+  const r = fixed(radius);
+  const k = fixed(radius * 0.16);
+  return `M${fixed(cx)} ${fixed(cy - radius)}q${k} ${fixed(radius - radius * 0.16)} ${r} ${r}q${fixed(-(radius - radius * 0.16))} ${k} ${-r} ${r}q${-k} ${fixed(-(radius - radius * 0.16))} ${-r} ${-r}q${fixed(radius - radius * 0.16)} ${-k} ${r} ${-r}Z`;
+}
+
+/** A smooth line through the midpoints of consecutive guide points, from the first to the last. */
+function smoothLine(points: readonly Point[]): string {
+  let d = `M${fixed(points[0][0])} ${fixed(points[0][1])}`;
+  for (let index = 1; index < points.length - 1; index++) {
+    const [x, y] = points[index];
+    const [nextX, nextY] = points[index + 1];
+    const last = index === points.length - 2;
+    d += `Q${fixed(x)} ${fixed(y)} ${fixed(last ? nextX : (x + nextX) / 2)} ${fixed(last ? nextY : (y + nextY) / 2)}`;
+  }
+  return d;
+}
+
+/**
+ * The stretch of the line `smoothLine` draws through `points` that passes its points `from` to `to`,
+ * cut where that line crosses the middle of the stretches on either side, so neighbouring spans meet exactly.
+ */
+function smoothLineSpan(points: readonly Point[], from: number, to: number): string {
+  const middle = (index: number): Point => [(points[index][0] + points[index + 1][0]) / 2, (points[index][1] + points[index + 1][1]) / 2];
+  return smoothLine([from === 0 ? points[0] : middle(from - 1), ...points.slice(from === 0 ? 1 : from, to + 1), middle(to)]);
+}
+
+/**
+ * Guide points for ground that rolls on to the far left: `heights` repeat every `step` units left
+ * of the given points, which shape the part inside the box.
+ */
+function rollingGuide(heights: readonly number[], step: number, inside: readonly Point[]): Point[] {
+  const points: Point[] = [];
+  const firstX = inside[0][0];
+  const count = Math.ceil((firstX - FAR_LEFT) / step);
+  for (let index = count; index >= 1; index--) {
+    points.push([firstX - index * step, heights[index % heights.length]]);
+  }
+  return [...points, ...inside];
+}
+
+/** Ground filled from a smooth rolling top edge down to the bottom of the scene. */
+function ground(heights: readonly number[], step: number, inside: readonly Point[]): string {
+  return `${smoothLine(rollingGuide(heights, step, inside))}V${BOTTOM}H${fixed(FAR_LEFT - step)}Z`;
+}
+
+/** A level surface, such as a table or the sea, from `top` down across the whole width. */
+function surface(top: number): string {
+  return rect(FAR_LEFT, top, RIGHT - FAR_LEFT + 20, BOTTOM - top + 20);
+}
+
+/** Guide points of an even wave across the whole width, crests `step` apart around `base`. */
+function waveGuide(base: number, amplitude: number, step: number, shift: number): Point[] {
+  const points: Point[] = [];
+  const count = Math.ceil((RIGHT - FAR_LEFT) / step) + 2;
+  for (let index = count; index >= -2; index--) {
+    points.push([RIGHT + shift - index * step, base + (index % 2 === 0 ? -amplitude : amplitude)]);
+  }
+  return points;
+}
+
+/** Ground with a straight-edged ridge line: peaks repeat to the far left of the given ones. */
+function ridge(heights: readonly number[], step: number, inside: readonly Point[]): string {
+  const points = rollingGuide(heights, step, inside);
+  return `M${points.map(([x, y]) => `${fixed(x)} ${fixed(y)}`).join("L")}V${BOTTOM}H${fixed(points[0][0])}Z`;
+}
+
+/** An oval note head with its stem rising from the right side. */
+function note(x: number, y: number, stem: number): string {
+  return `${ellipse(x, y, 10, 7.2, -22)}${rect(x + 7.4, y - stem, 2.8, stem - 2)}`;
+}
+
+/** A balloon with its knot. */
+function balloon(cx: number, cy: number, rx: number, ry: number): string {
+  return `${ellipse(cx, cy, rx, ry)}M${fixed(cx - 4)} ${fixed(cy + ry + 5)}l4 -7l4 7Z`;
+}
+
+/** A cumulus cloud on a flat underside: `x` is its left end and `base` its underside. */
+function cloud(x: number, base: number, width: number, mirrored: boolean): string {
+  const unit = width / 100;
+  const at = (offset: number): number => x + (mirrored ? 100 - offset : offset) * unit;
+  return `${roundRect(x, base - 22 * unit, width, 22 * unit, 11 * unit)}${circle(at(28), base - 24 * unit, 17 * unit)}${circle(at(53), base - 34 * unit, 24 * unit)}${circle(at(77), base - 21 * unit, 15 * unit)}`;
+}
+
+/** Clouds of one depth: the given ones in the box, then the same row again every `period` units to the far left. */
+function cloudLayer(inside: readonly (readonly [x: number, base: number, width: number])[], period: number): string {
+  let d = "";
+  for (let repeat = 0; RIGHT - repeat * period > FAR_LEFT; repeat++) {
+    inside.forEach(([x, base, width], index) => {
+      const drift = repeat === 0 ? 0 : (index + repeat) % 2 === 0 ? 12 : -10;
+      d += cloud(x - repeat * period, base + drift, width * (repeat === 0 ? 1 : 0.88), (index + repeat) % 2 === 1);
+    });
+  }
+  return d;
+}
+
+/** Leaves along a curved stem, alternating sides and shrinking toward the tip. */
+function sprig(from: Point, bend: Point, to: Point, count: number, size: number): { stem: string; leaves: string } {
+  let leaves = "";
+  for (let index = 0; index <= count; index++) {
+    const t = 0.16 + (index / count) * 0.84;
+    const x = (1 - t) ** 2 * from[0] + 2 * (1 - t) * t * bend[0] + t ** 2 * to[0];
+    const y = (1 - t) ** 2 * from[1] + 2 * (1 - t) * t * bend[1] + t ** 2 * to[1];
+    const heading = Math.atan2(
+      2 * (1 - t) * (bend[1] - from[1]) + 2 * t * (to[1] - bend[1]),
+      2 * (1 - t) * (bend[0] - from[0]) + 2 * t * (to[0] - bend[0]),
+    ) * 180 / Math.PI;
+    const scale = size * (1 - t * 0.4);
+    const turn = index === count ? 0 : index % 2 === 0 ? -48 : 48;
+    leaves += leaf(x, y, heading + turn, scale, scale * 0.3);
+  }
+  return {
+    stem: `M${fixed(from[0])} ${fixed(from[1])}Q${fixed(bend[0])} ${fixed(bend[1])} ${fixed(to[0])} ${fixed(to[1])}`,
+    leaves,
+  };
+}
+
+/** Foliage in three depths: branches reaching in from the bottom right corner over sprigs growing along the bottom edge. */
+function foliage(): QuickNoteBackgroundShape[] {
+  const layers = [{ stems: "", leaves: "" }, { stems: "", leaves: "" }, { stems: "", leaves: "" }];
+  const add = (layer: number, part: { stem: string; leaves: string }): void => {
+    layers[layer].stems += part.stem;
+    layers[layer].leaves += part.leaves;
+  };
+  for (let index = 0; 150 - index * 92 > FAR_LEFT; index++) {
+    const x = 150 - index * 92;
+    const lean = index % 2 === 0 ? 1 : -1;
+    const tip = 200 + (index % 3) * 16;
+    add(index % 2, sprig([x, 310], [x - lean * 10, (310 + tip) / 2 + 10], [x + lean * 34, tip], 6, 40 + (index % 3) * 4));
+  }
+  add(0, sprig([412, 312], [392, 222], [338, 150], 6, 54));
+  add(1, sprig([412, 312], [316, 262], [188, 222], 8, 58));
+  add(2, sprig([412, 312], [356, 206], [232, 128], 9, 68));
+  const tones = [0.08, 0.12, 0.17];
+  return layers.flatMap((layer, index) => [
+    { d: layer.leaves, tone: tones[index] },
+    { d: layer.stems, tone: tones[index] + 0.06, stroke: 2.4 },
+  ]);
+}
+
+type Roof = "flat" | "step" | "mast" | "pitch" | "tank";
+type Glazing = "grid" | "bands" | "columns";
+
+/** A building standing on the bottom edge. */
+interface Building {
+  left: number;
+  width: number;
+  height: number;
+  roof: Roof;
+  glazing: Glazing;
+}
+
+function buildingBody({ left, width, height, roof }: Building): string {
+  const top = BOTTOM - height;
+  const middle = left + width / 2;
+  let d = rect(left, top, width, height + 4);
+  if (roof === "step") {
+    d += rect(left + width * 0.2, top - 12, width * 0.6, 14) + rect(middle - 1.2, top - 34, 2.4, 24);
+  } else if (roof === "mast") {
+    d += rect(left + width * 0.3 - 4, top - 6, 10.4, 8) + rect(left + width * 0.3, top - 26, 2.4, 22);
+  } else if (roof === "pitch") {
+    d += polygon([[left, top + 1], [middle, top - 14], [left + width, top + 1]]);
+  } else if (roof === "tank") {
+    const tank = left + width * 0.42;
+    d += rect(tank, top - 14, 13, 9) + polygon([[tank - 1.5, top - 13], [tank + 6.5, top - 20], [tank + 14.5, top - 13]])
+      + rect(tank + 1.5, top - 6, 1.8, 7) + rect(tank + 9.7, top - 6, 1.8, 7);
+  }
+  return d;
+}
+
+/** Windows of a building, laid out inside its own walls. */
+function buildingWindows({ left, width, height, glazing }: Building): string {
+  const top = BOTTOM - height + 9;
+  const inset = 5;
+  const span = width - inset * 2;
+  let d = "";
+  if (glazing === "bands") {
+    for (let y = top; y < BOTTOM - 4; y += 10) d += rect(left + inset, y, span, 3.6);
+  } else if (glazing === "columns") {
+    const count = Math.max(1, Math.floor((span + 4.5) / 8.5));
+    const start = left + (width - (count * 8.5 - 4.5)) / 2;
+    for (let column = 0; column < count; column++) d += rect(start + column * 8.5, top, 4, height - 9);
+  } else {
+    const count = Math.max(1, Math.floor((span + 4) / 9.5));
+    const start = left + (width - (count * 9.5 - 4)) / 2;
+    for (let y = top; y < BOTTOM - 4; y += 12) {
+      for (let column = 0; column < count; column++) d += rect(start + column * 9.5, y, 5.5, 7);
+    }
+  }
+  return d;
+}
+
+/**
+ * A street of buildings: the given ones in the box, then lower ones in a repeating order to the
+ * far left, each as tall as `heights` says and no closer than `gap` to its neighbor.
+ */
+function street(inside: readonly Building[], widths: readonly number[], heights: readonly number[], gap: number): Building[] {
+  const roofs: readonly Roof[] = ["flat", "pitch", "mast", "flat", "tank", "step"];
+  const glazings: readonly Glazing[] = ["grid", "bands", "grid", "columns"];
+  const buildings = [...inside];
+  let right = Math.min(...inside.map((building) => building.left)) - gap;
+  for (let index = 0; right > FAR_LEFT; index++) {
+    const width = widths[index % widths.length];
+    buildings.push({
+      left: right - width,
+      width,
+      height: heights[index % heights.length],
+      roof: roofs[index % roofs.length],
+      glazing: glazings[index % glazings.length],
+    });
+    right -= width + gap;
+  }
+  return buildings;
+}
+
+const cityFront = street([
+  { left: 356, width: 50, height: 166, roof: "mast", glazing: "bands" },
+  { left: 318, width: 35, height: 128, roof: "flat", glazing: "grid" },
+  { left: 268, width: 47, height: 194, roof: "step", glazing: "columns" },
+  { left: 228, width: 37, height: 110, roof: "tank", glazing: "grid" },
+  { left: 180, width: 45, height: 146, roof: "flat", glazing: "bands" },
+  { left: 140, width: 37, height: 86, roof: "pitch", glazing: "grid" },
+], [44, 35, 50, 37, 41], [72, 104, 60, 92, 78, 116, 66], 3);
+const cityBack = street([
+  { left: 372, width: 40, height: 206, roof: "flat", glazing: "grid" },
+  { left: 326, width: 38, height: 156, roof: "step", glazing: "grid" },
+  { left: 246, width: 30, height: 228, roof: "mast", glazing: "grid" },
+  { left: 196, width: 42, height: 176, roof: "flat", glazing: "grid" },
+  { left: 150, width: 34, height: 128, roof: "step", glazing: "grid" },
+], [52, 38, 46, 34], [112, 146, 96, 130, 164, 104], 14);
+
+/** A fork drawn tines down around the tips of its tines. */
+const FORK = "M-10.8 0V-30Q-10.8 -44 -3.2 -48V-112Q0 -117 3.2 -112V-48Q10.8 -44 10.8 -30V0H7.2V-22H4.8V0H1.2V-22H-1.2V0H-4.8V-22H-7.2V0Z";
+
+/** A flattened spiral of pasta, wound outward from its middle. */
+function nest(cx: number, cy: number, radius: number, turns: number): string {
+  const points: Point[] = [];
+  const steps = Math.round(turns * 8);
+  for (let index = 0; index <= steps + 1; index++) {
+    const t = Math.min(index, steps) / steps;
+    const angle = t * turns * 2 * Math.PI;
+    points.push([cx + radius * (0.15 + 0.85 * t) * Math.cos(angle), cy + radius * 0.52 * (0.15 + 0.85 * t) * Math.sin(angle)]);
+  }
+  return smoothLine(points);
+}
+
+/** A zigzag edge from left to right, as on the mouth of a paper bag. */
+function zigzag(left: number, right: number, y: number, depth: number, teeth: number): Point[] {
+  const points: Point[] = [];
+  for (let index = 0; index <= teeth * 2; index++) {
+    points.push([left + (right - left) * index / (teeth * 2), y - (index % 2 === 1 ? depth : 0)]);
+  }
+  return points;
+}
+
+/** A lying book seen from its long side: cover, page block, and bands on the spine, which sits at the given end. */
+function book(left: number, top: number, width: number, height: number, spine: "left" | "right"): { cover: string; pages: string; bands: string } {
+  const pagesLeft = spine === "left" ? left + 14 : left;
+  const bandX = spine === "left" ? left + 5 : left + width - 9;
+  return {
+    cover: roundRect(left, top, width, height, 3.5),
+    pages: `${rect(pagesLeft, top + 4.5, width - 14, height - 9)}`,
+    bands: `${rect(bandX, top, 4, height)}${rect(spine === "left" ? left + 26 : left + width - 34, top + height / 2 - 1.5, 8, 3)}`,
+  };
+}
+
+const bookLow = book(226, 226, 152, 30, "left");
+const bookMid = book(238, 200, 128, 26, "right");
+const bookTop = book(230, 176, 138, 24, "left");
+
+/** Orbits of an atom: one flat ellipse turned three ways. */
+function orbits(cx: number, cy: number, rx: number, ry: number): string {
+  return [0, 60, 120].map((turn) => ellipse(cx, cy, rx, ry, turn)).join("");
+}
+
+/** A test tube hanging from its lip at `top`, and the liquid in it from `level` down. */
+function testTube(x: number, top: number, bottom: number, level: number): { glass: string; liquid: string } {
+  const tube = (from: number): string => `M${x} ${from}V${bottom - 8}a8 8 0 0 0 16 0V${from}Z`;
+  return { glass: `${tube(top)}${roundRect(x - 2.5, top - 3, 21, 5, 2.5)}`, liquid: tube(level) };
+}
+
+/** A banana lying on its curve, drawn from its stem at the left. */
+const BANANA = "M0 0Q8 32 50 18Q54 16 52 12Q22 20 6 -2Q2 -4 0 0Z";
+/** An apple of the given size standing on (x, y), without its stem. */
+function apple(x: number, y: number, size: number): string {
+  return `${circle(x - size * 0.45, y - size, size)}${circle(x + size * 0.45, y - size, size)}`;
+}
+
+/** A paint tube lying on its side around its middle, and its cap and crimped end. */
+const TUBE = polygon([[-21, -8], [-21, 8], [15, 6], [21, 3], [21, -3], [15, -6]]);
+const TUBE_ENDS = `${rect(21, -4, 7, 8)}${rect(-21, -8, 4, 16)}`;
+
+/** A simple head and shoulders in profile standing on `base`, facing left (`facing` -1) or right (1). */
+function profileHead(x: number, base: number, scale: number, facing: number): string {
+  const p = (px: number, py: number): string => `${fixed(x - facing * px * scale)} ${fixed(base + py * scale)}`;
+  return `M${p(-86, 0)}C${p(-82, -22)} ${p(-52, -30)} ${p(-30, -37)}C${p(-24, -39)} ${p(-22, -43)} ${p(-22, -48)}L${p(-22, -54)}L${p(-38, -54)}C${p(-47, -54)} ${p(-52, -59)} ${p(-52, -68)}L${p(-52, -88)}L${p(-58, -90.5)}C${p(-61.5, -92)} ${p(-62, -96)} ${p(-59.5, -99)}L${p(-52, -113)}C${p(-52, -150)} ${p(-30, -170)} ${p(2, -170)}C${p(34, -170)} ${p(56, -146)} ${p(56, -116)}C${p(56, -96)} ${p(48, -82)} ${p(32, -70)}L${p(32, -48)}C${p(32, -36)} ${p(84, -26)} ${p(92, 0)}Z`;
+}
+
+/** How many points a thread guide places per lap. */
+const LAP_STEPS = 36;
+
+/**
+ * The points of a thread wound into a loose ball: `turns` uneven clockwise laps around a drifting
+ * middle, ending at `radius` from `middle`, `end` radians clockwise from straight above it.
+ */
+function tangleGuide(middle: Point, radius: number, turns: number, end: number): Point[] {
+  const points: Point[] = [];
+  const steps = Math.round(turns * LAP_STEPS);
+  for (let step = 0; step <= steps; step++) {
+    const left = (steps - step) / LAP_STEPS;
+    const angle = left * Math.PI * 2 - end;
+    const reach = radius * (0.68 + 0.32 * Math.cos(left * 7.3));
+    const drift = radius * 0.3 * Math.min(1, left);
+    points.push([middle[0] - drift * Math.cos(left * 2.3) - reach * Math.sin(angle) * (0.86 + 0.14 * Math.cos(left * 3.1)), middle[1] + drift * Math.sin(left * 3.7) - reach * Math.cos(angle)]);
+  }
+  return points;
+}
+
+/** A repeatable source of numbers from 0 up to 1, so a thread with uneven curls is the same on every load. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** How many points an unwinding thread places on its way out of the ball it leaves and on one curl, and how far apart once it runs flat. */
+const UNWIND_SWELL_STEPS = 8;
+const UNWIND_CURL_STEPS = 16;
+const UNWIND_FLAT_SPACING = 6;
+
+/** The radius of the first curl of an unwinding thread, and how far it travels over its first curl and over its last. */
+const UNWIND_CURL = 10.5;
+const UNWIND_FIRST_PITCH = 24;
+const UNWIND_LAST_PITCH = 56;
+
+/** The share of its way by which an unwinding thread runs flat, and how late its curls start to shrink (1 is evenly, more is later). */
+const UNWIND_FLAT = 0.92;
+const UNWIND_HOLD = 1.3;
+
+/** How far a curl leans forward for its height, as handwriting does, and how much one curl may differ in size from the next. */
+const UNWIND_LEAN = 0.25;
+const UNWIND_UNEVEN = 0.12;
+
+/** The shares of its way between which the curls of an unwinding thread lose their backward swing and open from loops into round waves. */
+const UNWIND_OPEN_FROM = 0.36;
+const UNWIND_OPEN_TO = 0.56;
+
+/** How far an unwinding thread wanders from its lap at first, and the radians either side of the foot of a lap over which it moves out to the next. */
+const UNWIND_WANDER = 2;
+const UNWIND_STEP = 0.42;
+
+/**
+ * The points of a thread that leaves a ball around `middle` and circles it clockwise as a row of
+ * curls that unwinds little by little: loops that shrink, open into waves, and flatten into a plain
+ * line. It starts `inner` from the middle, `start` radians clockwise from straight above it, swells
+ * onto its first lap over `swell` radians, and moves out to the next of `laps` (their radii) each
+ * time it passes straight below the middle. `seed` picks the small differences between curls.
+ */
+function unwindingGuide(middle: Point, start: number, swell: number, inner: number, laps: readonly number[], seed: number): Point[] {
+  const random = seededRandom(seed);
+  const points: Point[] = [];
+  const smooth = (ease: number): number => ease * ease * (3 - 2 * ease);
+  const foot = (lap: number): number => Math.PI * (2 * lap + 1);
+  const first = start + swell;
+  const last = foot(laps.length - 1) - UNWIND_STEP;
+  const calmAt = (angle: number): number => Math.min(1, (angle - first) / (last - first) / UNWIND_FLAT) ** UNWIND_HOLD;
+  const baseAt = (angle: number): number => {
+    let radius = laps[0] + UNWIND_WANDER * (1 - calmAt(Math.max(first, angle))) * (Math.sin(angle * 3.3) + 0.6 * Math.sin(angle * 7.1 + 1));
+    for (let lap = 1; lap < laps.length; lap++) {
+      radius += (laps[lap] - laps[lap - 1]) * smooth(Math.min(1, Math.max(0, (angle - foot(lap - 1) + UNWIND_STEP) / (2 * UNWIND_STEP))));
+    }
+    return radius;
+  };
+  const add = (angle: number, out: number, ahead: number): void => {
+    const base = baseAt(angle);
+    const turned = angle + ahead / base;
+    points.push([middle[0] + (base + out) * Math.sin(turned), middle[1] - (base + out) * Math.cos(turned)]);
+  };
+  for (let step = 1; step <= UNWIND_SWELL_STEPS; step++) {
+    const ease = step / UNWIND_SWELL_STEPS;
+    const angle = start + swell * ease;
+    add(angle, (inner - baseAt(angle)) * (1 - smooth(ease)), 0);
+  }
+  for (let angle = first; angle < last; ) {
+    const calm = calmAt(angle);
+    const way = (angle - first) / (last - first);
+    const pitch = UNWIND_FIRST_PITCH + (UNWIND_LAST_PITCH - UNWIND_FIRST_PITCH) * Math.max(0, (way - UNWIND_OPEN_FROM) / (1 - UNWIND_OPEN_FROM));
+    const radius = UNWIND_CURL * (1 - calm) * (1 - UNWIND_UNEVEN + 2 * UNWIND_UNEVEN * random());
+    const closed = 1 - smooth(Math.min(1, Math.max(0, (way - UNWIND_OPEN_FROM) / (UNWIND_OPEN_TO - UNWIND_OPEN_FROM))));
+    const swing = radius * closed;
+    const span = pitch / baseAt(angle);
+    const steps = calm < 1 ? UNWIND_CURL_STEPS : Math.ceil(pitch / UNWIND_FLAT_SPACING);
+    for (let step = 1; step <= steps; step++) {
+      const turn = (step / steps) * Math.PI * 2;
+      const out = radius * (1 - Math.cos(turn));
+      add(angle + (span * step) / steps, out, swing * Math.sin(turn) + UNWIND_LEAN * closed * out);
+    }
+    angle += span;
+  }
+  return points;
+}
+
+/** Where the head of the mind scene stands, how large it is, the middle of its skull, and the size of the ball of thread inside it. */
+const MIND_HEAD = { x: 232, base: 300, scale: 0.96 } as const;
+const MIND_MIDDLE: Point = [MIND_HEAD.x + 2 * MIND_HEAD.scale, MIND_HEAD.base - 116 * MIND_HEAD.scale];
+const MIND_BALL = 32;
+
+/** Where the thread of the mind scene leaves its ball, in radians clockwise from straight above the middle of the skull. */
+const MIND_EXIT = -1.4;
+
+/** The radius of the soft disc behind the person in the mind scene. */
+const MIND_HALO = 164;
+
+/** The radii of the laps the thread of the mind scene makes around the person, and the seed its curls are picked from. */
+const MIND_LAPS = [62, 98, 134] as const;
+const MIND_SEED = 7;
+
+/** The thread of the mind scene: a tangled ball inside the head that leaves through the forehead and circles the person in curls that unwind into a plain line. */
+const mindTangle = tangleGuide(MIND_MIDDLE, MIND_BALL, 6.25, MIND_EXIT);
+const mindThread = [...mindTangle, ...unwindingGuide(MIND_MIDDLE, MIND_EXIT, 0.45, MIND_BALL, MIND_LAPS, MIND_SEED)];
+
+/** The last point of that thread drawn in front of the head, just past the skull's edge. */
+const MIND_KNOT_END = mindTangle.length + UNWIND_SWELL_STEPS / 2;
+
+/** The tangled ball of thread inside the head of the mind scene. */
+const thoughtKnot = smoothLineSpan(mindThread, 0, MIND_KNOT_END);
+
+/**
+ * The rest of that thread, circling the person behind the head, in `pieces` of even length
+ * whose tones run from `from` to `to` so the thread fades as it moves out.
+ */
+function thoughtTrail(pieces: number, from: number, to: number): QuickNoteBackgroundShape[] {
+  const start = MIND_KNOT_END + 1;
+  const count = mindThread.length - 1 - start;
+  return Array.from({ length: pieces }, (_, piece) => ({
+    d: smoothLineSpan(mindThread, start + Math.round((count * piece) / pieces), start - 1 + Math.round((count * (piece + 1)) / pieces)),
+    tone: from + ((to - from) * piece) / (pieces - 1),
+    stroke: 2.4,
+  }));
+}
+
+const tubes = [testTube(160, 178, 242, 206), testTube(182, 178, 242, 218), testTube(204, 178, 242, 196)];
+
+export const QUICK_NOTE_BACKGROUND_ART: Readonly<Record<QuickNoteBackground, QuickNoteBackgroundScene>> = Object.freeze({
+  clouds: {
+    focus: { x: 196, y: 104, size: 196 },
+    shapes: [
+      { d: cloudLayer([[330, 128, 62], [196, 156, 78]], 372), tone: 0.07 },
+      { d: cloudLayer([[262, 206, 116], [112, 228, 96]], 344), tone: 0.11 },
+      { d: cloudLayer([[300, 280, 138], [176, 290, 110], [28, 276, 122]], 418), tone: 0.16 },
+    ],
+  },
+  leaves: {
+    focus: { x: 204, y: 104, size: 196 },
+    shapes: foliage(),
+  },
+  stars: {
+    focus: { x: 210, y: 60, size: 180 },
+    shapes: [
+      { d: "M325 87.5A26 26 0 1 0 325 132.5A24 24 0 0 1 325 87.5Z", tone: 0.15 },
+      {
+        d: `${sparkle(236, 100, 9)}${sparkle(372, 176, 8)}${sparkle(270, 178, 7)}${sparkle(176, 150, 7)}${sparkle(206, 66, 6)}${sparkle(350, 64, 6.5)}${sparkle(392, 118, 6)}${sparkle(232, 148, 5.5)}${sparkle(136, 196, 6)}${sparkle(318, 200, 6)}${sparkle(284, 72, 5.5)}`,
+        tone: 0.17,
+      },
+      { d: ground([246, 236, 250, 240], 180, [[40, 244], [140, 238], [240, 226], [330, 214], [450, 220]]), tone: 0.09 },
+      { d: ground([274, 266, 278], 150, [[60, 272], [170, 268], [280, 258], [370, 262], [450, 256]]), tone: 0.19 },
+    ],
+  },
+  mountains: {
+    focus: { x: 200, y: 60, size: 200 },
+    shapes: [
+      { d: circle(214, 112, 20), tone: 0.09 },
+      { d: ridge([232, 206, 238, 216], 96, [[20, 232], [72, 196], [108, 216], [168, 162], [206, 196], [238, 178], [312, 96], [372, 156], [400, 140], [460, 200]]), tone: 0.08 },
+      { d: ridge([256, 236, 260, 242], 110, [[40, 256], [104, 222], [150, 242], [212, 204], [262, 238], [338, 176], [400, 222], [460, 240]]), tone: 0.16 },
+      { d: ground([278, 270, 282], 150, [[60, 276], [170, 272], [270, 264], [360, 256], [450, 262]]), tone: 0.25 },
+    ],
+  },
+  beach: {
+    focus: { x: 200, y: 100, size: 200 },
+    shapes: [
+      { d: "M214 210A36 36 0 0 1 286 210Z", tone: 0.1 },
+      { d: surface(210), tone: 0.08 },
+      { d: "M117 205v-40l-22 40ZM121 205v-48l20 48Z", tone: 0.13 },
+      { d: "M96 210h44l-8 10h-28Z", tone: 0.2 },
+      { d: ground([292, 288, 294], 200, [[0, 290], [110, 284], [220, 268], [320, 252], [450, 244]]), tone: 0.19 },
+      { d: `${leaf(334, 158, -170, 62, 15)}${leaf(334, 158, -72, 50, 14)}${leaf(334, 158, 22, 54, 14)}`, tone: 0.14 },
+      { d: "M352 262C356 226 350 190 334 158", tone: 0.26, stroke: 7 },
+      { d: `${leaf(334, 158, -128, 58, 15)}${leaf(334, 158, -24, 56, 15)}${leaf(334, 158, 160, 50, 13)}`, tone: 0.21 },
+    ],
+  },
+  city: {
+    focus: { x: 196, y: 96, size: 204 },
+    shapes: [
+      { d: circle(214, 88, 17), tone: 0.09 },
+      { d: cityBack.map(buildingBody).join(""), tone: 0.08 },
+      { d: cityFront.filter((_, index) => index % 2 === 0).map(buildingBody).join(""), tone: 0.18 },
+      { d: cityFront.filter((_, index) => index % 2 === 1).map(buildingBody).join(""), tone: 0.22 },
+      { d: cityFront.map(buildingWindows).join(""), tone: 0.13 },
+    ],
+  },
+  food: {
+    focus: { x: 196, y: 92, size: 196 },
+    shapes: [
+      { d: surface(256), tone: 0.07 },
+      { d: "M-132 256v-44q0 -12 8 -16v-24h8v24q8 4 8 16v44ZM70 256l2 -30h14l2 30Z", tone: 0.15 },
+      { d: `${rect(-132, 222, 24, 18)}`, tone: 0.07 },
+      { d: `${roundRect(-125.5, 164, 11, 8, 2)}${roundRect(71, 219, 16, 8, 3)}${roundRect(99, 209, 18, 8, 3)}`, tone: 0.27 },
+      { d: `${polygon([[-62, 248], [-22, 224], [-22, 248]])}${circleHole(-30, 240, 3.2)}${circleHole(-42, 243, 2.2)}`, tone: 0.13 },
+      { d: `${circle(2, 238, 10)}${circle(-8, 242, 7)}`, tone: 0.22 },
+      { d: `${sparkle(2, 229, 4.5)}${sparkle(-8, 235.5, 3.5)}`, tone: 0.32 },
+      { d: roundRect(-74, 248, 100, 8, 3), tone: 0.2 },
+      { d: "M98 256l2 -40h16l2 40Z", tone: 0.2 },
+      { d: "M146 182h46l-6 74h-34Z", tone: 0.11 },
+      { d: "M150 208h38l-3.6 46h-30.8Z", tone: 0.18 },
+      { d: polyline([[178, 250], [198, 148]]), tone: 0.26, stroke: 3.4 },
+      { d: circle(146, 184, 14), tone: 0.22 },
+      { d: circle(146, 184, 10.4), tone: 0.1 },
+      { d: "M146 174v20M136 184h20M139 177l14 14M153 177l-14 14", tone: 0.22, stroke: 1.5 },
+      { d: "M220 186C224 152 258 138 290 138S356 152 360 186Z", tone: 0.11 },
+      { d: `${nest(256, 170, 22, 2.6)}${nest(302, 160, 26, 3)}${nest(338, 174, 17, 2.2)}`, tone: 0.2, stroke: 2.6 },
+      { d: `${leaf(280, 150, -160, 24, 9)}${leaf(282, 150, -36, 26, 9)}${leaf(281, 150, -98, 15, 6)}`, tone: 0.3 },
+      { d: place(FORK, 326, 170, 32, 0.9), tone: 0.3 },
+      { d: "M210 190C212 236 250 252 290 252S368 236 370 190ZM262 249h56l-4 9h-48Z", tone: 0.19 },
+      { d: "M224 198C227 222 240 236 258 243C242 232 234 216 233 198Z", tone: 0.13 },
+      { d: roundRect(204, 182, 172, 10, 5), tone: 0.27 },
+    ],
+  },
+  groceries: {
+    focus: { x: 188, y: 76, size: 204 },
+    shapes: [
+      { d: surface(256), tone: 0.07 },
+      { d: polygon([[238, 152], [268, 142], [384, 142], [354, 152]]), tone: 0.3 },
+      { d: polyline([[272, 172], [254, 88]]), tone: 0.11, stroke: 23 },
+      { d: "M247 100l12 -6M250 116l13 -6M253 132l14 -7M257 148l13 -6", tone: 0.21, stroke: 2.6 },
+      { d: `${leaf(300, 172, -122, 74, 15)}${leaf(306, 172, -64, 70, 15)}`, tone: 0.13 },
+      { d: `${leaf(302, 172, -94, 86, 16)}${leaf(298, 172, -146, 52, 12)}`, tone: 0.2 },
+      { d: "M334 164v-22q0 -12 8 -16v-26h13v26q8 4 8 16v22Z", tone: 0.22 },
+      { d: roundRect(340.5, 92, 16, 9, 2), tone: 0.31 },
+      { d: polygon([...zigzag(238, 354, 152, 5, 9), [360, 258], [232, 258]]), tone: 0.17 },
+      { d: polygon([[354, 152], [384, 142], [390, 250], [360, 258]]), tone: 0.24 },
+      { d: `${circle(296, 210, 17)}`, tone: 0.24 },
+      { d: `${leaf(296, 221, -62, 22, 8)}${leaf(296, 221, -118, 22, 8)}`, tone: 0.12 },
+      { d: `${rect(168, 204, 34, 54)}${polygon([[177, 184], [211, 184], [211, 175], [177, 175]])}`, tone: 0.13 },
+      { d: polygon([[168, 204], [177, 184], [211, 184], [202, 204]]), tone: 0.18 },
+      { d: polygon([[202, 204], [211, 184], [218, 198], [218, 252], [202, 258]]), tone: 0.24 },
+      { d: "M185 218q8 10 8 16a8 8 0 0 1 -16 0q0 -6 8 -16Z", tone: 0.26 },
+      { d: apple(137, 256, 15), tone: 0.2 },
+      { d: "M137 229q1 -9 7 -12", tone: 0.31, stroke: 2.6 },
+      { d: leaf(139, 222, -150, 15, 6), tone: 0.28 },
+      { d: place(BANANA, 66, 228, -16), tone: 0.13 },
+      { d: place(BANANA, 62, 236, 0), tone: 0.21 },
+      { d: rect(14, 222, 32, 36), tone: 0.17 },
+      { d: rect(14, 231, 32, 17), tone: 0.08 },
+      { d: `${roundRect(12, 217, 36, 6, 2)}${circle(30, 239.5, 5)}`, tone: 0.26 },
+      { d: `${leaf(-34, 212, -90, 36, 7)}${leaf(-34, 212, -122, 30, 6)}${leaf(-34, 212, -58, 30, 6)}${leaf(-34, 214, -152, 22, 5)}${leaf(-34, 214, -28, 22, 5)}`, tone: 0.28 },
+      { d: ellipse(-34, 234, 19, 24), tone: 0.19 },
+      { d: "M-46 224l22 22M-42 216l22 24M-48 236l12 12M-22 224l-22 22M-26 216l-22 24M-20 236l-12 12", tone: 0.1, stroke: 1.6 },
+      { d: "M-128 230a28 28 0 0 0 56 0Z", tone: 0.13 },
+      { d: "M-122 230a22 22 0 0 0 44 0Z", tone: 0.23 },
+      { d: `${circle(-108, 238, 1.8)}${circle(-98, 243, 1.8)}${circle(-90, 236, 1.8)}`, tone: 0.08 },
+    ],
+  },
+  study: {
+    focus: { x: 190, y: 92, size: 200 },
+    shapes: [
+      { d: surface(256), tone: 0.07 },
+      { d: "M-132 250L-144 212L-114 190", tone: 0.25, stroke: 4 },
+      { d: `${roundRect(-154, 250, 46, 6, 3)}${circle(-144, 212, 4.5)}`, tone: 0.25 },
+      { d: polygon([[-126, 182], [-106, 170], [-84, 200], [-116, 206]]), tone: 0.18 },
+      { d: "M-46 200a16 14 0 0 1 32 0", tone: 0.26, stroke: 4 },
+      { d: roundRect(-64, 196, 68, 62, 20), tone: 0.17 },
+      { d: `${roundRect(-52, 228, 44, 30, 8)}${rect(-64, 212, 68, 4)}`, tone: 0.25 },
+      { d: rect(-36, 236, 12, 4), tone: 0.1 },
+      { d: apple(36, 256, 13), tone: 0.2 },
+      { d: "M36 233q1 -8 6 -11", tone: 0.31, stroke: 2.4 },
+      { d: leaf(38, 226, -150, 13, 5), tone: 0.28 },
+      { d: circle(98, 200, 29), tone: 0.1 },
+      { d: "M78 186q8 -10 20 -6q6 6 -2 12q-4 10 -12 6q-8 -4 -6 -12ZM104 202q10 -6 18 2q0 12 -8 16q-8 -2 -10 -18Z", tone: 0.19 },
+      { d: "M70 180A32 32 0 0 0 118 226M98 232v14", tone: 0.26, stroke: 3 },
+      { d: roundRect(76, 246, 44, 10, 4), tone: 0.26 },
+      { d: `${place(rect(-3.5, -52, 7, 52), 160, 216, -8)}${place(rect(-4, -62, 8, 62), 183, 216, 9)}${place(rect(-3, -42, 6, 42), 171, 216, 1)}`, tone: 0.12 },
+      { d: `${place("M-3.5 -52L0 -62L3.5 -52Z", 160, 216, -8)}${place("M-4 -62L0 -73L4 -62Z", 183, 216, 9)}${place(roundRect(-3, -52, 6, 12, 3), 171, 216, 1)}`, tone: 0.24 },
+      { d: "M150 212h44l-4 44h-36Z", tone: 0.17 },
+      { d: rect(151.5, 224, 41, 6), tone: 0.25 },
+      { d: `${bookLow.cover}`, tone: 0.2 },
+      { d: `${bookMid.cover}`, tone: 0.14 },
+      { d: `${bookTop.cover}`, tone: 0.25 },
+      { d: `${bookLow.pages}${bookMid.pages}${bookTop.pages}`, tone: 0.06 },
+      { d: `${bookLow.bands}${bookMid.bands}${bookTop.bands}`, tone: 0.32 },
+      { d: "M268 156v16q30 12 60 0v-16l-30 10Z", tone: 0.24 },
+      { d: polygon([[298, 132], [352, 149], [298, 166], [244, 149]]), tone: 0.31 },
+      { d: "M298 149L338 156V176", tone: 0.4, stroke: 2 },
+      { d: `${circle(298, 149, 3.4)}${roundRect(334.5, 174, 7, 13, 2)}`, tone: 0.4 },
+    ],
+  },
+  science: {
+    focus: { x: 184, y: 76, size: 204 },
+    shapes: [
+      { d: surface(256), tone: 0.07 },
+      { d: `${circle(-44, 230, 22)}${rect(-50, 186, 12, 28)}${roundRect(-53, 182, 18, 6, 3)}M2 206h40v42q0 8 -8 8h-24q-8 0 -8 -8Z`, tone: 0.1 },
+      { d: "M-65.2 236A22 22 0 0 0 -22.8 236ZM4 226h36v22q0 6 -6 6h-24q-6 0 -6 -6Z", tone: 0.21 },
+      { d: "M34 250L48 188", tone: 0.27, stroke: 2.4 },
+      { d: `${roundRect(-60, 250, 32, 6, 3)}`, tone: 0.28 },
+      { d: "M4 214h8M4 222h5M4 230h8M4 238h5", tone: 0.28, stroke: 1.4 },
+      { d: "M106 250C126 232 124 202 102 190", tone: 0.2, stroke: 8 },
+      { d: `${place(roundRect(-6.5, -40, 13, 50, 3), 94, 212, -24)}${rect(70, 226, 36, 5)}`, tone: 0.26 },
+      { d: `${place(roundRect(-8.5, -48, 17, 9, 3), 94, 212, -24)}${place(roundRect(-4, 10, 8, 6, 2), 94, 212, -24)}${roundRect(62, 248, 60, 8, 3)}`, tone: 0.31 },
+      { d: orbits(192, 122, 40, 14), tone: 0.15, stroke: 2 },
+      { d: `${circle(192, 122, 7)}${circle(232, 122, 3.6)}${circle(172, 87.4, 3.6)}${circle(172, 156.6, 3.6)}`, tone: 0.26 },
+      { d: tubes.map((tube) => tube.glass).join(""), tone: 0.1 },
+      { d: tubes.map((tube) => tube.liquid).join(""), tone: 0.21 },
+      { d: `${roundRect(146, 196, 84, 7, 2)}${rect(150, 200, 5, 52)}${rect(221, 200, 5, 52)}${roundRect(144, 248, 88, 8, 3)}`, tone: 0.28 },
+      { d: `M288 168L246 244Q241 256 254 256H346Q359 256 354 244L312 168V130H288Z${roundRect(283, 123, 34, 8, 4)}`, tone: 0.11 },
+      { d: "M267 206L246 244Q241 256 254 256H346Q359 256 354 244L333 206Z", tone: 0.22 },
+      { d: `${circle(284, 228, 5)}${circle(312, 238, 3.4)}${circle(300, 216, 2.6)}${circle(326, 222, 2.2)}`, tone: 0.11 },
+      { d: `${circle(300, 106, 5.5)}${circle(311, 88, 4)}${circle(297, 74, 2.8)}`, tone: 0.16 },
+    ],
+  },
+  art: {
+    focus: { x: 190, y: 84, size: 204 },
+    shapes: [
+      { d: surface(262), tone: 0.07 },
+      { d: "M-132 262q-17 -22 -2 -40q7 -8 3 -17h22q-4 9 3 17q15 18 -2 40ZM42 224h44l-4 38h-36Z", tone: 0.17 },
+      { d: `${roundRect(-134, 200, 28, 6, 3)}${roundRect(40, 219, 48, 7, 3)}`, tone: 0.27 },
+      { d: "M-137.5 236q17.5 6 35 0", tone: 0.27, stroke: 2.4 },
+      { d: "M52 224v14a4 4 0 0 0 8 0v-5a3 3 0 0 1 6 0v9a3.5 3.5 0 0 0 7 0v-18Z", tone: 0.27 },
+      { d: `${place(TUBE, -62, 254)}${place(TUBE, -2, 254)}`, tone: 0.13 },
+      { d: `${place(TUBE_ENDS, -62, 254)}${place(TUBE_ENDS, -2, 254)}`, tone: 0.26 },
+      { d: "M268 108L228 264M284 108L324 264M276 82V250", tone: 0.24, stroke: 6 },
+      { d: rect(212, 104, 128, 98), tone: 0.21 },
+      { d: rect(217, 109, 118, 88), tone: 0.05 },
+      { d: circle(306, 134, 10), tone: 0.14 },
+      { d: "M217 180q28 -30 58 -8q26 -22 60 -4V197H217Z", tone: 0.12 },
+      { d: "M217 190q36 -18 68 -4q22 -10 50 0V197H217Z", tone: 0.19 },
+      { d: roundRect(206, 200, 140, 9, 2), tone: 0.31 },
+      { d: "M364 226L358 172M371 226L373 164M378 226L386 178", tone: 0.24, stroke: 3.2 },
+      { d: `${leaf(358, 174, -96, 20, 7)}${leaf(373, 166, -88, 22, 8)}${leaf(386, 180, -80, 20, 7)}`, tone: 0.33 },
+      { d: "M355 224h34l-3 40h-28Z", tone: 0.17 },
+      { d: place(`M-46 0C-46 -24 -14 -33 12 -31C38 -29 48 -14 46 2C44 14 30 11 24 18C18 26 26 35 6 35C-24 35 -46 22 -46 0Z${circleHole(18, 4, 6.5)}`, 140, 232, -12), tone: 0.15 },
+      { d: place(`${circle(-28, -6, 7)}${circle(-10, -19, 6.5)}`, 140, 232, -12), tone: 0.3 },
+      { d: place(`${circle(10, -20, 6)}${circle(-22, 14, 6)}`, 140, 232, -12), tone: 0.23 },
+      { d: place(circle(-2, 20, 5.5), 140, 232, -12), tone: 0.08 },
+    ],
+  },
+  mind: {
+    focus: { x: 122, y: 76, size: 224 },
+    shapes: [
+      { d: circle(MIND_MIDDLE[0], MIND_MIDDLE[1], MIND_HALO), tone: 0.05 },
+      ...thoughtTrail(24, 0.33, 0.15),
+      { d: profileHead(MIND_HEAD.x, MIND_HEAD.base, MIND_HEAD.scale, -1), tone: 0.19 },
+      { d: thoughtKnot, tone: 0.33, stroke: 2.4 },
+    ],
+  },
+  music: {
+    focus: { x: 210, y: 110, size: 180 },
+    shapes: [
+      {
+        d: [0, 1, 2, 3, 4].map((line) => smoothLine(waveGuide(214 + line * 13, 9, 150, 30))).join(""),
+        tone: 0.11,
+        stroke: 1.6,
+      },
+      { d: `${note(292, 232, 78)}${note(348, 214, 78)}M299.7 154l58.8 -18v14l-58.8 18Z`, tone: 0.2 },
+      { d: `${note(206, 250, 60)}M213.4 190c14 6 22 16 18 32c-2 -10 -8 -16 -18 -18Z`, tone: 0.17 },
+      { d: note(132, 238, 56), tone: 0.15 },
+    ],
+  },
+  confetti: {
+    focus: { x: 200, y: 96, size: 200 },
+    shapes: [
+      { d: "M300 192q6 50 -8 112M352 220q-10 40 -22 84M262 230q14 36 22 74", tone: 0.12, stroke: 1.6 },
+      { d: balloon(262, 196, 24, 29), tone: 0.1 },
+      { d: balloon(300, 150, 30, 36), tone: 0.13 },
+      { d: balloon(352, 182, 26, 32), tone: 0.16 },
+      {
+        d: `${circle(196, 132, 4)}${circle(384, 104, 3.4)}${circle(150, 244, 3.6)}${circle(222, 276, 3)}M232 88l9 5l-4 7l-9 -5ZM172 196l8 -6l5 6l-8 6ZM366 262l9 4l-3 7l-9 -4ZM116 280l8 -5l4 6l-8 5Z`,
+        tone: 0.13,
+      },
+      { d: "M206 226q8 -8 16 0M340 76q8 -8 16 0M96 216q8 -8 16 0M388 222q6 8 0 16", tone: 0.13, stroke: 2.4 },
+    ],
+  },
+});

@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
-  import Wifi from "@lucide/svelte/icons/wifi";
+  import { onMount, untrack, type Snippet } from "svelte";
   import type { ScopeDelivery } from "$lib/api/collaboration";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
@@ -8,25 +7,31 @@
   import { getSync } from "$lib/stores/sync.svelte";
   import { getSyncAuthorityState } from "$lib/stores/sync-authority.svelte";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
-  import { connectivityLine, DELIVERY_REFRESH_MS, RETRY_READ_MS, RETRY_WAIT_MS, retryOutcome } from "./connectivity";
+  import { connectivityLine, connectivityRetries, DELIVERY_REFRESH_MS, RETRY_READ_MS, RETRY_WAIT_MS, retryOutcome } from "./connectivity";
 
   /**
-   * Says in one sentence how a shared item's changes travel: through a server, directly with a link to the Settings
-   * section that sets a server up when the owner has none, or through a server that has a problem, with a retry in
-   * place.
+   * Warns in one short line when a shared item's delivery needs the viewer: a server to set up, a paused sync, or a
+   * server with a problem, with a retry where another pass can help or a Settings link in place. Delivery that works
+   * shows `fallback` instead, so a footer line shares its place with the problem, which comes first.
    */
   let {
     delivery,
     isOwner,
     onRefresh,
     onBeforeOpen,
+    fallback,
+    class: className,
   }: {
+    /** How the item's changes travel; undefined for an item that is not shared. */
     delivery: ScopeDelivery | undefined;
     isOwner: boolean;
     /** Reads the delivery again, after a sync pass may have changed it. */
     onRefresh: () => Promise<void>;
     /** Lets a floating surface close itself before Settings opens over it. */
     onBeforeOpen?: () => void;
+    /** Shown while delivery needs nothing from the viewer. */
+    fallback?: Snippet;
+    class?: string;
   } = $props();
 
   const { t } = getLocalization();
@@ -47,7 +52,10 @@
   onMount(() => {
     const stopStatus = sync.subscribe();
     const stopAuthority = syncAuthority.subscribe();
-    const reading = setInterval(() => void onRefresh(), DELIVERY_REFRESH_MS);
+    // An item that is not shared has no delivery to read again.
+    const reading = setInterval(() => {
+      if (delivery !== undefined) void onRefresh();
+    }, DELIVERY_REFRESH_MS);
     return () => {
       destroyed = true;
       clearInterval(reading);
@@ -60,7 +68,7 @@
     const key = statusKey;
     const changed = key !== null && readKey !== null && key !== readKey;
     readKey = key;
-    if (changed) void untrack(onRefresh);
+    if (changed && untrack(() => delivery) !== undefined) void untrack(onRefresh);
   });
 
   /** Asks for a pass and waits until the delivery shows what it found; false when the failure remains. */
@@ -83,55 +91,39 @@
   }
 </script>
 
-{#snippet settled(text: string, canSetUp: boolean)}
-  <div class="flex items-start gap-2 text-panel-detail text-muted-foreground">
-    <Wifi size={14} class="mt-0.5 shrink-0" aria-hidden="true" />
-    <p class="min-w-0 flex-1" role="status">
-      <span>{text}</span>
-      {#if canSetUp}
-        <button type="button" class="font-medium text-foreground underline-offset-2 hover:underline" onclick={openSettings}>{t("collaboration.connectivity.setUp")}</button>
-      {/if}
-    </p>
-  </div>
+{#snippet review()}
+  <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.review")}</button>
 {/snippet}
 
-{#if line !== null}
-  {#if line.kind === "server"}
-    {@render settled(line.own ? t("collaboration.connectivity.server.own") : t("collaboration.connectivity.server.others"), false)}
-  {:else if line.kind === "unknown"}
-    {@render settled(t("collaboration.connectivity.unknown"), false)}
-  {:else if line.kind === "paused"}
-    <Notice
-      tone="warning"
-      role="status"
-      copy={false}
-      message={t("collaboration.connectivity.paused")}
-      onRetry={() => sync.setPaused(false)}
-      retryLabel={t("collaboration.connectivity.resume")}
-    />
-  {:else if line.kind === "direct"}
-    {@render settled(line.canSetUp ? t("collaboration.connectivity.direct.setUp") : t("collaboration.connectivity.direct.neutral"), line.canSetUp)}
-  {:else if line.kind === "stalled"}
-    <Notice
-      tone="warning"
-      role="status"
-      copy={false}
-      message={t(`collaboration.connectivity.${line.problem}.${line.own ? "own" : "others"}`)}
-      onRetry={retry}
-      retryLabel={t("collaboration.share.retry")}
-    />
-  {:else}
-    {#snippet review()}
-      <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.review")}</button>
-    {/snippet}
-    <Notice
-      tone="warning"
-      role="status"
-      copy={false}
-      message={t(`collaboration.connectivity.refused.${line.reason}`)}
-      onRetry={retry}
-      retryLabel={t("collaboration.share.retry")}
-      actions={line.canReview ? review : undefined}
-    />
-  {/if}
+{#snippet setUp()}
+  <button type="button" class="notice-action-text" onclick={openSettings}>{t("collaboration.connectivity.setUp")}</button>
+{/snippet}
+
+{#if line === null}
+  {@render fallback?.()}
+{:else if line.kind === "paused"}
+  <Notice
+    class={className}
+    tone="warning"
+    role="status"
+    copy={false}
+    message={t("collaboration.connectivity.paused")}
+    onRetry={() => sync.setPaused(false)}
+    retryLabel={t("collaboration.connectivity.resume")}
+  />
+{:else if line.kind === "setUp"}
+  <Notice class={className} tone="warning" role="status" copy={false} message={t("collaboration.connectivity.noServer")} actions={setUp} />
+{:else}
+  <Notice
+    class={className}
+    tone="warning"
+    role="status"
+    copy={false}
+    message={line.kind === "stalled"
+      ? t(`collaboration.connectivity.${line.problem}.${line.own ? "own" : "others"}`)
+      : t(`collaboration.connectivity.refused.${line.reason}`)}
+    onRetry={connectivityRetries(line) ? retry : undefined}
+    retryLabel={t("collaboration.share.retry")}
+    actions={line.kind === "refused" && line.canReview ? review : undefined}
+  />
 {/if}

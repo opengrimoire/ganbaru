@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusProjectionIsCurrent, focusSnapshotAgeMs, parseFocusCommandResult, parseFocusNotice, parseFocusProjection } from "./native-focus";
+import { FOCUS_VISUAL_INTERVAL_MS, focusDisplayElapsedSeconds, focusDisplayRemainingSeconds, focusNeedsVisualClock, focusPausedPulseAmount, focusProjectionIsCurrent, focusSegmentForRail, focusSnapshotAgeMs, mergeFocusRailSegments, parseFocusCommandResult, parseFocusNotice, parseFocusProjection, type FocusSegment, type FocusSnapshot } from "./native-focus";
 import { DEFAULT_POMODORO_CONFIG } from "./rhythm";
 import { focusProjection, idlePausedFocusSnapshot } from "./native-focus.test-helpers";
+import { computeDayTimelineBands } from "./segments";
 
 describe("native Focus response boundaries", () => {
   it("requires complete typed state and an authorized vault identity", () => {
@@ -147,5 +148,68 @@ describe("focusPausedPulseAmount", () => {
     expect(steps.slice(22)).toEqual(cycle);
     expect(focusPausedPulseAmount(FOCUS_VISUAL_INTERVAL_MS - 1)).toBe(cycle[0]);
     for (const amount of steps) expect(amount).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("mergeFocusRailSegments", () => {
+  const DAY_MS = Date.UTC(2026, 9, 2);
+  const START_MS = DAY_MS + 10 * 3_600_000;
+  const minutes = (count: number) => count * 60_000;
+
+  function segment(id: string, phase: FocusSegment["phase"], startMinute: number, endMinute: number, closed: boolean): FocusSegment {
+    return {
+      id, runId: "run", eventId: "event", eventDate: "2026-10-02", phase, rhythmPosition: 1,
+      plannedStartMs: START_MS + minutes(startMinute), plannedEndMs: START_MS + minutes(endMinute),
+      actualStartMs: START_MS + minutes(startMinute), actualEndMs: closed ? START_MS + minutes(endMinute) : null,
+      chosenDurationMs: minutes(endMinute - startMinute), status: closed ? "completed" : "active",
+      endReason: closed ? "completed" : null, pauses: [],
+    };
+  }
+
+  function running(live: FocusSegment | null, changedSegments: FocusSegment[] = []): FocusSnapshot {
+    const idle = idlePausedFocusSnapshot(99_000);
+    const stopped = focusProjection().snapshot;
+    if (!stopped) throw new Error("Missing fixture state");
+    return { ...stopped, mode: "running", run: idle.run, segment: live, changedSegments };
+  }
+
+  const firstFocus = segment("focus-1", "focus", 0, 25, false);
+  const firstBreak = segment("break-1", "short_break", 25, 30, false);
+  const secondFocus = segment("focus-2", "focus", 30, 55, false);
+
+  it("keeps only the live segment active when the closing revision was never read", () => {
+    const afterFocus = mergeFocusRailSegments([], running(firstFocus));
+    const afterBreak = mergeFocusRailSegments(afterFocus, running(firstBreak));
+    const afterSecondFocus = mergeFocusRailSegments(afterBreak, running(secondFocus));
+    expect(afterSecondFocus.map(({ id, status }) => [id, status])).toEqual([["focus-2", "active"]]);
+  });
+
+  it("keeps closed segments that a snapshot reported", () => {
+    const closed = segment("focus-1", "focus", 0, 25, true);
+    const merged = mergeFocusRailSegments(mergeFocusRailSegments([], running(firstFocus)), running(firstBreak, [closed]));
+    expect(merged.map(({ id, status }) => [id, status])).toEqual([["focus-1", "completed"], ["break-1", "active"]]);
+  });
+
+  it("drops every active segment once nothing is live", () => {
+    expect(mergeFocusRailSegments(mergeFocusRailSegments([], running(firstFocus)), running(null))).toEqual([]);
+  });
+
+  it("fills the next focus and the recorded earlier phases after missed revisions", () => {
+    let segments = mergeFocusRailSegments([], running(firstFocus));
+    segments = mergeFocusRailSegments(segments, running(firstBreak));
+    segments = mergeFocusRailSegments(segments, running(secondFocus));
+    const history = [segment("focus-1", "focus", 0, 25, true), segment("break-1", "short_break", 25, 30, true), secondFocus]
+      .map((row) => focusSegmentForRail(row, "event"));
+    const bands = computeDayTimelineBands([{
+      id: "event", config: DEFAULT_POMODORO_CONFIG, startMs: START_MS, endMs: START_MS + minutes(120),
+      startMinute: 600, endMinute: 720,
+    }], {
+      activeOccurrenceId: "event", segments, remainingSeconds: 15 * 60, breakOvertimeSeconds: 0,
+    }, DAY_MS, START_MS + minutes(40), new Map([["event", history]]));
+    expect(bands.filter((band) => band.status !== "planned")).toMatchObject([
+      { topMinute: 600, heightMinutes: 25, phase: "focus", status: "completed" },
+      { topMinute: 625, heightMinutes: 5, phase: "short_break", status: "completed" },
+      { topMinute: 630, heightMinutes: 10, phase: "focus", status: "active" },
+    ]);
   });
 });

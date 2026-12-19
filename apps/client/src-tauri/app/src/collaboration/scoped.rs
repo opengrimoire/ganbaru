@@ -13,10 +13,13 @@
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use super::commands::{capability_names, invitation_id_text, parse_invitation_id, time_text};
+use super::member_cards::published_card_text;
 use super::{CollaborationError, emit_changed};
+use crate::chat::organization::review_queue::project_picture_from_row;
 use crate::contacts::collaboration as records_store;
 use crate::contacts::store as contact_store;
 use delivery::{ScopeDeliveryView, with_delivery};
+use ganbaru_chat_contracts::models::ChatProjectPictureRead;
 use ganbaru_collaboration::limits::{MAX_ANCHOR_ENDPOINTS, MAX_INVITATION_LIFETIME_MS};
 use ganbaru_collaboration::{
     Adoption, AnchorAddress, ChildSpaces, CollaborationRecords, EarlierShare, GrantSource,
@@ -25,7 +28,8 @@ use ganbaru_collaboration::{
     ShareableScopes, SignedInvitation, earlier_shares_in_project, invitation_message,
     invitations_of_space, key_hue, members_of_space, space_of_scope,
 };
-use ganbaru_contacts::PersonPublicKey;
+use ganbaru_contacts::{PersonPublicKey, SignedCard};
+use ganbaru_sync::domains::collaboration::MAX_MEMBER_FULL_NAME_CHARS;
 use ganbaru_sync::manifest::vault::collaboration::MEMBER_KEY_PREFIX;
 use ganbaru_sync::{AuthorizationView, Engine, SpaceContext};
 use ganbaru_sync_contracts::{
@@ -368,6 +372,9 @@ pub struct ScopeAccessView {
     earlier_shares: Vec<EarlierShareView>,
     /// How the changes of a shared scope travel, `None` for a scope that is not shared.
     delivery: Option<ScopeDeliveryView>,
+    /// Whether the scope is a private channel whose owner left and no admin remains to take its
+    /// anchor, so nobody can be added or removed.
+    channel_frozen: bool,
 }
 
 /// Why a private scope cannot be shared from this build and device. The share command refuses
@@ -379,6 +386,9 @@ pub enum ShareBlock {
     NotShareable,
     /// Sharing starts on a computer.
     DesktopOnly,
+    /// A private conversation starts on one of the person's computers, and the personal space
+    /// enrolls none that could.
+    NoEnrolledDesktop,
     /// The scope lives in a shared space, and this build founds no space inside one.
     ChildSpacesClosed,
     /// The scope lives in a shared space the caller does not own.
@@ -400,6 +410,9 @@ impl ShareBlock {
             Self::DesktopOnly => {
                 CollaborationError::DesktopOnly("sharing starts on a computer".to_string())
             }
+            Self::NoEnrolledDesktop => CollaborationError::DesktopOnly(
+                "no enrolled computer can start a private conversation".to_string(),
+            ),
             Self::ChildSpacesClosed => CollaborationError::ChildSpacesClosed(
                 "a scope inside a shared space cannot be shared on its own in this build"
                     .to_string(),
@@ -424,7 +437,7 @@ impl ShareBlock {
 #[serde(rename_all = "camelCase")]
 pub struct ScopeMemberView {
     person_key: String,
-    /// The person id assignees and task activity name the person by.
+    /// The person id assignees, reviewers, and task activity name the person by.
     person_id: String,
     name: Option<String>,
     hue: u16,
@@ -439,6 +452,12 @@ pub struct ScopeMemberView {
     capabilities: Vec<&'static str>,
     access_ends_at: Option<String>,
     is_self: bool,
+    /// Whether the person administers the private channel the scope is, `false` for any other
+    /// scope.
+    channel_admin: bool,
+    /// For a shared project read by a member who manages its people, how many private channels
+    /// of the project the person founded, as the project's log records them; `0` otherwise.
+    founded_private_channels: u32,
 }
 
 /// One invitation this vault issued for a shared scope.
@@ -507,6 +526,8 @@ fn member_view(
         capabilities: capability_names(member.capabilities),
         access_ends_at: member.access_end_ms.and_then(time_text),
         is_self: member.person == *caller,
+        channel_admin: false,
+        founded_private_channels: 0,
     }
 }
 
@@ -549,6 +570,7 @@ pub(super) async fn access_view(
             invitations: Vec::new(),
             earlier_shares: Vec::new(),
             delivery: None,
+            channel_frozen: false,
         });
     }
     let standing = require_capability(pool, scope, caller, Capabilities::NONE, now_ms).await?;
@@ -562,11 +584,25 @@ pub(super) async fn access_view(
             parent_titles.insert(parent, title);
         }
     }
-    let members = standing
-        .members
-        .iter()
-        .map(|member| member_view(member, standing.space, people, caller, &parent_titles))
-        .collect();
+    let private_channel = scope.kind == ScopeKind::ChatChannel
+        && tree.child_membership == Some(SpaceMembership::Explicit);
+    let counts_founders = scope.kind == ScopeKind::Project
+        && standing
+            .member
+            .capabilities
+            .grants(Capabilities::MANAGE_MEMBERS);
+    let mut members = Vec::with_capacity(standing.members.len());
+    for member in &standing.members {
+        let mut view = member_view(member, standing.space, people, caller, &parent_titles);
+        view.channel_admin = private_channel && super::channel_admins::administers(member);
+        if counts_founders && member.person != *caller {
+            view.founded_private_channels =
+                super::channel_admins::founded_channels(pool, &standing.space, &member.person)
+                    .await?;
+        }
+        members.push(view);
+    }
+    let channel_frozen = private_channel && channel_frozen(pool, standing.space).await?;
     let sees_invitations = standing.member.capabilities.grants(Capabilities::INVITE)
         || standing
             .member
@@ -621,6 +657,7 @@ pub(super) async fn access_view(
         invitations,
         earlier_shares,
         delivery: None,
+        channel_frozen,
     })
 }
 
@@ -652,17 +689,94 @@ pub(crate) async fn space_title(
     Ok(title.filter(|title| !title.trim().is_empty()))
 }
 
+/// The project an item belongs to, as notification rows name it and draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScopeProjectView {
+    name: String,
+    picture: ChatProjectPictureRead,
+}
+
+/// The project the scope of `kind` rooted at `root_key` belongs to as this vault holds it: the
+/// project itself, or the project of the channel, conversation, folder, or page. `None` when this
+/// vault holds no such root or a page lies outside every project.
+pub(crate) async fn scope_project(
+    pool: &SqlitePool,
+    kind: ScopeKind,
+    root_key: &str,
+) -> Result<Option<ScopeProjectView>, String> {
+    let lookup = match kind {
+        ScopeKind::Project => return project_view(pool, root_key).await,
+        ScopeKind::NotesPage => {
+            let held: Option<i64> = sqlx::query_scalar("SELECT 1 FROM notes_pages WHERE id = ?")
+                .bind(root_key)
+                .fetch_optional(pool)
+                .await
+                .map_err(|error| format!("read the shared page: {error}"))?;
+            if held.is_none() {
+                return Ok(None);
+            }
+            let project = ganbaru_notes::reads::page_project_id(pool, root_key).await?;
+            return match project {
+                Some(project) => project_view(pool, &project).await,
+                None => Ok(None),
+            };
+        }
+        ScopeKind::NotesFolder => "SELECT project_id FROM notes_folders WHERE id = ?",
+        ScopeKind::ChatChannel => "SELECT project_id FROM chat_channels WHERE id = ?",
+        ScopeKind::ChatConversation => "SELECT project_id FROM chat_conversations WHERE id = ?",
+    };
+    let project: Option<String> = sqlx::query_scalar(lookup)
+        .bind(root_key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("read the shared item's project: {error}"))?;
+    match project {
+        Some(project) => project_view(pool, &project).await,
+        None => Ok(None),
+    }
+}
+
+/// The name and picture of project `project_id`, `None` when this vault does not hold it.
+async fn project_view(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<Option<ScopeProjectView>, String> {
+    let row = sqlx::query(
+        "SELECT name, color AS project_color, icon_name AS project_icon_name,
+                icon_enabled AS project_icon_enabled, image_path AS project_image_path,
+                image_center_x AS project_image_center_x,
+                image_center_y AS project_image_center_y, image_zoom AS project_image_zoom,
+                image_enabled AS project_image_enabled
+         FROM projects WHERE id = ?",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("read the shared item's project: {error}"))?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let picture = project_picture_from_row(&row)
+        .map_err(|error| format!("read the shared item's project picture: {error}"))?;
+    Ok(Some(ScopeProjectView {
+        name: row.get("name"),
+        picture,
+    }))
+}
+
 /// The published member rows of `space`, keyed by person id.
 async fn member_rows(
     pool: &SqlitePool,
     space: &SpaceId,
 ) -> Result<BTreeMap<String, PersonEntry>, String> {
-    let rows =
-        sqlx::query("SELECT person_id, name, hue FROM collab_space_members WHERE space_id = ?")
-            .bind(space.to_hex())
-            .fetch_all(pool)
-            .await
-            .map_err(|error| format!("read the member directory: {error}"))?;
+    let rows = sqlx::query(
+        "SELECT person_id, name, hue FROM collaboration_space_members WHERE space_id = ?",
+    )
+    .bind(space.to_hex())
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read the member directory: {error}"))?;
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -729,32 +843,43 @@ pub(super) fn member_name(display_name: &str) -> Option<String> {
     (!cut.is_empty()).then(|| cut.to_string())
 }
 
+/// The full name a member row publishes for `full_name`: without characters no reader shows,
+/// trimmed and cut to the directory bound, and empty when the person shares none.
+pub(super) fn member_full_name(full_name: &str) -> String {
+    let shown: String = full_name
+        .chars()
+        .filter(|character| !ganbaru_contacts::is_disallowed_display_character(*character))
+        .collect();
+    let cut: String = shown
+        .trim()
+        .chars()
+        .take(MAX_MEMBER_FULL_NAME_CHARS)
+        .collect();
+    cut.trim().to_string()
+}
+
 /// Writes this person's directory row in every active shared space where they hold access,
 /// and leaves an unchanged row untouched so no operation is sealed. The hue is the key's stable
 /// hue: the profile color is a theme palette slot, which has no hue other devices could show.
-/// Returns whether any row changed.
+/// The full name is shared with the members of those spaces, empty when the profile has none,
+/// and so is the signed contact card `card`, which only a device holding the person key can
+/// sign; without one, each row keeps the card it holds. Returns whether any row changed.
 pub(super) async fn publish_member_rows(
     pool: &SqlitePool,
     own: &PersonPublicKey,
     display_name: &str,
+    full_name: &str,
+    card: Option<&SignedCard>,
     now_ms: i64,
 ) -> Result<bool, String> {
     let Some(name) = member_name(display_name) else {
         return Ok(false);
     };
+    let full_name = member_full_name(full_name);
     let hue = i64::from(key_hue(own));
     let person_id = own.contact_id();
-    let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT space_id FROM sync_spaces WHERE kind = 'shared' AND state = 'active'",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|error| format!("read the shared spaces: {error}"))?;
     let mut changed = false;
-    for bytes in spaces {
-        let Some(space) = SpaceId::from_slice(&bytes) else {
-            continue;
-        };
+    for space in active_shared_spaces(pool).await? {
         let members = members_of_space(pool, &space, now_ms)
             .await
             .map_err(|error| error.to_string())?;
@@ -767,17 +892,30 @@ pub(super) async fn publish_member_rows(
         let space_hex = space.to_hex();
         let key = derived_key(MEMBER_KEY_PREFIX, &[&space_hex, &person_id])
             .map_err(|error| format!("derive the member row key: {error}"))?;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT card FROM collaboration_space_members WHERE space_id = ? AND person_id = ?",
+        )
+        .bind(&space_hex)
+        .bind(&person_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("read the member row card: {error}"))?;
+        let card_text = published_card_text(stored.as_deref().unwrap_or_default(), own, card);
         let written = sqlx::query(
-            "INSERT INTO collab_space_members (space_id, person_id, name, hue, sync_key)
-             VALUES (?, ?, ?, ?, ?)
+            "INSERT INTO collaboration_space_members
+                 (space_id, person_id, name, hue, full_name, card, sync_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (space_id, person_id) DO UPDATE SET name = excluded.name,
-                 hue = excluded.hue
-             WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue",
+                 hue = excluded.hue, full_name = excluded.full_name, card = excluded.card
+             WHERE name IS NOT excluded.name OR hue IS NOT excluded.hue
+                 OR full_name IS NOT excluded.full_name OR card IS NOT excluded.card",
         )
         .bind(&space_hex)
         .bind(&person_id)
         .bind(&name)
         .bind(hue)
+        .bind(&full_name)
+        .bind(&card_text)
         .bind(key.as_str())
         .execute(pool)
         .await
@@ -785,6 +923,20 @@ pub(super) async fn publish_member_rows(
         changed |= written.rows_affected() > 0;
     }
     Ok(changed)
+}
+
+/// The active shared spaces this device holds.
+pub(super) async fn active_shared_spaces(pool: &SqlitePool) -> Result<Vec<SpaceId>, String> {
+    let spaces: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT space_id FROM sync_spaces WHERE kind = 'shared' AND state = 'active'",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("read the shared spaces: {error}"))?;
+    Ok(spaces
+        .iter()
+        .filter_map(|bytes| SpaceId::from_slice(bytes))
+        .collect())
 }
 
 /// The caller's person key and profile name, refused without a person identity.
@@ -802,12 +954,16 @@ pub(super) async fn own_person<R: Runtime>(
     Ok((identity.public_key, name))
 }
 
-/// Publishes this person's member rows from the current profile. Without a vault, an
-/// identity, or a profile name there is nothing to publish.
+/// Publishes this person's member rows from the current profile and, on a device holding the
+/// person key, the current signed card. Without a vault, an identity, or a profile name there is
+/// nothing to publish, and without a shared space nothing is signed.
 pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     let Ok(pool) = crate::contacts::contacts_pool(app).await else {
         return Ok(false);
     };
+    if active_shared_spaces(&pool).await?.is_empty() {
+        return Ok(false);
+    }
     let Some(identity) = crate::contacts::identity::load_identity_row(&pool).await? else {
         return Ok(false);
     };
@@ -817,8 +973,40 @@ pub(super) async fn reconcile_member_rows<R: Runtime>(app: &AppHandle<R>) -> Res
     let Ok(profile) = crate::contacts::card::read_profile(app).await else {
         return Ok(false);
     };
+    let card = signed_member_card(app, &pool).await;
     let now_ms = crate::vault::now_utc().timestamp_millis();
-    publish_member_rows(&pool, &own, &profile.display_name, now_ms).await
+    publish_member_rows(
+        &pool,
+        &own,
+        &profile.display_name,
+        &profile.full_name,
+        card.as_ref(),
+        now_ms,
+    )
+    .await
+}
+
+/// The current card signed for the member rows, or `None` on a device without the person key.
+/// A key that cannot be read is logged, and the rows keep the card they hold.
+async fn signed_member_card<R: Runtime>(
+    app: &AppHandle<R>,
+    pool: &SqlitePool,
+) -> Option<SignedCard> {
+    let identity = match crate::contacts::identity::load_identity(app, pool).await {
+        Ok(Some(identity)) if identity.key.is_some() => identity,
+        Ok(_) => return None,
+        Err(error) => {
+            eprintln!("collaboration: read the person key for the member card: {error}");
+            return None;
+        }
+    };
+    match crate::contacts::card::sign_local_card(app, &identity).await {
+        Ok(card) => Some(card),
+        Err(error) => {
+            eprintln!("collaboration: sign the member card: {error:?}");
+            None
+        }
+    }
 }
 
 pub(super) fn now_ms() -> i64 {
@@ -878,6 +1066,17 @@ pub struct ShareSummaryView {
     /// For a project, the shares made earlier inside it and what sharing the whole project does
     /// to each, as [`EarlierShareEffect`] names it when nothing is kept separate.
     earlier_shares: Vec<EarlierShareView>,
+}
+
+/// What a share did: to each share made earlier inside a project, and how many Chat agents it
+/// took off the project's tasks and person fields because the new space could not resolve them.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareOutcomeView {
+    /// The shares made earlier inside the project and what the share did to each.
+    pub(super) earlier_shares: Vec<EarlierShareView>,
+    /// How many agent entries the share removed from the project's tasks and person values.
+    pub(super) removed_agents: u64,
 }
 
 /// One share made earlier inside a project, as the share summary and the share command name it.
@@ -1056,14 +1255,27 @@ pub async fn collaboration_set_access<R: Runtime>(
     let capabilities = parse_capabilities(&request.capabilities)?;
     let now_ms = now_ms();
     let expires_at_ms = parse_access_end(request.access_ends_at.as_deref(), now_ms)?;
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
+    set_access(&app, &target, &person, capabilities, expires_at_ms, now_ms).await
+}
+
+/// Proposes `capabilities` until `expires_at_ms` as the access of `person` in `target`.
+#[cfg(desktop)]
+pub(super) async fn set_access<R: Runtime>(
+    app: &AppHandle<R>,
+    target: &ScopeTarget,
+    person: &PersonPublicKey,
+    capabilities: Capabilities,
+    expires_at_ms: Option<i64>,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let pool = crate::contacts::contacts_pool(app).await?;
+    let (own, _) = own_person(app, &pool).await?;
     let caller =
-        require_capability(&pool, &target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
-    let entry = plan_set_access(&caller, &person, capabilities, expires_at_ms)?;
+        require_capability(&pool, target, &own, Capabilities::MANAGE_MEMBERS, now_ms).await?;
+    let entry = plan_set_access(&caller, person, capabilities, expires_at_ms)?;
     app.state::<SyncRuntime>()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-    emit_changed(&app);
+    emit_changed(app);
     Ok(())
 }
 
@@ -1076,14 +1288,34 @@ pub async fn collaboration_remove_person<R: Runtime>(
 ) -> Result<(), CollaborationError> {
     let target = ScopeTarget::parse(&request.scope)?;
     let person = parse_person_key(&request.person_key)?;
-    let now_ms = now_ms();
-    let pool = crate::contacts::contacts_pool(&app).await?;
-    let (own, _) = own_person(&app, &pool).await?;
-    let caller = require_capability(&pool, &target, &own, Capabilities::NONE, now_ms).await?;
-    let entry = plan_remove(&caller, &person)?;
+    remove_person(&app, &target, &person, now_ms()).await
+}
+
+/// Proposes removing `person` from `target`, handing over or leaving the caller's channels
+/// first when the caller removes themselves.
+#[cfg(desktop)]
+pub(super) async fn remove_person<R: Runtime>(
+    app: &AppHandle<R>,
+    target: &ScopeTarget,
+    person: &PersonPublicKey,
+    now_ms: i64,
+) -> Result<(), CollaborationError> {
+    let pool = crate::contacts::contacts_pool(app).await?;
+    let (own, _) = own_person(app, &pool).await?;
+    let caller = require_capability(&pool, target, &own, Capabilities::NONE, now_ms).await?;
+    if *person == own {
+        if target.kind == ScopeKind::ChatChannel
+            && space_standing(&pool, &caller.space).await?.child_membership
+                == Some(SpaceMembership::Explicit)
+        {
+            return super::channel_admins::leave_channel(app, &caller, None).await;
+        }
+        super::channel_admins::hand_over_channels(app, &pool, &caller.space, &own, &[]).await?;
+    }
+    let entry = plan_remove(&caller, person)?;
     app.state::<SyncRuntime>()
         .request_space_proposal(caller.space, SpaceProposal::Sign(entry))?;
-    emit_changed(&app);
+    emit_changed(app);
     Ok(())
 }
 
@@ -1171,22 +1403,23 @@ pub(super) fn plan_withdraw(
 }
 
 /// Shares a scope as a new space anchored by this device. Founding is decided by the shareable
-/// scope kinds, which open none in a release build, so the command refuses there before anything
-/// is written. A scope whose root lives in a shared space becomes a child space of it when the
+/// scope kinds, so a closed kind is refused before anything of the scope is written; only sync
+/// may be on by then. A scope whose root lives in a shared space becomes a child space of it when the
 /// [`ChildSpaces`] switch is open, as the released one is. Sharing a project brings in the
 /// shares made earlier inside it, except those named in `keep_separate`, and returns what it did
-/// to each.
+/// to each and how many Chat agents it took off the project because the space cannot resolve them.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn collaboration_share<R: Runtime>(
     app: AppHandle<R>,
     scope: ScopeRequest,
     keep_separate: Option<Vec<ScopeRequest>>,
-) -> Result<Vec<EarlierShareView>, CollaborationError> {
+) -> Result<ShareOutcomeView, CollaborationError> {
     let target = ScopeTarget::parse(&scope)?;
     let keep_separate = parse_keep_separate(keep_separate.as_deref().unwrap_or_default())?;
     let pool = crate::contacts::contacts_pool(&app).await?;
     let (own, _) = own_person(&app, &pool).await?;
+    super::ensure_syncing(&app).await?;
     let shared = share_keeping_separate(
         &pool,
         app.state::<SyncRuntime>().inner(),
@@ -1227,7 +1460,9 @@ pub(super) async fn share(
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
 ) -> Result<Vec<EarlierShareView>, CollaborationError> {
-    share_keeping_separate(pool, runtime, target, caller, scopes, child_spaces, &[]).await
+    share_keeping_separate(pool, runtime, target, caller, scopes, child_spaces, &[])
+        .await
+        .map(|outcome| outcome.earlier_shares)
 }
 
 /// The share: a kind the build does not open is not shareable and a scope that already belongs
@@ -1236,10 +1471,15 @@ pub(super) async fn share(
 /// `child_spaces` is open, see [`found_child`]. The coordinator's sync pass founds the space,
 /// refusing a root whose rows its baseline cannot restate.
 ///
-/// A project forgets its Calendar event activity and adopts its task history that names no actor
-/// before the pass is asked, see [`forget_event_activity`] and [`adopt_unattributed_activity`],
-/// and once founded asks each earlier share inside it to follow it, see [`adopt_earlier_shares`].
-/// A founding the pass refuses afterwards leaves the activity forgotten and the history adopted.
+/// A project carries its Chat agents into the space, forgets its Calendar event activity, and
+/// adopts its task history that names no actor before the pass is asked, see
+/// [`carry_agents_into_space`], [`forget_event_activity`], and [`adopt_unattributed_activity`].
+/// The pass publishes the carried agents once it founds the space, before its baseline, see
+/// [`super::agent_grants::publish_founded_project_agents`], which the command repeats in case that
+/// failed. Once founded, the command asks each earlier share inside the project to follow it,
+/// see [`adopt_earlier_shares`]. A founding the pass refuses afterwards leaves the agents carried
+/// under their published ids, which a later share keeps and publishes, the activity forgotten,
+/// and the history adopted.
 #[cfg(desktop)]
 pub(super) async fn share_keeping_separate(
     pool: &SqlitePool,
@@ -1249,24 +1489,36 @@ pub(super) async fn share_keeping_separate(
     scopes: &ShareableScopes,
     child_spaces: ChildSpaces,
     keep_separate: &[(ScopeKind, String)],
-) -> Result<Vec<EarlierShareView>, CollaborationError> {
+) -> Result<ShareOutcomeView, CollaborationError> {
     let root = unshared_root(pool, target, scopes).await?;
     match founding(pool, &root, caller, child_spaces, now_ms()).await? {
         Err(block) => Err(block.refusal()),
         Ok(None) => {
             let project = (target.kind == ScopeKind::Project).then_some(target.root_key.as_str());
+            let mut removed_agents = 0;
             if let Some(project) = project {
+                removed_agents = carry_agents_into_space(pool, project, caller).await?;
                 forget_event_activity(pool, project).await?;
                 adopt_unattributed_activity(pool, project, caller).await?;
             }
             let founded = runtime.request_shared_space(root)?;
             let charter = pass_answer(founded, "found the shared space").await?;
-            let Some(project) = project else {
-                publish_context(pool, &charter).await;
-                return Ok(Vec::new());
-            };
             publish_context(pool, &charter).await;
-            adopt_earlier_shares(
+            await_bound(pool, target).await?;
+            let Some(project) = project else {
+                return Ok(ShareOutcomeView::default());
+            };
+            if let Err(error) = super::agent_grants::publish_founded_project_agents(
+                pool,
+                &charter.charter.space,
+                caller,
+                project,
+            )
+            .await
+            {
+                eprintln!("collaboration: publish the shared project's agents: {error:?}");
+            }
+            let earlier_shares = adopt_earlier_shares(
                 pool,
                 runtime,
                 charter.charter.space,
@@ -1274,7 +1526,11 @@ pub(super) async fn share_keeping_separate(
                 caller,
                 keep_separate,
             )
-            .await
+            .await?;
+            Ok(ShareOutcomeView {
+                earlier_shares,
+                removed_agents,
+            })
         }
         Ok(Some(parent)) => {
             found_child(
@@ -1286,9 +1542,35 @@ pub(super) async fn share_keeping_separate(
                 child_spaces,
             )
             .await?;
-            Ok(Vec::new())
+            await_bound(pool, target).await?;
+            Ok(ShareOutcomeView::default())
         }
     }
+}
+
+/// Carries the Chat agents of project `project_id` into the space its share founds: the agents
+/// of `caller` on its roster that the space publishes keep being named under their published
+/// ids, and the others are taken off its tasks and person values, each removal recorded in task
+/// history. Returns how many entries it took off.
+#[cfg(desktop)]
+async fn carry_agents_into_space(
+    pool: &SqlitePool,
+    project_id: &str,
+    caller: &PersonPublicKey,
+) -> Result<u64, CollaborationError> {
+    let published = super::agent_grants::roster_agents_to_publish(pool, caller, project_id).await?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    ganbaru_projects::carry_agents_into_space(
+        &mut conn,
+        project_id,
+        &caller.contact_id(),
+        &published,
+    )
+    .await
+    .map_err(|error| CollaborationError::Failed(format!("carry the project's agents: {error}")))
 }
 
 /// Forgets the Calendar event activity of the tasks of project `project_id`, which names
@@ -1435,6 +1717,29 @@ async fn joined_project(
         .is_some_and(|link| link.parent == project_space))
 }
 
+/// Whether the private channel `space` is frozen: its owner left the project and no admin
+/// remains whose desktop could take its anchor, so nobody can be added or removed.
+async fn channel_frozen(pool: &SqlitePool, space: SpaceId) -> Result<bool, CollaborationError> {
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("acquire a connection: {error}")))?;
+    let Some(charter) = ganbaru_sync::local::installed_charter(&mut conn, space)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the space charter: {error}")))?
+    else {
+        return Ok(false);
+    };
+    let ctx = SpaceContext {
+        space,
+        person_key: charter.charter.founder,
+    };
+    let admins = Engine::vault()
+        .channel_admins(&mut conn, &ctx)
+        .await
+        .map_err(|error| CollaborationError::Failed(format!("read the channel admins: {error}")))?;
+    Ok(admins.is_some_and(|admins| admins.orphaned && admins.successor.is_none()))
+}
 /// The space parent link the selected chain of `space` sequenced, or `None` for a space this
 /// vault holds no charter for or whose log links it to no parent.
 async fn space_parent_link(
@@ -1644,7 +1949,7 @@ async fn founding(
 /// Why `caller` cannot found a child space of `parent` from this device, see [`founding`]:
 /// the `child_spaces` switch, the caller's ownership and manage space capability there, and
 /// this device anchoring the parent. `None` when every check passes.
-pub(super) async fn parent_block(
+async fn parent_block(
     pool: &SqlitePool,
     parent: &SharedParent,
     caller: &PersonPublicKey,
@@ -1672,6 +1977,25 @@ pub(super) async fn parent_block(
     if !anchors_space(pool, &parent.space).await? {
         return Ok(Some(ShareBlock::ParentAnchoredElsewhere));
     }
+    Ok(None)
+}
+
+/// Why `caller` cannot start a private conversation needing `needed` in `parent` from this
+/// device: the `child_spaces` switch, then an active membership there that grants `needed`,
+/// refused with [`CollaborationError::NotPermitted`] otherwise. Any such member founds the
+/// private conversation from their own desktop, which anchors it. `None` when both pass.
+pub(super) async fn member_block(
+    pool: &SqlitePool,
+    parent: &SharedParent,
+    caller: &PersonPublicKey,
+    needed: Capabilities,
+    child_spaces: ChildSpaces,
+    now_ms: i64,
+) -> Result<Option<ShareBlock>, CollaborationError> {
+    if !child_spaces.is_open() {
+        return Ok(Some(ShareBlock::ChildSpacesClosed));
+    }
+    require_capability(pool, &parent.scope, caller, needed, now_ms).await?;
     Ok(None)
 }
 
@@ -1797,6 +2121,33 @@ pub(super) async fn found_child(
     Ok(charter)
 }
 
+/// Waits until the bind of a scope just founded applied here, so a command that follows the
+/// share, such as its first invitation, finds the scope shared. The pass that founds a space
+/// only reserves its root, and a later pass applies the bind. A scope still pending after
+/// [`BIND_WAIT`] is left to finish on its own, and its access view says so.
+#[cfg(desktop)]
+async fn await_bound(pool: &SqlitePool, target: &ScopeTarget) -> Result<(), CollaborationError> {
+    let deadline = tokio::time::Instant::now() + BIND_WAIT;
+    loop {
+        let pending = space_of_scope(pool, target.kind, &target.root_key)
+            .await
+            .map_err(|error| CollaborationError::Failed(error.to_string()))?
+            .is_none_or(|found| found.state == ScopeState::Pending);
+        if !pending || tokio::time::Instant::now() >= deadline {
+            return Ok(());
+        }
+        tokio::time::sleep(BIND_POLL).await;
+    }
+}
+
+/// How long a founding command waits for the bind of its root to apply.
+#[cfg(desktop)]
+const BIND_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How often a founding command reads the scope while it waits for the bind.
+#[cfg(desktop)]
+const BIND_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Publishes the context of a space just founded. The space exists either way; a context the
 /// write misses follows on the next pass.
 #[cfg(desktop)]
@@ -1916,9 +2267,10 @@ pub(super) async fn set_restricted(
         Ok(None) => Err(CollaborationError::NotChildSpace(
             "the scope does not live in a shared space".to_string(),
         )),
-        Ok(Some(parent)) => found_child(pool, runtime, root, &parent, wanted, child_spaces)
-            .await
-            .map(drop),
+        Ok(Some(parent)) => {
+            found_child(pool, runtime, root, &parent, wanted, child_spaces).await?;
+            await_bound(pool, target).await
+        }
     }
 }
 
@@ -2126,7 +2478,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
     let vault_id = crate::vault::active_vault_id(&app)?;
     let (device, encryption_key) = crate::sync::accepting_device_keys(&app, &vault_id).await?;
     let (device_id, tls) = app
-        .state::<crate::vault::handoff::pairing::PairingManager>()
+        .state::<crate::sync::lan::pairing::PairingManager>()
         .identity()?;
     let certificate = super::commands::desktop_certificate(
         person,
@@ -2147,7 +2499,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
         person,
         device: &device,
         certificate,
-        endpoints: crate::vault::handoff::sync_listener_endpoints(&app)?,
+        endpoints: crate::sync::lan::sync_listener_endpoints(&app)?,
     };
     let invitation = issue_invitation(
         &pool,
@@ -2161,6 +2513,7 @@ pub async fn collaboration_issue_invitation<R: Runtime>(
     .await?;
     emit_changed(&app);
     let delivered = deliver_invitation(&pool, person, &invitation, now_ms).await;
+    app.state::<super::CollaborationPass>().wake();
     Ok(IssuedInvitationView {
         id: invitation_id_text(&invitation.invitation.id),
         expires_at: time_text(invitation.invitation.expires_at_ms),
@@ -2400,6 +2753,6 @@ pub(super) async fn transfer_ownership(
     Ok(caller.space)
 }
 
-mod delivery;
+pub(crate) mod delivery;
 #[cfg(test)]
 mod tests;

@@ -78,7 +78,7 @@ pub async fn themes_rename<R: Runtime>(
     ganbaru_themes::rename(&pool, &id, &display_name).await
 }
 
-/// The content versions of a theme left by concurrent saves on linked devices, with the device
+/// The content versions of a theme left by concurrent saves on enrolled devices, with the device
 /// that wrote each one.
 #[tauri::command]
 pub async fn themes_conflict<R: Runtime>(

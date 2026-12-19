@@ -1173,15 +1173,41 @@ async fn write_marks(
         if *seq == 0 {
             continue;
         }
-        sqlx::query(
-            "INSERT INTO sync_anchor_marks (space_id, writer_id, seq) VALUES (?, ?, ?)
-             ON CONFLICT (space_id, writer_id) DO UPDATE SET seq = max(seq, excluded.seq)",
+        let current: Option<i64> = sqlx::query_scalar(
+            "SELECT seq FROM sync_anchor_marks WHERE space_id = ? AND writer_id = ?",
         )
         .bind(space.as_bytes().as_slice())
         .bind(writer.as_bytes().as_slice())
-        .bind(seq_i64(*seq)?)
-        .execute(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?;
+        let seq = seq_i64(*seq)?;
+        // A mark that does not rise is left alone, so a repeated report commits nothing.
+        if current.is_none_or(|current| current < seq) {
+            sqlx::query(
+                "INSERT INTO sync_anchor_marks (space_id, writer_id, seq) VALUES (?, ?, ?)
+                 ON CONFLICT (space_id, writer_id) DO UPDATE SET seq = max(seq, excluded.seq)",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(writer.as_bytes().as_slice())
+            .bind(seq)
+            .execute(&mut *conn)
+            .await?;
+        }
+        let covered: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sync_displaced_versions
+             WHERE displaced_by_writer = ?1 AND displaced_by_seq <= (
+                SELECT seq FROM sync_anchor_marks WHERE space_id = ?2 AND writer_id = ?1
+             )
+                AND NOT (writer_id = ?1 AND seq = displaced_by_seq)
+             LIMIT 1",
+        )
+        .bind(writer.as_bytes().as_slice())
+        .bind(space.as_bytes().as_slice())
+        .fetch_optional(&mut *conn)
+        .await?;
+        if covered.is_none() {
+            continue;
+        }
         sqlx::query(
             "DELETE FROM sync_displaced_versions
              WHERE displaced_by_writer = ?1 AND displaced_by_seq <= (

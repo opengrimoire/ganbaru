@@ -104,6 +104,7 @@ async fn export_csv_with_mode(
     .await?;
     data_sources::formulas::hydrate_formulas(&schema_properties, &mut rows)?;
     data_sources::buttons::hydrate_buttons(&schema_properties, &mut rows)?;
+    data_sources::people::hydrate_row_names(&mut rows, &schema, &request.people_names)?;
 
     let sorts = data_sources::views::stored_sorts(&view.sorts, "database view sorts", "table")?;
     if scope == CsvExportScope::View {
@@ -120,7 +121,7 @@ async fn export_csv_with_mode(
     let columns = export_columns(&schema, &view, scope)?;
     let headers = stable_headers(&columns);
     let diagnostics = export_diagnostics(&columns);
-    let csv = render_csv(&headers, &rows, &columns, mode)?;
+    let csv = render_csv(&headers, &rows, &columns, mode, &request.people_names)?;
     let file_name = export_file_name(&data_source.title, &view.name, scope);
     tx.commit()
         .await
@@ -291,6 +292,7 @@ fn render_csv(
     rows: &[NotePageRow],
     columns: &[&data_sources::layouts::table::TableProperty],
     mode: CsvCellMode,
+    people_names: &data_sources::people::PeopleNames,
 ) -> Result<String, String> {
     let mut csv = String::new();
     let header_record = headers
@@ -303,7 +305,7 @@ fn render_csv(
         let record = columns
             .iter()
             .map(|property| {
-                let text = property_plain_text(row, &properties, property);
+                let text = property_plain_text(row, &properties, property, people_names);
                 if property.property_type == "number" {
                     text
                 } else {
@@ -356,6 +358,7 @@ fn property_plain_text(
     row: &NotePageRow,
     properties: &Value,
     property: &data_sources::layouts::table::TableProperty,
+    people_names: &data_sources::people::PeopleNames,
 ) -> String {
     let value = properties.get(&property.key);
     let payload = value.and_then(|value| value.get(&property.property_type));
@@ -378,7 +381,18 @@ fn property_plain_text(
             .unwrap_or_default()
             .to_string(),
         "relation" => data_sources::layouts::table::row_property_plain_text(row, property),
-        "multi_select" | "files" | "people" => payload
+        "people" => payload
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|item| people_names.entry_text(item))
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default(),
+        "multi_select" | "files" => payload
             .and_then(Value::as_array)
             .map(|items| {
                 items

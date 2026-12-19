@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { dbUrl } from "$lib/api/db";
 import {
   parseMusicSoundscape,
@@ -38,3 +38,16 @@ export const saveMusicSoundscapePresetLevel = async (presetId: string, level: nu
 export const setSoundscapeLevels = async (levels: number[]): Promise<MusicSoundscapeSnapshot> => parseMusicSoundscapeSnapshot(await invoke<unknown>("music_soundscape_set_levels", { levels }));
 export const recoverSoundscape = async (): Promise<MusicSoundscapeSnapshot> => parseMusicSoundscapeSnapshot(await invoke<unknown>("music_soundscape_recover"));
 export const getSoundscapeSnapshot = async (): Promise<MusicSoundscapeSnapshot> => parseMusicSoundscapeSnapshot(await invoke<unknown>("music_soundscape_snapshot"));
+
+/**
+ * Runs `onChange` whenever Android changes soundscape playback outside the webview, such as a
+ * notification control, an audio focus change, or a lost output. Registering again replaces the
+ * earlier listener; only Android answers this command.
+ *
+ * @param onChange - Called with no arguments when soundscape playback should be read again.
+ */
+export async function watchSoundscapeChanges(onChange: () => void): Promise<void> {
+  const channel = new Channel<unknown>();
+  channel.onmessage = () => onChange();
+  await invoke("music_soundscape_watch", { onChange: channel });
+}

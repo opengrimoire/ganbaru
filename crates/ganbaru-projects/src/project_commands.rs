@@ -10,12 +10,11 @@ use super::models::{
 use super::mutations::{
     normalized_optional_identifier, normalized_optional_text, project_mutation,
 };
-use super::routine::{ROUTINE_GROUP_ID, built_in_routine_project};
 use super::validation::{
     require_non_empty, validate_enum, validate_project_create, validate_project_update,
 };
 use super::views::load_project_views;
-use crate::icons::required_icon_byte_size;
+use crate::icons::stored_image_byte_size;
 use crate::order::OrderPlacement;
 use crate::placement::{insert_placement, load_placement, materialize_missing, project_order};
 
@@ -37,7 +36,7 @@ async fn require_free_project_name(
 ) -> Result<(), String> {
     let key = project_name_key(name);
     let names: Vec<String> = sqlx::query_scalar(
-        "SELECT p.name FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+        "SELECT p.name FROM projects p LEFT JOIN collaboration_placements pl ON pl.id = p.id
          WHERE pl.group_id IS ? AND p.id <> ?",
     )
     .bind(group_id)
@@ -72,7 +71,6 @@ pub async fn create_project(
     project: ProjectCreate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_project_create(&project)?;
-    let icon_byte_size = required_icon_byte_size(vault_root, &project.icon)?;
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
@@ -85,7 +83,7 @@ pub async fn create_project(
         .await?;
     sqlx::query(
         "INSERT INTO projects (
-            id, name, icon, icon_byte_size, color,
+            id, name, color,
             default_event_name, default_event_time_mode,
             default_event_duration_minutes,
             default_pomodoro_mode, default_pomodoro_preset_key,
@@ -93,12 +91,10 @@ pub async fn create_project(
             default_pomodoro_long_break_minutes, default_pomodoro_long_break_after_focus_count,
             default_idle_settings_source, default_idle_pause_enabled, default_idle_threshold_minutes
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&project.id)
     .bind(project.name.trim())
-    .bind(project.icon.trim())
-    .bind(icon_byte_size)
     .bind(project.color)
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
@@ -158,9 +154,8 @@ pub async fn create_project(
     Ok(mutation)
 }
 
-/// Updates a project. Built-in Routine projects keep their group, name, and place. A project moved to another group
-/// goes to the end of that group unless a placement names a sibling there; icon files under `vault_root` are sized.
-/// The managed working folder keeps its name when the project is renamed.
+/// Updates a project. A project moved to another group goes to the end of that group unless a placement names a
+/// sibling there; an image file under `vault_root` is sized. The managed working folder keeps its name when the project is renamed.
 ///
 /// # Errors
 ///
@@ -173,19 +168,20 @@ pub async fn update_project(
     project: ProjectUpdate,
 ) -> Result<ProjectsMutationRows, String> {
     validate_project_update(&project)?;
-    let built_in = built_in_routine_project(&project.id);
-    let group_id = match built_in {
-        Some(_) => Some(ROUTINE_GROUP_ID),
-        None => project.group_id.as_deref(),
-    };
-    let name = built_in
-        .map(|default| default.name)
-        .unwrap_or_else(|| project.name.trim());
-    let icon_byte_size = required_icon_byte_size(vault_root, &project.icon)?;
+    let group_id = project.group_id.as_deref();
+    let name = project.name.trim();
     let mut transaction = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|e| format!("begin project update: {e}"))?;
+    let image_byte_size = stored_image_byte_size(
+        &mut transaction,
+        "projects",
+        &project.id,
+        vault_root,
+        &project.image,
+    )
+    .await?;
     let current_name: Option<String> = sqlx::query_scalar("SELECT name FROM projects WHERE id = ?")
         .bind(&project.id)
         .fetch_optional(&mut *transaction)
@@ -203,7 +199,6 @@ pub async fn update_project(
         require_free_project_name(&mut transaction, group_id, &project.id, name).await?;
     }
     let placement = match (&project.placement, same_group) {
-        _ if built_in.is_some() => None,
         (Some(placement), _) => Some(placement.clone()),
         (None, true) => None,
         (None, false) => Some(OrderPlacement::End),
@@ -218,9 +213,15 @@ pub async fn update_project(
     let result = sqlx::query(
         "UPDATE projects
          SET name = ?,
-             icon = ?,
-             icon_byte_size = ?,
              color = ?,
+             image_path = ?,
+             image_byte_size = ?,
+             image_center_x = ?,
+             image_center_y = ?,
+             image_zoom = ?,
+             image_enabled = ?,
+             icon_name = ?,
+             icon_enabled = ?,
              default_event_name = ?,
              default_event_time_mode = ?,
              default_event_duration_minutes = ?,
@@ -241,9 +242,15 @@ pub async fn update_project(
          WHERE id = ?",
     )
     .bind(name)
-    .bind(project.icon.trim())
-    .bind(icon_byte_size)
     .bind(project.color)
+    .bind(&project.image.path)
+    .bind(image_byte_size)
+    .bind(project.image.center_x)
+    .bind(project.image.center_y)
+    .bind(project.image.zoom)
+    .bind(i64::from(project.image.enabled))
+    .bind(&project.icon.name)
+    .bind(i64::from(project.icon.enabled))
     .bind(normalized_optional_text(
         project.default_event_name.as_deref(),
     ))
@@ -349,37 +356,47 @@ pub async fn update_notes_settings(
     project_mutation(pool, project_id).await
 }
 
-/// Deletes a project. Cascading foreign keys remove its tasks, structure, working folders, and
-/// Chat rows, while its Notes pages and Calendar events stay without a project. Files those
-/// rows name, including the managed working folder, are left to the caller.
+/// Deletes a project. Cascading foreign keys remove its tasks, structure, working folders, Notes
+/// pages, and Chat rows, while its Calendar events stay without a project. Files those rows
+/// name, including the managed working folder, are left to the caller.
 ///
 /// # Errors
 ///
-/// Refuses the built-in Routine projects and reports a project that does not exist.
+/// Reports a project that does not exist.
 pub async fn delete_project(
     pool: &SqlitePool,
     project_id: String,
 ) -> Result<ProjectsMutationRows, String> {
-    let project_id = project_id.trim();
-    require_non_empty(project_id, "project_id")?;
-    if built_in_routine_project(project_id).is_some() {
-        return Err("built-in Routine projects cannot be deleted".to_string());
-    }
     let mut tx = pool
         .begin()
         .await
         .map_err(|e| format!("begin project delete: {e}"))?;
+    let mutation = delete_project_tx(&mut tx, &project_id).await?;
+    tx.commit()
+        .await
+        .map_err(|e| format!("commit project delete: {e}"))?;
+    Ok(mutation)
+}
+
+/// [`delete_project`] inside the caller's transaction.
+///
+/// # Errors
+///
+/// Reports a project that does not exist.
+pub async fn delete_project_tx(
+    conn: &mut SqliteConnection,
+    project_id: &str,
+) -> Result<ProjectsMutationRows, String> {
+    let project_id = project_id.trim();
+    require_non_empty(project_id, "project_id")?;
     let result = sqlx::query("DELETE FROM projects WHERE id = ?")
         .bind(project_id)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await
         .map_err(|e| format!("delete project: {e}"))?;
     if result.rows_affected() == 0 {
         return Err("project not found".to_string());
     }
-    tx.commit()
-        .await
-        .map_err(|e| format!("commit project delete: {e}"))?;
     let mut mutation = ProjectsMutationRows::default();
     mutation.removals.push(ProjectMutationRemoval::Project {
         id: project_id.to_string(),

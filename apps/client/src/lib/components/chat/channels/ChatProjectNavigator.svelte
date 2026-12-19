@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import Hash from "@lucide/svelte/icons/hash";
   import { chatChannelSearchGroups } from "$lib/chat/channel-search";
   import type { ChatChannelRead } from "$lib/chat/contracts";
@@ -24,6 +24,7 @@
   import { useChat } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { openInNewTabIntent, preventMiddleClickAutoscroll, type OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { cn, type MaybePromise } from "$lib/utils";
@@ -86,6 +87,12 @@
   const channelPanelDelay = createHoverDelay();
   $effect(() => () => channelPanelDelay.cancel());
   let previousPanelMode = $state<ProjectNavigatorPanelMode | null>(null);
+
+  $effect(() => {
+    if (!chat.loaded) return;
+    const projectIds = projects.projects.map((project) => project.id);
+    untrack(() => void chat.ensureProjectChannels(projectIds));
+  });
 
   const activeProjectChannels = $derived(
     activeProjectId ? chatSidebarOrder.sortChannels(activeProjectId, chat.listedChannelsForProject(activeProjectId)) : [],
@@ -195,7 +202,7 @@
 
   function openProjectInNewTab(project: Project, intent: OpenInNewTabIntent): void {
     closeChannelPanel();
-    tabs.openLocation("project", { kind: "chat", projectId: project.id, item: null }, intent);
+    openPlaceInTab("chat", project.id, null, intent);
     if (!intent.background) onClose?.();
   }
 
@@ -218,11 +225,7 @@
   }
 
   function openChannelInNewTab(channel: ChatChannelRead, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", {
-      kind: "chat",
-      projectId: channel.projectId,
-      item: { type: "chat-channel", id: channel.id },
-    }, intent);
+    openPlaceInTab("chat", channel.projectId, { type: "chat-channel", id: channel.id }, intent);
     if (intent.background) return;
     closeChannelPanel();
     onClose?.();

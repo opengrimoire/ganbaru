@@ -21,6 +21,7 @@
     discardLabel,
     closeLabel,
     saveLabel,
+    status,
     onDiscard,
     onClose,
     onSave,
@@ -37,6 +38,11 @@
     discardLabel: string;
     closeLabel: string;
     saveLabel: string;
+    /**
+     * One short line on the left of the footer, with Save on the right, about something outside the settings draft,
+     * such as a server problem or a change that waits. An error takes its place.
+     */
+    status?: Snippet;
     onDiscard: () => void;
     onClose: () => void;
     onSave: () => void;
@@ -99,7 +105,7 @@
           use:scrollEdgeFadeAction
           class="hide-scrollbar h-full min-h-0 overflow-y-auto px-3 pb-3 pt-1"
         >
-          <fieldset disabled={saving} inert={saving} class="flex min-w-0 flex-col gap-3 border-0 p-0">
+          <fieldset disabled={saving} inert={saving} class="flex min-w-0 flex-col gap-3 border-0 p-0 text-panel">
             {@render children()}
           </fieldset>
         </div>
@@ -115,7 +121,7 @@
         {#if error}
           <Notice class="min-w-0 flex-1 text-panel-detail" message={error} />
         {:else}
-          <div class="min-w-0 flex-1"></div>
+          <div class="flex min-w-0 flex-1 items-center">{@render status?.()}</div>
         {/if}
         <button
           type="button"

@@ -6,7 +6,7 @@ use super::device_state::{
     update_active_device_scope,
 };
 use super::terminal::ChatTerminalRegistry;
-use crate::native_dialogs::on_dialog_thread;
+use crate::native_dialogs::on_file_dialog_thread;
 use chrono::{SecondsFormat, Utc};
 use ganbaru_chat::repository::lifecycle::STALE_RUNNING_CLEANUP_SECONDS;
 use ganbaru_chat::repository::rebuild::rebuild_thread_projections;
@@ -146,7 +146,7 @@ pub async fn chat_export_redacted_diagnostics(
         .set_title(picker_title)
         .set_file_name("ganbaru-chat-diagnostics.json")
         .add_filter("JSON", &["json"]);
-    let picked = on_dialog_thread(move || picker.blocking_save_file())
+    let picked = on_file_dialog_thread(move || picker.blocking_save_file())
         .await
         .map_err(|message| ChatError::new(ChatErrorCode::Internal, message, true))?;
     let Some(path) = picked.map(dialog_path).transpose()? else {

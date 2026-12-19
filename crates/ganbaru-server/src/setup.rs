@@ -3,8 +3,8 @@
 
 use crate::identity::RelayIdentity;
 use crate::store::RelayStore;
-use ganbaru_handoff::protocol::QrMatrix;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_network::protocol::QrMatrix;
+use ganbaru_sync_network::protocol::relay::{
     RELAY_PORT, RELAY_SETUP_TOKEN_LIFETIME, RelaySetupCode, RelaySetupToken,
 };
 use std::fmt::Write as _;
@@ -99,7 +99,7 @@ pub fn render_qr(matrix: &QrMatrix) -> String {
 
 /// Text an operator reads: the QR code, the text code, the fingerprint, and the expiry.
 pub fn describe(issued: &IssuedSetupCode, identity: &RelayIdentity) -> Result<String, String> {
-    let matrix = ganbaru_handoff::protocol::qr_matrix_for_bytes(&issued.code.to_bytes()?)?;
+    let matrix = ganbaru_sync_network::protocol::qr_matrix_for_bytes(&issued.code.to_bytes()?)?;
     let minutes = RELAY_SETUP_TOKEN_LIFETIME.as_secs() / 60;
     let mut text = render_qr(&matrix);
     let _ = writeln!(text);

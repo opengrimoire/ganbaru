@@ -2,7 +2,8 @@
   import { onMount, tick } from "svelte";
   import Inbox from "@lucide/svelte/icons/inbox";
   import Send from "@lucide/svelte/icons/send";
-  import type { TransferOffer } from "$lib/api/collaboration";
+  import { listLeaveBlockers, type ChannelSuccessor, type SoleAdminChannel, type TransferOffer } from "$lib/api/collaboration";
+  import LeaveSuccessorsDialog from "$lib/components/invitations/LeaveSuccessorsDialog.svelte";
   import ContactsEmptyState from "$lib/components/contacts/ContactsEmptyState.svelte";
   import ContactsHeadingAction from "$lib/components/contacts/ContactsHeadingAction.svelte";
   import ContactsMailboxSetup from "./ContactsMailboxSetup.svelte";
@@ -143,15 +144,42 @@
     return action !== null && own === null;
   }
 
+  /** The project leave that waits for the next admin of each private channel the person is the last admin of. */
+  let naming = $state<{ row: InvitationRow; blockers: SoleAdminChannel[] } | null>(null);
+
+  /** Whether the row is still listed, so a late answer never leaves what the list moved past. */
+  function stillListed(row: InvitationRow): boolean {
+    return invitations.data?.invitations.some((invitation) => invitation.id === row.id) ?? false;
+  }
+
+  /**
+   * Leaves the space of `row`. A person who is the last admin of a private channel in it names the next admin first;
+   * when that list cannot be read, the leave goes on and Rust refuses it with its own reason if a channel needs one.
+   */
   async function confirmLeave(row: InvitationRow): Promise<void> {
+    let blockers: SoleAdminChannel[] = [];
+    try {
+      blockers = await listLeaveBlockers(row.id);
+    } catch (error: unknown) {
+      console.warn("[invitations] read the channels that need a next admin:", error);
+    }
+    if (blockers.length > 0) {
+      if (stillListed(row)) naming = { row, blockers };
+      return;
+    }
     const confirmed = await requestConfirmation({
       title: t("collaboration.inbox.row.confirmLeave", row.title),
       message: t("collaboration.inbox.row.confirmLeaveMessage"),
       confirmLabel: t("collaboration.inbox.row.leave"),
       danger: true,
     });
-    // The list may have moved on while the dialog was open; leave only what is still listed.
-    if (confirmed && invitations.data?.invitations.some((invitation) => invitation.id === row.id)) invitations.act({ kind: "leave", id: row.id });
+    if (confirmed && stillListed(row)) invitations.act({ kind: "leave", id: row.id, successors: [] });
+  }
+
+  function leaveNaming(successors: ChannelSuccessor[]): void {
+    const current = naming;
+    naming = null;
+    if (current && stillListed(current.row)) invitations.act({ kind: "leave", id: current.row.id, successors });
   }
 
   function transferName(offer: TransferOffer): string {
@@ -359,10 +387,12 @@
               <MemberRow
                 name={entry.state === "revoked"
                   ? t("collaboration.inbox.redeem.revoked")
-                  : entry.inviterName === null
-                    ? t("collaboration.inbox.redeem.waitingUnknown")
-                    : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
-                detail={entry.state === "revoked"
+                  : entry.state === "expired"
+                    ? t("collaboration.inbox.redeem.expired")
+                    : entry.inviterName === null
+                      ? t("collaboration.inbox.redeem.waitingUnknown")
+                      : t("collaboration.inbox.redeem.waiting", entry.inviterName)}
+                detail={entry.state !== "waiting"
                   ? t("collaboration.inbox.redeem.revokedHint", entry.inviterName ?? t("collaboration.inbox.redeem.unknownInviter"))
                   : t("collaboration.inbox.redeem.waitingVerification", entry.verificationCode)}
                 stacked
@@ -434,6 +464,7 @@
 </section>
 
 {#if desktopActions}<RedeemCodeDialog />{/if}
+{#if naming}<LeaveSuccessorsDialog title={naming.row.title} blockers={naming.blockers} onLeave={leaveNaming} onClose={() => { naming = null; }} />{/if}
 
 <style>
   .inbox { container-type: inline-size; }

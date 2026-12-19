@@ -217,13 +217,13 @@ fn a_promoted_desktop_takes_the_anchor_and_collects_what_the_hub_holds() {
             ),
             (LAPTOP_DEVICE, 1, handover)
         );
-        // The admin hub still removes the devices it unlinked, but never itself or the anchor,
+        // The admin hub still removes the devices it unpaired, but never itself or the anchor,
         // and never a device it simply has no link to.
         assert_eq!(
-            authority::unlinked_devices(&hub_view, HUB_DEVICE, |device| device != PHONE_DEVICE),
+            authority::unpaired_devices(&hub_view, HUB_DEVICE, |device| device != PHONE_DEVICE),
             vec![TABLET_DEVICE.to_string()]
         );
-        assert!(authority::unlinked_devices(&hub_view, HUB_DEVICE, |_| false).is_empty());
+        assert!(authority::unpaired_devices(&hub_view, HUB_DEVICE, |_| false).is_empty());
 
         // The hub no longer anchors: it holds what devices propose for the laptop to collect.
         let wearable = enroll_mobile(space, charter, 40);

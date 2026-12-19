@@ -21,6 +21,7 @@ pub mod chat_remembered_approvals;
 pub mod chat_usage;
 pub mod checkpoint;
 pub mod codec;
+pub mod compatibility;
 pub mod creator_key;
 pub mod crypto;
 pub mod device_certificate;
@@ -31,6 +32,8 @@ pub mod ids;
 pub mod json;
 pub mod keys;
 pub mod mailbox;
+pub mod music_root_links;
+pub mod notes_people;
 pub mod op;
 pub mod order_key;
 pub mod order_placement;
@@ -45,11 +48,12 @@ pub mod vector;
 mod tests;
 
 pub use authorization::{
-    AuthorizationError, AuthorizationRecord, ChildSpace, DeviceKey, DeviceKind, DeviceRole, Enroll,
-    Entry, Handover, KeyEpoch, LateResolution, LateRow, PersonAccess, PersonAdmit, PersonDevice,
-    PersonDeviceRemove, PersonRemoval, PersonRemove, Proposal, ProposalRejection, RecoveryKey,
-    Remove, ResolveLate, ScopeBind, Sequencing, Server, ServerConfig, ServerMode, SetRole,
-    SignedProposal, SpaceParent, Yield, sign_device_proposal, sign_proposal,
+    AuthorizationError, AuthorizationRecord, ChildAnchor, ChildAnchorClaim, ChildSpace, DeviceKey,
+    DeviceKind, DeviceRole, Enroll, Entry, Handover, KeyEpoch, LateResolution, LateRow,
+    MAX_CLAIM_RECORDS, PersonAccess, PersonAdmit, PersonDevice, PersonDeviceRemove, PersonRemoval,
+    PersonRemove, Proposal, ProposalRejection, RecoveryKey, Remove, ResolveLate, ScopeBind,
+    Sequencing, Server, ServerConfig, ServerMode, SetRole, SignedProposal, SpaceParent, Yield,
+    sign_device_proposal, sign_proposal,
 };
 pub use capabilities::{AccessLevel, Capabilities};
 pub use certificate::{
@@ -57,6 +61,7 @@ pub use certificate::{
 };
 pub use charter::{Charter, CharterError, SignedCharter, sign_charter};
 pub use codec::CodecError;
+pub use compatibility::{OlderSide, VersionGap, VersionWindow};
 pub use creator_key::{
     CREATOR_TAG_HEX_CHARS, CreatorKeyError, creator_key, creator_tag, key_commits_to,
     key_creator_tag,
@@ -74,9 +79,8 @@ pub use device_id::{
 pub use device_root::{DeviceRootError, DeviceRootSecret, generate_writer_index};
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{
-    DEVICE_OWNER_TAG_HEX_CHARS, DerivedKeyError, GroupId, GroupMask, OpId, PENDING_KEY_PREFIX,
-    RowKey, SCOPE_CONTEXT_KEY_PREFIX, Seq, SpaceId, TableId, WriterId, derived_key,
-    device_owner_tag,
+    DEVICE_OWNER_TAG_HEX_CHARS, DerivedKeyError, GroupId, GroupMask, OpId, RowKey,
+    SCOPE_CONTEXT_KEY_PREFIX, Seq, SpaceId, TableId, WriterId, derived_key, device_owner_tag,
 };
 pub use keys::{
     AdminKeyPair, AdminPublicKey, DeviceKeyPair, DevicePublicKey, KeyError, MailboxOwnerKeyPair,

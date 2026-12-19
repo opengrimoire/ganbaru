@@ -8,10 +8,10 @@ use super::{
 };
 use crate::store::EpochStanding::{self, CatchUp, Closed, Current};
 use crate::store::{AdminChange, EpochPolicy, RelayStore, RetentionPolicy, StoreError};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, RelayAccessPublicKey, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     MAX_RELAY_EPOCH_ENTRY_BYTES, RelayRefusalCode, RelayRepairDirection,
 };
-use ganbaru_sync_contracts::{AdminKeyPair, RelayAccessKeyPair, RelayAccessPublicKey, SpaceId};
 use std::time::Duration;
 
 const WINDOW_MS: i64 = 30 * DAY_MS;

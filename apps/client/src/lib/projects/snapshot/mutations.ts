@@ -6,12 +6,13 @@ import type {
 
 type Identified = { id: string };
 
+/** Upserts `changed` by key, keeping the same array when nothing changes so its index stays cached. */
 function upsertByKey<T>(
-  current: readonly T[],
+  current: T[],
   changed: readonly T[],
   key: (value: T) => string,
 ): T[] {
-  if (changed.length === 0) return current.slice();
+  if (changed.length === 0) return current;
   const changedByKey = new Map(changed.map((value) => [key(value), value]));
   const result = current.map((value) => changedByKey.get(key(value)) ?? value);
   const currentKeys = new Set(current.map(key));
@@ -21,12 +22,12 @@ function upsertByKey<T>(
   return result;
 }
 
-function upsertById<T extends Identified>(current: readonly T[], changed: readonly T[]): T[] {
+function upsertById<T extends Identified>(current: T[], changed: readonly T[]): T[] {
   return upsertByKey(current, changed, (value) => value.id);
 }
 
 /** A delayed command or receipt must not replace a newer native revision. */
-function upsertRevisioned<T extends Identified & { revision?: number }>(current: readonly T[], changed: readonly T[]): T[] {
+function upsertRevisioned<T extends Identified & { revision?: number }>(current: T[], changed: readonly T[]): T[] {
   const currentById = new Map(current.map((task) => [task.id, task]));
   return upsertById(current, changed.filter((task) => {
     const existing = currentById.get(task.id);
@@ -53,7 +54,7 @@ function removeProject(snapshot: ProjectsSnapshot, projectId: string): ProjectsS
     taskTagLinks: snapshot.taskTagLinks.filter(
       (link) => !taskIds.has(link.taskId) && !tagIds.has(link.tagId),
     ),
-    taskAssignees: snapshot.taskAssignees.filter((assignee) => !taskIds.has(assignee.taskId)),
+    taskPeople: snapshot.taskPeople.filter((person) => !taskIds.has(person.taskId)),
     customFields: snapshot.customFields.filter((field) => !fieldIds.has(field.id)),
     customFieldOptions: snapshot.customFieldOptions.filter((option) => !fieldIds.has(option.fieldId)),
     customFieldValues: snapshot.customFieldValues.filter(
@@ -106,11 +107,12 @@ function applyRemoval(snapshot: ProjectsSnapshot, removal: ProjectMutationRemova
           (link) => link.taskId !== removal.taskId || link.tagId !== removal.tagId,
         ),
       };
-    case "task_assignee":
+    case "task_person":
       return {
         ...snapshot,
-        taskAssignees: snapshot.taskAssignees.filter(
-          (assignee) => assignee.taskId !== removal.taskId || assignee.personId !== removal.personId,
+        taskPeople: snapshot.taskPeople.filter(
+          (person) =>
+            person.taskId !== removal.taskId || person.role !== removal.role || person.participantId !== removal.participantId,
         ),
       };
     case "custom_field": {
@@ -194,10 +196,10 @@ export function applyProjectMutation(
       changed.taskTagLinks,
       (link) => `${link.taskId}\u0000${link.tagId}`,
     ),
-    taskAssignees: upsertByKey(
-      removed.taskAssignees,
-      changed.taskAssignees,
-      (assignee) => `${assignee.taskId}\u0000${assignee.personId}`,
+    taskPeople: upsertByKey(
+      removed.taskPeople,
+      changed.taskPeople,
+      (person) => `${person.taskId}\u0000${person.role}\u0000${person.participantId}`,
     ),
     customFields: upsertRevisioned(removed.customFields, changed.customFields),
     customFieldOptions: upsertRevisioned(removed.customFieldOptions, changed.customFieldOptions),

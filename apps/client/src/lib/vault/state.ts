@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { translate, type Translate } from "$lib/i18n/translator.svelte";
 import { localizedErrorText } from "$lib/i18n/user-errors";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
+import { clearNewVaultDefaultsPending, markNewVaultDefaultsPending, newVaultDefaultsStorage } from "./new-vault-defaults";
 
 export interface VaultInfo {
   path: string;
@@ -42,11 +43,11 @@ const VAULT_LOCK_STATUSES: readonly VaultLockStatus[] = ["notHeld", "exclusive",
 /** Lowercase text of the native error raised when another Ganbaru app holds the vault lock. */
 const VAULT_OPEN_ELSEWHERE_MESSAGE = "this vault is open in another ganbaru app";
 
-/** Lowercase text of the native error raised when a linked phone restores another vault. */
-const LINKED_ANDROID_RESTORE_MESSAGE = "unlink it before restoring another vault";
+/** Lowercase text of the native error raised when a synced phone restores another vault. */
+const ENROLLED_ANDROID_RESTORE_MESSAGE = "remove it from sync before restoring another vault";
 
-/** Lowercase text of the native error raised when a linked phone starts a new vault after losing its database. */
-const LINKED_ANDROID_NEW_VAULT_MESSAGE = "unlink it before starting a new vault";
+/** Lowercase text of the native error raised when a synced phone starts a new vault after losing its database. */
+const ENROLLED_ANDROID_NEW_VAULT_MESSAGE = "remove it from sync before starting a new vault";
 
 /** Lowercase text of the native error raised when a rollback would rewind a live anchor. */
 const ANCHOR_ROLLBACK_MESSAGE = "the rollback copy is behind its authorization head";
@@ -131,7 +132,25 @@ function activateVaultInfo(info: VaultInfo | null): VaultInfo | null;
 function activateVaultInfo(info: VaultInfo | null): VaultInfo | null {
   cachedActiveVaultInfo = info;
   setActiveVaultIdentity(info?.vaultId ?? null);
+  // A vault created just now starts with default tags and playlists, which the app creates once its language is set.
+  if (info?.created) markNewVaultDefaultsPending(newVaultDefaultsStorage(), info.vaultId);
   return info;
+}
+
+/**
+ * Moves the active vault's database into a restorable rollback copy and quits the app. The vault starts over like a new
+ * one, so it gets the default content again.
+ */
+export async function resetLocalData(): Promise<void> {
+  const vaultId = (await getActiveVaultInfo())?.vaultId;
+  const storage = newVaultDefaultsStorage();
+  if (vaultId) markNewVaultDefaultsPending(storage, vaultId);
+  try {
+    await invoke<void>("reset_database");
+  } catch (error) {
+    if (vaultId) clearNewVaultDefaultsPending(storage, vaultId);
+    throw error;
+  }
 }
 
 function errorMessage(value: unknown, t: Translate): string {
@@ -198,11 +217,11 @@ export function formatVaultError(
     return t("dataFolderError.openElsewhere");
   }
 
-  if (lower.includes(LINKED_ANDROID_NEW_VAULT_MESSAGE)) {
-    return t("dataFolderError.linkedAndroidNewVault");
+  if (lower.includes(ENROLLED_ANDROID_NEW_VAULT_MESSAGE)) {
+    return t("dataFolderError.enrolledAndroidNewVault");
   }
-  if (lower.includes(LINKED_ANDROID_RESTORE_MESSAGE)) {
-    return t("dataFolderError.linkedAndroid");
+  if (lower.includes(ENROLLED_ANDROID_RESTORE_MESSAGE)) {
+    return t("dataFolderError.enrolledAndroid");
   }
 
   if (lower.includes(ANCHOR_ROLLBACK_MESSAGE)) {
@@ -254,7 +273,7 @@ export function formatVaultError(
     return t("dataFolderError.damagedMarker");
   }
 
-  if (lower.includes("unsupported ganbaru folder schema version")) {
+  if (containsAny(lower, ["unsupported ganbaru folder schema version", "written by a newer version of ganbaru"])) {
     return t("dataFolderError.newerSchema");
   }
 
@@ -316,8 +335,8 @@ export async function revealActiveVault(): Promise<void> {
   await invoke("vault_reveal_active");
 }
 
-/** Why a rollback was kept: a data reset or restore, or a handoff that replaced the vault. */
-export type DatabaseRollbackOrigin = "reset" | "replacement";
+/** Why a rollback was kept: a data reset or restore, a snapshot copy that replaced the vault, or an upgrade. */
+export type DatabaseRollbackOrigin = "reset" | "replacement" | "upgrade";
 
 /** A device-local copy of earlier vault data that can be restored. */
 export interface DatabaseRollback {
@@ -325,7 +344,7 @@ export interface DatabaseRollback {
   createdAt: string;
   sizeBytes: number;
   origin: DatabaseRollbackOrigin;
-  /** The handoff that replaced this copy held drastically less data. */
+  /** The snapshot copy that replaced this copy held drastically less data. */
   flagged: boolean;
   /** The user dismissed the flagged notice; the copy stays restorable. */
   dismissed: boolean;
@@ -345,7 +364,7 @@ export interface DatabaseRollbackListing {
 }
 
 function readRollbackOrigin(value: unknown): DatabaseRollbackOrigin | null {
-  return value === "reset" || value === "replacement" ? value : null;
+  return value === "reset" || value === "replacement" || value === "upgrade" ? value : null;
 }
 
 function readUnreadableRollback(entry: unknown): UnreadableDatabaseRollback {
@@ -400,7 +419,7 @@ export async function dismissDatabaseRollback(id: string): Promise<void> {
   await invoke("vault_dismiss_database_rollback", { id });
 }
 
-/** Lists device-local copies kept by data resets, restores, and handoff replacements. */
+/** Lists device-local copies kept by data resets, restores, and snapshot copy replacements. */
 export async function listDatabaseRollbacks(): Promise<DatabaseRollbackListing> {
   return parseDatabaseRollbacks(await invoke<unknown>("vault_database_rollbacks"));
 }
@@ -410,7 +429,7 @@ export async function restoreDatabaseRollback(id: string): Promise<void> {
   await invoke("vault_restore_database_rollback", { id });
 }
 
-/** A backup of a vault that a first link replaced on this Android device. */
+/** A backup of a vault that a first snapshot copy replaced on this Android device. */
 export interface ReplacedVaultBackup {
   id: string;
   /** The replaced vault's name, when its marker could be read from the backup. */
@@ -446,7 +465,7 @@ export function parseReplacedVaultBackups(value: unknown): ReplacedVaultBackup[]
   });
 }
 
-/** Lists the backups Android keeps of vaults that a first link replaced. */
+/** Lists the backups Android keeps of vaults that a first snapshot copy replaced. */
 export async function listReplacedVaultBackups(): Promise<ReplacedVaultBackup[]> {
   return parseReplacedVaultBackups(await invoke<unknown>("vault_replaced_backups"));
 }
@@ -503,7 +522,7 @@ export async function listKeptVaultFolders(): Promise<KeptVaultFolder[]> {
 }
 
 /**
- * Sets the vault whose database is lost aside, whole, and starts a new empty vault in its place. A phone linked to other
+ * Sets the vault whose database is lost aside, whole, and starts a new empty vault in its place. A phone synced with other
  * devices is refused, as is a vault whose database is still there.
  *
  * @returns The new vault.
@@ -514,7 +533,7 @@ export async function startNewVaultAfterLostDatabase(): Promise<VaultInfo> {
 
 /**
  * Puts a kept vault folder back in place of the vault in use, which is kept whole as another kept folder. A phone
- * linked to other devices is refused.
+ * synced with other devices is refused.
  *
  * @param id - The kept folder's identifier from {@link listKeptVaultFolders}.
  * @returns The vault now in use.
@@ -532,7 +551,7 @@ export type BackupRefusal =
   | "kitRequired"
   | "wrongKit"
   | "invalidKit"
-  | "linkedAndroid"
+  | "enrolledAndroid"
   | "expired";
 
 const BACKUP_REFUSALS: readonly BackupRefusal[] = [
@@ -543,7 +562,7 @@ const BACKUP_REFUSALS: readonly BackupRefusal[] = [
   "kitRequired",
   "wrongKit",
   "invalidKit",
-  "linkedAndroid",
+  "enrolledAndroid",
   "expired",
 ];
 
@@ -684,7 +703,7 @@ export async function restoreInspectedBackup(
  * activating the restored vault.
  *
  * @param id - Identifier from {@link listReplacedVaultBackups}.
- * @returns The restore outcome; a phone linked to other devices is refused.
+ * @returns The restore outcome; a phone synced with other devices is refused.
  */
 export async function restoreReplacedVaultBackup(id: string): Promise<BackupRestoreOutcome> {
   const outcome = parseBackupRestoreOutcome(

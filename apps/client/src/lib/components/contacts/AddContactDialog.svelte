@@ -2,9 +2,10 @@
   import ScanLine from "@lucide/svelte/icons/scan-line";
   import X from "@lucide/svelte/icons/x";
   import { decodeContactCardQr, normalizeContactsError, parseContactCard, type ContactsErrorCode, type ParsedContactCard } from "$lib/api/contacts";
-  import MobilePairingScanner from "$lib/components/vault/handoff/MobilePairingScanner.svelte";
+  import MobilePairingScanner from "$lib/components/sync/devices/MobilePairingScanner.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { describeContactSendError } from "$lib/contacts/presentation";
   import { trustKindForDuration } from "$lib/contacts/trust";
   import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
   import { getContacts } from "$lib/stores/contacts.svelte";
@@ -13,6 +14,7 @@
   import { cn } from "$lib/utils";
   import ContactsDialog from "./ContactsDialog.svelte";
   import PersonAvatar from "./PersonAvatar.svelte";
+  import PersonNameLines from "./PersonNameLines.svelte";
 
   /**
    * Adds a contact from a pasted code or a scanned card. The card is parsed natively as soon as it is typed so the
@@ -68,7 +70,7 @@
     return null;
   });
   const message = $derived.by(() => {
-    if (sendError) return describeSendError(sendError);
+    if (sendError) return describeContactSendError(t, sendError);
     if (parseError) return t("contacts.addContact.invalid");
     if (scanFailed) return t("contacts.addContact.scanFailed");
     return blocker;
@@ -98,29 +100,6 @@
       parseTimer = null;
     };
   });
-
-  function describeSendError(error: ContactsErrorCode): string {
-    switch (error) {
-      case "invalid_card":
-        return t("contacts.addContact.invalid");
-      case "card_revoked":
-        return t("contacts.addContact.revoked");
-      case "recipient_unreachable":
-        return t("contacts.addContact.unreachable");
-      case "mailbox_full":
-        return t("contacts.addContact.mailboxFull");
-      case "own_mailbox_missing":
-        return t("contacts.addContact.ownMailboxMissing");
-      case "key_unavailable":
-        return t("contacts.card.keyPending");
-      case "identity_unavailable":
-        return t("contacts.addContact.identityPending");
-      case "profile_incomplete":
-        return t("contacts.card.profileIncomplete");
-      default:
-        return t("contacts.addContact.failed");
-    }
-  }
 
   /** Whether sending the same code again can succeed, and nothing else has to change first. */
   function canResend(error: ContactsErrorCode): boolean {
@@ -237,7 +216,7 @@
     <div class="grid gap-2 rounded-floating-item border border-border px-3 py-2.5">
       <div class="flex min-w-0 items-center gap-2.5">
         <PersonAvatar displayName={parsed.displayName} color={parsed.color} size={30} />
-        <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground" dir="auto">{parsed.displayName}</span>
+        <PersonNameLines person={parsed} nameClass="text-sm font-medium text-foreground" />
       </div>
       <span class="contacts-field-label">{t("contacts.addContact.verificationLabel")}</span>
       <p class="font-mono text-[1.1rem] font-semibold tracking-[0.2em] wrap-break-word text-foreground tabular-nums" aria-live="polite">{parsed.verificationCode}</p>

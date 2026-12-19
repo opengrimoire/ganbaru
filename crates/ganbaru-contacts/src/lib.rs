@@ -17,8 +17,8 @@ mod tests;
 pub use card::{
     CARD_MAGIC, CARD_TEXT_PREFIX, CARD_VERSION, CardError, CardMailbox, ContactCard,
     MAILBOX_ID_BYTES, MAX_CARD_BYTES, MAX_DISPLAY_NAME_BYTES, MAX_ENDPOINT_HINT_BYTES,
-    MAX_RELAY_ADDRESS_BYTES, RELAY_PIN_BYTES, SignedCard, decode_card, decode_card_text,
-    encode_card_text, sign_card, verification_code,
+    MAX_FULL_NAME_BYTES, MAX_RELAY_ADDRESS_BYTES, RELAY_PIN_BYTES, SignedCard, decode_card,
+    decode_card_text, encode_card_text, sign_card, verification_code,
 };
 pub use display_text::{DisplayTextError, is_disallowed_display_character, validate_display_text};
 pub use encryption::{

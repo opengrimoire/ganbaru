@@ -8,6 +8,7 @@ import {
   createMusicLocalRoot,
   createMusicRelinkPlan,
   getLocalRootBindings,
+  getMusicLocalRootDevices,
   getMusicLocalRoots,
   getMusicRelinkPlanEntries,
   getMusicSourceCollections,
@@ -17,11 +18,11 @@ import {
   previewMusicItemRepair,
   setLocalRootBinding,
   upsertMusicYouTubeVideo,
-  upsertMusicSourceCollection,
   undoMusicItemRepair,
 } from "$lib/api/music-library";
 import {
   type LocalRootBinding,
+  type MusicLocalRootDevices,
   type LocalRootBindingStatus,
   type MusicLocalRoot,
   type MusicItemRepairPreview,
@@ -82,6 +83,7 @@ export interface MusicSourcesControllerApi {
   roots(offset: number, limit: number): Promise<MusicLocalRoot[]>;
   collections(offset: number, limit: number): Promise<MusicSourceCollection[]>;
   bindings(vaultId: string, rootIds: string[]): Promise<LocalRootBinding[]>;
+  rootDevices(vaultId: string): Promise<MusicLocalRootDevices>;
   pickFolder(): Promise<MediaFolderSelection | null>;
   detectDefaultFolder(): Promise<MediaFolderSelection | null>;
   pickFile(): Promise<string | null>;
@@ -97,7 +99,6 @@ export interface MusicSourcesControllerApi {
   saveYouTubePlaylist(request: Parameters<typeof applyMusicYouTubePlaylistSnapshot>[0]): ReturnType<typeof applyMusicYouTubePlaylistSnapshot>;
   removalImpact(collectionId: string): Promise<MusicSourceRemovalImpact>;
   removeSource(request: Parameters<typeof removeMusicSource>[0]): ReturnType<typeof removeMusicSource>;
-  saveCollection(request: Parameters<typeof upsertMusicSourceCollection>[0]): ReturnType<typeof upsertMusicSourceCollection>;
   createRelink(request: Parameters<typeof createMusicRelinkPlan>[0]): Promise<MusicRelinkPlanSummary>;
   relinkEntries(planId: string, offset: number, limit: number): Promise<{ entries: MusicRelinkPlanEntry[]; totalCount: number; offset: number; limit: number }>;
   applyRelink(request: Parameters<typeof applyMusicRelinkPlan>[0]): Promise<MusicRelinkPlanSummary>;
@@ -108,6 +109,7 @@ const defaultApi: MusicSourcesControllerApi = {
   roots: getMusicLocalRoots,
   collections: getMusicSourceCollections,
   bindings: getLocalRootBindings,
+  rootDevices: getMusicLocalRootDevices,
   pickFolder: pickMediaFolder,
   detectDefaultFolder: detectDefaultMusicFolder,
   pickFile: pickMediaFile,
@@ -123,7 +125,6 @@ const defaultApi: MusicSourcesControllerApi = {
   saveYouTubePlaylist: applyMusicYouTubePlaylistSnapshot,
   removalImpact: getMusicSourceRemovalImpact,
   removeSource: removeMusicSource,
-  saveCollection: upsertMusicSourceCollection,
   createRelink: createMusicRelinkPlan,
   relinkEntries: getMusicRelinkPlanEntries,
   applyRelink: applyMusicRelinkPlan,
@@ -140,6 +141,8 @@ export class MusicSourcesController {
   roots = $state<MusicLocalRoot[]>([]);
   collections = $state<MusicSourceCollection[]>([]);
   bindings = $state<LocalRootBinding[]>([]);
+  /** Devices with a folder linked for each local root, this device included. */
+  rootDevices = $state<MusicLocalRootDevices | null>(null);
   refreshStatuses = $state<Record<string, MusicSourceRefreshStatus>>({});
   busy = $state(false);
   loaded = $state(false);
@@ -164,6 +167,8 @@ export class MusicSourcesController {
   private readonly refresh: MusicSourceRefreshController;
   private loadGeneration = 0;
   private pendingLoad: Promise<boolean> | null = null;
+  /** A load asked for while another runs, which starts once that one ends. */
+  private queuedLoad: Promise<boolean> | null = null;
   /** Set once detection ran or the person declined, chose, or added a folder, so detection never runs twice. */
   private defaultFolderSettled = false;
 
@@ -251,10 +256,12 @@ export class MusicSourcesController {
     this.vaultId = normalized;
     this.loadGeneration += 1;
     this.pendingLoad = null;
+    this.queuedLoad = null;
     this.cancelResolution();
     this.roots = [];
     this.collections = [];
     this.bindings = [];
+    this.rootDevices = null;
     this.refreshStatuses = {};
     this.error = null;
     this.loaded = false;
@@ -266,8 +273,25 @@ export class MusicSourcesController {
     this.defaultFolderSettled = false;
   }
 
+  /**
+   * Reloads the sources projection. A load asked for while another runs waits for it and then reads again, since the
+   * running one may have read before the change that prompted the request; requests made meanwhile share that load.
+   */
   load(): Promise<boolean> {
-    if (this.pendingLoad) return this.pendingLoad;
+    const running = this.pendingLoad;
+    if (!running) return this.startLoad();
+    if (this.queuedLoad) return this.queuedLoad;
+    const settled = (): void => undefined;
+    const queued = running.then(settled, settled).then(() => {
+      if (this.queuedLoad !== queued) return false;
+      this.queuedLoad = null;
+      return this.startLoad();
+    });
+    this.queuedLoad = queued;
+    return queued;
+  }
+
+  private startLoad(): Promise<boolean> {
     const task = this.loadProjection();
     this.pendingLoad = task;
     void task.then(() => {
@@ -289,11 +313,15 @@ export class MusicSourcesController {
         this.api.roots(0, 500),
         this.api.collections(0, 500),
       ]);
-      const bindings = await this.api.bindings(vaultId, roots.map((root) => root.id));
+      const [bindings, rootDevices] = await Promise.all([
+        this.api.bindings(vaultId, roots.map((root) => root.id)),
+        this.api.rootDevices(vaultId),
+      ]);
       if (generation !== this.loadGeneration || vaultId !== this.vaultId) return false;
       this.roots = roots;
       this.collections = collections;
       this.bindings = bindings;
+      this.rootDevices = rootDevices;
       if (roots.length === 0 && !this.defaultFolderSettled) {
         this.firstUseSession = true;
         await this.detectSystemMusicFolder();
@@ -454,22 +482,6 @@ export class MusicSourcesController {
       return { source: null, error: translate("music.errors.youtubeLinkRequired") };
     }
     return { source: parsed.source, error: null };
-  }
-
-  async renameCollection(collectionId: string, name: string): Promise<void> {
-    const collection = this.collections.find((entry) => entry.id === collectionId);
-    const trimmedName = name.trim();
-    if (!collection) throw new LocalizedError(translate("music.errors.sourceUnavailable"));
-    if (!trimmedName) throw new LocalizedError(translate("music.errors.sourceNameRequired"));
-    await this.api.saveCollection({
-      kind: collection.kind,
-      name: trimmedName,
-      localRootId: collection.localRootId,
-      youtubePlaylistId: collection.youtubePlaylistId,
-      updatedAtMs: this.now(),
-    });
-    await this.loadProjection();
-    notifyMusicLibraryChanged();
   }
 
   async resolveYouTube(source: YouTubeVideoSource | YouTubePlaylistSource): Promise<MusicYouTubeSourcePreview | null> {

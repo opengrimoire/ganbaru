@@ -1,5 +1,7 @@
 use crate::number::FixedPointNumber;
 use crate::order::OrderPlacement;
+use crate::person::ParticipantKind;
+use crate::task_people::TaskPersonRole;
 use ganbaru_db::impl_sqlite_from_row;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -15,7 +17,7 @@ pub struct ProjectsMutationRows {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -33,21 +35,56 @@ pub struct ProjectsMutationRows {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectMutationRemoval {
-    Group { id: String },
-    Project { id: String },
-    Status { id: String },
-    Priority { id: String },
-    ChecklistItem { id: String },
-    Tag { id: String },
-    TaskTagLink { task_id: String, tag_id: String },
-    TaskAssignee { task_id: String, person_id: String },
-    CustomField { id: String },
-    CustomFieldOption { id: String },
-    CustomFieldValue { task_id: String, field_id: String },
-    Dependency { id: String },
-    EventLink { task_id: String, event_id: String },
-    CustomEmoji { id: String },
-    View { id: String },
+    Group {
+        id: String,
+    },
+    Project {
+        id: String,
+    },
+    Status {
+        id: String,
+    },
+    Priority {
+        id: String,
+    },
+    ChecklistItem {
+        id: String,
+    },
+    Tag {
+        id: String,
+    },
+    TaskTagLink {
+        task_id: String,
+        tag_id: String,
+    },
+    TaskPerson {
+        task_id: String,
+        role: TaskPersonRole,
+        participant_id: String,
+    },
+    CustomField {
+        id: String,
+    },
+    CustomFieldOption {
+        id: String,
+    },
+    CustomFieldValue {
+        task_id: String,
+        field_id: String,
+    },
+    Dependency {
+        id: String,
+    },
+    EventLink {
+        task_id: String,
+        event_id: String,
+    },
+    CustomEmoji {
+        id: String,
+    },
+    View {
+        id: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -60,8 +97,21 @@ pub struct CalendarEventProjectAssignment {
 pub struct ProjectGroupRow {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    /// Managed file of the image, `None` while the initials show on the color.
+    pub(crate) image_path: Option<String>,
+    /// Center of the shown square, in ten thousandths of the image width.
+    pub(crate) image_center_x: i64,
+    /// Center of the shown square, in ten thousandths of the image height.
+    pub(crate) image_center_y: i64,
+    /// Zoom of the shown square, in ten thousandths.
+    pub(crate) image_zoom: i64,
+    /// Whether the image shows instead of the initials.
+    pub(crate) image_enabled: i64,
+    /// Chosen icon: a Lucide name, or `emoji:` followed by an emoji.
+    pub(crate) icon_name: Option<String>,
+    /// Whether the icon shows instead of the initials while no image does.
+    pub(crate) icon_enabled: i64,
     pub(crate) order_key: String,
     pub(crate) collapsed: i64,
     pub(crate) created_at: String,
@@ -70,8 +120,14 @@ pub struct ProjectGroupRow {
 impl_sqlite_from_row!(ProjectGroupRow {
     id,
     name,
-    icon,
     color,
+    image_path,
+    image_center_x,
+    image_center_y,
+    image_zoom,
+    image_enabled,
+    icon_name,
+    icon_enabled,
     order_key,
     collapsed,
     created_at,
@@ -84,8 +140,21 @@ pub struct ProjectRow {
     /// The group the project belongs to, or `None` for a project outside every group.
     pub(crate) group_id: Option<String>,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    /// Managed file of the image, `None` while the initials show on the color.
+    pub(crate) image_path: Option<String>,
+    /// Center of the shown square, in ten thousandths of the image width.
+    pub(crate) image_center_x: i64,
+    /// Center of the shown square, in ten thousandths of the image height.
+    pub(crate) image_center_y: i64,
+    /// Zoom of the shown square, in ten thousandths.
+    pub(crate) image_zoom: i64,
+    /// Whether the image shows instead of the initials.
+    pub(crate) image_enabled: i64,
+    /// Chosen icon: a Lucide name, or `emoji:` followed by an emoji.
+    pub(crate) icon_name: Option<String>,
+    /// Whether the icon shows instead of the initials while no image does.
+    pub(crate) icon_enabled: i64,
     pub(crate) order_key: String,
     /// Whether the caller has a placement row for the project; an unplaced project sorts after every placed one.
     pub(crate) placed: bool,
@@ -115,8 +184,14 @@ impl_sqlite_from_row!(ProjectRow {
     id,
     group_id,
     name,
-    icon,
     color,
+    image_path,
+    image_center_x,
+    image_center_y,
+    image_zoom,
+    image_enabled,
+    icon_name,
+    icon_enabled,
     order_key,
     placed,
     status,
@@ -379,18 +454,37 @@ impl_sqlite_from_row!(ProjectTaskTagLinkRow {
     created_at,
 });
 
-/// A person assigned to a task, named by person id.
+/// A participant who takes a part on a task, an assignee or a reviewer: a person by person id or
+/// a Chat agent by participant id.
 #[derive(Serialize)]
-pub struct ProjectTaskAssigneeRow {
+pub struct ProjectTaskPersonRow {
     pub(crate) task_id: String,
-    pub(crate) person_id: String,
+    /// The stored role, `assignee` or `reviewer`.
+    pub(crate) role: String,
+    /// Whether the participant is a person or an agent, read from the participant id's form.
+    pub(crate) kind: ParticipantKind,
+    pub(crate) participant_id: String,
     pub(crate) created_at: String,
 }
-impl_sqlite_from_row!(ProjectTaskAssigneeRow {
-    task_id,
-    person_id,
-    created_at,
-});
+
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectTaskPersonRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+        let participant_id: String = row.try_get("participant_id")?;
+        let kind =
+            ParticipantKind::of(&participant_id).ok_or_else(|| sqlx::Error::ColumnDecode {
+                index: "participant_id".to_string(),
+                source: "stored task participant id is neither a person id nor an agent id".into(),
+            })?;
+        Ok(Self {
+            task_id: row.try_get("task_id")?,
+            role: row.try_get("role")?,
+            kind,
+            participant_id,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct ProjectCustomFieldRow {
@@ -445,7 +539,8 @@ pub struct ProjectCustomFieldValueRow {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<i64>,
-    pub(crate) person_id: Option<String>,
+    /// Entries of a person field, in order; empty for every other field type.
+    pub(crate) person_entries: Vec<ProjectCustomFieldPersonEntry>,
     pub(crate) updated_at: String,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueRow {
@@ -460,10 +555,53 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ProjectCustomFieldValueR
                 .map(FixedPointNumber::from_millionths),
             date_value: row.try_get("date_value")?,
             checkbox_value: row.try_get("checkbox_value")?,
-            person_id: row.try_get("person_id")?,
+            person_entries: person_entries_from_json(&row.try_get::<String, _>("person_entries")?)?,
             updated_at: row.try_get("updated_at")?,
         })
     }
+}
+
+/// One entry of a person custom field value: a person by id, a Chat agent by participant id, or a
+/// name of someone outside the project.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProjectCustomFieldPersonEntry {
+    /// A person by person id, whether or not they still hold access to the project.
+    Member { person_id: String },
+    /// A Chat agent by participant id, whether or not the project can still use it. Naming an
+    /// agent starts nothing.
+    Agent { agent_id: String },
+    /// A free-text name of someone without a person id.
+    Outside { name: String },
+}
+
+/// Reads the `person_entries` column: a JSON array of `[person_id, agent_id, name]` triples, in
+/// order.
+fn person_entries_from_json(json: &str) -> Result<Vec<ProjectCustomFieldPersonEntry>, sqlx::Error> {
+    let triples: Vec<(Option<String>, Option<String>, Option<String>)> = serde_json::from_str(json)
+        .map_err(|error| sqlx::Error::ColumnDecode {
+            index: "person_entries".to_string(),
+            source: Box::new(error),
+        })?;
+    triples
+        .into_iter()
+        .map(|triple| match triple {
+            (Some(person_id), None, None) => {
+                Ok(ProjectCustomFieldPersonEntry::Member { person_id })
+            }
+            (None, Some(agent_id), None) => Ok(ProjectCustomFieldPersonEntry::Agent { agent_id }),
+            (None, None, Some(name)) => Ok(ProjectCustomFieldPersonEntry::Outside { name }),
+            _ => Err(sqlx::Error::ColumnDecode {
+                index: "person_entries".to_string(),
+                source: "a person entry holds exactly one of a person id, an agent id, or a name"
+                    .into(),
+            }),
+        })
+        .collect()
 }
 
 /// One selected option of a select value, in selection order. Read through the value row, so an option of another
@@ -673,7 +811,7 @@ pub struct ProjectsSnapshot {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -724,6 +862,9 @@ pub struct ProjectTaskViewRequest {
     pub(crate) due_range_end: String,
     pub(crate) today: String,
     pub(crate) week_end: String,
+    /// Minutes the viewer's local time is ahead of UTC, so the dashboard counts timestamps on local dates.
+    #[serde(default)]
+    pub(crate) utc_offset_minutes: i32,
     pub(crate) schedule_filter: String,
     pub(crate) dependency_filter: String,
     pub(crate) tag_filter: String,
@@ -731,6 +872,9 @@ pub struct ProjectTaskViewRequest {
     pub(crate) sort_mode: String,
     pub(crate) sort_direction: String,
     pub(crate) candidate_event_ids: Vec<String>,
+    /// Dashboard cross-filters; other views ignore them.
+    #[serde(default)]
+    pub(crate) dashboard_slices: ProjectDashboardSlices,
 }
 
 #[derive(Serialize)]
@@ -740,16 +884,105 @@ pub struct ProjectTaskColumnCount {
     pub(crate) next_cursor: Option<String>,
 }
 
+/// Values the dashboard narrows its tasks to on top of the view's filters, one per dimension, so selecting a bar or
+/// a status cross-filters every other figure. They live only while the dashboard is open and never join a saved query.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectDashboardSlices {
+    pub(crate) status_id: Option<String>,
+    pub(crate) priority: Option<String>,
+    /// A person id, or an empty string for tasks nobody is assigned to.
+    pub(crate) assignee: Option<String>,
+    /// A tag id, or an empty string for tasks without tags.
+    pub(crate) tag_id: Option<String>,
+    pub(crate) task_type: Option<String>,
+}
+
+/// A property the dashboard breaks tasks down by and can slice them on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectDashboardDimension {
+    Status,
+    Priority,
+    Assignee,
+    Tag,
+    Type,
+}
+
+/// What the project dashboard shows for the tasks a view's filters and the dashboard's slices match: counts over the
+/// complete result, breakdowns by dimension, bounded task lists whose rows the page carries, and the history of work.
 #[derive(Default, Serialize)]
 pub struct ProjectDashboardTaskAggregates {
     pub(crate) total: i64,
     pub(crate) completed: i64,
     pub(crate) open_estimate_minutes: i64,
+    /// Open tasks that are blocked by their status, a blocker reason, or a dependency.
     pub(crate) blocked: i64,
+    /// Open tasks due before today.
     pub(crate) overdue: i64,
+    /// Open tasks due from today through the request's week end.
+    pub(crate) due_this_week: i64,
+    /// Open tasks with a due date and no scheduled Calendar event.
     pub(crate) unscheduled_due: i64,
     pub(crate) missing_estimate: i64,
-    pub(crate) status_counts: HashMap<String, i64>,
+    /// Open tasks nobody is assigned to.
+    pub(crate) unassigned: i64,
+    /// Open tasks in progress whose status has not changed for the stall threshold.
+    pub(crate) stalled: i64,
+    /// Open, completed, and overdue tasks per value of each dimension; a dimension's rows ignore its own slice.
+    pub(crate) breakdowns: Vec<ProjectDashboardBreakdownRow>,
+    /// Overdue tasks, the most recently due first.
+    pub(crate) overdue_task_ids: Vec<String>,
+    /// Blocked open tasks, the most recently updated first.
+    pub(crate) blocked_task_ids: Vec<String>,
+    /// Stalled tasks, the longest unchanged first.
+    pub(crate) stalled_task_ids: Vec<String>,
+    /// Open tasks due without a scheduled Calendar event, the soonest due first.
+    pub(crate) unscheduled_task_ids: Vec<String>,
+    /// Open tasks due per local date over the due calendar window, only for dates with any.
+    pub(crate) due_days: Vec<ProjectDashboardDueDay>,
+    /// Open tasks due within the due calendar window, the soonest first.
+    pub(crate) due_task_ids: Vec<String>,
+    /// Tasks created and completed per local date over the whole history, only for dates with any.
+    pub(crate) daily_flow: Vec<ProjectDashboardDailyFlow>,
+    /// How long recently completed tasks took from creation to completion, the most recent first.
+    pub(crate) lead_times: Vec<ProjectDashboardLeadTime>,
+}
+
+/// Open, completed, and overdue tasks with one value of a dimension.
+#[derive(Serialize)]
+pub struct ProjectDashboardBreakdownRow {
+    pub(crate) dimension: ProjectDashboardDimension,
+    /// The value: a status, person, or tag id, a priority, or a task type; empty for no assignee or no tag.
+    pub(crate) key: String,
+    pub(crate) open: i64,
+    pub(crate) completed: i64,
+    pub(crate) overdue: i64,
+    pub(crate) open_estimate_minutes: i64,
+}
+
+/// Open tasks due on one local date.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardDueDay {
+    pub(crate) date: String,
+    pub(crate) open: i64,
+    pub(crate) milestones: i64,
+}
+
+/// Tasks created and completed on one local date.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardDailyFlow {
+    pub(crate) date: String,
+    pub(crate) created: i64,
+    pub(crate) completed: i64,
+}
+
+/// Time from creation to completion of one completed task.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ProjectDashboardLeadTime {
+    pub(crate) task_id: String,
+    pub(crate) completed_date: String,
+    pub(crate) days: f64,
 }
 
 #[derive(Serialize)]
@@ -766,7 +999,7 @@ pub struct ProjectTaskViewPage {
     pub(crate) column_calculations: Vec<ProjectTaskColumnCalculations>,
     pub(crate) matched_event_ids: Vec<String>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
     pub(crate) custom_field_option_values: Vec<ProjectCustomFieldOptionValueRow>,
     pub(crate) dependencies: Vec<ProjectTaskDependencyRow>,
@@ -795,7 +1028,7 @@ pub struct ProjectTaskDetailData {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -829,7 +1062,7 @@ pub struct ProjectsOptionalData {
     pub(crate) checklist_items: Vec<ProjectChecklistItemRow>,
     pub(crate) tags: Vec<ProjectTagRow>,
     pub(crate) task_tag_links: Vec<ProjectTaskTagLinkRow>,
-    pub(crate) task_assignees: Vec<ProjectTaskAssigneeRow>,
+    pub(crate) task_people: Vec<ProjectTaskPersonRow>,
     pub(crate) custom_fields: Vec<ProjectCustomFieldRow>,
     pub(crate) custom_field_options: Vec<ProjectCustomFieldOptionRow>,
     pub(crate) custom_field_values: Vec<ProjectCustomFieldValueRow>,
@@ -841,12 +1074,38 @@ pub struct ProjectsOptionalData {
     pub(crate) custom_emojis: Vec<ProjectCustomEmojiRow>,
 }
 
+/// The image of a project or group and the square shown from it. A new project or group has none, and shows its
+/// initials on its color.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectImage {
+    /// Managed file of the image, `None` for no image.
+    pub(crate) path: Option<String>,
+    /// Center of the shown square, in ten thousandths of the image width.
+    pub(crate) center_x: i64,
+    /// Center of the shown square, in ten thousandths of the image height.
+    pub(crate) center_y: i64,
+    /// Zoom of the shown square, in ten thousandths; one fills the square with the image.
+    pub(crate) zoom: i64,
+    /// Whether the image shows instead of the initials.
+    pub(crate) enabled: bool,
+}
+
+/// The icon a project or group can show on its color instead of its initials. A shown image wins over it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPictureIcon {
+    /// A Lucide name, or `emoji:` followed by an emoji; `None` for none.
+    pub(crate) name: Option<String>,
+    /// Whether the icon shows instead of the initials.
+    pub(crate) enabled: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectGroupCreate {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
     #[serde(default)]
     pub(crate) placement: OrderPlacement,
@@ -857,8 +1116,9 @@ pub struct ProjectGroupCreate {
 pub struct ProjectGroupUpdate {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    pub(crate) image: ProjectImage,
+    pub(crate) icon: ProjectPictureIcon,
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
     pub(crate) collapsed: bool,
@@ -871,7 +1131,6 @@ pub struct ProjectCreate {
     /// The group of the new project, or `None` to create it outside every group.
     pub(crate) group_id: Option<String>,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
     #[serde(default)]
     pub(crate) placement: OrderPlacement,
@@ -898,8 +1157,9 @@ pub struct ProjectUpdate {
     /// The group the project belongs to after the update, or `None` for no group.
     pub(crate) group_id: Option<String>,
     pub(crate) name: String,
-    pub(crate) icon: String,
     pub(crate) color: Option<i64>,
+    pub(crate) image: ProjectImage,
+    pub(crate) icon: ProjectPictureIcon,
     #[serde(default)]
     pub(crate) placement: Option<OrderPlacement>,
     pub(crate) default_event_name: Option<String>,
@@ -1151,9 +1411,9 @@ pub struct ProjectCustomFieldValueUpdate {
     pub(crate) number_value: Option<FixedPointNumber>,
     pub(crate) date_value: Option<String>,
     pub(crate) checkbox_value: Option<bool>,
-    /// Person id held by a person field; free text stays in `text_value`.
+    /// Entries held by a person field, in order; empty for every other field type.
     #[serde(default)]
-    pub(crate) person_id: Option<String>,
+    pub(crate) person_entries: Vec<ProjectCustomFieldPersonEntry>,
     pub(crate) option_ids: Vec<String>,
 }
 

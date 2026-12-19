@@ -1,5 +1,10 @@
+// @vitest-environment jsdom
+
 import { describe, expect, it } from "vitest";
 import {
+  measureNaturalWidth,
+  pickFixedPopoverTop,
+  pickRoomierHorizontalAlign,
   pickSelectPopoverGeometry,
   type SelectPopoverRect,
 } from "./select-popover-position";
@@ -25,7 +30,37 @@ function trigger(overrides: Partial<SelectPopoverRect> = {}): SelectPopoverRect 
   };
 }
 
+describe("pickFixedPopoverTop", () => {
+  const middle = { top: 400, bottom: 430 };
+
+  it("opens on the preferred side when both sides fit", () => {
+    expect(pickFixedPopoverTop(middle, 200, 800, "above")).toBe(196);
+    expect(pickFixedPopoverTop(middle, 200, 800, "below")).toBe(434);
+  });
+
+  it("opens on the other side when only that one fits", () => {
+    expect(pickFixedPopoverTop({ top: 100, bottom: 130 }, 200, 800, "above")).toBe(134);
+    expect(pickFixedPopoverTop({ top: 700, bottom: 730 }, 200, 800, "below")).toBe(496);
+  });
+
+  it("stays on screen when neither side fits", () => {
+    expect(pickFixedPopoverTop(middle, 600, 800, "above")).toBe(8);
+    expect(pickFixedPopoverTop(middle, 600, 800, "below")).toBe(8);
+  });
+});
+
 describe("pickSelectPopoverGeometry", () => {
+  it("opens on a preferred upper side while it fits and below when only that side does", () => {
+    const geometry = (top: number) => pickSelectPopoverGeometry({
+      triggerRect: trigger({ top, bottom: top + 28 }),
+      boundaryRect: boundary,
+      contentHeight: 120,
+      preferredSide: "above",
+    });
+    expect(geometry(280)).toMatchObject({ placement: "above", top: 154 });
+    expect(geometry(130)).toMatchObject({ placement: "below", top: 164 });
+  });
+
   it("places the dropdown below the trigger when it fits", () => {
     expect(
       pickSelectPopoverGeometry({
@@ -124,5 +159,72 @@ describe("pickSelectPopoverGeometry", () => {
     expect(result.left).toBe(108);
     expect(result.width).toBe(384);
     expect(result.left + (result.width ?? 0)).toBe(boundary.right - 8);
+  });
+});
+
+describe("pickRoomierHorizontalAlign", () => {
+  it("grows toward the right when the trigger sits in the left part of the boundary", () => {
+    expect(pickRoomierHorizontalAlign({ left: 120, right: 240 }, 100, 500)).toBe("start");
+  });
+
+  it("grows toward the left when the trigger sits near the right edge of the boundary", () => {
+    expect(pickRoomierHorizontalAlign({ left: 320, right: 480 }, 100, 500)).toBe("end");
+  });
+
+  it("keeps the start edge when both sides have the same room", () => {
+    expect(pickRoomierHorizontalAlign({ left: 250, right: 350 }, 100, 500)).toBe("start");
+  });
+});
+
+describe("measureNaturalWidth", () => {
+  /** A popover whose rendered box follows its inline width, the way a browser lays out an end-aligned menu. */
+  function popover(naturalWidth: number): HTMLElement {
+    const element = document.createElement("div");
+    element.getBoundingClientRect = () => {
+      const width = element.style.width === "max-content" ? naturalWidth : Number.parseFloat(element.style.width);
+      return new DOMRect(0, 0, width, 40);
+    };
+    return element;
+  }
+
+  it("reads the content width however narrow the popover was last made", () => {
+    const element = popover(180);
+    element.style.width = "150px";
+    element.style.minWidth = "120px";
+    element.style.maxWidth = "150px";
+
+    expect(measureNaturalWidth(element)).toBe(180);
+    expect(measureNaturalWidth(element)).toBe(180);
+  });
+
+  it("keeps an end-aligned popover the same width across repeated recomputes", () => {
+    const element = popover(180);
+    const widths: number[] = [];
+    for (let pass = 0; pass < 5; pass += 1) {
+      const geometry = pickSelectPopoverGeometry({
+        triggerRect: trigger(),
+        boundaryRect: boundary,
+        contentHeight: 80,
+        contentWidth: measureNaturalWidth(element),
+        horizontalAlign: "end",
+      });
+      element.style.width = `${geometry.width}px`;
+      element.style.maxWidth = `${geometry.maxWidth}px`;
+      widths.push(geometry.width ?? 0);
+    }
+    expect(widths).toEqual([180, 180, 180, 180, 180]);
+  });
+
+  it("restores the inline sizing it changed while measuring", () => {
+    const element = popover(90);
+    element.style.width = "120px";
+    element.style.minWidth = "100px";
+    element.style.maxWidth = "140px";
+
+    measureNaturalWidth(element);
+
+    expect(element.style.width).toBe("120px");
+    expect(element.style.minWidth).toBe("100px");
+    expect(element.style.maxWidth).toBe("140px");
   });
 });

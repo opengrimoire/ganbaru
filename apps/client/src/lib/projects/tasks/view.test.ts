@@ -118,9 +118,10 @@ function customFieldOption(
 }
 
 function customFieldValue(
-  input: Omit<ProjectCustomFieldValue, "updatedAt">,
+  input: Omit<ProjectCustomFieldValue, "updatedAt" | "personEntries"> & Partial<Pick<ProjectCustomFieldValue, "personEntries">>,
 ): ProjectCustomFieldValue {
   return {
+    personEntries: [],
     ...input,
     updatedAt: "2026-06-01T00:00:00Z",
   };
@@ -375,6 +376,49 @@ describe("buildProjectTaskView", () => {
       ...input,
       customFieldFilters: [{ fieldId: riskField.id, mode: "empty" }],
     }).tasks.map((entry) => entry.id)).toEqual(["empty", "reviewed", "staged"]);
+  });
+
+  it("counts a person field with any entry as filled and sorts it by its first entry", () => {
+    const ownerField = customField({ id: "field-owner", name: "Owner", fieldType: "person" });
+    const tasks = [
+      task({ id: "none", title: "None" }),
+      task({ id: "cleared", title: "Cleared" }),
+      task({ id: "zoe", title: "Zoe" }),
+      task({ id: "ana", title: "Ana" }),
+    ];
+    const customFieldValuesByTaskField = new Map([
+      [
+        projectTaskCustomFieldKey("cleared", ownerField.id),
+        customFieldValue({ taskId: "cleared", fieldId: ownerField.id }),
+      ],
+      [
+        projectTaskCustomFieldKey("zoe", ownerField.id),
+        customFieldValue({ taskId: "zoe", fieldId: ownerField.id, personEntries: [{ kind: "outside", name: "Zoe" }] }),
+      ],
+      [
+        projectTaskCustomFieldKey("ana", ownerField.id),
+        customFieldValue({
+          taskId: "ana",
+          fieldId: ownerField.id,
+          personEntries: [{ kind: "outside", name: "ana" }, { kind: "outside", name: "Zed" }],
+        }),
+      ],
+    ]);
+    const input = { tasks, customFields: [ownerField], customFieldValuesByTaskField };
+
+    expect(view({
+      ...input,
+      customFieldFilters: [{ fieldId: ownerField.id, mode: "filled" }],
+    }).tasks.map((entry) => entry.id).sort()).toEqual(["ana", "zoe"]);
+    expect(view({
+      ...input,
+      customFieldFilters: [{ fieldId: ownerField.id, mode: "empty" }],
+    }).tasks.map((entry) => entry.id).sort()).toEqual(["cleared", "none"]);
+    expect(view({
+      ...input,
+      sortMode: customFieldReference(ownerField.id),
+      sortDirection: "desc",
+    }).tasks.map((entry) => entry.id).slice(0, 2)).toEqual(["zoe", "ana"]);
   });
 
   it("sorts by custom field values and keeps empty values last", () => {

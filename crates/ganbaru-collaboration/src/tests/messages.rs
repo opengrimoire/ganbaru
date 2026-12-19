@@ -3,7 +3,9 @@
 use super::fixtures::{DAY, NOW, World, card, person};
 use crate::address::ContactAddress;
 use crate::error::CollaborationError;
-use crate::message::{acceptance_message, invitation_message, read_acceptance, read_invitation};
+use crate::message::{
+    acceptance_message, invitation_message, mailbox_body_is_newer, read_acceptance, read_invitation,
+};
 use ganbaru_sync_contracts::mailbox::{MAX_MAILBOX_BODY_BYTES, MailboxError, MailboxMessageKind};
 
 #[test]
@@ -50,6 +52,30 @@ fn a_forwarded_or_mislabeled_message_is_refused() {
         read_acceptance(&forwarded, NOW).err(),
         Some(CollaborationError::WrongSender)
     );
+}
+
+#[test]
+fn a_body_of_a_newer_format_version_is_told_apart_from_a_current_one() {
+    let mut world = World::new();
+    let issued = world.issue();
+    let current = invitation_message(&issued.invitation, NOW).unwrap();
+    assert!(!mailbox_body_is_newer(&current));
+    let mut newer = current.clone();
+    newer.body[0] += 1;
+    assert!(mailbox_body_is_newer(&newer));
+    assert_eq!(
+        read_invitation(&newer, NOW).err(),
+        Some(CollaborationError::Version)
+    );
+    let mut older = current.clone();
+    older.body[0] = 0;
+    assert!(!mailbox_body_is_newer(&older));
+    let mut empty = current;
+    empty.body.clear();
+    assert!(!mailbox_body_is_newer(&empty));
+    let mut contact = newer;
+    contact.kind = MailboxMessageKind::ContactRequest;
+    assert!(!mailbox_body_is_newer(&contact));
 }
 
 #[test]

@@ -13,7 +13,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import {
-    COMPACT_IDENTITY_EMOJI_SCALE,
+    COMPACT_IDENTITY_AVATAR_SIZE,
     COMPACT_IDENTITY_ICON_SIZE,
     COMPACT_IDENTITY_ICON_STROKE_WIDTH,
   } from "$lib/icon-sizing";
@@ -37,11 +37,12 @@
   import { useNotesWorkspace } from "$lib/stores/notes.svelte";
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getViewport } from "$lib/stores/viewport.svelte";
+  import { openPlaceInTab } from "$lib/stores/place-opener";
   import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
   import { createHoverMenu } from "$lib/utils/menu-aim";
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
-  import ProjectIcon from "$lib/components/projects/ProjectIcon.svelte";
+  import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import {
     loadNotesOptionalComponent,
@@ -53,6 +54,7 @@
   import NotesProjectNavigator from "$lib/components/notes/navigation/NotesProjectNavigator.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import MobileContextSwitcher from "$lib/components/mobile/MobileContextSwitcher.svelte";
+  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
 
   type NotesNavigatorMode = ProjectNavigatorPanelMode | "notes";
 
@@ -69,6 +71,7 @@
     onShowHome,
     onOpenExplorer = undefined,
     projectViewSwitcher = undefined,
+    projectViews = undefined,
     projectSettingsOpen,
     onToggleProjectSettings,
     pageActionsTarget = $bindable<HTMLElement | null>(null),
@@ -85,8 +88,10 @@
     onShowHome: () => void;
     /** Opens the phone explorer panel over an open note. */
     onOpenExplorer?: () => void;
-    /** Phone switcher between the views of the project that hosts Notes, kept in the action row on every surface. */
+    /** Phone switcher between the project's views, kept in the action row on every surface when Notes shows inside a project. */
     projectViewSwitcher?: Snippet;
+    /** Desktop strip of the project's views, placed before the page actions when Notes shows inside a project. */
+    projectViews?: Snippet;
     projectSettingsOpen: boolean;
     onToggleProjectSettings: () => void;
     pageActionsTarget?: HTMLElement | null;
@@ -99,7 +104,6 @@
   const { t } = getLocalization();
   const identityIconSize = COMPACT_IDENTITY_ICON_SIZE;
   const identityIconStrokeWidth = COMPACT_IDENTITY_ICON_STROKE_WIDTH;
-  const projectIdentityEmojiScale = COMPACT_IDENTITY_EMOJI_SCALE;
   const newPageShortcut = $derived(formatShortcut("Mod + N"));
   const newPageTitle = $derived(`${t("notes.newPage")} (${newPageShortcut})`);
 
@@ -158,8 +162,8 @@
   const selectedDatabaseBlock = $derived(notes.selectedDatabaseBlock);
   const databaseSelected = $derived(notes.viewMode === "pages" && notes.selectedDatabaseBlockId != null);
   /**
-   * The mobile action row carries Back, page actions, and the hosting project's view switcher, so it collapses on the
-   * project explorer only when Notes is not hosted.
+   * The mobile action row carries Back, page actions, and the project's view switcher, so it collapses on the
+   * project explorer only when Notes shows outside a project.
    */
   const mobileActionRowVisible = $derived(
     mobileLayout && (selectedPageTitle !== null || databaseSelected || projectViewSwitcher !== undefined),
@@ -182,11 +186,7 @@
   const showSelectedPagePath = $derived(selectedPagePath.length > 0);
 
   function openPageInNewTab(pageId: string, intent: OpenInNewTabIntent): void {
-    tabs.openLocation("item", {
-      kind: "notes",
-      projectId: selectedProjectId,
-      item: { type: "notes-page", id: pageId },
-    }, intent);
+    openPlaceInTab("notes", selectedProjectId, { type: "notes-page", id: pageId }, intent);
     if (!intent.background) navigatorOpen = false;
   }
 
@@ -487,9 +487,16 @@
     void viewportHeight;
     requestAnimationFrame(refreshNavigatorPanelGeometry);
   });
+
+  const mobileTopBarLeading = getMobileTopBarLeading();
+  $effect(() => {
+    if (!mobileLayout) return;
+    return mobileTopBarLeading.provide(topBarSwitcher);
+  });
 </script>
 
-{#snippet mobileHeader()}
+<!-- The phone draws the context switcher at the start of its top bar. -->
+{#snippet topBarSwitcher()}
   <MobileContextSwitcher
     bind:triggerElement={contextSwitcherElement}
     title={selectedProject?.name ?? t("notes.title")}
@@ -498,12 +505,7 @@
   >
     {#snippet icon()}
       {#if selectedProject}
-        <ProjectIcon
-          name={selectedProject.icon}
-          size={identityIconSize}
-          strokeWidth={identityIconStrokeWidth}
-          emojiScale={projectIdentityEmojiScale}
-        />
+        <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} />
       {:else}
         <NotesPageIcon
           icon={null}
@@ -514,7 +516,10 @@
       {/if}
     {/snippet}
   </MobileContextSwitcher>
-  <div class="flex h-12 min-w-0 max-w-full items-center gap-0 text-identity font-medium">
+{/snippet}
+
+{#snippet mobileHeader()}
+  <div class="flex h-12 min-w-0 flex-1 items-center gap-0 font-semibold">
     {#if (selectedPageTitle || databaseSelected) && onOpenExplorer}
       <button
         type="button"
@@ -567,7 +572,7 @@
     onpointerleave={navigatorHover.leave}
     onclick={(event) => openDatabaseNavigator(event.currentTarget, true)}
   >
-    <Database size={identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" />
+    <Database size={mobileLayout ? 20 : identityIconSize} strokeWidth={identityIconStrokeWidth} class="shrink-0" />
     <span class={cn("truncate text-foreground", mobileLayout ? "min-w-0" : "max-w-48")}>{selectedDatabaseTitle}</span>
     <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="notes" class="shrink-0 text-muted-foreground" />
   </button>
@@ -655,9 +660,11 @@
     bind:this={notesIdentityElement}
     class={cn(
       "relative",
-      mobileLayout || databaseSelected
-        ? "min-w-0 flex-1 overflow-hidden"
-        : "min-w-36 min-[760px]:max-w-xl",
+      mobileLayout
+        ? "flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+        : databaseSelected
+          ? "min-w-0 flex-1 overflow-hidden"
+          : "min-w-36 min-[760px]:max-w-xl",
     )}
   >
     {#if mobileLayout}
@@ -686,13 +693,7 @@
             onpointerleave={navigatorHover.leave}
             onclick={() => toggleNavigator("groups")}
           >
-            <ProjectIcon
-              name={selectedGroup.icon}
-              size={identityIconSize}
-              strokeWidth={identityIconStrokeWidth}
-              emojiScale={projectIdentityEmojiScale}
-              class="shrink-0"
-            />
+            <ProjectAvatar place={selectedGroup} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
             <span class="min-w-0 truncate text-foreground">{selectedGroup.name}</span>
           </button>
           <span class="shrink-0 px-0.5 font-semibold text-muted-foreground">/</span>
@@ -714,13 +715,7 @@
           onpointerleave={navigatorHover.leave}
           onclick={handleProjectTriggerClick}
         >
-          <ProjectIcon
-            name={selectedProject.icon}
-            size={identityIconSize}
-            strokeWidth={identityIconStrokeWidth}
-            emojiScale={projectIdentityEmojiScale}
-            class="shrink-0"
-          />
+          <ProjectAvatar place={selectedProject} size={COMPACT_IDENTITY_AVATAR_SIZE} class="shrink-0" />
           <span class="min-w-0 truncate text-foreground">{selectedProject.name}</span>
           {#if !showSelectedPagePath}
             <WorkspaceBreadcrumbTerminalIcon kind="chevron" context="notes" class="shrink-0 text-muted-foreground" />
@@ -880,6 +875,10 @@
     {/if}
   </div>
   {#if !mobileLayout}<div class="flex-1"></div>{/if}
+  {#if projectViews && !mobileLayout}
+    {@render projectViews()}
+    <div class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-project-view-divider></div>
+  {/if}
   <div class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")}>
     <div bind:this={pageActionsTarget} class={cn("flex shrink-0 items-center", mobileLayout ? "gap-0" : "gap-1")} data-notes-page-actions-slot></div>
     {#if selectedProject && !mobileLayout}

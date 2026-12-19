@@ -1758,3 +1758,55 @@ fn notes_page_editor_cannot_archive_the_page_by_recreating_it() {
         assert_eq!(page_put_away(&alice.device).await, (0, 0), "{state}");
     });
 }
+
+/// Alice deletes the project that holds the shared page: the page goes with it on her replica,
+/// and the deletion reaches Bob through the page's space, so his vault drops it too and neither
+/// replica holds an operation of the space.
+#[test]
+fn deleting_the_project_of_a_shared_page_ends_it_for_the_guest() {
+    block_on(|| async {
+        let relay = start_relay().await;
+        let network = Network::default();
+        let (inviter, bob) = shared_with(&network, &relay, editor()).await;
+        let alice = &inviter.alice;
+        let space = inviter.space();
+        assert_eq!(bob.device.count("notes_pages", SUB_PAGE).await, 1);
+
+        let mut tx = alice
+            .device
+            .pool
+            .begin()
+            .await
+            .expect("begin project delete");
+        ganbaru_notes::writes::delete_project_pages_tx(&mut tx, NOTES_PROJECT)
+            .await
+            .expect("delete the project's pages");
+        ganbaru_projects::project_commands::delete_project_tx(&mut tx, NOTES_PROJECT)
+            .await
+            .expect("delete the project");
+        tx.commit().await.expect("commit project delete");
+        assert_eq!(alice.device.count("notes_pages", ROOT_PAGE).await, 0);
+
+        settle_until(alice, &bob, "the deletion reaching Bob", || async {
+            bob.device.count("notes_pages", ROOT_PAGE).await == 0
+        })
+        .await;
+        settle(alice, &bob).await;
+        for (table, id) in [
+            ("notes_pages", SUB_PAGE),
+            ("notes_pages", SHARED_ROW),
+            ("notes_databases", SHARED_DATABASE),
+        ] {
+            assert_eq!(
+                alice.device.count(table, id).await,
+                0,
+                "Alice's {table} {id}"
+            );
+            assert_eq!(bob.device.count(table, id).await, 0, "Bob's {table} {id}");
+        }
+        assert_eq!(held_operations(&alice.device, space).await, 0);
+        assert_eq!(held_operations(&bob.device, space).await, 0);
+        // Her page outside the project stays.
+        assert_eq!(alice.device.count("notes_pages", PRIVATE_PAGE).await, 1);
+    });
+}

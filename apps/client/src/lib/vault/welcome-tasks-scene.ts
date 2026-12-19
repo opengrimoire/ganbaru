@@ -4,15 +4,40 @@
  * task's status, its first subtask's status, and the task's priority are changed from their cells in the table.
  */
 
-import { cursorClick, cursorRest, WELCOME_CURSOR_SCROLL_OVERLAP_MS, type WelcomeCursorScript } from "./welcome-cursor";
+import {
+  cursorClick,
+  cursorKeyboard,
+  cursorRest,
+  cursorRise,
+  cursorSwipes,
+  WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  welcomeSwipeDrags,
+  welcomeWheelSpan,
+  type WelcomeCursorScript,
+  type WelcomeCursorStop,
+  type WelcomeCursorSpan,
+  type WelcomeKeyboardStop,
+  type WelcomeSwipeDrag,
+  type WelcomeSwipeOptions,
+  type WelcomeSwipeStop,
+} from "./welcome-cursor";
 import { easeInOutCubic, filmCaretOn, filmSpan, filmTap, filmTyped } from "./welcome-film";
 import {
   PROJECTS_CURSOR_REST_ANCHOR,
   PROJECTS_HOVER_LEAD_MS,
+  PROJECTS_LIST_CONTENT_TARGET,
   type ProjectsScenePriority,
   type ProjectsSceneStatus,
   type ProjectsSceneTaskEntry,
 } from "./welcome-projects-scene";
+import {
+  welcomeTimeline,
+  welcomeTimelineBase,
+  welcomeTimelineSwiped,
+  type WelcomeScrollPlay,
+  type WelcomeTimeline,
+  type WelcomeTimelineScroll,
+} from "./welcome-timeline";
 
 /** The cell menus the scene opens in the list: the added task's status and priority, and its first subtask's status. */
 export type TasksSceneCell = "status" | "subtaskStatus" | "priority";
@@ -41,33 +66,36 @@ export const TASKS_NEW_PRIORITY: ProjectsScenePriority = "high";
 export const TASKS_BEATS = {
   /** A tap on the add row opens its field, a title is typed, and Enter adds the task, keeping the field open. */
   addTap: 800,
-  taskTypeStart: 1000,
-  taskTypeEnd: 1800,
-  taskSubmit: 2200,
+  taskTypeStart: 1540,
+  taskTypeEnd: 2340,
+  taskSubmit: 2740,
   /** A tap on the new task's chevron closes the add field and expands the task, showing its add-subtask row. */
-  expandTap: 3100,
+  expandTap: 3740,
   /** A tap on the add-subtask row opens its field, and two subtasks are typed and added with Enter, one after the other. */
-  subtaskAddTap: 3900,
-  firstSubtaskTypeStart: 4100,
-  firstSubtaskTypeEnd: 4900,
-  firstSubtaskSubmit: 5300,
-  secondSubtaskTypeStart: 5500,
-  secondSubtaskTypeEnd: 6300,
-  secondSubtaskSubmit: 6700,
-  /** The list scrolls the new task's status into view, a tap opens its menu and closes the subtask field, and In progress is picked. */
-  statusScrollStart: 7000,
-  statusScrollEnd: 7500,
-  statusTap: 7900,
-  statusPick: 9200,
+  subtaskAddTap: 4440,
+  firstSubtaskTypeStart: 5180,
+  firstSubtaskTypeEnd: 5980,
+  firstSubtaskSubmit: 6380,
+  secondSubtaskTypeStart: 6580,
+  secondSubtaskTypeEnd: 7380,
+  secondSubtaskSubmit: 7780,
+  /**
+   * The list scrolls the new task's status into view, a tap opens its menu and closes the subtask field, and In progress
+   * is picked. Each scroll starts as a phone's finger presses to swipe it and has settled on both platforms by its end.
+   */
+  statusScrollStart: 8430,
+  statusScrollEnd: 9700,
+  statusTap: 10400,
+  statusPick: 11700,
   /** A tap on the first subtask's status, in the same column, opens its menu, and In progress is picked. */
-  subtaskStatusTap: 10100,
-  subtaskStatusPick: 11400,
+  subtaskStatusTap: 12600,
+  subtaskStatusPick: 13900,
   /** The list scrolls on to the task's priority, a tap opens its menu, and High is picked. */
-  priorityScrollStart: 11700,
-  priorityScrollEnd: 12200,
-  priorityTap: 12600,
-  priorityPick: 13900,
-  end: 15200,
+  priorityScrollStart: 14400,
+  priorityScrollEnd: 15670,
+  priorityTap: 16370,
+  priorityPick: 17670,
+  end: 18970,
 } as const;
 
 const B = TASKS_BEATS;
@@ -77,6 +105,35 @@ export const TASKS_END_HOLD_MS = 900;
 
 /** The frame shown as a still with reduced motion: the added task and its subtasks, with their new statuses and the task's new priority. */
 export const TASKS_STILL = B.end;
+
+/** How long the desktop wheel takes to scroll the list on to each cell. */
+const LIST_WHEEL_MS = 500;
+
+/**
+ * The list's sideways scrolls a person makes, on to the added task's status and then on to its priority: a phone's
+ * finger drags it once for each, and the desktop wheel scrolls it as the finger's drag would start moving it.
+ */
+export const TASKS_STATUS_DRAGS: readonly WelcomeSwipeDrag[] = welcomeSwipeDrags(B.statusScrollStart, 1);
+export const TASKS_PRIORITY_DRAGS: readonly WelcomeSwipeDrag[] = welcomeSwipeDrags(B.priorityScrollStart, 1);
+export const TASKS_STATUS_WHEEL: WelcomeCursorSpan = welcomeWheelSpan(TASKS_STATUS_DRAGS, LIST_WHEEL_MS);
+export const TASKS_PRIORITY_WHEEL: WelcomeCursorSpan = welcomeWheelSpan(TASKS_PRIORITY_DRAGS, LIST_WHEEL_MS);
+
+/** The list's scrolls: on to the added task's status, and on to its priority. */
+export type TasksScrollKey = "status" | "priority";
+
+/** The scene's scrolls in order, each spanning its one drag in the beats, which a layout plays as it needs. */
+export const TASKS_SCROLLS: readonly WelcomeTimelineScroll<TasksScrollKey>[] = [
+  { key: "status", span: TASKS_STATUS_DRAGS[0].press },
+  { key: "priority", span: TASKS_PRIORITY_DRAGS[0].press },
+];
+
+/** The scene's timeline as its beats lay it out; see {@link tasksTimeline}. */
+export const TASKS_TIMELINE: WelcomeTimeline<TasksScrollKey> = welcomeTimeline(B.end, TASKS_SCROLLS);
+
+/** The scene's timeline with each scroll played as `plays` says, as the scene's measured layout needs. */
+export function tasksTimeline(plays: Partial<Record<TasksScrollKey, WelcomeScrollPlay>>): WelcomeTimeline<TasksScrollKey> {
+  return welcomeTimeline(B.end, TASKS_SCROLLS, plays);
+}
 
 /** The tap that opens each cell menu and the tap that picks its option. */
 const CELL_TAPS: Readonly<Record<TasksSceneCell, { tap: number; pick: number }>> = {
@@ -116,6 +173,14 @@ export function tasksAdded(elapsed: number): boolean {
 /** Whether the new task is expanded, showing its subtasks and its add-subtask row. */
 export function tasksExpanded(elapsed: number): boolean {
   return elapsed >= B.expandTap;
+}
+
+/** How long the expand chevron takes to turn, as its `transition-transform` runs at the default duration. */
+export const TASKS_CHEVRON_TURN_MS = 150;
+
+/** How far the new task's chevron has turned toward pointing down, from 0 to 1, from the tap that expands the task. */
+export function tasksChevronTurn(elapsed: number): number {
+  return easeInOutCubic(filmSpan(elapsed, B.expandTap, B.expandTap + TASKS_CHEVRON_TURN_MS));
 }
 
 /** Whether the add-subtask row's field is open: from its tap until the tap on the new task's status closes it. */
@@ -163,12 +228,19 @@ export function tasksNewPriority(elapsed: number): ProjectsScenePriority {
 
 /**
  * How far the list has scrolled sideways, each from 0 to 1: `status` until the added task's status cell is in view,
- * then `priority` on until its priority cell is.
+ * then `priority` on until its priority cell is. With `touch`, a phone's finger drags it, so it moves only while the
+ * finger does; otherwise the desktop wheel scrolls it. `elapsed` is the time `timeline` plays the scene at.
  */
-export function tasksListScroll(elapsed: number): { status: number; priority: number } {
+export function tasksListScroll(
+  elapsed: number,
+  touch = false,
+  timeline: WelcomeTimeline = TASKS_TIMELINE,
+): { status: number; priority: number } {
+  if (touch) return { status: welcomeTimelineSwiped(timeline, "status", elapsed), priority: welcomeTimelineSwiped(timeline, "priority", elapsed) };
+  const base = welcomeTimelineBase(timeline, elapsed);
   return {
-    status: easeInOutCubic(filmSpan(elapsed, B.statusScrollStart, B.statusScrollEnd)),
-    priority: easeInOutCubic(filmSpan(elapsed, B.priorityScrollStart, B.priorityScrollEnd)),
+    status: easeInOutCubic(filmSpan(base, TASKS_STATUS_WHEEL.start, TASKS_STATUS_WHEEL.end)),
+    priority: easeInOutCubic(filmSpan(base, TASKS_PRIORITY_WHEEL.start, TASKS_PRIORITY_WHEEL.end)),
   };
 }
 
@@ -220,6 +292,41 @@ export function tasksTouches(elapsed: number): TasksSceneTouches {
 }
 
 /**
+ * Where on the list a phone's finger presses to swipe it sideways: near its right edge, over its rows, so it drags left
+ * a long way.
+ */
+export const TASKS_LIST_SWIPE_ANCHOR: readonly [number, number] = [0.85, 0.35];
+
+/** A phone finger's drags of the list sideways, leaving for the first as `wait` allows. */
+function listSwipe(drags: readonly WelcomeSwipeDrag[], wait: Pick<WelcomeSwipeOptions, "after" | "minTravel">): WelcomeSwipeStop[] {
+  return cursorSwipes("projects-list", PROJECTS_LIST_CONTENT_TARGET, drags, { anchor: TASKS_LIST_SWIPE_ANCHOR, ...wait });
+}
+
+/**
+ * The cells' menus and options, the same for the pointer and the touch. The desktop pointer opens each cell as the list
+ * scrolls it into view under the wheel. A phone's finger drags the list sideways to each cell first, the first time
+ * as it comes back up from `keyboard` once the typing there has finished, and opens the cell once it has lifted.
+ */
+function cellStops(keyboard?: WelcomeKeyboardStop): WelcomeCursorStop[] {
+  const statusSwipe = keyboard ? listSwipe(TASKS_STATUS_DRAGS, cursorRise(keyboard)) : [];
+  const prioritySwipe = keyboard ? listSwipe(TASKS_PRIORITY_DRAGS, { after: B.subtaskStatusPick }) : [];
+  const scrolled = (swipe: readonly WelcomeSwipeStop[], wheel: WelcomeCursorSpan) => ({
+    after: swipe.at(-1)?.press.end ?? wheel.end - WELCOME_CURSOR_SCROLL_OVERLAP_MS,
+  });
+  return [
+    ...statusSwipe,
+    cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", ...scrolled(statusSwipe, TASKS_STATUS_WHEEL) }),
+    cursorClick("tasks-status-option", B.statusPick),
+    cursorClick(TASKS_CELL_TARGETS.subtaskStatus, B.subtaskStatusTap, { glyph: "pointer", after: B.statusPick }),
+    cursorClick("tasks-status-option", B.subtaskStatusPick, keyboard ? {} : { busy: [TASKS_PRIORITY_WHEEL] }),
+    ...prioritySwipe,
+    cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", ...scrolled(prioritySwipe, TASKS_PRIORITY_WHEEL) }),
+    // The picked priority's name is short, so the pointer lands on it rather than in the empty middle of the row.
+    cursorClick("tasks-priority-option", B.priorityPick, { anchor: [0.3, 0.5] }),
+  ];
+}
+
+/**
  * The desktop pointer's path through the scene: it clicks into the add row and stays there while the task is typed,
  * expands the new task once it is added and clicks into its add-subtask row while the subtasks are typed, then opens
  * each cell's menu once the list has scrolled to it and picks its option. Both status menus are the same menu, so their
@@ -227,17 +334,69 @@ export function tasksTouches(elapsed: number): TasksSceneTouches {
  */
 export const TASKS_CURSOR: WelcomeCursorScript = [
   cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
-  cursorClick("tasks-add", B.addTap, { glyph: "text", after: 0 }),
+  cursorClick("tasks-add", B.addTap, { glyph: "text", after: 0, stays: true }),
   cursorClick("tasks-expand", B.expandTap, { glyph: "pointer", after: B.taskSubmit }),
   cursorClick("tasks-subtask-add", B.subtaskAddTap, {
     glyph: "text",
     after: B.expandTap,
-    busy: [{ start: B.statusScrollStart, end: B.statusScrollEnd }],
+    busy: [TASKS_STATUS_WHEEL],
+    stays: true,
   }),
-  cursorClick(TASKS_CELL_TARGETS.status, B.statusTap, { glyph: "pointer", after: B.statusScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  cursorClick("tasks-status-option", B.statusPick),
-  cursorClick(TASKS_CELL_TARGETS.subtaskStatus, B.subtaskStatusTap, { glyph: "pointer", after: B.statusPick }),
-  cursorClick("tasks-status-option", B.subtaskStatusPick, { busy: [{ start: B.priorityScrollStart, end: B.priorityScrollEnd }] }),
-  cursorClick(TASKS_CELL_TARGETS.priority, B.priorityTap, { glyph: "pointer", after: B.priorityScrollEnd - WELCOME_CURSOR_SCROLL_OVERLAP_MS }),
-  cursorClick("tasks-priority-option", B.priorityPick),
+  ...cellStops(),
+];
+
+/** How long the desktop pointer waits after the step before a scroll, the last Enter or pick, before its wheel turns. */
+const TASKS_WHEEL_LEAD_MS = 300;
+
+/** The stretches of the beats the desktop leaves out around each wheel scroll. */
+type TasksDesktopCutKey = "statusLead" | "statusTail" | "priorityLead" | "priorityTail";
+
+/** When the desktop pointer leaves for `target`, in the beats. */
+function desktopDeparture(target: string): number {
+  const stop = TASKS_CURSOR.find((entry) => entry.target === target);
+  if (!stop) throw new Error(`The tasks scene's pointer never reaches ${target}`);
+  return stop.depart;
+}
+
+/**
+ * The time a phone needs around each scroll that a desktop does not: its finger rises from the keyboard to the list,
+ * drags it for longer than the wheel turns, and lifts. The desktop leaves that time out, so its wheel turns shortly
+ * after the step before it and its pointer leaves for the cell as soon as the wheel stops.
+ */
+const TASKS_DESKTOP_CUTS: readonly WelcomeTimelineScroll<TasksDesktopCutKey>[] = [
+  { key: "statusLead", span: { start: B.secondSubtaskSubmit + TASKS_WHEEL_LEAD_MS, end: TASKS_STATUS_WHEEL.start } },
+  { key: "statusTail", span: { start: TASKS_STATUS_WHEEL.end, end: desktopDeparture(TASKS_CELL_TARGETS.status) } },
+  { key: "priorityLead", span: { start: B.subtaskStatusPick + TASKS_WHEEL_LEAD_MS, end: TASKS_PRIORITY_WHEEL.start } },
+  { key: "priorityTail", span: { start: TASKS_PRIORITY_WHEEL.end, end: desktopDeparture(TASKS_CELL_TARGETS.priority) } },
+];
+
+const SKIPPED: WelcomeScrollPlay = { kind: "skip" };
+
+/** The scene's timeline on a desktop, which leaves out the stretches of {@link TASKS_DESKTOP_CUTS}. */
+export const TASKS_DESKTOP_TIMELINE: WelcomeTimeline<TasksDesktopCutKey> = welcomeTimeline(
+  B.end,
+  TASKS_DESKTOP_CUTS,
+  { statusLead: SKIPPED, statusTail: SKIPPED, priorityLead: SKIPPED, priorityTail: SKIPPED },
+);
+
+/**
+ * The phone finger's ways down to the keyboard: once it taps the add row, while the task is typed and added with Enter,
+ * and once it taps the add-subtask row, while both subtasks are typed and added.
+ */
+const TASK_KEYBOARD = cursorKeyboard(B.addTap, B.taskSubmit);
+const SUBTASKS_KEYBOARD = cursorKeyboard(B.subtaskAddTap, B.secondSubtaskSubmit);
+
+/**
+ * The phone's touch through the scene, on the pointer's path: it drops out of view to the keyboard after each tap into
+ * a field while its text is typed, and comes back up once the typing has finished to drag the list sideways to each
+ * cell before it opens it.
+ */
+export const TASKS_TOUCH: WelcomeCursorScript = [
+  cursorRest("projects-list", 0, { anchor: PROJECTS_CURSOR_REST_ANCHOR }),
+  cursorClick("tasks-add", B.addTap, { after: 0 }),
+  TASK_KEYBOARD,
+  cursorClick("tasks-expand", B.expandTap, cursorRise(TASK_KEYBOARD)),
+  cursorClick("tasks-subtask-add", B.subtaskAddTap, { after: B.expandTap }),
+  SUBTASKS_KEYBOARD,
+  ...cellStops(SUBTASKS_KEYBOARD),
 ];

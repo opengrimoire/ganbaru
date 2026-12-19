@@ -49,11 +49,12 @@ function createController(activeView: "list" | "kanban" = "list") {
     get viewPreferences() { return selection.viewPreferences; },
     taskViewLoading: false,
     taskViewPage: activeView === "list"
-      ? { projectId: "project-1", view: "list", nextCursor: "list-cursor", columnCounts: [], columnCalculations: [{ column: "estimate", total: 1000, filled: 900, sum: 5000 }] }
+      ? { projectId: "project-1", view: "list", tasks: [], nextCursor: "list-cursor", columnCounts: [], columnCalculations: [{ column: "estimate", total: 1000, filled: 900, sum: 5000 }] }
       : { columnCounts: [{ statusId: "status-1", nextCursor: "column-cursor" }] },
     sectionsForProject: () => [{ id: "section-1" }],
     sectionsForProjectIncludingInactive: () => [{ id: "section-1" }],
     loadTaskView,
+    restoreTaskView: () => false,
   } as unknown as ControllerInput["projects"];
   const controller = new ProjectTaskQueryController({
     projects,

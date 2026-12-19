@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { mount, tick, unmount } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { localFileSourceFromPath } from "$lib/music/sources";
 import { emptyMusicSkipBreakdown } from "$lib/music/playlists/playback";
 import { getMusicPlayer } from "$lib/stores/music-player.svelte";
@@ -76,6 +76,11 @@ function matchMediaStub(query: string): MediaQueryList {
 }
 
 describe("MusicPanel", () => {
+  // The builder loads on demand, and transforming its modules for the first time can outlast a wait on a busy machine.
+  beforeAll(async () => {
+    await import("$lib/components/music/MusicPlaylistBuilderPage.svelte");
+  }, 60_000);
+
   let target: HTMLDivElement | undefined;
   let component: ReturnType<typeof mount> | undefined;
 
@@ -92,7 +97,7 @@ describe("MusicPanel", () => {
     player.currentSource = null;
     player.queue = [];
     player.activeQueueItemIds = [];
-    player.sourceQueueSnoozedItemIds = [];
+    player.sourceQueueSnoozedItemIds = new Set();
     player.savedQueueEntries = [];
     player.activePlaylistId = null;
     player.activePlaylistName = null;
@@ -122,7 +127,24 @@ describe("MusicPanel", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("uses a square playlist launcher and no close button in the mobile player", async () => {
+  it("keeps view shortcuts behind it inactive only while it is visible", async () => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    target = document.createElement("div");
+    document.body.append(target);
+    const { default: MusicPanel } = await import("./MusicPanel.svelte");
+    const { isAppKeyboardIsolated } = await import("$lib/modal-focus");
+
+    component = mount(MusicPanel, { target, props: { onClose: vi.fn() } });
+    await tick();
+    expect(isAppKeyboardIsolated()).toBe(true);
+
+    await unmount(component);
+    component = mount(MusicPanel, { target, props: { onClose: vi.fn(), visible: false } });
+    await tick();
+    expect(isAppKeyboardIsolated()).toBe(false);
+  });
+
+  it("shows the phone player as a page without volume controls or a close button", async () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     target = document.createElement("div");
     document.body.append(target);
@@ -134,12 +156,50 @@ describe("MusicPanel", () => {
     });
     await tick();
 
-    const launcher = target.querySelector<HTMLElement>("[data-music-playlist-launcher]");
-    const header = target.querySelector<HTMLElement>("[data-music-player-header]");
-    expect(launcher?.classList.contains("h-9")).toBe(true);
-    expect(launcher?.classList.contains("w-9")).toBe(true);
-    expect(header?.classList.contains("py-2")).toBe(true);
-    expect(target.querySelector("button[aria-label='Close']")).toBeNull();
+    expect(target.querySelector("[data-music-mobile-sheet]")).not.toBeNull();
+    expect(target.querySelector("[data-music-volume-control]")).toBeNull();
+    expect(target.querySelector("input[type='range'][aria-label='Volume']")).toBeNull();
+    expect(target.querySelector("[data-music-play-toggle]")).not.toBeNull();
+    expect(target.querySelector("button[aria-label='Close player']")).toBeNull();
+  });
+
+  it("opens the phone queue in place and returns to the player", async () => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    target = document.createElement("div");
+    document.body.append(target);
+    const { default: MusicPanel } = await import("./MusicPanel.svelte");
+
+    component = mount(MusicPanel, {
+      target,
+      props: { onClose: vi.fn(), presentation: "mobile" },
+    });
+    await tick();
+
+    target.querySelector<HTMLButtonElement>("[data-music-open-queue]")?.click();
+    await tick();
+    expect(target.querySelector("#music-playlist")).not.toBeNull();
+    expect(target.textContent).toContain("The queue is empty");
+    expect(target.querySelector("[data-music-play-toggle]")).toBeNull();
+
+    target.querySelector<HTMLButtonElement>("button[aria-label='Return to player']")?.click();
+    await tick();
+    expect(target.querySelector("#music-playlist")).toBeNull();
+    expect(target.querySelector("[data-music-play-toggle]")).not.toBeNull();
+  });
+
+  it("unmounts the phone page while the player is closed", async () => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    target = document.createElement("div");
+    document.body.append(target);
+    const { default: MusicPanel } = await import("./MusicPanel.svelte");
+
+    component = mount(MusicPanel, {
+      target,
+      props: { onClose: vi.fn(), presentation: "mobile", visible: false },
+    });
+    await tick();
+
+    expect(target.querySelector("[data-music-mobile-sheet]")).toBeNull();
   });
 
   it("replaces the speed control with a disabled track-preferences button until a library track plays", async () => {
@@ -222,7 +282,7 @@ describe("MusicPanel", () => {
     player.queue = [localFileSourceFromPath("/music/snoozed.flac", "Snoozed")];
     player.activeQueueItemIds = ["snoozed"];
     player.activeSourceQueueId = "source:music";
-    player.sourceQueueSnoozedItemIds = ["snoozed"];
+    player.sourceQueueSnoozedItemIds = new Set(["snoozed"]);
     sessionApi.command.mockResolvedValueOnce(nativeSnapshot({ queue: [{
       itemId: "snoozed", membershipId: null, source: player.queue[0]!, backend: "native-audio",
       availability: "available", enabled: true, weight: "normal", snoozedUntil: null,
@@ -245,7 +305,7 @@ describe("MusicPanel", () => {
     expect(button).not.toBeNull();
     button?.click();
     await vi.waitFor(() => expect(snoozeApi.removeMusicSnooze).toHaveBeenCalledWith("active-snooze"));
-    await vi.waitFor(() => expect(player.sourceQueueSnoozedItemIds).toEqual([]));
+    await vi.waitFor(() => expect(player.sourceQueueSnoozedItemIds).toEqual(new Set()));
     expect(sessionApi.command).toHaveBeenLastCalledWith(expect.objectContaining({ intent: { kind: "refresh" } }));
     expect(player.queue.map((source) => source.title)).toEqual(["Snoozed"]);
     expect(play).not.toHaveBeenCalled();
@@ -259,7 +319,7 @@ describe("MusicPanel", () => {
     player.queue = ids.map((id) => localFileSourceFromPath(`/music/${id}.flac`, id));
     player.activeQueueItemIds = ids;
     player.activeSourceQueueId = "source:music";
-    player.sourceQueueSnoozedItemIds = ids;
+    player.sourceQueueSnoozedItemIds = new Set(ids);
     const now = Date.now();
     snoozeApi.getMusicInspectorDetail.mockImplementation(async (itemId: string) => ({ snoozes: [{
       id: `snooze-${itemId}`, itemId, scope: "all-playlists", playlistId: null,
@@ -477,7 +537,8 @@ describe("MusicPanel", () => {
       expect(target?.querySelector(".builder-root"), target?.textContent ?? "").not.toBeNull();
     }, { timeout: 5_000 });
     expect(target.querySelector("[data-music-player-page]")).toBe(playerPage);
-    expect(playerPage?.classList.contains("hidden")).toBe(true);
+    expect(playerPage?.classList.contains("hidden")).toBe(false);
+    expect(playerPage?.closest<HTMLElement>(".music-panel-root")?.inert).toBe(true);
     expect(target.textContent).not.toContain("Everything is reviewed");
     expect(target.textContent).toMatch(/Opening your music library|Preparing your Music folder/);
 
@@ -488,9 +549,9 @@ describe("MusicPanel", () => {
     }));
     await tick();
     expect(target.querySelector("[data-music-player-page]")).toBe(playerPage);
-    expect(playerPage?.classList.contains("hidden")).toBe(false);
+    expect(playerPage?.closest<HTMLElement>(".music-panel-root")?.inert).toBe(false);
     expect(target.querySelector(".builder-root")).not.toBeNull();
-    expect(target.querySelector(".builder-root")?.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(target.querySelector(".builder-root")?.closest("[hidden]")).not.toBeNull();
 
     target.querySelector<HTMLButtonElement>("[data-music-playlist-launcher]")?.click();
     await vi.waitFor(() => {
@@ -505,7 +566,7 @@ describe("MusicPanel", () => {
     expect(target.querySelector("[data-music-player-page]")).toBe(playerPage);
   }, 15_000);
 
-  it("applies builder and expanded playlist heights in the same view transition", async () => {
+  it("keeps the fitted player height while the builder modal opens over it", async () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     vi.stubGlobal("matchMedia", matchMediaStub);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -536,7 +597,8 @@ describe("MusicPanel", () => {
     openBuilder?.click();
     await tick();
 
-    expect(dialog?.style.height).toContain("680px");
+    expect(dialog?.style.height).toContain("503px");
+    expect(target.querySelector<HTMLElement>("[role='dialog'][aria-label='Playlist builder']")?.style.height).toContain("680px");
     await vi.waitFor(() => {
       expect(target?.querySelector(".builder-root"), target?.textContent ?? "").not.toBeNull();
     }, { timeout: 5_000 });
@@ -564,7 +626,7 @@ describe("MusicPanel", () => {
     await vi.waitFor(() => {
       expect(target?.querySelector(".builder-root"), target?.textContent ?? "").not.toBeNull();
     }, { timeout: 5_000 });
-    expect(target.querySelector("[data-music-player-page]")?.classList.contains("hidden")).toBe(true);
+    expect(target.querySelector<HTMLElement>(".music-panel-root")?.inert).toBe(true);
 
     await unmount(component);
     component = undefined;

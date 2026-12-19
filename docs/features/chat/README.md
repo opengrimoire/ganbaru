@@ -1,8 +1,8 @@
 # Chat
 
-Status: Partial. Project channels and messaging are implemented on desktop and Android; local coding-agent execution is desktop-only. Shared channels and conversations, and private channels and direct conversations inside a shared project, are implemented in source with physical two-person acceptance pending ([Contacts and invitations](../collaboration/README.md)); direct messages outside a shared project and task discussions are planned.
+Status: Partial. Project channels and messaging are implemented on desktop and Android. Local coding-agent execution is desktop-only. Shared channels and conversations, and private channels and direct conversations inside a shared project, are implemented in source with physical two-person acceptance pending ([Contacts and invitations](../collaboration/README.md)). Direct messages outside a shared project and task discussions are planned.
 
-Chat is Ganbaru's project communication and coding-work surface. It combines durable human-readable conversations with bounded provider runs, review, files, terminals, and checkpoints without making provider threads the organizational source of truth.
+Chat is Ganbaru's surface for project communication and coding work. It combines durable conversations with bounded provider runs, review, files, terminals, and checkpoints. Provider threads are never the organizational source of truth.
 
 ## Current scope
 
@@ -18,7 +18,7 @@ Chat is Ganbaru's project communication and coding-work surface. It combines dur
 | Repeating schedules and quiet periods | Implemented |
 | Task-linked assignments | Planned |
 | Direct messages and task discussions | Planned; the schema reserves these conversation kinds |
-| Human members, invitations, and encrypted sync | Planned; the experience is designed in [Contacts and invitations](../collaboration/README.md) |
+| Human members, invitations, and encrypted sync of shared channels and conversations | Implemented in source, with physical two-person acceptance pending; see [Contacts and invitations](../collaboration/README.md) |
 
 ## Product boundary
 
@@ -26,24 +26,35 @@ Chat owns communication: projects, channels, reply threads, participants, member
 
 Provider runtimes own execution details: provider sessions and continuation, tool calls, reasoning events, interactive requests, process lifecycle, workspace edits, terminals, browser previews, and checkpoints.
 
-A channel can link many sequential or parallel provider runs and never depends on one provider's continuation model. Rationale: providers differ and change; the organizational record must outlive any of them.
+A channel can link many sequential or parallel provider runs. It never depends on the continuation model of one provider. Reason: providers differ and change, and the organizational record must outlive all of them.
 
 See [Conversations](conversations.md), [Agents and coordination](agents-and-coordination.md), [Channel-centered agent configuration](channel-configuration.md), and [Execution and workspace](execution-and-workspace.md).
 
 ## First use
 
-Opening Chat creates or resolves the selected project's durable `#general` channel. Chat is useful without a configured provider for reading, writing, organizing, searching, and scheduling messages.
+Opening Chat creates or resolves the durable `#general` channel of the selected project. Without a configured provider, Chat still lets you read, write, organize, search, and schedule messages.
 
-Provider setup is explicit. Ganbaru discovers supported provider families, explains missing or invalid installations, and never claims a provider is ready before its probe succeeds. Discovery never blocks reading local history; see [Provider runtimes](../ai/provider-runtimes.md).
+Provider setup is explicit. Ganbaru discovers supported provider families and explains missing or invalid installations. It never claims a provider is ready before its probe succeeds. Discovery never blocks reading local history; see [Provider runtimes](../ai/provider-runtimes.md).
 
 ## Data ownership
 
-The active vault owns organizational communication, canonical provider events, projections, drafts, attachment metadata, checkpoints, and authorization records. Organizational content syncs between linked devices and is editable on each of them, while drafts, review history, execution, and provider configuration stay on the device that holds them; see [Device linking and synchronization](../../data/sync.md). Managed attachment bytes live under the vault. Device-local state owns external paths, executable discovery, provider homes, native credentials, process state, and presentation preferences that should not travel. Authorization rules live in [Chat access control](../../data/access-control.md).
+The active vault owns organizational communication, canonical provider events, projections, drafts, attachment metadata, checkpoints, and authorization records. Managed attachment bytes live under the vault.
 
-Archive is reversible. Permanent deletion first records cleanup work for provider sessions, workspaces, terminals, previews, attachments, and credentials that cannot be removed in the same transaction.
+Organizational content syncs between your devices, and you can edit it on each of them. Drafts, review history, execution, and provider configuration stay on the device that holds them; see [Sync](../../data/sync.md).
+
+Device-local state owns external paths, executable discovery, provider homes, native credentials, process state, and presentation preferences that should not travel. [Chat access control](../../data/access-control.md) owns the authorization rules.
+
+Archive is reversible. You can delete an archived channel from the archive after a confirmation, except `#general` and a channel shared on its own. Before a permanent deletion, Ganbaru records cleanup work for what one transaction cannot remove: provider sessions, workspaces, terminals, previews, attachments, and credentials.
 
 ## Safety and accessibility
 
-Chat never grants the frontend a generic shell or arbitrary filesystem access. Untrusted provider events and file content are validated and bounded before display. Approval prompts show what the tool acts on, such as the command and its folder or the path. For Claude, Codex, and OpenCode, "Allow for session" lists what it grants for the rest of the session (rules, folders, or accepting edits) and is withheld when that grant cannot be shown in full. For OpenCode, Ganbaru keeps that grant itself and answers each later matching request once. Cursor, Grok, and generic ACP agents offer only the options the agent sends, under the agent's own labels, except that a confined Grok agent's command waits for Ganbaru's own "Run once" or "Decline" under Ask before commands and runs without asking under Work on their own.
+Chat never gives the frontend a generic shell or arbitrary filesystem access. Ganbaru validates and bounds untrusted provider events and file content before display.
 
-All conversation, navigation, composer, request, file, review, and terminal controls are keyboard reachable. Responsive layouts render the same canonical conversation; there is no divergent mobile copy.
+Approval prompts show what the tool acts on, such as the command and its folder, or the path:
+
+- Claude, Codex, and OpenCode: "Allow for session" lists what it grants for the rest of the session (rules, folders, or accepting edits). Ganbaru withholds the option when it cannot show that grant in full.
+- OpenCode: Ganbaru keeps the session grant itself and answers each later matching request once.
+- Cursor, Grok, and generic ACP agents: the prompt offers only the options the agent sends, under the agent's own labels.
+- Confined Grok agent: under Ask before commands, a command waits for Ganbaru's own "Run once" or "Decline". Under Work on their own, it runs without asking.
+
+All conversation, navigation, composer, request, file, review, and terminal controls are keyboard reachable. Responsive layouts render the same canonical conversation; there is no separate mobile copy.

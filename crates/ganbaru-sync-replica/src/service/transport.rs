@@ -1,9 +1,9 @@
-//! The sync transports of a linked device: requests travel to the paired coordinator or to one
+//! The sync transports of an enrolled device: requests travel to the paired coordinator or to one
 //! member listener through the dialer the host provides.
 
 use crate::client::SyncTransport;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::ControlMessage;
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::ControlMessage;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;

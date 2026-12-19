@@ -418,6 +418,28 @@ export function snapToGrid(minute: number, gridMinutes: number = 10): number {
   return Math.round(minute / gridMinutes) * gridMinutes;
 }
 
+/**
+ * Range a create-by-drag selects. The start of the grid slot the press landed in is the anchor: below
+ * it the selection runs from the anchor through the slot under the pointer, and above it from the
+ * slot under the pointer up to the anchor, so pressing at 08:00 and moving up selects up to 08:00.
+ *
+ * @param pressMinute Minute the press landed on, unsnapped.
+ * @param pointerMinute Minute under the pointer now, unsnapped.
+ * @param gridMinutes Length of one grid slot.
+ */
+export function createSelectionRange(
+  pressMinute: number,
+  pointerMinute: number,
+  gridMinutes: number,
+): { startMinute: number; endMinute: number } {
+  const slot = Math.max(1, gridMinutes);
+  const slotStart = (minute: number) => Math.floor(Math.max(0, Math.min(1439, minute)) / slot) * slot;
+  const pressSlot = slotStart(pressMinute);
+  const pointerSlot = slotStart(pointerMinute);
+  if (pointerSlot < pressSlot) return { startMinute: pointerSlot, endMinute: pressSlot };
+  return { startMinute: pressSlot, endMinute: Math.min(1440, pointerSlot + slot) };
+}
+
 export function snapSimpleClickStartMinute(minute: number): number {
   const bounded = Math.max(0, Math.min(1439, minute));
   return Math.floor(bounded / 30) * 30;

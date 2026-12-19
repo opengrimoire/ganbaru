@@ -4,6 +4,7 @@ import {
   calculateTooltipContentWidth,
   calculateTooltipPosition,
   deriveTooltipPalette,
+  focusLeavesTooltipAnchor,
   isPointInHorizontalScrollbar,
   parseCssColor,
   relativeLuminance,
@@ -189,5 +190,49 @@ describe("deriveTooltipPalette", () => {
     const background = parseCssColor(palette.background);
 
     expect(background && relativeLuminance(background)).toBeLessThan(0.1);
+  });
+});
+
+describe("focusLeavesTooltipAnchor", () => {
+  type FakeNode = Node & { parent: FakeNode | null };
+
+  function node(parent: FakeNode | null = null): FakeNode {
+    const fake = {
+      parent,
+      contains(other: Node | null): boolean {
+        let current = other as FakeNode | null;
+        while (current !== null) {
+          if (current === fake) return true;
+          current = current.parent;
+        }
+        return false;
+      },
+    };
+    return fake as unknown as FakeNode;
+  }
+
+  it("leaves a hovered tooltip in place when focus moves between unrelated elements", () => {
+    const anchor = node();
+    const submenuPanel = node();
+    const submenuRow = node();
+
+    expect(focusLeavesTooltipAnchor(anchor, submenuPanel, submenuRow)).toBe(false);
+  });
+
+  it("hides when focus leaves the anchor for another element or the window", () => {
+    const anchor = node();
+    const child = node(anchor);
+    const elsewhere = node();
+
+    expect(focusLeavesTooltipAnchor(anchor, anchor, elsewhere)).toBe(true);
+    expect(focusLeavesTooltipAnchor(anchor, child, null)).toBe(true);
+  });
+
+  it("keeps the tooltip while focus moves inside the anchor", () => {
+    const anchor = node();
+    const first = node(anchor);
+    const second = node(anchor);
+
+    expect(focusLeavesTooltipAnchor(anchor, first, second)).toBe(false);
   });
 });

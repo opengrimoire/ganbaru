@@ -39,13 +39,13 @@ use ganbaru_collaboration::{
     checkpoint_grant_message, invitation_message, read_acceptance,
 };
 use ganbaru_contacts::TrustKind;
-use ganbaru_handoff::pairing::certificate_fingerprint;
 use ganbaru_sync_contracts::mailbox::{MailboxId, MailboxMessage, mailbox_owner_key};
 use ganbaru_sync_contracts::{
     AdminPublicKey, Capabilities, DeviceCertificate, DeviceKind, EncryptionKeyPair, PersonRemove,
     Proposal, ProposalRejection, ScopeKind, SignedProposal, sign_device_certificate,
     sign_device_proposal,
 };
+use ganbaru_sync_network::pairing::certificate_fingerprint;
 use std::collections::BTreeSet;
 
 const ALICE: &str = "device-alice";
@@ -329,7 +329,7 @@ impl Mailbox {
     }
 }
 
-/// One person with a coordinating desktop, a laptop linked to it that stays offline, and a
+/// One person with a coordinating desktop, a laptop enrolled with it that stays offline, and a
 /// mailbox. The link is what turns sync on for the vault; the laptop is enrolled only in the
 /// personal space, so no shared space waits on it.
 struct Person {
@@ -808,10 +808,15 @@ async fn join(
 ) -> Issued {
     let issued = enroll(inviter, bob, relay, capabilities).await;
     let id = issued.invitation.invitation.id;
+    bob.device.host.0.take_applied();
     settle_until(&inviter.alice, bob, "the join", || async {
         matches!(join_status(bob, &id).await, JoinStatus::Joined { .. })
     })
     .await;
+    assert!(
+        bob.device.host.0.take_applied().contains("projects"),
+        "open views are told the joined space's rows arrived"
+    );
     assert_eq!(bob.device.count("projects", "shared").await, 1);
     issued
 }
@@ -857,6 +862,15 @@ async fn purge_without_new_operations(
         join_status(bob, id).await,
         JoinStatus::Ended(JoinEnd::Removed)
     );
+}
+
+/// How many operations in `space` stay held on `device`.
+async fn held_operations(device: &Device, space: SpaceId) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sync_ops WHERE space_id = ? AND state = 'held'")
+        .bind(space.as_bytes().as_slice())
+        .fetch_one(&device.pool)
+        .await
+        .expect("read held operations")
 }
 
 fn capabilities(granted: &[Capabilities]) -> Capabilities {
@@ -926,7 +940,12 @@ fn two_people_join_edit_both_ways_and_a_removed_person_gets_nothing_new_and_purg
         .expect_err("a removed person's acceptance is refused");
         assert!(refused.contains("no access"), "{refused}");
         alice.device.add_task("shared", "task-after", 2).await;
+        bob.device.host.0.take_applied();
         purge_without_new_operations(&network, alice, &bob, (space, &id), "task-after").await;
+        assert!(
+            bob.device.host.0.take_applied().contains("projects"),
+            "open views are told the space's rows are gone"
+        );
         for _ in 0..2 {
             bob.device.pass().await;
             alice.device.pass().await;
@@ -1238,6 +1257,7 @@ fn after_a_space_close_device_keys_are_refused_and_the_joined_space_purges() {
             Entry::DeviceKey(ganbaru_sync_contracts::DeviceKey {
                 device_id: bob.id().to_string(),
                 encryption_key: encryption.public_key(),
+                admin_key: None,
             }),
         );
         // The anchor answers the proposal with the final rejection a closed log gives.
@@ -1409,7 +1429,8 @@ fn a_person_device_removal_takes_the_device_out_of_the_shared_space() {
 /// The owner narrows a member's access and the member removes himself through requested space
 /// proposals: each device's own pass signs the entry with its key and places it in the
 /// outbox, the anchor's pass sequences Alice's at once, and Bob's travels with his next
-/// exchange. Entries other than an access change or a removal are refused up front.
+/// exchange. Setting the member back to a level he held before applies again. Entries other
+/// than an access change or a removal are refused up front.
 #[test]
 fn requested_person_entries_reach_the_anchor_from_the_owner_and_from_a_member() {
     block_on(|| async {
@@ -1448,6 +1469,12 @@ fn requested_person_entries_reach_the_anchor_from_the_owner_and_from_a_member() 
             )
             .expect("request the access change");
         alice.device.pass().await;
+        assert_eq!(alice.access(space, &bob_key).await.capabilities, commenting);
+
+        // Levels Bob held before apply again, though the outbox still holds their first entries.
+        set_access(alice, space, bob_key, editing).await;
+        assert_eq!(alice.access(space, &bob_key).await.capabilities, editing);
+        set_access(alice, space, bob_key, commenting).await;
         assert_eq!(alice.access(space, &bob_key).await.capabilities, commenting);
 
         bob.device

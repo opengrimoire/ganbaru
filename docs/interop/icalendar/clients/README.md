@@ -1,6 +1,6 @@
 # Client compatibility
 
-Client notes record practical import and export behavior. They are dated observations, not standards rules. The [iCalendar overview](../README.md) and [conformance audit](../conformance/README.md) define Ganbaru's compatibility contract.
+Client notes record practical import and export behavior. They are dated observations, not standards rules. The [iCalendar overview](../README.md) and the [conformance audit](../conformance/README.md) define the compatibility contract of Ganbaru.
 
 ## Manual test status
 
@@ -18,7 +18,7 @@ Client notes record practical import and export behavior. They are dated observa
 
 ## Shared procedure
 
-Use disposable calendars and test accounts. Never begin with a user's primary calendar.
+Use disposable calendars and test accounts. Never start with the primary calendar of a user.
 
 1. Record the client, platform, visible version, test date, timezone, and locale.
 2. Create a disposable calendar.
@@ -32,7 +32,7 @@ Use disposable calendars and test accounts. Never begin with a user's primary ca
 
 ## Result record
 
-Each manual run should state:
+Each manual run records:
 
 - Client and platform
 - App, web, or server version when visible
@@ -45,21 +45,21 @@ Each manual run should state:
 - Semantic differences, dropped fields, warnings, and UI surprises
 - Raw fixture path and screenshots when retained
 
-Do not report byte-level differences as compatibility failures by themselves. Legal serializers can normalize ordering, case, escaping, and line folding.
+Do not report byte-level differences alone as compatibility failures. Legal serializers can normalize ordering, case, escaping, and line folding.
 
 ## Import expectations
 
 Files from every client go through the same standards-based import. Client documents list only deviations from this baseline.
 
-- Supported `VEVENT` data is projected; all-day `DTEND` is treated as exclusive.
-- Everything else accepted is preserved under the [preservation rule](../README.md#preservation-rule): client `X-*` fields, unsupported components such as `VTODO`, custom `VTIMEZONE` definitions, alarm fields beyond the basic projection, and organizer and attendee parameters.
+- Import projects supported `VEVENT` data and treats all-day `DTEND` as exclusive.
+- Import preserves all other accepted data under the [preservation rule](../README.md#preservation-rule): client `X-*` fields, unsupported components such as `VTODO`, custom `VTIMEZONE` definitions, alarm fields beyond the basic projection, and organizer and attendee parameters.
 - Scheduling metadata and attendee responses stay inert and read-only. See [scheduling boundary](../scheduling-boundary.md).
 - Attachments and URIs stay inert data until the user explicitly opens them.
 - Data a client omits from its export, such as alarms, is recorded as a client observation. It never becomes a Ganbaru rule.
 
 ## Shared priority set
 
-Every client should eventually receive at least:
+Every client eventually gets at least these tests:
 
 - Single-day and multi-day all-day events
 - Zoned, UTC, and floating timed events
@@ -73,7 +73,7 @@ Every client should eventually receive at least:
 
 ## Shared questions
 
-Every client run should answer:
+Every client run answers these questions:
 
 - Does the client keep unknown `X-*` properties through import and export?
 - Does it rewrite timezones or custom `VTIMEZONE` definitions?

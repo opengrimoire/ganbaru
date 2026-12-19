@@ -97,6 +97,9 @@ function currentIndex(): SharedScopeIndex {
   return state.phase === "ready" ? state.index : EMPTY_INDEX;
 }
 
+/** The roots before a read lands, one array so readers that compare by reference see no change until one does. */
+const NO_SHARED_SCOPES: readonly SharedScope[] = Object.freeze([]);
+
 /** The list the guard may trust: the last read, only while it landed and no later read failed after a change. */
 function trustedIndex(): SharedScopeIndex | null {
   return state.phase === "ready" && state.refreshError === null ? state.index : null;
@@ -107,7 +110,7 @@ export function getSharedScopes() {
   return {
     get state(): SharedScopesState { return state; },
     /** The roots of the last read that landed, empty until one lands. */
-    get roots(): readonly SharedScope[] { return state.phase === "ready" ? state.roots : []; },
+    get roots(): readonly SharedScope[] { return state.phase === "ready" ? state.roots : NO_SHARED_SCOPES; },
     start,
     retry,
     /** The badge of a row, or null for a private root. */

@@ -1,7 +1,7 @@
 <!--
   @component
   A provider's plan limits under a "Plan limits" label, one window per line, such as
-  `5h 93% left (resets 20:00)`, read from the newest limits this device observed or a linked
+  `5h 93% left (resets 20:00)`, read from the newest limits this device observed or an enrolled
   desktop shared. Renders nothing without an observation.
 -->
 <script lang="ts">

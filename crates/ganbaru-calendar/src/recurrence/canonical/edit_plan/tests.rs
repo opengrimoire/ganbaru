@@ -67,6 +67,7 @@ fn plan(
                 recurrence: &mut input.recurrence,
                 source_zone,
                 metadata_changed: input.metadata_changed,
+                ends_now: false,
             },
         )
         .unwrap()
@@ -330,6 +331,7 @@ fn unchanged_advanced_sets_round_trip_through_the_concrete_plan() {
                     recurrence: &mut RecurrenceIntent::Unchanged,
                     source_zone: "UTC",
                     metadata_changed: true,
+                    ends_now: false,
                 },
             )
             .unwrap();
@@ -657,6 +659,7 @@ fn new_rules_cannot_activate_malformed_override_geometry() {
                 recurrence: &mut RecurrenceIntent::Set("FREQ=DAILY;COUNT=3".into()),
                 source_zone: "UTC",
                 metadata_changed: false,
+                ends_now: false,
             },
         )
         .err()
@@ -682,6 +685,7 @@ fn collapse_requires_a_mutable_survivor_and_exhausted_history_cannot_create_new_
                     recurrence: &mut { recurrence },
                     source_zone: "UTC",
                     metadata_changed: true,
+                    ends_now: false,
                 },
             )
             .err()
@@ -710,6 +714,7 @@ fn requesting_a_series_scope_cannot_bypass_standalone_history_protection() {
                     recurrence: &mut RecurrenceIntent::Unchanged,
                     source_zone: "UTC",
                     metadata_changed: true,
+                    ends_now: false,
                 },
             )
             .err()
@@ -726,6 +731,7 @@ fn requesting_a_series_scope_cannot_bypass_standalone_history_protection() {
                     recurrence: &mut RecurrenceIntent::Unchanged,
                     source_zone: "UTC",
                     metadata_changed: true,
+                    ends_now: false,
                 },
             )
             .unwrap();

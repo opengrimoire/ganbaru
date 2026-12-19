@@ -6,6 +6,7 @@
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { untrack, type Snippet } from "svelte";
   import { databaseResource, notesDatabaseSession } from "$lib/notes/database/session.svelte";
+  import NotesDatabasePeopleCell from "./NotesDatabasePeopleCell.svelte";
   import NotesDatabasePropertyValue from "./NotesDatabasePropertyValue.svelte";
   import CollectionSettings from "$lib/components/collections/CollectionSettings.svelte";
   import { COLLECTION_VIEW_SETTINGS_PANEL_WIDTH } from "$lib/components/collections/collection-panel-width";
@@ -444,7 +445,11 @@
                   </button>
                   </CollectionCell>
                   {#each visibleColumns as column (column.id)}
-                    <CollectionCell data-collection-secondary><NotesDatabasePropertyValue {row} {column} /></CollectionCell>
+                    {#if column.type === "people"}
+                      <CollectionCell data-collection-secondary><div class="relative h-8 w-full min-w-0"><NotesDatabasePeopleCell {row} {column} disabled={rowsReadOnly || mutating} onSaved={async () => { await loadList(); }} /></div></CollectionCell>
+                    {:else}
+                      <CollectionCell data-collection-secondary><NotesDatabasePropertyValue {row} {column} /></CollectionCell>
+                    {/if}
                   {/each}
                   <CollectionMenu iconOnly kind="actions" label={t("notes.databaseTableRowActions")}>
                     <div class="grid gap-0">

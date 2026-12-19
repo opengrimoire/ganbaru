@@ -38,6 +38,7 @@ pub(crate) mod notion_api_import;
 mod page_cover_assets;
 mod page_icon_assets;
 pub(crate) mod people;
+pub(crate) mod people_property;
 pub(crate) mod project_history;
 #[cfg(desktop)]
 pub mod working_markdown;
@@ -59,7 +60,7 @@ pub use page_icon_assets::*;
 pub use project_history::*;
 
 #[cfg(desktop)]
-use crate::native_dialogs::on_dialog_thread;
+use crate::native_dialogs::on_file_dialog_thread;
 use guard::{Item, NoteWrite};
 
 /// Commit one bounded editor operation with its durable retry receipt.
@@ -136,6 +137,20 @@ async fn require_permanent_delete(pool: &SqlitePool, page_id: &str) -> Result<()
     guard::require(pool, &rows, NoteWrite::Placement).await
 }
 
+/// Refuses deleting `project_id` unless this person may place every page that goes with it, so
+/// a page shared on its own inside the project is checked against its own space.
+pub(crate) async fn require_project_delete(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<(), String> {
+    let rows: Vec<Item> = writes::project_delete_cascade(pool, project_id)
+        .await?
+        .iter()
+        .map(|id| Item::page(id))
+        .collect();
+    guard::require(pool, &rows, NoteWrite::Placement).await
+}
+
 /// Every row a trash or restore of each root changes, the roots included, so a shared page,
 /// block, database, or data source nested under a personal one is checked against its own
 /// space.
@@ -191,6 +206,17 @@ pub async fn notes_load_workspace_shell<R: Runtime>(
 ) -> Result<NoteWorkspaceShellDto, String> {
     let pool = connect_notes(app, db_url).await?;
     workspace_shell::load_workspace_shell(&pool, request).await
+}
+
+/// How many Notes pages a person loses when a project is deleted, for the warning before it.
+#[tauri::command]
+pub async fn notes_count_project_pages<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    project_id: String,
+) -> Result<i64, String> {
+    let pool = connect_notes(app, db_url).await?;
+    writes::count_project_pages(&pool, &project_id).await
 }
 
 #[tauri::command]
@@ -335,6 +361,17 @@ pub async fn notes_page_location<R: Runtime>(
 ) -> Result<Vec<String>, String> {
     let pool = connect_notes(app, db_url).await?;
     reads::page_location(&pool, &page_id).await
+}
+
+/// The project a page belongs to through its ancestors, or none for a page outside every project.
+#[tauri::command]
+pub async fn notes_page_project<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+    page_id: String,
+) -> Result<Option<String>, String> {
+    let pool = connect_notes(app, db_url).await?;
+    reads::page_project_id(&pool, &page_id).await
 }
 
 /// The shared roots of the space a page lives in, empty for a page of the personal space.
@@ -965,6 +1002,39 @@ pub async fn notes_list_pending_mention_notifications<R: Runtime>(
     mention_notifications::list_pending(&pool).await
 }
 
+/// How many days back [`notes_list_recent_mentions`] reads, the window Chat notices use.
+const RECENT_MENTION_WINDOW_DAYS: i64 = 7;
+
+/// Lists the recent mentions of the local person that other people wrote in Notes, newest first,
+/// leaving out people the vault blocked and naming each author as a contact or as a member of a
+/// shared space.
+#[tauri::command]
+pub async fn notes_list_recent_mentions<R: Runtime>(
+    app: AppHandle<R>,
+    db_url: String,
+) -> Result<Vec<mention_notifications::RecentPersonMention>, String> {
+    let pool = connect_notes(app, db_url).await?;
+    recent_mentions(&pool).await
+}
+
+/// The recent mentions of the local person that other people wrote in Notes, newest first, as
+/// [`notes_list_recent_mentions`] lists them.
+pub(crate) async fn recent_mentions(
+    pool: &sqlx::SqlitePool,
+) -> Result<Vec<mention_notifications::RecentPersonMention>, String> {
+    let since = (chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        - chrono::Duration::days(RECENT_MENTION_WINDOW_DAYS))
+    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let blocked = crate::contacts::store::blocked_keys(pool).await?;
+    let mut mentions = mention_notifications::list_recent_person_mentions(pool, &since).await?;
+    mentions.retain(|mention| !blocked.contains(&mention.author.to_text()));
+    for mention in &mut mentions {
+        mention.author_name =
+            crate::contacts::store::known_person_name(pool, &mention.author).await?;
+    }
+    Ok(mentions)
+}
+
 #[tauri::command]
 pub async fn notes_mark_mention_notifications_delivered<R: Runtime>(
     app: AppHandle<R>,
@@ -1240,6 +1310,8 @@ pub async fn notes_create_data_source_row_page<R: Runtime>(
     let pool = connect_notes(app, db_url).await?;
     let source = [Item::data_source(&data_source_id)];
     guard::require(&pool, &source, NoteWrite::Content).await?;
+    people_property::require_nameable_new_row(&pool, &data_source_id, request.properties.as_ref())
+        .await?;
     let value =
         data_sources::rows::create_data_source_row_page(&pool, &data_source_id, request).await?;
     project_history::mutation_result(&pool, value).await

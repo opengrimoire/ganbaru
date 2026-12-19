@@ -2,10 +2,10 @@
 
 use super::dial_report::{CoordinatorDialReport, coordinator_dial_report};
 use super::status::{DegradedReasons, SyncConnectionView, SyncDegradedReason, SyncRole};
-use ganbaru_handoff::pairing::PairingManager;
+use ganbaru_sync_network::pairing::PairingManager;
 
 /// What the latest dial of this device's coordinator found, or `None` on a hub or before the
-/// device is linked.
+/// device is enrolled.
 pub fn dial_report(role: SyncRole, pairing: &PairingManager) -> Option<CoordinatorDialReport> {
     if role != SyncRole::Client {
         return None;

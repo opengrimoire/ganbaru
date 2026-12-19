@@ -24,7 +24,7 @@
   } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { floatPanel } from "$lib/components/contacts/float-panel";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import { requestConfirmation } from "$lib/components/ui/confirmation.svelte";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -270,11 +270,9 @@
 {/snippet}
 
 {#if mobileLayout}
-  <ProjectPickerMobileDialog label={t("chat.channelNotes.title")} closeLabel={t("chat.channelNotes.close")} {onClose}>
-    <div class="surface-floating flex h-full min-h-0 flex-col overflow-hidden rounded-2xl" data-floating-root data-chat-channel-notes-panel>
-      {@render content(true)}
-    </div>
-  </ProjectPickerMobileDialog>
+  <BottomSheet label={t("chat.channelNotes.title")} {onClose} rootAttributes={{ "data-floating-root": true, "data-chat-channel-notes-panel": true }}>
+    {@render content(true)}
+  </BottomSheet>
 {:else if anchor}
   <div
     class="surface-floating fixed z-80 flex flex-col overflow-hidden outline-none"

@@ -10,14 +10,14 @@ use super::host::{AppHost, SyncHost};
 use super::server::{SyncServerAdded, SyncServerError, admin_context};
 use super::server_join::open;
 use super::service::{AuthorityAction, SyncRuntime};
-use crate::vault::handoff::pairing::{PairingManager, PinnedCharter, random_token};
-use crate::vault::handoff::protocol::encode_sync_charter;
-use crate::vault::handoff::snapshot::{archive_active_vault, bundle_metadata};
+use crate::sync::lan::pairing::{PairingManager, PinnedCharter, random_token};
+use crate::sync::lan::protocol::encode_sync_charter;
+use crate::sync::lan::snapshot::{archive_active_vault, bundle_metadata};
 use crate::vault::quiescence::begin_snapshot_quiescence;
-use ganbaru_handoff::protocol::anchor::{AnchorSetupCode, AnchorSpace};
 use ganbaru_sync::{AuthorizationView, Engine, EnrolledDevice, local};
 use ganbaru_sync_contracts::authorization::Server;
 use ganbaru_sync_contracts::{DeviceKind, DeviceRole};
+use ganbaru_sync_network::protocol::anchor::{AnchorSetupCode, AnchorSpace};
 use ganbaru_sync_replica::service::ServerEnrollment;
 use std::path::Path;
 use std::time::Duration;
@@ -124,7 +124,7 @@ struct SnapshotUpload<'a> {
     take_anchor: bool,
 }
 
-/// Prepares a snapshot of the active vault as a linking device would receive it and uploads it.
+/// Prepares a snapshot of the active vault as a enrolling device would receive it and uploads it.
 async fn upload_snapshot<R: Runtime>(
     app: &AppHandle<R>,
     code: &AnchorSetupCode,
@@ -213,8 +213,8 @@ fn ensure_same_space(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ganbaru_handoff::protocol::encode_sync_admin_key;
     use ganbaru_sync_contracts::{AdminKeyPair, AdminPublicKey};
+    use ganbaru_sync_network::protocol::encode_sync_admin_key;
 
     fn admin(seed: u8) -> AdminPublicKey {
         AdminKeyPair::from_seed(&[seed; 32]).unwrap().public_key()

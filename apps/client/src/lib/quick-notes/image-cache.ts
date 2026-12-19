@@ -41,7 +41,7 @@ export interface QuickNoteImageCache {
   ): () => void;
   /** The original file, for copying. */
   blob(image: QuickNoteImage): Promise<Blob>;
-  /** Reads failed images that are still shown again, for example after a linked device sent their files. */
+  /** Reads failed images that are still shown again, for example after an enrolled device sent their files. */
   retryFailed(): void;
 }
 

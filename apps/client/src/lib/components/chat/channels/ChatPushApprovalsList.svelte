@@ -7,7 +7,7 @@
 
   /**
    * A channel's standing push approvals, which a person makes by choosing not to be asked again on a push
-   * request. Revoking one makes the next matching push ask again on every linked device; `onChanged` rereads
+   * request. Revoking one makes the next matching push ask again on every enrolled device; `onChanged` rereads
    * the channel settings that carry the list.
    */
   let {

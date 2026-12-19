@@ -3,11 +3,54 @@ use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 pub(crate) const SEARCH_SCHEMA_VERSION: i64 = 1;
 pub(crate) const SEARCH_FINGERPRINT: &str =
-    "music-search-v1-title-artist-album-sources-paths-signals-playlists";
+    "music-search-v1-title-artist-album-sources-paths-signals-playlist-names";
 
-fn push_projection(builder: &mut QueryBuilder<Sqlite>) {
+/// The catalog items whose search rows a refresh replaces.
+#[derive(Clone, Copy)]
+enum ItemScope<'a> {
+    /// Every item of the catalog.
+    Catalog,
+    /// These item ids, which may name items that are gone.
+    Items(&'a [String]),
+    /// The members of one playlist.
+    Playlist(&'a str),
+}
+
+/// Adds a `WHERE` clause that keeps the rows whose `column` names an item in `scope`.
+fn push_scope(builder: &mut QueryBuilder<Sqlite>, column: &'static str, scope: ItemScope<'_>) {
+    match scope {
+        ItemScope::Catalog => {}
+        ItemScope::Items(item_ids) => {
+            builder.push(" WHERE ").push(column).push(" IN (");
+            let mut separated = builder.separated(", ");
+            for item_id in item_ids {
+                separated.push_bind(item_id.clone());
+            }
+            builder.push(")");
+        }
+        ItemScope::Playlist(playlist_id) => {
+            builder
+                .push(" WHERE ")
+                .push(column)
+                .push(
+                    " IN (
+                        SELECT item_id FROM music_playlist_memberships WHERE playlist_id = ",
+                )
+                .push_bind(playlist_id.to_string())
+                .push(")");
+        }
+    }
+}
+
+/// Adds the statement that writes the search row of each item that has an entry in
+/// `music_search_rows`.
+fn push_row_insert(builder: &mut QueryBuilder<Sqlite>) {
     builder.push(
-        "SELECT item.id,
+        "INSERT INTO music_search_fts
+            (rowid, item_id, title, artist, album, source_collections, relative_paths, signals,
+             playlist_metadata)
+         SELECT entry.search_rowid,
+            item.id,
             COALESCE(item.title_override, item.original_title),
             COALESCE(item.artist_override, item.original_artist),
             COALESCE(item.album_override, item.original_album),
@@ -38,20 +81,50 @@ fn push_projection(builder: &mut QueryBuilder<Sqlite>) {
             ), ''),
             COALESCE((
                 SELECT group_concat(metadata, ' ') FROM (
-                    SELECT playlist.name || ' ' ||
-                           COALESCE((
-                               SELECT group_concat(intended_use, ' ')
-                               FROM music_playlist_intended_uses AS intended
-                               WHERE intended.playlist_id = playlist.id
-                           ), '') AS metadata
+                    SELECT playlist.name AS metadata
                     FROM music_playlist_memberships AS membership
                     JOIN music_playlists AS playlist ON playlist.id = membership.playlist_id
                     WHERE membership.item_id = item.id
                     ORDER BY playlist.name COLLATE NOCASE, playlist.id
                 )
             ), '')
-         FROM music_library_items AS item",
+         FROM music_library_items AS item
+         JOIN music_search_rows AS entry ON entry.item_id = item.id",
     );
+}
+
+/// Replaces the search rows of the items in `scope`. `music_search_rows` names the row of each
+/// item, so no statement looks an item up by its unindexed column in the full-text table.
+async fn replace_rows(conn: &mut SqliteConnection, scope: ItemScope<'_>) -> MusicLibraryResult<()> {
+    let mut remove_rows = QueryBuilder::<Sqlite>::new("DELETE FROM music_search_fts");
+    if !matches!(scope, ItemScope::Catalog) {
+        remove_rows.push(" WHERE rowid IN (SELECT search_rowid FROM music_search_rows");
+        push_scope(&mut remove_rows, "item_id", scope);
+        remove_rows.push(")");
+    }
+    let mut remove_entries = QueryBuilder::<Sqlite>::new("DELETE FROM music_search_rows");
+    push_scope(&mut remove_entries, "item_id", scope);
+    let mut add_entries = QueryBuilder::<Sqlite>::new(
+        "INSERT INTO music_search_rows (item_id) SELECT id FROM music_library_items",
+    );
+    push_scope(&mut add_entries, "id", scope);
+    let mut add_rows = QueryBuilder::<Sqlite>::new("");
+    push_row_insert(&mut add_rows);
+    push_scope(&mut add_rows, "item.id", scope);
+
+    for (action, mut statement) in [
+        ("remove stale music search rows", remove_rows),
+        ("remove stale music search entries", remove_entries),
+        ("add music search entries", add_entries),
+        ("add music search rows", add_rows),
+    ] {
+        statement
+            .build()
+            .execute(&mut *conn)
+            .await
+            .map_err(|error| MusicLibraryError::database(action, error))?;
+    }
+    Ok(())
 }
 
 async fn replace_index_state(
@@ -89,20 +162,7 @@ pub async fn rebuild(
         .begin()
         .await
         .map_err(|error| MusicLibraryError::database("begin music search rebuild", error))?;
-    sqlx::query("DELETE FROM music_search_fts")
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("clear music search index", error))?;
-    let mut insert = QueryBuilder::<Sqlite>::new(
-        "INSERT INTO music_search_fts
-            (item_id, title, artist, album, source_collections, relative_paths, signals, playlist_metadata) ",
-    );
-    push_projection(&mut insert);
-    insert
-        .build()
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("rebuild music search index", error))?;
+    replace_rows(&mut transaction, ItemScope::Catalog).await?;
     replace_index_state(&mut transaction, rebuilt_at_ms).await?;
     let indexed_item_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM music_search_fts")
         .fetch_one(&mut *transaction)
@@ -170,67 +230,14 @@ pub(crate) async fn refresh_items_on(
     if item_ids.is_empty() {
         return Ok(());
     }
-    let mut delete = QueryBuilder::<Sqlite>::new("DELETE FROM music_search_fts WHERE item_id IN (");
-    let mut separated = delete.separated(", ");
-    for item_id in item_ids {
-        separated.push_bind(item_id);
-    }
-    separated.push_unseparated(")");
-    delete
-        .build()
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| MusicLibraryError::database("remove stale music search rows", error))?;
-    let mut insert = QueryBuilder::<Sqlite>::new(
-        "INSERT INTO music_search_fts
-            (item_id, title, artist, album, source_collections, relative_paths, signals, playlist_metadata) ",
-    );
-    push_projection(&mut insert);
-    insert.push(" WHERE item.id IN (");
-    let mut separated = insert.separated(", ");
-    for item_id in item_ids {
-        separated.push_bind(item_id);
-    }
-    separated.push_unseparated(")");
-    insert
-        .build()
-        .execute(&mut *conn)
-        .await
-        .map_err(|error| MusicLibraryError::database("refresh music search rows", error))?;
-    Ok(())
+    replace_rows(conn, ItemScope::Items(item_ids)).await
 }
 
 pub(crate) async fn refresh_playlist(
     transaction: &mut Transaction<'_, Sqlite>,
     playlist_id: &str,
 ) -> MusicLibraryResult<()> {
-    sqlx::query(
-        "DELETE FROM music_search_fts
-         WHERE item_id IN (
-            SELECT item_id FROM music_playlist_memberships WHERE playlist_id = ?
-         )",
-    )
-    .bind(playlist_id)
-    .execute(&mut **transaction)
-    .await
-    .map_err(|error| MusicLibraryError::database("remove stale playlist search rows", error))?;
-    let mut insert = QueryBuilder::<Sqlite>::new(
-        "INSERT INTO music_search_fts
-            (item_id, title, artist, album, source_collections, relative_paths, signals, playlist_metadata) ",
-    );
-    push_projection(&mut insert);
-    insert.push(
-        " WHERE item.id IN (
-            SELECT item_id FROM music_playlist_memberships WHERE playlist_id = ",
-    );
-    insert.push_bind(playlist_id.to_string());
-    insert.push(")");
-    insert
-        .build()
-        .execute(&mut **transaction)
-        .await
-        .map_err(|error| MusicLibraryError::database("refresh playlist search rows", error))?;
-    Ok(())
+    replace_rows(transaction, ItemScope::Playlist(playlist_id)).await
 }
 
 pub(crate) fn match_expression(value: &str) -> Option<String> {

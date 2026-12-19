@@ -34,26 +34,7 @@ pub(crate) async fn pick_images(
             "Image picker title is invalid",
         ));
     }
-    let (sender, mut receiver) = tauri::async_runtime::channel(1);
-    app.dialog()
-        .file()
-        .set_title(title)
-        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
-        .pick_files(move |selection| {
-            let result = selection
-                .unwrap_or_default()
-                .into_iter()
-                .map(dialog_path)
-                .collect::<ChatResult<Vec<_>>>();
-            let _ = sender.try_send(result);
-        });
-    let selected = receiver.recv().await.ok_or_else(|| {
-        ChatError::new(
-            ChatErrorCode::Internal,
-            "Image picker did not respond",
-            true,
-        )
-    })??;
+    let selected = pick_image_paths(&app, title).await?;
     if selected.len() > request.attachment_ids.len() {
         return Err(ChatError::validation(
             "images",
@@ -107,6 +88,35 @@ pub(crate) async fn pick_images(
         );
     }
     Ok(imported)
+}
+
+/// Shows the native image picker and returns the picked local paths. Canceling, or another
+/// native file dialog already being open, returns an empty pick.
+async fn pick_image_paths(app: &tauri::AppHandle, title: &str) -> ChatResult<Vec<PathBuf>> {
+    let Some(claim) = crate::native_dialogs::claim_file_dialog() else {
+        return Ok(Vec::new());
+    };
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    app.dialog()
+        .file()
+        .set_title(title)
+        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+        .pick_files(move |selection| {
+            drop(claim);
+            let result = selection
+                .unwrap_or_default()
+                .into_iter()
+                .map(dialog_path)
+                .collect::<ChatResult<Vec<_>>>();
+            let _ = sender.try_send(result);
+        });
+    receiver.recv().await.ok_or_else(|| {
+        ChatError::new(
+            ChatErrorCode::Internal,
+            "Image picker did not respond",
+            true,
+        )
+    })?
 }
 
 fn dialog_path(value: FilePath) -> ChatResult<PathBuf> {

@@ -5,7 +5,7 @@ import type { AccessRead } from "$lib/components/sharing/access-read";
 export type ProjectEditNotice = "view_only" | "tasks_only";
 
 /**
- * What the viewer may change in a project, as the native write guard checks it: tasks, tags, checklists, assignees,
+ * What the viewer may change in a project, as the native write guard checks it: tasks, tags, checklists, assignees, reviewers,
  * dependencies, and field values need `edit_tasks`; the project itself, its sections, statuses, priorities, fields,
  * folders, and views need `manage_space`. Reminders are personal values a shared or pending project holds only empty,
  * whoever edits.

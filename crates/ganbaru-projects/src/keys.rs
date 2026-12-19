@@ -13,8 +13,10 @@ pub const PRIORITY_KEY_PREFIX: &str = "project-priority";
 pub const DEPENDENCY_KEY_PREFIX: &str = "dependency";
 /// Prefix of task tag link keys, over the task and tag.
 pub const TASK_TAG_KEY_PREFIX: &str = "task-tag";
-/// Prefix of task assignee keys, over the task and person id.
-pub const TASK_ASSIGNEE_KEY_PREFIX: &str = "task-assignee";
+/// Prefix of task person keys, over the task, role, and person id.
+pub const TASK_PERSON_KEY_PREFIX: &str = "task-person";
+/// Prefix of project agent keys, over the project and agent participant id.
+pub const PROJECT_AGENT_KEY_PREFIX: &str = "project-agent";
 /// Prefix of custom field value keys, over the task and field.
 pub const CUSTOM_FIELD_VALUE_KEY_PREFIX: &str = "custom-field-value";
 /// Prefix of view preference keys, over the view and preference key.
@@ -66,9 +68,14 @@ pub fn task_tag_key(task_id: &str, tag_id: &str) -> Result<String, String> {
     key(TASK_TAG_KEY_PREFIX, &[task_id, tag_id])
 }
 
-/// Key of a task assignee.
-pub fn task_assignee_key(task_id: &str, person_id: &str) -> Result<String, String> {
-    key(TASK_ASSIGNEE_KEY_PREFIX, &[task_id, person_id])
+/// Key of a participant, a person or an agent, in `role` on a task.
+pub fn task_person_key(task_id: &str, role: &str, participant_id: &str) -> Result<String, String> {
+    key(TASK_PERSON_KEY_PREFIX, &[task_id, role, participant_id])
+}
+
+/// Key of an agent added to a project.
+pub fn project_agent_key(project_id: &str, agent_id: &str) -> Result<String, String> {
+    key(PROJECT_AGENT_KEY_PREFIX, &[project_id, agent_id])
 }
 
 /// Key of a custom field value.
@@ -144,8 +151,12 @@ mod tests {
         );
         assert_eq!(super::TASK_TAG_KEY_PREFIX, projects::TASK_TAG_KEY_PREFIX);
         assert_eq!(
-            super::TASK_ASSIGNEE_KEY_PREFIX,
-            projects::TASK_ASSIGNEE_KEY_PREFIX
+            super::TASK_PERSON_KEY_PREFIX,
+            projects::TASK_PERSON_KEY_PREFIX
+        );
+        assert_eq!(
+            super::PROJECT_AGENT_KEY_PREFIX,
+            projects::PROJECT_AGENT_KEY_PREFIX
         );
         assert_eq!(
             super::CUSTOM_FIELD_VALUE_KEY_PREFIX,

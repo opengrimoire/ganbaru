@@ -2,7 +2,7 @@
   import NotesLoadingSkeleton from "./NotesLoadingSkeleton.svelte";
   import NotesBlockEditConflicts from "./conflicts/NotesBlockEditConflicts.svelte";
   import NotesPageFieldConflicts from "./conflicts/NotesPageFieldConflicts.svelte";
-  import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import {
     beginLazyComponentLoad,
     rejectLazyComponentLoad,
@@ -10,6 +10,7 @@
     type LazyComponentLoadState,
   } from "$lib/lazy-component-loader";
   import Archive from "@lucide/svelte/icons/archive";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Copy from "@lucide/svelte/icons/copy";
   import Download from "@lucide/svelte/icons/download";
   import FolderInput from "@lucide/svelte/icons/folder-input";
@@ -97,9 +98,9 @@
   import type { NotesEditorStore } from "$lib/stores/notes/editor-session.svelte";
   import { provideNotesEditor, provideNotesPageAccess } from "./editor-context";
   import { notesReadOnlyFence } from "./read-only-fence";
-  import { getNotesPageSharedRoots } from "$lib/api/notes";
+  import { getNotesPageRoots } from "$lib/stores/notes-page-roots.svelte";
   import { getSharedScopes } from "$lib/stores/shared-scopes.svelte";
-  import { notesPageAccess, type NotesPageRootsState } from "$lib/notes/pages/page-access";
+  import { notesPageAccess, notesPageKnownRoots } from "$lib/notes/pages/page-access";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { cn } from "$lib/utils";
   import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
@@ -109,11 +110,13 @@
   import NotesBlockList from "$lib/components/notes/blocks/NotesBlockList.svelte";
   import NotesPageIcon from "$lib/components/notes/pages/NotesPageIcon.svelte";
   import NotesPeekModeIcon from "$lib/components/notes/pages/NotesPeekModeIcon.svelte";
+  import ActionSheet from "$lib/components/ui/ActionSheet.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { LocalizedError } from "$lib/i18n/user-errors";
   import { notesFailure, type NotesFailure } from "$lib/notes/failure";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import {
     loadNotesEditorPanel,
     readNotesEditorPanel,
@@ -188,8 +191,9 @@
   /** Page-scoped like the inline comment focus, so a reveal never lands on the next page. */
   let discussionsFocus = $state<(NotesDiscussionsPanelFocus & { pageId: string }) | null>(null);
   let pageMenuOpen = $state(false);
-  let moveMenuOpen = $state(false);
-  let folderMoveMenuOpen = $state(false);
+  type MoveStep = "page" | "folder";
+  /** Which destination list shows: inside the desktop page menu, or in place of the rows of the phone sheet. */
+  let moveStep = $state<MoveStep | null>(null);
   let activityPanelOpen = $state(false);
   let activityButton: HTMLButtonElement | null = $state(null);
   let pageMenuButton: HTMLButtonElement | null = $state(null);
@@ -211,6 +215,8 @@
   >>>({});
   let blockScrollViewport: HTMLDivElement | null = $state(null);
   let activityNowMs = $state(Date.now());
+  /** Whether the pane is on screen; a kept hidden pane runs no timers and takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   let activityPanelHideTimer: number | null = null;
   let lastTitlePageId = "";
   let lastPanelPresencePageId = "";
@@ -220,35 +226,34 @@
 
   const sharedScopes = getSharedScopes();
   sharedScopes.start();
-  let pageRoots = $state.raw<NotesPageRootsState | null>(null);
-  let pageRootsToken = 0;
+  const pageRoots = getNotesPageRoots();
+  const pageRootsRead = $derived(page ? pageRoots.read(page.id) : null);
+  /** The shared roots list the page's roots were last read against, so a change of it rereads them. */
+  let readAgainstScopeRoots: unknown = undefined;
 
-  /**
-   * Reads the shared roots of `pageId`'s space under a new token. A refresh for the page already shown keeps its last
-   * answer until the new one lands, so a change elsewhere does not flash the page read-only.
-   */
-  function readPageRoots(pageId: string): void {
-    pageRootsToken += 1;
-    const token = pageRootsToken;
-    if (pageRoots?.pageId !== pageId || pageRoots.phase !== "ready") pageRoots = { phase: "loading", pageId, token };
-    void getNotesPageSharedRoots(pageId).then(
-      (roots) => {
-        if (token === pageRootsToken) pageRoots = { phase: "ready", pageId, roots };
-      },
-      (error: unknown) => {
-        if (token === pageRootsToken) pageRoots = { phase: "failed", pageId, failure: notesFailure(error, t("notes.pageAccessReadFailed")) };
-      },
-    );
-  }
+  $effect(() => {
+    const pageId = page?.id;
+    if (pageId) return pageRoots.retain(pageId);
+  });
 
   $effect(() => {
     const pageId = page?.id;
     // A share, join, or change of access elsewhere can move the page into or out of a shared space.
-    void sharedScopes.roots;
-    if (pageId) untrack(() => readPageRoots(pageId));
+    const scopeRoots = sharedScopes.roots;
+    if (!pageId) return;
+    untrack(() => {
+      const scopesChanged = readAgainstScopeRoots !== undefined && readAgainstScopeRoots !== scopeRoots;
+      readAgainstScopeRoots = scopeRoots;
+      if (!scopesChanged) {
+        pageRoots.ensure(pageId);
+        return;
+      }
+      pageRoots.dropUnshown();
+      pageRoots.refresh(pageId);
+    });
   });
   const pageAccess = $derived(page
-    ? notesPageAccess(pageRoots, page.id, (chain, capability) => sharedScopes.can(chain, capability))
+    ? notesPageAccess(pageRootsRead, (chain, capability) => sharedScopes.can(chain, capability))
     : { edit: false, comment: false });
   provideNotesPageAccess(() => pageAccess);
   const fieldConflictCount = $derived((notesConflicts.read(page?.id)?.conflicts.length ?? 0) + notesConflicts.settled(page?.id).length);
@@ -446,7 +451,7 @@
     } else if (activePanel === "suggestions") {
       requestEditorPanel("suggestions");
     }
-    if (moveMenuOpen || folderMoveMenuOpen) requestEditorPanel("destination-picker");
+    if (moveStep) requestEditorPanel("destination-picker");
     if (coverMenuOpen) requestEditorPanel("cover-menu");
     if (page?.cover) requestEditorPanel("page-cover");
     if (page?.parent.type === "data_source_id") requestEditorPanel("row-properties");
@@ -486,8 +491,7 @@
     const discussionRequest = untrack(() => notes.discussionRequest);
     if (discussionRequest.pageId !== page.id) notes.completeDiscussionRequest(discussionRequest.requestId);
     pageMenuOpen = false;
-    moveMenuOpen = false;
-    folderMoveMenuOpen = false;
+    moveStep = null;
     activityPanelOpen = false;
     coverMenuOpen = false;
     pageHistoryModalOpen = false;
@@ -664,7 +668,9 @@
     });
   });
 
-  onMount(() => {
+  // Relative activity times refresh only while the pane is on screen, and once more when it comes back.
+  $effect(() => {
+    if (!paneShown()) return;
     activityNowMs = Date.now();
     const intervalId = window.setInterval(() => {
       activityNowMs = Date.now();
@@ -768,29 +774,6 @@
   }
 
   $effect(() => {
-    if (!mobileLayout || !pageMenuOpen) return;
-    return mobileBackStack.activate({ handle: closePageMenu });
-  });
-
-  $effect(() => {
-    if (!mobileLayout || !moveMenuOpen) return;
-    return mobileBackStack.activate({
-      handle: () => {
-        moveMenuOpen = false;
-      },
-    });
-  });
-
-  $effect(() => {
-    if (!mobileLayout || !folderMoveMenuOpen) return;
-    return mobileBackStack.activate({
-      handle: () => {
-        folderMoveMenuOpen = false;
-      },
-    });
-  });
-
-  $effect(() => {
     if (!mobileLayout || !activePanel) return;
     return mobileBackStack.activate({ handle: closeActionPanel });
   });
@@ -825,8 +808,7 @@
       }
     }
     pageMenuOpen = false;
-    moveMenuOpen = false;
-    folderMoveMenuOpen = false;
+    moveStep = null;
   }
 
   function openPageHistory(): void {
@@ -838,13 +820,28 @@
     });
     activePanel = null;
     pageMenuOpen = false;
-    moveMenuOpen = false;
+    moveStep = null;
   }
 
   function closePageMenu(): void {
     pageMenuOpen = false;
-    moveMenuOpen = false;
-    folderMoveMenuOpen = false;
+    moveStep = null;
+  }
+
+  function moveStepTitle(step: MoveStep): string {
+    return step === "page" ? t("notes.movePageTo") : t("notes.movePageToFolder");
+  }
+
+  function toggleMoveStep(step: MoveStep): void {
+    moveStep = moveStep === step ? null : step;
+    if (!moveStep) return;
+    void notes.ensureOptionalSubsystem("destinations").catch((error) => {
+      console.error("load notes move destinations failed", error);
+    });
+  }
+
+  function closeMoveStep(): void {
+    moveStep = null;
   }
 
   function closeActionPanel(): void {
@@ -954,7 +951,7 @@
   });
 
   $effect(() => {
-    if (!coverPosition) return;
+    if (!coverPosition || !paneShown()) return;
     const handleEscape = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -1396,7 +1393,7 @@
         </button>
         <div
           class="relative"
-          use:dismissOnOutside={{ enabled: pageMenuOpen, onDismiss: closePageMenu }}
+          use:dismissOnOutside={{ enabled: pageMenuOpen && !mobileLayout, onDismiss: closePageMenu }}
         >
           <button
             bind:this={pageMenuButton}
@@ -1409,15 +1406,156 @@
               pageMenuOpen = !pageMenuOpen;
               closeActionPanel();
               if (pageMenuOpen) coverMenuOpen = false;
-              if (!pageMenuOpen) {
-                moveMenuOpen = false;
-                folderMoveMenuOpen = false;
-              }
+              if (!pageMenuOpen) moveStep = null;
             }}
           >
             <MoreHorizontal class="size-4" strokeWidth={noteActionIconStrokeWidth} />
           </button>
-          {#if pageMenuOpen}
+          {#snippet pageMenuRows()}
+            {#if mobileLayout}
+              <button class={menuItemClass()} type="button" role="menuitem" aria-haspopup="dialog" onclick={() => {
+                openIconPicker("action", pageMenuButton);
+                closePageMenu();
+              }}>
+                <SmilePlus class="size-4" strokeWidth={noteActionIconStrokeWidth} />
+                <span>{page.icon ? t("notes.changePageIcon") : t("notes.addPageIcon")}</span>
+              </button>
+              <button class={menuItemClass()} type="button" role="menuitem" aria-haspopup="dialog" disabled={coverPosition !== null} onclick={() => {
+                if (pageMenuButton) openCoverMenu(pageMenuButton);
+              }}>
+                <ImagePlus class="size-4" strokeWidth={noteActionIconStrokeWidth} />
+                <span>{page.cover ? t("notes.changePageCover") : t("notes.addPageCover")}</span>
+              </button>
+              <button class={menuItemClass()} type="button" role="menuitem" onclick={revealInlineComments}>
+                <MessageSquare class="size-4" strokeWidth={noteActionIconStrokeWidth} />
+                <span>{t("notes.addComment")}</span>
+              </button>
+              <div class="menu-separator" role="separator"></div>
+            {/if}
+            <button class={menuItemClass()} type="button" role="menuitem" onclick={() => focusTitleInput()}>
+              <Pencil class="size-4" />
+              <span>{t("notes.renamePage")}</span>
+            </button>
+            <button class={menuItemClass()} type="button" role="menuitem" onclick={duplicateCurrentPage}>
+              <Copy class="size-4" />
+              <span>{t("notes.duplicatePage")}</span>
+            </button>
+            {#if hasPanelMenuItems}
+              <div class="menu-separator" role="separator"></div>
+              {#if linksBadgeCount > 0}
+                <button class={menuItemClass()} type="button" role="menuitem" onclick={() => togglePanel("links")}>
+                  <Link2 class="size-4" strokeWidth={noteActionIconStrokeWidth} />
+                  <span>{t("notes.noteLinks")}</span>
+                  <span class="ml-auto text-panel-detail text-muted-foreground">{linksBadgeCount}</span>
+                </button>
+              {/if}
+              {#if openSuggestionCount > 0}
+                <button class={menuItemClass()} type="button" role="menuitem" onclick={() => togglePanel("suggestions")}>
+                  <PencilLine class="size-4" strokeWidth={noteActionIconStrokeWidth} />
+                  <span>{t("notes.suggestionsCount", openSuggestionCount)}</span>
+                </button>
+              {/if}
+              <div class="menu-separator" role="separator"></div>
+            {/if}
+            <button
+              class={menuItemClass()}
+              type="button"
+              role="menuitem"
+              aria-expanded={mobileLayout ? undefined : moveStep === "page"}
+              onclick={() => toggleMoveStep("page")}
+            >
+              <FolderInput class="size-4" />
+              <span class="min-w-0 flex-1 truncate">{t("notes.movePageTo")}</span>
+              {#if mobileLayout}<ChevronRight class="size-4" aria-hidden="true" />{/if}
+            </button>
+            {#if moveStep === "page" && !mobileLayout}{@render inlineMoveStep("page")}{/if}
+            {#if folderMoveTargets.length > 0}
+              <button
+                class={menuItemClass()}
+                type="button"
+                role="menuitem"
+                aria-expanded={mobileLayout ? undefined : moveStep === "folder"}
+                onclick={() => toggleMoveStep("folder")}
+              >
+                <FolderTree class="size-4" />
+                <span class="min-w-0 flex-1 truncate">{t("notes.movePageToFolder")}</span>
+                {#if mobileLayout}<ChevronRight class="size-4" aria-hidden="true" />{/if}
+              </button>
+              {#if moveStep === "folder" && !mobileLayout}{@render inlineMoveStep("folder")}{/if}
+            {/if}
+            {#if fileExportAvailable}
+              <button
+                class={menuItemClass()}
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  htmlExportOpen = true;
+                  closePageMenu();
+                }}
+              >
+                <Download class="size-4" />
+                <span>{t("notes.htmlExportOpen")}</span>
+              </button>
+              <button
+                class={menuItemClass()}
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  agentBridgeExportOpen = true;
+                  closePageMenu();
+                }}
+              >
+                <GitBranch class="size-4" />
+                <span>{t("notes.agentBridgeExportOpen")}</span>
+              </button>
+            {/if}
+            <button class={menuItemClass()} type="button" role="menuitem" onclick={openPageHistory}>
+              <History class="size-4" />
+              <span>{t("notes.pageHistory")}</span>
+            </button>
+            <button class={menuItemClass()} type="button" role="menuitem" onclick={archiveCurrentPage}>
+              <Archive class="size-4" />
+              <span>{t("notes.archivePage")}</span>
+            </button>
+            <button class={menuItemClass(true)} type="button" role="menuitem" onclick={trashCurrentPage}>
+              <Trash2 class="size-4" />
+              <span>{t("notes.moveToTrash")}</span>
+            </button>
+          {/snippet}
+
+          {#snippet inlineMoveStep(step: MoveStep)}
+            <div class="my-1 max-h-72 overflow-auto border-y border-border bg-muted/25 py-1" use:scrollEdgeFadeAction>
+              {@render moveDestinations(step)}
+            </div>
+          {/snippet}
+
+          {#snippet moveDestinations(step: MoveStep)}
+            {#if panelLoadStates["destination-picker"]?.status === "ready" && panelLoadStates["destination-picker"].component.kind === "destination-picker"}
+              {@const NotesDestinationPickerList = panelLoadStates["destination-picker"].component.component}
+              <NotesDestinationPickerList
+                fill={mobileLayout}
+                targets={step === "page" ? moveTargets : folderMoveTargets}
+                searchLabel={t("notes.moveDestinationSearch")}
+                searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
+                recentLabel={t("notes.recentDestinations")}
+                pagesLabel={step === "page" ? t("notes.allPages") : t("notes.folders")}
+                emptyLabel={step === "page" ? t("notes.noPageMoveTargets") : t("notes.noFolderMoveTargets")}
+                optionLabel={(target) => step === "page" ? t("notes.movePageToTarget", target.title) : t("notes.movePageToFolderTarget", target.title)}
+                onSelect={step === "page" ? moveToTarget : moveToFolderTarget}
+                onClose={closeMoveStep}
+              />
+            {:else if panelLoadStates["destination-picker"]?.status === "failed"}
+              <Notice class="p-2" message={t("common.viewLoadFailed", moveStepTitle(step))} copy={false} onRetry={() => requestEditorPanel("destination-picker", true)} />
+            {:else}
+              <Loading layout="rows" rows={3} label={moveStepTitle(step)} />
+            {/if}
+          {/snippet}
+
+          {#if pageMenuOpen && mobileLayout}
+            <ActionSheet title={moveStep ? moveStepTitle(moveStep) : currentPageTitle} onClose={closePageMenu} onBack={moveStep ? closeMoveStep : undefined}>
+              {#if moveStep}{@render moveDestinations(moveStep)}{:else}{@render pageMenuRows()}{/if}
+            </ActionSheet>
+          {:else if pageMenuOpen}
             <div
               class="surface-floating fixed z-80 flex flex-col overflow-hidden"
               style={pageMenuStyle}
@@ -1425,175 +1563,7 @@
               data-app-floating-surface
             >
               <div class="surface-floating-body flex min-h-0 flex-1 flex-col overflow-y-auto" use:scrollEdgeFadeAction>
-                {#if mobileLayout}
-                  <button class={menuItemClass()} type="button" role="menuitem" aria-haspopup="dialog" onclick={() => {
-                    openIconPicker("action", pageMenuButton);
-                    closePageMenu();
-                  }}>
-                    <SmilePlus class="size-4" strokeWidth={noteActionIconStrokeWidth} />
-                    <span>{page.icon ? t("notes.changePageIcon") : t("notes.addPageIcon")}</span>
-                  </button>
-                  <button class={menuItemClass()} type="button" role="menuitem" aria-haspopup="dialog" disabled={coverPosition !== null} onclick={() => {
-                    if (pageMenuButton) openCoverMenu(pageMenuButton);
-                  }}>
-                    <ImagePlus class="size-4" strokeWidth={noteActionIconStrokeWidth} />
-                    <span>{page.cover ? t("notes.changePageCover") : t("notes.addPageCover")}</span>
-                  </button>
-                  <button class={menuItemClass()} type="button" role="menuitem" onclick={revealInlineComments}>
-                    <MessageSquare class="size-4" strokeWidth={noteActionIconStrokeWidth} />
-                    <span>{t("notes.addComment")}</span>
-                  </button>
-                  <div class="menu-separator" role="separator"></div>
-                {/if}
-                <button class={menuItemClass()} type="button" role="menuitem" onclick={() => focusTitleInput()}>
-                  <Pencil class="size-4" />
-                  <span>{t("notes.renamePage")}</span>
-                </button>
-                <button class={menuItemClass()} type="button" role="menuitem" onclick={duplicateCurrentPage}>
-                  <Copy class="size-4" />
-                  <span>{t("notes.duplicatePage")}</span>
-                </button>
-                {#if hasPanelMenuItems}
-                  <div class="menu-separator" role="separator"></div>
-                  {#if linksBadgeCount > 0}
-                    <button class={menuItemClass()} type="button" role="menuitem" onclick={() => togglePanel("links")}>
-                      <Link2 class="size-4" strokeWidth={noteActionIconStrokeWidth} />
-                      <span>{t("notes.noteLinks")}</span>
-                      <span class="ml-auto text-panel-detail text-muted-foreground">{linksBadgeCount}</span>
-                    </button>
-                  {/if}
-                  {#if openSuggestionCount > 0}
-                    <button class={menuItemClass()} type="button" role="menuitem" onclick={() => togglePanel("suggestions")}>
-                      <PencilLine class="size-4" strokeWidth={noteActionIconStrokeWidth} />
-                      <span>{t("notes.suggestionsCount", openSuggestionCount)}</span>
-                    </button>
-                  {/if}
-                  <div class="menu-separator" role="separator"></div>
-                {/if}
-                <button
-                  class={menuItemClass()}
-                  type="button"
-                  role="menuitem"
-                  aria-expanded={moveMenuOpen}
-                  onclick={() => {
-                    moveMenuOpen = !moveMenuOpen;
-                    if (moveMenuOpen) {
-                      void notes.ensureOptionalSubsystem("destinations").catch((error) => {
-                        console.error("load notes move destinations failed", error);
-                      });
-                    }
-                    folderMoveMenuOpen = false;
-                  }}
-                >
-                  <FolderInput class="size-4" />
-                  <span>{t("notes.movePageTo")}</span>
-                </button>
-                {#if moveMenuOpen}
-                  <div class="my-1 max-h-72 overflow-auto border-y border-border bg-muted/25 py-1" use:scrollEdgeFadeAction>
-                    {#if panelLoadStates["destination-picker"]?.status === "ready" && panelLoadStates["destination-picker"].component.kind === "destination-picker"}
-                      {@const NotesDestinationPickerList = panelLoadStates["destination-picker"].component.component}
-                      <NotesDestinationPickerList
-                      targets={moveTargets}
-                      searchLabel={t("notes.moveDestinationSearch")}
-                      searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
-                      recentLabel={t("notes.recentDestinations")}
-                      pagesLabel={t("notes.allPages")}
-                      emptyLabel={t("notes.noPageMoveTargets")}
-                      optionLabel={(target) => t("notes.movePageToTarget", target.title)}
-                      onSelect={moveToTarget}
-                      onClose={() => {
-                        moveMenuOpen = false;
-                      }}
-                      />
-                    {:else if panelLoadStates["destination-picker"]?.status === "failed"}
-                      <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.movePageTo"))} copy={false} onRetry={() => requestEditorPanel("destination-picker", true)} />
-                    {:else}
-                      <Loading layout="rows" rows={3} label={t("notes.movePageTo")} />
-                    {/if}
-                  </div>
-                {/if}
-                {#if folderMoveTargets.length > 0}
-                  <button
-                    class={menuItemClass()}
-                    type="button"
-                    role="menuitem"
-                    aria-expanded={folderMoveMenuOpen}
-                    onclick={() => {
-                      folderMoveMenuOpen = !folderMoveMenuOpen;
-                      if (folderMoveMenuOpen) {
-                        void notes.ensureOptionalSubsystem("destinations").catch((error) => {
-                          console.error("load notes folder destinations failed", error);
-                        });
-                      }
-                      moveMenuOpen = false;
-                    }}
-                  >
-                    <FolderTree class="size-4" />
-                    <span>{t("notes.movePageToFolder")}</span>
-                  </button>
-                  {#if folderMoveMenuOpen}
-                    <div class="my-1 max-h-72 overflow-auto border-y border-border bg-muted/25 py-1" use:scrollEdgeFadeAction>
-                      {#if panelLoadStates["destination-picker"]?.status === "ready" && panelLoadStates["destination-picker"].component.kind === "destination-picker"}
-                        {@const NotesDestinationPickerList = panelLoadStates["destination-picker"].component.component}
-                        <NotesDestinationPickerList
-                        targets={folderMoveTargets}
-                        searchLabel={t("notes.moveDestinationSearch")}
-                        searchPlaceholder={t("notes.moveDestinationSearchPlaceholder")}
-                        recentLabel={t("notes.recentDestinations")}
-                        pagesLabel={t("notes.folders")}
-                        emptyLabel={t("notes.noFolderMoveTargets")}
-                        optionLabel={(target) => t("notes.movePageToFolderTarget", target.title)}
-                        onSelect={moveToFolderTarget}
-                        onClose={() => {
-                          folderMoveMenuOpen = false;
-                        }}
-                        />
-                      {:else if panelLoadStates["destination-picker"]?.status === "failed"}
-                        <Notice class="p-2" message={t("common.viewLoadFailed", t("notes.movePageToFolder"))} copy={false} onRetry={() => requestEditorPanel("destination-picker", true)} />
-                      {:else}
-                        <Loading layout="rows" rows={3} label={t("notes.movePageToFolder")} />
-                      {/if}
-                    </div>
-                  {/if}
-                {/if}
-                {#if fileExportAvailable}
-                  <button
-                    class={menuItemClass()}
-                    type="button"
-                    role="menuitem"
-                    onclick={() => {
-                      htmlExportOpen = true;
-                      closePageMenu();
-                    }}
-                  >
-                    <Download class="size-4" />
-                    <span>{t("notes.htmlExportOpen")}</span>
-                  </button>
-                  <button
-                    class={menuItemClass()}
-                    type="button"
-                    role="menuitem"
-                    onclick={() => {
-                      agentBridgeExportOpen = true;
-                      closePageMenu();
-                    }}
-                  >
-                    <GitBranch class="size-4" />
-                    <span>{t("notes.agentBridgeExportOpen")}</span>
-                  </button>
-                {/if}
-                <button class={menuItemClass()} type="button" role="menuitem" onclick={openPageHistory}>
-                  <History class="size-4" />
-                  <span>{t("notes.pageHistory")}</span>
-                </button>
-                <button class={menuItemClass()} type="button" role="menuitem" onclick={archiveCurrentPage}>
-                  <Archive class="size-4" />
-                  <span>{t("notes.archivePage")}</span>
-                </button>
-                <button class={menuItemClass(true)} type="button" role="menuitem" onclick={trashCurrentPage}>
-                  <Trash2 class="size-4" />
-                  <span>{t("notes.moveToTrash")}</span>
-                </button>
+                {@render pageMenuRows()}
               </div>
             </div>
           {/if}
@@ -1881,10 +1851,10 @@
               onDismiss={() => { pageMoveFailure = null; }}
             />
           {/if}
-          {#if page && pageRoots?.pageId === page.id && pageRoots.phase === "failed"}
-            {@const failure = pageRoots.failure}
-            <Notice class="mt-2 text-sm" message={failure.message} copy={failure.detail} onRetry={() => { if (page) readPageRoots(page.id); }} />
-          {:else if !pageAccess.edit && pageRoots?.phase === "ready"}
+          {#if page && pageRootsRead?.phase === "failed"}
+            {@const failure = pageRootsRead.failure}
+            <Notice class="mt-2 text-sm" message={failure.message} copy={failure.detail} onRetry={() => { if (page) pageRoots.refresh(page.id); }} />
+          {:else if !pageAccess.edit && notesPageKnownRoots(pageRootsRead) !== null}
             <p class="mt-2 text-[0.8rem] text-muted-foreground">
               {pageAccess.comment ? t("notes.pageReadOnlyWithComments") : t("notes.pageReadOnly")}
             </p>

@@ -142,7 +142,7 @@ impl TrayFocusActivity {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct MusicTrayState {
     status: String,
     title: Option<String>,
@@ -172,6 +172,8 @@ struct MusicTrayUpdate {
 struct TrayState {
     pomodoro: PomodoroTrayState,
     music: MusicTrayState,
+    /// Unread rows of the main window's notifications list.
+    unread_notifications: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +213,7 @@ static TRAY_STATE: LazyLock<Mutex<TrayState>> = LazyLock::new(|| {
             can_previous: false,
             can_next: false,
         },
+        unread_notifications: 0,
     })
 });
 
@@ -219,7 +222,57 @@ static LAST_ICON_KEY: Mutex<TrayIconKey> = Mutex::new(TrayIconKey::Empty);
 static LAST_MENU_SHAPE: LazyLock<Mutex<Option<MenuShape>>> = LazyLock::new(|| Mutex::new(None));
 static POMODORO_STATUS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static MUSIC_STATUS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
+static NOTIFICATIONS_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static MUSIC_TRAY_REFRESH_QUEUED: AtomicBool = AtomicBool::new(false);
+/// The texts the tray last showed, so an unchanged text is not written again.
+static LAST_TRAY_TEXT: Mutex<Option<TrayText>> = Mutex::new(None);
+
+/// The tray texts one state shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TrayText {
+    tooltip: String,
+    pomodoro_status: String,
+    music_status: String,
+    notifications: String,
+}
+
+impl TrayText {
+    fn of(state: &TrayState) -> Self {
+        Self {
+            tooltip: tray_tooltip(state),
+            pomodoro_status: pomodoro_status_text(&state.pomodoro),
+            music_status: music_menu_status_text(&state.music),
+            notifications: notifications_menu_text(state.unread_notifications),
+        }
+    }
+}
+
+/// Which tray texts differ from the last shown ones; every text before the first write.
+#[derive(Debug, PartialEq, Eq)]
+struct TrayTextChanges {
+    tooltip: bool,
+    pomodoro_status: bool,
+    music_status: bool,
+    notifications: bool,
+}
+
+fn tray_text_changes(last: Option<&TrayText>, next: &TrayText) -> TrayTextChanges {
+    TrayTextChanges {
+        tooltip: last.is_none_or(|last| last.tooltip != next.tooltip),
+        pomodoro_status: last.is_none_or(|last| last.pomodoro_status != next.pomodoro_status),
+        music_status: last.is_none_or(|last| last.music_status != next.music_status),
+        notifications: last.is_none_or(|last| last.notifications != next.notifications),
+    }
+}
+
+/// Stores `next` in `slot` and returns whether it differed from what the slot held.
+fn replace_if_changed<T: PartialEq>(slot: &mut T, next: T) -> bool {
+    if *slot == next {
+        return false;
+    }
+    *slot = next;
+    true
+}
 
 fn ring_progress_color(paused_pulse_frame: Option<u8>) -> (u8, u8, u8) {
     let Some(frame) = paused_pulse_frame else {
@@ -416,6 +469,20 @@ fn music_menu_status_text(state: &MusicTrayState) -> String {
     truncate_tray_menu_label(&music_status_text(state), MUSIC_TRAY_STATUS_MAX_CHARS)
 }
 
+/// Most unread notifications the tray counts exactly; more show as this number and a plus.
+const TRAY_NOTIFICATIONS_COUNT_LIMIT: u32 = 99;
+
+/// The tray item that opens the notifications list, with the unread count when there is one.
+fn notifications_menu_text(unread: u32) -> String {
+    match unread {
+        0 => "Notifications".to_owned(),
+        count if count > TRAY_NOTIFICATIONS_COUNT_LIMIT => {
+            format!("Notifications ({TRAY_NOTIFICATIONS_COUNT_LIMIT}+)")
+        }
+        count => format!("Notifications ({count})"),
+    }
+}
+
 fn tray_tooltip(state: &TrayState) -> String {
     let pomodoro = if is_pomodoro_active(&state.pomodoro) {
         format!(
@@ -450,6 +517,15 @@ fn pomodoro_paused_pulse_frame(state: &PomodoroTrayState) -> Option<u8> {
 }
 
 fn build_menu(app: &AppHandle, state: &TrayState) -> Result<Menu<tauri::Wry>, String> {
+    let notifications = MenuItemBuilder::with_id(
+        "notifications_open",
+        notifications_menu_text(state.unread_notifications),
+    )
+    .build(app)
+    .map_err(|e| e.to_string())?;
+    *lock_tray(&NOTIFICATIONS_ITEM) = Some(notifications.clone());
+    let notifications_separator = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+
     let pomodoro_status = MenuItemBuilder::with_id("status", pomodoro_status_text(&state.pomodoro))
         .enabled(false)
         .build(app)
@@ -511,6 +587,8 @@ fn build_menu(app: &AppHandle, state: &TrayState) -> Result<Menu<tauri::Wry>, St
         .map_err(|e| e.to_string())?;
 
     MenuBuilder::new(app)
+        .item(&notifications)
+        .item(&notifications_separator)
         .item(&pomodoro_status)
         .item(&pause_resume_item)
         .item(&add_focus_time_item)
@@ -546,22 +624,34 @@ fn apply_tray_state(app: &AppHandle, state: &TrayState) -> Result<(), String> {
         }
     }
 
-    tray.set_tooltip(Some(&tray_tooltip(state)))
-        .map_err(|e| e.to_string())?;
-
-    {
+    let text = TrayText::of(state);
+    let changes = tray_text_changes(lock_tray(&LAST_TRAY_TEXT).as_ref(), &text);
+    if changes.tooltip {
+        tray.set_tooltip(Some(&text.tooltip))
+            .map_err(|e| e.to_string())?;
+    }
+    if changes.pomodoro_status {
         let item = lock_tray(&POMODORO_STATUS_ITEM);
         if let Some(ref status_item) = *item {
             status_item
-                .set_text(pomodoro_status_text(&state.pomodoro))
+                .set_text(&text.pomodoro_status)
                 .map_err(|error| error.to_string())?;
         }
     }
-    {
+    if changes.music_status {
         let item = lock_tray(&MUSIC_STATUS_ITEM);
         if let Some(ref status_item) = *item {
             status_item
-                .set_text(music_menu_status_text(&state.music))
+                .set_text(&text.music_status)
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    if changes.notifications {
+        let item = lock_tray(&NOTIFICATIONS_ITEM);
+        if let Some(ref notifications_item) = *item {
+            notifications_item
+                .set_text(&text.notifications)
                 .map_err(|error| error.to_string())?;
         }
     }
@@ -573,6 +663,7 @@ fn apply_tray_state(app: &AppHandle, state: &TrayState) -> Result<(), String> {
         tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
         *lock_tray(&LAST_MENU_SHAPE) = Some(shape);
     }
+    *lock_tray(&LAST_TRAY_TEXT) = Some(text);
 
     Ok(())
 }
@@ -587,6 +678,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         let mut last = lock_tray(&LAST_ICON_KEY);
         *last = TrayIconKey::Empty;
     }
+    *lock_tray(&LAST_TRAY_TEXT) = None;
 
     let _tray = TrayIconBuilder::with_id("main")
         .icon(icon)
@@ -635,6 +727,9 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             }
             "music_open" => {
                 let _ = app.emit("tray-music-open", ());
+            }
+            "notifications_open" => {
+                crate::notifications::desktop::open_notifications_list(app);
             }
             _ => {}
         })
@@ -761,7 +856,10 @@ pub(crate) async fn reconcile_committed_focus(
 /// it, through [`publish_music_session`].
 fn update_music_tray(app: &AppHandle, update: MusicTrayUpdate) -> Result<(), String> {
     let music = music_tray_state(update);
-    lock_tray(&TRAY_STATE).music = music;
+    if !replace_if_changed(&mut lock_tray(&TRAY_STATE).music, music) {
+        // The tray already shows this state, or a queued refresh will.
+        return Ok(());
+    }
     // Retain one queued refresh and read the displayed Focus context on the main
     // thread. A delayed Music update cannot redraw an earlier Focus phase while
     // retaining a newer run's controls, or accumulate refreshes behind a stalled UI.
@@ -781,6 +879,23 @@ fn update_music_tray(app: &AppHandle, update: MusicTrayUpdate) -> Result<(), Str
         return Err(format!("Queue native Music tray delivery: {error}"));
     }
     Ok(())
+}
+
+/// Shows the unread count of the main window's notifications list on the tray item that opens
+/// it.
+#[tauri::command]
+pub fn tray_set_unread_notifications(app: AppHandle, unread: u32) -> Result<(), String> {
+    if !replace_if_changed(&mut lock_tray(&TRAY_STATE).unread_notifications, unread) {
+        return Ok(());
+    }
+    let callback_app = app.clone();
+    app.run_on_main_thread(move || {
+        let state = lock_tray(&TRAY_STATE).clone();
+        if let Err(error) = apply_tray_state(&callback_app, &state) {
+            eprintln!("Publish tray notifications count: {error}");
+        }
+    })
+    .map_err(|error| format!("Queue tray notifications count: {error}"))
 }
 
 fn dispatch_music_control(app: &AppHandle, intent: crate::music::session::SessionIntent) {
@@ -829,6 +944,7 @@ mod tests {
                 can_previous: false,
                 can_next: false,
             },
+            unread_notifications: 0,
         }
     }
 
@@ -928,6 +1044,69 @@ mod tests {
         let pixels = render_progress_icon_with_pause(0.0, true, Some(12));
 
         assert!(has_ring_pixel_with_color(&pixels, RING_EMPTY_COLOR));
+    }
+
+    #[test]
+    fn notifications_item_counts_unread_rows_up_to_a_limit() {
+        assert_eq!(notifications_menu_text(0), "Notifications");
+        assert_eq!(notifications_menu_text(4), "Notifications (4)");
+        assert_eq!(
+            notifications_menu_text(TRAY_NOTIFICATIONS_COUNT_LIMIT + 1),
+            "Notifications (99+)"
+        );
+    }
+
+    #[test]
+    fn tray_text_changes_name_only_the_texts_that_differ() {
+        let state = tray_state_with_activity(TrayFocusActivity::RunningBreak);
+        let shown = TrayText::of(&state);
+        let all = TrayTextChanges {
+            tooltip: true,
+            pomodoro_status: true,
+            music_status: true,
+            notifications: true,
+        };
+        assert_eq!(tray_text_changes(None, &shown), all);
+        assert_eq!(
+            tray_text_changes(Some(&shown), &shown),
+            TrayTextChanges {
+                tooltip: false,
+                pomodoro_status: false,
+                music_status: false,
+                notifications: false,
+            }
+        );
+
+        let mut playing = state.clone();
+        playing.music.status = "playing".to_string();
+        playing.music.title = Some("Song".to_string());
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&playing));
+        assert!(changes.music_status);
+        assert!(!changes.pomodoro_status);
+
+        let mut unread = state.clone();
+        unread.unread_notifications = 3;
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&unread));
+        assert!(changes.notifications);
+        assert!(!changes.music_status);
+
+        let mut later = state;
+        later.pomodoro.remaining_seconds -= 60;
+        let changes = tray_text_changes(Some(&shown), &TrayText::of(&later));
+        assert!(changes.pomodoro_status);
+        assert!(!changes.music_status);
+    }
+
+    #[test]
+    fn music_tray_state_is_replaced_only_when_it_changes() {
+        let mut music = tray_state_with_activity(TrayFocusActivity::Inactive).music;
+        let same = music.clone();
+        assert!(!replace_if_changed(&mut music, same));
+        let mut playing = music.clone();
+        playing.status = "playing".to_string();
+        assert!(replace_if_changed(&mut music, playing.clone()));
+        assert_eq!(music, playing);
+        assert!(!replace_if_changed(&mut music, playing));
     }
 
     #[test]

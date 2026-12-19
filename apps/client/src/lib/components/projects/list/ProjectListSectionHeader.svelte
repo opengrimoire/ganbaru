@@ -78,6 +78,9 @@
       ? t("projects.actions.expandSection", section.name)
       : t("projects.actions.collapseSection", section.name),
   );
+  const collapseTooltip = $derived(
+    section.collapsed ? t("collections.selection.expandTooltip") : t("collections.selection.collapseTooltip"),
+  );
   const optionsLabel = $derived(t("projects.actions.sectionOptions", section.name));
 </script>
 
@@ -101,7 +104,6 @@
     style={`grid-column: 1 / span 3; grid-template-columns: ${leadingGridTemplate};`}
   >
     <ProjectListSelectionButton
-      mode="section"
       {allSelected}
       {partiallySelected}
       disabled={taskCount === 0}
@@ -114,7 +116,8 @@
       type="button"
       class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
       aria-label={collapseLabel}
-      title={collapseLabel}
+      aria-expanded={!section.collapsed}
+      data-app-tooltip={collapseTooltip}
       onclick={() => { void onToggleCollapsed(); }}
     >
       {#if section.collapsed}

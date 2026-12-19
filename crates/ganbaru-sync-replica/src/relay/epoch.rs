@@ -9,14 +9,14 @@ use super::{
     access_key, acquire, unexpected,
 };
 use crate::records::Peer;
-use ganbaru_handoff::protocol::relay::{
-    MAX_RELAY_EPOCH_ENTRY_BYTES, RelayAdminCommand, RelayEpochHolder, RelayRefusalCode,
-    RelayRepairDirection, RelayRequest, RelayResponse, decode_relay_admin_key, decode_relay_bytes,
-    encode_relay_bytes,
-};
 use ganbaru_sync::{KeyEpochStanding, RelayKeys, SpaceKeyHolder};
 use ganbaru_sync_contracts::{
     AdminKeyPair, AdminPublicKey, Content, Entry, Envelope, OperationKind, SpaceId, SpaceKey,
+};
+use ganbaru_sync_network::protocol::relay::{
+    MAX_RELAY_EPOCH_ENTRY_BYTES, RelayAdminCommand, RelayEpochHolder, RelayRefusalCode,
+    RelayRepairDirection, RelayRequest, RelayResponse, decode_relay_admin_key, decode_relay_bytes,
+    encode_relay_bytes,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;

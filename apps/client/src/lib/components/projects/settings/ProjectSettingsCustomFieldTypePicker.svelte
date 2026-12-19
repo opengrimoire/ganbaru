@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { tick } from "svelte";
   import Check from "@lucide/svelte/icons/check";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import {
+    measureNaturalWidth,
     pickSelectPopoverGeometry,
     type SelectPopoverGeometry,
     type SelectPopoverRect,
@@ -89,7 +91,7 @@
       contentHeight: panelElement
         ? panelElement.offsetHeight - (scrollElement?.clientHeight ?? 0) + (scrollElement?.scrollHeight ?? 0)
         : CUSTOM_FIELD_TYPE_PICKER_ESTIMATED_HEIGHT,
-      contentWidth: panelElement?.scrollWidth,
+      contentWidth: panelElement ? measureNaturalWidth(panelElement) : undefined,
       horizontalAlign: "end",
     });
     pickerReady = true;
@@ -121,6 +123,9 @@
     pickerOpen = false;
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
+
   $effect(() => {
     if (!pickerOpen) return;
     function handleClickOutside(event: MouseEvent): void {
@@ -138,6 +143,7 @@
       computePickerPosition();
     }
     function handleKeydown(event: KeyboardEvent): void {
+  if (!paneShown()) return;
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();

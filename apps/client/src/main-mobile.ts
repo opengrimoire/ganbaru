@@ -3,6 +3,7 @@ import { mount, unmount } from "svelte";
 import { ensureConfigLoaded, flushConfig, startConfigWindowSync } from "$lib/vault/config";
 import { listenSyncApplied } from "$lib/api/sync";
 import { startProfileImageFileSync } from "$lib/stores/profile-image-files.svelte";
+import { startProjectPictureFileSync } from "$lib/stores/project-picture-files.svelte";
 import {
   formatVaultError,
   getActiveVaultInfo,
@@ -77,7 +78,18 @@ async function mountMobileVaultError(error: unknown) {
   });
 }
 
+/** Starts counting the permission screens ahead for the onboarding's progress bar, which every screen of it shows. */
+async function countOnboardingPermissions(): Promise<void> {
+  try {
+    const { loadOnboardingPermissionCount } = await import("$lib/mobile/onboarding-permissions.svelte");
+    await loadOnboardingPermissionCount(safeStorage());
+  } catch (error) {
+    console.warn("Could not count the permission screens of the onboarding:", error);
+  }
+}
+
 async function mountMobileVaultSetup(initialError: string | null) {
+  void countOnboardingPermissions();
   const { default: MobileVaultSetupView } = await import(
     "$lib/components/mobile/MobileVaultSetupView.svelte"
   );
@@ -96,13 +108,14 @@ async function mountMobileVaultSetup(initialError: string | null) {
 }
 
 /**
- * Mounts the onboarding that follows vault setup, the linking screen, the feature tour, and then the access review,
+ * Mounts the onboarding that follows vault setup, the add device screen, the feature tour, and then the access review,
  * whichever of them is still pending, and opens the app in place once it finishes.
  */
 async function mountMobileSetupOnboarding(
   vaultId: string,
-  pending: { tourPending: boolean; accessPending: boolean; linkingPending: boolean },
+  pending: { tourPending: boolean; accessPending: boolean; addDevicePending: boolean },
 ) {
+  void countOnboardingPermissions();
   const target = document.getElementById("app")!;
   const mobileAppModulePromise = import("./MobileApp.svelte");
   void mobileAppModulePromise.catch(() => undefined);
@@ -115,6 +128,7 @@ async function mountMobileSetupOnboarding(
     if (transitionPromise) return transitionPromise;
     transitionPromise = mobileAppModulePromise
       .then(async ({ default: MobileApp }) => {
+        await createDefaultsForNewVault();
         await unmount(onboardingView);
         mountMobileApp(MobileApp, target);
       })
@@ -135,7 +149,20 @@ async function mountMobileSetupOnboarding(
   return onboardingView;
 }
 
+/**
+ * Requests the shell and the Calendar view it opens on, so their chunks load while the vault's config, language, and
+ * themes are read. Only their modules load here; nothing mounts until those are applied.
+ */
+function requestShellModules(): Promise<typeof import("./MobileApp.svelte")> {
+  const shell = import("./MobileApp.svelte");
+  void shell.catch(() => undefined);
+  void import("$lib/components/calendar/CalendarView.svelte").catch(() => undefined);
+  return shell;
+}
+
 const appPromise = (async () => {
+  const activeVaultRead = getActiveVaultInfo();
+  void activeVaultRead.catch(() => undefined);
   await viewportTracking;
   const preVaultPreference = readPreVaultLanguagePreference(safeStorage());
   await getLocalization().setLanguagePreference(
@@ -143,34 +170,44 @@ const appPromise = (async () => {
     { persist: false },
   );
 
+  let shellModule: Promise<typeof import("./MobileApp.svelte")>;
   try {
-    const activeVault = await getActiveVaultInfo();
+    const activeVault = await activeVaultRead;
     if (!activeVault) return mountMobileVaultSetup(null);
+    // The shell's modules are evaluated once the active vault identity is set.
+    shellModule = requestShellModules();
+    const onboardingModules = Promise.all([
+      import("$lib/scheduling/mobile-background-execution"),
+      import("$lib/sync/add-device-onboarding"),
+      import("$lib/vault/welcome-tour"),
+    ]);
+    void onboardingModules.catch(() => undefined);
     await ensureConfigLoaded();
     startConfigWindowSync(listenSyncApplied);
     startProfileImageFileSync();
+    startProjectPictureFileSync();
     await initializeLocalizationFromConfig();
     await applyPreVaultLanguagePreference();
     await hydrateUserThemes();
-    const { mobileFocusOnboardingCompleted } = await import(
-      "$lib/scheduling/mobile-background-execution"
-    );
-    const { vaultHandoffOnboardingCompleted } = await import(
-      "$lib/vault/handoff-onboarding"
-    );
-    const { welcomeTourPending } = await import("$lib/vault/welcome-tour");
+    const [
+      { mobileFocusOnboardingCompleted },
+      { addDeviceOnboardingCompleted },
+      { adoptPendingWelcomeTour, welcomeTourPending },
+    ] = await onboardingModules;
+    adoptPendingWelcomeTour(safeStorage(), activeVault.vaultId);
     const tourPending = welcomeTourPending(safeStorage(), activeVault.vaultId);
     const accessPending = !mobileFocusOnboardingCompleted(safeStorage());
-    const linkingPending = !vaultHandoffOnboardingCompleted(safeStorage(), activeVault.vaultId);
-    if (tourPending || accessPending || linkingPending) {
-      return mountMobileSetupOnboarding(activeVault.vaultId, { tourPending, accessPending, linkingPending });
+    const addDevicePending = !addDeviceOnboardingCompleted(safeStorage(), activeVault.vaultId);
+    if (tourPending || accessPending || addDevicePending) {
+      return mountMobileSetupOnboarding(activeVault.vaultId, { tourPending, accessPending, addDevicePending });
     }
   } catch (error) {
     console.error("Could not load the active vault:", error);
     return mountMobileVaultError(error);
   }
 
-  const { default: MobileApp } = await import("./MobileApp.svelte");
+  const { default: MobileApp } = await shellModule;
+  await createDefaultsForNewVault();
   return mountMobileApp(MobileApp, document.getElementById("app")!);
 })();
 
@@ -179,3 +216,13 @@ void appPromise.catch((error: unknown) => {
 });
 
 export default appPromise;
+
+/** Creates the default tags and playlists in the active vault if it was just created, without stopping startup when that fails. */
+async function createDefaultsForNewVault(): Promise<void> {
+  try {
+    const { createPendingNewVaultDefaults } = await import("$lib/vault/new-vault-defaults-runtime");
+    await createPendingNewVaultDefaults();
+  } catch (error) {
+    console.warn("Could not create the default content of the new vault:", error);
+  }
+}

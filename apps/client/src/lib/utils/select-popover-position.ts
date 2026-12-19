@@ -14,10 +14,13 @@ export interface SelectPopoverGeometry {
   minWidth: number;
   maxWidth: number;
   maxHeight: number;
-  placement: "above" | "below";
+  placement: PopoverSide;
 }
 
 export type SelectPopoverHorizontalAlign = "start" | "end";
+
+/** The side of its trigger a popover opens on while it fits there. */
+export type PopoverSide = "above" | "below";
 
 interface SelectPopoverGeometryInput {
   triggerRect: SelectPopoverRect;
@@ -25,8 +28,58 @@ interface SelectPopoverGeometryInput {
   contentHeight: number;
   contentWidth?: number;
   horizontalAlign?: SelectPopoverHorizontalAlign;
+  /** The side tried first; the popover takes the roomier side when its content does not fit there. */
+  preferredSide?: PopoverSide;
   gap?: number;
   inset?: number;
+}
+
+/**
+ * Picks the trigger edge a popover wider than its trigger should align to, so it grows toward the
+ * side of the boundary with more room: start-aligned popovers grow toward the right, end-aligned ones
+ * toward the left.
+ *
+ * @param triggerRect The trigger's horizontal extent.
+ * @param boundaryLeft The left edge of the area the popover may occupy.
+ * @param boundaryRight The right edge of the area the popover may occupy.
+ * @returns `"end"` when there is more room left of the trigger's right edge than right of its left edge.
+ */
+export function pickRoomierHorizontalAlign(
+  triggerRect: Pick<SelectPopoverRect, "left" | "right">,
+  boundaryLeft: number,
+  boundaryRight: number,
+): SelectPopoverHorizontalAlign {
+  const roomGrowingRight = boundaryRight - triggerRect.left;
+  const roomGrowingLeft = triggerRect.right - boundaryLeft;
+  return roomGrowingLeft > roomGrowingRight ? "end" : "start";
+}
+
+/**
+ * Picks the top of a fixed popover that keeps its full height: on the preferred side when it fits there, on the other
+ * side when only that one fits, and otherwise above its trigger, pushed down to stay on screen.
+ *
+ * @param trigger The trigger's vertical extent in viewport pixels.
+ * @param height The popover's rendered height.
+ * @param viewportHeight The height of the area the popover may occupy.
+ * @param preferredSide The side tried first.
+ * @param gap Space between the popover and its trigger.
+ * @param inset Space kept between the popover and the viewport edges.
+ * @returns The popover's top in viewport pixels.
+ */
+export function pickFixedPopoverTop(
+  trigger: Pick<SelectPopoverRect, "top" | "bottom">,
+  height: number,
+  viewportHeight: number,
+  preferredSide: PopoverSide,
+  gap = 4,
+  inset = 8,
+): number {
+  const aboveTop = trigger.top - height - gap;
+  const belowTop = trigger.bottom + gap;
+  const fitsAbove = aboveTop >= inset;
+  const fitsBelow = belowTop + height + inset <= viewportHeight;
+  if (fitsBelow && (preferredSide === "below" || !fitsAbove)) return belowTop;
+  return Math.max(inset, aboveTop);
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -44,6 +97,7 @@ export function pickSelectPopoverGeometry({
   contentHeight,
   contentWidth,
   horizontalAlign = "start",
+  preferredSide = "below",
   gap = 6,
   inset = 8,
 }: SelectPopoverGeometryInput): SelectPopoverGeometry {
@@ -59,9 +113,10 @@ export function pickSelectPopoverGeometry({
   const belowSpace = finiteOrZero(bottomBound - belowTop);
   const aboveSpace = finiteOrZero(aboveBottom - topBound);
   const desiredHeight = finiteOrZero(contentHeight);
-  const placement = belowSpace >= desiredHeight || belowSpace >= aboveSpace
-    ? "below"
-    : "above";
+  const preferredSpace = preferredSide === "below" ? belowSpace : aboveSpace;
+  const otherSpace = preferredSide === "below" ? aboveSpace : belowSpace;
+  const otherSide = preferredSide === "below" ? "above" : "below";
+  const placement = preferredSpace >= desiredHeight || preferredSpace >= otherSpace ? preferredSide : otherSide;
   const availableHeight = placement === "below" ? belowSpace : aboveSpace;
   const maxHeight = finiteOrZero(availableHeight);
   const renderedHeight = Math.min(desiredHeight, maxHeight);
@@ -91,4 +146,25 @@ export function pickSelectPopoverGeometry({
     maxHeight,
     placement,
   };
+}
+
+/**
+ * Measures the width a popover wants for its content, border included, regardless of the width,
+ * minimum, and maximum it was last given. Reading `scrollWidth` of a popover that already carries an
+ * explicit width returns that width minus its border, so feeding it back into the geometry on every
+ * recompute shrinks the popover a little each time.
+ *
+ * @param element The rendered popover.
+ * @returns The border-box width the content takes at its natural size.
+ */
+export function measureNaturalWidth(element: HTMLElement): number {
+  const { width, minWidth, maxWidth } = element.style;
+  element.style.width = "max-content";
+  element.style.minWidth = "0px";
+  element.style.maxWidth = "none";
+  const natural = element.getBoundingClientRect().width;
+  element.style.width = width;
+  element.style.minWidth = minWidth;
+  element.style.maxWidth = maxWidth;
+  return natural;
 }

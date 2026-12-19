@@ -23,7 +23,7 @@
     themeId: string;
     displayName: string;
     iconLabel: "light" | "dark";
-    /** Resolves the conflict on every linked device; rejects with a {@link ThemeConflictError} when it is gone. */
+    /** Resolves the conflict on every enrolled device; rejects with a {@link ThemeConflictError} when it is gone. */
     onResolve: (choice: ThemeConflictChoice) => Promise<void>;
   } = $props();
 

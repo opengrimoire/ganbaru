@@ -114,6 +114,18 @@
           "url": "https://opencode.ai/docs/"
         },
         {
+          "url": "https://code.claude.com/docs/en/changelog#*"
+        },
+        {
+          "url": "https://github.com/openai/codex/releases/tag/rust-v*"
+        },
+        {
+          "url": "https://github.com/anomalyco/opencode/releases/tag/v*"
+        },
+        {
+          "url": "https://x.ai/changelog/build"
+        },
+        {
           "url": "https://freesound.org/"
         },
         {

@@ -20,8 +20,11 @@ function signal(kind: ChatAttentionKind, overrides: Partial<ChatAttentionSignal>
     revision: 1,
     kind,
     projectId: "project-1",
+    projectName: "Project",
+    projectPicture: { color: null, iconName: null, iconShown: false, image: null },
     channelId: "channel-1" as ChatChannelId,
     replyThreadId: `reply-${kind}` as ChatReplyThreadId,
+    agentParticipantId: "agent-ada",
     agentName: "Ada",
     channelName: "release",
     executedHere: true,
@@ -67,14 +70,14 @@ describe("chat notification text", () => {
       title: "3 waiting",
       body: "1 answer + 2 review",
       openLabel: "Open list",
-      target: { kind: "reviewQueue" },
+      target: { kind: "notifications" },
     });
   });
 });
 
 describe("chat notification target parsing", () => {
   it("accepts both target shapes and drops unknown fields", () => {
-    expect(parseChatNotificationTarget({ kind: "reviewQueue", extra: 1 })).toEqual({ kind: "reviewQueue" });
+    expect(parseChatNotificationTarget({ kind: "notifications", extra: 1 })).toEqual({ kind: "notifications" });
     expect(parseChatNotificationTarget({
       kind: "assignment",
       projectId: "p",

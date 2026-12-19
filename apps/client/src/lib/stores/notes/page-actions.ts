@@ -318,7 +318,12 @@ export function createNotesPageActions(context: NotesPageActionsContext) {
     if (options.preserveSelection) {
       context.applyPostMutation({ pages: [loaded.page], sidebarImpact: "hierarchy" });
       const selectedPageId = context.readSelectedPageId();
-      if (selectedPageId) await context.reloadPageBreadcrumb(selectedPageId);
+      // The moved row is already in place; the open page's path catches up without holding the move.
+      if (selectedPageId) {
+        void context.reloadPageBreadcrumb(selectedPageId).catch((error: unknown) => {
+          console.error("load Notes page breadcrumb failed", error);
+        });
+      }
     } else {
       await context.activateReturnedPage(loaded, "hierarchy");
       context.requestPageLoadFocus();

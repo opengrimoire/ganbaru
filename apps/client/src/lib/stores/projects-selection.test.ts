@@ -14,7 +14,6 @@ const project = (id: string): Project => ({
   id,
   groupId: "group-1",
   name: id,
-  icon: "lucide:folder",
   color: 8,
   orderKey: id,
   status: "active",
@@ -33,11 +32,11 @@ const project = (id: string): Project => ({
 function workspace(resolvedProjectId: string): ProjectsWorkspaceSnapshot {
   const snapshot: ProjectsSnapshot = {
     groups: [{
-      id: "group-1", name: "Group", icon: "lucide:folder", orderKey: "0", collapsed: false,
+      id: "group-1", name: "Group", orderKey: "0", collapsed: false,
       createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     }],
     projects: [project("project-1"), project("project-2"), project("project-3"), project("project-4")],
-    sections: [], statuses: [], priorities: [], tasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [],
+    sections: [], statuses: [], priorities: [], tasks: [], checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [],
     customFields: [], customFieldOptions: [], customFieldValues: [], customFieldOptionValues: [], dependencies: [],
     eventLinks: [], taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -102,5 +101,24 @@ describe("Projects selection", () => {
 
     notifyProjectsSyncChanged();
     await vi.waitFor(() => expect(projects.loadError).toBeNull());
+  });
+
+  it("clears every pane's selection once the reloaded workspace holds no projects", async () => {
+    const { getProjects, getProjectsStore } = await import("./projects.svelte");
+    const primary = getProjects();
+    const secondary = getProjectsStore("secondary");
+    await primary.ensureLoaded();
+    expect(primary.selectedProjectId).not.toBeNull();
+    expect(secondary.selectedProjectId).not.toBeNull();
+
+    const empty = workspace("project-1").snapshot;
+    vi.mocked(refreshProjectsWorkspace).mockResolvedValue({
+      resolvedProjectId: null,
+      snapshot: { ...empty, projects: [] },
+    });
+    notifyProjectsSyncChanged();
+
+    await vi.waitFor(() => expect(primary.selectedProjectId).toBeNull());
+    expect(secondary.selectedProjectId).toBeNull();
   });
 });

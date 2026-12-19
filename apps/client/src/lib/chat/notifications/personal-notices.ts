@@ -1,4 +1,5 @@
 import type { ChatPersonalNotice } from "$lib/api/chat/notices";
+import type { ChatChangeKey } from "./background-reads";
 import { fitTargetTitle, type ChatNotificationText } from "./delivery";
 import { getChatQuietStatus, type ChatQuietStatus } from "./quiet-status.svelte";
 
@@ -7,13 +8,19 @@ const MAX_REMEMBERED_NOTICES = 500;
 
 /** What the main window supplies to the personal notice coordinator. */
 export interface PersonalNoticeCoordinatorOptions {
-  /** Reads the recent unread notices of the current vault, newest first. */
-  list(): Promise<ChatPersonalNotice[]>;
+  /**
+   * Reads the recent unread notices of the current vault, newest first. `changeKey` names the native change notice
+   * that asked for the read, when one did, so a shared reader can give every reader of that change one read.
+   */
+  list(changeKey: ChatChangeKey | null): Promise<ChatPersonalNotice[]>;
   /** Whether the person is looking at the place the notice is in now, so it needs no notification. */
   isVisible(notice: ChatPersonalNotice): boolean;
   /** Whether these notifications are on, or `null` while the Chat settings are not read, which holds them. */
   enabled(): boolean | null;
-  /** Delivers notices that arrived together, newest first. */
+  /**
+   * Delivers the notices one notification shows, newest first: those that just arrived and the still unread ones of
+   * the notification before, which the new one replaces where the system allows it.
+   */
   deliver(notices: ChatPersonalNotice[]): void;
   /** The quiet status to read; the window's shared one by default. */
   quietStatus?: ChatQuietStatus;
@@ -21,8 +28,12 @@ export interface PersonalNoticeCoordinatorOptions {
 
 /** Turns personal notice reads into notifications for messages that arrived since the last read. */
 export interface PersonalNoticeCoordinator {
-  /** Reads the notices again; the first read after {@link reset} is a silent baseline. */
-  refresh(): void;
+  /**
+   * Reads the notices again; the first read after {@link reset} is a silent baseline.
+   *
+   * @param changeKey The native change notice that asked for the read, when one did.
+   */
+  refresh(changeKey?: ChatChangeKey | null): void;
   /** Delivers notices held for quiet or unknown settings once both allow it, without reading again. */
   reevaluate(): void;
   /** Makes the next read a silent baseline, as after a vault switch. */
@@ -32,9 +43,10 @@ export interface PersonalNoticeCoordinator {
 
 /**
  * Creates the coordinator that notifies the person of mentions and direct messages. A notice is announced once:
- * when it is delivered, when the person already sees its place, or when the notifications are off. While quiet or
+ * when it is delivered, when the person already sees its place, or when the notifications are off. Each
+ * notification also carries the still unread notices of the one before, since it replaces that one. While quiet or
  * while the settings are unknown, new notices are held and delivered together once both allow it, as long as they are
- * still unread. Reads that overlap collapse into one read after the current one.
+ * still unread. Overlapping reads are shared by the `list` the window passes, and a list older than one already processed is dropped.
  *
  * @param options The read, visibility, preference, and delivery of the main window.
  */
@@ -45,8 +57,12 @@ export function createPersonalNoticeCoordinator(options: PersonalNoticeCoordinat
   /** Ids already announced, or `null` until the baseline read of this vault. */
   let seen: Set<string> | null = null;
   let held: ChatPersonalNotice[] = [];
-  let reading = false;
-  let readAgain = false;
+  /** Ids the latest notification showed, carried into the next one while they stay unread and out of sight. */
+  let onScreen = new Set<string>();
+  /** Counts reads asked for, so a list older than one already processed is dropped. */
+  let requested = 0;
+  let processedRequest = 0;
+  let processedList: readonly ChatPersonalNotice[] | null = null;
   // Held notices are read again when quiet ends, so one read elsewhere meanwhile does not notify.
   const releaseQuiet = quietStatus.use(() => {
     if (held.length > 0) read();
@@ -83,20 +99,26 @@ export function createPersonalNoticeCoordinator(options: PersonalNoticeCoordinat
     }
     held = [];
     remember(waiting.map((notice) => notice.itemId));
-    if (waiting.length > 0) options.deliver(waiting);
+    if (waiting.length === 0) return;
+    const arrived = new Set(waiting.map((notice) => notice.itemId));
+    const shown = notices.filter((notice) =>
+      arrived.has(notice.itemId) || (onScreen.has(notice.itemId) && !options.isVisible(notice))
+    );
+    onScreen = new Set(shown.map((notice) => notice.itemId));
+    options.deliver(shown);
   }
 
-  function read(): void {
+  function read(changeKey: ChatChangeKey | null = null): void {
     if (disposed) return;
-    if (reading) {
-      readAgain = true;
-      return;
-    }
-    reading = true;
     const readGeneration = generation;
-    options.list()
+    const request = ++requested;
+    options.list(changeKey)
       .then((notices) => {
-        if (disposed || readGeneration !== generation) return;
+        if (disposed || readGeneration !== generation || request < processedRequest) return;
+        // Requests that shared one read get the same list; it is processed once.
+        if (notices === processedList) return;
+        processedRequest = request;
+        processedList = notices;
         if (!seen) {
           seen = new Set();
           remember(notices.map((notice) => notice.itemId));
@@ -106,18 +128,12 @@ export function createPersonalNoticeCoordinator(options: PersonalNoticeCoordinat
       })
       .catch((error: unknown) => {
         console.error("[chat notices] read failed:", error);
-      })
-      .finally(() => {
-        reading = false;
-        if (!readAgain) return;
-        readAgain = false;
-        read();
       });
   }
 
   return {
-    refresh() {
-      read();
+    refresh(changeKey = null) {
+      read(changeKey);
     },
     reevaluate() {
       process(held);
@@ -126,7 +142,8 @@ export function createPersonalNoticeCoordinator(options: PersonalNoticeCoordinat
       generation += 1;
       seen = null;
       held = [];
-      readAgain = false;
+      onScreen = new Set();
+      processedList = null;
     },
     dispose() {
       disposed = true;

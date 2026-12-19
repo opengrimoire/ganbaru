@@ -8,11 +8,11 @@ use super::store::{
     RequestState, TrustGrant,
 };
 use super::{ContactsError, contacts_pool};
-use crate::vault::handoff::pairing::random_token;
-use crate::vault::handoff::protocol::{
+use crate::sync::lan::pairing::random_token;
+use crate::sync::lan::protocol::{
     ContactRequestOutcome, ControlMessage, PROTOCOL_VERSION, unix_time_ms,
 };
-use crate::vault::handoff::transport::unauthenticated_exchange;
+use crate::sync::lan::transport::unauthenticated_exchange;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
@@ -35,8 +35,8 @@ pub(crate) const MAX_PENDING_RECEIVED: i64 = 64;
 pub(crate) const HANDLED_REQUEST_RETENTION_DAYS: i64 = 30;
 /// Upper bound on accepted, declined, and expired requests kept at once.
 pub(crate) const MAX_HANDLED_REQUESTS: i64 = 512;
-const INITIAL_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
-const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const INITIAL_POLL_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 const BACKOFF_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 pub(crate) const CARD_REVOKED_CODE: &str = "card_revoked";
@@ -190,7 +190,7 @@ pub(crate) async fn admit_received_request(
         return Ok(false);
     }
     // A repeated delivery of a stored request writes nothing: a pending row keeps its id, so
-    // linked devices see no churn, and an answered row keeps its answer.
+    // enrolled devices see no churn, and an answered row keeps its answer.
     if store::received_request_by_peer(pool, &public_key, request_id)
         .await?
         .is_some()
@@ -647,7 +647,7 @@ async fn pending_row_in_direction(
 }
 
 /// The signed card a received request carries, checked again before it grants trust. A
-/// request row may arrive from a linked device, so its stored columns are not proof that the
+/// request row may arrive from an enrolled device, so its stored columns are not proof that the
 /// card was ever verified here.
 pub(super) async fn verified_request_card(
     pool: &SqlitePool,
@@ -667,7 +667,7 @@ pub(super) async fn verified_request_card(
 }
 
 /// The card stored for `public_key`, verified to be that person's, whatever their standing.
-/// A stored card that does not decode or names someone else pins nothing: only a linked device
+/// A stored card that does not decode or names someone else pins nothing: only an enrolled device
 /// can write it, and the card that replaces it is verified first.
 pub(crate) async fn pinned_card<'e, E>(
     executor: E,
@@ -815,19 +815,30 @@ pub(crate) async fn close_request(
     }
 }
 
-/// Blocks a person by public key, closing every pending request with them.
+/// Blocks a person by public key, closing every pending request with them. The person is a
+/// contact, someone who sent a request, or a member of a shared space this vault holds, whose
+/// name and color come from the space's member directory. The blocked row replicates to every
+/// enrolled device like any contact.
 pub(crate) async fn block_person(
     pool: &SqlitePool,
     public_key: &str,
     now: DateTime<Utc>,
 ) -> Result<(), ContactsError> {
-    PersonPublicKey::from_text(public_key)
+    let person = PersonPublicKey::from_text(public_key)
         .map_err(|error| ContactsError::Failed(format!("public key is invalid: {error}")))?;
+    let own = super::identity::load_identity_row(pool).await?;
+    if own.is_some_and(|own| own.public_key == public_key) {
+        return Err(ContactsError::Failed(
+            "you cannot block yourself".to_string(),
+        ));
+    }
     let (display_name, color) =
         if let Some(contact) = store::contact_by_key(pool, public_key).await? {
             (contact.display_name, store::color_from_row(contact.color))
         } else if let Some(request) = store::latest_request_from(pool, public_key).await? {
             (request.display_name, store::color_from_row(request.color))
+        } else if let Some(entry) = store::member_directory_entry(pool, &person).await? {
+            entry
         } else {
             return Err(ContactsError::Failed("this person is unknown".to_string()));
         };
@@ -1012,7 +1023,7 @@ pub(super) async fn apply_status_response(
             state: ContactRequestOutcome::Declined,
             ..
         }) => {
-            // Linked devices may each hold a pending row for this person; the answer closes
+            // Enrolled devices may each hold a pending row for this person; the answer closes
             // them all so no duplicate keeps polling.
             let mut tx = pool
                 .begin()
@@ -1084,12 +1095,12 @@ pub(super) async fn apply_status_response(
 /// requests for the person instead of it.
 pub(crate) fn follows_coordinator<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     Ok(app
-        .state::<crate::vault::handoff::pairing::PairingManager>()
+        .state::<crate::sync::lan::pairing::PairingManager>()
         .coordinator_pin()?
         .is_some())
 }
 
-/// Runs the background loop that fetches a missing person key on linked devices and polls
+/// Runs the background loop that fetches a missing person key on enrolled devices and polls
 /// pending sent requests while this device does not follow a coordinator.
 pub(crate) fn start_request_polling<R: Runtime>(app: AppHandle<R>) {
     tauri::async_runtime::spawn(async move {

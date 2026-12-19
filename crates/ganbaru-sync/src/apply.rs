@@ -579,8 +579,10 @@ async fn stored_run(
 /// run that follows another row's deletion, see [`log::run_aligned`], the only change the list
 /// decides, so the cutoff ends the list of one only for a writer whose fork froze it, and an
 /// operation that applies is judged with the same later operations on every replica. A body
-/// that does not decode ends the list, as apply holds that operation anyway.
+/// that does not decode ends the list, as apply holds that operation anyway. Tombstones of
+/// retired tables are left out, as no replica applies them.
 async fn later_tombstones(
+    engine: &Engine,
     conn: &mut SqliteConnection,
     ctx: &SpaceContext,
     writer: WriterId,
@@ -612,7 +614,8 @@ async fn later_tombstones(
             tombstones.extend(
                 changes
                     .into_iter()
-                    .filter(|change| change.action == ChangeAction::Tombstone),
+                    .filter(|change| change.action == ChangeAction::Tombstone)
+                    .filter(|change| engine.manifest().retired_table(change.table).is_none()),
             );
         }
     }
@@ -982,7 +985,7 @@ async fn apply_one(
     let Ok(envelope) = Envelope::decode(&bytes) else {
         return Ok(Outcome::Held);
     };
-    let Ok(operation) = envelope.operation() else {
+    let Some(operation) = engine.open(&envelope) else {
         return Ok(Outcome::Held);
     };
     match &operation.content {
@@ -1052,7 +1055,7 @@ async fn apply_one(
             // read is stored, so it reads the same ones on every replica.
             if denial.is_some() && candidate.continues {
                 let Some(later) =
-                    later_tombstones(conn, ctx, candidate.writer, candidate.seq).await?
+                    later_tombstones(engine, conn, ctx, candidate.writer, candidate.seq).await?
                 else {
                     return Ok(Outcome::Waiting);
                 };

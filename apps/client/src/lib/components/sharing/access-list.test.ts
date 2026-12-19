@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScopeAccess, ScopeInvitation, ScopeMember } from "$lib/api/collaboration";
-import { buildAccessView, clampEndsAt, grantableLevelsFor, groupAccessRows, projectGuests, readOnlyRow } from "./access-list";
+import { capabilitiesForLevel } from "$lib/components/contacts/model";
+import { buildAccessView, clampEndsAt, memberChangesWait, grantableLevelsFor, groupAccessRows, inviteLevelFor, projectGuests, readOnlyRow } from "./access-list";
 
 function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMember {
   return {
@@ -15,6 +16,8 @@ function member(partial: Partial<ScopeMember> & { personKey: string }): ScopeMem
     capabilities: ["comment", "edit_tasks", "edit_notes"],
     accessEndsAt: null,
     isSelf: false,
+    channelAdmin: false,
+    foundedPrivateChannels: 0,
     ...partial,
   };
 }
@@ -36,6 +39,7 @@ function access(partial: Partial<ScopeAccess>): ScopeAccess {
     isChild: false,
     shareBlock: null,
     earlierShares: [],
+    channelFrozen: false,
     ...partial,
   };
 }
@@ -223,6 +227,43 @@ describe("buildAccessView", () => {
     expect(clampEndsAt("2027-01-01T00:00:00.000Z", own)).toBe(own);
     expect(clampEndsAt("2026-12-01T00:00:00.000Z", own)).toBe("2026-12-01T00:00:00.000Z");
   });
+
+  it("shows an asked-for access as applied and says it waits until the list reflects it", () => {
+    const read = access({ members: [member({ personKey: "bob", level: "can_comment", capabilities: ["comment"] }), member({ personKey: "carol" })] });
+    const view = buildAccessView(read, { bob: { kind: "access", capabilities: capabilitiesForLevel("can_view"), accessEndsAt: null } });
+    expect(view.rows.find((row) => row.personKey === "bob")).toMatchObject({ level: "can_view", capabilities: [], waiting: "access" });
+    expect(view.rows.find((row) => row.personKey === "carol")).toMatchObject({ level: "can_edit", waiting: null });
+  });
+
+  it("shows a restored person active again and a person on the way out with no further change", () => {
+    const now = Date.parse("2026-12-04T12:00:00Z");
+    const read = access({ members: [member({ personKey: "bob", status: "expired" }), member({ personKey: "carol" })] });
+    const view = buildAccessView(read, {
+      bob: { kind: "access", capabilities: ["comment"], accessEndsAt: "2026-12-10T00:00:00Z" },
+      carol: { kind: "remove" },
+    }, now);
+    expect(view.rows.find((row) => row.personKey === "bob")).toMatchObject({ kind: "direct", waiting: "access" });
+    expect(view.rows.find((row) => row.personKey === "carol")).toMatchObject({
+      waiting: "remove",
+      actions: { setLevel: false, setEndDate: false, remove: false, withdraw: false, restore: false, transfer: "none" },
+    });
+  });
+});
+
+describe("inviteLevelFor", () => {
+  it("invites at the default level when the viewer may grant it", () => {
+    expect(inviteLevelFor(["can_view", "can_comment", "can_edit", "full_access"])).toBe("can_edit");
+  });
+
+  it("caps the default at the highest level below it the viewer may grant", () => {
+    expect(inviteLevelFor(["can_view", "can_comment"])).toBe("can_comment");
+    expect(inviteLevelFor(["can_view"])).toBe("can_view");
+  });
+
+  it("falls back to the lowest grantable level when none is below the default, and to none without levels", () => {
+    expect(inviteLevelFor(["full_access"])).toBe("full_access");
+    expect(inviteLevelFor([])).toBeNull();
+  });
 });
 
 describe("readOnlyRow", () => {
@@ -288,5 +329,20 @@ describe("projectGuests", () => {
     ]);
     expect(guests).toEqual([]);
     expect(projectGuests(project, [])).toEqual([]);
+  });
+});
+
+describe("memberChangesWait", () => {
+  const waiting = { bob: { kind: "access", capabilities: ["comment"], accessEndsAt: null } } as const;
+
+  it("is true while a change waits for an anchor on another computer", () => {
+    const read = access({ anchoredHere: false, members: [member({ personKey: "bob" })] });
+    expect(memberChangesWait(buildAccessView(read, waiting))).toBe(true);
+    expect(memberChangesWait(buildAccessView(read, { bob: { kind: "remove" } }))).toBe(true);
+  });
+
+  it("is false when nothing waits or this computer anchors the scope", () => {
+    expect(memberChangesWait(buildAccessView(access({ anchoredHere: false, members: [member({ personKey: "bob" })] })))).toBe(false);
+    expect(memberChangesWait(buildAccessView(access({ anchoredHere: true, members: [member({ personKey: "bob" })] }), waiting))).toBe(false);
   });
 });

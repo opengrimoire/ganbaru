@@ -8,10 +8,10 @@ use crate::store::{
     AdminChange, CHECKPOINT_READ_WINDOW, CheckpointOffer, CheckpointPolicy, RelayStore,
     RetentionPolicy,
 };
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RelayCheckpointLocator, RelayCheckpointSecret, RelayRefusalCode,
 };
-use ganbaru_sync_contracts::{AdminKeyPair, SpaceId};
 use sha2::{Digest, Sha256};
 
 const NOW_MS: i64 = DAY_MS;
@@ -239,7 +239,7 @@ async fn offers_are_bounded_across_the_relay_and_per_space() {
     let owner = admin();
     let (store, space) = store_with(&dir, &owner, policy).await;
     let other = space_id(2);
-    let token = ganbaru_handoff::protocol::relay::RelaySetupToken::generate().unwrap();
+    let token = ganbaru_sync_network::protocol::relay::RelaySetupToken::generate().unwrap();
     store
         .add_setup_token(&token, unix_time_ms() + DAY_MS)
         .await

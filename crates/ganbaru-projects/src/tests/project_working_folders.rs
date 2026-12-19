@@ -4,12 +4,11 @@ use sqlx::SqlitePool;
 use std::fs;
 use std::path::PathBuf;
 
-fn project_create(id: &str) -> ProjectCreate {
+pub(super) fn project_create(id: &str) -> ProjectCreate {
     ProjectCreate {
         id: id.to_string(),
-        group_id: Some(ROUTINE_GROUP_ID.to_string()),
+        group_id: None,
         name: "Created test".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
         placement: crate::order::OrderPlacement::End,
         default_event_name: None,
@@ -113,9 +112,9 @@ async fn location(pool: &SqlitePool, working_folder_id: &str) -> Option<(String,
 /// Inserts the groups `group-a` and `group-b`.
 async fn insert_groups(pool: &SqlitePool) {
     sqlx::query(
-        "INSERT INTO project_groups (id, name, icon, order_key) VALUES
-            ('group-a', 'Group A', 'lucide:folder', 'a1'),
-            ('group-b', 'Group B', 'lucide:folder', 'a2')",
+        "INSERT INTO project_groups (id, name, order_key) VALUES
+            ('group-a', 'Group A', 'a1'),
+            ('group-b', 'Group B', 'a2')",
     )
     .execute(pool)
     .await
@@ -132,38 +131,9 @@ fn named_project(id: &str, group_id: &str, name: &str) -> ProjectCreate {
 
 fn ungrouped_project(id: &str, name: &str) -> ProjectCreate {
     ProjectCreate {
-        group_id: None,
         name: name.to_string(),
         ..project_create(id)
     }
-}
-
-#[test]
-fn seeded_routine_folders_are_named_after_their_projects() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-        let paths: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT id, managed_relative_path FROM project_working_folders
-             WHERE kind = 'managed' ORDER BY id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(paths.len(), 12);
-        for (id, path) in paths {
-            let path = path.unwrap();
-            let name = path.strip_prefix("projects/").unwrap();
-            assert!(!name.starts_with("project-"), "{id} keeps {path}");
-            assert_eq!(
-                location(&pool, &id).await,
-                Some((name.to_string(), name.to_lowercase()))
-            );
-        }
-        assert_eq!(
-            location(&pool, "working-folder-routine-eat").await,
-            Some(("Eating".to_string(), "eating".to_string()))
-        );
-    });
 }
 
 #[test]
@@ -178,7 +148,6 @@ fn project_folders_skip_claimed_names_and_entries_left_in_projects() {
             ("project-a", "group-a", "Thesis"),
             ("project-b", "group-b", "thesis"),
             ("project-c", "group-a", "Leftover"),
-            ("project-d", "group-a", "Learning"),
             ("project-e", "group-a", "Work: Q3/Q4?"),
         ] {
             create_project(&pool, &vault_root, named_project(id, group, name))
@@ -190,7 +159,6 @@ fn project_folders_skip_claimed_names_and_entries_left_in_projects() {
             ("project-a", "Thesis"),
             ("project-b", "thesis 2"),
             ("project-c", "Leftover 2"),
-            ("project-d", "Learning 2"),
             ("project-e", "Work Q3 Q4"),
         ] {
             let working_folder = format!("working-folder:{id}");
@@ -229,7 +197,7 @@ fn a_replicated_folder_claims_its_own_location_once() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-remote', 'Shared', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-remote', 'group-a', 'a5')",
+            "INSERT INTO projects (id, name) VALUES ('project-remote', 'Shared'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-remote', 'group-a', 'a5')",
         )
         .execute(&pool)
         .await
@@ -325,14 +293,14 @@ fn a_joined_project_folder_claims_a_safe_name_from_hostile_remote_rows() {
             ("joined-case", "projects/Launch", "Launch", "Launch 2"),
         ];
         for (index, (project, stored_path, display_name, expected)) in cases.iter().enumerate() {
-            sqlx::query("INSERT INTO projects (id, name, icon) VALUES (?, ?, 'lucide:folder')")
+            sqlx::query("INSERT INTO projects (id, name) VALUES (?, ?)")
                 .bind(project)
                 .bind(display_name)
                 .execute(&pool)
                 .await
                 .unwrap();
             sqlx::query(
-                "INSERT INTO collab_placements (id, group_id, order_key) VALUES (?, 'group-a', ?)",
+                "INSERT INTO collaboration_placements (id, group_id, order_key) VALUES (?, 'group-a', ?)",
             )
             .bind(project)
             .bind(format!("a{index}"))
@@ -404,18 +372,6 @@ fn project_names_are_unique_within_a_group_ignoring_case() {
                 .await
                 .unwrap();
         assert_eq!(stored, 0);
-        let routine = create_project(
-            &pool,
-            &vault_root,
-            named_project("project-d", ROUTINE_GROUP_ID, "LEARNING"),
-        )
-        .await
-        .err()
-        .expect("a Routine project name is taken in its group");
-        assert!(
-            routine.starts_with(crate::project_commands::PROJECT_NAME_TAKEN_PREFIX),
-            "{routine}"
-        );
 
         create_project(&pool, &vault_root, ungrouped_project("project-e", "Thesis"))
             .await
@@ -429,11 +385,12 @@ fn project_names_are_unique_within_a_group_ignoring_case() {
             ungrouped.starts_with(crate::project_commands::PROJECT_NAME_TAKEN_PREFIX),
             "{ungrouped}"
         );
-        let group_id: Option<String> =
-            sqlx::query_scalar("SELECT group_id FROM collab_placements WHERE id = 'project-e'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let group_id: Option<String> = sqlx::query_scalar(
+            "SELECT group_id FROM collaboration_placements WHERE id = 'project-e'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(group_id, None);
         fs::remove_dir_all(vault_root).unwrap();
     });

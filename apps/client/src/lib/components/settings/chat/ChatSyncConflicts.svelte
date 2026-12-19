@@ -19,7 +19,7 @@
   import { formatSyncTime, syncDeviceName } from "$lib/sync/status";
 
   /**
-   * Chat rows edited on two linked devices, each with its versions to choose from. Renders nothing while there are
+   * Chat rows edited on two enrolled devices, each with its versions to choose from. Renders nothing while there are
    * none.
    */
   const localization = getLocalization();

@@ -10,6 +10,7 @@ const contact: Contact = {
   id: "contact-1",
   publicKey: "k",
   displayName: "Ada",
+  fullName: null,
   color: 1,
   state: "active",
   inviteTrust: "seven_days",

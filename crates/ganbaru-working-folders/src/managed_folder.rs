@@ -181,14 +181,7 @@ pub fn existing_folder_keys(vault_root: &Path) -> io::Result<Vec<String>> {
 /// Id prefix of the managed folder created with a project.
 const MANAGED_FOLDER_ID_PREFIX: &str = "working-folder:";
 
-/// Id prefix of the routine projects the baseline schema seeds.
-const SEEDED_PROJECT_ID_PREFIX: &str = "project-routine-";
-
-/// Id prefix the baseline schema gives the managed folders of its seeded routine projects.
-const SEEDED_FOLDER_ID_PREFIX: &str = "working-folder-routine-";
-
-/// Returns the one id a project's managed folder has: `working-folder:{project id}`, or the
-/// seeded key for a routine project the baseline schema seeds.
+/// Returns the one id a project's managed folder has: `working-folder:{project id}`.
 ///
 /// Every device keys a project's managed folder by this id, so sync admits a managed folder only
 /// under it and an external folder never under an id it returns.
@@ -199,22 +192,16 @@ const SEEDED_FOLDER_ID_PREFIX: &str = "working-folder-routine-";
 /// would be too long for a working-folder id.
 pub fn managed_folder_id(project_id: &str) -> Result<ProjectWorkingFolderId, String> {
     validate_project_identifier(project_id)?;
-    ProjectWorkingFolderId::new(match project_id.strip_prefix(SEEDED_PROJECT_ID_PREFIX) {
-        Some(routine) => format!("{SEEDED_FOLDER_ID_PREFIX}{routine}"),
-        None => format!("{MANAGED_FOLDER_ID_PREFIX}{project_id}"),
-    })
+    ProjectWorkingFolderId::new(format!("{MANAGED_FOLDER_ID_PREFIX}{project_id}"))
 }
 
 /// Returns the project whose managed folder id is `folder_id`, or `None` when `folder_id` is
 /// not the [`managed_folder_id`] of any project.
 pub fn managed_folder_project(folder_id: &str) -> Option<String> {
-    let project = match folder_id.strip_prefix(SEEDED_FOLDER_ID_PREFIX) {
-        Some(routine) => format!("{SEEDED_PROJECT_ID_PREFIX}{routine}"),
-        None => folder_id.strip_prefix(MANAGED_FOLDER_ID_PREFIX)?.to_owned(),
-    };
-    managed_folder_id(&project)
-        .is_ok_and(|id| id.as_str() == folder_id)
-        .then_some(project)
+    let project = folder_id.strip_prefix(MANAGED_FOLDER_ID_PREFIX)?;
+    managed_folder_id(project)
+        .is_ok()
+        .then(|| project.to_owned())
 }
 
 /// Creates the managed folder named `folder_name` when missing and returns its canonical path,
@@ -492,8 +479,8 @@ mod tests {
     fn stored_paths_name_one_managed_folder() {
         assert_eq!(managed_folder_name("projects/Thesis"), Some("Thesis"));
         assert_eq!(
-            managed_folder_name("projects/project-routine-learning"),
-            Some("project-routine-learning")
+            managed_folder_name("projects/project-learning"),
+            Some("project-learning")
         );
         for other in [
             "projects",
@@ -529,16 +516,11 @@ mod tests {
                 "0f8e2c4a-6b1d-4e3f-9a7c-5d2b8e1f0a63",
                 "working-folder:0f8e2c4a-6b1d-4e3f-9a7c-5d2b8e1f0a63",
             ),
-            (
-                "project-routine-learning",
-                "working-folder-routine-learning",
-            ),
         ] {
             assert_eq!(managed_folder_id(project).unwrap().as_str(), folder);
             assert_eq!(managed_folder_project(folder).as_deref(), Some(project));
         }
         for other in [
-            "working-folder:project-routine-learning",
             "working-folder:external:0f8e2c4a-6b1d-4e3f-9a7c-5d2b8e1f0a63",
             "working-folder:.git",
             "working-folder:",

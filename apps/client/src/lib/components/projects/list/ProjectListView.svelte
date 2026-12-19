@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { onDestroy, untrack } from "svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { TOUCH_PICKERS } from "$lib/components/ui/picker-presentation";
@@ -8,6 +9,7 @@
   import { useProjects } from "$lib/stores/projects.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { getEventColor } from "$lib/calendar/utils";
+  import { cn } from "$lib/utils";
   import { collectionRowContentStart } from "$lib/components/collections/row-expansion";
   import {
     projectListDateLabel,
@@ -130,6 +132,8 @@
 
   const projects = useProjects();
   const calendar = getCalendar();
+  /** Start of each loaded Calendar event by id, rebuilt once per Calendar change so each row label is a lookup. */
+  const eventStartById = $derived(new Map(calendar.sourceEvents.map((event) => [event.id, event.start])));
   const theme = getTheme();
   const localization = getLocalization();
   const { t } = localization;
@@ -140,6 +144,8 @@
 
   let sectionNameDrafts = $state<Record<string, string>>({});
   let listViewportWidth = $state(0);
+  /** Whether the pane is on screen; a kept hidden pane reads a zero width, so it keeps the width it last measured. */
+  const paneShown = getWorkspacePaneShown();
   let listViewportWidthRem = $state<number | undefined>(undefined);
   const interaction = new ProjectListInteractionController({
     getSelectedTaskIds: () => selectedTaskIds,
@@ -461,10 +467,6 @@
     });
   }
 
-  function sectionForTask(task: ProjectTask): ProjectSection | undefined {
-    return sections.find((section) => section.id === task.sectionId);
-  }
-
   async function setTaskStatusFromList(task: ProjectTask, status: ProjectStatus): Promise<void> {
     if (task.archivedAt || task.statusId === status.id) {
       interaction.statusMenuTaskId = null;
@@ -594,10 +596,10 @@
   }
 
   function scheduledLabel(taskId: string): string | null {
-    const count = scheduledLinksForTask(taskId).length;
-    const starts = projects.eventLinksForTask(taskId)
-      .filter((link) => link.linkKind === "scheduled")
-      .map((link) => calendar.sourceEvents.find((event) => event.id === link.eventId)?.start)
+    const links = scheduledLinksForTask(taskId);
+    const count = links.length;
+    const starts = links
+      .map((link) => eventStartById.get(link.eventId))
       .filter((start): start is string => Boolean(start))
       .sort((a, b) => a.localeCompare(b));
     const now = new Date();
@@ -623,13 +625,15 @@
 
 <div
   bind:this={viewport.container}
-  bind:clientWidth={listViewportWidth}
+  bind:clientWidth={() => listViewportWidth, (width) => { if (paneShown()) listViewportWidth = width; }}
   class="project-list-scroll h-full min-h-0 overflow-auto overscroll-contain"
   style={`--project-list-divider-left: ${taskListContentStart};`}
   data-mobile-layout={mobileLayout}
+  data-view-scroll="list"
   onscroll={handleScroll}
 >
-  <div class="flex min-h-full flex-col gap-5 p-3">
+  <!-- While tasks are selected the bottom padding clears the floating selection toolbar so the last row stays reachable. -->
+  <div class={cn("flex min-h-full flex-col gap-5 p-3", selectedTaskIds.length > 0 && "pb-16")}>
     {#if viewport.resizeError}
       <Notice class="text-sm" message={t("projects.columns.widthSaveFailed")} copy={viewport.resizeError} />
     {/if}
@@ -814,8 +818,11 @@
             taskCount={group.tasks.length}
             allSelected={interaction.allTasksSelected(group.tasks)}
             partiallySelected={interaction.someTasksSelected(group.tasks) && !interaction.allTasksSelected(group.tasks)}
+            expanded={interaction.groupExpanded(groupKey)}
             onToggleSelection={() => interaction.toggleTaskGroupSelection(group.tasks)}
+            onToggleExpanded={() => interaction.toggleGroupExpanded(groupKey)}
           />
+          {#if interaction.groupExpanded(groupKey)}
           <ProjectListColumnHeaders
             mode="group"
             rowKey={`group:${groupKey}`}
@@ -849,7 +856,6 @@
             {blockedByDependencies}
             {blocksDependencies}
             taskSelected={(task) => interaction.taskSelected(task)}
-            sectionNameForTask={(task) => sectionForTask(task)?.name}
             {estimateLabel}
             {customFieldDisplayValue}
             {customFieldOptions}
@@ -906,6 +912,7 @@
                 onSubmit={() => quickAdd.submitGroupTask(group)}
               />
             {/if}
+          {/if}
         </section>
       {/each}
     {/if}

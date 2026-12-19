@@ -119,7 +119,7 @@ describe("inbox transitions", () => {
 
 describe("sameActionTarget", () => {
   it("matches answers to one invitation, one code, and one offer", () => {
-    expect(sameActionTarget({ kind: "accept", id: "a" }, { kind: "leave", id: "a" })).toBe(true);
+    expect(sameActionTarget({ kind: "accept", id: "a" }, { kind: "leave", id: "a", successors: [] })).toBe(true);
     expect(sameActionTarget({ kind: "accept", id: "a" }, { kind: "decline", id: "b" })).toBe(false);
     expect(sameActionTarget({ kind: "answerCode", codeId: "c", approve: true }, { kind: "answerCode", codeId: "c", approve: false })).toBe(true);
     expect(sameActionTarget({ kind: "answerTransfer", offerId: "o", accept: true }, { kind: "answerCode", codeId: "o", approve: true })).toBe(false);

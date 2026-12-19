@@ -6,9 +6,15 @@
  * limit typed into the browser opens the extension's block page instead.
  */
 
+import { cursorClick, cursorRest, cursorSwipes, type WelcomeCursorScript, welcomeSwipeDragged, welcomeSwipeDrags } from "./welcome-cursor";
 import {
   BLOCKER_APP_HOSTS,
   BLOCKER_APP_OPEN_MS,
+  BLOCKER_CURSOR_TARGETS,
+  BLOCKER_FEED_SWIPE_ANCHOR,
+  BLOCKER_PAGE_SCROLL_ANCHOR,
+  BLOCKER_TOUCH_START_ANCHOR,
+  blockerAppIconTarget,
   BLOCKER_MAIL,
   blockerAppOpen,
   blockerCaretOn,
@@ -25,7 +31,7 @@ import {
   type BlockerTab,
   type BlockerTabContent,
 } from "./welcome-blocker";
-import { easeInOutCubic, filmSpan, filmTap } from "./welcome-film";
+import { easeInOutCubic, filmSpan } from "./welcome-film";
 
 /** The daily limit's budget, and how much of it each device uses, in minutes. */
 export const LIMITS_BUDGET_MINUTES = 60;
@@ -39,43 +45,57 @@ export const LIMITS_BEATS = {
   browserUseEnd: 3400,
   /** A tap closes Y's tab, so the inbox shows. */
   yCloseTap: 3900,
-  /** A tap opens Egogram on the phone, which uses the rest of the budget. */
-  egogramTap: 5200,
+  /**
+   * On a narrow canvas the camera moves to the phone, and the finger stays still until it has settled there; a tap then
+   * opens Egogram, which uses the rest of the budget.
+   */
+  phonePan: 4400,
+  egogramTap: 6340,
   /** The budget runs out: Egogram returns Home and its notification arrives, then retracts. */
-  limitReached: 8000,
-  limitNotice: 8350,
-  limitNoticeOut: 9600,
+  limitReached: 10100,
+  limitNotice: 10450,
+  limitNoticeOut: 11700,
   /** Egogram is opened again twice, and returns Home each time; the notification arrives again after the first. */
-  retryTap: 10000,
-  retryHome: 10550,
-  retryNotice: 10900,
-  retryAgainTap: 11500,
-  retryAgainHome: 12050,
-  /** A tap opens a new tab in the browser, Y's address is typed, and the page loads into the block page. */
-  newTabTap: 13300,
-  yTypeStart: 13550,
-  yTypeEnd: 14000,
-  yLoadStart: 14150,
-  yBlocked: 14450,
+  retryTap: 12100,
+  retryHome: 12650,
+  retryNotice: 13000,
+  retryAgainTap: 13600,
+  retryAgainHome: 14150,
+  /**
+   * On a narrow canvas the camera moves back to the browser, and the pointer stays still until it has settled there; a
+   * tap then opens a new tab, Y's address is typed, and the page loads into the block page.
+   */
+  browserPan: 14600,
+  newTabTap: 16540,
+  yTypeStart: 16790,
+  yTypeEnd: 17240,
+  yLoadStart: 17390,
+  yBlocked: 17690,
   /** A tap on the address bar, Bluedit's address is typed, and the page loads into its block page. */
-  addressTap: 15400,
-  blueditTypeStart: 15600,
-  blueditTypeEnd: 16250,
-  blueditLoadStart: 16400,
-  blueditBlocked: 16700,
-  end: 18600,
+  addressTap: 18640,
+  blueditTypeStart: 18840,
+  blueditTypeEnd: 19490,
+  blueditLoadStart: 19640,
+  blueditBlocked: 19940,
+  end: 21840,
 } as const;
 
 const B = LIMITS_BEATS;
 
 /** Where the camera points on a narrow canvas: the phone for Egogram, then the browser for the sites. */
-const PAN_MOVES: readonly BlockerPanMove[] = [
-  { start: 4400, to: 1 },
-  { start: 12500, to: 0 },
+export const LIMITS_PAN_MOVES: readonly BlockerPanMove[] = [
+  { start: B.phonePan, to: 1 },
+  { start: B.browserPan, to: 0 },
 ];
 
 /** When the phone's use of the budget starts, once the app has opened. */
 const PHONE_USE_START = B.egogramTap + BLOCKER_APP_OPEN_MS;
+
+/**
+ * The phone finger's drags up Egogram's feed while the phone uses the budget, as a person reads a feed a stroke at a
+ * time: two, the last lifting just before the limit runs out.
+ */
+export const LIMITS_EGOGRAM_DRAGS = welcomeSwipeDrags(PHONE_USE_START + 200, 2);
 
 /** A site of the limit typed into the browser after it ran out: the tap that starts it, its typing, and its loading. */
 interface SiteAttempt {
@@ -101,7 +121,7 @@ const SITE_ATTEMPTS: readonly SiteAttempt[] = [
 
 /** Where the camera points on a narrow canvas, from 0 (the browser) to 1 (the phone). */
 export function limitsPan(elapsed: number): number {
-  return blockerPan(elapsed, PAN_MOVES);
+  return blockerPan(elapsed, LIMITS_PAN_MOVES);
 }
 
 /** The limit's minutes used so far on each device; together they reach the budget exactly as the limit is reached. */
@@ -119,7 +139,7 @@ function beforeAttempt(index: number): { page: BlockerBrowserPage; tab: BlockerT
 }
 
 /** The browser while a site of the limit is typed into it, loads, and is blocked. */
-function attemptFrame(elapsed: number, index: number, attempt: SiteAttempt): Omit<BlockerBrowserFrame, "pageIn" | "newTabTouch" | "addressTouch"> {
+function attemptFrame(elapsed: number, index: number, attempt: SiteAttempt): Omit<BlockerBrowserFrame, "pageIn"> {
   const mail: BlockerTab = { content: "mail", active: false };
   const host = BLOCKER_APP_HOSTS[attempt.app];
   if (elapsed >= attempt.blocked) {
@@ -141,31 +161,30 @@ function attemptFrame(elapsed: number, index: number, attempt: SiteAttempt): Omi
  */
 export function limitsBrowser(elapsed: number): BlockerBrowserFrame {
   const pageIn = blockerPageIn(elapsed, [B.yCloseTap, B.newTabTap, ...SITE_ATTEMPTS.map((attempt) => attempt.blocked)]);
-  const touches = { pageIn, newTabTouch: filmTap(elapsed, B.newTabTap), addressTouch: filmTap(elapsed, B.addressTap) };
   if (elapsed < B.yCloseTap) {
     const scroll = easeInOutCubic(filmSpan(elapsed, B.browserUseStart, B.browserUseEnd));
     const tabs: BlockerTab[] = [
       { content: "mail", active: false },
-      { content: "y", active: true, closeTouch: filmTap(elapsed, B.yCloseTap) },
+      { content: "y", active: true },
     ];
-    return { tabs, address: { kind: "host", host: BLOCKER_APP_HOSTS.y }, page: { kind: "feed", app: "y", scroll }, loading: 0, ...touches };
+    return { tabs, address: { kind: "host", host: BLOCKER_APP_HOSTS.y }, page: { kind: "feed", app: "y", scroll }, loading: 0, pageIn };
   }
   const index = SITE_ATTEMPTS.findLastIndex((attempt) => elapsed >= attempt.tap);
   const attempt = SITE_ATTEMPTS[index];
   if (!attempt) {
-    return { tabs: [{ content: "mail", active: true }], address: { kind: "host", host: BLOCKER_MAIL.host }, page: { kind: "mail" }, loading: 0, ...touches };
+    return { tabs: [{ content: "mail", active: true }], address: { kind: "host", host: BLOCKER_MAIL.host }, page: { kind: "mail" }, loading: 0, pageIn };
   }
-  return { ...attemptFrame(elapsed, index, attempt), ...touches };
+  return { ...attemptFrame(elapsed, index, attempt), pageIn };
 }
 
 /** The app open on the phone at this moment, or null on the home screen. */
 export function limitsPhoneApp(elapsed: number): BlockerPhoneApp | null {
   const used = blockerAppOpen(elapsed, B.egogramTap, B.limitReached);
   if (used > 0) {
-    return { app: "egogram", open: used, scroll: easeInOutCubic(filmSpan(elapsed, PHONE_USE_START + 200, B.limitReached - 100)) };
+    return { app: "egogram", open: used, dragged: welcomeSwipeDragged(elapsed, LIMITS_EGOGRAM_DRAGS) };
   }
   const retried = Math.max(blockerAppOpen(elapsed, B.retryTap, B.retryHome), blockerAppOpen(elapsed, B.retryAgainTap, B.retryAgainHome));
-  return retried > 0 ? { app: "egogram", open: retried, scroll: 0 } : null;
+  return retried > 0 ? { app: "egogram", open: retried, dragged: 0 } : null;
 }
 
 /** The phone's limit notification at this moment, or null. */
@@ -174,7 +193,33 @@ export function limitsNotice(elapsed: number): BlockerNotice | null {
   return shown > 0 ? { app: "egogram", reason: "limit", shown } : null;
 }
 
-/** The taps on Egogram's icon, from 0 to 1 as each touch shows. */
-export function limitsEgogramTouch(elapsed: number): number {
-  return Math.max(filmTap(elapsed, B.egogramTap), filmTap(elapsed, B.retryTap), filmTap(elapsed, B.retryAgainTap));
-}
+/**
+ * The browser's mouse pointer: it rests on Y's page while the feed scrolls under its wheel, closes Y's tab, and once
+ * the limit has run out opens a new tab for Y's address, then clicks into the address bar to type Bluedit's. It
+ * stays in sight while the phone plays.
+ */
+export const LIMITS_CURSOR: WelcomeCursorScript = [
+  cursorRest(BLOCKER_CURSOR_TARGETS.page, 0, {
+    anchor: BLOCKER_PAGE_SCROLL_ANCHOR,
+    busy: [{ start: B.browserUseStart, end: B.browserUseEnd }],
+    stays: true,
+  }),
+  cursorClick(BLOCKER_CURSOR_TARGETS.tabClose, B.yCloseTap, { after: B.browserUseEnd, stays: true }),
+  cursorClick(BLOCKER_CURSOR_TARGETS.newTab, B.newTabTap, { stays: true }),
+  cursorClick(BLOCKER_CURSOR_TARGETS.address, B.addressTap, { glyph: "text" }),
+];
+
+/**
+ * The phone's touch: it waits below and right of Egogram's icon, moves onto it to tap it and drags its feed up twice
+ * through the rest of the budget, then taps the icon again each time Egogram is opened after the limit.
+ */
+export const LIMITS_TOUCH: WelcomeCursorScript = [
+  cursorRest(blockerAppIconTarget("egogram"), 0, { anchor: BLOCKER_TOUCH_START_ANCHOR, unseen: true }),
+  cursorClick(blockerAppIconTarget("egogram"), B.egogramTap),
+  ...cursorSwipes(BLOCKER_CURSOR_TARGETS.feedClip, BLOCKER_CURSOR_TARGETS.feed, LIMITS_EGOGRAM_DRAGS, {
+    anchor: BLOCKER_FEED_SWIPE_ANCHOR,
+    after: B.egogramTap,
+  }),
+  cursorClick(blockerAppIconTarget("egogram"), B.retryTap),
+  cursorClick(blockerAppIconTarget("egogram"), B.retryAgainTap),
+];

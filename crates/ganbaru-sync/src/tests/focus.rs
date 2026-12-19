@@ -849,7 +849,7 @@ fn device_activity_key_must_equal_writer_device() {
 const OPEN_RUN: &str = "run-b";
 /// The replica holding `OPEN_RUN`.
 const DEVICE: usize = 1;
-/// The linked replica signing the forged operations.
+/// The enrolled replica signing the forged operations.
 const FORGER: usize = 2;
 
 /// Replicas sharing the closed `RUN`, which forgers copy, with `OPEN_RUN` open on `DEVICE`.

@@ -8,6 +8,8 @@ import {
   readString,
   readUtcTimestamp,
 } from "$lib/chat/validation/readers";
+import type { ChatProjectPictureRead } from "$lib/chat/contracts";
+import { parseProjectPicture } from "$lib/chat/validation/project-picture";
 
 const NOTICE_KINDS = ["mention", "direct"] as const;
 /** Longest name or preview a notice may carry, in characters, so a hostile row cannot flood a notification. */
@@ -22,6 +24,12 @@ export interface ChatPersonalNotice {
   conversationId: string;
   kind: ChatPersonalNoticeKind;
   projectId: string | null;
+  /** The name of the conversation's project, null without one or from a native build that sends none. */
+  projectName?: string | null;
+  /** What the conversation's project draws as its avatar, null without one or from a native build that sends none. */
+  projectPicture?: ChatProjectPictureRead | null;
+  /** The verified author's person key, null when the author has none. */
+  authorKey?: string | null;
   /** The channel, null in a direct conversation. */
   channelId: string | null;
   channelName: string | null;
@@ -32,12 +40,20 @@ export interface ChatPersonalNotice {
   /** The start of the message text, shown only when the device allows content in notifications. */
   preview: string;
   createdAt: string;
+  /** How many unread notices share its conversation and kind, this one included, counting those the read did not load. */
+  unreadCount: number;
 }
 
 function readBoundedText(value: unknown, label: string): string {
   const text = readString(value, label);
   if ([...text].length > MAX_NOTICE_TEXT_CHARS) throw new Error(`${label} exceeds ${MAX_NOTICE_TEXT_CHARS} characters`);
   return text;
+}
+
+/** Reads a count of unread notices, which always includes the notice that carries it. */
+function readUnreadCount(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new Error(`${label} must be a positive integer`);
+  return value;
 }
 
 function readNotice(value: unknown, label: string): ChatPersonalNotice {
@@ -51,12 +67,18 @@ function readNotice(value: unknown, label: string): ChatPersonalNotice {
     conversationId: readIdentifier(record.conversationId, `${label}.conversationId`),
     kind,
     projectId: readNullable(record.projectId, `${label}.projectId`, readIdentifier),
+    projectName: record.projectName === undefined ? null : readNullable(record.projectName, `${label}.projectName`, readBoundedText),
+    projectPicture: record.projectPicture === undefined || record.projectPicture === null
+      ? null
+      : parseProjectPicture(record.projectPicture, `${label}.projectPicture`),
     channelId,
     channelName: readNullable(record.channelName, `${label}.channelName`, readBoundedText),
     replyThreadId,
     authorName: readNullable(record.authorName, `${label}.authorName`, readBoundedText),
+    authorKey: record.authorKey === undefined ? null : readNullable(record.authorKey, `${label}.authorKey`, readBoundedText),
     preview: readBoundedText(record.preview, `${label}.preview`),
     createdAt: readUtcTimestamp(record.createdAt, `${label}.createdAt`),
+    unreadCount: readUnreadCount(record.unreadCount, `${label}.unreadCount`),
   };
 }
 
@@ -81,7 +103,7 @@ export function parseChatPersonalNotices(value: unknown): ChatPersonalNotice[] {
 
 /**
  * Reads the recent unread messages that mention this device's person or were written to them in a direct
- * conversation, newest first. Desktop only.
+ * conversation, newest first.
  */
 export async function listChatPersonalNotices(): Promise<ChatPersonalNotice[]> {
   return parseChatPersonalNotices(await invoke<unknown>("chat_list_personal_notices", { dbUrl: await ensureDbUrl() }));

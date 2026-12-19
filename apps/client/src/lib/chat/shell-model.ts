@@ -21,6 +21,7 @@ export type ChatFirstUseState =
   | { kind: "no_provider" }
   | { kind: "no_project" }
   | { kind: "archived_project" }
+  | { kind: "no_channels" }
   | { kind: "missing_binding"; workingFolder: ProjectWorkingFolderRead }
   | { kind: "provider_unavailable"; provider: ProviderInstanceRead | null; providerInstanceId: string }
   | { kind: "no_thread"; workingFolder: ProjectWorkingFolderRead }
@@ -45,6 +46,8 @@ export interface ChatFirstUseInput {
   workingFolders: ProjectWorkingFolderRead[];
   selectedProjectId: string | null;
   selectedProjectArchived: boolean;
+  /** Whether every channel of the selected project is archived or deleted. */
+  selectedProjectHasNoChannels: boolean;
   selectedWorkingFolderId: string | null;
   selectedThreadId: string | null;
   threads: ChatThreadShellRead[];
@@ -63,6 +66,7 @@ export function resolveChatFirstUseState(input: ChatFirstUseInput): ChatFirstUse
   if (!input.selectedProjectId) return { kind: "no_project" };
   if (input.selectedProjectArchived && !selectedThread) return { kind: "archived_project" };
   if (selectedThread) return { kind: "conversation", thread: selectedThread };
+  if (input.selectedProjectHasNoChannels) return { kind: "no_channels" };
   const enabledProviders = input.providers.filter((provider) => provider.configuration.enabled);
   if (enabledProviders.length === 0) return { kind: "no_provider" };
   const activeWorkingFolders = input.workingFolders.filter((entry) => (

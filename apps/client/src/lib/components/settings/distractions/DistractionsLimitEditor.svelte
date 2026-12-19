@@ -681,9 +681,6 @@
       <section class="flex flex-col gap-4">
         <div class="min-w-0 px-1">
           <h2 class="text-[0.866667rem] font-semibold text-foreground">{t("settings.distractions.limits.editor.linkedSources")}</h2>
-          <div class="mt-0.5 text-[0.8rem] text-muted-foreground">
-            {t("settings.distractions.limits.editor.linkedSourcesDescription")}
-          </div>
         </div>
 
         <div class="flex flex-col gap-3 px-1">

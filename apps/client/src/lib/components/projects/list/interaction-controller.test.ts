@@ -110,4 +110,19 @@ describe("ProjectListInteractionController", () => {
     expect(controller.taskExpanded(parent, true)).toBe(false);
     expect(controller.taskExpanded(leaf, false)).toBe(true);
   });
+
+  it("starts groups expanded and collapses only the toggled group", () => {
+    const controller = new ProjectListInteractionController({
+      getSelectedTaskIds: () => [],
+      selectedTaskIdsChanged: vi.fn(),
+      dateMenusAreDialogs: false,
+    });
+
+    expect(controller.groupExpanded("status:todo")).toBe(true);
+    controller.toggleGroupExpanded("status:todo");
+    expect(controller.groupExpanded("status:todo")).toBe(false);
+    expect(controller.groupExpanded("status:done")).toBe(true);
+    controller.toggleGroupExpanded("status:todo");
+    expect(controller.groupExpanded("status:todo")).toBe(true);
+  });
 });

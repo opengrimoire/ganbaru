@@ -8,7 +8,7 @@
   import ImageDown from "@lucide/svelte/icons/image-down";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { type ContactsErrorCode, saveCardImage } from "$lib/api/contacts";
-  import type { PairingQrMatrix } from "$lib/api/vault-handoff";
+  import type { PairingQrMatrix } from "$lib/api/sync-devices";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { getContacts } from "$lib/stores/contacts.svelte";
@@ -215,7 +215,7 @@
     </div>
     {#if detail?.blocking}
       {#key detailFlash}
-        <p class={cn("contacts-card-blocker", detailFlash > 0 && "attention-flash")} role="status"><span class="flex h-lh shrink-0 items-center text-status-tentative"><CircleAlert size={ACTION_ICON_SIZE} /></span>{detail.message}</p>
+        <p class={cn("contacts-card-blocker", detailFlash > 0 && "attention-flash")} role="status"><span class="flex h-lh shrink-0 items-center text-muted-foreground"><CircleAlert size={ACTION_ICON_SIZE} /></span>{detail.message}</p>
       {/key}
     {:else if detail}
       <p class="text-[0.8rem] text-muted-foreground">{detail.message}</p>

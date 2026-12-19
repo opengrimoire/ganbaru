@@ -5,9 +5,9 @@ use crate::store::{
     CheckpointPolicy, ClaimPolicy, DEFAULT_MAX_AGE, DEFAULT_QUOTA_BYTES, EpochPolicy,
     MAX_CATCH_UP_WINDOW, MIN_MAX_AGE, MIN_QUOTA_BYTES, MailboxPolicy, RetentionPolicy,
 };
-use ganbaru_handoff::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_contracts::bounds::MAX_SERVER_ENDPOINTS;
+use ganbaru_sync_network::protocol::relay::{RELAY_PORT, RelaySetupCode, RelaySetupToken};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,8 +20,11 @@ const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 /// Environment variable that names the data directory when `--data-dir` is not given.
 pub const DATA_DIR_ENV: &str = "GANBARU_SERVER_DATA_DIR";
 
+/// The release this binary was built for, absent from builds made outside a release.
+pub const RELEASE_VERSION: Option<&str> = option_env!("GANBARU_RELEASE_VERSION");
+
 /// The release this binary was built for, or the crate version outside a release build.
-pub const VERSION: &str = match option_env!("GANBARU_RELEASE_VERSION") {
+pub const VERSION: &str = match RELEASE_VERSION {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };

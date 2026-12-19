@@ -30,26 +30,26 @@ export function isServerWithoutVault(cause: unknown): boolean {
 export function serverConnectError(cause: unknown, t: Translate): string {
   const message = causeText(cause);
   if (message.includes("anchor setup code") || message.includes("refused this setup code")) {
-    return t("vaultHandoff.serverConnect.errors.code");
+    return t("syncDevices.serverConnect.errors.code");
   }
-  if (message.includes("read the recovery kit")) return t("vaultHandoff.serverConnect.errors.kit");
+  if (message.includes("read the recovery kit")) return t("syncDevices.serverConnect.errors.kit");
   if (message.includes("rejected the recovery proposal")) {
-    return t("vaultHandoff.serverConnect.errors.rejected");
+    return t("syncDevices.serverConnect.errors.rejected");
   }
   if (message.includes("rejected the enrollment")) {
-    return t("vaultHandoff.serverConnect.errors.joinRejected");
+    return t("syncDevices.serverConnect.errors.joinRejected");
   }
-  if (message.includes("holds this enrollment")) return t("vaultHandoff.serverConnect.errors.waiting");
+  if (message.includes("holds this enrollment")) return t("syncDevices.serverConnect.errors.waiting");
   if (message.includes("does not enroll this device")) {
-    return t("vaultHandoff.serverConnect.errors.notEnrolled");
+    return t("syncDevices.serverConnect.errors.notEnrolled");
   }
-  if (message.includes(NO_VAULT_TEXT)) return t("vaultHandoff.serverConnect.errors.noVault");
-  if (message.includes("already open")) return t("vaultHandoff.serverConnect.errors.alreadyOpen");
+  if (message.includes(NO_VAULT_TEXT)) return t("syncDevices.serverConnect.errors.noVault");
+  if (message.includes("already open")) return t("syncDevices.serverConnect.errors.alreadyOpen");
   if (message.includes("does not belong to the vault")) {
-    return t("vaultHandoff.serverConnect.errors.wrongKit");
+    return t("syncDevices.serverConnect.errors.wrongKit");
   }
   if (message.includes("could not reach the server")) {
-    return t("vaultHandoff.serverConnect.errors.unreachable");
+    return t("syncDevices.serverConnect.errors.unreachable");
   }
-  return t("vaultHandoff.serverConnect.errors.failed");
+  return t("syncDevices.serverConnect.errors.failed");
 }

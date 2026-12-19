@@ -57,6 +57,7 @@
     type ReviewSourceAssignment,
   } from "$lib/chat/review/model";
   import { getSyncAuthority } from "$lib/api/sync";
+  import { syncDeviceGivenName } from "$lib/sync/status";
   import {
     ChatReviewSession,
     reviewSessionScopeToken,
@@ -498,7 +499,8 @@
     if (!deviceId) return null;
     try {
       const authority = await getSyncAuthority();
-      return authority?.devices.find((candidate) => candidate.device.deviceId === deviceId)?.device.deviceLabel ?? null;
+      const device = authority?.devices.find((candidate) => candidate.device.deviceId === deviceId)?.device;
+      return device ? syncDeviceGivenName(device) : null;
     } catch {
       // The device name only labels the notice, so an unreadable authority leaves the generic wording.
       return null;

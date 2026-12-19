@@ -518,7 +518,7 @@
     {#if isDevMode}
       <div class="mt-2 flex w-full items-center justify-between gap-2 text-[0.666667rem] text-warning">
         <span class="flex min-w-0 items-center gap-1.5">
-          <TriangleAlert size={11} class="shrink-0" />
+          <TriangleAlert size={11} class="shrink-0 text-muted-foreground" />
           <span class="truncate">{t("diagnostics.devModeUsesMoreResources")}</span>
         </span>
       </div>

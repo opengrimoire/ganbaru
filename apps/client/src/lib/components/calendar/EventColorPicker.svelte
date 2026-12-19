@@ -2,20 +2,25 @@
   import { tick } from "svelte";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import { FALLBACK_COLOR_INDEX, type EventColor } from "$lib/calendar/types";
-  import { moveRovingIndex } from "$lib/calendar/event-panel-utils";
   import { EVENT_COLOR_OPTIONS, getEventColor } from "$lib/calendar/utils";
-  import { contrastRatio } from "$lib/color/math";
+  import {
+    SWATCH_GRID_POINTER,
+    SWATCH_GRID_TOUCH,
+    swatchGridMaxColumns,
+    swatchGridWidthRem,
+  } from "$lib/color/swatch-grid";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { resolveCalendarTokens, type Theme } from "$lib/themes";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
   import { portal } from "$lib/utils/portal";
+  import { pickRoomierHorizontalAlign } from "$lib/utils/select-popover-position";
 
   const { t } = getLocalization();
-  /** Palette grid metrics, matching the panel and swatch classes of each layout; both layouts share one column count so the palette keeps its shape. */
-  const DESKTOP_PALETTE = { columns: 4, swatchRem: 1.375, gapRem: 0.5, paddingRem: 0.625 };
-  const TOUCH_PALETTE = { columns: 4, swatchRem: 2.5, gapRem: 0.25, paddingRem: 0.5 };
+  /** Padding of the palette surface in rem, matching its `p-2` class. */
+  const PALETTE_PADDING_REM = 0.5;
   const PALETTE_EDGE_PX = 8;
   /** Border width on each side of the floating surface. */
   const PALETTE_BORDER_PX = 1;
@@ -28,6 +33,7 @@
     displayLabel = false,
     mobileLayout = false,
     closeOnPick = false,
+    disabled = false,
     class: className = "",
     buttonClass = "",
   }: {
@@ -39,6 +45,8 @@
     mobileLayout?: boolean;
     /** Closes the palette as a swatch is picked by pointer, which keyboard picks and the touch layout always do. */
     closeOnPick?: boolean;
+    /** Shows the color without opening the palette. */
+    disabled?: boolean;
     class?: string;
     buttonClass?: string;
   } = $props();
@@ -47,9 +55,9 @@
   let open = $state(false);
   let buttonEl: HTMLButtonElement | undefined = $state();
   let paletteEl: HTMLDivElement | undefined = $state();
-  let activeIndex = $state(0);
+  let swatchGrid: ColorSwatchGrid | undefined = $state();
   let palettePosition = $state({ left: PALETTE_EDGE_PX, top: PALETTE_EDGE_PX });
-  const palette = $derived(mobileLayout ? TOUCH_PALETTE : DESKTOP_PALETTE);
+  const swatchMetrics = $derived(mobileLayout ? SWATCH_GRID_TOUCH : SWATCH_GRID_POINTER);
 
   const selectedColor = $derived(color ?? FALLBACK_COLOR_INDEX);
   const colorEntry = $derived(getEventColor(color, theme));
@@ -57,37 +65,24 @@
   const calendarTokens = $derived(resolveCalendarTokens(theme));
   const pickerBg = $derived(calendarTokens["--cal-bg"]);
   const pickerText = $derived(calendarTokens["--cal-time-label"]);
-  const selectionBorder = $derived(
-    contrastRatio(pickerBg, "#000000") >= contrastRatio(pickerBg, "#ffffff")
-      ? "#000000"
-      : "#ffffff",
-  );
-
-  function swatchStyle(bg: string): string {
-    return `background-color: ${bg};`;
-  }
-
-  function selectedIndex(): number {
-    return Math.max(0, EVENT_COLOR_OPTIONS.findIndex((entry) => entry === selectedColor));
-  }
 
   function rootRemPx(): number {
     const fontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     return Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 16;
   }
 
+  /** The palette's laid-out size, or its expected size before it has laid out. */
   function paletteSizePx(): { width: number; height: number } {
+    if (paletteEl && paletteEl.offsetWidth > 0 && paletteEl.offsetHeight > 0) {
+      return { width: paletteEl.offsetWidth, height: paletteEl.offsetHeight };
+    }
     const rem = rootRemPx();
-    const rows = Math.ceil(EVENT_COLOR_OPTIONS.length / palette.columns);
+    const columns = swatchGridMaxColumns(EVENT_COLOR_OPTIONS.length);
+    const rows = Math.ceil(EVENT_COLOR_OPTIONS.length / columns);
+    const chrome = PALETTE_PADDING_REM * rem * 2 + PALETTE_BORDER_PX * 2;
     return {
-      width: palette.columns * palette.swatchRem * rem
-        + (palette.columns - 1) * palette.gapRem * rem
-        + palette.paddingRem * rem * 2
-        + PALETTE_BORDER_PX * 2,
-      height: rows * palette.swatchRem * rem
-        + Math.max(0, rows - 1) * palette.gapRem * rem
-        + palette.paddingRem * rem * 2
-        + PALETTE_BORDER_PX * 2,
+      width: swatchGridWidthRem(columns, swatchMetrics) * rem + chrome,
+      height: rows * swatchMetrics.swatchRem * rem + Math.max(0, rows - 1) * swatchMetrics.gapRem * rem + chrome,
     };
   }
 
@@ -96,11 +91,13 @@
     const rect = buttonEl.getBoundingClientRect();
     const { width, height } = paletteSizePx();
     const rem = rootRemPx();
-    const offset = palette.paddingRem / 2 * rem;
+    const offset = PALETTE_PADDING_REM / 2 * rem;
     const maxLeft = Math.max(PALETTE_EDGE_PX, window.innerWidth - width - PALETTE_EDGE_PX);
-    const preferredLeft = displayLabel
-      ? rect.left
-      : rect.right - width + offset;
+    const preferredLeft = !displayLabel
+      ? rect.right - width + offset
+      : pickRoomierHorizontalAlign(rect, 0, window.innerWidth) === "end"
+        ? rect.right - width
+        : rect.left;
     const left = Math.min(Math.max(PALETTE_EDGE_PX, preferredLeft), maxLeft);
     const belowTop = rect.bottom + offset;
     const aboveTop = rect.top - height - offset;
@@ -119,18 +116,12 @@
     buttonEl?.focus();
   }
 
-  async function focusSwatch(index: number) {
-    await tick();
-    paletteEl?.querySelector<HTMLButtonElement>(`[data-color-index="${index}"]`)?.focus();
-  }
-
   function openPalette(source: "keyboard" | "pointer") {
-    activeIndex = selectedIndex();
     computePalettePosition();
     open = true;
     void tick().then(() => {
       computePalettePosition();
-      if (source === "keyboard") void focusSwatch(activeIndex);
+      if (source === "keyboard") swatchGrid?.focusSelected();
     });
   }
 
@@ -155,37 +146,6 @@
     e.preventDefault();
     e.stopPropagation();
     openPalette("keyboard");
-  }
-
-  function handleSwatchKeydown(e: KeyboardEvent, index: number, nextColor: EventColor) {
-    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      closePalette("keyboard");
-      return;
-    }
-
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      e.stopPropagation();
-      selectColor(nextColor, "keyboard");
-      return;
-    }
-
-    const nextIndex = moveRovingIndex({
-      currentIndex: index,
-      itemCount: EVENT_COLOR_OPTIONS.length,
-      key: e.key,
-      orientation: "grid",
-      columns: palette.columns,
-    });
-    if (nextIndex === index) return;
-    e.preventDefault();
-    e.stopPropagation();
-    activeIndex = nextIndex;
-    void focusSwatch(nextIndex);
   }
 
   /**
@@ -236,11 +196,10 @@
   const paletteStyle = $derived(`
     left: ${palettePosition.left}px;
     top: ${palettePosition.top}px;
+    max-width: calc(100vw - ${PALETTE_EDGE_PX * 2}px);
     max-height: calc(100dvh - ${PALETTE_EDGE_PX * 2}px);
-    grid-template-columns: repeat(${palette.columns}, ${palette.swatchRem}rem);
     background-color: ${pickerBg};
     color: ${pickerText};
-    --selection-border: ${selectionBorder};
   `);
 </script>
 
@@ -248,11 +207,12 @@
   <button
     type="button"
     bind:this={buttonEl}
+    {disabled}
     onclick={togglePalette}
     onkeydown={handleButtonKeydown}
     class={displayLabel
       ? cn("flex w-full max-w-full items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[0.8rem] font-medium text-foreground transition-colors hover:bg-accent/60 dark:bg-transparent", mobileLayout ? "h-12" : "h-(--control-height)", buttonClass)
-      : cn(mobileLayout ? "flex size-12 shrink-0 items-center justify-center rounded-xl active:bg-accent" : "size-4.5 shrink-0 rounded-sm", buttonClass)}
+      : cn(mobileLayout ? "flex size-12 shrink-0 items-center justify-center rounded-xl active:bg-accent" : "size-4.5 shrink-0 rounded-sm", disabled && "cursor-default active:bg-transparent", buttonClass)}
     style={!displayLabel && !mobileLayout ? `background-color: ${colorEntry.bg};` : undefined}
     aria-label={ariaLabel ?? t("calendar.color.eventColor")}
     aria-haspopup="dialog"
@@ -296,9 +256,8 @@
       use:portal
       data-app-floating-surface
       class={cn(
-        mobileLayout
-          ? "surface-floating fixed z-100 grid gap-1 overflow-y-auto overscroll-contain p-2"
-          : "surface-floating fixed z-100 grid gap-2 p-2.5",
+        "surface-floating fixed z-100 p-2",
+        mobileLayout && "overflow-y-auto overscroll-contain",
       )}
       style={paletteStyle}
       role="dialog"
@@ -306,41 +265,16 @@
       aria-label={ariaLabel ?? t("calendar.color.eventColor")}
       tabindex="-1"
     >
-      {#each EVENT_COLOR_OPTIONS as option, index}
-        {@const entry = getEventColor(option, theme)}
-        <button
-          type="button"
-          data-color-index={index}
-          aria-label={ariaLabel ? `${ariaLabel} ${index + 1}` : t("calendar.color.selectEventColor", index + 1)}
-          tabindex={activeIndex === index ? 0 : -1}
-          onclick={() => { selectColor(option, "pointer"); }}
-          onfocus={() => { activeIndex = index; }}
-          onkeydown={(e) => handleSwatchKeydown(e, index, option)}
-          class={mobileLayout
-            ? "calendar-color-swatch size-10 rounded-lg"
-            : "calendar-color-swatch size-5.5 rounded-[3px]"}
-          class:swatch-selected={selectedColor === option}
-          style={swatchStyle(entry.bg)}
-          data-app-tooltip-disabled="true"
-          data-app-tooltip-focus-disabled="true"
-        ></button>
-      {/each}
+      <ColorSwatchGrid
+        bind:this={swatchGrid}
+        selected={selectedColor}
+        {theme}
+        label={ariaLabel ?? t("calendar.color.eventColor")}
+        swatchLabel={(_option, index) => ariaLabel ? `${ariaLabel} ${index + 1}` : t("calendar.color.selectEventColor", index + 1)}
+        touch={mobileLayout}
+        onSelect={selectColor}
+        onEscape={() => closePalette("keyboard")}
+      />
     </div>
   {/if}
 </div>
-
-<style>
-  .calendar-color-swatch {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .calendar-color-swatch.swatch-selected::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border: 2px solid var(--selection-border);
-    border-radius: inherit;
-    pointer-events: none;
-  }
-</style>

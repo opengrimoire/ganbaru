@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-pickAudioDocument"
+description = "Enables the pickAudioDocument command without any pre-configured scope."
+commands.allow = ["pickAudioDocument"]
+
+[[permission]]
+identifier = "deny-pickAudioDocument"
+description = "Denies the pickAudioDocument command without any pre-configured scope."
+commands.deny = ["pickAudioDocument"]

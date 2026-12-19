@@ -13,6 +13,7 @@ fn csv_export_view_uses_visible_columns_filters_sorts_and_csv_quoting() {
                 database_id: None,
                 view_id: None,
                 scope: Some("view".to_string()),
+                people_names: Default::default(),
             },
         )
         .await
@@ -44,6 +45,7 @@ fn csv_export_all_includes_hidden_properties_and_unfiltered_rows() {
                 database_id: None,
                 view_id: None,
                 scope: Some("all".to_string()),
+                people_names: Default::default(),
             },
         )
         .await
@@ -77,6 +79,7 @@ async fn configure_filtered_table_view(pool: &SqlitePool) {
         None,
         None,
         NoteDataSourceTableViewUpdate {
+            people_names: Default::default(),
             filter: vec![
                 serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                     "property_id": "done", "condition": "checked", "value": null
@@ -205,6 +208,7 @@ fn spreadsheet_csv_export_neutralizes_formula_text_and_keeps_numbers() {
             database_id: None,
             view_id: None,
             scope: Some("all".to_string()),
+            people_names: Default::default(),
         };
 
         let spreadsheet =

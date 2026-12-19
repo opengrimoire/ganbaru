@@ -14,7 +14,6 @@ function group(id: string, name: string): ProjectGroup {
   return {
     id,
     name,
-    icon: "lucide:folder",
     orderKey: "0",
     collapsed: false,
     createdAt: "2026-01-01T00:00:00Z",
@@ -48,7 +47,6 @@ function project(id: string, groupId: string | null, status: ProjectLifecycleSta
     id,
     groupId,
     name: id,
-    icon: "lucide:folder",
     color: 8,
     orderKey: "0",
     status,

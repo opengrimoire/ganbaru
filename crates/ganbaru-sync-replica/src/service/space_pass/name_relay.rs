@@ -53,14 +53,16 @@ impl RelayNamingProblem {
             RelayProblem::AdminRefused => Self::NotClaimant,
             // The relay holds the space without accepting a key of it.
             RelayProblem::AccessRefused | RelayProblem::AlreadyClaimed => Self::TakenByOther,
-            RelayProblem::Refused | RelayProblem::Incompatible => Self::Refused,
+            RelayProblem::Refused
+            | RelayProblem::RelayNeedsUpdate
+            | RelayProblem::DeviceNeedsUpdate => Self::Refused,
             other => Self::Fault(other),
         }
     }
 
     fn wait(self) -> Duration {
         match self {
-            Self::Fault(_) => FAULT_WAIT,
+            Self::Fault(problem) => problem.hold_ms().map_or(FAULT_WAIT, Duration::from_millis),
             Self::ClaimLimit
             | Self::NotClaimant
             | Self::TakenByOther

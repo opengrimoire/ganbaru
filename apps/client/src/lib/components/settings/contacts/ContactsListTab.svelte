@@ -15,6 +15,7 @@
   import { formatRelativeDays, isolateText } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { formatContactTrustDetail, contactsMutationErrorKey } from "$lib/contacts/presentation";
+  import { personSecondaryName } from "$lib/contacts/names";
   import { daysUntil, trustKindForDuration } from "$lib/contacts/trust";
   import { getContacts } from "$lib/stores/contacts.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -96,7 +97,7 @@
     <h2 class="px-1 panel-heading">{t("contacts.list.requestsReceived")}</h2>
     <ul class="flex flex-col">
       {#each contacts.receivedPending as request (request.id)}
-        <MemberRow name={request.displayName} detail={request.verificationCode}>
+        <MemberRow name={request.displayName} subtitle={personSecondaryName(request)} detail={request.verificationCode}>
           {#snippet avatar()}<PersonAvatar displayName={request.displayName} color={request.color} size={AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
             <button type="button" class="row-text-action row-text-action-primary" onclick={() => void run(() => contacts.accept(row(request), trustDefaults()))}>{t("contacts.invitations.accept")}</button>
@@ -114,7 +115,7 @@
     <h2 class="px-1 panel-heading">{t("contacts.list.requestsSent")}</h2>
     <ul class="flex flex-col">
       {#each contacts.sentPending as request (request.id)}
-        <MemberRow name={request.displayName} detail={requestDetail(request)}>
+        <MemberRow name={request.displayName} subtitle={personSecondaryName(request)} detail={requestDetail(request)}>
           {#snippet avatar()}<PersonAvatar displayName={request.displayName} color={request.color} size={AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
             <button type="button" class="row-text-action" onclick={() => void run(() => contacts.cancel(row(request)))}>{t("contacts.list.cancel")}</button>
@@ -154,7 +155,7 @@
     {:else}
       <ul class="flex flex-col">
         {#each filtered as contact (contact.id)}
-          <MemberRow name={contact.displayName} detail={formatContactTrustDetail(t, contact, now)}>
+          <MemberRow name={contact.displayName} subtitle={personSecondaryName(contact)} detail={formatContactTrustDetail(t, contact, now)}>
             {#snippet avatar()}<PersonAvatar displayName={contact.displayName} color={contact.color} size={AVATAR_SIZE} />{/snippet}
             {#snippet trailing()}
               <span class="relative" data-contact-menu>

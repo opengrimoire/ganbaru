@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered } from "./welcome-cursor";
+import { expectPressesOnTaps, expectScrollFollowsDrags, expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
+import { welcomeCursorFrame, welcomeCursorHovered, welcomeCursorScriptOrdered, welcomeSwipeLength } from "./welcome-cursor";
 import { FILM_TAP_MS } from "./welcome-film";
-import { PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
+import { welcomeTimelineReal, welcomeTimelineScript } from "./welcome-timeline";
+import { PROJECTS_LIST_CONTENT_TARGET, PROJECTS_PRIORITY_ORDER, PROJECTS_STATUS_ORDER } from "./welcome-projects-scene";
 import {
   TASKS_BEATS,
+  TASKS_CHEVRON_TURN_MS,
   TASKS_CURSOR,
+  TASKS_DESKTOP_TIMELINE,
+  TASKS_TOUCH,
   TASKS_NEW_PRIORITY,
   TASKS_NEW_STATUS,
   TASKS_NEW_TASK,
@@ -15,9 +20,14 @@ import {
   tasksCaretOn,
   tasksCellHighlighted,
   tasksCellMenu,
+  tasksChevronTurn,
   tasksDraft,
   tasksExpanded,
   tasksListScroll,
+  TASKS_PRIORITY_DRAGS,
+  TASKS_PRIORITY_WHEEL,
+  TASKS_STATUS_DRAGS,
+  TASKS_STATUS_WHEEL,
   tasksNewPriority,
   tasksNewStatus,
   tasksOptionHovered,
@@ -47,7 +57,8 @@ describe("welcome tasks scene", () => {
   it("keeps every fraction between 0 and 1", () => {
     for (const elapsed of moments()) {
       const scroll = tasksListScroll(elapsed);
-      for (const value of [scroll.status, scroll.priority, ...Object.values(tasksTouches(elapsed))]) {
+      const swiped = tasksListScroll(elapsed, true);
+      for (const value of [scroll.status, scroll.priority, swiped.status, swiped.priority, ...Object.values(tasksTouches(elapsed))]) {
         expect(value).toBeGreaterThanOrEqual(0);
         expect(value).toBeLessThanOrEqual(1);
       }
@@ -82,6 +93,22 @@ describe("welcome tasks scene", () => {
     expect(tasksCaretOn(B.expandTap)).toBe(false);
     expect(tasksExpanded(B.expandTap)).toBe(true);
     expect(tasksExpanded(TASKS_STILL)).toBe(true);
+  });
+
+  it("turns the new task's chevron down over the toggle's transition once the tap expands the task", () => {
+    expect(tasksChevronTurn(B.expandTap - 1)).toBe(0);
+    expect(tasksChevronTurn(B.expandTap)).toBe(0);
+    const middle = tasksChevronTurn(B.expandTap + TASKS_CHEVRON_TURN_MS / 2);
+    expect(middle).toBeGreaterThan(0);
+    expect(middle).toBeLessThan(1);
+    expect(tasksChevronTurn(B.expandTap + TASKS_CHEVRON_TURN_MS)).toBe(1);
+    expect(tasksChevronTurn(TASKS_STILL)).toBe(1);
+    let previous = 0;
+    for (const moment of moments()) {
+      const turn = tasksChevronTurn(moment);
+      expect(turn).toBeGreaterThanOrEqual(previous);
+      previous = turn;
+    }
   });
 
   it("types each subtask into the add-subtask row and adds it with Enter, keeping the field open until the status tap", () => {
@@ -147,6 +174,45 @@ describe("welcome tasks scene", () => {
     expect(tasksListScroll(B.priorityTap)).toEqual({ status: 1, priority: 1 });
   });
 
+  it("drags the list on a phone only while the finger does, one long drag for each cell, done before the cell's tap", () => {
+    for (const drags of [TASKS_STATUS_DRAGS, TASKS_PRIORITY_DRAGS]) expect(drags).toHaveLength(1);
+    expect(B.statusScrollEnd).toBe(B.statusScrollStart + welcomeSwipeLength(1));
+    expect(B.priorityScrollEnd).toBe(B.priorityScrollStart + welcomeSwipeLength(1));
+    expect(tasksListScroll(B.statusScrollStart, true)).toEqual({ status: 0, priority: 0 });
+    expect(tasksListScroll(B.statusScrollEnd, true)).toEqual({ status: 1, priority: 0 });
+    expect(tasksListScroll(B.priorityScrollEnd, true)).toEqual({ status: 1, priority: 1 });
+    expectScrollFollowsDrags(TASKS_STATUS_DRAGS, (elapsed) => tasksListScroll(elapsed, true).status);
+    expectScrollFollowsDrags(TASKS_PRIORITY_DRAGS, (elapsed) => tasksListScroll(elapsed, true).priority);
+  });
+
+  it("scrolls the list with the desktop wheel over the beats the phone's finger drags it on", () => {
+    for (const [drags, wheel] of [[TASKS_STATUS_DRAGS, TASKS_STATUS_WHEEL], [TASKS_PRIORITY_DRAGS, TASKS_PRIORITY_WHEEL]] as const) {
+      expect(wheel.start).toBe(drags[0]?.move.start);
+      expect(wheel.end).toBeLessThanOrEqual(drags[0]?.press.end ?? 0);
+    }
+    expect(tasksListScroll(TASKS_STATUS_WHEEL.end)).toEqual({ status: 1, priority: 0 });
+  });
+
+  it("turns the desktop wheel soon after the step before each scroll and moves the pointer on as soon as it stops", () => {
+    const real = (base: number) => welcomeTimelineReal(TASKS_DESKTOP_TIMELINE, base);
+    const script = welcomeTimelineScript(TASKS_DESKTOP_TIMELINE, TASKS_CURSOR);
+    const cases = [
+      { before: B.secondSubtaskSubmit, wheel: TASKS_STATUS_WHEEL, target: "tasks-status" },
+      { before: B.subtaskStatusPick, wheel: TASKS_PRIORITY_WHEEL, target: "tasks-priority" },
+    ];
+    for (const { before, wheel, target } of cases) {
+      const start = real(wheel.start);
+      expect(start - real(before)).toBeGreaterThan(0);
+      expect(start - real(before)).toBeLessThanOrEqual(400);
+      expect(real(wheel.end) - start).toBe(wheel.end - wheel.start);
+      expect(script.find((stop) => stop.target === target)?.depart).toBe(real(wheel.end));
+      for (let elapsed = start; elapsed <= real(wheel.end); elapsed += 10) {
+        expect(tasksListScroll(elapsed, false, TASKS_DESKTOP_TIMELINE)).toEqual(tasksListScroll(wheel.start + elapsed - start));
+      }
+    }
+    expect(TASKS_DESKTOP_TIMELINE.end).toBeLessThan(B.end);
+  });
+
   it("shows the added task with its new status and priority, every menu closed, in its still frame", () => {
     expect(tasksAdded(TASKS_STILL)).toBe(true);
     expect(tasksNewStatus(TASKS_STILL)).toBe(TASKS_NEW_STATUS);
@@ -179,7 +245,7 @@ describe("welcome tasks scene", () => {
     }
   });
 
-  it("types into each add row under a text beam, hiding while the subtasks are typed, and reaches each cell only once the list has scrolled to it", () => {
+  it("types into each add row under a text beam, staying in sight while the subtasks are typed, and reaches each cell only once the list has scrolled to it", () => {
     expect(TASKS_CURSOR.find((stop) => stop.target === "tasks-add")?.glyph).toBe("text");
     expect(TASKS_CURSOR.find((stop) => stop.target === "tasks-expand")?.glyph).toBe("pointer");
     expect(TASKS_CURSOR.find((stop) => stop.target === "tasks-subtask-add")?.glyph).toBe("text");
@@ -190,7 +256,30 @@ describe("welcome tasks scene", () => {
     expect(priority?.glyph).toBe("pointer");
     expect(status?.depart).toBeGreaterThan(B.statusScrollStart);
     expect(priority?.depart).toBeGreaterThan(B.priorityScrollStart);
-    expect(welcomeCursorFrame(TASKS_CURSOR, B.secondSubtaskTypeStart).away).toBe(true);
+    expect(welcomeCursorFrame(TASKS_CURSOR, B.secondSubtaskTypeStart).shown).toBe(1);
     expect(welcomeCursorHovered(TASKS_CURSOR, B.statusScrollStart)).toBe("tasks-subtask-add");
+  });
+
+  it("presses with the desktop pointer and the phone's touch exactly as the touches show, and the touch also drags the list to each cell", () => {
+    for (let elapsed = 0; elapsed <= B.end; elapsed += 10) {
+      const touched = Math.max(...Object.values(tasksTouches(elapsed)));
+      expect(welcomeCursorFrame(TASKS_CURSOR, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(touched);
+    }
+    const taps = [B.addTap, B.expandTap, B.subtaskAddTap, B.statusTap, B.statusPick, B.subtaskStatusTap, B.subtaskStatusPick, B.priorityTap, B.priorityPick];
+    expectPressesOnTaps(TASKS_TOUCH, taps, B.end, [
+      { content: PROJECTS_LIST_CONTENT_TARGET, drags: TASKS_STATUS_DRAGS, scrolled: (elapsed) => tasksListScroll(elapsed, true).status },
+      { content: PROJECTS_LIST_CONTENT_TARGET, drags: TASKS_PRIORITY_DRAGS, scrolled: (elapsed) => tasksListScroll(elapsed, true).priority },
+    ]);
+  });
+
+  it("drops the phone's touch out of view to the keyboard while the task and the subtasks are typed, and brings it back to drag the list", () => {
+    expectTouchLeavesForTyping(TASKS_TOUCH, [
+      { start: B.taskTypeStart, end: B.taskSubmit },
+      { start: B.firstSubtaskTypeStart, end: B.secondSubtaskSubmit },
+    ]);
+    const keyboard = TASKS_TOUCH.findLastIndex((stop) => stop.below);
+    expect(TASKS_TOUCH[keyboard + 1]).toMatchObject({ target: "projects-list", holds: PROJECTS_LIST_CONTENT_TARGET });
+    const cells = (script: typeof TASKS_TOUCH) => script.filter((stop) => stop.press && !stop.holds).slice(-6).map((stop) => [stop.target, stop.press]);
+    expect(cells(TASKS_TOUCH)).toEqual(cells(TASKS_CURSOR));
   });
 });

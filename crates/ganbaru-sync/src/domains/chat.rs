@@ -46,16 +46,17 @@ use crate::manifest::vault::chat::{
     ATTACHMENT_REFERENCES, ATTACHMENTS_CLASS, CHANNEL_MEMBERSHIPS_TABLE, CHANNEL_NOTES_TABLE,
     CHANNEL_TARGETS_TABLE, CHANNELS_TABLE, CONVERSATION_CURSORS_TABLE, CONVERSATIONS_TABLE,
     ENVIRONMENT_TARGETS_TABLE, FOLDER_TARGETS_TABLE, INPUTS_TABLE, ITEMS_TABLE, MEMBERSHIPS_TABLE,
-    MESSAGES_TABLE, PARTICIPANT_TARGETS_TABLE, PARTICIPANTS_TABLE, PATH_TARGETS_TABLE,
-    POLICY_REVISIONS_TABLE, PROJECT_SETTINGS_TABLE, PROVIDER_STATUS_TABLE, PUSH_APPROVALS_TABLE,
-    RECURRENCES_TABLE, REFERENCES_TABLE, REMEMBERED_APPROVALS_TABLE, REPLY_CURSORS_TABLE,
-    REPLY_THREADS_TABLE, REVISIONS_TABLE, SCHEDULED_ATTACHMENT_REFERENCES, SCHEDULED_REFERENCES,
-    SCHEDULED_TABLE, SEMANTIC_UPDATES_TABLE, agent_group, agent_usage_group, app_settings_group,
-    assignment_group, channel_group, channel_membership_group, channel_note_group,
-    conversation_group, input_group, item_group, membership_group, message_group,
-    participant_group, policy_revision_group, project_settings_group, provider_status_group,
-    push_approval_group, read_cursor_group, recurrence_group, remembered_approval_group,
-    reply_thread_group, scheduled_group, semantic_update_group, timeline_group,
+    MESSAGES_TABLE, PAGE_TARGETS_TABLE, PARTICIPANT_TARGETS_TABLE, PARTICIPANTS_TABLE,
+    PATH_TARGETS_TABLE, POLICY_REVISIONS_TABLE, PROJECT_SETTINGS_TABLE, PROVIDER_STATUS_TABLE,
+    PUSH_APPROVALS_TABLE, REACTIONS_TABLE, RECURRENCES_TABLE, REFERENCES_TABLE,
+    REMEMBERED_APPROVALS_TABLE, REPLY_CURSORS_TABLE, REPLY_THREADS_TABLE, REVISIONS_TABLE,
+    SCHEDULED_ATTACHMENT_REFERENCES, SCHEDULED_REFERENCES, SCHEDULED_TABLE, SEMANTIC_UPDATES_TABLE,
+    TASK_TARGETS_TABLE, agent_group, agent_usage_group, app_settings_group, assignment_group,
+    channel_group, channel_membership_group, channel_note_group, conversation_group, input_group,
+    item_group, membership_group, message_group, participant_group, policy_revision_group,
+    project_settings_group, provider_status_group, push_approval_group, reaction_group,
+    read_cursor_group, recurrence_group, remembered_approval_group, reply_thread_group,
+    scheduled_group, semantic_update_group, timeline_group,
 };
 
 /// Characters of a display name after trimming.
@@ -97,6 +98,10 @@ pub const MEMBERSHIP_ROLES: [&str; 2] = ["owner", "member"];
 pub const MAX_ID_CHARS: usize = 1024;
 /// Bytes of a Chat participant id, the Chat organizational identifier limit.
 pub const MAX_PARTICIPANT_ID_BYTES: usize = 128;
+/// Characters of a message reaction value, such as `emoji:` or `custom-emoji:` and its name.
+pub const MAX_REACTION_CHARS: usize = 128;
+/// Prefixes a message reaction value starts with: a Unicode emoji, or a custom emoji by name.
+pub const REACTION_PREFIXES: [&str; 2] = ["emoji:", "custom-emoji:"];
 /// Characters of an execution environment id.
 pub const MAX_ENVIRONMENT_ID_CHARS: usize = 2048;
 /// Characters of a mention label or its plain text projection.
@@ -137,12 +142,14 @@ pub const ITEM_KINDS: [&str; 5] = [
     "review_packet",
 ];
 /// Kinds of message references.
-pub const REFERENCE_KINDS: [&str; 5] = [
+pub const REFERENCE_KINDS: [&str; 7] = [
     "participant",
     "channel",
     "working_folder",
     "workspace_path",
     "execution_environment",
+    "task",
+    "notes_page",
 ];
 /// Kinds of a workspace path in a mention.
 pub const PATH_KINDS: [&str; 2] = ["file", "folder"];
@@ -277,6 +284,18 @@ fn bounded(field: &Field, min: usize, max: usize, what: &'static str) -> Result<
     } else {
         Err(AdapterError(what))
     }
+}
+
+/// Whether `value` is a message reaction: one of [`REACTION_PREFIXES`] followed by a name
+/// without surrounding blanks or control characters, within [`MAX_REACTION_CHARS`].
+pub fn is_reaction_value(value: &str) -> bool {
+    value.chars().count() <= MAX_REACTION_CHARS
+        && !value.chars().any(char::is_control)
+        && REACTION_PREFIXES.iter().any(|prefix| {
+            value
+                .strip_prefix(prefix)
+                .is_some_and(|name| !name.is_empty() && name.trim() == name)
+        })
 }
 
 /// Checks a Chat participant id held outside a row key: nonempty, at most
@@ -968,11 +987,31 @@ fn validate_target(table: TableId, group: GroupId, fields: &[Field]) -> Result<(
         ),
         (timeline_group::CREATED, [_participant]) if table == PARTICIPANT_TARGETS_TABLE => Ok(()),
         (timeline_group::CREATED, [_folder]) if table == FOLDER_TARGETS_TABLE => Ok(()),
+        (timeline_group::CREATED, [_task]) if table == TASK_TARGETS_TABLE => Ok(()),
+        (timeline_group::CREATED, [_page]) if table == PAGE_TARGETS_TABLE => Ok(()),
         (timeline_group::CREATED, [_folder, kind, path]) if table == PATH_TARGETS_TABLE => {
             one_of(kind, &PATH_KINDS, "chat workspace path kind")?;
             relative_path(path)
         }
         _ => Err(AdapterError("chat reference target value")),
+    }
+}
+
+/// A message reaction: a person participant id and a reaction value.
+fn validate_reaction(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
+    match (group, fields) {
+        (reaction_group::IDENTITY, [_, person, emoji]) => {
+            if !is_person_participant_key(text(person)?) {
+                return Err(AdapterError("chat reaction person"));
+            }
+            if !is_reaction_value(text(emoji)?) {
+                return Err(AdapterError("chat reaction value"));
+            }
+            Ok(())
+        }
+        (reaction_group::CREATED, [at]) => timestamp(at),
+        (reaction_group::EXISTS, []) => Ok(()),
+        _ => Err(AdapterError("chat reaction value")),
     }
 }
 
@@ -1039,8 +1078,12 @@ fn presented_markdown(table: TableId, values: &[(GroupId, Value)]) -> Option<Str
 
 fn validate_scheduled(group: GroupId, fields: &[Field]) -> Result<(), AdapterError> {
     match (group, fields) {
-        (scheduled_group::CREATED, [command, _channel, _thread, device, created_at]) => {
+        (scheduled_group::CREATED, [command, channel, direct, thread, device, created_at]) => {
             bounded(command, 1, MAX_ID_CHARS, "chat scheduled command id")?;
+            match (channel, direct, thread) {
+                (Field::Text(_), Field::Null, _) | (Field::Null, Field::Text(_), Field::Null) => {}
+                _ => return Err(AdapterError("chat scheduled message destination")),
+            }
             executing_device(device)?;
             timestamp(created_at)
         }
@@ -1168,7 +1211,8 @@ fn validate_recurrence(group: GroupId, fields: &[Field]) -> Result<(), AdapterEr
 }
 
 /// The mention references of a scheduled message: well-formed spans, distinct per message, each
-/// naming exactly the target its kind needs.
+/// naming exactly the target its kind needs. A participant mention names an agent row in
+/// `participant_id` or a person, who is no agent, in `person_id`.
 fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
     let rows = codec::decode(&SCHEDULED_REFERENCES, bytes)
         .map_err(|_| AdapterError("chat scheduled references encoding"))?;
@@ -1187,6 +1231,9 @@ fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
             path_kind,
             path,
             environment,
+            task,
+            page,
+            person,
         ] = row.fields.as_slice()
         else {
             return Err(AdapterError("chat scheduled reference value"));
@@ -1201,23 +1248,32 @@ fn scheduled_references(bytes: &[u8]) -> Result<(), AdapterError> {
         }
         let set = |field: &Field| !matches!(field, Field::Null);
         let shape = [
-            set(participant),
+            set(participant) || set(person),
             set(participant_kind),
             set(channel),
             set(folder),
             set(path_kind),
             set(path),
             set(environment),
+            set(task),
+            set(page),
         ];
         let expected = match text(kind)? {
-            "participant" => [true, true, false, false, false, false, false],
-            "channel" => [false, false, true, false, false, false, false],
-            "working_folder" => [false, false, false, true, false, false, false],
-            "workspace_path" => [false, false, false, true, true, true, false],
-            _ => [false, false, false, false, false, false, true],
+            "participant" => [true, true, false, false, false, false, false, false, false],
+            "channel" => [false, false, true, false, false, false, false, false, false],
+            "working_folder" => [false, false, false, true, false, false, false, false, false],
+            "workspace_path" => [false, false, false, true, true, true, false, false, false],
+            "task" => [false, false, false, false, false, false, false, true, false],
+            "notes_page" => [false, false, false, false, false, false, false, false, true],
+            _ => [false, false, false, false, false, false, true, false, false],
         };
-        if shape != expected {
+        if shape != expected || (set(participant) && set(person)) {
             return Err(AdapterError("chat scheduled reference target"));
+        }
+        if set(person)
+            && (!is_person_participant_key(text(person)?) || text(participant_kind)? == "ai_agent")
+        {
+            return Err(AdapterError("chat scheduled person mention"));
         }
         optional_one_of(
             participant_kind,
@@ -1724,8 +1780,12 @@ impl DomainAdapter for ChatAdapter {
             || table == PARTICIPANT_TARGETS_TABLE
             || table == FOLDER_TARGETS_TABLE
             || table == PATH_TARGETS_TABLE
+            || table == TASK_TARGETS_TABLE
+            || table == PAGE_TARGETS_TABLE
         {
             validate_target(table, group, fields)
+        } else if table == REACTIONS_TABLE {
+            validate_reaction(group, fields)
         } else if table == CONVERSATION_CURSORS_TABLE || table == REPLY_CURSORS_TABLE {
             validate_read_cursor(group, fields)
         } else if table == SCHEDULED_TABLE {
@@ -1821,6 +1881,11 @@ impl DomainAdapter for ChatAdapter {
         }
     }
 
+    /// A conversation holds no name, so an offer of a deleted channel carries the channel's.
+    fn presented_by(&self, table: TableId) -> Option<TableId> {
+        (table == CONVERSATIONS_TABLE).then_some(CHANNELS_TABLE)
+    }
+
     /// A message revision is superseded when its message, deleted with it, names another revision
     /// as current or was itself deleted: an offer shows a post's newest text, and never the text
     /// of a post its author deleted.
@@ -1852,6 +1917,12 @@ impl DomainAdapter for ChatAdapter {
             _ => false,
         };
         deleted || replaced
+    }
+
+    /// A deleted Chat row stays deleted, so an offer of a channel carries the posts written in it
+    /// unseen.
+    fn restored_with_root(&self, _same_domain: bool) -> bool {
+        false
     }
 }
 

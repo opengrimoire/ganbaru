@@ -9,6 +9,7 @@
   import Dice5 from "@lucide/svelte/icons/dice-5";
   import Shuffle from "@lucide/svelte/icons/shuffle";
   import ListOrdered from "@lucide/svelte/icons/list-ordered";
+  import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { keepInViewport } from "$lib/utils/keep-in-viewport";
   import {
@@ -29,14 +30,16 @@
   import { MUSIC_WEIGHT_ORDER, musicMembershipsForScope, musicSnoozesForScope, musicWeightForScope } from "$lib/music/library/track-preferences";
   import { MUSIC_MIX_WEIGHT_VALUES } from "$lib/music/playlists/playback";
   import { pickMusicFrequencyTooltipPosition, type MusicFrequencyTooltipPosition } from "$lib/music/library/frequency-tooltip-position";
-  import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import { getMusicPlayer } from "$lib/stores/music-player.svelte";
   import { portal } from "$lib/utils/portal";
+  import { MUSIC_MOBILE_ICON_BUTTON, MUSIC_MOBILE_ICON_SIZE, MUSIC_MOBILE_ICON_STROKE } from "./mobile/controls";
 
-  let { active = true, volumeMenuOpen = false, onOpen }: {
+  let { active = true, volumeMenuOpen = false, onOpen, mobile = false }: {
     active?: boolean;
     volumeMenuOpen?: boolean;
     onOpen: () => void;
+    /** Whether the phone player shows it: a bare icon whose settings open in a bottom sheet with the Mix notice shown inline. */
+    mobile?: boolean;
   } = $props();
 
   const localization = getLocalization();
@@ -163,7 +166,7 @@
 
   function playlistName(playlistId: string): string {
     const summary = playlists.find((entry) => entry.id === playlistId);
-    return summary ? systemMusicPlaylistName(summary.id, summary.name, t) : playlistId;
+    return summary ? summary.name : playlistId;
   }
 
   async function toggle(): Promise<void> {
@@ -295,76 +298,93 @@
   }
 </script>
 
+{#snippet preferences()}
+  {#if loading}
+    <Loading layout="fill" label={t("music.itemMenu.loading")} class="h-24" />
+  {:else}
+    {#if error}<Notice message={error} />{/if}
+    <div class="-mr-1.5 flex items-center justify-between gap-3">
+      <span class="shrink-0">{t("music.preferences.applyTo")}</span>
+      <Select
+        value={scopePlaylistId ?? ""}
+        options={scopeOptions}
+        onChange={(value) => scopePlaylistId = value || null}
+        ariaLabel={t("music.preferences.applyTo")}
+        disabled={memberships.length === 0}
+        appearance="quiet"
+        textSize="collection"
+        textWeight="normal"
+        popoverAlign="end"
+        inline
+        class="w-44"
+      />
+    </div>
+    <div class="flex flex-col gap-2">
+      <div class="flex items-center justify-between gap-2">
+        <div bind:this={frequencyHeader} class="relative flex min-w-0 items-center gap-1.5">
+          <span>{t("music.preferences.likelihood")}</span>
+          {#if player.playbackMode !== "mix" && !mobile}
+            <button type="button" data-music-frequency-warning-trigger class="group grid h-5 w-5 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={frequencyInactiveText} onpointerenter={(event) => { void showFrequencyTooltip(event.currentTarget); }} onpointerleave={hideFrequencyTooltip} onfocus={(event) => { void showFrequencyTooltip(event.currentTarget); }} onblur={hideFrequencyTooltip}><span class="grid h-3.5 w-3.5 place-items-center rounded-full border border-muted-foreground/50 text-[0.55rem] leading-none font-bold text-muted-foreground group-hover:bg-secondary group-hover:text-foreground" aria-hidden="true">!</span></button>
+          {/if}
+        </div>
+        {#if targetMemberships.length > 0}<span class="text-muted-foreground">{currentWeight ? t(`music.builder.weight.${currentWeight}`) : t("music.preferences.mixed")}</span>{/if}
+      </div>
+      {#if player.playbackMode !== "mix" && mobile}
+        <p class="text-panel-detail text-muted-foreground" data-music-frequency-warning>{frequencyInactiveText}</p>
+      {/if}
+      <div class="flex items-center justify-between gap-1" role="group" aria-label={t("music.preferences.likelihood")}>
+        {#each MUSIC_WEIGHT_ORDER as weight, index (weight)}
+          {@const Die = diceIcons[index]}
+          <button
+            type="button"
+            data-music-weight={weight}
+            onclick={() => { void saveWeight(weight); }}
+            disabled={targetMemberships.length === 0}
+            aria-disabled={busy || targetMemberships.length === 0}
+            aria-label={weightLabel(weight)}
+            data-app-tooltip={weightLabel(weight)}
+            aria-pressed={currentWeight === weight}
+            class={["choice disabled:cursor-not-allowed disabled:opacity-35", mobile ? "size-12" : "size-10", currentWeight === weight ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground"]}
+          ><Die size={22} strokeWidth={1.6} /></button>
+        {/each}
+      </div>
+    </div>
+
+    <div class="flex flex-col gap-2">
+      <span>{t("music.preferences.snooze")}</span>
+      <div class="grid grid-cols-3 gap-1.5">
+        {#each snoozePresets as duration (duration)}
+          <button type="button" onclick={() => { void snooze(duration); }} aria-disabled={busy} aria-pressed={selectedSnooze === duration} class={["snooze-choice choice px-1", mobile ? "h-11" : "h-9", selectedSnooze === duration ? "bg-primary/15" : "bg-accent/45 hover:bg-accent"]}>{t(`music.preferences.${duration}`)}</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
 <div bind:this={root} class="relative">
   <button
     bind:this={trigger}
     type="button"
     onclick={() => { void toggle(); }}
     disabled={!itemId}
-    class="inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
+    class={mobile
+      ? MUSIC_MOBILE_ICON_BUTTON
+      : "inline-flex h-9 w-9 items-center justify-center rounded-md bg-secondary text-secondary-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"}
     aria-label={t("music.preferences.title")}
     aria-haspopup="dialog"
     aria-expanded={open}
-  ><SlidersHorizontal size={14} strokeWidth={1.6} /></button>
-  {#if open}
-    <div bind:this={panel} use:keepInViewport role="dialog" tabindex="-1" data-music-track-preferences-open data-app-shortcuts="ignore" aria-label={t("music.preferences.title")} class="surface-floating absolute bottom-[calc(100%+0.5rem)] right-0 z-40 flex w-floating flex-col gap-4 p-4">
-      {#if loading}
-        <Loading layout="fill" label={t("music.itemMenu.loading")} class="h-24" />
-      {:else}
-        {#if error}<Notice message={error} />{/if}
-        <div class="-mr-1.5 flex items-center justify-between gap-3">
-          <span class="shrink-0">{t("music.preferences.applyTo")}</span>
-          <Select
-            value={scopePlaylistId ?? ""}
-            options={scopeOptions}
-            onChange={(value) => scopePlaylistId = value || null}
-            ariaLabel={t("music.preferences.applyTo")}
-            disabled={memberships.length === 0}
-            appearance="quiet"
-            textSize="collection"
-            textWeight="normal"
-            popoverAlign="end"
-            inline
-            class="w-44"
-          />
-        </div>
-        <div class="flex flex-col gap-2">
-          <div class="flex items-center justify-between gap-2">
-            <div bind:this={frequencyHeader} class="relative flex min-w-0 items-center gap-1.5">
-              <span>{t("music.preferences.likelihood")}</span>
-              {#if player.playbackMode !== "mix"}
-                <button type="button" data-music-frequency-warning-trigger class="group grid h-5 w-5 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring" aria-label={frequencyInactiveText} onpointerenter={(event) => { void showFrequencyTooltip(event.currentTarget); }} onpointerleave={hideFrequencyTooltip} onfocus={(event) => { void showFrequencyTooltip(event.currentTarget); }} onblur={hideFrequencyTooltip}><span class="grid h-3.5 w-3.5 place-items-center rounded-full border border-muted-foreground/50 text-[0.55rem] leading-none font-bold text-muted-foreground group-hover:bg-secondary group-hover:text-foreground" aria-hidden="true">!</span></button>
-              {/if}
-            </div>
-            {#if targetMemberships.length > 0}<span class="text-muted-foreground">{currentWeight ? t(`music.builder.weight.${currentWeight}`) : t("music.preferences.mixed")}</span>{/if}
-          </div>
-          <div class="flex items-center justify-between gap-1" role="group" aria-label={t("music.preferences.likelihood")}>
-            {#each MUSIC_WEIGHT_ORDER as weight, index (weight)}
-              {@const Die = diceIcons[index]}
-              <button
-                type="button"
-                data-music-weight={weight}
-                onclick={() => { void saveWeight(weight); }}
-                disabled={targetMemberships.length === 0}
-                aria-disabled={busy || targetMemberships.length === 0}
-                aria-label={weightLabel(weight)}
-                data-app-tooltip={weightLabel(weight)}
-                aria-pressed={currentWeight === weight}
-                class={["choice size-10 disabled:cursor-not-allowed disabled:opacity-35", currentWeight === weight ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground"]}
-              ><Die size={22} strokeWidth={1.6} /></button>
-            {/each}
-          </div>
-        </div>
-
-        <div class="flex flex-col gap-2">
-          <span>{t("music.preferences.snooze")}</span>
-          <div class="grid grid-cols-3 gap-1.5">
-            {#each snoozePresets as duration (duration)}
-              <button type="button" onclick={() => { void snooze(duration); }} aria-disabled={busy} aria-pressed={selectedSnooze === duration} class={["snooze-choice choice h-9 px-1", selectedSnooze === duration ? "bg-primary/15" : "bg-accent/45 hover:bg-accent"]}>{t(`music.preferences.${duration}`)}</button>
-            {/each}
-          </div>
-        </div>
-      {/if}
+    data-music-track-preferences
+  >{#if mobile}<SlidersHorizontal size={MUSIC_MOBILE_ICON_SIZE} strokeWidth={MUSIC_MOBILE_ICON_STROKE} />{:else}<SlidersHorizontal size={14} strokeWidth={1.6} />{/if}</button>
+  {#if open && mobile}
+    <BottomSheet label={t("music.preferences.title")} onClose={() => close()}>
+      <div bind:this={panel} tabindex="-1" data-music-track-preferences-open data-app-shortcuts="ignore" class="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-3 pb-3 pt-1 outline-none">
+        <h2 class="font-semibold">{t("music.preferences.title")}</h2>
+        {@render preferences()}
+      </div>
+    </BottomSheet>
+  {:else if open}
+    <div bind:this={panel} use:keepInViewport role="dialog" tabindex="-1" data-music-track-preferences-open data-app-shortcuts="ignore" aria-label={t("music.preferences.title")} class="surface-floating absolute bottom-[calc(100%+0.5rem)] left-1/2 z-40 flex w-floating transform-[translateX(-50%)] flex-col gap-4 p-4">
+      {@render preferences()}
     </div>
   {/if}
 </div>

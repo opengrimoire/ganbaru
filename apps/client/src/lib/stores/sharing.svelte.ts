@@ -7,6 +7,7 @@ import {
   normalizeCollaborationError,
   onCollaborationChanged,
   removeMember,
+  sendLapsedAgain,
   setMemberAccess,
   setScopeRestricted,
   shareScope,
@@ -22,7 +23,9 @@ import {
 import { syncNow } from "$lib/api/sync";
 import type { UtcTimestamp } from "$lib/chat/contracts";
 import { capabilitiesForLevel } from "$lib/components/contacts/model";
+import { defaultCodeExpiry } from "$lib/components/sharing/code-expiry";
 import {
+  BUSY_REVEAL_DELAY_MS,
   CLOSED_SHARE_STATE,
   SHARE_FINISH_TIMEOUT_MS,
   canRetry,
@@ -47,11 +50,18 @@ import {
   type ShareState,
   type ShareTarget,
   earlierShareKey,
+  showsFinishing,
   mergeEarlierAnswers,
   withEarlierAnswers,
   type EarlierAnswers,
   type ShownEarlierShare,
 } from "$lib/components/sharing/sharing-flow";
+import {
+  NO_REQUESTED_CHANGES,
+  settleRequestedChanges,
+  withRequestedChange,
+  type RequestedChanges,
+} from "$lib/components/sharing/requested-changes";
 import { writeTextToClipboard } from "$lib/utils/clipboard";
 import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 
@@ -65,7 +75,8 @@ import { onActiveVaultIdentityChange } from "$lib/vault/active-vault";
 export type ShareToast =
   | { id: number; kind: "left"; title: string }
   | { id: number; kind: "codeCopied"; expiresAt: UtcTimestamp | null }
-  | { id: number; kind: "ownershipOffered"; personKey: string; name: string | null };
+  | { id: number; kind: "ownershipOffered"; personKey: string; name: string | null }
+  | { id: number; kind: "agentsRemoved"; count: number };
 
 /** How a submitted change ended for the dialog that asked for it. */
 export type SubmitResult = "ignored" | "done" | "left";
@@ -84,6 +95,17 @@ let staleWhileBusy = false;
 /** Orders quiet refreshes against each other: only the latest one started may land. */
 let latestRefresh = 0;
 let changeListener: Promise<UnlistenFn> | null = null;
+/**
+ * The member changes this dialog asked for that the list does not show yet, for the scope it shows; each is dropped once
+ * a read reflects it, and all of them when the dialog opens another scope or closes.
+ */
+let requested = $state.raw<RequestedChanges>(NO_REQUESTED_CHANGES);
+/**
+ * The token of a load or change that ran past `BUSY_REVEAL_DELAY_MS`, so the controls it holds show as disabled; a
+ * change that ends sooner never dims the rows it does not touch.
+ */
+let slowToken = $state<number | null>(null);
+let slowTimer: { token: number; handle: ReturnType<typeof setTimeout> } | null = null;
 /**
  * The latest answer the share and ask-again commands gave for each earlier share, by project scope key, kept while the
  * app runs so a join still waiting for its anchor reads as waiting each time the dialog opens.
@@ -109,10 +131,13 @@ function disarmFinishTimer(): void {
   finishTimer = null;
 }
 
-/** Arms the bound while a ready phase shows a finishing share, and disarms it once that phase moves on. */
+/**
+ * Arms the bound while a ready phase shows a finishing share, whatever else it shows, and disarms it once that phase
+ * moves on or the finishing share failed in its own place.
+ */
 function syncFinishTimer(): void {
   const current = state;
-  if (current.phase !== "ready" || current.access.sharing !== "pending" || current.result.kind !== "none") {
+  if (current.phase !== "ready" || !showsFinishing(current)) {
     disarmFinishTimer();
     return;
   }
@@ -125,6 +150,27 @@ function syncFinishTimer(): void {
       finishTimer = null;
       dispatch({ type: "finishStalled", token });
     }, SHARE_FINISH_TIMEOUT_MS),
+  };
+}
+
+/**
+ * Marks the running load or change as slow once it outlasts `BUSY_REVEAL_DELAY_MS`, and forgets the mark when the
+ * phase moves on.
+ */
+function syncSlowTimer(): void {
+  const current = state;
+  const token = current.phase === "loading" || current.phase === "submitting" ? current.token : null;
+  if (token !== null && (slowToken === token || slowTimer?.token === token)) return;
+  if (slowTimer !== null) clearTimeout(slowTimer.handle);
+  slowTimer = null;
+  slowToken = null;
+  if (token === null) return;
+  slowTimer = {
+    token,
+    handle: setTimeout(() => {
+      slowTimer = null;
+      slowToken = token;
+    }, BUSY_REVEAL_DELAY_MS),
   };
 }
 
@@ -146,6 +192,9 @@ function showToast(draft: ToastDraft): void {
 function dispatch(event: ShareEvent): void {
   state = transition(state, event);
   syncFinishTimer();
+  syncSlowTimer();
+  const access = shareAccess(state);
+  if (access !== null) requested = settleRequestedChanges(requested, access);
   if ((state.phase === "ready" || state.phase === "submitting") && state.summary.status === "loading" && state.summary.token !== startedSummary) {
     startedSummary = state.summary.token;
     void loadSummary(state.target, state.summary.token);
@@ -174,19 +223,21 @@ async function loadSummary(target: ShareTarget, token: number): Promise<void> {
 
 /**
  * Shares a private scope: a restricted child is founded through the restricted command, everything else through share,
- * which for a project keeps out the earlier shares the viewer chose and answers what it did to each of the others.
+ * which for a project keeps out the earlier shares the viewer chose and answers what it did to each of the others. A
+ * share that took local Chat agents off the project's tasks says how many.
  */
 async function shareFirst(target: ShareTarget, share: FirstShare): Promise<readonly EarlierShare[]> {
   if (share.membership === "restricted") {
     await setScopeRestricted(target.scope, true);
     return [];
   }
-  const earlier = await shareScope(target.scope, share.keepSeparate);
-  recordEarlierAnswers(target.scope, earlier);
-  return earlier;
+  const { earlierShares, removedAgents } = await shareScope(target.scope, share.keepSeparate);
+  recordEarlierAnswers(target.scope, earlierShares);
+  if (removedAgents > 0) showToast({ kind: "agentsRemoved", count: removedAgents });
+  return earlierShares;
 }
 
-/** What a command hands back: a code to copy, or nothing. */
+/** What a command hands back: a code to copy, or nothing. A code left to the list of codes hands back nothing. */
 type CommandOutcome = { kind: "code"; text: string; expiresAt: UtcTimestamp | null } | null;
 
 /** Runs the command of one request after any first share. */
@@ -205,8 +256,8 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
         title,
         capabilities: capabilitiesForLevel(request.level),
         accessEndsAt: request.accessEndsAt,
-      });
-      return { kind: "code", text: code.text, expiresAt: code.expiresAt };
+      }, defaultCodeExpiry(request.level, Date.now()));
+      return request.delivery === "copy" ? { kind: "code", text: code.text, expiresAt: code.expiresAt } : null;
     }
     case "setLevel":
       await setMemberAccess(scope, request.personKey, capabilitiesForLevel(request.level), request.accessEndsAt);
@@ -216,6 +267,9 @@ async function runCommand(target: ShareTarget, request: ShareRequest): Promise<C
       return null;
     case "remove":
       await removeMember(scope, request.personKey);
+      return null;
+    case "sendAgain":
+      await sendLapsedAgain(scope, request.personKey);
       return null;
     case "withdraw":
       await withdrawInvitation(scope, request.invitationId);
@@ -297,6 +351,7 @@ async function run(target: ShareTarget, token: number, request: ShareRequest, be
     dispatch({ type: "failed", token, error: failure, retry: withoutShare(request), access: after, earlier });
     return "done";
   }
+  if (!isSelfRemoval(before, request)) requested = withRequestedChange(requested, request);
   if (isSelfRemoval(before, request)) {
     if (state.phase === "submitting" && state.token === token) {
       close();
@@ -357,6 +412,7 @@ function stopListening(): void {
 function open(target: ShareTarget): void {
   const token = newToken();
   staleWhileBusy = false;
+  requested = NO_REQUESTED_CHANGES;
   dispatch({ type: "open", target, token });
   startListening();
   void load(target, token);
@@ -364,6 +420,7 @@ function open(target: ShareTarget): void {
 
 function close(): void {
   staleWhileBusy = false;
+  requested = NO_REQUESTED_CHANGES;
   dispatch({ type: "close" });
   stopListening();
 }
@@ -423,6 +480,17 @@ export function getSharing() {
     get state(): ShareState { return state; },
     get access(): ScopeAccess | null { return shareAccess(state); },
     get busy(): boolean { return isShareBusy(state); },
+    /**
+     * Whether the running load or change has lasted long enough that the controls it holds show as disabled. Until
+     * then they look as they were, and a change asked for meanwhile is ignored like any other while one runs.
+     */
+    get blocked(): boolean {
+      return state.phase === "loading" || (state.phase === "submitting" && slowToken === state.token);
+    },
+    /** The member changes to show as asked for: those the list does not reflect yet, and the one running now. */
+    get requested(): RequestedChanges {
+      return state.phase === "submitting" ? withRequestedChange(requested, state.request) : requested;
+    },
     get summary(): ShareSummary | null { return shareSummaryOf(state); },
     get membership(): ChildMembership { return shareMembership(state); },
     get keepSeparate(): readonly ScopeRef[] { return shareKeepSeparate(state); },

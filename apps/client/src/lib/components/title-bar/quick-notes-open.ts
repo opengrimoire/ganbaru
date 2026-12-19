@@ -7,6 +7,7 @@ export interface TitleBarSurfaces {
   readonly tabContextMenu: boolean;
   readonly utilityOverflow: boolean;
   readonly themeQuickSwitcher: boolean;
+  readonly notifications: boolean;
   readonly settings: boolean;
 }
 

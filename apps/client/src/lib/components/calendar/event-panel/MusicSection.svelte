@@ -20,7 +20,6 @@
   } from "$lib/music/event-playlists";
   import type { MusicPlaylistSummary } from "$lib/music/library/contracts";
   import type { MusicActivityPhase, MusicContextAssignmentDraft } from "$lib/music/context-assignment";
-  import { systemMusicPlaylistName } from "$lib/music/playlists/system";
   import type { MusicSoundChoice } from "$lib/music/sound-choice";
   import { presetDisplayName } from "$lib/music/soundscape/presets";
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
@@ -37,6 +36,7 @@
     error = null,
     onOverridesChange,
     onExpand,
+    allowReadOnlyExpand = false,
     onRetry,
   }: {
     overrides: readonly MusicContextAssignmentDraft[];
@@ -49,6 +49,8 @@
     error?: string | null;
     onOverridesChange: (overrides: MusicContextAssignmentDraft[]) => void;
     onExpand: () => void;
+    /** Lets a read-only panel open the section to show its details, which stay unchangeable. */
+    allowReadOnlyExpand?: boolean;
     onRetry: () => void;
   } = $props();
   const sectionSlide = eventPanelSectionSlide();
@@ -79,7 +81,7 @@
       const row = rows[0];
       const playlist = playlists.find((entry) => entry.id === row?.playlistId);
       const parts = [
-        row?.playlistId ? (playlist ? systemMusicPlaylistName(playlist.id, playlist.name, t) : t("music.assignment.missingPlaylist")) : null,
+        row?.playlistId ? (playlist ? playlist.name : t("music.assignment.missingPlaylist")) : null,
         showSounds && row && eventSoundPlays(row.sound) ? soundName(row.sound) : null,
       ];
       return parts.filter((part) => part !== null).join(" · ");
@@ -127,13 +129,14 @@
     <button onclick={toggle}
       aria-label={t("calendar.eventPanel.music")}
       aria-pressed={enabled}
+      data-app-tooltip-disabled="true"
       class="section-toggle flex w-10 shrink-0 items-center justify-center
         {enabled ? 'bg-black/3 text-foreground dark:bg-black/30' : 'text-muted-foreground/50'}">
       <Music size={14} />
     </button>
     <button onclick={onExpand}
       aria-expanded={expanded}
-      class="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left">
+      class="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left {allowReadOnlyExpand ? 'readonly-interactive' : ''}">
       <span class="translate-y-[1.13px] text-[0.8rem] {enabled ? 'text-foreground' : 'text-muted-foreground'}">{t("calendar.eventPanel.music")}</span>
       <span class="ml-auto min-w-0 translate-y-[1.13px] truncate text-[0.733333rem] text-muted-foreground">{summary}</span>
     </button>

@@ -426,6 +426,7 @@ fn linked_database_view_shares_source_and_keeps_view_settings_independent() {
             Some(DATABASE_A),
             Some(DATABASE_VIEW_A),
             NoteDataSourceTableViewUpdate {
+                people_names: Default::default(),
                 filter: vec![],
                 sorts: vec![NoteDataSourceTableSort {
                     property_id: "estimate".to_string(),
@@ -495,6 +496,7 @@ fn linked_database_view_shares_source_and_keeps_view_settings_independent() {
             Some(LINKED_DATABASE_A),
             Some(LINKED_DATABASE_VIEW_A),
             NoteDataSourceTableViewUpdate {
+                people_names: Default::default(),
                 filter: vec![],
                 sorts: vec![NoteDataSourceTableSort {
                     property_id: "title".to_string(),

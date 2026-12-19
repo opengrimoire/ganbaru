@@ -1,3 +1,5 @@
+import type { Attachment } from "svelte/attachments";
+
 /** Stationary touch duration that turns a press into a drag or edit gesture. */
 export const TOUCH_LONG_PRESS_MS = 450;
 /** Finger travel that marks a touch as a scroll or swipe instead of a hold. */
@@ -36,6 +38,40 @@ export function touchSwipeDirection(deltaX: number, deltaY: number): TouchSwipeD
   return null;
 }
 
+/** Holds that have activated and still own their touch, across every arbiter. */
+let activeHoldCount = 0;
+/** Arbiters waiting for their touch to become a hold or a tap. */
+const pendingArbiters = new Set<TouchHoldArbiter>();
+
+/** Whether an activated hold owns a touch, as during a touch drag. */
+export function touchHoldActive(): boolean {
+  return activeHoldCount > 0;
+}
+
+/**
+ * Drops every touch still waiting to become a hold or a tap, as when a second finger turns the touch
+ * into a pinch. Activated holds keep their touch.
+ */
+export function cancelPendingTouchHolds(): void {
+  for (const arbiter of [...pendingArbiters]) arbiter.finish();
+}
+
+function blockTouchMoveDuringHold(event: TouchEvent): void {
+  if (activeHoldCount > 0 && event.cancelable) event.preventDefault();
+}
+
+/**
+ * Lets a hold that starts inside `element` stop the touch from scrolling once it activates.
+ *
+ * The browser decides whether it may cancel a touch's movement when the touch starts, from the
+ * listeners present at that moment, so a listener the hold adds later cannot reliably stop a
+ * scroll. Attach this to a surface whose holdable items allow native panning.
+ */
+export const touchHoldScrollGuard: Attachment<HTMLElement> = (element) => {
+  element.addEventListener("touchmove", blockTouchMoveDuringHold, { passive: false });
+  return () => element.removeEventListener("touchmove", blockTouchMoveDuringHold);
+};
+
 /**
  * Arbitrates one touch between native scrolling and a hold gesture. Movement past the slop before
  * the hold cancels it, and an activated hold blocks later touch movement from scrolling. While the
@@ -43,6 +79,11 @@ export function touchSwipeDirection(deltaX: number, deltaY: number): TouchSwipeD
  */
 export class TouchHoldArbiter {
   private pointerId: number | null = null;
+  /**
+   * Element the touch landed on. Touch events keep targeting it even when the gesture removes it from
+   * the page, as a dragged Calendar event is, and then never reach a listener on `window`.
+   */
+  private touchTarget: EventTarget | null = null;
   private startX = 0;
   private startY = 0;
   private timer = 0;
@@ -69,7 +110,10 @@ export class TouchHoldArbiter {
     window.addEventListener("pointerup", this.handlePendingPointerEnd);
     window.addEventListener("pointercancel", this.handlePendingPointerEnd);
     window.addEventListener("touchmove", this.blockActiveTouchMove, { capture: true, passive: false });
+    this.touchTarget = event.target;
+    this.touchTarget?.addEventListener("touchmove", this.blockActiveTouchMove, { passive: false });
     window.addEventListener("contextmenu", this.blockContextMenu, { capture: true });
+    pendingArbiters.add(this);
     if (options.immediate) {
       this.activateNow();
       return;
@@ -79,21 +123,27 @@ export class TouchHoldArbiter {
 
   finish(): void {
     this.clearTimer();
+    pendingArbiters.delete(this);
     this.removePendingPointerListeners();
     window.removeEventListener("touchmove", this.blockActiveTouchMove, { capture: true });
+    this.touchTarget?.removeEventListener("touchmove", this.blockActiveTouchMove);
+    this.touchTarget = null;
     window.removeEventListener("contextmenu", this.blockContextMenu, { capture: true });
     this.pointerId = null;
     this.activate = null;
     this.onTap = null;
+    if (this.active) activeHoldCount -= 1;
     this.active = false;
   }
 
   private readonly activateNow = (): void => {
     const activate = this.activate;
     if (this.pointerId === null || !activate) return;
+    pendingArbiters.delete(this);
     this.clearTimer();
     this.removePendingPointerListeners();
     this.active = true;
+    activeHoldCount += 1;
     activate();
   };
 
@@ -110,7 +160,7 @@ export class TouchHoldArbiter {
     onTap?.(event);
   };
 
-  private readonly blockActiveTouchMove = (event: TouchEvent): void => {
+  private readonly blockActiveTouchMove = (event: Event): void => {
     if (this.active && event.cancelable) event.preventDefault();
   };
 

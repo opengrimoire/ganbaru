@@ -47,11 +47,13 @@ Download the latest release from [GitHub Releases](https://github.com/opengrimoi
 
 Arch-based distro users can install with `yay -S ganbaru-bin` or another AUR helper.
 
-Use `SHA256SUMS` if you want to check that your downloaded installer matches the checksum published with this release. `SHA256SUMS.asc` is its signature by the package repository key. The `.sig` files and `latest.json` are used by Ganbaru's built-in updater, not files you need to download.
+To check that your downloaded installer matches the checksum published with this release, use `SHA256SUMS`. `SHA256SUMS.asc` is its signature by the package repository key. Ganbaru's built-in updater uses the `.sig` files and `latest.json`. You do not need to download them.
 
 ### Sync your devices (optional)
 
-Devices on the same network sync once linked. In different places, put them on the same VPN, such as [Tailscale](https://tailscale.com), or the fully self-hostable [Headscale](https://headscale.net) or [NetBird](https://netbird.io). For syncing while every computer is off, or adding a new computer with only a code, run the optional server, an always-on copy on a machine you own or an encrypted relay on a rented one: `ghcr.io/opengrimoire/ganbaru-server:latest` with Podman or Docker, or the `ganbaru-server` binary from the release. The [server guide](docs/platforms/server/README.md) has copy-paste steps.
+Devices on the same network sync once added. For devices in different places, put them on the same VPN, such as [Tailscale](https://tailscale.com), or the fully self-hostable [Headscale](https://headscale.net) or [NetBird](https://netbird.io).
+
+The optional server keeps sync going while every computer is off, and lets you add a new computer with only a code. Run it as an always-on copy on a machine you own, or as an encrypted relay on a rented one. Use `ghcr.io/opengrimoire/ganbaru-server:latest` with Podman or Docker, or the `ganbaru-server` binary from the release. The [server guide](docs/platforms/server/README.md) has copy-paste steps.
 
 ## Features
 
@@ -70,7 +72,7 @@ These statuses describe the current repository head. The latest published releas
 | **Themes and localization** | Custom themes plus typed English and Spanish interface catalogs | Partial |
 | **Android** | Adaptive Calendar, Projects, Notes, Chat, Pomodoro, Music, Settings, backup, notifications, and distraction blocker surfaces | Pre-release |
 | **Diary, sleep, and work environments** | Missing parts of the planned anti-burnout and context-preparation loop | Planned |
-| **Sync** | Linked devices on the same network or VPN, with an optional self-hosted relay or always-on anchor server; physical multi-device testing is pending | Partial |
+| **Sync** | Your devices on the same network or VPN, with an optional self-hosted relay or always-on anchor server; physical multi-device testing is pending | Partial |
 | **BYOK assistants** | User-configured external assistants and explicit external access | Planned |
 | **Gamification** | Ethical progress systems that protect recovery and avoid paid chance mechanics | Deferred |
 
@@ -102,7 +104,13 @@ pnpm --dir apps/client run tauri dev
 
 ### Android development on a physical device
 
-Android development requires [Tauri's mobile prerequisites](https://v2.tauri.app/start/prerequisites/#android), Android Studio or an equivalent SDK installation, and JDK 21. Install Android SDK Platform 36, Platform Tools, Build Tools 35.0.0, Command-line Tools, and NDK 30.0.15729638. Set `ANDROID_HOME` and `NDK_HOME`, and make `adb` from Platform Tools available on `PATH`. The repository wrapper resolves JDK 21 through `GANBARU_ANDROID_JAVA_HOME`, `JAVA_HOME`, or a supported system installation.
+Android development requires [Tauri's mobile prerequisites](https://v2.tauri.app/start/prerequisites/#android), Android Studio or an equivalent SDK installation, and JDK 21.
+
+- Install Android SDK Platform 36, Platform Tools, Build Tools 35.0.0, Command-line Tools, and NDK 30.0.15729638.
+- Set `ANDROID_HOME` and `NDK_HOME`.
+- Put `adb` from Platform Tools on `PATH`.
+
+The repository wrapper finds JDK 21 through `GANBARU_ANDROID_JAVA_HOME`, `JAVA_HOME`, or a supported system installation.
 
 For the usual ARM64 physical-device workflow, install the Rust target once:
 
@@ -110,7 +118,13 @@ For the usual ARM64 physical-device workflow, install the Rust target once:
 rustup target add aarch64-linux-android
 ```
 
-Use an Android 10 or newer device and a data-capable USB cable. Enable Developer options and USB debugging, connect the device, unlock it, and approve the computer's debugging key. See Android's [hardware-device guide](https://developer.android.com/studio/run/device) for operating-system-specific USB setup.
+Use an Android 10 or newer device and a data-capable USB cable.
+
+1. Enable Developer options and USB debugging.
+2. Connect the device and unlock it.
+3. Approve the computer's debugging key.
+
+For USB setup on your operating system, see Android's [hardware-device guide](https://developer.android.com/studio/run/device).
 
 Confirm that ADB reports the device with the state `device`, not `unauthorized` or `offline`:
 
@@ -124,7 +138,7 @@ Then run from the repository root:
 pnpm --dir apps/client run tauri android dev --host 127.0.0.1
 ```
 
-This installs the separate `.dev` application identity and keeps the frontend development server on the USB and ADB loopback path instead of exposing it to the local network. Keep the terminal running for logs and hot reload. Native Rust or Android changes may trigger a rebuild and reinstall.
+This command installs the separate `.dev` application identity. It keeps the frontend development server on the USB and ADB loopback path, so the local network cannot reach it. Keep the terminal running for logs and hot reload. Native Rust or Android changes may cause a rebuild and reinstall.
 
 To work without the cable, switch ADB to Wi-Fi once while the device is still connected by USB. The device and the computer must be on the same trusted network:
 
@@ -133,20 +147,27 @@ adb tcpip 5555
 adb shell ip -f inet addr show wlan0
 ```
 
-The second command prints the device's address (also shown in its Wi-Fi settings). Unplug the cable, connect to that address, and confirm that `adb devices` lists it as `device`:
+The second command prints the device's address. The device's Wi-Fi settings also show it. Unplug the cable, connect to that address, and confirm that `adb devices` lists it as `device`:
 
 ```bash
 adb connect 192.168.1.50:5555
 adb devices
 ```
 
-The same `tauri android dev` command then works over Wi-Fi, still through the ADB loopback path. Wi-Fi mode lasts until the device restarts, so repeat both steps after a device restart; after a computer restart or a dropped connection, `adb connect` alone is usually enough. If the router assigns a new address, connect to the new one. If `adb devices` lists the device both by USB and by address, unplug the cable so the build targets one device. `adb usb` returns the device to USB-only mode. On Android 11 and newer, Developer options also offer Wireless debugging, which pairs with `adb pair` without any cable but uses a different port each time.
+The same `tauri android dev` command then works over Wi-Fi, still through the ADB loopback path.
 
-For an ordinary contribution, test the changed flow on the physical device, including Android Back, background and resume, rotation or responsive layout, and relevant permission denial or recovery. A debug launch is not release acceptance. Use the complete [Android testing matrix](docs/testing/android.md) for lifecycle, storage, notifications, media, distraction blocker, artifact, and release validation.
+- Wi-Fi mode lasts until the device restarts. After a device restart, repeat both steps.
+- After a computer restart or a dropped connection, `adb connect` alone is usually enough.
+- If the router assigns a new address, connect to the new one.
+- If `adb devices` lists the device both by USB and by address, unplug the cable, so the build targets one device.
+- `adb usb` returns the device to USB-only mode.
+- On Android 11 and newer, Developer options also offer Wireless debugging. It pairs with `adb pair` without any cable, but uses a different port each time.
+
+For an ordinary contribution, test the changed flow on the physical device. Include Android Back, background and resume, rotation or responsive layout, and relevant permission denial or recovery. A debug launch is not release acceptance. For lifecycle, storage, notifications, media, distraction blocker, artifact, and release validation, use the complete [Android testing matrix](docs/testing/android.md).
 
 ### Browser extension local testing
 
-The anti-distraction browser extension is tested as an unpacked Chromium extension during development. The registration helper below supports Linux and macOS and applies to Chrome, Chromium, Brave, and Edge. It does not create the native-host manifest and registry key required on Windows, so Windows registration remains a manual tooling gap.
+During development, test the anti-distraction browser extension as an unpacked Chromium extension. The registration helper below supports Linux and macOS, and works with Chrome, Chromium, Brave, and Edge. It does not create the native-host manifest and registry key that Windows requires. So Windows registration stays a manual tooling gap.
 
 From the repo root, build the native messaging host and generate the dev extension folder:
 
@@ -154,19 +175,31 @@ From the repo root, build the native messaging host and generate the dev extensi
 pnpm -w run setup:chromium-extension
 ```
 
-Open the browser's extensions page, enable developer mode, load `extensions/chromium` as the normal unpacked extension, copy the extension id, then register the native host:
+1. Open the browser's extensions page and enable developer mode.
+2. Load `extensions/chromium` as the normal unpacked extension.
+3. Copy the extension id.
+4. Register the native host:
 
 ```bash
 node apps/client/scripts/browser-extension/install-native-host.mjs <extension-id> <chrome|chromium|brave|edge> app
 ```
 
-To test the extension against `pnpm tauri dev` while keeping the normal extension connected, load the generated `extensions/chromium-dev` folder as a second unpacked extension, copy its extension id, then register the dev host:
+To test the extension against `pnpm tauri dev` and keep the normal extension connected, use a second unpacked extension:
+
+1. Load the generated `extensions/chromium-dev` folder as a second unpacked extension.
+2. Copy its extension id.
+3. Register the dev host:
 
 ```bash
 node apps/client/scripts/browser-extension/install-native-host.mjs <dev-extension-id> <chrome|chromium|brave|edge> dev
 ```
 
-After first setup, keep `pnpm tauri dev` running, configure Settings > Distractions > Browser in the app, keep Blacklist mode selected, start a Pomodoro focus session, and open a blocked website such as `reddit.com`.
+After the first setup, test the blocking:
+
+1. Keep `pnpm tauri dev` running.
+2. In the app, configure Settings > Distractions > Browser, and keep Blacklist mode selected.
+3. Start a Pomodoro focus session.
+4. Open a blocked website such as `reddit.com`.
 
 For repeat testing:
 
@@ -174,8 +207,8 @@ For repeat testing:
 - Rust command changes need `pnpm tauri dev` restarted.
 - Native host changes need `pnpm -w run build:native-host`.
 - Extension HTML, CSS, JS, manifest, or icon changes need the reload button on the extension card in the browser's extensions page.
-- Anti-distraction mode, category, or website list changes are picked up by already open browser tabs on the next extension state poll.
-- Removing and adding the unpacked extension gives it a new id, so the native host registration command must be run again.
+- Already open browser tabs pick up anti-distraction mode, category, or website list changes on the next extension state poll.
+- Removing and adding the unpacked extension gives it a new id. Run the native host registration command again.
 
 ### Build
 
@@ -198,10 +231,10 @@ pnpm --dir apps/client test:watch
 Contributions are welcome, but keep in mind:
 
 - The app is in heavy early development. Architecture, APIs, and data models are still changing.
-- Primary desktop testing uses **Ubuntu Linux** and **Windows 10**, with Android physical-device validation in progress. macOS and iOS builds remain untested because Apple build hardware and signing are not available.
+- Primary desktop testing uses **Ubuntu Linux** and **Windows 10**. Android physical-device validation is in progress. macOS and iOS builds stay untested, because Apple build hardware and signing are not available.
 - If you are considering a large change, open an issue first to discuss the approach.
 - Before contributing, read [CONTRIBUTING.md](CONTRIBUTING.md).
-- Participation in project spaces is governed by the [code of conduct](.github/CODE_OF_CONDUCT.md).
+- The [code of conduct](.github/CODE_OF_CONDUCT.md) governs participation in project spaces.
 - Please report security vulnerabilities privately through the process in [SECURITY.md](.github/SECURITY.md), not through public issues.
 
 ## License
@@ -216,7 +249,7 @@ Ganbaru is donation-funded. Sponsorship will be set up after a minimum stable ve
 
 ### Sound effects
 
-Sound effects live in `apps/client/static/sfx/`. App assets are stored as 48 kHz stereo 16-bit PCM WAV files and are sourced from [Freesound](https://freesound.org/) under Attribution 4.0 and CC0 licenses. See [audio assets](docs/development/audio-assets.md) for the asset format and playback rules.
+Sound effects live in `apps/client/static/sfx/`. They are 48 kHz stereo 16-bit PCM WAV files. They come from [Freesound](https://freesound.org/) under Attribution 4.0 and CC0 licenses. See [audio assets](docs/development/audio-assets.md) for the asset format and playback rules.
 
 <table>
   <thead>

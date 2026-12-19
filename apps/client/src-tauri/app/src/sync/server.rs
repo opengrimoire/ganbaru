@@ -3,7 +3,6 @@
 //! through the replica relay API; the server configuration entry runs through the service as an
 //! authority action, and an anchor server is set up in `anchor_server`.
 
-use ganbaru_handoff::protocol::relay::RELAY_PROTOCOL_VERSION;
 use ganbaru_sync::local;
 use ganbaru_sync_contracts::ServerMode;
 use ganbaru_sync_contracts::ids::hex;
@@ -22,13 +21,13 @@ use super::commands::run_authority;
 #[cfg(desktop)]
 use super::service::{AuthorityAction, SyncRuntime, blocking};
 #[cfg(desktop)]
-use ganbaru_handoff::protocol::anchor::{ANCHOR_SETUP_TEXT_PREFIX, AnchorSetupCode};
-#[cfg(desktop)]
-use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TEXT_PREFIX, RelaySetupCode};
-#[cfg(desktop)]
 use ganbaru_sync::Engine;
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{AdminKeyPair, Server, SpaceId};
+#[cfg(desktop)]
+use ganbaru_sync_network::protocol::anchor::{ANCHOR_SETUP_TEXT_PREFIX, AnchorSetupCode};
+#[cfg(desktop)]
+use ganbaru_sync_network::protocol::relay::{RELAY_SETUP_TEXT_PREFIX, RelaySetupCode};
 #[cfg(desktop)]
 use ganbaru_sync_replica::anchor_link::ServerTarget;
 #[cfg(desktop)]
@@ -142,7 +141,8 @@ pub struct SyncServerProbe {
     pub protocol_version: Option<u16>,
     /// Whether this build speaks that protocol version.
     pub compatible: bool,
-    /// Why the probe failed, `None` when the relay answered.
+    /// Why the probe failed, or which side needs an update when the relay answered with a
+    /// version this build does not speak; `None` when it answered in a version this build speaks.
     pub problem: Option<RelayProblem>,
 }
 
@@ -150,11 +150,14 @@ impl SyncServerProbe {
     /// The probe result of `outcome`.
     fn of(outcome: Result<u16, RelayError>) -> Self {
         match outcome {
-            Ok(version) => Self {
-                protocol_version: Some(version),
-                compatible: version == RELAY_PROTOCOL_VERSION,
-                problem: None,
-            },
+            Ok(version) => {
+                let problem = RelayProblem::of_answered_version(version);
+                Self {
+                    protocol_version: Some(version),
+                    compatible: problem.is_none(),
+                    problem,
+                }
+            }
             Err(error) => {
                 eprintln!("sync server probe: {}", error.detail);
                 Self {
@@ -261,6 +264,34 @@ pub(super) async fn admin_context<R: Runtime>(
     Ok((view, AdminContext { space, admin }))
 }
 
+/// The relay the active vault's space names, with the space and this desktop's admin key, which
+/// together answer for a mailbox the relay creates without a setup code.
+#[cfg(desktop)]
+pub(crate) struct VaultRelay {
+    /// The relay the selected server configuration names.
+    pub target: RelayTarget,
+    /// The vault's space, which the relay holds as a claimed space.
+    pub space: SpaceId,
+    /// This desktop's admin key of the space.
+    pub admin: AdminKeyPair,
+}
+
+/// The relay of the active vault with this desktop's admin key. Refuses with `NotSyncing` before
+/// the vault syncs, `NotAdmin` on a desktop that is not a live admin, and `NoServer` when the
+/// space names no server or an anchor server, which holds no mailboxes.
+#[cfg(desktop)]
+pub(crate) async fn vault_relay<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<VaultRelay, SyncServerError> {
+    let (view, context) = admin_context(app).await?;
+    let target = RelayTarget::of(&view).ok_or(SyncServerError::NoServer)?;
+    Ok(VaultRelay {
+        target,
+        space: context.space,
+        admin: context.admin,
+    })
+}
+
 /// A connection to the active vault's database with its sync space.
 async fn space_connection<R: Runtime>(
     app: &AppHandle<R>,
@@ -318,61 +349,99 @@ pub async fn sync_add_server<R: Runtime>(
     take_anchor: bool,
 ) -> Result<SyncServerAdded, SyncServerError> {
     let code = parse_setup_code(&code)?;
-    let founded = ensure_sync_space(&app, &runtime).await?;
+    let started = start_syncing(&app, &runtime).await?;
     let added = match code {
         SetupCode::Relay(code) => add_relay(&app, &runtime, code).await,
         SetupCode::Anchor(code) => add_anchor_server(&app, &runtime, &code, take_anchor).await,
     };
     if added.is_err()
-        && let Some(marker) = founded
+        && let Some(marker) = started
     {
         // The space stays founded; without its server this desktop stops syncing again.
-        if let Err(error) = std::fs::remove_file(&marker) {
-            eprintln!("sync: remove the server sync marker: {error}");
-        }
+        remove_sync_marker(&marker);
     }
     added
 }
 
-/// How long adding a server waits for a desktop that syncs with nothing yet to found its space.
+/// How long a desktop that syncs with nothing waits for its space and first key epoch. Founding
+/// records everything the vault already holds before it seals the key, so a large vault needs
+/// more than one pass.
 #[cfg(desktop)]
-const FOUNDING_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+const FOUNDING_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
 #[cfg(desktop)]
 const FOUNDING_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Lets a desktop that is linked to nothing add a server: marks the active vault as syncing
-/// through a server and waits for the service to found its space, as the first link would.
-/// Returns the marker it wrote, so a failed add can remove it, or `None` when the vault already
-/// had a space.
 #[cfg(desktop)]
-async fn ensure_sync_space<R: Runtime>(
+fn remove_sync_marker(marker: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(marker) {
+        eprintln!("sync: remove the server sync marker: {error}");
+    }
+}
+
+/// Makes the active vault sync when nothing does yet: marks it as syncing through a server and
+/// waits until the service founded its space and opened a key epoch. Returns the marker it wrote,
+/// so a failed add can remove it, or `None` when the vault already syncs. A vault that has a space
+/// but syncs through nothing starts again only on the device that anchors it: a copy removed from
+/// another device's space stays unsynced, since that space is no longer its to sequence.
+#[cfg(desktop)]
+async fn start_syncing<R: Runtime>(
     app: &AppHandle<R>,
     runtime: &SyncRuntime,
 ) -> Result<Option<std::path::PathBuf>, SyncServerError> {
-    if authorization(app).await?.is_some() {
+    let host = AppHost::of(app);
+    if host.sync_enabled()? {
         return Ok(None);
     }
-    let host = AppHost::of(app);
+    if let Some(view) = authorization(app).await?
+        && view.anchor_device_id != host.device_id()?
+    {
+        return Err(SyncServerError::NotSyncing);
+    }
     let files = host.sync_files(&host.active_vault_id()?)?;
     let marker = files.server_sync_path();
-    let wrote = !marker.exists();
-    if wrote {
-        blocking(move || files.mark_server_sync()).await?;
+    blocking(move || files.mark_server_sync()).await?;
+    match wait_for_space_key(app, runtime).await {
+        Ok(()) => Ok(Some(marker)),
+        Err(error) => {
+            remove_sync_marker(&marker);
+            Err(error)
+        }
     }
+}
+
+/// Waits until the active vault has an authorization and an open key epoch. The service commits
+/// the authorization well before it seals the first epoch, so the authorization alone does not
+/// mean the space can be used.
+#[cfg(desktop)]
+async fn wait_for_space_key<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<(), SyncServerError> {
     let deadline = tokio::time::Instant::now() + FOUNDING_WAIT;
     loop {
         runtime.sync_now();
         tokio::time::sleep(FOUNDING_POLL).await;
         if authorization(app).await?.is_some() {
-            return Ok(wrote.then_some(marker));
+            match newest_space_key(app).await {
+                Ok(_) => return Ok(()),
+                Err(SyncServerError::NoKeys | SyncServerError::NotSyncing) => {}
+                Err(error) => return Err(error),
+            }
         }
         if tokio::time::Instant::now() >= deadline {
-            if wrote && let Err(error) = std::fs::remove_file(&marker) {
-                eprintln!("sync: remove the server sync marker: {error}");
-            }
             return Err(SyncServerError::NotSyncing);
         }
     }
+}
+
+/// Makes the active vault sync when nothing does yet, so a person with one computer and no server
+/// of their own can share and join.
+#[cfg(desktop)]
+pub(crate) async fn ensure_syncing<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime: &SyncRuntime,
+) -> Result<(), SyncServerError> {
+    start_syncing(app, runtime).await.map(drop)
 }
 
 /// Claims the relay `code` names for the active vault's space and proposes the server
@@ -507,8 +576,9 @@ pub async fn sync_server_status<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ganbaru_sync_network::protocol::relay::RELAY_PROTOCOL_VERSION;
     #[cfg(desktop)]
-    use ganbaru_handoff::protocol::relay::{RELAY_SETUP_TOKEN_BYTES, RelaySetupToken};
+    use ganbaru_sync_network::protocol::relay::{RELAY_SETUP_TOKEN_BYTES, RelaySetupToken};
 
     #[test]
     fn server_errors_reach_the_frontend_as_codes() {
@@ -532,6 +602,9 @@ mod tests {
         assert_eq!(answered.problem, None);
         let newer = SyncServerProbe::of(Ok(RELAY_PROTOCOL_VERSION + 1));
         assert!(!newer.compatible);
+        assert_eq!(newer.problem, Some(RelayProblem::DeviceNeedsUpdate));
+        let older = SyncServerProbe::of(Ok(RELAY_PROTOCOL_VERSION - 1));
+        assert_eq!(older.problem, Some(RelayProblem::RelayNeedsUpdate));
         let silent = SyncServerProbe::of(Err(RelayError::new(
             RelayProblem::Unreachable,
             "no address answered",

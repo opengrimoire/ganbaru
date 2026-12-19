@@ -3,10 +3,13 @@
 //! space are never purged, nor a space a row outside it still references.
 
 use super::block_on;
+use super::notes::CREATED;
 use super::projects::{PROJECT, project_sql, task_sql};
+use super::replica::quoted;
 use super::replica::{ANCHOR_DEVICE_ID, Replica};
-use super::seal_firewall::{NOTE_SQL, Shared, row_space};
-use crate::manifest::vault::{notes, projects, quick_notes};
+use super::seal_firewall::{CHANNEL, NOTE_SQL, Shared, row_space};
+use super::write_rules::{CONVERSATION, conversation_sql};
+use crate::manifest::vault::{chat, notes, projects, quick_notes};
 use crate::{PurgeRefusal, PurgeReport, SpaceContext, SyncError};
 
 async fn purge(
@@ -64,6 +67,10 @@ fn a_purge_deletes_the_rows_the_space_homes_without_capturing_them() {
         let report = purge(&mut replica, &shared.ctx, &device).await.unwrap();
         assert_eq!(usize::try_from(homed).unwrap(), report.rows);
         assert_eq!(report.unknown_table_rows, 0);
+        for table in ["projects", "project_tasks"] {
+            assert!(report.tables.contains(table), "{:?}", report.tables);
+        }
+        assert!(!report.tables.contains("quick_notes"));
         assert_eq!(
             replica
                 .count(&format!(
@@ -219,6 +226,84 @@ fn a_purge_is_refused_while_a_row_outside_the_space_references_a_row_it_homes() 
                 .await,
             1
         );
+    });
+}
+
+#[test]
+fn a_purge_deletes_personal_rows_that_cascade_from_the_space_as_captured_edits() {
+    block_on(async {
+        let mut replica = Replica::new(0, 656).await;
+        let mut shared = Shared::found(&mut replica, PROJECT, 85).await;
+        shared.root(&mut replica, PROJECT, "active").await;
+        replica
+            .exec(&format!("{}{}", project_sql(), conversation_sql()))
+            .await;
+        replica.seal().await.unwrap();
+        shared.seal(&mut replica).await;
+        assert_eq!(
+            row_space(&mut replica, chat::CHANNELS_TABLE, CHANNEL).await,
+            Some(shared.ctx.space)
+        );
+        // The person's own scheduled message to the shared channel and read cursor of its
+        // conversation live in the personal space and cascade from the space's rows.
+        replica
+            .exec(&format!(
+                "INSERT INTO chat_participants
+                    (id, participant_kind, display_name, created_at, updated_at)
+                 VALUES ('person-a', 'human', 'Ana', {created}, {created});
+                 INSERT INTO chat_conversation_read_cursors
+                    (conversation_id, participant_id, sync_key, updated_at)
+                 VALUES ({conversation}, 'person-a', 'cursor-a', {created});
+                 INSERT INTO chat_scheduled_messages
+                    (id, client_command_id, channel_id, executing_device_id, request_data,
+                     scheduled_for, created_at, updated_at)
+                 VALUES ('scheduled-a', 'command-a', '{CHANNEL}', 'device-1', '{{}}',
+                         {created}, {created}, {created});",
+                conversation = quoted(CONVERSATION),
+                created = quoted(CREATED),
+            ))
+            .await;
+        replica.seal().await.unwrap();
+        assert_eq!(
+            row_space(&mut replica, chat::SCHEDULED_TABLE, "scheduled-a").await,
+            Some(replica.ctx.space)
+        );
+        let device = replica.device_id.clone();
+
+        let report = purge(&mut replica, &shared.ctx, &device).await.unwrap();
+
+        assert_eq!(report.cleared_personal_rows, 2, "{report:?}");
+        assert!(report.tables.contains("chat_channels"), "{report:?}");
+        for (table, key) in [
+            (chat::SCHEDULED_TABLE, "scheduled-a"),
+            (chat::CONVERSATION_CURSORS_TABLE, "cursor-a"),
+        ] {
+            assert_eq!(
+                replica
+                    .count(&format!(
+                        "SELECT COUNT(*) FROM sync_capture
+                         WHERE table_id = {} AND row_key = '{key}'",
+                        table.0
+                    ))
+                    .await,
+                1,
+                "{key} is deleted as an edit the person's other devices receive"
+            );
+        }
+        assert_eq!(
+            replica
+                .count("SELECT COUNT(*) FROM chat_scheduled_messages")
+                .await,
+            0
+        );
+        assert_eq!(
+            replica
+                .count("SELECT COUNT(*) FROM chat_participants WHERE id = 'person-a'")
+                .await,
+            1
+        );
+        replica.seal().await.unwrap();
+        assert_eq!(replica.count("SELECT COUNT(*) FROM sync_capture").await, 0);
     });
 }
 

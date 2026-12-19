@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { WINDOW_TEXT_CHARS, type DbCalendarEvent } from "$lib/calendar/db-rows";
-import { loadNativeCalendarWindow, mapNativeCalendarWindow, parseNativeCalendarWindow } from "./native-window";
+import {
+  loadNativeCalendarWindow,
+  mapNativeCalendarWindow,
+  parseNativeCalendarWindow,
+  type NativeOccurrenceRow,
+} from "./native-window";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("$lib/api/db", () => ({ ensureDbUrl: vi.fn(async () => "sqlite:native-window") }));
@@ -21,10 +26,9 @@ function event(): DbCalendarEvent {
 function snapshot() {
   return {
     events: [event()], overrides: [], attendees: [], total_event_count: 1,
-    occurrences: [{
-      template_id: "series", id: "series::2024-03-11", recurring_parent_id: "series", recurrence_date: "2024-03-11",
-      start_time: "2024-03-11T13:00:00.000Z", end_time: "2024-03-11T14:00:00.000Z", override_id: null,
-    }],
+    occurrences: [
+      [0, 0, "2024-03-11", "2024-03-11T13:00:00.000Z", "2024-03-11T14:00:00.000Z", null] as NativeOccurrenceRow,
+    ],
     diagnostics: [],
     omitted_template_count: 0,
     shortened_text: [] as { event_id: string; title: boolean; location: boolean }[],
@@ -76,9 +80,9 @@ describe("native Calendar window boundary", () => {
       title: "", start_time: "2024-03-20T13:00:00Z", end_time: "2024-03-20T14:00:00Z", color: null,
       status: "tentative", transparency: "transparent",
     };
-    const mapped = mapNativeCalendarWindow({ ...input, overrides: [override], occurrences: [{ ...input.occurrences[0],
-      override_id: "moved", start_time: "2024-03-20T13:00:00.000Z", end_time: "2024-03-20T14:00:00.000Z",
-    }] }, "America/New_York").windowEvents[0];
+    const mapped = mapNativeCalendarWindow({ ...input, overrides: [override], occurrences: [
+      [0, 0, "2024-03-11", "2024-03-20T13:00:00.000Z", "2024-03-20T14:00:00.000Z", 0],
+    ] }, "America/New_York").windowEvents[0];
     expect(mapped.id).toBe("series::2024-03-11");
     expect(mapped.recurrenceDate).toBe("2024-03-11");
     expect(mapped.start).toBe("2024-03-20 09:00");
@@ -87,13 +91,24 @@ describe("native Calendar window boundary", () => {
   });
 
   it.each([
-    (input: ReturnType<typeof snapshot>) => ({ ...input, events: [{ ...input.events[0], id: "foreign" }] }),
+    (input: ReturnType<typeof snapshot>) => ({ ...input, events: [] }),
     (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [input.occurrences[0], input.occurrences[0]] }),
-    (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [{ ...input.occurrences[0], recurring_parent_id: "foreign" }] }),
-    (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [{ ...input.occurrences[0], override_id: "missing" }] }),
-    (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [{ ...input.occurrences[0], start_time: "2024-02-30T13:00:00.000Z" }] }),
-    (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [{ ...input.occurrences[0], end_time: "2024-03-11T12:00:00.000Z" }] }),
-    (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [{ ...input.occurrences[0], recurrence_date: "2024-02-30" }] }),
+    (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [{ ...input.occurrences[0] }] }),
+    (input: ReturnType<typeof snapshot>) => ({ ...input, occurrences: [input.occurrences[0].slice(0, 5)] }),
+    ...([
+      [0, 1], [0, -1], [0, "0"], [1, 2], [1, true], [2, "2024-02-30"], [3, "2024-02-30T13:00:00.000Z"],
+      [4, "2024-03-11T12:00:00.000Z"], [4, "2024-03-11T13:00:00.000Z"], [5, 0], [5, "missing"],
+    ] as const).map(([position, patch]) => (input: ReturnType<typeof snapshot>) => ({
+      ...input, occurrences: [input.occurrences[0].with(position, patch as never)],
+    })),
+    (input: ReturnType<typeof snapshot>) => ({
+      ...input, total_event_count: 2, events: [input.events[0], { ...input.events[0], id: "foreign" }],
+      overrides: [{
+        id: "foreign-override", parent_event_id: "foreign", recurrence_id: "2024-03-11", recurrence_range: null,
+        title: null, start_time: null, end_time: null, color: null, status: null, transparency: null,
+      }],
+      occurrences: [input.occurrences[0].with(5, 0)],
+    }),
     (input: ReturnType<typeof snapshot>) => ({ ...input, attendees: [{ event_id: "foreign", email: "guest@example.test", status: "accepted" }] }),
     (input: ReturnType<typeof snapshot>) => ({ ...input, total_event_count: 0 }),
     (input: ReturnType<typeof snapshot>) => ({ ...input, shortened_text: [{ event_id: "foreign", title: true, location: false }] }),
@@ -101,6 +116,36 @@ describe("native Calendar window boundary", () => {
     (input: ReturnType<typeof snapshot>) => ({ ...input, shortened_text: undefined }),
   ])("rejects invalid child ownership, identities, dates, or ranges before rendering", (corrupt) => {
     expect(() => parseNativeCalendarWindow(corrupt(snapshot()))).toThrow();
+  });
+
+  it("keeps the template's own identity for its first occurrence and derives the others", () => {
+    const input = { ...snapshot(), occurrences: [
+      [0, 1, "2024-03-09", "2024-03-09T14:00:00.000Z", "2024-03-09T15:00:00.000Z", null],
+      [0, 0, "2024-03-10", "2024-03-10T13:00:00.000Z", "2024-03-10T14:00:00.000Z", null],
+    ] };
+    const [first, second] = mapNativeCalendarWindow(input, "UTC").windowEvents;
+    expect(first).toMatchObject({ id: "series", recurrenceDate: "2024-03-09" });
+    expect(first).not.toHaveProperty("recurringParentId");
+    expect(second).toMatchObject({ id: "series::2024-03-10", recurringParentId: "series" });
+  });
+
+  it("shares one frozen set of template values between the occurrences of a series", () => {
+    const days = Array.from({ length: 7 }, (_, index) => `2024-03-${String(10 + index)}`);
+    const input = {
+      ...snapshot(),
+      events: [{ ...event(), rrule: "FREQ=WEEKLY;BYDAY=MO,TU", notifications: "[10]", exceptions: '["2024-03-20"]' }],
+      attendees: [{ event_id: "series", email: "guest@example.test", status: "accepted" }],
+      occurrences: days.map((day) => [0, 0, day, `${day}T13:00:00.000Z`, `${day}T14:00:00.000Z`, null]),
+    };
+    const { sourceEvents: [template], windowEvents } = mapNativeCalendarWindow(input, "UTC");
+    for (const key of ["recurrence", "notifications", "exceptions", "surfaceAttendees"] as const) {
+      expect(template[key]).toBeDefined();
+      expect(new Set([template[key], ...windowEvents.map((row) => row[key])]).size).toBe(1);
+      expect(Object.isFrozen(template[key])).toBe(true);
+    }
+    expect(Object.isFrozen(template.recurrence?.weekdays)).toBe(true);
+    windowEvents[0].title = "Draft";
+    expect(windowEvents[1].title).toBe(template.title);
   });
 
   it("marks only the values the native window reports as shortened", () => {
@@ -123,7 +168,7 @@ describe("native Calendar window boundary", () => {
       title: "T".repeat(WINDOW_TEXT_CHARS), start_time: null, end_time: null, color: null, status: null, transparency: null,
     };
     const mapped = mapNativeCalendarWindow({ ...input, overrides: [override],
-      occurrences: [{ ...input.occurrences[0], override_id: "renamed" }],
+      occurrences: [input.occurrences[0].with(5, 0)],
       shortened_text: [{ event_id: "series", title: true, location: true }] }, "UTC").windowEvents[0];
     expect(mapped.title).toBe(override.title);
     expect(mapped).not.toHaveProperty("windowTitleShortened");
@@ -147,10 +192,9 @@ describe("native Calendar window boundary", () => {
     const events = Array.from({ length: 10_000 }, (_, index) => ({
       ...event(), id: `event-${index}`, rrule: null, title: "T".repeat(WINDOW_TEXT_CHARS), location: "L".repeat(653),
     }));
-    const occurrences = events.map((row) => ({
-      template_id: row.id, id: row.id, recurring_parent_id: null, recurrence_date: "2024-03-09",
-      start_time: "2024-03-09T14:00:00.000Z", end_time: "2024-03-09T15:00:00.000Z", override_id: null,
-    }));
+    const occurrences = events.map((_, index) => (
+      [index, 1, "2024-03-09", "2024-03-09T14:00:00.000Z", "2024-03-09T15:00:00.000Z", null]
+    ));
     const input = { ...snapshot(), events, occurrences, total_event_count: 10_003, omitted_template_count: 3 };
     const mapped = mapNativeCalendarWindow(input, "UTC");
     expect(mapped.windowEvents).toHaveLength(10_000);

@@ -8,20 +8,27 @@
   import WindowResizeHandles from "$lib/components/WindowResizeHandles.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { cn } from "$lib/utils";
-  import { isCloseWindowShortcut } from "$lib/windows/title-bar-shortcuts";
+  import { isCloseWindowShortcut } from "$lib/keyboard-shortcuts";
 
   /**
    * The desktop window around every onboarding screen: a draggable title bar with the window buttons, resize handles
-   * while the window is not maximized, and the close shortcut, which quits since no workspace is open yet.
+   * while the window is not maximized, and the close shortcut, which quits since no workspace is open yet. With
+   * `onClose`, the close button and shortcut call it instead of quitting, for the temporary tour replay over an open
+   * workspace during development.
    */
-  let { class: className = "", children }: { class?: string; children: Snippet } = $props();
+  let {
+    class: className = "",
+    onClose,
+    children,
+  }: { class?: string; onClose?: () => void; children: Snippet } = $props();
 
   const { t } = getLocalization();
   const appWindow = getCurrentWindow();
   let isMaximized = $state(true);
 
   function requestQuit(): void {
-    void invoke("force_quit");
+    if (onClose) onClose();
+    else void invoke("force_quit");
   }
 
   onMount(() => {

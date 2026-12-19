@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { onDestroy } from "svelte";
   import Archive from "@lucide/svelte/icons/archive";
   import History from "@lucide/svelte/icons/rotate-ccw-clock";
@@ -304,7 +305,10 @@
     close();
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleWindowKeydown(event: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (event.key !== "Escape") return;
     if (isAppFloatingSurfaceTarget(event.target) || document.querySelector(APP_FLOATING_SURFACE_SELECTOR)) {
       return;
@@ -423,7 +427,7 @@
         />
         {#if effectiveHistoryRetentionDraft === 365}
           <div class="flex items-center gap-1.5 px-1 text-panel-detail text-warning">
-            <TriangleAlert class="size-3.5 shrink-0" />
+            <TriangleAlert class="size-3.5 shrink-0 text-muted-foreground" />
             <span>{t("settings.notesGeneral.historyRetention365Warning")}</span>
           </div>
         {/if}

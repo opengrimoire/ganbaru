@@ -4,39 +4,40 @@ use super::common::{
     PageCursor, parse_json, parse_participant_kind, parse_review_outcome, parse_work_state,
     stored_value_error, u32_value,
 };
-use super::inputs::AWAITING_DELIVERY_SQL;
-use super::workflow::{parse_model_selection, read_message_references};
+use super::message_reads::{message_not_found, read_messages, read_reply_thread_summary};
+use super::workflow::parse_model_selection;
 use super::{
     identifier_error, local_participant_id, now_timestamp, optional_timestamp, persistence_error,
     timestamp, u64_value,
 };
-use crate::chat::channels::{sync_key, unseen_thread_failure_sql};
-use ganbaru_chat::conversion::reply_cursor_key;
+use crate::chat::channels::sync_key;
+use ganbaru_chat::derived_keys::reply_cursor_key;
 use ganbaru_chat_contracts::models::*;
-use sqlx::{AssertSqlSafe, Row, SqlitePool};
+use sqlx::{Row, SqlitePool};
+use std::collections::{BTreeSet, HashMap};
 
 /// The provider instance that runs each provider family's agent on this device, by family id.
 /// On a device that runs no provider it also carries this device's id, so agent reads show the
-/// provider status that the linked desktop that would run each agent shares.
+/// provider status that the enrolled desktop that would run each agent shares.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LocalProviderInstances {
     by_family: std::collections::BTreeMap<String, ProviderInstanceId>,
-    linked_reader: Option<String>,
+    peer_reader: Option<String>,
 }
 
 impl LocalProviderInstances {
-    /// No provider instance and no linked provider status.
+    /// No provider instance and no device provider status.
     #[cfg(any(mobile, test))]
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// No provider instance, reading linked provider status as the device `device_id`.
+    /// No provider instance, reading device provider status as the device `device_id`.
     #[cfg(any(mobile, test))]
-    pub(crate) fn linked_reader(device_id: String) -> Self {
+    pub(crate) fn peer_reader(device_id: String) -> Self {
         Self {
             by_family: std::collections::BTreeMap::new(),
-            linked_reader: Some(device_id),
+            peer_reader: Some(device_id),
         }
     }
 
@@ -55,24 +56,24 @@ impl FromIterator<(String, ProviderInstanceId)> for LocalProviderInstances {
     fn from_iter<I: IntoIterator<Item = (String, ProviderInstanceId)>>(iter: I) -> Self {
         Self {
             by_family: iter.into_iter().collect(),
-            linked_reader: None,
+            peer_reader: None,
         }
     }
 }
 
-/// What the linked desktop that would run new work of `agent_id` shares about the provider
-/// family `family_id`, as read by `device_id`. Only linked devices that still write Chat count.
-async fn read_linked_provider_status(
+/// What the enrolled desktop that would run new work of `agent_id` shares about the provider
+/// family `family_id`, as read by `device_id`. Only enrolled devices that still write Chat count.
+async fn read_device_provider_status(
     pool: &SqlitePool,
     agent_id: &ChatParticipantId,
     family_id: &str,
     device_id: &str,
-) -> ChatResult<Option<ChatLinkedProviderStatusRead>> {
-    let linked = super::common::active_writer_devices(pool).await?;
+) -> ChatResult<Option<ChatDeviceProviderStatusRead>> {
+    let enrolled = super::common::active_writer_devices(pool).await?;
     let writers =
-        super::workflow::ChatWriters::new(std::iter::once(device_id.to_owned()).chain(linked));
+        super::workflow::ChatWriters::new(std::iter::once(device_id.to_owned()).chain(enrolled));
     let mut connection = pool.acquire().await.map_err(persistence_error)?;
-    let Some(executor) = super::workflow::linked_executing_device(
+    let Some(executor) = super::workflow::enrolled_executing_device(
         &mut connection,
         agent_id,
         None,
@@ -92,36 +93,30 @@ pub(crate) async fn read_memberships_for_conversation(
     conversation_id: &ChatConversationId,
     include_removed: bool,
 ) -> ChatResult<Vec<ChatConversationMembershipRead>> {
-    let rows = sqlx::query(
-        "SELECT participant_id
-         FROM chat_conversation_memberships
-         WHERE conversation_id = ? AND (? OR removed_at IS NULL)
-         ORDER BY membership_role = 'owner' DESC, created_at, participant_id",
+    let conversation_id = conversation_id.as_str().to_owned();
+    let mut memberships = read_memberships_by_conversation(
+        pool,
+        std::slice::from_ref(&conversation_id),
+        include_removed,
     )
-    .bind(conversation_id.as_str())
-    .bind(include_removed)
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?;
-    let mut memberships = Vec::with_capacity(rows.len());
-    for row in rows {
-        let participant_id = ChatParticipantId::new(
-            row.try_get::<String, _>("participant_id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?;
-        memberships.push(read_membership(pool, conversation_id, &participant_id).await?);
-    }
-    Ok(memberships)
+    .await?;
+    Ok(memberships.remove(&conversation_id).unwrap_or_default())
 }
 
-pub(super) async fn read_membership(
+/// Reads the memberships of every conversation in `conversation_ids` with the same number of
+/// statements however many there are, owners first and then by joining time. A conversation
+/// without memberships has no entry.
+pub(crate) async fn read_memberships_by_conversation(
     pool: &SqlitePool,
-    conversation_id: &ChatConversationId,
-    participant_id: &ChatParticipantId,
-) -> ChatResult<ChatConversationMembershipRead> {
-    let row = sqlx::query(
-        "SELECT membership.revision, membership.removed_at,
+    conversation_ids: &[String],
+    include_removed: bool,
+) -> ChatResult<HashMap<String, Vec<ChatConversationMembershipRead>>> {
+    if conversation_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        "SELECT membership.conversation_id, membership.participant_id, membership.revision,
+                membership.removed_at,
                 EXISTS(
                     SELECT 1 FROM chat_agent_channel_memberships agent_membership
                     WHERE agent_membership.conversation_id = membership.conversation_id
@@ -129,74 +124,123 @@ pub(super) async fn read_membership(
                       AND agent_membership.removed_at IS NULL
                 ) AS agent_in_channel
          FROM chat_conversation_memberships membership
-         WHERE membership.conversation_id = ? AND membership.participant_id = ?",
+         WHERE membership.conversation_id IN (SELECT value FROM json_each(?))
+           AND (? OR membership.removed_at IS NULL)
+         ORDER BY membership.conversation_id, membership.membership_role = 'owner' DESC,
+                  membership.created_at, membership.participant_id",
     )
-    .bind(conversation_id.as_str())
-    .bind(participant_id.as_str())
-    .fetch_optional(pool)
+    .bind(json_list(conversation_ids)?)
+    .bind(include_removed)
+    .fetch_all(pool)
     .await
-    .map_err(persistence_error)?
-    .ok_or_else(|| {
-        ChatError::new(
-            ChatErrorCode::NotFound,
-            "Channel membership was not found",
-            true,
-        )
-    })?;
-    let participant = read_participant(pool, participant_id).await?;
-    let removed_at = optional_timestamp(row.try_get("removed_at").map_err(persistence_error)?)?;
-    let agent_in_channel = participant.kind == ChatParticipantKind::AiAgent
-        && removed_at.is_none()
-        && row
-            .try_get::<i64, _>("agent_in_channel")
-            .map_err(persistence_error)?
-            != 0;
-    Ok(ChatConversationMembershipRead {
-        conversation_id: conversation_id.clone(),
-        participant,
-        agent_in_channel,
-        revision: u64_value(row.try_get("revision").map_err(persistence_error)?)?,
-        removed_at,
-    })
+    .map_err(persistence_error)?;
+    let participant_ids = rows
+        .iter()
+        .map(|row| row.try_get::<String, _>("participant_id"))
+        .collect::<Result<BTreeSet<_>, _>>()
+        .map_err(persistence_error)?;
+    let participants = read_participants(pool, &participant_ids).await?;
+    let mut memberships: HashMap<String, Vec<ChatConversationMembershipRead>> = HashMap::new();
+    for row in rows {
+        let conversation_id: String = row.try_get("conversation_id").map_err(persistence_error)?;
+        let participant_id: String = row.try_get("participant_id").map_err(persistence_error)?;
+        let participant = known_participant(&participants, &participant_id)?;
+        let removed_at = optional_timestamp(row.try_get("removed_at").map_err(persistence_error)?)?;
+        let agent_in_channel = participant.kind == ChatParticipantKind::AiAgent
+            && removed_at.is_none()
+            && row
+                .try_get::<i64, _>("agent_in_channel")
+                .map_err(persistence_error)?
+                != 0;
+        let membership = ChatConversationMembershipRead {
+            conversation_id: ChatConversationId::new(conversation_id.clone())
+                .map_err(identifier_error)?,
+            participant,
+            agent_in_channel,
+            revision: u64_value(row.try_get("revision").map_err(persistence_error)?)?,
+            removed_at,
+        };
+        memberships
+            .entry(conversation_id)
+            .or_default()
+            .push(membership);
+    }
+    Ok(memberships)
 }
 
 pub(super) async fn read_participant(
     pool: &SqlitePool,
     participant_id: &ChatParticipantId,
 ) -> ChatResult<ChatParticipantRead> {
-    let row = sqlx::query(
-        "SELECT participant_kind, display_name, avatar_schema_version,
+    let participants = read_participants(pool, [participant_id.as_str()]).await?;
+    known_participant(&participants, participant_id.as_str())
+}
+
+/// Reads the participants of `participant_ids` that this device holds, by id, in one statement.
+pub(super) async fn read_participants(
+    pool: &SqlitePool,
+    participant_ids: impl IntoIterator<Item = impl AsRef<str>>,
+) -> ChatResult<HashMap<String, ChatParticipantRead>> {
+    let participant_ids = participant_ids
+        .into_iter()
+        .map(|id| id.as_ref().to_owned())
+        .collect::<Vec<_>>();
+    if participant_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        "SELECT id, participant_kind, display_name, avatar_schema_version,
                 avatar_data, revision, archived_at
-         FROM chat_participants WHERE id = ?",
+         FROM chat_participants WHERE id IN (SELECT value FROM json_each(?))",
     )
-    .bind(participant_id.as_str())
-    .fetch_optional(pool)
+    .bind(json_list(&participant_ids)?)
+    .fetch_all(pool)
     .await
-    .map_err(persistence_error)?
-    .ok_or_else(|| {
+    .map_err(persistence_error)?;
+    let mut participants = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let id: String = row.try_get("id").map_err(persistence_error)?;
+        let participant = ChatParticipantRead {
+            id: ChatParticipantId::new(id.clone()).map_err(identifier_error)?,
+            kind: parse_participant_kind(
+                &row.try_get::<String, _>("participant_kind")
+                    .map_err(persistence_error)?,
+            )?,
+            display_name: row.try_get("display_name").map_err(persistence_error)?,
+            avatar: VersionedJson {
+                schema_version: u32_value(
+                    row.try_get("avatar_schema_version")
+                        .map_err(persistence_error)?,
+                )?,
+                value: parse_json(row.try_get("avatar_data").map_err(persistence_error)?)?,
+            },
+            revision: u64_value(row.try_get("revision").map_err(persistence_error)?)?,
+            archived_at: optional_timestamp(
+                row.try_get("archived_at").map_err(persistence_error)?,
+            )?,
+        };
+        participants.insert(id, participant);
+    }
+    Ok(participants)
+}
+
+/// The participant `participant_id` among `participants`, or the error a missing one reads as.
+pub(super) fn known_participant(
+    participants: &HashMap<String, ChatParticipantRead>,
+    participant_id: &str,
+) -> ChatResult<ChatParticipantRead> {
+    participants.get(participant_id).cloned().ok_or_else(|| {
         ChatError::new(
             ChatErrorCode::NotFound,
             "Chat participant was not found",
             true,
         )
-    })?;
-    Ok(ChatParticipantRead {
-        id: participant_id.clone(),
-        kind: parse_participant_kind(
-            &row.try_get::<String, _>("participant_kind")
-                .map_err(persistence_error)?,
-        )?,
-        display_name: row.try_get("display_name").map_err(persistence_error)?,
-        avatar: VersionedJson {
-            schema_version: u32_value(
-                row.try_get("avatar_schema_version")
-                    .map_err(persistence_error)?,
-            )?,
-            value: parse_json(row.try_get("avatar_data").map_err(persistence_error)?)?,
-        },
-        revision: u64_value(row.try_get("revision").map_err(persistence_error)?)?,
-        archived_at: optional_timestamp(row.try_get("archived_at").map_err(persistence_error)?)?,
     })
+}
+
+/// A list bound as one JSON parameter, which a query reads back with `json_each`.
+pub(super) fn json_list(values: &[impl serde::Serialize]) -> ChatResult<String> {
+    serde_json::to_string(values).map_err(super::serialization_error)
 }
 
 /// Reads one agent. `local_instances` maps each provider family to the provider instance that
@@ -237,10 +281,9 @@ pub(super) async fn read_agent(
     )
     .map_err(identifier_error)?;
     let local_provider_instance_id = local_instances.get(provider_family_id.as_str()).cloned();
-    let linked_provider_status = match (&local_provider_instance_id, &local_instances.linked_reader)
-    {
+    let device_provider_status = match (&local_provider_instance_id, &local_instances.peer_reader) {
         (None, Some(device_id)) => {
-            read_linked_provider_status(pool, agent_id, provider_family_id.as_str(), device_id)
+            read_device_provider_status(pool, agent_id, provider_family_id.as_str(), device_id)
                 .await?
         }
         _ => None,
@@ -267,7 +310,7 @@ pub(super) async fn read_agent(
         channel_count: u64_value(row.try_get("channel_count").map_err(persistence_error)?)?,
         active_assignment_count: lifecycle.active_assignment_count,
         hidden_at: optional_timestamp(row.try_get("hidden_at").map_err(persistence_error)?)?,
-        linked_provider_status,
+        device_provider_status,
     })
 }
 
@@ -324,225 +367,6 @@ pub(super) async fn read_policy(
     })
 }
 
-pub(super) async fn read_message(
-    pool: &SqlitePool,
-    item_id: &ChatConversationItemId,
-) -> ChatResult<ChatMessageRead> {
-    read_message_with(
-        pool,
-        item_id,
-        &mut crate::chat::shared_authors::SharedAuthors::default(),
-    )
-    .await
-}
-
-/// Reads message `item_id`, naming a shared author from what `authors` already learned, so a page
-/// of messages reads each space's people once.
-pub(super) async fn read_message_with(
-    pool: &SqlitePool,
-    item_id: &ChatConversationItemId,
-    authors: &mut crate::chat::shared_authors::SharedAuthors,
-) -> ChatResult<ChatMessageRead> {
-    let row = sqlx::query(AssertSqlSafe(format!(
-        "SELECT item.conversation_id, item.reply_thread_id, item.order_key, item.created_at,
-                {AWAITING_DELIVERY_SQL} AS awaiting_delivery,
-                message.author_participant_id, message.author_label_snapshot,
-                message.current_revision_id,
-                message.edited_at, revision.revision, revision.normalized_markdown,
-                revision.rich_content_schema_version, revision.rich_content_data
-         FROM chat_conversation_items item
-         JOIN chat_communication_messages message ON message.item_id = item.id
-         JOIN chat_communication_message_revisions_numbered revision
-           ON revision.id = message.current_revision_id
-         WHERE item.id = ?"
-    )))
-    .bind(item_id.as_str())
-    .fetch_optional(pool)
-    .await
-    .map_err(persistence_error)?
-    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Chat message was not found", true))?;
-    let revision_id = ChatMessageRevisionId::new(
-        row.try_get::<String, _>("current_revision_id")
-            .map_err(persistence_error)?,
-    )
-    .map_err(identifier_error)?;
-    let author_id = row
-        .try_get::<Option<String>, _>("author_participant_id")
-        .map_err(persistence_error)?
-        .map(ChatParticipantId::new)
-        .transpose()
-        .map_err(identifier_error)?;
-    let author = match author_id {
-        Some(participant_id) => Some(read_participant(pool, &participant_id).await?),
-        None => None,
-    };
-    let references = read_message_references(pool, &revision_id).await?;
-    let attachment_ids = sqlx::query_scalar::<_, String>(
-        "SELECT attachment_id FROM chat_communication_attachment_references
-         WHERE message_revision_id = ? ORDER BY ordinal",
-    )
-    .bind(revision_id.as_str())
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?
-    .into_iter()
-    .map(ChatAttachmentId::new)
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(identifier_error)?;
-    let reply_thread_id = row
-        .try_get::<Option<String>, _>("reply_thread_id")
-        .map_err(persistence_error)?
-        .map(ChatReplyThreadId::new)
-        .transpose()
-        .map_err(identifier_error)?;
-    let root_thread_id = if reply_thread_id.is_none() {
-        sqlx::query_scalar::<_, String>("SELECT id FROM chat_reply_threads WHERE root_item_id = ?")
-            .bind(item_id.as_str())
-            .fetch_optional(pool)
-            .await
-            .map_err(persistence_error)?
-            .map(ChatReplyThreadId::new)
-            .transpose()
-            .map_err(identifier_error)?
-    } else {
-        None
-    };
-    Ok(ChatMessageRead {
-        item_id: item_id.clone(),
-        conversation_id: ChatConversationId::new(
-            row.try_get::<String, _>("conversation_id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?,
-        reply_thread_id,
-        revision_id,
-        revision: u64_value(row.try_get("revision").map_err(persistence_error)?)?,
-        author,
-        author_label_snapshot: row
-            .try_get("author_label_snapshot")
-            .map_err(persistence_error)?,
-        shared_author: crate::chat::shared_authors::shared_message_author(
-            pool,
-            item_id.as_str(),
-            authors,
-        )
-        .await?,
-        normalized_markdown: row
-            .try_get("normalized_markdown")
-            .map_err(persistence_error)?,
-        rich_content: VersionedJson {
-            schema_version: u32_value(
-                row.try_get("rich_content_schema_version")
-                    .map_err(persistence_error)?,
-            )?,
-            value: parse_json(
-                row.try_get("rich_content_data")
-                    .map_err(persistence_error)?,
-            )?,
-        },
-        attachment_ids,
-        references,
-        reply_thread: match root_thread_id {
-            Some(thread_id) => Some(read_reply_thread_summary(pool, &thread_id).await?),
-            None => None,
-        },
-        order_key: row.try_get("order_key").map_err(persistence_error)?,
-        edited_at: optional_timestamp(row.try_get("edited_at").map_err(persistence_error)?)?,
-        created_at: timestamp(row.try_get("created_at").map_err(persistence_error)?)?,
-        awaiting_delivery: row
-            .try_get("awaiting_delivery")
-            .map_err(persistence_error)?,
-    })
-}
-
-pub(crate) async fn read_reply_thread_summary(
-    pool: &SqlitePool,
-    reply_thread_id: &ChatReplyThreadId,
-) -> ChatResult<ChatReplyThreadSummaryRead> {
-    let row = sqlx::query(AssertSqlSafe(format!(
-        "SELECT thread.last_activity_at,
-            (SELECT count(*)
-             FROM chat_conversation_items item
-             JOIN chat_communication_messages message ON message.item_id = item.id
-             WHERE item.reply_thread_id = thread.id
-               AND item.item_kind = 'message'
-               AND message.deleted_at IS NULL
-               AND NOT {AWAITING_DELIVERY_SQL}) AS reply_count
-         FROM chat_reply_threads thread WHERE thread.id = ?"
-    )))
-    .bind(reply_thread_id.as_str())
-    .fetch_optional(pool)
-    .await
-    .map_err(persistence_error)?
-    .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "Reply thread was not found", true))?;
-    let participants = sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT message.author_participant_id
-         FROM chat_conversation_items item
-         JOIN chat_communication_messages message ON message.item_id = item.id
-         WHERE item.reply_thread_id = ? AND message.author_participant_id IS NOT NULL
-         ORDER BY item.order_key DESC, item.id DESC LIMIT 3",
-    )
-    .bind(reply_thread_id.as_str())
-    .fetch_all(pool)
-    .await
-    .map_err(persistence_error)?;
-    let mut participant_reads = Vec::with_capacity(participants.len());
-    for participant_id in participants {
-        participant_reads.push(
-            read_participant(
-                pool,
-                &ChatParticipantId::new(participant_id).map_err(identifier_error)?,
-            )
-            .await?,
-        );
-    }
-    let reply_count = u64_value(row.try_get("reply_count").map_err(persistence_error)?)?;
-    let local_id = local_participant_id(pool).await?;
-    let local_sql = ganbaru_chat::local_participant::local_participant_sql(&local_id)?;
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1
-            FROM chat_conversation_items item
-            JOIN chat_communication_messages message ON message.item_id = item.id
-            WHERE item.reply_thread_id = ?
-              AND item.item_kind = 'message'
-              AND message.author_participant_id IS NOT ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM chat_reply_thread_read_cursors cursor
-                  WHERE cursor.reply_thread_id = ? AND cursor.participant_id = ?
-                    AND (cursor.last_read_order_key, cursor.last_read_item_id)
-                        >= (item.order_key, item.id)
-              )
-         )",
-    )
-    .bind(reply_thread_id.as_str())
-    .bind(&local_id)
-    .bind(reply_thread_id.as_str())
-    .bind(&local_id)
-    .fetch_one(pool)
-    .await
-    .map_err(persistence_error)?;
-    let unseen_failure: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {} FROM chat_reply_threads thread WHERE thread.id = ?",
-        unseen_thread_failure_sql(&local_sql, "")
-    )))
-    .bind(reply_thread_id.as_str())
-    .fetch_one(pool)
-    .await
-    .map_err(persistence_error)?;
-    Ok(ChatReplyThreadSummaryRead {
-        id: reply_thread_id.clone(),
-        reply_count,
-        last_activity_at: timestamp(row.try_get("last_activity_at").map_err(persistence_error)?)?,
-        participants: participant_reads,
-        unread: unread != 0,
-        unseen_failure: unseen_failure != 0,
-        work_state: read_active_or_latest_assignment(pool, reply_thread_id)
-            .await?
-            .map(|assignment| assignment.state),
-    })
-}
-
 pub(super) async fn read_reply_thread_page(
     pool: &SqlitePool,
     reply_thread_id: &ChatReplyThreadId,
@@ -590,17 +414,20 @@ pub(super) async fn read_reply_thread_page(
         })
         .transpose()
         .map_err(persistence_error)?;
-    let mut replies = Vec::with_capacity(reply_rows.len());
+    let reply_ids = reply_rows
+        .iter()
+        .rev()
+        .map(|reply| {
+            ChatConversationItemId::new(
+                reply
+                    .try_get::<String, _>("id")
+                    .map_err(persistence_error)?,
+            )
+            .map_err(identifier_error)
+        })
+        .collect::<ChatResult<Vec<_>>>()?;
     let mut authors = crate::chat::shared_authors::SharedAuthors::default();
-    for reply in reply_rows.into_iter().rev() {
-        let item_id = ChatConversationItemId::new(
-            reply
-                .try_get::<String, _>("id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?;
-        replies.push(read_message_with(pool, &item_id, &mut authors).await?);
-    }
+    let replies = read_messages(pool, &reply_ids, &mut authors).await?;
     let runs = read_agent_runs(pool, reply_thread_id).await?;
     let summary = read_reply_thread_summary(pool, reply_thread_id).await?;
     mark_reply_thread_read(
@@ -610,13 +437,18 @@ pub(super) async fn read_reply_thread_page(
         &now_timestamp()?,
     )
     .await?;
+    // The root carries the summary of its own thread, so it is read after the mark.
+    let root_message = read_messages(pool, std::slice::from_ref(&root_id), &mut authors)
+        .await?
+        .pop()
+        .ok_or_else(message_not_found)?;
     Ok(ChatReplyThreadPageRead {
         thread: ChatReplyThreadSummaryRead {
             unread: false,
             unseen_failure: false,
             ..summary
         },
-        root_message: read_message_with(pool, &root_id, &mut authors).await?,
+        root_message,
         replies,
         assignment: read_active_or_latest_assignment(pool, reply_thread_id).await?,
         agent_runs: runs,
@@ -854,13 +686,15 @@ pub(super) async fn read_delegated_children(
     .fetch_all(pool)
     .await
     .map_err(persistence_error)?;
+    let agent_ids = rows
+        .iter()
+        .map(|row| row.try_get::<String, _>("agent_id"))
+        .collect::<Result<BTreeSet<_>, _>>()
+        .map_err(persistence_error)?;
+    let agents = read_participants(pool, &agent_ids).await?;
     let mut children = Vec::with_capacity(rows.len());
     for row in rows {
-        let agent_id = ChatParticipantId::new(
-            row.try_get::<String, _>("agent_id")
-                .map_err(persistence_error)?,
-        )
-        .map_err(identifier_error)?;
+        let agent_id: String = row.try_get("agent_id").map_err(persistence_error)?;
         children.push(ChatDelegatedChildRead {
             assignment_id: ChatWorkAssignmentId::new(
                 row.try_get::<String, _>("id").map_err(persistence_error)?,
@@ -876,7 +710,7 @@ pub(super) async fn read_delegated_children(
                     .map_err(persistence_error)?,
             )
             .map_err(identifier_error)?,
-            agent: read_participant(pool, &agent_id).await?,
+            agent: known_participant(&agents, &agent_id)?,
             objective: row
                 .try_get::<Option<String>, _>("delegation_objective")
                 .map_err(persistence_error)?

@@ -1,10 +1,10 @@
 //! The pairing manager and managed write fence one process shares between the app runtime and
 //! headless sync passes.
 
-use super::handoff::pairing::PairingManager;
 use super::write_fence::VaultWriteFence;
 use crate::sync::key_protection::KeyProtection;
-use ganbaru_handoff::key_wrap::KeyWrapper;
+use crate::sync::lan::pairing::PairingManager;
+use ganbaru_sync_network::key_wrap::KeyWrapper;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -59,16 +59,16 @@ impl ProcessManagers {
     }
 
     /// Loads pairing state from the app config directory `config_dir` unless this process
-    /// already loaded it or turned linking off. A loaded state is kept: every write goes through
-    /// it, so the file holds nothing newer. The linking key is kept in a sealed file, and key
-    /// files found unsealed unlink the device; see
+    /// already loaded it or turned pairing off. A loaded state is kept: every write goes through
+    /// it, so the file holds nothing newer. The sync network key is kept in a sealed file, and key
+    /// files found unsealed remove the device from sync; see
     /// [`crate::sync::key_protection::remove_unprotected_keys`]. The device id the pairing
     /// identity settles on is recorded in app state before this returns.
     pub(crate) fn load_pairing(&self, config_dir: &Path) -> Result<(), String> {
         let _loading = self.lock_loading()?;
         if self.pairing.is_loaded()? {
             // An earlier load may have settled on an identity that app state could not record.
-            // With linking off there is none to record, and app state keeps its id.
+            // With pairing off there is none to record, and app state keeps its id.
             return match self.pairing.device_id() {
                 Ok(device_id) => super::record_device_id_in(config_dir, &device_id),
                 Err(_) => Ok(()),
@@ -103,8 +103,8 @@ pub(crate) fn process_managers() -> &'static ProcessManagers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::handoff::transport::tests::TestDirectory;
-    use ganbaru_handoff::key_wrap::TestKeyWrapper;
+    use crate::sync::lan::transport::tests::TestDirectory;
+    use ganbaru_sync_network::key_wrap::TestKeyWrapper;
 
     #[test]
     fn a_loaded_pairing_still_records_the_id_app_state_missed() {
@@ -125,13 +125,13 @@ mod tests {
     }
 
     #[test]
-    fn a_device_with_linking_off_keeps_the_id_in_app_state() {
+    fn a_device_with_pairing_off_keeps_the_id_in_app_state() {
         let config = TestDirectory::new("disabled-record");
         let managers = ProcessManagers::with_key_wrapper(Arc::new(TestKeyWrapper::default()));
         managers
             .pairing()
             .disable("unreadable".to_string())
-            .expect("turn linking off");
+            .expect("turn pairing off");
         crate::vault::record_device_id_in(config.path(), "d-kept").expect("record id");
         managers.load_pairing(config.path()).expect("load pairing");
         assert_eq!(

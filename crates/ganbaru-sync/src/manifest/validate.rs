@@ -12,7 +12,7 @@ use crate::assets::local_asset_problems;
 
 use super::{
     ColumnType, Deletion, GroupSpec, GroupStorage, Manifest, MergeKind, OnDelete, OwnedBound,
-    OwnedCodec, OwnedOrder, OwnedTable, TableSpec, is_sql_literal,
+    OwnedCodec, OwnedOrder, OwnedTable, Retired, TableSpec, is_sql_literal,
 };
 
 impl Manifest {
@@ -24,7 +24,8 @@ impl Manifest {
     /// single-column key; references, owned tables, derived keys, trees, edges, and
     /// publication are well formed; retention rules can hold; only a surfaced `Register` group
     /// keeps merge bases; no delete can reach a never-deleted table; and tables follow
-    /// the dependency order of their references. Adapter and hook registration is checked by the
+    /// the dependency order of their references; additions and retirements are well formed, and
+    /// a retired id is never used again. Adapter and hook registration is checked by the
     /// engine.
     pub fn validate(&self) -> Result<(), String> {
         let mut problems = String::new();
@@ -164,11 +165,134 @@ impl Manifest {
                 );
             }
         }
+        for problem in self.addition_problems() {
+            let _ = writeln!(problems, "{problem}");
+        }
+        for problem in self.retirement_problems() {
+            let _ = writeln!(problems, "{problem}");
+        }
         if problems.is_empty() {
             Ok(())
         } else {
             Err(problems.trim_end().to_string())
         }
+    }
+
+    /// Checks the retirements: each comes after the minimum and up to this version, in table
+    /// and group order, and names an id nothing uses again. A retired table lies in a domain's
+    /// range, is no current table, and records at least one group, in id order; a table is
+    /// retired whole or by groups, never both. A retired group belongs to a current table that
+    /// no longer carries it.
+    fn retirement_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut previous: Option<(u16, Option<u8>)> = None;
+        for retirement in self.retirements {
+            let table = retirement.table;
+            let (group, name) = match retirement.retired {
+                Retired::Table { .. } => (None, format!("table {} retirement", table.0)),
+                Retired::Group(retired) => (
+                    Some(retired.id.get()),
+                    format!("table {} group {} retirement", table.0, retired.id.get()),
+                ),
+            };
+            if retirement.since <= self.minimum || retirement.since > self.version {
+                problems.push(format!(
+                    "{name}: version {} is out of range",
+                    retirement.since
+                ));
+            }
+            if let Some((previous_table, previous_group)) = previous {
+                let ordered = match (previous_table == table.0, previous_group, group) {
+                    (false, _, _) => previous_table < table.0,
+                    (true, Some(before), Some(after)) => before < after,
+                    _ => false,
+                };
+                if !ordered {
+                    problems.push(format!(
+                        "{name}: out of table and group order, or the table is retired twice"
+                    ));
+                }
+            }
+            previous = Some((table.0, group));
+            match retirement.retired {
+                Retired::Table { groups, .. } => {
+                    if self.table(table).is_some() {
+                        problems.push(format!("{name}: the id is used by a current table"));
+                    }
+                    if !self
+                        .domains
+                        .iter()
+                        .any(|domain| domain.table_ids.contains(table))
+                    {
+                        problems.push(format!("{name}: outside every domain's table ids"));
+                    }
+                    if groups.is_empty() || groups.windows(2).any(|pair| pair[0].id >= pair[1].id) {
+                        problems.push(format!("{name}: groups are missing or out of id order"));
+                    }
+                }
+                Retired::Group(retired) => match self.table(table) {
+                    None => problems.push(format!("{name}: unknown table")),
+                    Some(spec) if spec.group(retired.id).is_some() => {
+                        problems.push(format!("{name}: the id is used by a current group"));
+                    }
+                    Some(_) => {}
+                },
+            }
+        }
+        problems
+    }
+
+    /// Checks the group history: the minimum is a version up to this one, and each addition
+    /// names a group once, after the minimum and up to this version, with one default per
+    /// column. An immutable, existence, tree, or merge base group cannot be added, since rows
+    /// created before it would hold a value no operation wrote.
+    fn addition_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.minimum == 0 || self.minimum > self.version {
+            problems.push(format!("minimum version {} is out of range", self.minimum));
+        }
+        for (index, addition) in self.additions.iter().enumerate() {
+            let name = format!(
+                "table {} group {} addition",
+                addition.table.0,
+                addition.group.get()
+            );
+            let Some(table) = self.table(addition.table) else {
+                problems.push(format!("{name}: unknown table"));
+                continue;
+            };
+            let Some(group) = table.group(addition.group) else {
+                problems.push(format!("{name}: unknown group"));
+                continue;
+            };
+            if addition.since <= self.minimum || addition.since > self.version {
+                problems.push(format!(
+                    "{name}: version {} is out of range",
+                    addition.since
+                ));
+            }
+            if self.additions[..index]
+                .iter()
+                .any(|other| (other.table, other.group) >= (addition.table, addition.group))
+            {
+                problems.push(format!("{name}: out of table and group order"));
+            }
+            let structural = group.kind == MergeKind::Immutable
+                || table.is_exists_group(group.id)
+                || table.tree.is_some_and(|tree| {
+                    tree.parent_group == group.id || tree.position_group == Some(group.id)
+                })
+                || self.retains_bases(table.id, group.id);
+            if structural {
+                problems.push(format!(
+                    "{name}: an immutable, existence, tree, or merge base group cannot be added"
+                ));
+            }
+            if addition.defaults.len() != group.columns().len() {
+                problems.push(format!("{name}: one default per column"));
+            }
+        }
+        problems
     }
 
     /// Why a key parent cannot hide its children by key. Both tables hold one row per plain

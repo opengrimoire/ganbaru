@@ -188,7 +188,10 @@ describe("Chat provider contracts", () => {
         replyThread: null,
         orderKey: "c001",
         awaitingDelivery: false,
+        reactions: [],
+        referenceTargets: [],
         editedAt: null,
+        deletedAt: null,
         createdAt: timestamp,
       }],
       previousCursor: "before:c001:message-1",
@@ -301,6 +304,7 @@ describe("Chat provider contracts", () => {
     const scheduled = {
       id: "scheduled-message-1",
       channelId: "channel:general",
+      directConversationId: null,
       replyThreadId: null,
       normalizedMarkdown: "Post the update",
       richContent: { schemaVersion: 1, value: {} },
@@ -332,15 +336,23 @@ describe("Chat provider contracts", () => {
       processedCount: 2,
       dispatchedCount: 1,
       dispatchedChannelIds: ["channel:general"],
+      dispatchedConversationIds: ["conversation:direct"],
       nextDispatchAt: timestamp,
     })).toEqual({
       processedCount: 2,
       dispatchedCount: 1,
       dispatchedChannelIds: ["channel:general"],
+      dispatchedConversationIds: ["conversation:direct"],
       nextDispatchAt: timestamp,
     });
     expect(() => parseChatScheduledMessage({ ...scheduled, state: "lost" }))
       .toThrow("state has an unsupported value");
+    const direct = { ...scheduled, channelId: null, directConversationId: "conversation:direct" };
+    expect(parseChatScheduledMessage(direct)).toEqual(direct);
+    expect(() => parseChatScheduledMessage({ ...scheduled, directConversationId: "conversation:direct" }))
+      .toThrow("exactly one channel or direct conversation");
+    expect(() => parseChatScheduledMessage({ ...scheduled, channelId: null }))
+      .toThrow("exactly one channel or direct conversation");
   });
 
   it("parses metadata-only provider registry entries", () => {
@@ -721,9 +733,11 @@ describe("Chat provider contracts", () => {
   });
 
   it("reads provider updates and their run results", () => {
-    const update = { instanceId: "codex", currentVersion: "0.167.1", latestVersion: "0.169.0", updateCommand: "codex update", runsInApp: false };
+    const update = { instanceId: "codex", currentVersion: "0.167.1", latestVersion: "0.169.0", updateCommand: "codex update", runsInApp: false, changelogUrl: "https://github.com/openai/codex/releases/tag/rust-v0.169.0" };
     expect(parseProviderUpdates([update])).toEqual([update]);
     expect(() => parseProviderUpdates([{ ...update, runsInApp: "yes" }])).toThrow("runsInApp must be a boolean");
+    expect(parseProviderUpdates([{ ...update, changelogUrl: null }])).toEqual([{ ...update, changelogUrl: null }]);
+    expect(() => parseProviderUpdates([{ ...update, changelogUrl: "http://example.com/notes" }])).toThrow("changelogUrl must use https");
     expect(() => parseProviderUpdates({})).toThrow();
     expect(parseProviderUpdateRunRead({ successful: false, output: "denied" })).toEqual({ successful: false, output: "denied" });
     expect(() => parseProviderUpdateRunRead({ successful: true })).toThrow("output");

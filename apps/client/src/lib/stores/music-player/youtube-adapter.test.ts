@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_PLAYBACK_SNAPSHOT } from "$lib/music/playback";
+import { DEFAULT_PLAYBACK_SNAPSHOT, type PlaybackSnapshot } from "$lib/music/playback";
 import {
   parseMusicSourceInput,
   youtubeVideoSourceFromId,
@@ -15,7 +15,7 @@ describe("Music YouTube adapter", () => {
   it("keeps autoplay feedback until the host plays and clears it on failure", async () => {
     const source = youtubeVideoSourceFromId("video-1");
     const contentWindow = { postMessage: vi.fn() };
-    const state: MusicYouTubeState = {
+    const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
       currentSource: source,
       snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "loading" },
       playerError: null,
@@ -34,6 +34,7 @@ describe("Music YouTube adapter", () => {
     const onDurationKnown = vi.fn();
     const adapter = createMusicYouTubeAdapter({
       state,
+      playback: state,
       loadRuntime,
       effectiveVolume: () => 1,
       resolvePlaylist: vi.fn(async () => undefined),
@@ -91,7 +92,7 @@ describe("Music YouTube adapter", () => {
       throw new Error("Expected a YouTube playlist fixture");
     }
     const contentWindow = { postMessage: vi.fn() };
-    const state: MusicYouTubeState = {
+    const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
       currentSource: parsed.source,
       snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "loading" },
       playerError: null,
@@ -110,6 +111,7 @@ describe("Music YouTube adapter", () => {
     const persistYouTubePlaylist = vi.fn(async () => undefined);
     const adapter = createMusicYouTubeAdapter({
       state,
+      playback: state,
       loadRuntime,
       effectiveVolume: () => 1,
       resolvePlaylist: loadSource,
@@ -154,7 +156,7 @@ describe("Music YouTube adapter", () => {
     let nowMs = 100;
     const source = youtubeVideoSourceFromId("video-1");
     const contentWindow = { postMessage: vi.fn() };
-    const state: MusicYouTubeState = {
+    const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
       currentSource: source,
       snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "paused" },
       playerError: null,
@@ -172,6 +174,7 @@ describe("Music YouTube adapter", () => {
     const persistYouTubeVideo = vi.fn(async () => undefined);
     const adapter = createMusicYouTubeAdapter({
       state,
+      playback: state,
       loadRuntime,
       effectiveVolume: () => 1,
       resolvePlaylist: vi.fn(async () => undefined),
@@ -227,7 +230,7 @@ describe("Music YouTube adapter", () => {
       throw new Error("Expected a YouTube playlist fixture");
     }
     const contentWindow = { postMessage: vi.fn() };
-    const state: MusicYouTubeState = {
+    const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
       currentSource: parsed.source,
       snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "loading" },
       playerError: null,
@@ -245,6 +248,7 @@ describe("Music YouTube adapter", () => {
     const loadSource = vi.fn(async () => undefined);
     const adapter = createMusicYouTubeAdapter({
       state,
+      playback: state,
       loadRuntime,
       effectiveVolume: () => 1,
       resolvePlaylist: loadSource,
@@ -280,7 +284,7 @@ describe("Music YouTube adapter", () => {
   it("persists embedding-blocked direct videos without losing the player error", async () => {
     const source = youtubeVideoSourceFromId("dQw4w9WgXcQ");
     const contentWindow = { postMessage: vi.fn() };
-    const state: MusicYouTubeState = {
+    const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
       currentSource: source,
       snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "loading" },
       playerError: null,
@@ -298,6 +302,7 @@ describe("Music YouTube adapter", () => {
     const persistYouTubeVideo = vi.fn(async () => undefined);
     const adapter = createMusicYouTubeAdapter({
       state,
+      playback: state,
       loadRuntime,
       effectiveVolume: () => 1,
       resolvePlaylist: vi.fn(async () => undefined),
@@ -332,7 +337,7 @@ describe("Music YouTube adapter", () => {
     const parsed = parseMusicSourceInput("https://www.youtube.com/playlist?list=PL1234567890");
     if (!parsed.source || parsed.source.kind !== "youtube-playlist") throw new Error("Expected playlist");
     const contentWindow = { postMessage: vi.fn() };
-    const state: MusicYouTubeState = {
+    const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
       currentSource: parsed.source,
       snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "loading" },
       playerError: null,
@@ -350,6 +355,7 @@ describe("Music YouTube adapter", () => {
     const reportYouTubeFailure = vi.fn(async () => undefined);
     const adapter = createMusicYouTubeAdapter({
       state,
+      playback: state,
       loadRuntime,
       effectiveVolume: () => 1,
       resolvePlaylist: vi.fn(async () => undefined),
@@ -382,7 +388,7 @@ describe("Music YouTube adapter", () => {
   it("routes commands and page messages through a registered native host only", async () => {
     const source = youtubeVideoSourceFromId("video-1");
     const contentWindow = { postMessage: vi.fn() };
-    const state: MusicYouTubeState = {
+    const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
       currentSource: source,
       snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "loading" },
       playerError: null,
@@ -405,6 +411,7 @@ describe("Music YouTube adapter", () => {
     };
     const adapter = createMusicYouTubeAdapter({
       state,
+      playback: state,
       loadRuntime,
       effectiveVolume: () => 1,
       resolvePlaylist: vi.fn(async () => undefined),
@@ -456,7 +463,7 @@ describe("Music YouTube adapter", () => {
     try {
       const source = youtubeVideoSourceFromId("video-1");
       const contentWindow = { postMessage: vi.fn() };
-      const state: MusicYouTubeState = {
+      const state: MusicYouTubeState & { snapshot: PlaybackSnapshot } = {
         currentSource: source,
         snapshot: { ...DEFAULT_PLAYBACK_SNAPSHOT, status: "loading" },
         playerError: null,
@@ -473,6 +480,7 @@ describe("Music YouTube adapter", () => {
       const setPlaybackStarting = vi.fn();
       const adapter = createMusicYouTubeAdapter({
         state,
+        playback: state,
         loadRuntime,
         effectiveVolume: () => 1,
         resolvePlaylist: vi.fn(async () => undefined),

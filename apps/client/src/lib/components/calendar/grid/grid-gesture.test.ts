@@ -25,7 +25,7 @@ const drag: DragState = {
 
 const create: CreateGestureOrigin = {
   dateStr: "2026-11-21",
-  anchorMinute: 600,
+  pressMinute: 600,
   clickStartMinute: 600,
   columnEl: {} as HTMLElement,
   pointerStartX: 5,

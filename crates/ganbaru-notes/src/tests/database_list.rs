@@ -153,6 +153,7 @@ fn list_database_view_persists_visible_properties_grouping_filters_and_sorts() {
             None,
             None,
             NoteDataSourceListViewUpdate {
+                people_names: Default::default(),
                 filter: vec![],
                 sorts: vec![],
                 configuration: NoteDataSourceListConfigurationUpdate {
@@ -176,6 +177,7 @@ fn list_database_view_persists_visible_properties_grouping_filters_and_sorts() {
             None,
             None,
             NoteDataSourceListViewUpdate {
+                people_names: Default::default(),
                 filter: vec![
                     serde_json::from_value::<NoteDataSourceTableFilter>(json!({
                         "property_id": "title", "condition": "contains", "value": "a"

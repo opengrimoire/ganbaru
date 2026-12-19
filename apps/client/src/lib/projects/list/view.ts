@@ -50,7 +50,7 @@ export const PROJECT_TASK_FILTER_DEFAULTS = Object.freeze({
   dependencyFilter: "all",
   tagFilter: "all",
   customFieldFilters: [],
-  groupBy: "section",
+  groupBy: "status",
   sortMode: "manual",
   sortDirection: "asc",
 } satisfies ProjectTaskFilterState);
@@ -79,7 +79,7 @@ export function projectTaskDataFiltersActive(input: ProjectTaskFilterState): boo
 
 export function projectTaskFiltersActive(input: ProjectTaskFilterState): boolean {
   return projectTaskDataFiltersActive(input)
-    || input.groupBy !== "section"
+    || input.groupBy !== PROJECT_TASK_FILTER_DEFAULTS.groupBy
     || input.sortMode !== "manual"
     || input.sortDirection !== "asc";
 }

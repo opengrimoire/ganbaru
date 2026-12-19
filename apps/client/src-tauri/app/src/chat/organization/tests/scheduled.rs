@@ -479,7 +479,7 @@ fn scheduled_request_mismatch_names_the_field_that_differs() {
     let channel_id = request.channel_id.as_str().to_owned();
     let row = ScheduledRowBinding {
         client_command_id: &client_command_id,
-        channel_id: &channel_id,
+        channel_id: Some(&channel_id),
         reply_thread_id: Some(stored_thread.as_str()),
         references: &references,
     };
@@ -546,6 +546,7 @@ fn scheduled_request_mismatch_passes_a_row_with_its_stored_references() {
         insert_scheduled_reference(
             &mut transaction,
             &scheduled_message_id,
+            &ChatConversationId::new("conversation:review").unwrap(),
             &request.references[0],
             0,
         )

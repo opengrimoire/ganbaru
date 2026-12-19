@@ -12,14 +12,14 @@
 use super::connection::{dial, exchange};
 use super::{RelayError, RelayProblem, RelaySession, RelayTarget, unexpected};
 use ganbaru_collaboration::{CheckpointGrant, InvitationId};
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::MAX_SYNC_CHECKPOINT_BYTES;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync::RelayKeys;
+use ganbaru_sync_contracts::{DevicePublicKey, Server, ServerMode, SpaceId};
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::MAX_SYNC_CHECKPOINT_BYTES;
+use ganbaru_sync_network::protocol::relay::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_PROTOCOL_VERSION, RelayCheckpointLocator,
     RelayCheckpointSecret, RelayRequest, RelayResponse, decode_relay_bytes, encode_relay_bytes,
 };
-use ganbaru_sync::RelayKeys;
-use ganbaru_sync_contracts::{DevicePublicKey, Server, ServerMode, SpaceId};
 use sha2::{Digest, Sha256};
 
 /// A checkpoint the relay holds for one joiner: where it is, how to open it once, and what it

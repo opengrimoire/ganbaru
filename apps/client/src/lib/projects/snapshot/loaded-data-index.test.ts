@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildProjectLoadedDataIndex,
   createProjectLoadedDataIndexReader,
+  type ProjectLoadedDataIndex,
 } from "./loaded-data-index";
 import * as indexed from "./queries";
 import { applyProjectMutation } from "./mutations";
@@ -11,6 +12,7 @@ import type {
   Project,
   ProjectsSnapshot,
   ProjectTask,
+  ProjectTaskPersonRole,
 } from "$lib/projects/types";
 
 const createdAt = "2026-07-11T00:00:00.000Z";
@@ -19,7 +21,7 @@ const updatedAt = "2026-07-11T01:00:00.000Z";
 function emptySnapshot(): ProjectsSnapshot {
   return {
     groups: [], projects: [], sections: [], statuses: [], priorities: [], tasks: [],
-    checklistItems: [], tags: [], taskTagLinks: [], taskAssignees: [], customFields: [], customFieldOptions: [],
+    checklistItems: [], tags: [], taskTagLinks: [], taskPeople: [], customFields: [], customFieldOptions: [],
     customFieldValues: [], customFieldOptionValues: [], dependencies: [], eventLinks: [],
     taskChangeEvents: [], viewPreferences: [], views: [], customEmojis: [],
   };
@@ -27,7 +29,7 @@ function emptySnapshot(): ProjectsSnapshot {
 
 function project(id: string, groupId: string, status: Project["status"], orderKey: string): Project {
   return {
-    id, groupId, name: id, icon: "lucide:folder", orderKey, status,
+    id, groupId, name: id, orderKey, status,
     defaultEventName: null, defaultEventTimeMode: "timed", defaultEventDurationMinutes: null,
     defaultPomodoroMode: "preset", defaultIdleSettingsSource: "global",
     defaultIdlePauseEnabled: true, defaultIdleThresholdMinutes: 5, createdAt, updatedAt,
@@ -53,8 +55,8 @@ function task(
 function nestedFixture(): ProjectsSnapshot {
   return {
     groups: [
-      { id: "group-b", name: "B", icon: "lucide:folder", orderKey: "2000", collapsed: false, createdAt, updatedAt },
-      { id: "group-a", name: "A", icon: "lucide:folder", orderKey: "1000", collapsed: false, createdAt, updatedAt },
+      { id: "group-b", name: "B", orderKey: "2000", collapsed: false, createdAt, updatedAt },
+      { id: "group-a", name: "A", orderKey: "1000", collapsed: false, createdAt, updatedAt },
     ],
     projects: [
       project("project-b", "group-a", "archived", "0500"),
@@ -95,7 +97,7 @@ function nestedFixture(): ProjectsSnapshot {
       { id: "tag-a", projectId: "project-a", name: "Alpha", orderKey: "1000", createdAt, updatedAt },
     ],
     taskTagLinks: [{ taskId: "task-parent", tagId: "tag-b", createdAt }],
-    taskAssignees: [],
+    taskPeople: [],
     customFields: [
       { id: "field-b", projectId: "project-a", name: "Text", fieldType: "text", orderKey: "2000", icon: null, createdAt, updatedAt },
       { id: "field-a", projectId: "project-a", name: "Choice", fieldType: "select", orderKey: "1000", icon: null, createdAt, updatedAt },
@@ -104,7 +106,7 @@ function nestedFixture(): ProjectsSnapshot {
       { id: "option-b", fieldId: "field-a", name: "B", orderKey: "2000", createdAt, updatedAt },
       { id: "option-a", fieldId: "field-a", name: "A", orderKey: "1000", createdAt, updatedAt },
     ],
-    customFieldValues: [{ taskId: "task-parent", fieldId: "field-b", textValue: "value", updatedAt }],
+    customFieldValues: [{ taskId: "task-parent", fieldId: "field-b", textValue: "value", personEntries: [], updatedAt }],
     customFieldOptionValues: [{ taskId: "task-parent", fieldId: "field-a", optionId: "option-b" }],
     dependencies: [{ id: "dependency-a", blockingTaskId: "task-child-a", blockedTaskId: "task-parent", dependencyType: "blocks", createdAt }],
     eventLinks: [{ taskId: "task-parent", eventId: "event-a", linkKind: "scheduled", createdAt }],
@@ -148,7 +150,7 @@ function denseFixture(count = 2_000): ProjectsSnapshot {
     tasks: Array.from({ length: count }, (_, index) =>
       task(`dense-${index}`, "project-a", index % 2 === 0 ? "section-a" : "section-b", index % 3 === 0 ? "status-done" : "status-todo", index + 1)
     ),
-    checklistItems: [], taskTagLinks: [], taskAssignees: [], customFieldValues: [], customFieldOptionValues: [],
+    checklistItems: [], taskTagLinks: [], taskPeople: [], customFieldValues: [], customFieldOptionValues: [],
     dependencies: [], eventLinks: [], taskChangeEvents: [],
   };
 }
@@ -197,8 +199,6 @@ function compareEverySelector(snapshot: ProjectsSnapshot): void {
   const options = snapshot.customFieldOptions.filter((value) => value.fieldId === fieldId).sort(byOrder);
   const selectedOptionIds = new Set(snapshot.customFieldOptionValues.filter((value) => value.taskId === taskId && value.fieldId === fieldId).map((value) => value.optionId));
   const history = snapshot.taskChangeEvents.filter((value) => value.taskId === taskId).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
-  const projectTaskIds = new Set(snapshot.tasks.filter((value) => value.projectId === projectId).map((value) => value.id));
-  const projectHistory = snapshot.taskChangeEvents.filter((value) => projectTaskIds.has(value.taskId)).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
 
   expect(ids(indexed.activeProjects(snapshot))).toEqual(ids(activeProjects));
   expect(indexed.firstProjectId(snapshot)).toBe(activeProjects[0]?.id ?? snapshot.projects[0]?.id ?? null);
@@ -228,7 +228,6 @@ function compareEverySelector(snapshot: ProjectsSnapshot): void {
   expect(indexed.eventLinksForTask(snapshot, taskId)).toEqual(snapshot.eventLinks.filter((value) => value.taskId === taskId));
   expect(indexed.eventLinksForEvent(snapshot, "event-a")).toEqual(snapshot.eventLinks.filter((value) => value.eventId === "event-a"));
   expect(indexed.taskChangeEventsForTask(snapshot, taskId)).toEqual(history);
-  expect(indexed.recentTaskChangeEventsForProject(snapshot, projectId, 1)).toEqual(projectHistory.slice(0, 1));
   expect(ids(indexed.checklistItemsForTask(snapshot, taskId))).toEqual(ids(snapshot.checklistItems.filter((value) => value.taskId === taskId).sort((a, b) => byOrder(a, b))));
   expect(ids(indexed.tagsForProject(snapshot, projectId))).toEqual(ids(projectTags));
   expect(indexed.tagById(snapshot, "tag-a")).toBe(snapshot.tags.find((value) => value.id === "tag-a"));
@@ -293,6 +292,23 @@ describe("ProjectLoadedDataIndex", () => {
     expect(ids(indexed.tagsForProject(snapshot, "project-a"))).toEqual(["tag-m", "tag-z", "tag-upper"]);
   });
 
+  it("lists a task's people per role, oldest first, apart from the other role", () => {
+    const snapshot = nestedFixture();
+    snapshot.taskPeople = [
+      { taskId: "task-a", role: "reviewer", kind: "person", participantId: "person:cy", createdAt: "2026-07-11T00:00:03.000Z" },
+      { taskId: "task-a", role: "assignee", kind: "person", participantId: "person:bo", createdAt: "2026-07-11T00:00:02.000Z" },
+      { taskId: "task-a", role: "assignee", kind: "person", participantId: "person:ana", createdAt: "2026-07-11T00:00:01.000Z" },
+      { taskId: "task-a", role: "reviewer", kind: "person", participantId: "person:ana", createdAt: "2026-07-11T00:00:04.000Z" },
+      { taskId: "task-b", role: "assignee", kind: "person", participantId: "person:dee", createdAt },
+    ];
+    const people = (taskId: string, role: ProjectTaskPersonRole) =>
+      indexed.taskPeopleForTask(snapshot, taskId, role).map((row) => row.participantId);
+
+    expect(people("task-a", "assignee")).toEqual(["person:ana", "person:bo"]);
+    expect(people("task-a", "reviewer")).toEqual(["person:cy", "person:ana"]);
+    expect(people("task-b", "reviewer")).toEqual([]);
+  });
+
   it("indexes identities for every loaded core and optional collection", () => {
     const snapshot = nestedFixture();
     const index = buildProjectLoadedDataIndex(snapshot);
@@ -337,5 +353,81 @@ describe("ProjectLoadedDataIndex", () => {
     selectors.taskById("task-parent");
     selectors.tasksForProject("project-a");
     expect(builds).toBe(2);
+  });
+
+  /** Every map and list of an index as plain data, with each row named by its identity, shared across calls. */
+  const rowName = new Map<object, string>();
+  function indexContents(index: ProjectLoadedDataIndex): Record<string, unknown> {
+    const name = (value: unknown): unknown => {
+      if (value instanceof Map) return [...value.entries()].map(([key, entry]) => [key, name(entry)]).sort();
+      if (value instanceof Set) return [...value].sort();
+      if (Array.isArray(value)) return value.map(name);
+      if (typeof value === "object" && value !== null) {
+        const existing = rowName.get(value);
+        if (existing) return existing;
+        const named = `row-${rowName.size}:${JSON.stringify(value)}`;
+        rowName.set(value, named);
+        return named;
+      }
+      return value;
+    };
+    return Object.fromEntries(Object.entries(index)
+      .filter(([key, value]) => key !== "source" && typeof value !== "function")
+      .map(([key, value]) => [key, name(value)]));
+  }
+
+  function patchTasks(snapshot: ProjectsSnapshot, tasks: ProjectTask[]): ProjectsSnapshot {
+    return applyProjectMutation(snapshot, {
+      changed: { ...emptySnapshot(), tasks },
+      removals: [],
+      calendarEventProjectAssignments: [],
+    });
+  }
+
+  it("keeps an updated index equal to a fresh build across task edits, moves, archives, and removals", () => {
+    let snapshot: ProjectsSnapshot = { ...nestedFixture(), tasks: [...nestedFixture().tasks, ...denseFixture(40).tasks] };
+    const reader = createProjectLoadedDataIndexReader();
+    reader.read(snapshot);
+    const at = (id: string) => snapshot.tasks.find((value) => value.id === id)!;
+    const steps: Array<(current: ProjectsSnapshot) => ProjectsSnapshot> = [
+      (current) => patchTasks(current, [{ ...at("dense-3"), title: "Renamed" }]),
+      (current) => patchTasks(current, [{ ...at("dense-4"), statusId: "status-retired", sectionOrderKey: "000000" }]),
+      (current) => patchTasks(current, [{ ...at("dense-5"), sectionId: "section-a", parentTaskId: "task-parent" }]),
+      (current) => patchTasks(current, [{ ...at("dense-6"), archivedAt: updatedAt }, { ...at("task-archived"), archivedAt: undefined }]),
+      (current) => patchTasks(current, [{ ...at("dense-7"), projectId: "project-c", priority: "priority-gone" }]),
+      (current) => patchTasks(current, [task("added", "project-a", "section-b", "status-gone", 7)]),
+      (current) => ({ ...current, tasks: current.tasks.filter((value) => value.id !== "task-retired") }),
+      (current) => ({ ...current, tasks: current.tasks.filter((value) => value.id !== "dense-4" && value.id !== "added") }),
+      (current) => ({ ...current, tasks: current.tasks.map((value) => ({ ...value, title: `${value.title}!` })) }),
+    ];
+    for (const step of steps) {
+      snapshot = step(snapshot);
+      expect(indexContents(reader.read(snapshot))).toEqual(indexContents(buildProjectLoadedDataIndex(snapshot)));
+      compareEverySelector(snapshot);
+    }
+  });
+
+  it("updates a constant number of map entries for one task change, whatever the number of loaded tasks", () => {
+    const writesForOneChange = (count: number) => {
+      const snapshot = denseFixture(count);
+      const reader = createProjectLoadedDataIndexReader();
+      const before = reader.read(snapshot);
+      const next = patchTasks(snapshot, [{ ...snapshot.tasks[count / 2]!, statusId: "status-done", title: "Done" }]);
+      const mapSet = vi.spyOn(Map.prototype, "set");
+      try {
+        const after = reader.read(next);
+        expect(after.tagById).toBe(before.tagById);
+        expect(after.sectionById).toBe(before.sectionById);
+        expect(after.statusById).toBe(before.statusById);
+        return { mapWrites: mapSet.mock.calls.length };
+      } finally {
+        mapSet.mockRestore();
+      }
+    };
+    const small = writesForOneChange(1_000);
+    const large = writesForOneChange(8_000);
+
+    expect(large.mapWrites).toBe(small.mapWrites);
+    expect(small.mapWrites).toBeLessThan(32);
   });
 });

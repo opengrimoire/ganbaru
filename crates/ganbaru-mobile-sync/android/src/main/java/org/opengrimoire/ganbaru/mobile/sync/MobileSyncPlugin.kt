@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
 
 @InvokeArg
 internal class ConfigureArgs {
-  var linked: Boolean = false
+  var enrolled: Boolean = false
   var pending: Boolean = false
   var relay: Boolean = false
   lateinit var configDir: String
@@ -43,7 +43,7 @@ internal class SecureWindowArgs {
 }
 
 /**
- * Schedules background sync through WorkManager: a periodic pass while linked, a one-time pass
+ * Schedules background sync through WorkManager: a periodic pass while enrolled, a one-time pass
  * when the default network changes or the app leaves the foreground with changes waiting, and
  * the same periodic and one-time relay passes on any connected network while the sync space uses
  * a relay. Work is never run as a foreground service.
@@ -55,7 +55,7 @@ class MobileSyncPlugin(private val activity: Activity) : Plugin(activity) {
   private val observations = NetworkObservations()
 
   @Volatile
-  private var linked = preferences.read().linked
+  private var enrolled = preferences.read().enrolled
 
   @Volatile
   private var relay = preferences.read().let { RelayScheduling.shouldRun(it.relay, it.configDir) }
@@ -76,7 +76,7 @@ class MobileSyncPlugin(private val activity: Activity) : Plugin(activity) {
       override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
         val addresses = linkProperties.linkAddresses.map { it.toString() }.toSet()
         if (observations.observe(network.networkHandle, addresses)) {
-          if (linked) enqueueOneTime(expedited = false)
+          if (enrolled) enqueueOneTime(expedited = false)
           if (relay) enqueueRelayNow(expedited = false)
         }
       }
@@ -94,7 +94,7 @@ class MobileSyncPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   override fun onStop() {
-    if (linked && pending) enqueueOneTime(expedited = true)
+    if (enrolled && pending) enqueueOneTime(expedited = true)
     if (relay && pending) enqueueRelayNow(expedited = true)
   }
 
@@ -115,8 +115,8 @@ class MobileSyncPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("The app config directory is required")
       return
     }
-    preferences.write(SyncSettings(args.linked, args.relay, args.configDir))
-    linked = args.linked
+    preferences.write(SyncSettings(args.enrolled, args.relay, args.configDir))
+    enrolled = args.enrolled
     pending = args.pending
     relay = RelayScheduling.shouldRun(args.relay, args.configDir)
     val work = WorkManager.getInstance(context)
@@ -130,7 +130,7 @@ class MobileSyncPlugin(private val activity: Activity) : Plugin(activity) {
       work.cancelUniqueWork(RelayScheduling.PERIODIC_WORK)
       work.cancelUniqueWork(RelayScheduling.ONE_TIME_WORK)
     }
-    if (args.linked) {
+    if (args.enrolled) {
       val request = PeriodicWorkRequestBuilder<SyncWorker>(
         SyncScheduling.PERIODIC_INTERVAL_MINUTES,
         TimeUnit.MINUTES,
@@ -141,6 +141,15 @@ class MobileSyncPlugin(private val activity: Activity) : Plugin(activity) {
       work.cancelUniqueWork(SyncScheduling.ONE_TIME_WORK)
     }
     invoke.resolve()
+  }
+
+  /**
+   * Removes the notifications posted for rows of the notifications list, since the app is in the
+   * foreground, and reports whether one of them opened it.
+   */
+  @Command
+  fun takePhoneNotices(invoke: Invoke) {
+    invoke.resolve(JSObject().apply { put("opened", PhoneNoticePoster.take(context)) })
   }
 
   @Command

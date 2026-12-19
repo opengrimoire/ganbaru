@@ -5,18 +5,18 @@
 
 use super::epoch::{RelayAdmins, RelayEpochState};
 use super::{RelayError, RelayProblem, RelayTarget, relay_ranges, unexpected};
-use ganbaru_handoff::dial::{LoopbackPolicy, authorize_server_dial_target};
-use ganbaru_handoff::pairing::certificate_fingerprint;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{
+    AdminKeyPair, AdminPublicKey, RelayAccessKeyPair, SpaceId, VersionVector,
+};
+use ganbaru_sync_network::dial::{LoopbackPolicy, authorize_server_dial_target};
+use ganbaru_sync_network::pairing::certificate_fingerprint;
+use ganbaru_sync_network::protocol::relay::{
     MAX_RELAY_EPOCH_ENTRY_BYTES, RELAY_ADMIN_DOMAIN, RELAY_CLAIM_ADMIN_DOMAIN, RELAY_CLAIM_DOMAIN,
     RELAY_EXPORTER_BYTES, RELAY_EXPORTER_LABEL, RELAY_PROTOCOL_VERSION, RELAY_WAIT_TIMEOUT,
     RelayAdminAction, RelayAdminCommand, RelayAuthorizedClaim, RelayBinding, RelayRefusalCode,
     RelayRequest, RelayResponse, RelaySetupToken, decode_relay_bytes, encode_relay_bytes,
 };
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
-use ganbaru_sync_contracts::{
-    AdminKeyPair, AdminPublicKey, RelayAccessKeyPair, SpaceId, VersionVector,
-};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame, write_frame};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -42,6 +42,8 @@ pub struct Connection {
     stream: TlsStream<TcpStream>,
     exporter: Zeroizing<[u8; RELAY_EXPORTER_BYTES]>,
     space: SpaceId,
+    /// The release version the relay reported when it accepted the credential.
+    pub(super) server_version: Option<String>,
 }
 
 impl std::fmt::Debug for Connection {
@@ -66,6 +68,7 @@ impl Connection {
             stream,
             exporter,
             space,
+            server_version: None,
         })
     }
 
@@ -75,6 +78,12 @@ impl Connection {
             exporter: *self.exporter,
             space: self.space,
         }
+    }
+
+    /// The release version the relay reported when it accepted the credential, when it
+    /// reported one.
+    pub fn server_version(&self) -> Option<&str> {
+        self.server_version.as_deref()
     }
 
     /// Sends one request and reads its answer.
@@ -89,10 +98,14 @@ impl Connection {
             space: self.space.to_hex(),
         };
         match self.request(&request).await? {
-            RelayResponse::Welcome { protocol_version }
-                if protocol_version == RELAY_PROTOCOL_VERSION =>
-            {
-                Ok(())
+            RelayResponse::Welcome { protocol_version } => {
+                match RelayProblem::of_answered_version(protocol_version) {
+                    None => Ok(()),
+                    Some(problem) => Err(RelayError::new(
+                        problem,
+                        format!("the relay answered with protocol version {protocol_version}"),
+                    )),
+                }
             }
             other => Err(unexpected("Welcome", &other)),
         }

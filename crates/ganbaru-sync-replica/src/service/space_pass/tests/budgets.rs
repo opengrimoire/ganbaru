@@ -1,5 +1,5 @@
 //! Service pass cost with many shared spaces, recorded and never asserted: a coordinator and a
-//! linked computer in one process, with 1, 10, or 50 idle shared spaces, and with 5 spaces that
+//! enrolled computer in one process, with 1, 10, or 50 idle shared spaces, and with 5 spaces that
 //! each change between passes. Ignored by default because timings only mean something in the
 //! release profile. Run each scenario in its own process, so the memory peak of one does not
 //! carry into the next:
@@ -75,7 +75,7 @@ async fn settle_many(pair: &Pair) -> usize {
 
 /// A settled pair with `spaces` shared projects, each holding one task.
 async fn pair_with_spaces(spaces: u32) -> (Pair, Option<Memory>) {
-    let pair = Pair::linked().await;
+    let pair = Pair::enrolled().await;
     let before = memory();
     for index in 0..spaces {
         let project = format!("project-{index}");

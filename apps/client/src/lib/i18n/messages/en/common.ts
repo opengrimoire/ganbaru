@@ -16,6 +16,7 @@ export const common = {
   loadMore: "Load more",
   retry: "Retry",
   pressKey: (key: string) => `(press ${key})`,
+  withShortcut: (label: string, shortcut: string) => `${label} (${shortcut})`,
   viewLoadFailed: (label: string) => `Could not load ${label}.`,
   copyCommand: "Copy command",
   commandCopied: "Command copied",

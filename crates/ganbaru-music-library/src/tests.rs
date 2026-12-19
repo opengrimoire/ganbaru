@@ -1,10 +1,12 @@
 use super::*;
 use sqlx::SqlitePool;
 
+mod collection_audit;
 mod interchange;
 mod playback;
 mod query;
 mod relink;
+mod root_links;
 mod source_lifecycle;
 mod transfer;
 
@@ -48,7 +50,6 @@ pub(super) fn playlist(id: &str) -> MusicPlaylistCreate {
         shuffle_enabled: true,
         mix_enabled: false,
         repeat_mode: MusicRepeatMode::All,
-        intended_uses: vec![MusicIntendedUse::Focus],
         created_at_ms: 1_700_000_000_000,
     }
 }
@@ -106,104 +107,6 @@ fn review_selection_accepts_folders_larger_than_the_generic_bulk_limit() {
 }
 
 #[test]
-fn built_in_music_playlists_are_protected_and_localizable() {
-    crate::test_support::block_on(async {
-        let pool = pool().await;
-        let summaries = queries::playlist_summaries(&pool, 1_700_000_000_000, 0, 50)
-            .await
-            .unwrap();
-        assert_eq!(
-            summaries
-                .iter()
-                .filter(|playlist| playlist.id.starts_with("playlist-default-"))
-                .count(),
-            defaults::BUILT_IN_MUSIC_PLAYLISTS.len(),
-        );
-        assert_eq!(
-            summaries
-                .iter()
-                .find(|playlist| playlist.id == "playlist-default-break-calm")
-                .map(|playlist| playlist.icon.as_str()),
-            Some("lucide:armchair"),
-        );
-
-        let detail = queries::playlist_detail(&pool, "playlist-default-work-focus")
-            .await
-            .unwrap();
-        writes::update_playlist(
-            &pool,
-            MusicPlaylistUpdate {
-                id: detail.id.clone(),
-                name: "Renamed".to_string(),
-                icon: "lucide:rocket".to_string(),
-                shuffle_enabled: detail.shuffle_enabled,
-                mix_enabled: detail.mix_enabled,
-                repeat_mode: detail.repeat_mode,
-                intended_uses: detail.intended_uses,
-                expected_version: detail.version,
-                updated_at_ms: 1_700_000_000_100,
-            },
-        )
-        .await
-        .unwrap();
-        let repaired_identity: (String, String) = sqlx::query_as(
-            "SELECT name, icon FROM music_playlists WHERE id = 'playlist-default-work-focus'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            repaired_identity,
-            ("Work (focus)".into(), "lucide:laptop".into())
-        );
-        assert!(
-            writes::playlist_delete_impact(&pool, "playlist-default-work-focus")
-                .await
-                .is_err()
-        );
-
-        sqlx::query("DELETE FROM music_playlists WHERE id = 'playlist-default-work-focus'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        let listed = queries::playlist_summaries(&pool, 1_700_000_000_000, 0, 50)
-            .await
-            .unwrap();
-        assert!(
-            listed
-                .iter()
-                .all(|playlist| playlist.id != "playlist-default-work-focus"),
-            "listing playlists never writes seed rows"
-        );
-    });
-}
-
-#[test]
-fn built_in_music_playlists_exist_after_migrations() {
-    crate::test_support::block_on(async {
-        let pool = pool().await;
-        let seeded: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT id, name, icon FROM music_playlists
-             WHERE id LIKE 'playlist-default-%' ORDER BY order_key, id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            seeded,
-            defaults::BUILT_IN_MUSIC_PLAYLISTS
-                .iter()
-                .map(|playlist| (
-                    playlist.id.to_string(),
-                    playlist.name.to_string(),
-                    playlist.icon.to_string()
-                ))
-                .collect::<Vec<_>>()
-        );
-    });
-}
-
-#[test]
 fn local_root_creation_is_atomic_and_rejects_duplicate_identity() {
     crate::test_support::block_on(async {
         let pool = pool().await;
@@ -234,37 +137,6 @@ fn local_root_creation_is_atomic_and_rejects_duplicate_identity() {
         };
         assert!(writes::create_local_root(&pool, duplicate).await.is_err());
         assert_eq!(queries::local_roots(&pool, 0, 10).await.unwrap().len(), 1);
-
-        let rename = |name: &str, updated_at_ms: i64| MusicCollectionWrite {
-            kind: MusicCollectionKind::LocalRoot,
-            name: name.to_string(),
-            local_root_id: Some("root-soundtracks".to_string()),
-            youtube_playlist_id: None,
-            updated_at_ms,
-        };
-        let renamed = writes::upsert_source_collection(&pool, rename("Scores", 1_700_000_000_100))
-            .await
-            .unwrap();
-        assert_eq!(
-            renamed,
-            MusicWriteReceipt {
-                id: receipt.id.clone(),
-                version: 2
-            }
-        );
-        let unchanged =
-            writes::upsert_source_collection(&pool, rename("Scores", 1_700_000_000_200))
-                .await
-                .unwrap();
-        assert_eq!(unchanged, renamed);
-        let stored: (String, i64, i64) = sqlx::query_as(
-            "SELECT name, version, updated_at_ms FROM music_source_collections WHERE id = ?",
-        )
-        .bind(&receipt.id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(stored, ("Scores".to_string(), 2, 1_700_000_000_100));
     });
 }
 
@@ -405,7 +277,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
                 shuffle_enabled: false,
                 mix_enabled: false,
                 repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Focus, MusicIntendedUse::Reading],
                 expected_version: 1,
                 updated_at_ms: 1_700_000_000_100,
             },
@@ -423,7 +294,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
                 shuffle_enabled: false,
                 mix_enabled: false,
                 repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Reading, MusicIntendedUse::Focus],
                 expected_version: 2,
                 updated_at_ms: 1_700_000_000_150,
             },
@@ -439,41 +309,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
         .unwrap();
         assert_eq!(stored, (2, 1_700_000_000_100));
 
-        let uses_only = super::writes::update_playlist(
-            &pool,
-            MusicPlaylistUpdate {
-                id: "playlist-1".to_string(),
-                name: "Deep focus".to_string(),
-                icon: "emoji:🎧".to_string(),
-                shuffle_enabled: false,
-                mix_enabled: false,
-                repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Focus],
-                expected_version: 2,
-                updated_at_ms: 1_700_000_000_160,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(uses_only.version, 3);
-        let restored = super::writes::update_playlist(
-            &pool,
-            MusicPlaylistUpdate {
-                id: "playlist-1".to_string(),
-                name: "Deep focus".to_string(),
-                icon: "emoji:🎧".to_string(),
-                shuffle_enabled: false,
-                mix_enabled: false,
-                repeat_mode: MusicRepeatMode::Off,
-                intended_uses: vec![MusicIntendedUse::Focus, MusicIntendedUse::Reading],
-                expected_version: 3,
-                updated_at_ms: 1_700_000_000_170,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(restored.version, 4);
-
         let stale = super::writes::update_playlist(
             &pool,
             MusicPlaylistUpdate {
@@ -483,7 +318,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
                 shuffle_enabled: false,
                 mix_enabled: false,
                 repeat_mode: MusicRepeatMode::All,
-                intended_uses: Vec::new(),
                 expected_version: 1,
                 updated_at_ms: 1_700_000_000_200,
             },
@@ -492,14 +326,6 @@ fn playlist_create_update_and_stale_detection_are_transactional() {
         .unwrap_err();
         assert_eq!(stale.code, MusicLibraryErrorCode::StaleWrite);
 
-        let uses: Vec<String> = sqlx::query_scalar(
-            "SELECT intended_use FROM music_playlist_intended_uses
-             WHERE playlist_id = 'playlist-1' ORDER BY intended_use",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(uses, vec!["focus", "reading"]);
         assert_eq!(
             queries::playlist_detail(&pool, "playlist-1")
                 .await
@@ -694,7 +520,7 @@ fn deletion_requires_current_impact_and_repairs_assignments_atomically() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, focus_playlist_id) VALUES ('project-1', 'Project', 'playlist-1'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a1')",
+            "INSERT INTO projects (id, name, focus_playlist_id) VALUES ('project-1', 'Project', 'playlist-1'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-1', 'group-1', 'a1')",
         )
         .execute(&pool)
         .await
@@ -771,10 +597,7 @@ fn deletion_requires_current_impact_and_repairs_assignments_atomically() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(
-            playlist_count,
-            defaults::BUILT_IN_MUSIC_PLAYLISTS.len() as i64 + 1,
-        );
+        assert_eq!(playlist_count, 1);
     });
 }
 
@@ -1299,27 +1122,16 @@ fn bulk_membership_edits_preserve_existing_settings_and_commit_as_one_change() {
 fn playlist_collection_reorder_rekeys_only_moved_playlists_atomically() {
     crate::test_support::block_on(async {
         let pool = pool().await;
-        super::writes::create_playlist(&pool, playlist("playlist-1"))
-            .await
-            .unwrap();
-        super::writes::create_playlist(&pool, playlist("playlist-2"))
-            .await
-            .unwrap();
+        for id in ["playlist-1", "playlist-2", "playlist-3"] {
+            super::writes::create_playlist(&pool, playlist(id))
+                .await
+                .unwrap();
+        }
         let rows: Vec<(String, i64)> =
             sqlx::query_as("SELECT id, version FROM music_playlists ORDER BY order_key, id")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(
-            rows.iter()
-                .take(super::defaults::BUILT_IN_MUSIC_PLAYLISTS.len())
-                .map(|(playlist_id, _)| playlist_id.as_str())
-                .collect::<Vec<_>>(),
-            super::defaults::BUILT_IN_MUSIC_PLAYLISTS
-                .iter()
-                .map(|playlist| playlist.id)
-                .collect::<Vec<_>>()
-        );
         let original = rows.clone();
         let mut reordered = rows;
         let last = reordered.pop().unwrap();

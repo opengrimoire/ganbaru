@@ -98,13 +98,8 @@ internal object CalendarNotificationScheduler {
       routeIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    val icon = context.resources.getIdentifier(
-      "ic_notification_calendar",
-      "drawable",
-      context.packageName,
-    ).takeIf { it != 0 } ?: context.applicationInfo.icon
     val notification = Notification.Builder(context, CALENDAR_CHANNEL_ID)
-      .setSmallIcon(icon)
+      .setSmallIcon(appNotificationIcon(context))
       .setContentTitle(title)
       .setContentText(body)
       .setCategory(Notification.CATEGORY_EVENT)
@@ -213,10 +208,12 @@ class CalendarNotificationReceiver : BroadcastReceiver() {
   }
 }
 
+/** Reschedules Calendar notifications and Quick note reminders after a reboot, an app update, or a clock change. */
 class CalendarNotificationRestoreReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (!isNotificationRestoreAction(intent.action)) return
     CalendarNotificationScheduler.restore(context)
+    QuickNoteReminderScheduler.restore(context)
   }
 }
 

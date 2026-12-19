@@ -152,6 +152,25 @@ export function parseFocusNotice(value: unknown): FocusNotice {
   return value;
 }
 
+/**
+ * Whether two projections hold the same native state, so accepting the second would change nothing shown.
+ *
+ * @param previous The accepted projection, or null before the first one.
+ * @param next A projection native code returned.
+ */
+export function focusProjectionsEqual(previous: FocusProjection | null, next: FocusProjection): boolean {
+  return previous !== null && JSON.stringify(previous) === JSON.stringify(next);
+}
+
+/**
+ * Whether a run is open: started, not ended, and neither stopped nor expired.
+ *
+ * @param snapshot The accepted native snapshot, if any.
+ */
+export function focusRunIsOpen(snapshot: FocusSnapshot | null | undefined): boolean {
+  return Boolean(snapshot?.run && snapshot.run.endedAtMs === null && snapshot.mode !== "stopped" && snapshot.mode !== "expired");
+}
+
 /** Older responses cannot restore previous vaults, revisions, or countdown bases. */
 export function focusProjectionIsCurrent(previous: FocusProjection | null, next: FocusProjection): boolean {
   if (!previous || next.vaultGeneration > previous.vaultGeneration) return true;
@@ -229,4 +248,28 @@ export function focusSegmentForRail(segment: FocusSegment, occurrenceId: string)
       startedAt: new Date(pause.startedAtMs).toISOString(), endedAt: pause.endedAtMs === null ? null : new Date(pause.endedAtMs).toISOString(), reason: pause.reason,
     })),
   };
+}
+
+/** Bounds the closed segments one window keeps beside the live one. */
+const MAX_RAIL_SEGMENTS = 128;
+
+/**
+ * Merge one accepted snapshot into the segments the Calendar rail overlays on recorded history.
+ *
+ * A window reads only the latest revision, so it can miss the one that closed a segment. The snapshot's own
+ * segment is therefore the only one that may stay active. Any other active entry is dropped, and recorded
+ * history supplies its closed form.
+ *
+ * @param segments Segments merged from earlier snapshots of the same vault generation.
+ * @param snapshot The newly accepted native snapshot.
+ * @returns At most {@link MAX_RAIL_SEGMENTS} segments, with no more than one active.
+ */
+export function mergeFocusRailSegments(segments: readonly PersistedSegment[], snapshot: FocusSnapshot): PersistedSegment[] {
+  const occurrenceId = snapshot.run?.occurrenceId ?? "";
+  const merged = new Map(segments.map((segment) => [segment.id, segment]));
+  for (const changed of snapshot.changedSegments) merged.set(changed.id, focusSegmentForRail(changed, occurrenceId));
+  if (snapshot.segment) merged.set(snapshot.segment.id, focusSegmentForRail(snapshot.segment, occurrenceId));
+  return [...merged.values()]
+    .filter((segment) => segment.status !== "active" || segment.id === snapshot.segment?.id)
+    .slice(-MAX_RAIL_SEGMENTS);
 }

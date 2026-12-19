@@ -4,6 +4,7 @@ import {
   WELCOME_DATA_STEP,
   WELCOME_SETUP_STEPS,
   welcomeProgress,
+  welcomeReplaySteps,
   welcomeStepAt,
   welcomeTourSteps,
 } from "./welcome-steps";
@@ -17,17 +18,34 @@ describe("welcome steps", () => {
     expect(welcomeStepAt("setup", WELCOME_DATA_STEP)).toBe("data");
   });
 
-  it("tours the features from the Calendar, checks the coding agents after Chat on desktop, and ends on the app's credentials", () => {
+  it("tours the features from the Calendar, checks the coding agents after Chat on desktop, then sets up the person and the desktop browser extension, and ends on the app's credentials", () => {
     expect(welcomeTourSteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "tasks", "projects", "notes", "quickNotes", "chat", "agents", "about",
+      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "extension", "about",
     ]);
     expect(welcomeTourSteps(platformProfileFor("windows"))).toContain("agents");
   });
 
   it("leaves the coding agents screen out where the device does not run agents", () => {
     expect(welcomeTourSteps(android)).not.toContain("agents");
-    expect(welcomeTourSteps(android).slice(-2)).toEqual(["chat", "about"]);
-    expect(welcomeStepAt("tour", 9, android)).toBe("about");
+    expect(welcomeTourSteps(android).slice(-4)).toEqual(["chat", "profile", "ownProjects", "about"]);
+    expect(welcomeStepAt("tour", 11, android)).toBe("about");
+  });
+
+  it("leaves the browser extension screen out where browsers take no extension", () => {
+    expect(welcomeTourSteps(android)).not.toContain("extension");
+    expect(welcomeTourSteps(desktop).slice(-2)).toEqual(["extension", "about"]);
+  });
+
+  it("replays every tour screen in order without the coding agents or setup screens", () => {
+    expect(welcomeReplaySteps(desktop)).toEqual([
+      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "profile", "ownProjects", "extension", "about",
+    ]);
+    expect(welcomeReplaySteps(android)).toEqual(welcomeTourSteps(android));
+    for (const profile of [desktop, android]) {
+      const replay = welcomeReplaySteps(profile);
+      expect(replay).not.toContain("agents");
+      for (const setup of WELCOME_SETUP_STEPS) expect(replay).not.toContain(setup);
+    }
   });
 
   it("clamps out of range and fractional positions to a real screen of the stage", () => {
@@ -38,15 +56,15 @@ describe("welcome steps", () => {
     expect(welcomeStepAt("tour", Number.NaN, desktop)).toBe("calendar");
   });
 
-  it("counts progress across the setup screens, then the linking screen, then the tour of the platform", () => {
+  it("counts progress across the setup screens, then the add device screen, then the tour of the platform", () => {
     for (const profile of [desktop, android]) {
       const count = WELCOME_SETUP_STEPS.length + 1 + welcomeTourSteps(profile).length;
       expect(welcomeProgress("setup", 0, profile)).toEqual({ index: 0, count });
       expect(welcomeProgress("setup", 99, profile)).toEqual({ index: WELCOME_DATA_STEP, count });
-      expect(welcomeProgress("linking", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length, count });
+      expect(welcomeProgress("addDevice", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length, count });
       expect(welcomeProgress("tour", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length + 1, count });
       expect(welcomeProgress("tour", 99, profile)).toEqual({ index: count - 1, count });
     }
-    expect(welcomeProgress("tour", 0, desktop).count).toBe(welcomeProgress("tour", 0, android).count + 1);
+    expect(welcomeProgress("tour", 0, desktop).count).toBe(welcomeProgress("tour", 0, android).count + 2);
   });
 });

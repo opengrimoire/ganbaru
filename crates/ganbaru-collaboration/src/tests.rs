@@ -12,6 +12,7 @@ mod join;
 mod malformed;
 mod messages;
 mod people;
+mod private_start;
 mod project_shares;
 mod resend;
 mod scope_context;

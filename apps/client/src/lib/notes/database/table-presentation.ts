@@ -1,5 +1,6 @@
 import type { NotesDatabaseTableColumn } from "./table";
 import { notesDatabaseListGroups, notesDatabaseListGroupableColumns } from "./list";
+import { notesPeopleGroupLabel } from "./people-names.svelte";
 import type { NotesDatabaseTableCalculation, NotesDatabaseTableColumnPresentation, NotesDatabaseTableConfiguration, NotesDatabaseTablePresentation, NotesDatabaseView, NotesPage } from "$lib/notes/types";
 import { NOTES_TABLE_CALCULATIONS, parseNotesTablePresentation } from "$lib/notes/validation/database/table-presentation";
 
@@ -55,8 +56,14 @@ export function notesTableGroups(rows: readonly NotesPage[], columns: readonly N
     group_order: configuration.group_order ?? [], hidden_group_ids: [], visible_property_ids: [], row_open_mode: configuration.row_open_mode,
   });
   const groupedColumn = columns.find((column) => column.id === configuration.group_property_id);
-  if (groupedColumn?.type === "people" || groupedColumn?.type === "relation") {
-    const people = rows.flatMap((row) => Object.values(row.properties).flatMap((value) => isPlainRecord(value) && value.id === groupedColumn.id && Array.isArray(value[groupedColumn.type]) ? value[groupedColumn.type] as unknown[] : []));
+  const groupPayloads = (column: NotesDatabaseTableColumn) => rows.flatMap((row) => Object.values(row.properties).flatMap((value) => isPlainRecord(value) && value.id === column.id ? [value[column.type]] : []));
+  if (groupedColumn?.type === "people") {
+    const payloads = groupPayloads(groupedColumn);
+    for (const group of groups) {
+      if (group.id !== "__empty__") group.name = notesPeopleGroupLabel(group.id, payloads);
+    }
+  } else if (groupedColumn?.type === "relation") {
+    const people = groupPayloads(groupedColumn).flatMap((payload) => Array.isArray(payload) ? payload as unknown[] : []);
     for (const group of groups) {
       if (group.id === "__empty__") continue;
       const person = people.find((value) => isPlainRecord(value) && value.id === group.id);
@@ -65,7 +72,8 @@ export function notesTableGroups(rows: readonly NotesPage[], columns: readonly N
     }
   }
   for (const id of Object.keys(counts)) {
-    if (!groups.some((group) => group.id === id)) groups.push({ id, name: id, color: "default", hidden: false, rows: [] });
+    const name = groupedColumn?.type === "people" && id !== "__empty__" ? notesPeopleGroupLabel(id, []) : id;
+    if (!groups.some((group) => group.id === id)) groups.push({ id, name, color: "default", hidden: false, rows: [] });
   }
   const order = configuration.group_order ?? [];
   groups.sort((left, right) => {

@@ -16,7 +16,7 @@ const desktopMobileBackStack: MobileBackStack = {
   },
 };
 
-/** Return the allocation-free Android Back adapter used by desktop and iOS builds. */
-export function getMobileBackStack(): MobileBackStack {
+/** Return the allocation-free Android Back adapter used by desktop and iOS builds; it ignores whether the caller is shown. */
+export function getMobileBackStack(_shown?: () => boolean): MobileBackStack {
   return desktopMobileBackStack;
 }

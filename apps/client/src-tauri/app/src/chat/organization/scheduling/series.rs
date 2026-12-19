@@ -356,6 +356,30 @@ pub(super) async fn require_series_room(
     Ok(())
 }
 
+/// Refuses another repeating message in direct conversation `conversation_id` once it holds
+/// [`MAX_RECURRING_SCHEDULES_PER_CHANNEL`], the same cap a channel has.
+pub(super) async fn require_direct_series_room(
+    transaction: &mut Transaction<'_, Sqlite>,
+    conversation_id: &ChatConversationId,
+) -> ChatResult<()> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_scheduled_message_recurrences recurrence
+         JOIN chat_scheduled_messages scheduled ON scheduled.id = recurrence.scheduled_message_id
+         WHERE scheduled.direct_conversation_id = ?",
+    )
+    .bind(conversation_id.as_str())
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(persistence_error)?;
+    if count >= i64::from(MAX_RECURRING_SCHEDULES_PER_CHANNEL) {
+        return Err(ChatError::validation(
+            "recurrence",
+            "This conversation already has the most repeating messages it can hold",
+        ));
+    }
+    Ok(())
+}
+
 /// Stores the rule `spec` of `scheduled_message_id` with its first occurrence due at
 /// `first_at`.
 pub(super) async fn insert_series(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FIRST_FOCUS_STEP,
+  FOCUS_STEP_READING_SECONDS,
   NO_FOCUS_ACCESS_REVIEW,
   transitionFocusAccessReview,
   transitionFocusStep,
@@ -44,21 +45,47 @@ describe("transitionFocusAccessReview", () => {
   });
 });
 
-function step(events: FocusStepEvent[], from: FocusStepState = FIRST_FOCUS_STEP): FocusStepState {
+const READING_TIME: FocusStepEvent[] = Array.from({ length: FOCUS_STEP_READING_SECONDS }, () => ({ type: "secondPassed" }));
+/** The first step once its reading time passed. */
+const READ_STEP: FocusStepState = { ...FIRST_FOCUS_STEP, readingLeft: 0, read: [0] };
+
+function step(events: FocusStepEvent[], from: FocusStepState = READ_STEP): FocusStepState {
   return events.reduce(transitionFocusStep, from);
 }
 
 describe("transitionFocusStep", () => {
   it("arrives at a step marked by whether its access is already on", () => {
-    expect(step([{ type: "arrived", index: 2, granted: false }])).toEqual({ index: 2, outcome: "idle", open: "ready" });
-    expect(step([{ type: "arrived", index: 1, granted: true }])).toEqual({ index: 1, outcome: "granted", open: "ready" });
+    expect(step([{ type: "arrived", index: 2, granted: false }])).toMatchObject({ index: 2, outcome: "idle", open: "ready" });
+    expect(step([{ type: "arrived", index: 1, granted: true }])).toMatchObject({ index: 1, outcome: "granted", open: "ready" });
+  });
+
+  it("holds the settings back until the reading time passes", () => {
+    const almost = step(READING_TIME.slice(1), FIRST_FOCUS_STEP);
+    expect(almost.readingLeft).toBe(1);
+    expect(transitionFocusStep(almost, { type: "openStarted" })).toBe(almost);
+    const read = transitionFocusStep(almost, { type: "secondPassed" });
+    expect(read).toEqual(READ_STEP);
+    expect(transitionFocusStep(read, { type: "secondPassed" })).toBe(read);
+    expect(transitionFocusStep(read, { type: "openStarted" }).open).toBe("opening");
+  });
+
+  it("waits once per step, starting over only on a step left before its time passed", () => {
+    const next = step([{ type: "arrived", index: 1, granted: false }, { type: "secondPassed" }]);
+    expect(next.readingLeft).toBe(FOCUS_STEP_READING_SECONDS - 1);
+    const back = transitionFocusStep(next, { type: "arrived", index: 0, granted: false });
+    expect(back.readingLeft).toBe(0);
+    expect(transitionFocusStep(back, { type: "arrived", index: 1, granted: false }).readingLeft).toBe(FOCUS_STEP_READING_SECONDS);
+  });
+
+  it("does not wait on a step whose access is already on", () => {
+    expect(step([{ type: "arrived", index: 1, granted: true }]).readingLeft).toBe(0);
   });
 
   it("opens settings once at a time and is ready again after the open ends", () => {
     const opening = step([{ type: "openStarted" }]);
     expect(opening.open).toBe("opening");
     expect(transitionFocusStep(opening, { type: "openStarted" })).toBe(opening);
-    expect(transitionFocusStep(opening, { type: "openEnded" })).toEqual(FIRST_FOCUS_STEP);
+    expect(transitionFocusStep(opening, { type: "openEnded" })).toEqual(READ_STEP);
   });
 
   it("keeps a failed open until the next try or another step", () => {
@@ -83,6 +110,6 @@ describe("transitionFocusStep", () => {
 
   it("keeps a prompt answered during the open as the step's outcome", () => {
     const answered = step([{ type: "openStarted" }, { type: "settled", granted: true }, { type: "openEnded" }]);
-    expect(answered).toEqual({ index: 0, outcome: "granted", open: "ready" });
+    expect(answered).toMatchObject({ index: 0, outcome: "granted", open: "ready" });
   });
 });

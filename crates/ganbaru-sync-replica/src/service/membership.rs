@@ -5,7 +5,7 @@
 
 use super::host::SyncHost;
 #[cfg(desktop)]
-use super::{ProposalOrigin, ProposalRequest, linked_enrollment, tls_fingerprint};
+use super::{ProposalOrigin, ProposalRequest, peer_enrollment, tls_fingerprint};
 use super::{Session, acquire, blocking, discovery_keys, peers};
 #[cfg(desktop)]
 use crate::authority::{self, Founding};
@@ -17,11 +17,11 @@ use crate::quarantine::Quarantine;
 #[cfg(desktop)]
 use crate::reset;
 use crate::writer::ActiveWriter;
-use ganbaru_handoff::pairing::{PairingManager, PinnedCharter};
 #[cfg(desktop)]
 use ganbaru_sync_contracts::VersionVector;
 #[cfg(desktop)]
 use ganbaru_sync_contracts::{ProposalRejection, SignedCharter};
+use ganbaru_sync_network::pairing::{PairingManager, PinnedCharter};
 #[cfg(desktop)]
 use std::collections::BTreeSet;
 
@@ -50,7 +50,7 @@ impl<H: SyncHost> Session<'_, H> {
             }
             // A space founded under an id that is about to be replaced would lose its anchor.
             if manager.identity_lost()? {
-                return Err(ganbaru_handoff::pairing::DEVICE_KEY_MISSING_ERROR.to_string());
+                return Err(ganbaru_sync_network::pairing::DEVICE_KEY_MISSING_ERROR.to_string());
             }
             let record_path = self.space_files.record_path();
             let record = blocking(move || crate::writer::read_record(&record_path)).await?;
@@ -61,17 +61,17 @@ impl<H: SyncHost> Session<'_, H> {
                         .to_string(),
                 );
             };
-            // Writers without a charter come from a build before the authorization log, and
-            // only Reset sync state may found a space over them.
+            // Only Reset sync state may found a space over writer certificates this build
+            // cannot read.
             {
                 let mut conn = acquire(&self.pool).await?;
                 self.engine
-                    .refuse_legacy_state(&mut conn, &self.ctx)
+                    .refuse_unreadable_writers(&mut conn, &self.ctx)
                     .await
                     .map_err(|error| format!("open sync space: {error}"))?;
             }
             let tls_fingerprint = tls_fingerprint(manager.certificate()?.as_ref());
-            let discovery_key = ganbaru_handoff::discovery::DiscoveryKey::generate()?;
+            let discovery_key = ganbaru_sync_network::discovery::DiscoveryKey::generate()?;
             let founding = Founding {
                 device_id: &device_id,
                 tls_fingerprint,
@@ -98,11 +98,11 @@ impl<H: SyncHost> Session<'_, H> {
     }
 
     /// The pairing form of `charter`. The coordinator presents it whether or not it anchors the
-    /// space: a linked device learns the current anchor from the log the charter starts.
+    /// space: an enrolled device learns the current anchor from the log the charter starts.
     #[cfg(desktop)]
     fn pinned_charter(&self, charter: &SignedCharter) -> PinnedCharter {
         PinnedCharter {
-            charter: ganbaru_handoff::protocol::encode_sync_charter(charter),
+            charter: ganbaru_sync_network::protocol::encode_sync_charter(charter),
             person_key: self.ctx.person_key.to_text(),
         }
     }
@@ -160,8 +160,10 @@ impl<H: SyncHost> Session<'_, H> {
         let Some(pinned) = manager.coordinator_pin()?.and_then(|pin| pin.charter) else {
             return Ok(());
         };
-        let (charter, _) =
-            ganbaru_handoff::protocol::decode_sync_charter(&pinned.charter, &pinned.person_key)?;
+        let (charter, _) = ganbaru_sync_network::protocol::decode_sync_charter(
+            &pinned.charter,
+            &pinned.person_key,
+        )?;
         let mut conn = acquire(&self.pool).await?;
         self.init_space(&mut conn).await?;
         match self
@@ -201,13 +203,13 @@ impl<H: SyncHost> Session<'_, H> {
         Ok(())
     }
 
-    /// On the coordinator, unlinks every linked device the selected log removed, whichever admin
+    /// On the coordinator, removes every enrolled device the selected log removed, whichever admin
     /// proposed the removal and whether or not this desktop anchors, so pairing stops serving
     /// it the person key, vault bundles, and every other coordinator service. A device with a
-    /// handoff in progress is reported and unlinked on a later pass; the listener refuses it
+    /// snapshot transfer in progress is reported and removed on a later pass; the listener refuses it
     /// from the log meanwhile.
     #[cfg(desktop)]
-    pub(super) async fn unlink_removed_devices(
+    pub(super) async fn forget_removed_devices(
         &self,
         manager: &PairingManager,
         vault_id: &str,
@@ -222,24 +224,24 @@ impl<H: SyncHost> Session<'_, H> {
             return Ok(());
         };
         drop(conn);
-        let peers = manager.linked_peers_for(vault_id)?;
-        let removed = authority::removed_linked_devices(&view, |device_id| {
+        let peers = manager.enrolled_peers_for(vault_id)?;
+        let removed = authority::removed_paired_devices(&view, |device_id| {
             peers.iter().any(|peer| peer.device_id == device_id)
         });
         for device_id in removed {
-            if let Err(error) = manager.unlink_device(&device_id) {
-                eprintln!("sync: unlink removed device {device_id}: {error}");
+            if let Err(error) = manager.remove_device(&device_id) {
+                eprintln!("sync: remove device {device_id}: {error}");
             }
         }
         Ok(())
     }
 
-    /// On an admin coordinator, enrolls linked devices the space does not know yet and removes
-    /// enrolled devices that are no longer linked, so a crash between linking and sealing heals
+    /// On an admin coordinator, enrolls enrolled devices the space does not know yet and removes
+    /// enrolled devices that are no longer enrolled, so a crash between pairing and sealing heals
     /// on the next pass. Each change goes through the outbox as a proposal signed by this
     /// desktop's admin key; the coordinator sequences it while it anchors and holds it for the
     /// anchor's forward request after a handover. A device the space removed stays
-    /// removed: linking it again under the same device id enrolls nothing. A device that cannot
+    /// removed: enrolling it again under the same device id enrolls nothing. A device that cannot
     /// be enrolled is reported and skipped, so it never stops the pass.
     pub(super) async fn reconcile_devices(
         &self,
@@ -267,7 +269,7 @@ impl<H: SyncHost> Session<'_, H> {
                 return Ok(());
             }
             let anchors = view.anchor_device_id == own_device_id;
-            let peers = manager.linked_peers_for(vault_id)?;
+            let peers = manager.enrolled_peers_for(vault_id)?;
             let enroll: Vec<_> = peers
                 .iter()
                 .filter(|peer| {
@@ -277,10 +279,10 @@ impl<H: SyncHost> Session<'_, H> {
                         .any(|device| device.device_id == peer.device_id)
                 })
                 .collect();
-            // Only devices this coordinator unlinked are removed. Devices that joined through a
-            // server never link here, so an absent link is not a removal.
+            // Only devices this coordinator unpaired are removed. Devices that joined through a
+            // server never link here, so an absent pairing is not a removal.
             let revoked = manager.revoked_device_ids(vault_id)?;
-            let remove = authority::unlinked_devices(&view, &own_device_id, |device_id| {
+            let remove = authority::unpaired_devices(&view, &own_device_id, |device_id| {
                 revoked.contains(device_id)
             });
             let mut changes = authority::Reconciliation {
@@ -288,10 +290,10 @@ impl<H: SyncHost> Session<'_, H> {
                 ..Default::default()
             };
             for peer in enroll {
-                match linked_enrollment(peer) {
+                match peer_enrollment(peer) {
                     Ok(enrollment) => changes.enroll.push(enrollment),
                     Err(error) => {
-                        eprintln!("sync: enroll linked device {}: {error}", peer.device_id);
+                        eprintln!("sync: enroll enrolled device {}: {error}", peer.device_id);
                     }
                 }
             }
@@ -337,11 +339,11 @@ impl<H: SyncHost> Session<'_, H> {
         }
     }
 
-    /// On the anchor, sequences the proposals linked devices sent through the hub with the
+    /// On the anchor, sequences the proposals enrolled devices sent through the hub with the
     /// anchor writer and answers each. A coordinator that handed the anchor over holds each in
     /// its outbox for the anchor's forward request. Without a writer, each is answered as not
     /// reaching the anchor; the sender keeps it in its outbox either way. Removal cutoffs cover
-    /// at least `covered`, the coordinator's last reported stored vector on a linked anchor.
+    /// at least `covered`, the coordinator's last reported stored vector on an enrolled anchor.
     #[cfg(desktop)]
     pub(super) async fn sequence_proposals(
         &self,

@@ -24,6 +24,8 @@ export class ProjectListInteractionController {
   startDateMenuTaskId = $state<string | null>(null);
   dueDateMenuTaskId = $state<string | null>(null);
   private expansion = $state<CollectionRowExpansion>({ collapsedIds: new Set(), openedIds: new Set() });
+  /** Groups of a non-section grouping that the person collapsed during this visit; groups start expanded. */
+  private collapsedGroupKeys = $state<ReadonlySet<string>>(new Set());
 
   constructor(private readonly context: ProjectListInteractionControllerContext) {}
 
@@ -34,6 +36,17 @@ export class ProjectListInteractionController {
 
   toggleTaskExpanded(task: ProjectTask, hasSubtasks: boolean): void {
     this.expansion = toggledCollectionRowExpansion(task.id, hasSubtasks, this.expansion);
+  }
+
+  /** Whether a group of a non-section grouping shows its tasks. */
+  groupExpanded(groupKey: string): boolean {
+    return !this.collapsedGroupKeys.has(groupKey);
+  }
+
+  toggleGroupExpanded(groupKey: string): void {
+    const next = new Set(this.collapsedGroupKeys);
+    if (!next.delete(groupKey)) next.add(groupKey);
+    this.collapsedGroupKeys = next;
   }
 
   private selectedIds(): Set<string> {

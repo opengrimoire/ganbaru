@@ -1,17 +1,20 @@
-//! Quick notes tables: tags (table 1) and notes (table 2).
+//! Quick notes tables: tags (table 1), notes (table 2), checklist items (table 3), and reminders
+//! (table 4).
 
 use ganbaru_sync_contracts::{GroupId, TableId};
 
 use crate::assets::AssetClass;
 
 use crate::domains::quick_notes::{
-    MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGES,
+    MAX_BACKGROUND_CHARS, MAX_BODY_CHARS, MAX_CONTENT_TYPE_CHARS, MAX_HEADING, MAX_IMAGE_BYTES,
+    MAX_IMAGE_DIMENSION, MAX_IMAGES, MAX_ITEM_CHARS, MAX_RECORDING_BYTES,
+    MAX_RECORDING_CONTENT_TYPE_CHARS, MAX_RECORDING_DURATION_MS, MAX_RECORDINGS, MAX_REMINDER_MS,
     MAX_RUNS, SHA256_HEX_CHARS,
 };
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DomainManifest, DomainTrigger, GroupSpec,
     GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder, OwnedTable,
-    Resolution, RowKeyRule, TableIdRange, TableSpec, TriggerPolicy, group_id,
+    ReferenceColumn, Resolution, RowKeyRule, TableIdRange, TableSpec, TriggerPolicy, group_id,
 };
 
 /// Domain name for Quick notes.
@@ -24,10 +27,16 @@ pub const ADAPTER: &str = "quick_notes";
 pub const TAGS_TABLE: TableId = TableId(1);
 /// `quick_notes`.
 pub const NOTES_TABLE: TableId = TableId(2);
+/// `quick_note_checklist_items`.
+pub const ITEMS_TABLE: TableId = TableId(3);
+/// `quick_note_reminders`.
+pub const REMINDERS_TABLE: TableId = TableId(4);
 /// Owned text runs of a note body.
 pub const RUNS_OWNED: &str = "quick_note_text_runs";
 /// Owned image references of a note.
 pub const IMAGES_OWNED: &str = "quick_note_images";
+/// Owned voice recording references of a note.
+pub const RECORDINGS_OWNED: &str = "quick_note_recordings";
 
 /// Tag field groups.
 pub mod tag_group {
@@ -43,6 +52,8 @@ pub mod tag_group {
     pub const UPDATED: GroupId = group_id(3);
     /// `color`.
     pub const COLOR: GroupId = group_id(4);
+    /// `background`, the design notes created in the tag start with.
+    pub const BACKGROUND: GroupId = group_id(5);
 }
 
 /// Note field groups.
@@ -67,6 +78,32 @@ pub mod note_group {
     pub const UPDATED: GroupId = group_id(7);
     /// Owned `quick_note_images`, references to content-addressed files in the vault.
     pub const IMAGES: GroupId = group_id(8);
+    /// `background`, the name of a design drawn behind the note.
+    pub const BACKGROUND: GroupId = group_id(9);
+    /// Owned `quick_note_recordings`, references to content-addressed audio files in the vault.
+    pub const RECORDINGS: GroupId = group_id(10);
+}
+
+/// Checklist item field groups.
+pub mod item_group {
+    use super::{GroupId, group_id};
+
+    /// `note_id`, the note the item belongs to.
+    pub const NOTE: GroupId = group_id(0);
+    /// `text`.
+    pub const TEXT: GroupId = group_id(1);
+    /// `checked`.
+    pub const CHECKED: GroupId = group_id(2);
+    /// `order_key`.
+    pub const ORDER: GroupId = group_id(3);
+}
+
+// Reminder field groups.
+pub mod reminder_group {
+    use super::{GroupId, group_id};
+
+    /// `note_id` and `remind_at_ms`, set once: changing a reminder's time replaces the row.
+    pub const REMINDER: GroupId = group_id(0);
 }
 
 const fn plain(
@@ -123,6 +160,13 @@ const COLOR: &[ColumnSpec] = &[ColumnSpec {
     name: "color",
     ty: ColumnType::Integer { min: 0, max: 31 },
 }];
+/// A background design name shared by tags and notes.
+const BACKGROUND: &[ColumnSpec] = &[ColumnSpec {
+    name: "background",
+    ty: ColumnType::OptionalText {
+        max_chars: MAX_BACKGROUND_CHARS,
+    },
+}];
 
 /// A style flag of a text run.
 const fn flag(name: &'static str) -> ColumnSpec {
@@ -132,7 +176,7 @@ const fn flag(name: &'static str) -> ColumnSpec {
     }
 }
 
-/// An image measure in `1..=max`.
+/// An image or recording measure in `1..=max`.
 const fn positive(name: &'static str, max: u32) -> ColumnSpec {
     ColumnSpec {
         name,
@@ -143,7 +187,7 @@ const fn positive(name: &'static str, max: u32) -> ColumnSpec {
     }
 }
 
-const TAG_GROUPS: [GroupSpec; 5] = [
+const TAG_GROUPS: [GroupSpec; 6] = [
     plain(
         tag_group::CREATED,
         "created",
@@ -165,9 +209,15 @@ const TAG_GROUPS: [GroupSpec; 5] = [
     plain(tag_group::ORDER, "order", MergeKind::Position, ORDER_KEY),
     plain(tag_group::UPDATED, "updated", MergeKind::Max, UPDATED_AT),
     plain(tag_group::COLOR, "color", MergeKind::Register, COLOR),
+    plain(
+        tag_group::BACKGROUND,
+        "background",
+        MergeKind::Register,
+        BACKGROUND,
+    ),
 ];
 
-const NOTE_GROUPS: [GroupSpec; 9] = [
+const NOTE_GROUPS: [GroupSpec; 11] = [
     plain(
         note_group::CREATED,
         "created",
@@ -204,6 +254,13 @@ const NOTE_GROUPS: [GroupSpec; 9] = [
                     flag("bold"),
                     flag("italic"),
                     flag("underline"),
+                    ColumnSpec {
+                        name: "heading",
+                        ty: ColumnType::Integer {
+                            min: 0,
+                            max: MAX_HEADING as i64,
+                        },
+                    },
                 ],
                 references: &[],
                 unique: &[],
@@ -294,6 +351,88 @@ const NOTE_GROUPS: [GroupSpec; 9] = [
         },
         true,
     ),
+    content(
+        note_group::BACKGROUND,
+        "background",
+        MergeKind::Register,
+        GroupStorage::Columns(BACKGROUND),
+        false,
+    ),
+    content(
+        note_group::RECORDINGS,
+        "recordings",
+        MergeKind::Register,
+        GroupStorage::Owned {
+            columns: &[],
+            tables: &[OwnedTable {
+                table: RECORDINGS_OWNED,
+                parent_column: "note_id",
+                order: OwnedOrder::Ordinal("sort_order"),
+                columns: &[
+                    ColumnSpec {
+                        name: "sha256",
+                        ty: ColumnType::Text {
+                            max_chars: SHA256_HEX_CHARS,
+                        },
+                    },
+                    ColumnSpec {
+                        name: "content_type",
+                        ty: ColumnType::Text {
+                            max_chars: MAX_RECORDING_CONTENT_TYPE_CHARS,
+                        },
+                    },
+                    positive("byte_size", MAX_RECORDING_BYTES),
+                    positive("duration_ms", MAX_RECORDING_DURATION_MS),
+                ],
+                references: &[],
+                unique: &[],
+                max_rows: MAX_RECORDINGS,
+                codec: OwnedCodec::Custom,
+                nested: &[],
+                bound: OwnedBound::Static,
+            }],
+        },
+        true,
+    ),
+];
+
+/// Items merge field by field, so a check on one device and an edit of the same item's text on
+/// another both survive, and concurrent edits of one item's text keep the latest write.
+const ITEM_GROUPS: [GroupSpec; 4] = [
+    GroupSpec {
+        references: &[ReferenceColumn {
+            column: "note_id",
+            table: NOTES_TABLE,
+            on_delete: OnDelete::Cascade,
+        }],
+        ..plain(
+            item_group::NOTE,
+            "note",
+            MergeKind::Immutable,
+            &[ColumnSpec {
+                name: "note_id",
+                ty: ColumnType::RowKey,
+            }],
+        )
+    },
+    plain(
+        item_group::TEXT,
+        "text",
+        MergeKind::Register,
+        &[ColumnSpec {
+            name: "text",
+            ty: ColumnType::Text {
+                max_chars: MAX_ITEM_CHARS,
+            },
+        }],
+    ),
+    plain(
+        item_group::CHECKED,
+        "checked",
+        MergeKind::Register,
+        &[flag("checked")],
+    ),
+    plain(item_group::ORDER, "order", MergeKind::Position, ORDER_KEY),
 ];
 
 /// `quick_note_tags`.
@@ -367,6 +506,77 @@ pub const NOTES: TableSpec = TableSpec {
     creator_bound: false,
 };
 
+/// `quick_note_checklist_items`.
+pub const ITEMS: TableSpec = TableSpec {
+    id: ITEMS_TABLE,
+    name: "quick_note_checklist_items",
+    key_column: "id",
+    groups: &ITEM_GROUPS,
+    local_columns: &[],
+    derived_columns: &[],
+    hook_columns: &[],
+    key_derived_columns: &[],
+    revision_column: None,
+    resolutions: &[],
+    redirects: false,
+    adapter: None,
+    triggers: &[
+        search_trigger("quick_note_checklist_items_search_delete"),
+        search_trigger("quick_note_checklist_items_search_insert"),
+        search_trigger("quick_note_checklist_items_search_update"),
+    ],
+    derived_key: None,
+    tree: None,
+    acyclic: None,
+    publish_when: None,
+    published_with: None,
+    key_parent: None,
+    owner: None,
+    holds_deletes: false,
+    key_rule: RowKeyRule::Any,
+    deletion: Deletion::Ordinary,
+    retained: None,
+    creator_bound: false,
+};
+
+/// A reminder is written once and never edited, so a change of time on one device and a removal
+/// on another cannot leave a reminder at a time nobody chose.
+const REMINDER_GROUPS: [GroupSpec; 1] = [GroupSpec {
+    references: &[ReferenceColumn {
+        column: "note_id",
+        table: NOTES_TABLE,
+        on_delete: OnDelete::Cascade,
+    }],
+    ..plain(
+        reminder_group::REMINDER,
+        "reminder",
+        MergeKind::Immutable,
+        &[
+            ColumnSpec {
+                name: "note_id",
+                ty: ColumnType::RowKey,
+            },
+            ColumnSpec {
+                name: "remind_at_ms",
+                ty: ColumnType::Integer {
+                    min: 1,
+                    max: MAX_REMINDER_MS,
+                },
+            },
+        ],
+    )
+}];
+
+/// `quick_note_reminders`, the times a note asks to be brought back, in Unix milliseconds.
+pub const REMINDERS: TableSpec = TableSpec {
+    id: REMINDERS_TABLE,
+    name: "quick_note_reminders",
+    key_column: "id",
+    groups: &REMINDER_GROUPS,
+    triggers: &[],
+    ..ITEMS
+};
+
 /// A full-text index trigger, which keeps `quick_notes_search_fts` in step with every write.
 const fn search_trigger(name: &'static str) -> DomainTrigger {
     DomainTrigger {
@@ -381,14 +591,19 @@ pub const IMAGES_CLASS: AssetClass = AssetClass {
     max_bytes: MAX_IMAGE_BYTES,
 };
 
+/// Audio files that note recording lists reference.
+pub const RECORDINGS_CLASS: AssetClass = AssetClass {
+    name: "quick-notes/recordings",
+    max_bytes: MAX_RECORDING_BYTES,
+};
+
 /// The Quick notes domain.
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange { first: 1, last: 15 },
-    tables: &[TAGS, NOTES],
-    derived: &["quick_notes_search_fts"],
+    tables: &[TAGS, NOTES, ITEMS, REMINDERS],
+    derived: &["quick_notes_search_fts", "quick_notes_search_rows"],
     local: &[],
     engine: &[],
-    unconverted: &[],
-    assets: &[IMAGES_CLASS],
+    assets: &[IMAGES_CLASS, RECORDINGS_CLASS],
 };

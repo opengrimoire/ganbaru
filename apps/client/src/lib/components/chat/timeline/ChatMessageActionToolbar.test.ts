@@ -14,7 +14,6 @@ vi.mock("$lib/api/chat/provenance", () => ({ loadChatMessageProvenance }));
 const ORGANIZATIONAL_TARGET: ChatMessageActionTarget = {
   kind: "organizational",
   sourceId: "item-1",
-  reactionKey: "organization:item-1",
   copyText: "Posted message",
 };
 
@@ -178,14 +177,13 @@ describe("ChatMessageActionToolbar", () => {
     const actionTarget: ChatMessageActionTarget = {
       kind: "execution",
       sourceId: "answer-1",
-      reactionKey: "timeline:answer-1",
       copyText: "Completed answer",
     };
     target = document.createElement("div");
     document.body.append(target);
     component = mount(ChatMessageActionToolbar, {
       target,
-      props: { target: actionTarget, visible: true },
+      props: { target: actionTarget, visible: true, onReact: vi.fn() },
     });
 
     const actions = [...target.querySelectorAll<HTMLButtonElement>("button")];
@@ -204,6 +202,13 @@ describe("ChatMessageActionToolbar", () => {
       expect(actions[1]?.getAttribute("title")).toBe("Copied");
       expect(actions[1]?.querySelector(".lucide-check")).not.toBeNull();
     });
+  });
+
+  it("leaves out the reaction button when the message cannot take reactions", () => {
+    mountToolbar(ORGANIZATIONAL_TARGET);
+
+    expect(target?.querySelector("button[aria-label='Add reaction']")).toBeNull();
+    expect(target?.querySelector("button[aria-label='Copy']")).not.toBeNull();
   });
 
   it("renders custom actions in the given order with tooltips and keeps a disabled one inert", () => {

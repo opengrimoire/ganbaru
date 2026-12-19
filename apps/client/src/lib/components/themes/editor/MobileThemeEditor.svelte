@@ -116,7 +116,7 @@
 {#if editing}
   <div
     bind:this={panel}
-    class="mobile-theme-editor fixed z-85 flex flex-col overflow-hidden bg-background text-foreground outline-none"
+    class="mobile-theme-editor keyboard-skirt fixed z-85 flex flex-col overflow-hidden bg-background text-foreground outline-none"
     style="left: var(--visual-viewport-offset-left); top: var(--visual-viewport-offset-top); width: var(--visual-viewport-width); height: var(--visual-viewport-height); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
     data-app-shortcuts="ignore"
     role="dialog"

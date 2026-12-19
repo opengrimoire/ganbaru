@@ -9,15 +9,16 @@ use super::wire::{
     forked_from_wire, hash_from_wire, hash_to_wire, ops_from_wire, ops_to_wire, proposed_from_wire,
     vector_from_wire, vector_to_wire, writer_from_wire,
 };
-use ganbaru_handoff::protocol::{
-    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, SYNC_PAGE_BYTES, SyncProbe,
-    SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal, encode_sync_proposal,
-};
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
 };
 use ganbaru_sync_contracts::{
     Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MAX_SYNC_HASHES, MemberEndpoint, PROTOCOL_VERSION, PeerBuild, SYNC_PAGE_BYTES,
+    SyncProbe, SyncRefusal, SyncRefusalCode, SyncSettledProposal, decode_sync_proposal,
+    encode_sync_proposal, sync_proposal_is_newer,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,11 +89,13 @@ pub struct Exchanged {
     pub members: Vec<MemberEndpoint>,
     /// What record exchange moved ahead of the operation lanes, when it ran.
     pub records: Option<RecordsExchanged>,
+    /// The build the hub reported running, when it reported one.
+    pub peer_build: Option<PeerBuild>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exchange {
-    Done(Exchanged),
+    Done(Box<Exchanged>),
     /// A fork of this installation's writer that the hub showed signed proof of.
     Fork(ForkPoint),
     /// The hub claims a fork of this device's writer and shows no signed operation for it.
@@ -122,6 +125,8 @@ pub struct ClientSession<'a, T: SyncTransport> {
     /// The record exchange with this peer that runs ahead of the operation lanes; without it
     /// only the operation lanes run.
     pub records: Option<RecordLink<'a>>,
+    /// The build this device runs, reported in the hello on the own vault only.
+    pub build: Option<&'a PeerBuild>,
 }
 
 impl<T: SyncTransport> ClientSession<'_, T> {
@@ -171,12 +176,12 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             .as_ref()
             .is_some_and(|records| records.backstop.is_some())
         {
-            return Ok(Exchange::Done(Exchanged {
+            return Ok(Exchange::Done(Box::new(Exchanged {
                 known: self.stored().await?,
                 problem: Some(SyncError::AuthorizationStorageFull.to_string()),
                 records,
                 ..Exchanged::default()
-            }));
+            })));
         }
         let mut exchanged = match self.exchange_ops().await? {
             Exchange::Done(exchanged) => exchanged,
@@ -231,11 +236,12 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             listening: self
                 .listening
                 .iter()
-                .take(ganbaru_handoff::protocol::MAX_COORDINATOR_ENDPOINTS)
+                .take(ganbaru_sync_network::protocol::MAX_COORDINATOR_ENDPOINTS)
                 .cloned()
                 .collect(),
+            build: self.build.cloned(),
         };
-        let (stored, probe_hash, stable, bootstrap_required, forked, members) = answer(
+        let (stored, probe_hash, stable, bootstrap_required, forked, members, peer_build) = answer(
             self.transport.request(hello).await?,
             "SyncState",
             |response| match response {
@@ -246,6 +252,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
                     bootstrap_required,
                     forked,
                     members,
+                    build,
                     ..
                 } => Some((
                     stored,
@@ -254,6 +261,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
                     bootstrap_required,
                     forked,
                     members,
+                    build,
                 )),
                 _ => None,
             },
@@ -283,6 +291,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
             bootstrap_required,
             confirmed,
             members,
+            peer_build,
             ..Exchanged::default()
         };
         let pushed = self.push(&mut hub, &mut exchanged).await?;
@@ -297,7 +306,7 @@ impl<T: SyncTransport> ClientSession<'_, T> {
         }
         self.share_evidence(&hub_forked, &mut exchanged).await?;
         exchanged.known = self.stored().await?;
-        Ok(Exchange::Done(exchanged))
+        Ok(Exchange::Done(Box::new(exchanged)))
     }
 
     async fn push(
@@ -983,7 +992,8 @@ pub async fn replay_outbox<T: SyncTransport>(
     for proposal in outbox.pending() {
         let outcome = propose(transport, ids, &proposal).await?;
         sequenced += usize::from(outcome.is_ok());
-        if answered_by_anchor {
+        // Waiting for an update never ends a proposal, so a hub may report it.
+        if answered_by_anchor || outcome == Err(ProposalRejection::NewerEntry) {
             outbox.settle(&proposal.hash(), outcome)?;
         }
     }
@@ -1050,8 +1060,10 @@ pub async fn forward<T: SyncTransport>(
             _ => None,
         },
     )?;
+    // A proposal a newer build encoded waits on the hub until this anchor updates.
     proposals
         .iter()
+        .filter(|proposal| !sync_proposal_is_newer(proposal))
         .map(|proposal| decode_sync_proposal(proposal))
         .collect()
 }

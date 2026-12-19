@@ -57,6 +57,12 @@ const ANOTHER_PERSON: Denial = "row of another person";
 const INVALID: Denial = "invalid restatement";
 /// A row that names an unrestatable row, which receivers could not place.
 const NAMES_EXCLUDED: Denial = "names an unrestatable row";
+/// A row of a derived-key table whose existence group records a removal, which the baseline may
+/// not restate for any other reason. It holds nothing anyone sees, so leaving it on the devices
+/// that held it loses nothing: a share is not refused for it and no recovery entry names it.
+/// Such a row is never tombstoned, so without this an entry removed long before the share, such
+/// as a task person naming an agent only its person resolves, would refuse the share forever.
+pub(crate) const REMOVED_MEMBER: Denial = "removed set member";
 
 /// A row a share would move into a shared space that its baseline may not restate, and why.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -225,6 +231,26 @@ async fn base_versions(
     Ok(base)
 }
 
+/// Whether row `key` of `table` is a derived-key row whose winning base existence version, as
+/// [`base_versions`] reads it outside `home`, records a removal, so it names a member of a set
+/// that no longer holds it.
+async fn removed_member(
+    engine: &Engine,
+    conn: &mut SqliteConnection,
+    home: Option<SpaceId>,
+    table: TableId,
+    key: &str,
+) -> SyncResult<bool> {
+    let table = table_spec(engine, table_param(table))?;
+    let Some(exists) = table.exists_group() else {
+        return Ok(false);
+    };
+    let base = base_versions(engine, conn, home, table.id, key).await?;
+    Ok(merge::winners(engine, table, &base)
+        .get(&exists.id)
+        .is_some_and(|version| merge::is_removal(Some(&version.value))))
+}
+
 /// The Create that restates row `key` of `table` with the winning base version of every group,
 /// or why `founder` may not seal it: the table's rows belong to devices, or a base writer of a
 /// group fixed at creation, or of a recorded creation, is not a device of the founder.
@@ -350,7 +376,8 @@ async fn judge_rows(
     }
     planned.sort_by_key(|(position, _)| *position);
     let changes: Vec<Change> = planned.into_iter().map(|(_, change)| change).collect();
-    let judge = Judge::owner(space, *founder);
+    let judge = Judge::owner(space, *founder)
+        .with_ancestors(crate::scope::shared_ancestors(conn, space).await?);
     let mut restated = Vec::with_capacity(changes.len());
     for change in &changes {
         let row = (change.table, change.row.as_str().to_string());
@@ -392,6 +419,11 @@ async fn judge_rows(
     }
     for change in restated {
         verdicts.insert((change.table, change.row.as_str().to_string()), None);
+    }
+    for ((table, key), reason) in &mut verdicts {
+        if reason.is_some() && removed_member(engine, conn, home, *table, key).await? {
+            *reason = Some(REMOVED_MEMBER);
+        }
     }
     Ok(verdicts)
 }
@@ -819,6 +851,8 @@ impl Engine {
 
     /// The rows a share of `root` out of `parent` by `sharer` would move that its baseline could
     /// not restate, ordered by table and key, see [`Self::check_shareable`].
+    ///
+    /// A removed set member the baseline leaves out is not listed, see [`REMOVED_MEMBER`].
     pub async fn unrestatable_rows(
         &self,
         conn: &mut SqliteConnection,
@@ -832,11 +866,13 @@ impl Engine {
         Ok(verdicts
             .into_iter()
             .filter_map(|((table, row_key), reason)| {
-                reason.map(|reason| UnrestatableRow {
-                    table,
-                    row_key,
-                    reason: reason.to_string(),
-                })
+                reason
+                    .filter(|reason| *reason != REMOVED_MEMBER)
+                    .map(|reason| UnrestatableRow {
+                        table,
+                        row_key,
+                        reason: reason.to_string(),
+                    })
             })
             .collect())
     }

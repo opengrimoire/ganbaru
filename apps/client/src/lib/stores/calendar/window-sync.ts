@@ -1,5 +1,6 @@
 import { listenSyncApplied } from "$lib/api/sync";
 import { listenForCalendarSyncChanges, touchesCalendar } from "$lib/calendar/sync-events";
+import { coalesceRefresh } from "$lib/sync/refresh-coalescer";
 import {
   createWindowSyncEnvelope,
   isForeignWindowSyncEnvelope,
@@ -31,7 +32,7 @@ export function publishCalendarWindowSync(): void {
   ).catch((err) => console.warn("calendar window sync failed", err));
 }
 
-/** Reloads this window after another window or a linked device changes Calendar rows. */
+/** Reloads this window after another window or an enrolled device changes Calendar rows. */
 export function initCalendarWindowSync(reloadCurrentWindow: () => Promise<void>): void {
   if (calendarSyncInitialized) return;
   calendarSyncInitialized = true;
@@ -46,8 +47,12 @@ export function initCalendarWindowSync(reloadCurrentWindow: () => Promise<void>)
     if (!isForeignWindowSyncEnvelope(envelope)) return;
     reload();
   }).catch((err) => console.warn("calendar window sync listener failed", err));
+  // A catch-up applies a burst of notices; the first reloads at once and the rest fold into one more reload.
+  const reloadReplicated = coalesceRefresh(reloadCurrentWindow, (err) => {
+    console.warn("calendar window sync reload failed", err);
+  });
   listenSyncApplied((tables) => {
-    if (touchesCalendar(tables)) reload();
+    if (touchesCalendar(tables)) reloadReplicated();
   }).catch((err) => console.warn("calendar sync notice listener failed", err));
   listenForCalendarSyncChanges(reload)
     .catch((err) => console.warn("calendar listener for changes made outside it failed", err));

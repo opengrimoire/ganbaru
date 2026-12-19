@@ -3,7 +3,7 @@
 
 use crate::chat::channels::chat_pool;
 use crate::sync::chat_live::{ChatLiveRequest, read_chat_live};
-use crate::vault::handoff::protocol::{CHAT_LIVE_NOT_HERE_CODE, ControlMessage};
+use crate::sync::lan::protocol::{CHAT_LIVE_NOT_HERE_CODE, ControlMessage};
 use ganbaru_chat_contracts::models::{ChatError, ChatErrorCode, ChatLiveExecutionRead, ChatResult};
 use serde::Serialize;
 

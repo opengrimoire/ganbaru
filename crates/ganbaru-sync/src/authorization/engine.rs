@@ -23,11 +23,14 @@ use crate::{Engine, LocalWriter, SpaceContext, SpaceKeyHolder, exclusion, local,
 
 #[cfg(doc)]
 use super::ContestAction;
-use super::selection::{handover_point, kit_point, select_for_sequencing};
+use super::selection::{
+    ChildAnchorProof, child_anchor_proof, handover_point, kit_point, select_for_sequencing,
+};
 use super::{
-    AuthState, AuthorizationView, ContestEntry, EpochKeys, HandoverPoint, OWNER_CAPABILITIES,
-    PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
-    names_derived_anchor, rederive, refuse_legacy, select, stored_space_keys, write_space_keys,
+    AuthState, AuthorizationView, ChannelAdmins, ContestEntry, EpochKeys, HandoverPoint,
+    OWNER_CAPABILITIES, PersonAccessView, Signer, StoredSpaceKey, UnenrolledDeadline, load_charter,
+    names_derived_anchor, rederive, refuse_unreadable_writers, select, stored_space_keys,
+    write_space_keys,
 };
 
 /// Person entries one [`Engine::mirror_inherited`] pass sequences into an inheriting child.
@@ -226,7 +229,7 @@ pub(crate) async fn record_charter(
         .bind(space.as_bytes().as_slice())
         .execute(&mut *conn)
         .await?;
-    refuse_legacy(conn, space).await?;
+    refuse_unreadable_writers(conn, space).await?;
     rederive(conn, space).await?;
     Ok(())
 }
@@ -303,6 +306,27 @@ impl Engine {
         Ok(select(conn, ctx.space)
             .await?
             .and_then(|selection| selection.state.parent_link().cloned()))
+    }
+
+    /// The admins of a Chat channel space and who takes its anchor once its owner left the
+    /// parent, as the selected chains leave them; `None` without a charter or for any other
+    /// space.
+    pub async fn channel_admins(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Option<ChannelAdmins>> {
+        log::ensure_space(conn, ctx.space).await?;
+        let Some(selection) = select(conn, ctx.space).await? else {
+            return Ok(None);
+        };
+        let parent = match effective_parent(conn, ctx.space).await? {
+            Some(parent) => select(conn, parent).await?,
+            None => None,
+        };
+        Ok(selection
+            .state
+            .channel_admins(parent.as_ref().map(|parent| &parent.state)))
     }
 
     /// What `person` holds in the space and which of their devices are enrolled, as the
@@ -397,15 +421,15 @@ impl Engine {
         selected_proposal_position(conn, ctx.space, proposal_hash).await
     }
 
-    /// Fails with [`SyncError::ResetRequired`] when the space holds sync state from before the
-    /// authorization log, which this build does not read.
-    pub async fn refuse_legacy_state(
+    /// Fails with [`SyncError::ResetRequired`] when the space holds a writer certificate in a
+    /// format this build cannot read.
+    pub async fn refuse_unreadable_writers(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
     ) -> SyncResult<()> {
         log::ensure_space(conn, ctx.space).await?;
-        refuse_legacy(conn, ctx.space).await
+        refuse_unreadable_writers(conn, ctx.space).await
     }
 
     /// Orders an admin-signed proposal as the next revision and seals it in the local writer's
@@ -437,7 +461,7 @@ impl Engine {
     }
 
     /// [`Self::sequence_proposal`] on an anchor that may store less than other replicas, such
-    /// as a linked anchor that quarantined a device: a removal's cutoff of each writer is at
+    /// as an enrolled anchor that quarantined a device: a removal's cutoff of each writer is at
     /// least what `covered` holds, the stored vector the coordinator last reported, so
     /// operations the coordinator and members already applied do not become late changes.
     #[allow(clippy::too_many_arguments)]
@@ -1075,6 +1099,18 @@ impl Engine {
         handover_point(conn, ctx.space, signer, target).await
     }
 
+    /// The proof that the selected epoch of the member child space `ctx` hands its anchor to
+    /// the device it names, which that device places in the parent's log, see
+    /// [`ChildAnchorProof`]. `None` while the founding device anchors the child.
+    pub async fn child_anchor_proof(
+        &self,
+        conn: &mut SqliteConnection,
+        ctx: &SpaceContext,
+    ) -> SyncResult<Option<ChildAnchorProof>> {
+        log::ensure_space(conn, ctx.space).await?;
+        child_anchor_proof(conn, ctx.space).await
+    }
+
     /// The kit point at `entry` for a handover the kit key `signer` signs for the desktop
     /// `target`, when `entry` is one of the kit points, see [`ContestAction::UseKit`]. `None`
     /// without a charter or when `entry` is not a kit point.
@@ -1131,6 +1167,9 @@ impl Engine {
         writer: &mut LocalWriter<'_>,
         now_ms: u64,
     ) -> SyncResult<Result<u64, ProposalRejection>> {
+        // A claim is sequenced as the child anchor it carries, once its proof verifies.
+        let claim = proposal.proposal.entry.claimed().map(|_| proposal);
+        let proposal = proposal.sequenced();
         let mut tx = conn.begin().await?;
         log::ensure_space(&mut tx, ctx.space).await?;
         if let Some(revision) =
@@ -1220,9 +1259,17 @@ impl Engine {
                         }
                     }
                     Entry::RecoveryKey(_) | Entry::ServerConfig(_) => Sequencing::Empty,
-                    Entry::ChildSpace(_) | Entry::ScopeBind(_) => {
+                    Entry::ChildSpace(_) | Entry::MemberChild(_) | Entry::ScopeBind(_) => {
+                        let founder = match entry {
+                            Entry::MemberChild(_) => match state.bind_founder(&proposal.proposal) {
+                                Some(founder) => Some(founder.person),
+                                None => return Ok(Err(ProposalRejection::UnknownDevice)),
+                            },
+                            _ => None,
+                        };
                         if let Some(rejection) =
-                            crate::bind::refusal(self, &mut tx, ctx.space, entry).await?
+                            crate::bind::refusal(self, &mut tx, ctx.space, entry, founder.as_ref())
+                                .await?
                         {
                             return Ok(Err(rejection));
                         }
@@ -1332,6 +1379,18 @@ impl Engine {
                         }
                     }
                     Entry::SpaceClose => Sequencing::Empty,
+                    Entry::ChildAnchor(_) => {
+                        let Some(claim) = claim else {
+                            return Ok(Err(ProposalRejection::NotPermitted));
+                        };
+                        if let Err(rejection) =
+                            crate::authorization::verify_child_anchor_claim(&state, claim)
+                        {
+                            return Ok(Err(rejection));
+                        }
+                        Sequencing::Empty
+                    }
+                    Entry::ChildAnchorClaim(_) => return Ok(Err(ProposalRejection::Malformed)),
                     Entry::SpaceParent(link) => {
                         if let Some(rejection) =
                             parent_refusal(&mut tx, ctx.space, &state, link).await?
@@ -1340,9 +1399,9 @@ impl Engine {
                         }
                         Sequencing::Empty
                     }
-                    Entry::Handover(_) | Entry::Unknown { .. } => {
-                        return Ok(Err(ProposalRejection::UnsupportedEntry));
-                    }
+                    Entry::Handover(_) => return Ok(Err(ProposalRejection::UnsupportedEntry)),
+                    // A kind a newer build added waits for this anchor to update.
+                    Entry::Unknown { .. } => return Ok(Err(ProposalRejection::NewerEntry)),
                 };
                 AuthorizationRecord {
                     epoch: state.epoch,
@@ -1583,6 +1642,25 @@ async fn parent_refusal(
     Ok(Some(ProposalRejection::NotPermitted))
 }
 
+/// Whether `space` is a Chat channel space whose owner left its parent, so its admins take the
+/// anchor and the owner's devices no longer hold its authority.
+pub(crate) async fn orphaned_channel(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+) -> SyncResult<bool> {
+    let Some(selection) = select(conn, space).await? else {
+        return Ok(false);
+    };
+    let parent = match effective_parent(conn, space).await? {
+        Some(parent) => select(conn, parent).await?,
+        None => None,
+    };
+    Ok(selection
+        .state
+        .channel_admins(parent.as_ref().map(|parent| &parent.state))
+        .is_some_and(|admins| admins.orphaned))
+}
+
 /// The space `space` follows: the parent its space parent entry named, else the parent this
 /// replica recorded for it; `None` for the personal space or a space recorded without one.
 async fn effective_parent(
@@ -1607,7 +1685,9 @@ async fn effective_parent(
 
 /// Whether the parent of the shared space `space` vouches for a person device `certificate`.
 /// A device of the owner must be held live with the certified keys by the anchor's replica of
-/// the parent, which waits with [`ProposalRejection::CatchingUp`] while that replica is absent.
+/// the parent, which waits with [`ProposalRejection::CatchingUp`] while that replica is absent;
+/// in a space transferred to its owner from the person who founded it, whose parent the anchor
+/// need not hold, the owner's personal log on the anchor vouches instead.
 /// A device of anyone else that the parent names, as a child enrollment by a parent member
 /// does, must be held there just as strictly, so a device the parent removed or names with
 /// other keys never enters a child; a device the parent never named answers only to the
@@ -1643,11 +1723,19 @@ async fn parent_vouches(
         }
     }
     let Some(parent) = select(conn, parent).await? else {
-        return Ok(if owner {
-            Err(ProposalRejection::CatchingUp)
-        } else {
-            Ok(())
-        });
+        if !owner {
+            return Ok(Ok(()));
+        }
+        // A space another person founded came to its owner by transfer, and the anchor, a
+        // desktop of the owner, holds the owner's personal log rather than the founder's.
+        if charter.charter.founder != *state.owner()
+            && let Some(personal) = crate::scope::personal_space(conn).await?
+            && let Some(personal) = select(conn, personal).await?
+            && personal.state.owner() == state.owner()
+        {
+            return Ok(personal.state.vouches_for(certificate));
+        }
+        return Ok(Err(ProposalRejection::CatchingUp));
     };
     if owner || parent.state.names_device(&certificate.device_id) {
         return Ok(parent.state.vouches_for(certificate));

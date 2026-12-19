@@ -104,7 +104,6 @@ pub struct ProviderUsageLimitsObservation {
     pub observed_at: UtcTimestamp,
     /// When a report last read the usage numbers `status` holds, which a later report without
     /// numbers keeps; `None` when no report read them.
-    #[serde(default)]
     pub usage_read_at: Option<UtcTimestamp>,
     pub status: RateLimitStatusEvent,
 }
@@ -154,7 +153,6 @@ pub struct ChatDeviceScope {
     pub preview_data_stores: BTreeMap<ProjectWorkingFolderId, String>,
     /// Quiet windows during which this device holds repeating messages. They never sync:
     /// quiet hours describe one device's place in a person's day.
-    #[serde(default)]
     pub quiet_periods: QuietPeriodPreferences,
     /// Schedule proposals this device dismissed, keyed by proposal item ID, with when. A
     /// proposal is a transient suggestion, so dismissing it stays on this device.
@@ -333,6 +331,22 @@ pub fn read_active_device_scope<R: Runtime>(
         .unwrap_or_default())
 }
 
+/// The quiet windows of this device for the active vault of the app config directory
+/// `config_dir`, read without a Tauri runtime, as a background pass does.
+#[cfg(any(mobile, test))]
+pub(crate) fn quiet_periods_in(
+    config_dir: &std::path::Path,
+) -> Result<QuietPeriodPreferences, String> {
+    let vault_id = crate::vault::active_vault_id_in(config_dir)?;
+    let device_id = crate::vault::ensure_device_id_in(config_dir)?;
+    let state = crate::vault::read_app_state_in(config_dir)?;
+    Ok(state
+        .chat
+        .scope(&vault_id, &device_id)
+        .map(|scope| scope.quiet_periods.clone())
+        .unwrap_or_default())
+}
+
 pub fn update_active_device_scope<R: Runtime, T>(
     app: &tauri::AppHandle<R>,
     update: impl FnOnce(&mut ChatDeviceScope) -> Result<T, String>,
@@ -345,7 +359,7 @@ pub fn update_active_device_scope<R: Runtime, T>(
         }
         update(state.chat.scope_mut(&vault_id, &device_id))
     })?;
-    // Probes, catalogs, and plan limits land in the device state, so linked devices hear of them.
+    // Probes, catalogs, and plan limits land in the device state, so enrolled devices hear of them.
     #[cfg(desktop)]
     crate::chat::provider_status::wake(app);
     Ok(updated)

@@ -18,7 +18,6 @@ import type { NotesDateMentionRichText, NotesRichText } from "$lib/notes/types";
 import NotesRichTextInline from "./NotesRichTextInline.svelte";
 
 const PROJECT_ID = "33333333-3333-4333-8333-333333333333";
-const PROJECT_EMOJI = "\u{1F34E}";
 const GROUP_ID = "44444444-4444-4444-8444-444444444444";
 const PERSON_ID = "55555555-5555-4555-8555-555555555555";
 
@@ -26,12 +25,13 @@ vi.mock("$lib/stores/projects.svelte", () => {
   const getProjects = () => ({
     customEmojis: [],
     projectById: (id: string) => (id === PROJECT_ID
-      ? { id, groupId: GROUP_ID, name: "Eating plan", icon: `emoji:${PROJECT_EMOJI}` }
+      ? { id, groupId: GROUP_ID, name: "Eating plan", color: 4 }
       : undefined),
     groupById: (id: string | undefined) => (id === GROUP_ID ? { id, name: "Health" } : undefined),
     taskById: () => undefined,
     selectProject: async () => undefined,
     showProjectView: () => undefined,
+    openTask: async () => undefined,
   });
   return { getProjects, useProjects: getProjects, getProjectsStore: getProjects };
 });
@@ -99,12 +99,12 @@ function previewParts(card: HTMLElement): { route: string | undefined; title: st
 }
 
 describe("rich-text object mention rendering", () => {
-  it("shows a project's own icon without adding it to the editable text", () => {
+  it("shows a project's initial without adding it to the editable text", () => {
     const root = editableRoot([createLocalObjectMentionRichText("project", PROJECT_ID, "Eating plan")]);
     const chip = root.querySelector("[data-notes-mention-chip]");
     expect(chip?.getAttribute("data-notes-mention-type")).toBe("project");
     expect(chip?.getAttribute("role")).toBe("link");
-    expect(chip?.querySelector("[data-notes-editor-sentinel='decoration']")?.textContent).toContain(PROJECT_EMOJI);
+    expect(chip?.querySelector("[data-notes-editor-sentinel='decoration']")?.textContent).toBe("E");
     expect(notesPlainTextFromEditableRoot(root)).toBe("Eating plan");
   });
 

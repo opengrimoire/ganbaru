@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { carryWelcomeTour, completeWelcomeTour, markWelcomeTourPending, welcomeTourPending } from "./welcome-tour";
+import { adoptPendingWelcomeTour, carryWelcomeTour, completeWelcomeTour, markWelcomeTourPending, welcomeTourPending } from "./welcome-tour";
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -7,6 +7,8 @@ function memoryStorage() {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value); },
     removeItem: (key: string) => { values.delete(key); },
+    get length() { return values.size; },
+    key: (index: number) => [...values.keys()][index] ?? null,
   };
 }
 
@@ -28,12 +30,12 @@ describe("welcome tour state", () => {
     expect(welcomeTourPending(storage, "vault-b")).toBe(true);
   });
 
-  it("moves a pending tour to the vault a linked copy put in place of the one setup opened", () => {
+  it("moves a pending tour to the vault a synced copy put in place of the one setup opened", () => {
     const storage = memoryStorage();
     markWelcomeTourPending(storage, "starter");
-    carryWelcomeTour(storage, "starter", "linked");
+    carryWelcomeTour(storage, "starter", "synced");
     expect(welcomeTourPending(storage, "starter")).toBe(false);
-    expect(welcomeTourPending(storage, "linked")).toBe(true);
+    expect(welcomeTourPending(storage, "synced")).toBe(true);
   });
 
   it("leaves the tour alone when the vault stayed the same or had no pending tour", () => {
@@ -43,6 +45,25 @@ describe("welcome tour state", () => {
     expect(welcomeTourPending(storage, "vault-a")).toBe(true);
     carryWelcomeTour(storage, "vault-b", "vault-c");
     expect(welcomeTourPending(storage, "vault-c")).toBe(false);
+  });
+
+  it("adopts a tour pending for a replaced vault after the app reloads with the synced copy", () => {
+    const storage = memoryStorage();
+    markWelcomeTourPending(storage, "starter");
+    storage.setItem("unrelated", "pending");
+    adoptPendingWelcomeTour(storage, "synced");
+    expect(welcomeTourPending(storage, "synced")).toBe(true);
+    expect(welcomeTourPending(storage, "starter")).toBe(false);
+    expect(storage.getItem("unrelated")).toBe("pending");
+  });
+
+  it("adopts nothing when no other vault has a pending tour", () => {
+    const storage = memoryStorage();
+    markWelcomeTourPending(storage, "active");
+    adoptPendingWelcomeTour(storage, "active");
+    expect(welcomeTourPending(storage, "active")).toBe(true);
+    adoptPendingWelcomeTour(memoryStorage(), "other");
+    adoptPendingWelcomeTour(undefined, "other");
   });
 
   it("skips the tour when storage is missing or refuses access", () => {

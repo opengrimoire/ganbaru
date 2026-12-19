@@ -285,24 +285,24 @@ fn the_key_store_forgets_a_saved_recovery_kit_until_the_next_charter() {
 }
 
 /// A vault without a sync space forgets its saved kit only when the vault database keeps the
-/// kit's keys for the charter its first link founds.
+/// kit's keys for the charter its first enrollment founds.
 #[test]
-fn an_unlinked_vault_forgets_only_the_recovery_kit_it_keeps() {
-    let directory = TestDirectory::new("recovery-kit-unlinked");
+fn an_unsynced_vault_forgets_only_the_recovery_kit_it_keeps() {
+    let directory = TestDirectory::new("recovery-kit-unsynced");
     let keys = directory.keys();
     let created = authority::create_recovery_seed(&keys, VAULT_ID).expect("create kit");
     let public = created.public_keys().expect("kit keys");
     let other = hub_recovery_seed().public_keys().expect("other kit keys");
     assert!(
-        authority::forget_unlinked_recovery_seed(&keys, VAULT_ID, None).is_err(),
+        authority::forget_unsynced_recovery_seed(&keys, VAULT_ID, None).is_err(),
         "a kit the vault does not keep stays"
     );
     assert!(
-        authority::forget_unlinked_recovery_seed(&keys, VAULT_ID, Some(other)).is_err(),
+        authority::forget_unsynced_recovery_seed(&keys, VAULT_ID, Some(other)).is_err(),
         "a replaced kit stays until the vault keeps it"
     );
     assert_eq!(pending_code(&keys), Some(created.kit_code()));
-    authority::forget_unlinked_recovery_seed(&keys, VAULT_ID, Some(public)).expect("forget");
+    authority::forget_unsynced_recovery_seed(&keys, VAULT_ID, Some(public)).expect("forget");
     assert_eq!(pending_code(&keys), None);
     let founding =
         authority::ensure_anchor_keys(&keys, VAULT_ID, &SpaceId::personal(VAULT_ID), Some(public))
@@ -1273,7 +1273,7 @@ fn rotate_with(
 }
 
 /// A hub and a laptop desktop that pulled its log, as [`founded_space`] builds them.
-async fn linked_space(label: &str) -> (Replica, Replica) {
+async fn enrolled_space(label: &str) -> (Replica, Replica) {
     let (hub_replica, mut laptop, _hub_encryption, laptop_keys) = founded_space(label).await;
     laptop
         .exchange(&forwarding_hub(&hub_replica), &laptop_ids())
@@ -1287,7 +1287,7 @@ async fn linked_space(label: &str) -> (Replica, Replica) {
 #[test]
 fn rotate_recovery_kit_retires_the_old_code() {
     block_on(async {
-        let (mut hub_replica, mut laptop) = linked_space("rotate-kit").await;
+        let (mut hub_replica, mut laptop) = enrolled_space("rotate-kit").await;
         let old_code = hub_recovery_seed().kit_code();
         let charter = hub_replica.charter().await;
         let space = hub_replica.ctx.space;
@@ -1372,7 +1372,7 @@ fn rotate_recovery_kit_retires_the_old_code() {
 #[test]
 fn rotate_recovery_kit_refuses_a_code_that_is_not_the_lineage_key() {
     block_on(async {
-        let (mut hub_replica, laptop) = linked_space("rotate-installed").await;
+        let (mut hub_replica, laptop) = enrolled_space("rotate-installed").await;
         let space = hub_replica.ctx.space;
 
         // The anchor installs a recovery key, which never takes the kit lineage.
@@ -1420,7 +1420,7 @@ fn rotate_recovery_kit_refuses_a_code_that_is_not_the_lineage_key() {
 #[test]
 fn log_names_kit_follows_a_rotation() {
     block_on(async {
-        let (mut hub_replica, laptop) = linked_space("names-kit-rotation").await;
+        let (mut hub_replica, laptop) = enrolled_space("names-kit-rotation").await;
         let old_code = hub_recovery_seed().kit_code();
         let old_kit = authority::kit_public_keys(&old_code).expect("old kit keys");
         assert!(authority::log_names_kit(
@@ -1455,7 +1455,7 @@ fn log_names_kit_follows_a_rotation() {
 #[test]
 fn rotate_recovery_kit_racing_rotations_never_mix_two_kits() {
     block_on(async {
-        let (mut hub_replica, laptop) = linked_space("rotate-race").await;
+        let (mut hub_replica, laptop) = enrolled_space("rotate-race").await;
         let old_code = hub_recovery_seed().kit_code();
         let view = view_of(&hub_replica).await;
 

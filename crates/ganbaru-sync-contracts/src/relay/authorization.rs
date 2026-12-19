@@ -6,8 +6,8 @@
 //! what they open through the record store, whose chain verification selects the log.
 
 use super::{
-    RELAY_NONCE_BYTES, RelayError, check_epoch, open_payload, random_nonce, read_version,
-    seal_payload,
+    RELAY_NONCE_BYTES, RelayError, byte_window, check_epoch, open_payload, random_nonce,
+    read_version, seal_payload,
 };
 use crate::bounds::MAX_OPERATION_BYTES;
 use crate::codec::{CodecError, Reader, Writer};
@@ -98,7 +98,11 @@ impl RelayAuthorizationHeader {
         if reader.take(RELAY_AUTHORIZATION_MAGIC.len())? != RELAY_AUTHORIZATION_MAGIC {
             return Err(CodecError::Malformed("relay authorization magic").into());
         }
-        read_version(reader, RELAY_AUTHORIZATION_VERSION)?;
+        read_version(
+            reader,
+            "relay authorization record",
+            byte_window(RELAY_AUTHORIZATION_VERSION),
+        )?;
         let space = SpaceId::from_bytes(reader.array()?);
         let id = RelayAuthorizationId(reader.array()?);
         let epoch = reader.u32()?;

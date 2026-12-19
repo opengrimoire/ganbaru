@@ -6,21 +6,28 @@
 //! row. It clears the merge state and local bookkeeping of those rows, then deletes the
 //! space's `sync_spaces` row, which takes its log, writers, authorization records, people,
 //! keys, scopes, and binds with it. The personal space is never purged, the anchor ends a
-//! space by stopping sharing instead, and a space that still parents another is purged only
+//! space by stopping sharing instead, apart from a Chat channel whose owner left the project,
+//! which its admins take over, and a space that still parents another is purged only
 //! after its children.
 //!
 //! A domain foreign key into a purged row would cascade or clear a row the space does not
-//! home, a change no operation records. The purge refuses while any such row exists, naming
-//! its table; the caller clears those references as ordinary captured edits and purges again.
+//! home, a change no operation records. Rows of personal tables that would cascade, such as a
+//! person's read cursors and scheduled messages for a conversation of the space, are deleted
+//! first as ordinary captured edits of the personal space, so the person's other devices drop
+//! them too. The purge refuses while any other such row exists, naming its table; the caller
+//! clears those references as ordinary captured edits and purges again.
 //! Edits of the space's rows not sealed yet, and its rows offered for recovery, are discarded
 //! with the space today and counted in the report.
+
+use std::collections::BTreeSet;
 
 use ganbaru_sync_contracts::TableId;
 use sqlx::{Connection, SqliteConnection};
 
-use crate::authorization::select;
+use crate::authorization::{orphaned_channel, select};
 use crate::error::{SyncResult, corrupt};
-use crate::manifest::Manifest;
+use crate::manifest::scopes::ScopeRule;
+use crate::manifest::{Manifest, OnDelete};
 use crate::merge::table_param;
 use crate::sql::ident;
 use crate::{Engine, SpaceContext, log, materialize, sql};
@@ -41,7 +48,7 @@ const ROW_BOOKKEEPING: [&str; 11] = [
 ];
 
 /// What a purge removed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PurgeReport {
     /// Rows the space homed, deleted from their domain tables with their owned rows.
     pub rows: usize,
@@ -52,6 +59,11 @@ pub struct PurgeReport {
     pub unsealed_rows: usize,
     /// Homed rows offered for recovery, discarded with the space.
     pub recovery_rows: usize,
+    /// Rows of personal tables that referenced a homed row through a cascading foreign key,
+    /// deleted as captured edits of the personal space.
+    pub cleared_personal_rows: usize,
+    /// Domain tables the purge deleted rows of.
+    pub tables: BTreeSet<&'static str>,
 }
 
 /// Why a space is not purged.
@@ -80,6 +92,8 @@ struct Inbound {
     home: TableId,
     /// Column of the child holding the homing row's key.
     home_column: &'static str,
+    /// Whether deleting the referenced row deletes the child through the domain foreign key.
+    cascades: bool,
 }
 
 /// Every domain foreign key into a replicated table, as the manifest pins it to the schema:
@@ -95,6 +109,7 @@ fn inbound_references(manifest: &Manifest) -> Vec<Inbound> {
                 target: reference.table,
                 home: spec.id,
                 home_column: spec.key_column,
+                cascades: reference.on_delete == OnDelete::Cascade,
             });
         }
         if let Some(parent) = spec.key_parent {
@@ -104,6 +119,7 @@ fn inbound_references(manifest: &Manifest) -> Vec<Inbound> {
                 target: parent,
                 home: spec.id,
                 home_column: spec.key_column,
+                cascades: true,
             });
         }
         for (_, owned) in spec.owned_children() {
@@ -114,6 +130,7 @@ fn inbound_references(manifest: &Manifest) -> Vec<Inbound> {
                     target: reference.table,
                     home: spec.id,
                     home_column: owned.parent_column,
+                    cascades: true,
                 });
             }
         }
@@ -154,11 +171,48 @@ async fn referenced_from(
     Ok(None)
 }
 
+/// Whether every row of `table` lives in the personal space.
+fn always_personal(manifest: &Manifest, table: TableId) -> bool {
+    manifest
+        .scope(table)
+        .is_some_and(|scope| scope.rule == ScopeRule::Personal)
+}
+
+/// Deletes, with capture on, the rows of personal tables that reference a row `space` homes
+/// through a cascading foreign key, and returns how many it deleted. Each delete is an ordinary
+/// edit of the personal space; rows it cascades into are captured alike.
+async fn clear_personal_cascades(
+    conn: &mut SqliteConnection,
+    manifest: &Manifest,
+    space: &[u8],
+) -> SyncResult<usize> {
+    let mut cleared = 0_usize;
+    for inbound in inbound_references(manifest) {
+        if !inbound.cascades || !always_personal(manifest, inbound.home) {
+            continue;
+        }
+        let deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE {column} IN (
+                 SELECT row_key FROM sync_rows WHERE space_id = ?1 AND table_id = ?2)",
+            table = ident(inbound.table),
+            column = ident(inbound.column),
+        )))
+        .bind(space)
+        .bind(table_param(inbound.target))
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+        cleared += usize::try_from(deleted).map_err(|_| corrupt("cleared row count"))?;
+    }
+    Ok(cleared)
+}
+
 impl Engine {
     /// Purges the shared space of `ctx` from this vault, on the device `own_device_id` of a
     /// person who left it, in one transaction. Capture stays off, so the purge writes no
-    /// operation and every other member keeps the space's rows. While a row the space does not
-    /// home references a row it homes, the purge is refused and the space stays whole.
+    /// operation and every other member keeps the space's rows. Personal rows that would cascade
+    /// from a purged row are deleted first as captured edits. While any other row the space does
+    /// not home references a row it homes, the purge is refused and the space stays whole.
     pub async fn purge_space(
         &self,
         conn: &mut SqliteConnection,
@@ -175,8 +229,11 @@ impl Engine {
         if kind != "shared" {
             return Ok(Err(PurgeRefusal::Personal));
         }
+        // The anchor's device of a Chat channel whose owner left the project holds no authority
+        // there any more: the channel's admins take the anchor from their own replicas.
         if let Some(selection) = select(&mut tx, ctx.space).await?
             && selection.state.anchor_device_id() == own_device_id
+            && !orphaned_channel(&mut tx, ctx.space).await?
         {
             return Ok(Err(PurgeRefusal::Anchor));
         }
@@ -188,6 +245,7 @@ impl Engine {
         if children > 0 {
             return Ok(Err(PurgeRefusal::HasChildren));
         }
+        let cleared = clear_personal_cascades(&mut tx, self.manifest, space).await?;
         if let Some(table) = referenced_from(&mut tx, self.manifest, space).await? {
             return Ok(Err(PurgeRefusal::ReferencedFrom(table)));
         }
@@ -213,6 +271,7 @@ impl Engine {
         let mut report = PurgeReport {
             unsealed_rows: usize::try_from(unsealed).map_err(|_| corrupt("unsealed row count"))?,
             recovery_rows: usize::try_from(recovery).map_err(|_| corrupt("recovery row count"))?,
+            cleared_personal_rows: cleared,
             ..PurgeReport::default()
         };
         for (table_id, key) in &homed {
@@ -223,6 +282,7 @@ impl Engine {
                 Some(spec) => {
                     materialize::delete_row(&mut tx, spec, key).await?;
                     report.rows += 1;
+                    report.tables.insert(spec.name);
                 }
                 None => report.unknown_table_rows += 1,
             }

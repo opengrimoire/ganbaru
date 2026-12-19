@@ -181,7 +181,7 @@ fn scheduling_rejects_stale_archived_foreign_duplicate_and_oversized_selections(
     crate::test_support::block_on(async {
         let pool = seed().await;
         let base = serde_json::to_value(request("2099-05-10T09:00", "UTC")).unwrap();
-        sqlx::raw_sql("INSERT INTO projects (id, name) VALUES ('foreign', 'Foreign'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('foreign', 'group', 'a1');
+        sqlx::raw_sql("INSERT INTO projects (id, name) VALUES ('foreign', 'Foreign'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('foreign', 'group', 'a1');
             INSERT INTO project_sections (id, project_id, name, order_key) VALUES ('foreign-section', 'foreign', 'General', 'a1');
             INSERT INTO project_statuses (id, project_id, name, category, order_key) VALUES ('foreign-status', 'foreign', 'Open', 'not_started', 'a1');
             INSERT INTO project_tasks (id, project_id, section_id, status_id, title, section_order_key, status_order_key)
@@ -255,25 +255,19 @@ fn scheduling_reviews_project_defaults_and_uses_elapsed_dst_intervals() {
                 &ganbaru_civil_time::zone("America/New_York").unwrap(),
             )
             .unwrap();
-            let preview =
-                serde_json::to_value(prepared.project("schedule-1", &window).unwrap()).unwrap();
-            let occurrences = preview["window"]["occurrences"].as_array().unwrap();
+            let preview = prepared.project("schedule-1", &window).unwrap();
+            let occurrences = &preview.window.occurrences;
             assert_eq!(occurrences.len(), 2);
             for occurrence in occurrences {
-                let start = chrono::DateTime::parse_from_rfc3339(
-                    occurrence["start_time"].as_str().unwrap(),
-                )
-                .unwrap();
-                let end =
-                    chrono::DateTime::parse_from_rfc3339(occurrence["end_time"].as_str().unwrap())
-                        .unwrap();
+                let start = chrono::DateTime::parse_from_rfc3339(&occurrence.start_time).unwrap();
+                let end = chrono::DateTime::parse_from_rfc3339(&occurrence.end_time).unwrap();
                 assert_eq!(
                     end.timestamp_millis() - start.timestamp_millis(),
                     30 * 60 * 1000
                 );
             }
-            assert_eq!(occurrences[0]["end_time"], expected_end);
-            assert_eq!(occurrences[0]["end_time"], occurrences[1]["start_time"]);
+            assert_eq!(occurrences[0].end_time, expected_end);
+            assert_eq!(occurrences[0].end_time, occurrences[1].start_time);
             tx.rollback().await.unwrap();
         }
         let request = request("2099-05-10T09:00", "UTC");

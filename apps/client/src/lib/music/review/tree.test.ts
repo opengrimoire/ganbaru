@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
 import {
   buildMusicReviewTree,
+  collapseMusicReviewTreeRows,
   firstMusicReviewTreeItemId,
   flattenMusicReviewTree,
   musicReviewTreeAncestorFolderIds,
@@ -11,6 +12,7 @@ import {
   musicUnreviewedItemCount,
   nextPendingMusicReviewSelectionItemId,
   nextPendingMusicReviewTreeItemId,
+  musicReviewTreeQuery,
   searchMusicReviewTree,
   summarizeMusicReviewSelection,
   toggleMusicReviewTreeSelection,
@@ -55,12 +57,12 @@ describe("music review tree", () => {
     reviewedRootItem.reviewState = "reviewed";
     const items = [deepItem, rootItem, reviewedRootItem];
 
-    expect(musicReviewTreeItemIds(items)).toEqual([
+    expect(musicReviewTreeItemIds(buildMusicReviewTree(items))).toEqual([
       "alpha-reviewed",
       "brown-noise",
       "dogfight",
     ]);
-    expect(firstMusicReviewTreeItemId(items)).toBe("brown-noise");
+    expect(firstMusicReviewTreeItemId(buildMusicReviewTree(items))).toBe("brown-noise");
   });
 
   it("finds the next pending item while wrapping around reviewed and session-skipped tracks", () => {
@@ -69,9 +71,9 @@ describe("music review tree", () => {
     const third = item("third", "third.flac");
     second.reviewState = "reviewed";
 
-    expect(nextPendingMusicReviewTreeItemId([first, second, third], "first", new Set(["third"]))).toBe("first");
-    expect(nextPendingMusicReviewTreeItemId([first, second, third], "first", new Set(["first", "third"]))).toBeNull();
-    expect(nextPendingMusicReviewTreeItemId([first, second, third], "third", new Set())).toBe("first");
+    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "first", new Set(["third"]))).toBe("first");
+    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "first", new Set(["first", "third"]))).toBeNull();
+    expect(nextPendingMusicReviewTreeItemId(buildMusicReviewTree([first, second, third]), "third", new Set())).toBe("first");
   });
 
   it("continues after a grouped selection without returning to one of its tracks", () => {
@@ -80,8 +82,8 @@ describe("music review tree", () => {
       item("two", "Album/two.flac"),
       item("three", "Other/three.flac"),
     ];
-    expect(nextPendingMusicReviewSelectionItemId(items, new Set(["one", "two"]))).toBe("three");
-    expect(nextPendingMusicReviewSelectionItemId(items, new Set(["one", "two", "three"]))).toBeNull();
+    expect(nextPendingMusicReviewSelectionItemId(buildMusicReviewTree(items), new Set(["one", "two"]))).toBe("three");
+    expect(nextPendingMusicReviewSelectionItemId(buildMusicReviewTree(items), new Set(["one", "two", "three"]))).toBeNull();
   });
 
   it("keeps visible active rows still and centers rows outside the tree viewport", () => {
@@ -172,6 +174,56 @@ describe("music review tree", () => {
     expect(folderResult.matchCount).toBe(3);
     expect(folderResult.rows.map((row) => row.kind === "folder" ? row.node.name : row.item.id))
       .toEqual(["Music", "Games", "Nier", "ending", "Disc 1", "theme"]);
-    expect(searchMusicReviewTree(tree, "missing")).toEqual({ rows: [], matchCount: 0 });
+    expect(folderResult.matchingItemIds.get("review-folder:Games")).toEqual(["ending", "theme"]);
+    const missing = searchMusicReviewTree(tree, "missing");
+    expect(missing.rows).toEqual([]);
+    expect(missing.matchCount).toBe(0);
+    expect(missing.matchingItemIds.size).toBe(0);
+  });
+
+  it("collects only matching tracks for folders shown as search context", () => {
+    const tree = buildMusicReviewTree([
+      item("opening-1", "Anime/Opening 1.flac"),
+      item("ending-1", "Anime/Ending 1.flac"),
+      item("opening-2", "Anime/Season 2/Opening 2.flac"),
+      item("insert", "Anime/Season 2/Insert.flac"),
+    ]);
+
+    const result = searchMusicReviewTree(tree, "opening");
+
+    expect(result.matchingItemIds.get("review-root:local")).toEqual(["opening-1", "opening-2"]);
+    expect(result.matchingItemIds.get("review-folder:Anime")).toEqual(["opening-1", "opening-2"]);
+    expect(result.matchingItemIds.get("review-folder:Anime/Season 2")).toEqual(["opening-2"]);
+    expect(tree[0]?.itemIds).toHaveLength(4);
+  });
+
+  it("hides only the rows nested under collapsed folders in search results", () => {
+    const tree = buildMusicReviewTree([
+      item("opening-1", "Anime/Opening 1.flac"),
+      item("opening-2", "Anime/Season 2/Opening 2.flac"),
+      item("opening-3", "Games/Opening 3.flac"),
+    ]);
+    const { rows } = searchMusicReviewTree(tree, "opening");
+    const names = (visible: ReturnType<typeof collapseMusicReviewTreeRows>): string[] =>
+      visible.map((row) => row.kind === "folder" ? row.node.name : row.item.id);
+
+    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:Anime"]))))
+      .toEqual(["Music", "Anime", "Games", "opening-3"]);
+    expect(names(collapseMusicReviewTreeRows(rows, new Set(["review-folder:Anime/Season 2"]))))
+      .toEqual(["Music", "Anime", "opening-1", "Season 2", "Games", "opening-3"]);
+    expect(collapseMusicReviewTreeRows(rows, new Set())).toEqual(rows);
+  });
+
+  it("keeps spaces in the search so they must match literally", () => {
+    const tree = buildMusicReviewTree([
+      item("Black Clover S1 OP1", "Anime/Black Clover S1 OP1.flac"),
+      item("OP2", "Anime/OP2.flac"),
+      item("Hope", "Anime/Hope.flac"),
+    ]);
+    expect(searchMusicReviewTree(tree, "op").matchCount).toBe(3);
+    expect(searchMusicReviewTree(tree, " op").matchingItemIds.get("review-folder:Anime")).toEqual(["Black Clover S1 OP1"]);
+    expect(searchMusicReviewTree(tree, "op ").matchCount).toBe(0);
+    expect(musicReviewTreeQuery(" OP")).toBe(" op");
+    expect(musicReviewTreeQuery("   ")).toBe("");
   });
 });

@@ -10,11 +10,11 @@
 
 use super::{RelayStore, StoreResult, from_sql, refuse, space_row, to_sql};
 use crate::limits::SourceKey;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::{AdminPublicKey, RelayProposalHeader, SpaceId};
+use ganbaru_sync_network::protocol::relay::{
     MAX_RELAY_ADMIN_KEYS, MAX_RELAY_PROPOSAL_PAGE, MAX_RELAY_PROPOSALS, RELAY_PAGE_BYTES,
     RelayRefusalCode,
 };
-use ganbaru_sync_contracts::{AdminPublicKey, RelayProposalHeader, SpaceId};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Row, SqliteConnection};
 

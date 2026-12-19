@@ -9,6 +9,15 @@
     type SyncServerRemoval,
     type SyncServerView,
   } from "$lib/api/sync";
+  import CircleMinus from "@lucide/svelte/icons/circle-minus";
+  import Info from "@lucide/svelte/icons/info";
+  import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+  import Plus from "@lucide/svelte/icons/plus";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+  import Settings2 from "@lucide/svelte/icons/settings-2";
+  import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
+  import DeviceAvatar, { SETTINGS_ROW_AVATAR_SIZE } from "$lib/components/updates/DeviceAvatar.svelte";
+  import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import Checkbox from "$lib/components/ui/Checkbox.svelte";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
   import MaskedCodeInput from "$lib/components/ui/MaskedCodeInput.svelte";
@@ -17,19 +26,30 @@
   import { SERVER_GUIDE_URL, syncServerErrorLabel, syncServerLines } from "$lib/sync/server";
   import { IDLE_SYNC_ACTIONS, runSyncAction, type SyncActionAccess, type SyncActionState } from "./sync-action-state";
 
+  /**
+   * The vault's relay or anchor server. As a `row` it is one Settings row whose dialog adds the server or shows it; as
+   * a `device` it lists a connected server among the devices, with its details behind Manage, and lists nothing
+   * without one; `inline` shows the add form or the details in place, inside another dialog.
+   */
   let {
     buttonClass,
     canManage,
-    onAdded,
+    variant = "row",
+    onAddStarted,
+    onAddEnded,
+    onChanged,
   }: {
     buttonClass: string;
+    variant?: "row" | "device" | "inline";
     /** Whether this live admin desktop may add or remove the server. */
     canManage: boolean;
-    /** Runs after a server was added, so a desktop that synced with nothing can show sync. */
-    onAdded?: () => void;
+    /** Runs when an add starts, and after it ends either way; its outcome shows once `onAddEnded` settles. */
+    onAddStarted?: () => void;
+    onAddEnded?: () => Promise<void>;
+    /** Runs after the server was added or removed, with the message that reports it. */
+    onChanged?: (message: string) => void;
   } = $props();
 
-  /** The self-hosted server guide, which also explains syncing devices in different places. */
   /** The text every anchor server setup code starts with. */
   const ANCHOR_CODE_PREFIX = "ganbaru-anchor:";
 
@@ -45,9 +65,22 @@
   /** Whether an anchor server is being added and the form stays up to repeat it with the same code. */
   let resuming = $state(false);
   let removeConfirming = $state(false);
+  /** Whether the dialog with the code form or the server details is open. */
+  let open = $state(false);
 
   const lines = $derived(server ? syncServerLines(t, server) : []);
   const isAnchorCode = $derived(code.trim().startsWith(ANCHOR_CODE_PREFIX));
+  const rowDescription = $derived.by(() => {
+    if (busy) return t("sync.server.changing");
+    if (resuming) return t("sync.server.waiting");
+    if (!server) return loading ? t("sync.server.checking") : t("sync.server.description");
+    const mode = server.mode === "relay" ? t("sync.server.relay") : t("sync.server.anchor");
+    if (!server.probe) return mode;
+    if (server.probe.compatible) return t("sync.server.connected", mode);
+    if (server.probe.problem === "deviceNeedsUpdate") return t("sync.versions.thisDevice");
+    if (server.probe.problem === "relayNeedsUpdate") return t("sync.versions.server");
+    return server.probe.protocolVersion === null ? t("sync.server.unreachable") : t("sync.versions.server");
+  });
 
   /** Counts status reads, so only the newest one settles the view and ends the loading state. */
   let statusReads = 0;
@@ -82,16 +115,22 @@
     event.preventDefault();
     const entered = code.trim();
     if (entered.length === 0) return;
-    await runSyncAction(actionAccess, "server", async () => {
-      const step = await addSyncServer(entered, isAnchorCode && takeAnchor);
-      resuming = step === "waitingForAnchor";
-      if (!resuming) {
-        code = "";
+    const outcome = await runSyncAction(actionAccess, "server", async () => {
+      onAddStarted?.();
+      try {
+        const step = await addSyncServer(entered, isAnchorCode && takeAnchor);
+        resuming = step === "waitingForAnchor";
+        if (!resuming) {
+          code = "";
+          open = false;
+        }
+        return step;
+      } finally {
+        await refresh();
+        await onAddEnded?.();
       }
-      await refresh();
-      onAdded?.();
-      return step;
     }, { success: addedMessage, failure: errorMessage, exclusive: true });
+    if (outcome.ok) onChanged?.(addedMessage(outcome.result));
   }
 
   function addedMessage(step: SyncServerAddStep): string {
@@ -107,11 +146,13 @@
 
   async function remove(): Promise<void> {
     removeConfirming = false;
-    await runSyncAction(actionAccess, "server", async () => {
+    const outcome = await runSyncAction(actionAccess, "server", async () => {
       const removal = await removeSyncServer();
+      open = false;
       await refresh();
       return removal;
     }, { success: removedMessage, failure: errorMessage, exclusive: true });
+    if (outcome.ok) onChanged?.(removedMessage(outcome.result));
   }
 
   async function openGuide(url: string): Promise<void> {
@@ -127,12 +168,52 @@
   });
 </script>
 
-<div class="flex min-w-0 flex-col gap-2">
-  <div class="px-1">
-    <div class="text-[0.866667rem] text-foreground">{t("sync.server.heading")}</div>
-    <div class="mt-0.5 text-[0.8rem] text-muted-foreground">{t("sync.server.description")}</div>
+{#if variant === "row"}
+  <div class="flex min-w-0 flex-col gap-2">
+    <SettingsActionRow label={t("sync.server.heading")} description={rowDescription} actions={serverButton} />
+    {#if loadFailed && !server}
+      <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.server.loadFailed")} copy={false} onRetry={refresh} />
+    {/if}
+    {#if !open}{@render feedback()}{/if}
   </div>
+{:else if variant === "device"}
+  {#if server || resuming || busy}
+    {@const name = server?.mode === "relay" ? t("syncDevices.relayServer") : server ? t("syncDevices.anchorServer") : t("sync.server.heading")}
+    <SettingsActionRow label={name} description={rowDescription} actions={serverButton}>
+      {#snippet icon()}
+        <DeviceAvatar kind={server?.mode === "relay" ? "relay" : "server"} label={name} size={SETTINGS_ROW_AVATAR_SIZE} />
+      {/snippet}
+    </SettingsActionRow>
+  {/if}
+  {#if !open}{@render feedback()}{/if}
+{:else}
+  {@render body()}
+{/if}
 
+{#snippet serverButton()}
+  <button type="button" class={buttonClass} disabled={!open && !server && !resuming && !busy && (loading || loadFailed)} onclick={() => { open = true; }}>
+    {#if busy}
+      <LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />
+    {:else if server && !resuming}
+      <Settings2 size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+    {:else if canManage}
+      <Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+    {:else}
+      <Info size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
+    {/if}
+    {server && !resuming ? t("sync.manage") : canManage ? t("sync.server.add") : t("sync.details")}
+  </button>
+{/snippet}
+
+{#snippet feedback()}
+  {#if actions.feedback.kind === "failed"}
+    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
+  {:else if actions.feedback.kind === "done"}
+    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
+  {/if}
+{/snippet}
+
+{#snippet body()}
   {#if loadFailed && !server}
     <Notice class="px-1 text-[0.8rem] leading-5" message={t("sync.server.loadFailed")} copy={false} onRetry={refresh} />
   {:else if server && !resuming}
@@ -147,19 +228,18 @@
     </div>
     <div class="flex flex-wrap gap-2">
       <button type="button" class={buttonClass} disabled={loading || busy} onclick={() => void refresh()}>
+        <RefreshCw size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
         {t("sync.server.check")}
       </button>
       {#if canManage && server.canManage}
         <button type="button" class={buttonClass} disabled={busy} onclick={() => { removeConfirming = true; }}>
+          <CircleMinus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />
           {t("sync.server.remove")}
         </button>
       {/if}
     </div>
-  {:else if !loading || resuming}
-    {#if !resuming}
-      <p class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{t("sync.server.none")}</p>
-    {/if}
-    {#if canManage}
+  {:else if !loading || resuming || busy}
+    {#if canManage || busy}
       <form class="flex min-w-0 flex-col gap-2 px-1" onsubmit={(event) => void add(event)}>
         <label class="text-[0.8rem] text-muted-foreground" for="sync-server-code">{t("sync.server.codeLabel")}</label>
         <MaskedCodeInput
@@ -183,6 +263,7 @@
         {/if}
         <div class="flex flex-wrap gap-2">
           <button type="submit" class={buttonClass} disabled={busy || code.trim().length === 0}>
+            {#if busy}<LoaderCircle size={14} strokeWidth={2.1} class="shrink-0 animate-spin" aria-hidden="true" />{:else}<Plus size={14} strokeWidth={1.9} class="shrink-0" aria-hidden="true" />{/if}
             {busy ? t("sync.server.adding") : t("sync.server.add")}
           </button>
         </div>
@@ -201,12 +282,14 @@
     </button>
   </div>
 
-  {#if actions.feedback.kind === "failed"}
-    <Notice class="px-1 text-[0.8rem] leading-5" message={actions.feedback.message} copy={false} />
-  {:else if actions.feedback.kind === "done"}
-    <p role="status" class="px-1 text-[0.8rem] leading-5 text-muted-foreground">{actions.feedback.message}</p>
-  {/if}
-</div>
+  {@render feedback()}
+{/snippet}
+
+{#if open}
+  <SettingsDialog title={t("sync.server.heading")} onClose={() => { open = false; }}>
+    {@render body()}
+  </SettingsDialog>
+{/if}
 
 {#if removeConfirming}
   <ConfirmDialog

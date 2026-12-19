@@ -5,11 +5,11 @@
 //! left of it to [`CHECKPOINT_READ_WINDOW`], so a read that stops partway frees its slot soon.
 
 use super::{RelayStore, StoreError, StoreResult, from_sql, refuse, to_sql};
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_contracts::SpaceId;
+use ganbaru_sync_network::protocol::relay::{
     RELAY_CHECKPOINT_CHUNK_BYTES, RELAY_CHECKPOINT_DIGEST_BYTES, RelayCheckpointLocator,
     RelayCheckpointSecret, RelayRefusalCode, constant_time_equal,
 };
-use ganbaru_sync_contracts::SpaceId;
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::{Connection, Row};

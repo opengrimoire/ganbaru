@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getWorkspacePaneShown } from "$lib/workspace-tabs/pane-shown";
   import { onMount, tick, type Snippet } from "svelte";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import X from "@lucide/svelte/icons/x";
@@ -55,7 +56,10 @@
     onClose();
   }
 
+  /** Whether the pane is on screen; a kept hidden pane takes no keys. */
+  const paneShown = getWorkspacePaneShown();
   function handleKeydown(event: KeyboardEvent): void {
+    if (!paneShown()) return;
     if (event.key === "Tab" && !dismissBlocked && dialogElement) {
       const focusable = [...dialogElement.querySelectorAll<HTMLElement>(
         "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])",

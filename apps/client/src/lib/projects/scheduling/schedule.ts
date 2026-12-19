@@ -6,7 +6,6 @@ import {
   type ProjectGlobalIdleDefaults,
 } from "$lib/projects/default-pomodoro";
 import type { Project } from "$lib/projects/types";
-import { effectiveProjectDefaultEventName } from "$lib/projects/system-defaults";
 
 export interface ProjectScheduleStart {
   date: string;
@@ -113,7 +112,7 @@ export function projectCalendarCreateDefaults(
     if (nextWindow) end = nextWindow.end;
   }
   return {
-    title: effectiveProjectDefaultEventName(project) ?? "",
+    title: project.defaultEventName ?? "",
     start,
     end,
     allDay: allDay || undefined,
@@ -138,17 +137,4 @@ export function projectEventDurationMinutes(event: Pick<CalendarEvent, "start" |
   } catch {
     return 0;
   }
-}
-
-export function projectEventDurationMinutesInDateRange(
-  events: readonly Pick<CalendarEvent, "start" | "end">[],
-  startDate: string,
-  endDate: string,
-): number {
-  return events
-    .filter((event) => {
-      const eventDate = event.start.slice(0, 10);
-      return eventDate >= startDate && eventDate <= endDate;
-    })
-    .reduce((total, event) => total + projectEventDurationMinutes(event), 0);
 }

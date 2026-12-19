@@ -123,6 +123,11 @@ fn read_contained(vault_root: &Path, path: &Path) -> io::Result<Vec<u8>> {
     read_regular_file_capped(path, u64::from(MAX_ARTWORK_BYTES), FinalSymlink::Refuse)
 }
 
+/// Whether a stored cover location is a managed artwork reference instead of a device path.
+pub fn is_artwork_reference(location: &str) -> bool {
+    parse_artwork_reference(location).is_ok()
+}
+
 /// The vault path a stored reference names, after checking its form.
 pub fn artwork_path(vault_root: &Path, reference: &str) -> MusicLibraryResult<PathBuf> {
     parse_artwork_reference(reference)

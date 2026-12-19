@@ -2,7 +2,7 @@
 //! ancestors of its shared root, which a member who cannot see those ancestors shows around the
 //! root.
 //!
-//! The rows live in `collab_scope_context`, which replicates in the space it names. Only a person
+//! The rows live in `collaboration_scope_context`, which replicates in the space it names. Only a person
 //! holding `manage_space` may write them; the sync engine drops any other person's change at
 //! seal and holds it on receipt, so this module checks only the values. The caller resolves the
 //! ancestors it chooses to show; nothing here walks a tree.
@@ -156,7 +156,7 @@ pub async fn write_scope_context(
     let mut transaction = pool.begin().await?;
     for (position, ancestor) in ancestors.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO collab_scope_context
+            "INSERT INTO collaboration_scope_context
                 (space_id, position, kind, title, icon, color, sync_key)
              VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (space_id, position) DO UPDATE SET
@@ -175,7 +175,7 @@ pub async fn write_scope_context(
         .execute(&mut *transaction)
         .await?;
     }
-    sqlx::query("DELETE FROM collab_scope_context WHERE space_id = ? AND position >= ?")
+    sqlx::query("DELETE FROM collaboration_scope_context WHERE space_id = ? AND position >= ?")
         .bind(&space_hex)
         .bind(ancestors.len() as i64)
         .execute(&mut *transaction)
@@ -195,7 +195,7 @@ pub async fn scope_context_of_space(
     space: &SpaceId,
 ) -> Result<Vec<ScopeContextAncestor>, ScopeContextError> {
     let rows = sqlx::query(
-        "SELECT kind, title, icon, color FROM collab_scope_context
+        "SELECT kind, title, icon, color FROM collaboration_scope_context
          WHERE space_id = ? ORDER BY position",
     )
     .bind(space.to_hex())

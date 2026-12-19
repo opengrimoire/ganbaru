@@ -1,6 +1,7 @@
-//! The hub side of sync. The coordinator stores what linked devices push, serves what they pull,
+//! The hub side of sync. The coordinator stores what enrolled devices push, serves what they pull,
 //! and answers long polls when its log grows. Its own service applies what the hub stores.
 
+pub(crate) mod child_anchors;
 pub(crate) mod child_enroll;
 
 use super::assets::{
@@ -12,23 +13,27 @@ use super::checkpoint::{
     JoinerCheckpointRefusal, joiner_checkpoint,
 };
 use super::records::{self, RecordExchange};
+use super::version_gaps::ServedVersionGaps;
 use super::wire::{
     asset_from_wire, asset_key, bytes_from_wire, bytes_to_wire, forked_to_wire, hash_from_wire,
     hash_to_wire, ops_from_wire, ops_to_wire, proposed_to_wire, vector_from_wire, vector_to_wire,
     writer_from_wire,
 };
-use ganbaru_handoff::protocol::{
-    ControlMessage, MemberEndpoint, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
-    SyncRefusalCode, SyncSpaceHead, decode_sync_proposal, encode_sync_proposal,
-    validate_member_endpoints,
-};
+use crate::peer_builds::HubBuildNotes;
+use crate::peer_reach::HubContactNotes;
 use ganbaru_sync::assets::AssetRef;
 use ganbaru_sync::{
     Engine, EvidenceOutcome, EvidenceRefusal, SpaceContext, StoreOutcome, StoreRefusal, SyncError,
     local,
 };
 use ganbaru_sync_contracts::{
-    Digest32, Envelope, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector, WriterId,
+    Digest32, Envelope, OlderSide, ProposalRejection, Seq, SignedProposal, SpaceId, VersionVector,
+    WriterId,
+};
+use ganbaru_sync_network::protocol::{
+    ControlMessage, MemberEndpoint, PeerBuild, SYNC_ASSET_CHUNK_BYTES, SyncAssetKey, SyncRefusal,
+    SyncRefusalCode, SyncSpaceHead, decode_sync_proposal, encode_sync_proposal,
+    sync_proposal_is_newer, validate_member_endpoints,
 };
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -75,7 +80,7 @@ pub type OpenHubVault = Arc<
         + Sync,
 >;
 
-/// Sequences an admin-signed proposal a linked device sent, answering the revision that holds
+/// Sequences an admin-signed proposal an enrolled device sent, answering the revision that holds
 /// it or why the anchor rejected it. The coordinator's service owns the anchor writer, so the
 /// hub hands proposals to it instead of sealing them here. The first argument is the
 /// authenticated device id of the requester.
@@ -103,7 +108,7 @@ pub type HubForwards = Arc<
         + Sync,
 >;
 
-/// How linked devices reach the members of a vault: the listener endpoints the hub knows, its
+/// How enrolled devices reach the members of a vault: the listener endpoints the hub knows, its
 /// own first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubContact {
@@ -369,6 +374,8 @@ pub struct SyncHub {
     contact: Option<HubContactSource>,
     /// Where member listener endpoints from sync hellos go; without it they are ignored.
     peer_hints: Option<HubPeerHints>,
+    /// Where the anchors of member-founded child spaces listen, from hellos of their parents.
+    child_anchors: child_anchors::ChildAnchors,
     /// The stable vector every sync state carries.
     stability: HubStability,
     /// Where proposals go; without it the hub answers that it is not the anchor.
@@ -383,6 +390,14 @@ pub struct SyncHub {
     records: RecordExchange,
     /// The checkpoints the hub builds for joining devices; without it the hub builds none.
     checkpoints: Option<HubCheckpoints>,
+    /// Version gaps of enrolled devices that dialed this hub's listener, for the sync status.
+    version_gaps: ServedVersionGaps,
+    /// The build this device runs, answered to the own vault's enrolled devices.
+    own_build: Option<PeerBuild>,
+    /// Where the builds the own vault's enrolled devices report in their hellos go.
+    build_notes: HubBuildNotes,
+    /// When the own vault's enrolled devices last contacted this hub, for their reachability.
+    contact_notes: HubContactNotes,
 }
 
 /// The received prefix of an upload, staged in a temporary file beside its final path.
@@ -403,12 +418,48 @@ impl SyncHub {
             delivered: Arc::default(),
             contact: None,
             peer_hints: None,
+            child_anchors: child_anchors::ChildAnchors::default(),
             stability: HubStability::default(),
             proposals: None,
             forwards: None,
             relay_geneses: false,
             records: RecordExchange::default(),
             checkpoints: None,
+            version_gaps: ServedVersionGaps::default(),
+            own_build: None,
+            build_notes: HubBuildNotes::default(),
+            contact_notes: HubContactNotes::default(),
+        }
+    }
+
+    /// Shares where the hub's listener records the version gaps of enrolled devices with the
+    /// sync pass.
+    pub fn with_version_gaps(mut self, gaps: ServedVersionGaps) -> Self {
+        self.version_gaps = gaps;
+        self
+    }
+
+    /// Answers `own` to the own vault's enrolled devices and records the builds they report in
+    /// `notes`, for the sync pass.
+    pub fn with_builds(mut self, own: Option<PeerBuild>, notes: HubBuildNotes) -> Self {
+        self.own_build = own;
+        self.build_notes = notes;
+        self
+    }
+
+    /// Records in `notes` when the own vault's enrolled devices say hello or long poll, for the
+    /// sync pass.
+    pub fn with_contacts(mut self, notes: HubContactNotes) -> Self {
+        self.contact_notes = notes;
+        self
+    }
+
+    /// Records that enrolled device `device_id` dialed with a version gap whose older side is
+    /// `side`, from this device's view.
+    pub fn note_version_gap(&self, device_id: &str, side: OlderSide) {
+        match crate::now_ms() {
+            Ok(now_ms) => self.version_gaps.note(device_id, side, now_ms),
+            Err(error) => eprintln!("sync: record the version gap of {device_id}: {error}"),
         }
     }
 
@@ -426,7 +477,7 @@ impl SyncHub {
         self
     }
 
-    /// Sets where the hub hands the proposals linked devices send.
+    /// Sets where the hub hands the proposals enrolled devices send.
     pub fn with_proposals(mut self, proposals: HubProposals) -> Self {
         self.proposals = Some(proposals);
         self
@@ -455,6 +506,13 @@ impl SyncHub {
     /// Sets where the hub reports the listener endpoints members send in their sync hellos.
     pub fn with_peer_hints(mut self, hints: HubPeerHints) -> Self {
         self.peer_hints = Some(hints);
+        self
+    }
+
+    /// Shares the child anchor endpoints the hub hears with the device's other hubs, so a hub
+    /// built for one request reports what another heard.
+    pub(crate) fn with_child_anchors(mut self, anchors: child_anchors::ChildAnchors) -> Self {
+        self.child_anchors = anchors;
         self
     }
 
@@ -580,15 +638,23 @@ impl SyncHub {
         Ok(proposed_to_wire(outcome))
     }
 
-    /// The contact and stable vector a sync state of `space` reports. The member contact lists
-    /// where the devices of the vault listen, which only the personal space of `vault_id`
-    /// reports: a shared space reaches devices of other people, who are told no endpoints.
-    fn report(&self, vault_id: &str, space: &SpaceId) -> Result<StateReport, HubError> {
+    /// The contact and stable vector a sync state of `space` reports to `requester`, which is
+    /// `None` for a held peer. The personal space of `vault_id` lists where the devices of the
+    /// vault listen. A shared space reaches devices of other people, so it lists only where the
+    /// anchors of the member-founded child spaces it binds listen, and nothing to a held peer.
+    fn report(
+        &self,
+        vault_id: &str,
+        space: &SpaceId,
+        requester: Option<&str>,
+    ) -> Result<StateReport, HubError> {
         let contact = if *space == SpaceId::personal(vault_id) {
             self.contact(vault_id)?
         } else {
             HubContact {
-                members: Vec::new(),
+                members: requester
+                    .map(|requester| self.child_anchors.report(space, requester))
+                    .unwrap_or_default(),
             }
         };
         Ok(StateReport {
@@ -616,14 +682,14 @@ impl SyncHub {
     }
 
     /// Answers one sync request of a peer the listener verified by its pairing, which links
-    /// it to `linked_vault_id`. A peer linked to another vault than the hub serves is refused
+    /// it to `enrolled_vault_id`. A peer enrolled in another vault than the hub serves is refused
     /// whatever space it names, since pairing vouches for it in that vault alone.
     pub async fn respond_paired(
         &self,
-        linked_vault_id: &str,
+        enrolled_vault_id: &str,
         request: ControlMessage,
     ) -> ControlMessage {
-        Self::answer(self.respond_inner(Some(linked_vault_id), request).await)
+        Self::answer(self.respond_inner(Some(enrolled_vault_id), request).await)
     }
 
     fn answer(result: Result<ControlMessage, HubError>) -> ControlMessage {
@@ -639,7 +705,7 @@ impl SyncHub {
 
     async fn respond_inner(
         &self,
-        linked_vault_id: Option<&str>,
+        enrolled_vault_id: Option<&str>,
         request: ControlMessage,
     ) -> Result<ControlMessage, HubError> {
         if request.sync_device().is_none() {
@@ -651,7 +717,7 @@ impl SyncHub {
         let Some(vault) = (self.open)().await.map_err(HubError::unavailable)? else {
             return Err(HubError::unavailable("the hub vault cannot replicate now"));
         };
-        if linked_vault_id.is_some_and(|linked| linked != vault.vault_id) {
+        if enrolled_vault_id.is_some_and(|enrolled| enrolled != vault.vault_id) {
             return Err(HubError::rejected(
                 "vault_mismatch",
                 "the hub serves a different vault",
@@ -683,7 +749,7 @@ impl SyncHub {
                     &vault,
                     &contexts,
                     device_id,
-                    linked_vault_id.is_some(),
+                    enrolled_vault_id.is_some(),
                     spaces,
                 )
                 .await;
@@ -866,10 +932,26 @@ impl SyncHub {
                 probe,
                 stored,
                 listening,
+                build,
                 ..
             } => {
                 if !shared && let Some(hints) = self.peer_hints.as_ref() {
                     hints(&vault_id, &device_id, &listening);
+                }
+                if !shared {
+                    let received_ms = crate::now_ms().map_err(HubError::failed)?;
+                    self.contact_notes.note(&device_id, received_ms);
+                    if let Some(build) = build {
+                        self.build_notes.note(&device_id, build, received_ms);
+                    }
+                }
+                if shared && hub.held.is_none() {
+                    let received_ms = crate::now_ms().map_err(HubError::failed)?;
+                    let mut conn = acquire(&hub.pool).await?;
+                    self.child_anchors
+                        .observe(&mut conn, space, &device_id, &listening, received_ms)
+                        .await
+                        .map_err(HubError::failed)?;
                 }
                 let probe = match probe {
                     Some(probe) => {
@@ -878,8 +960,13 @@ impl SyncHub {
                     None => None,
                 };
                 let peer = vector_from_wire(&stored).map_err(invalid)?;
-                let report = self.report(&vault_id, &space)?;
-                hub.state(&peer, probe, report).await
+                let requester = hub.held.is_none().then_some(device_id.as_str());
+                let report = self.report(&vault_id, &space, requester)?;
+                let mut state = hub.state(&peer, probe, report).await?;
+                if !shared && let ControlMessage::SyncState { build, .. } = &mut state {
+                    build.clone_from(&self.own_build);
+                }
+                Ok(state)
             }
             ControlMessage::SyncPush { ops, .. } => {
                 let ops = ops_from_wire(&ops).map_err(invalid)?;
@@ -897,7 +984,12 @@ impl SyncHub {
             }
             ControlMessage::SyncWait { known, .. } => {
                 let known = vector_from_wire(&known).map_err(invalid)?;
-                let report = self.report(&vault_id, &space)?;
+                if !shared {
+                    let received_ms = crate::now_ms().map_err(HubError::failed)?;
+                    self.contact_notes.note(&device_id, received_ms);
+                }
+                let requester = hub.held.is_none().then_some(device_id.as_str());
+                let report = self.report(&vault_id, &space, requester)?;
                 self.wait(&hub, (space, device_id), &known, report).await
             }
             ControlMessage::SyncHashes {
@@ -914,6 +1006,10 @@ impl SyncHub {
                 hub.writer_head(writer).await
             }
             ControlMessage::SyncPropose { proposal, .. } => {
+                // A proposal encoded by a newer build waits for this one to update.
+                if sync_proposal_is_newer(&proposal) {
+                    return Ok(proposed_to_wire(Err(ProposalRejection::NewerEntry)));
+                }
                 let proposal = decode_sync_proposal(&proposal).map_err(invalid)?;
                 // The pass sequences a proposal in the space it names, so it must be the space
                 // the request was checked against.
@@ -975,7 +1071,7 @@ impl SyncHub {
     /// holds and answers the device in, each with the head digest when the hub would answer
     /// its sync states. A space the device did not name is never named, and neither is one
     /// the hub does not hold or whose log never enrolled the device, so the answer tells a
-    /// device nothing about spaces it is not part of. A `paired` device is one the hub linked
+    /// device nothing about spaces it is not part of. A `paired` device is one the hub enrolled
     /// to this vault, which the personal space answers for record exchange before its log
     /// names the device.
     async fn spaces(
@@ -1010,7 +1106,7 @@ impl SyncHub {
                     .await?
                     .is_none();
             }
-            // Record exchange alone still answers a linked device in the personal space, and a
+            // Record exchange alone still answers an enrolled device in the personal space, and a
             // device a space removed.
             let records_only = (paired && ctx.space == personal)
                 || view
@@ -1461,6 +1557,7 @@ impl HubSession {
             stable: vector_to_wire(&stable),
             bootstrap_required: bootstrap_required && !held,
             forked: forked_to_wire(&forked),
+            build: None,
         })
     }
 

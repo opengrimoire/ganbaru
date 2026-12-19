@@ -13,6 +13,8 @@ import type { MusicContextAssignmentDraft } from "$lib/music/context-assignment"
 import type { ProjectDefaultEventTimeMode } from "$lib/projects/settings/duration";
 import type { NotesPageOpenMode } from "$lib/notes/pages/open-mode";
 import type { NotesHistoryRetentionDays } from "$lib/notes/history/retention";
+import type { ProfileImageCrop } from "$lib/profile/identity";
+import type { PictureIcon } from "$lib/profile/picture-icon";
 
 /** One step toward the start (-1) or the end (1) of a manual order. */
 export type MoveDirection = -1 | 1;
@@ -36,12 +38,12 @@ export interface ProjectDraftIdentity {
 export const PROJECT_VIEW_IDS = ["dashboard", "list", "kanban", "calendar", "gantt"] as const;
 export type ProjectViewId = (typeof PROJECT_VIEW_IDS)[number];
 
-/** View types that host another feature's workspace scoped to the project; a project holds at most one of each. */
-export const PROJECT_HOSTED_VIEW_TYPES = ["notes", "chat"] as const;
-export type ProjectHostedViewType = (typeof PROJECT_HOSTED_VIEW_TYPES)[number];
+/** View types that show the project's Notes or Chat instead of its tasks; commands add at most one of each per project. */
+export const PROJECT_CONTENT_VIEW_TYPES = ["notes", "chat"] as const;
+export type ProjectContentViewType = (typeof PROJECT_CONTENT_VIEW_TYPES)[number];
 
 /** Every type a project view can have, in the order the add menu offers them. */
-export const PROJECT_VIEW_TYPES = [...PROJECT_VIEW_IDS, ...PROJECT_HOSTED_VIEW_TYPES] as const;
+export const PROJECT_VIEW_TYPES = [...PROJECT_VIEW_IDS, ...PROJECT_CONTENT_VIEW_TYPES] as const;
 export type ProjectViewType = (typeof PROJECT_VIEW_TYPES)[number];
 
 /** One entry in a project's sidebar. A missing name shows the localized label of its type. */
@@ -140,10 +142,38 @@ export interface ProjectChatIntegration {
   openProject: (projectId: string, workingFolderId?: string) => Promise<void>;
 }
 
+/**
+ * The image that stands for a project or a project group. Without one, or while it is not shown, its icon or the initials
+ * of the name stand on its color.
+ */
+export interface ProjectImage {
+  /** Managed path, `project-icons/{file}`. */
+  path: string;
+  crop: ProfileImageCrop;
+  /** Whether the image shows instead of the icon or the initials. */
+  shown: boolean;
+}
+
+/** An image as Rust stores it, with the crop in ten thousandths; `path` is `null` for no image. */
+export interface ProjectImageUpdate {
+  path: string | null;
+  centerX: number;
+  centerY: number;
+  zoom: number;
+  enabled: boolean;
+}
+
+/** An icon as Rust stores it; `name` is `null` for no icon. */
+export interface ProjectIconUpdate {
+  name: string | null;
+  enabled: boolean;
+}
+
 export interface ProjectGroup {
   id: string;
   name: string;
-  icon: string;
+  image?: ProjectImage;
+  icon?: PictureIcon;
   color?: EventColor;
   orderKey: string;
   collapsed: boolean;
@@ -156,7 +186,8 @@ export interface Project {
   /** The group the project belongs to, or `null` when it is outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
+  image?: ProjectImage;
+  icon?: PictureIcon;
   color?: EventColor;
   orderKey: string;
   /** False while the person has not arranged the project, which sorts it after every arranged one; absent means arranged. */
@@ -184,10 +215,7 @@ export interface Project {
   updatedAt: string;
 }
 
-export const DEFAULT_PROJECT_ICON = "lucide:briefcase-business";
-export const DEFAULT_PROJECT_GROUP_ICON = "lucide:layers";
-
-/** Settings every new project starts with; the person chooses only its name and icon at creation. */
+/** Settings every new project starts with; the person chooses only its name at creation. */
 export const PROJECT_CREATE_DEFAULTS = {
   color: null,
   defaultEventName: null,
@@ -202,7 +230,7 @@ export const PROJECT_CREATE_DEFAULTS = {
   defaultIdleSettingsSource: "global",
   defaultIdlePauseEnabled: DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
   defaultIdleThresholdMinutes: DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
-} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "icon" | "placement">;
+} satisfies Omit<ProjectCreate, "id" | "groupId" | "name" | "placement">;
 
 export interface ProjectSection {
   id: string;
@@ -291,6 +319,8 @@ export interface ProjectTaskViewRequest {
   dueRangeEnd: string;
   today: string;
   weekEnd: string;
+  /** Minutes local time is ahead of UTC, so the dashboard counts timestamps on local dates. */
+  utcOffsetMinutes: number;
   scheduleFilter: ProjectTaskScheduleFilter;
   dependencyFilter: ProjectTaskDependencyFilter;
   tagFilter: ProjectTaskTagFilter;
@@ -298,6 +328,8 @@ export interface ProjectTaskViewRequest {
   sortMode: ProjectTaskSortMode;
   sortDirection: ProjectTaskSortDirection;
   candidateEventIds: string[];
+  /** Dashboard cross-filters; other views leave them out. */
+  dashboardSlices?: ProjectDashboardSlices;
 }
 
 export interface ProjectTaskColumnCount {
@@ -306,15 +338,91 @@ export interface ProjectTaskColumnCount {
   nextCursor?: string;
 }
 
+/**
+ * Values the dashboard narrows its tasks to on top of the view's filters, one per dimension. They live only while the
+ * dashboard is open and never join a saved query.
+ */
+export interface ProjectDashboardSlices {
+  statusId?: string;
+  priority?: string;
+  /** A person id, or an empty string for tasks nobody is assigned to. */
+  assignee?: string;
+  /** A tag id, or an empty string for tasks without tags. */
+  tagId?: string;
+  taskType?: ProjectTaskType;
+}
+
+/** A property the dashboard breaks tasks down by and can slice on. */
+export type ProjectDashboardDimension = "status" | "priority" | "assignee" | "tag" | "type";
+
+/** Open, completed, and overdue tasks with one value of a dimension. */
+export interface ProjectDashboardBreakdownRow {
+  dimension: ProjectDashboardDimension;
+  /** A status, person, or tag id, a priority, or a task type; empty for no assignee or no tag. */
+  key: string;
+  open: number;
+  completed: number;
+  overdue: number;
+  openEstimateMinutes: number;
+}
+
+/** Open tasks due on one local date, and how many of them are milestones. */
+export interface ProjectDashboardDueDay {
+  date: string;
+  open: number;
+  milestones: number;
+}
+
+/** Tasks created and completed on one local date. */
+export interface ProjectDashboardDailyFlow {
+  date: string;
+  created: number;
+  completed: number;
+}
+
+/** Days from creation to completion of one recently completed task. */
+export interface ProjectDashboardLeadTime {
+  taskId: string;
+  completedDate: string;
+  days: number;
+}
+
+/**
+ * What the dashboard shows for the tasks a view's filters and slices match: counts over the complete result,
+ * breakdowns that each ignore their own slice, bounded task lists whose tasks the page carries, and history series.
+ */
 export interface ProjectDashboardTaskAggregates {
   total: number;
   completed: number;
   openEstimateMinutes: number;
+  /** Open tasks blocked by their status, a blocker reason, or a dependency. */
   blocked: number;
+  /** Open tasks due before today. */
   overdue: number;
+  /** Open tasks due from today through the request's week end. */
+  dueThisWeek: number;
   unscheduledDue: number;
   missingEstimate: number;
-  statusCounts: Record<string, number>;
+  /** Open tasks nobody is assigned to. */
+  unassigned: number;
+  /** Active, unblocked tasks whose status has not changed for two weeks. */
+  stalled: number;
+  breakdowns: ProjectDashboardBreakdownRow[];
+  /** Overdue tasks, the most recently due first. */
+  overdueTaskIds: string[];
+  blockedTaskIds: string[];
+  /** Stalled tasks, the longest untouched first. */
+  stalledTaskIds: string[];
+  /** Open tasks due within the week that no Calendar event schedules. */
+  unscheduledTaskIds: string[];
+  /** Open tasks per due date from six days before today through five weeks ahead. */
+  dueDays: ProjectDashboardDueDay[];
+  /** Open tasks due in the `dueDays` window, by due date. */
+  dueTaskIds: string[];
+  /** Created and completed tasks per local date over the whole history, only dates with any. */
+  dailyFlow: ProjectDashboardDailyFlow[];
+  /** Tasks completed over the last year, the most recent first. */
+  leadTimes: ProjectDashboardLeadTime[];
 }
 
 export interface ProjectTaskViewPage {
@@ -330,7 +438,7 @@ export interface ProjectTaskViewPage {
   columnCalculations?: ProjectTaskColumnCalculations[];
   matchedEventIds: string[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
+  taskPeople: ProjectTaskPerson[];
   customFieldValues: ProjectCustomFieldValue[];
   customFieldOptionValues: ProjectCustomFieldOptionValue[];
   dependencies: ProjectTaskDependency[];
@@ -357,7 +465,7 @@ export interface ProjectTaskDetailData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
+  taskPeople: ProjectTaskPerson[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -393,11 +501,34 @@ export interface ProjectTaskTagLink {
   createdAt: string;
 }
 
-/** A person assigned to a task, named by person id. */
-export interface ProjectTaskAssignee {
+/** The part a person takes on a task: doing it or reviewing it. */
+export type ProjectTaskPersonRole = "assignee" | "reviewer";
+
+/** Every task person role, in display order. */
+export const PROJECT_TASK_PERSON_ROLES: readonly ProjectTaskPersonRole[] = ["assignee", "reviewer"];
+
+/** What a task person or a person field entry names: a person by person id, or a Chat agent by participant id. */
+export type ProjectParticipantKind = "person" | "agent";
+
+/** A person or a Chat agent who takes a part on a task in one role. Naming an agent starts nothing. */
+export interface ProjectTaskPerson {
   taskId: string;
-  personId: string;
+  role: ProjectTaskPersonRole;
+  kind: ProjectParticipantKind;
+  /** A person id for a person, the agent's Chat participant id for an agent. */
+  participantId: string;
   createdAt: string;
+}
+
+/** A Chat agent a project's people fields can show, from the native agent listing of the project. */
+export interface ProjectTaskAgent {
+  participantId: string;
+  /** Null when this device no longer knows the agent. */
+  name: string | null;
+  /** Hue in degrees of an agent published into a shared project; null for the viewer's own agents. */
+  hue: number | null;
+  /** Whether a task of the project may name the agent now; an agent it no longer offers can only be taken off. */
+  assignable: boolean;
 }
 
 export interface ProjectCustomField {
@@ -433,10 +564,16 @@ export interface ProjectCustomFieldValue {
   numberValue?: string;
   dateValue?: string;
   checkboxValue?: boolean;
-  /** Person id a person field holds; free text a person field held before stays in `textValue`. */
-  personId?: string;
+  /** Entries of a person field, in order; empty for every other field type. */
+  personEntries: ProjectCustomFieldPersonEntry[];
   updatedAt: string;
 }
+
+/** One entry of a person field: a project member by person id, a Chat agent by participant id, or a person outside the project by name. */
+export type ProjectCustomFieldPersonEntry =
+  | { kind: "member"; personId: string }
+  | { kind: "agent"; agentId: string }
+  | { kind: "outside"; name: string };
 
 export interface ProjectCustomFieldOptionValue {
   taskId: string;
@@ -620,8 +757,8 @@ export interface ProjectCustomFieldValueUpdate {
   numberValue: string | null;
   dateValue: string | null;
   checkboxValue: boolean | null;
-  /** Person id for a person field, which then carries no `textValue`. */
-  personId?: string | null;
+  /** Entries of a person field, which then carries no scalar; an empty list clears it. */
+  personEntries: ProjectCustomFieldPersonEntry[];
   optionIds: string[];
 }
 
@@ -635,7 +772,7 @@ export interface ProjectsSnapshot {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
+  taskPeople: ProjectTaskPerson[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -656,7 +793,7 @@ export type ProjectMutationRemoval =
   | { kind: "checklist_item"; id: string }
   | { kind: "tag"; id: string }
   | { kind: "task_tag_link"; taskId: string; tagId: string }
-  | { kind: "task_assignee"; taskId: string; personId: string }
+  | { kind: "task_person"; taskId: string; role: ProjectTaskPersonRole; participantId: string }
   | { kind: "custom_field"; id: string }
   | { kind: "custom_field_option"; id: string }
   | { kind: "custom_field_value"; taskId: string; fieldId: string }
@@ -690,7 +827,7 @@ export interface ProjectsOptionalData {
   checklistItems: ProjectChecklistItem[];
   tags: ProjectTag[];
   taskTagLinks: ProjectTaskTagLink[];
-  taskAssignees: ProjectTaskAssignee[];
+  taskPeople: ProjectTaskPerson[];
   customFields: ProjectCustomField[];
   customFieldOptions: ProjectCustomFieldOption[];
   customFieldValues: ProjectCustomFieldValue[];
@@ -705,7 +842,6 @@ export interface ProjectsOptionalData {
 export interface ProjectGroupCreate {
   id: string;
   name: string;
-  icon: string;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
 }
@@ -713,7 +849,8 @@ export interface ProjectGroupCreate {
 export interface ProjectGroupUpdate {
   id: string;
   name: string;
-  icon: string;
+  image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   collapsed: boolean;
@@ -724,7 +861,6 @@ export interface ProjectCreate {
   /** The group to create the project in, or `null` to create it outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   defaultEventName: string | null;
@@ -753,7 +889,8 @@ export interface ProjectUpdate {
   /** The group the project moves to or stays in, or `null` for outside every group. */
   groupId: string | null;
   name: string;
-  icon: string;
+  image: ProjectImageUpdate;
+  icon: ProjectIconUpdate;
   color: EventColor | null;
   placement?: ProjectOrderPlacement;
   defaultEventName: string | null;

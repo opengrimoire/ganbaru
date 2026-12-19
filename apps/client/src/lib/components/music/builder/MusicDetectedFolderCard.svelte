@@ -32,12 +32,12 @@
       <span class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><FolderOpen size={20} strokeWidth={1.5} /></span>
       <div class="min-w-0 flex-1">
         <h2 id="detected-music-folder-title" class="text-sm font-semibold">{t("music.builder.detectedFolderTitle")}</h2>
-        <p class="mt-1 text-[0.7rem] leading-relaxed text-muted-foreground">{t("music.builder.detectedFolderDescription", selection.tracks.length)}</p>
-        <p class="mt-1.5 truncate rounded-lg bg-secondary/60 px-2 py-1.5 text-[0.65rem] text-secondary-foreground" title={selection.folderPath}>{selection.displayName ?? selection.folderPath}</p>
-        {#if selection.truncated}<p class="mt-1.5 text-[0.63rem] leading-relaxed text-muted-foreground">{t("music.builder.previewTruncated")}</p>{/if}
+        <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{t("music.builder.detectedFolderDescription", selection.tracks.length)}</p>
+        <p class="mt-1.5 truncate rounded-lg bg-secondary/60 px-2 py-1.5 text-xs text-secondary-foreground" title={selection.folderPath}>{selection.displayName ?? selection.folderPath}</p>
+        {#if selection.truncated}<p class="mt-1.5 text-xs leading-relaxed text-muted-foreground">{t("music.builder.previewTruncated")}</p>{/if}
       </div>
     </div>
-    {#if error}<Notice class="mt-2 text-[0.68rem]" message={error} />{/if}
+    {#if error}<Notice class="mt-2 text-xs" message={error} />{/if}
     <div class="mt-3 flex flex-wrap justify-end gap-2">
       <button type="button" onclick={() => controller.dismissDefaultMusicFolder()} disabled={controller.addingDefaultFolder} class="h-8 rounded-lg bg-secondary px-3 text-xs font-medium text-secondary-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-45">{t("music.builder.notNow")}</button>
       <button type="button" onclick={() => { void addFolder(); }} disabled={controller.addingDefaultFolder} class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-45">

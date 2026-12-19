@@ -42,10 +42,10 @@ const FILE_STEM: &str = "ganbaru-auto-backup";
 /// sharing a folder never prune each other's backups.
 const VAULT_TAG_BYTES: usize = 4;
 /// Time after startup before the first scheduled backup, so it never competes with startup work.
-const STARTUP_DELAY: Duration = Duration::from_secs(60);
+pub(crate) const STARTUP_DELAY: Duration = Duration::from_secs(60);
 /// Longest wait before the schedule is read again, which also bounds how late a backup runs after
 /// the system clock jumps or the device sleeps.
-const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
+pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
 /// Wait before a due backup is tried again after another vault operation held the vault.
 const BUSY_RETRY: Duration = Duration::from_secs(5 * 60);
 /// Seconds after a failed attempt before a scheduled backup is tried again.

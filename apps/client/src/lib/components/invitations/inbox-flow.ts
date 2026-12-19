@@ -1,4 +1,4 @@
-import type { CollaborationErrorCode, PendingApproval, ReceivedInvitation, TransferOffer } from "$lib/api/collaboration";
+import type { ChannelSuccessor, CollaborationErrorCode, PendingApproval, ReceivedInvitation, TransferOffer } from "$lib/api/collaboration";
 
 /**
  * The lifecycle of the invitations inbox. Every move goes through `transition`; the store only dispatches events.
@@ -21,7 +21,8 @@ export const EMPTY_INBOX_DATA: InboxData = { invitations: [], approvals: [], tra
 export type InboxAction =
   | { kind: "accept"; id: string }
   | { kind: "decline"; id: string }
-  | { kind: "leave"; id: string }
+  /** Leaves a joined space, naming the next admin of each private channel in it the person is the last admin of. */
+  | { kind: "leave"; id: string; successors: readonly ChannelSuccessor[] }
   /** Approving again re-drives an approval whose invitation was not issued. */
   | { kind: "answerCode"; codeId: string; approve: boolean }
   | { kind: "answerTransfer"; offerId: string; accept: boolean }

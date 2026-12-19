@@ -2,7 +2,7 @@
 //!
 //! The [registry](registry::REGISTRY) assigns every preference path a scope. Portable values
 //! are rows of `vault_preferences`, shared by every device of the vault and written on every
-//! linked device, since the preferences sync domain replicates concurrently. Device
+//! enrolled device, since the preferences sync domain replicates concurrently. Device
 //! values live in a file per vault in the app config directory and are written on every device.
 //! The device file also holds native-owned entries, such as [`CHAT_DEVICE_ENTRY`], that native
 //! commands validate and write and that the registry never routes a patch to.
@@ -117,6 +117,47 @@ pub(crate) fn reset<R: Runtime>(app: &AppHandle<R>) {
 
 /// The active vault's effective preference view.
 pub(crate) async fn effective_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Value>, String> {
+    read_view(app).await.map_err(|error| error.to_string())
+}
+
+/// Why the effective preference view could not be read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ViewReadError {
+    /// The database stayed busy for the whole wait. The vault is fine, so a later read can
+    /// succeed.
+    Busy(String),
+    /// Any other failure, with its message.
+    Failed(String),
+}
+
+impl std::fmt::Display for ViewReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy(message) | Self::Failed(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<String> for ViewReadError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl ViewReadError {
+    fn reading_rows(error: sqlx::Error) -> Self {
+        let message = format!("read portable preferences: {error}");
+        if ganbaru_db::is_busy(&error) {
+            Self::Busy(message)
+        } else {
+            Self::Failed(message)
+        }
+    }
+}
+
+/// The active vault's effective preference view, telling a busy database apart from a vault
+/// that cannot be read.
+pub(crate) async fn read_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Value>, ViewReadError> {
     let state = managed_state(app)?;
     let vault_id = active_vault_id(app)?;
     if let Some(view) = state.cached(&vault_id) {
@@ -127,6 +168,27 @@ pub(crate) async fn effective_view<R: Runtime>(app: &AppHandle<R>) -> Result<Arc
         return Ok(view);
     }
     load_locked(app, &state, &vault_id).await
+}
+
+/// The effective preference view of vault `vault_id` in `pool`, with the device file of the app
+/// config directory `config_dir`, composed without a Tauri runtime or the view cache, as a
+/// background pass reads it. An unreadable device file reads as defaults.
+#[cfg(any(mobile, test))]
+pub(crate) async fn view_in(
+    pool: &SqlitePool,
+    config_dir: &Path,
+    vault_id: &str,
+) -> Result<Value, String> {
+    let rows = view::load_portable_rows(pool)
+        .await
+        .map_err(|error| format!("read portable preferences: {error}"))?;
+    let device = device::device_file_path(config_dir, vault_id)
+        .and_then(|path| device::read_device_file(&path))
+        .unwrap_or_else(|error| {
+            eprintln!("device preferences read as defaults: {error}");
+            Map::new()
+        });
+    Ok(view::compose(&rows, &device))
 }
 
 fn managed_state<R: Runtime>(
@@ -141,10 +203,12 @@ async fn load_locked<R: Runtime>(
     app: &AppHandle<R>,
     state: &PreferencesState,
     vault_id: &str,
-) -> Result<Arc<Value>, String> {
+) -> Result<Arc<Value>, ViewReadError> {
     let generation = state.generation.load(Ordering::Acquire);
     let pool = crate::db::connect_vault(app).await?;
-    let rows = view::load_portable_rows(&pool).await?;
+    let rows = view::load_portable_rows(&pool)
+        .await
+        .map_err(ViewReadError::reading_rows)?;
     let device_path = device_path(app, vault_id)?;
     let device = match blocking(move || device::read_device_file(&device_path)).await {
         Ok(device) => device,

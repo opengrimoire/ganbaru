@@ -17,7 +17,7 @@
     "editor-check": "node scripts/checks/check-tailwind-diagnostics.mjs",
     "generate:chat-file-icons": "node scripts/codegen/generate-chat-file-icons.mjs",
     "generate:codex-protocol": "node scripts/provider-protocols/codex-app-server.mjs --write",
-    "generate:icons": "pnpm run tauri icon src-tauri/icons/icon-manifest.json && node -e \"require('node:fs').copyFileSync('src-tauri/icons/64x64.png', 'static/favicon.png')\"",
+    "generate:icons": "node scripts/codegen/generate-icons.mjs",
     "generate:opencode-protocol": "node scripts/provider-protocols/opencode-openapi.mjs --write",
     "generate:project-emoji-catalog": "node scripts/codegen/generate-project-emoji-catalog.mjs",
     "generate:project-lucide-search-tags": "node scripts/codegen/generate-project-lucide-search-tags.mjs",
@@ -41,7 +41,7 @@
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "codemirror": "6.0.2",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "ical.js": "^2.2.1",
     "marked": "18.0.6"
   },
@@ -60,7 +60,7 @@
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.3.0",
     "typescript": "6.0.3",
-    "vite": "8.1.6",
+    "vite": "8.1.7",
     "vitest": "^4.1.12"
   }
 }

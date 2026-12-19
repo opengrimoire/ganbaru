@@ -275,6 +275,45 @@ fn deleting_a_reply_thread_removes_its_scratch_work_and_keeps_the_conversation()
     });
 }
 
+/// The queued cleanup of deleted runs, as (kind, id) in key order.
+async fn deleted_run_cleanup(pool: &SqlitePool) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT target_kind, target_id FROM chat_deleted_run_cleanup_jobs
+         ORDER BY target_kind, target_id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[test]
+fn a_deleted_conversation_queues_what_its_runs_leave_behind_also_while_sync_applies() {
+    super::block_on(async {
+        for applying in [false, true] {
+            let pool = migrated_memory_pool().await;
+            load_seeded_graph(&pool).await;
+            assert_eq!(deleted_run_cleanup(&pool).await, []);
+
+            set_applying(&pool, applying).await;
+            sqlx::query("DELETE FROM chat_conversations WHERE id = 'conversation-general'")
+                .execute(&pool)
+                .await
+                .unwrap();
+
+            assert_eq!(
+                deleted_run_cleanup(&pool).await,
+                [
+                    ("scratch_generation", "scratch-generation"),
+                    ("thread", "thread-managed"),
+                    ("thread", "thread-scratch"),
+                ]
+                .map(|(kind, id)| (kind.to_string(), id.to_string())),
+                "applying: {applying}"
+            );
+        }
+    });
+}
+
 #[test]
 fn a_message_deleted_while_sync_applies_leaves_the_search_index() {
     super::block_on(async {

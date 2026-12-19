@@ -111,7 +111,10 @@ pub async fn update_data_source_timeline_view(
         data_source_id,
         database_id,
         Some(&view.id),
-        &NoteDataSourceViewWindowRequest::default(),
+        &NoteDataSourceViewWindowRequest {
+            people_names: update.people_names.clone(),
+            ..Default::default()
+        },
     )
     .await?;
     tx.commit()

@@ -19,9 +19,9 @@ use crate::domains::calendar::{
 use crate::manifest::vault::projects::{PROJECTS_TABLE, TASKS_TABLE};
 use crate::manifest::{
     Collation, ColumnSpec, ColumnType, Deletion, DerivedKey, DeviceTable, DomainManifest,
-    DomainTrigger, GroupSpec, GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound,
-    OwnedCodec, OwnedOrder, OwnedTable, ReferenceColumn, Resolution, RowKeyRule, SYNC_KEY_COLUMN,
-    TableIdRange, TableSpec, TriggerPolicy, group_id,
+    GroupSpec, GroupStorage, LocalColumn, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder,
+    OwnedTable, ReferenceColumn, Resolution, RowKeyRule, SYNC_KEY_COLUMN, TableIdRange, TableSpec,
+    group_id,
 };
 
 /// Domain name for Calendar.
@@ -456,13 +456,6 @@ const fn minutes(name: &'static str) -> ColumnSpec {
 
 const fn local(name: &'static str, materialize: &'static str) -> LocalColumn {
     LocalColumn { name, materialize }
-}
-
-const fn applier_visible(name: &'static str) -> DomainTrigger {
-    DomainTrigger {
-        name,
-        policy: TriggerPolicy::ApplierVisible,
-    }
 }
 
 const fn within(columns: &'static [&'static str], group: GroupId) -> Resolution {
@@ -1346,10 +1339,6 @@ pub const ARCHIVE_OBJECTS: TableSpec = TableSpec {
         ),
         exists(archive_object_group::EXISTS),
     ],
-    triggers: &[
-        applier_visible("calendar_event_archive_import_objects_sync_key_insert"),
-        applier_visible("calendar_event_archive_import_objects_sync_key_update"),
-    ],
     derived_key: Some(DerivedKey {
         exists_group: archive_object_group::EXISTS,
         prefix: Some(ARCHIVE_OBJECT_KEY_PREFIX),
@@ -1386,10 +1375,6 @@ pub const TASK_EVENT_LINKS: TableSpec = TableSpec {
         ),
         exists(task_event_link_group::EXISTS),
     ],
-    triggers: &[
-        applier_visible("project_task_event_links_sync_key_insert"),
-        applier_visible("project_task_event_links_sync_key_update"),
-    ],
     derived_key: Some(DerivedKey {
         exists_group: task_event_link_group::EXISTS,
         prefix: Some(TASK_EVENT_KEY_PREFIX),
@@ -1398,7 +1383,7 @@ pub const TASK_EVENT_LINKS: TableSpec = TableSpec {
     ..BASE
 };
 
-/// The Calendar domain manifest. Linked replicas write Calendar rows like the owner.
+/// The Calendar domain manifest. Enrolled replicas write Calendar rows like the owner.
 pub const DOMAIN: DomainManifest = DomainManifest {
     name: DOMAIN_NAME,
     table_ids: TableIdRange {
@@ -1422,6 +1407,5 @@ pub const DOMAIN: DomainManifest = DomainManifest {
         assets: &[],
     }],
     engine: &[],
-    unconverted: &[],
     assets: &[],
 };

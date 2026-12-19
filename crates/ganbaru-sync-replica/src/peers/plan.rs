@@ -40,7 +40,7 @@ pub enum PeerSource {
 /// One member a pass exchanges with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedPeer {
-    /// Handoff device id of the member.
+    /// Device id of the member.
     pub device_id: String,
     /// Endpoints to dial, in order.
     pub endpoints: Vec<String>,
@@ -62,7 +62,7 @@ pub struct PassPlan {
 pub struct PlanInput<'a> {
     /// This device's kind, which bounds the concurrent exchanges.
     pub kind: DeviceKind,
-    /// This device's handoff id, never planned.
+    /// This device's id, never planned.
     pub own_device_id: &'a str,
     /// The devices the selected log enrolled and did not remove, minus quarantined ones.
     pub members: &'a BTreeSet<String>,

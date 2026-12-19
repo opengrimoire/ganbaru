@@ -100,7 +100,7 @@ export async function loadChatConflicts(): Promise<ChatConflict[]> {
 }
 
 /**
- * Resolves a Chat conflict on every linked device. Rejects with a `not_found` Chat error when the conflict or version
+ * Resolves a Chat conflict on every enrolled device. Rejects with a `not_found` Chat error when the conflict or version
  * is gone.
  */
 export async function resolveChatConflict(resolution: ChatConflictResolution): Promise<void> {

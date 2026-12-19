@@ -29,8 +29,14 @@ tauri-build = { workspace = true }
 [lints]
 workspace = true
 
+[features]
+default = ["direct-apk-updates"]
+# The direct GitHub APK updates itself; store builds disable default features, which leaves
+# out the installer permission and plugin.
+direct-apk-updates = ["dep:ganbaru-mobile-updates", "ganbaru-tauri-app/direct-apk-updates"]
+
 [dependencies]
-ganbaru-tauri-app = { path = "app" }
+ganbaru-tauri-app = { path = "app", default-features = false }
 serde_json = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-opener = { workspace = true }
@@ -46,6 +52,7 @@ ganbaru-mobile-distractions = { workspace = true }
 ganbaru-mobile-media = { workspace = true }
 ganbaru-mobile-notifications = { workspace = true }
 ganbaru-mobile-sync = { workspace = true }
+ganbaru-mobile-updates = { workspace = true, optional = true }
 tauri-plugin-notification = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]

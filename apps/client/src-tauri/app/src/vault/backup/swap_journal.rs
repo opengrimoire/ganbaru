@@ -28,7 +28,7 @@ pub(crate) enum Replacement {
     SameVault { flagged: bool },
     /// Another vault a restore replaces: it becomes a whole rollback copy inside the new folder.
     OtherVault,
-    /// Another vault a handoff replaces: it moves whole to `folder` beside the target, and is
+    /// Another vault a snapshot copy replaces: it moves whole to `folder` beside the target, and is
     /// deleted once the swap settles only with `discard`.
     Preserve { folder: PathBuf, discard: bool },
 }

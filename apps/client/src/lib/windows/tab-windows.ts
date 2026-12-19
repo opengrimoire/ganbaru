@@ -105,7 +105,8 @@ function isWindowLabel(label: unknown): label is string {
 /** Address of a new tab window, carrying the tab it opens with and that tab's kind for the first paint. */
 export function tabWindowUrl(tab: WorkspaceTab | null): string {
   if (!tab) return "/";
-  const params = new URLSearchParams({ view: tab.location.kind, tab: JSON.stringify(tab) });
+  const params = new URLSearchParams({ tab: JSON.stringify(tab) });
+  if (tab.location) params.set("view", tab.location.kind);
   return `/?${params.toString()}`;
 }
 

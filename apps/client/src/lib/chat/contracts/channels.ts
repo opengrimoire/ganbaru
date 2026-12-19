@@ -50,3 +50,15 @@ export interface UpdateChatChannelDetailsRequest {
   topic: string;
   expectedRevision: number;
 }
+
+/** One task or Notes page a `#` link can name, with its current title. */
+export interface ChatReferenceItemRead {
+  id: string;
+  title: string;
+}
+
+/** The open tasks and Notes pages of one project whose titles match a `#` query. */
+export interface ChatReferenceItemsRead {
+  tasks: ChatReferenceItemRead[];
+  pages: ChatReferenceItemRead[];
+}

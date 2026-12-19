@@ -1,60 +1,111 @@
 # Workspace tabs
 
-Status: Partial. Kind, project, and item tabs, with reordering, persistence, shortcuts, closed-tab history, opening projects and items in a new tab, locking, split view, and moving tabs between windows from their menu, are implemented on desktop, and phones show the same tabs in their bottom bar. Notes folder tabs are planned, and opening projects and items in a new tab is desktop only for now.
+Workspace tabs work like browser tabs: one kind of tab shows any place, and the address field takes the tab anywhere.
+
+Status: Partial. Desktop implements tabs with an address field, new tabs, reordering, groups, pinning, persistence, shortcuts, closed-tab history, opening places in a new tab, split view, and moving tabs between windows. Phones show the same tabs through a browser-style top bar and tab switcher. Opening places in a new tab with a gesture is desktop only for now.
 
 ## Model
 
-A tab is a location, not a fixed app section. Its level says how specific it is:
+Tabs have no levels or locks. Separate tab types made one place reachable several ways, and none of them behaved like a browser tab.
 
-- Kind: Calendar, Projects, Notes, or Chat, wherever the user last was inside it.
-- Project: one project inside a kind.
-- Item: one project view, note, Chat channel, or Chat reply thread. Notes folder items are planned.
+A tab's location is one of these:
 
-Tabs follow navigation: moving around inside a tab updates where it points, and the tab restores that place when it is selected again. Opening something that already has a tab focuses that tab instead of adding a duplicate. A new tab opens only on explicit intent (the + launcher, Ctrl+T, or an "Open in new tab" gesture), so ordinary navigation never multiplies tabs.
+- Calendar.
+- A project and the view open in it.
+- A Notes page or Chat channel that opens on its own: it has no project on this device, or its project lacks that view and the person may not add it.
 
-On a project, project view, note, or Chat channel row, a middle click or Ctrl+click opens it in a new tab behind the current one, and adding Shift brings the new tab to the front. Row menus that have one also offer "Open in new tab". Several background opens from the same tab line up in the order they were opened, as in a browser.
+Any other page or channel of a project opens inside that project's Notes or Chat view. When the project has no such view and the person may add it, the app adds the view first. So every tab inside a project shows that project. Chat notifications and the Chat button in the Projects header land there too.
 
-Each tab shows its kind icon (a reply thread icon for reply threads) and one name: every tab inside a project, including note, channel, and reply thread tabs, shows just the project name, and Calendar and tabs outside a project show the kind name. Tooltips, the launcher, and screen readers still give the full name, such as the note or channel with its project. Names stay current across renames. Any kind, Calendar included, can have several tabs, so the same place can be open twice when the user asks for it.
+Tabs follow navigation. The address field and every link take the current tab to the new place, whatever it showed before. Selecting the tab again restores that place. Tabs keep no history yet, so there is no Back to the earlier place.
 
-A fresh vault opens with Calendar only. Closing the last tab of a window closes that window, and in the last window open it asks to close the app, the same confirmation as closing the window, so the app is never left without a tab.
+A new tab opens only on explicit intent: the +, Ctrl+T, or an "Open in new tab" gesture. Ordinary navigation never multiplies tabs. On a project, project view, note, or Chat channel row:
 
-Tabs, their order, the active tab, and the recently closed list persist per device, per vault, and per window. They are device-local interface state, not vault data, because another device may have a different window size and different working context.
+- A middle click or Ctrl+click opens it in a new tab behind the current one.
+- Adding Shift brings the new tab to the front.
+- Row menus that have it offer "Open in new tab".
 
-## Locking
+A background open always adds a tab, even when another tab already shows the place. Several background opens from one tab line up in the order they were opened. The same place can be open in several tabs when the user asks for it.
 
-A locked tab stays on its project or item. Navigating somewhere outside it inside the tab opens that place in another tab, or focuses the tab that already shows it, and the locked tab keeps its place. Locking a kind tab narrows it to the project it shows, or to its item when there is no project, since a tab locked to a whole kind would restrict nothing. A lock whose project or item no longer exists is dropped when the tab is restored. A Chat reply thread tab stays on its thread without a lock, since the thread is all it shows, and it never offers locking.
+Each tab shows one icon and one name. The name is the place it shows, such as the page or channel. A tab inside a project shows the project's picture; Calendar and tabs outside a project show the icon of their place. Tooltips, the address field, and screen readers give the full name, such as the note with its project. Names, icons, and pictures stay current across renames.
+
+A fresh vault opens with Calendar only. Closing the last tab of a window closes that window. In the last open window, it asks to close the app with the same confirmation as closing the window, so the app is never left without a tab.
+
+Tabs, their order, the active tab, and the recently closed list persist per device, per vault, and per window. They are device-local interface state, not vault data, because another device can have a different window size and working context.
 
 ## Title bar
 
-The + after the last tab opens a launcher with the kinds, and the open tabs when the strip cannot show them all. Calendar opens at once; the other kinds lead step by step to a project (through its group) and then, for Notes and Chat, to a page or channel, and the new tab opens at the level picked. Every step below the kinds has a back button, a breadcrumb that names the kind only until a group or project is picked, and a search; a Notes page's children start with an unnumbered row that opens that page, since the list never shows it, while project levels list only what they hold. Number keys (1 to 9, then 0 for the tenth row) pick rows while the search is empty and type into it otherwise, Escape clears the search and then goes back a level, and data still loading never holds up the kinds. Each step below the kinds also carries its route picker's order menu, archived or inactive toggle, and create actions: a new note or channel opens in a new tab, and a new folder, group, or project is highlighted in place. The create actions are the last rows the arrows reach, without numbers, an empty level highlights its main one, and Ctrl+N (Cmd+N on macOS) runs that one: a new project, note, or channel. The project pickers' first level takes the same shortcut for a new project. Closed tabs come back with Ctrl+Shift+T or the tab menu. Pressing a tab opens it, so a dragged tab is the one shown. The dragged tab itself follows the pointer along the bar and the others slide aside as it passes them; past the last tab it pushes the + ahead of it through the empty bar. Pulled off the bar, or up to the controls at its end, it floats under the pointer until dropped, and the window shows its next tab meanwhile, as it does while the tab is dragged out of the window. Bringing it back onto the bar, or cancelling the drag, puts it back in front.
+The + and Ctrl+T add a tab titled "New tab" with an empty page and the address field open on it. Ctrl+T places it after the active tab, and the + places it last. In a vault with no projects and nothing shared by others, they open the [first projects](projects/README.md#first-project) dialog instead. An unfilled new tab stays, and selecting it opens the field again.
 
-Tabs size like browser tabs: each has the same fixed width and all of them shrink evenly only when the bar runs out of room, dropping the inactive close button, then the label, as they narrow. Only when they no longer fit at their narrowest does the strip show just the active tab, with the launcher keeping every tab reachable. The compact tabs setting shows icons only at any size, and a strip of empty title bar stays free for moving the window.
+F6 opens the address field on the current tab. The field works like a browser address bar:
 
-A tab's context menu closes it, reopens a closed tab, locks or unlocks it, offers [split view](#split-view), and moves it into a new window. A locked tab shows a lock after its label.
+- Before anything is typed, it lists nothing, except the open tabs when the strip cannot show them all.
+- Typing searches every concrete place: Calendar, project views, Notes pages and databases, and Chat channels at any depth.
+- Words match in any order, and accents are ignored. Places used often and recently rank first.
+- Results never name a kind or land on a bare project. Each result shows the place's name and its route through groups and projects, with the matched words highlighted.
+- The search uses an index that stays current as places change, so it stays fast in large vaults.
+- The top result completes the typed text inline. Tab or Right arrow at the end takes the completion.
+- Enter opens the highlighted place in the tab, and Up and Down move the highlight.
+- Escape clears the text, then closes the field.
+- When nothing matches, no row is highlighted, so Enter after a typo does nothing.
+
+Ctrl+Shift+T or the tab menu reopens closed tabs. Dragging a tab along the bar reorders it, and pressing a tab selects it. While a tab is pulled off the bar, the window shows its next tab. A drop moves the tab as described in [Windows](#windows). Bringing it back onto the bar, or cancelling the drag, puts it back in front.
+
+Tabs size like browser tabs: equal widths that shrink evenly only when the bar runs out of room. As they narrow, they drop the inactive close button, then the label. When they no longer fit at their narrowest, the strip shows only the active tab, and the address field lists every tab. The compact tabs setting shows icons only. A strip of empty title bar always stays free for moving the window.
+
+The user can drag the icons between the tabs and the window controls to reorder them. Right-clicking the bar lists the icons that can be hidden, in the same order. The order and hidden icons persist per device, and a hidden icon keeps its place for when it shows again. The window controls and the overflow menu stay fixed at the end.
+
+A tab's context menu follows a browser's: a new tab to the right, add to a new or existing group or remove from one, [split view](#split-view), move into a new window, reload, duplicate, pin, close the tab, the other tabs, or the tabs to its right, and reopen a closed tab. Grouped tabs sit together behind a colored, named group chip. The chip menu renames, recolors, ungroups, or closes the group. Pinned tabs stay at the start of the strip, outside every group.
 
 ## Split view
 
-On desktop, two tabs can show together in one window, as in a browser split view, for working with two places without a second window. The context menu of another tab opens it beside the active tab, replacing the tab shown there, and the active tab's menu opens a new tab of a chosen kind beside it. Selecting either tab shows both; the one last clicked or focused is the focused pane, which takes keyboard shortcuts and the active tab's place, while the other reads as shown but unfocused in the strip. The two tabs sit next to each other in the strip, joined into one piece, in the order the view shows them, and move together.
+On desktop, two tabs can show together in one window, as in a browser split view. Another tab's context menu opens it beside the active tab and replaces the tab shown there. The active tab's menu opens a new tab beside it. Selecting either tab shows both. The pane last clicked or focused takes keyboard shortcuts and the active tab's place, and the strip shows the other tab as unfocused. The two tabs sit joined in the strip, in the order of the view, and move together.
 
-A split tab's menu arranges the split: unsplit both tabs, close either view, show the panes side by side or stacked, and swap their positions. Dragging or keyboard-moving the divider resizes the panes, and double-clicking it or pressing Enter shares the space equally. When a window is too small for the chosen orientation, the panes show the other way, and when neither fits, only the focused tab shows; turning a split is offered only when the panes fit the other way. Each split keeps its orientation and sizes with the window's tabs.
+A split tab's menu unsplits, closes either view, switches between side by side and stacked, and swaps the panes. Dragging or keyboard-moving the divider resizes the panes. Double-click or Enter on the divider shares the space equally. When a window is too small for the chosen orientation, the panes show the other way. When neither way fits, only the focused tab shows. The menu offers the other orientation only when the panes fit that way. Each split keeps its orientation and sizes with the window's tabs.
 
-Two Notes tabs can show side by side, each pane with its own open note, previews, and explorer state; the window remembers only the first pane's note for its next launch. Two Calendar tabs can too, each with its own dates, view, zoom, and open event, and a change saved in either shows in both; only the first pane's view and zoom are remembered for the next launch, and Music assignment inspection opens in the focused Calendar, else the first. Two Chat tabs can as well, each with its own channel, thread, reply thread, composer draft, rail, and inspector, and a change in either shows in both; only the first pane's channel, thread, and working folder are remembered. Two Projects tabs can as well, each with its own open view, sidebar, and task list, and Notes or a Calendar hosted in a project view can sit beside a tab of its kind; only the first pane's choices are remembered. Each pane follows its own open project, so Notes, Chat, and Projects tabs on different projects can sit side by side. Closing a split tab or moving it to another window ends its split, and phones show each tab on its own.
+Any two places can sit side by side, including the same place twice. Each pane keeps its own state:
+
+- Its open project and view.
+- Its open note, with previews and explorer.
+- Its channel, with threads, composer draft, rail, and inspector.
+- Its Calendar dates, view, zoom, and open event.
+
+A change saved in either pane shows in both. For the next launch, the window remembers only the first pane's choices, such as its note, channel, and Calendar view and zoom. Music assignment inspection opens in the focused Calendar pane, otherwise in the first. Closing a split tab or moving it to another window ends its split. Phones show each tab on its own.
 
 ## Windows
 
-On desktop, windows are equal, as in a browser: each holds its own tabs of any kind, opens new ones, and can move a tab into a new window while it has another tab left. Like browser tabs, a tab dragged onto another window's tab strip moves there at once, before it is dropped: it opens in that window in the slot it would take, with the other tabs sliding aside, and the window it left shows its next tab. A window's last tab can move this way too; its window leaves the screen at once and closes when the drag ends (the window that runs app-wide work hides instead). A tab pulled down off the title bar, or dropped outside every window, opens in a new window at that point where the window manager allows it. A tab carries its place and lock when it moves, and pending edits are saved first so the new window shows them. Every window of a vault shares one recently closed list, which also takes the tabs of a closed window. Closing a window while others stay open closes just that window, and closing the last one asks to close the app; windows still open when the app quits reopen with their tabs on the next launch. Raising the app, for example with a second launch, brings forward a window already on screen.
+On desktop, all windows are equal, as in a browser. Each window holds its own tabs and opens new ones. A window can move a tab into a new window while it has another tab left.
 
-The window the app starts with also hosts app-wide work such as schedulers, update checks, and Music playback. Closing it while other windows stay open hides it so that work keeps running, and it returns with fresh tabs when the app needs it again, for example to open a notification. Every window has the Music panel and title bar Music controls, but YouTube and in-app video show only in this window; elsewhere the panel offers to bring it forward.
+- A tab dragged onto another window's tab strip moves there at once, before the drop, into the slot it would take. The window it left shows its next tab.
+- A window's last tab can move this way too. Its window leaves the screen at once and closes when the drag ends; the window that runs app-wide work hides instead.
+- A tab pulled off the title bar, or dropped outside every window, opens in a new window at that point where the window manager allows it.
+- A moved tab carries its place. The app saves pending edits first, so the new window shows them.
+
+All windows of a vault share one recently closed list, which also takes the tabs of a closed window. Closing a window while others stay open closes only that window. Closing the last one asks to close the app. Windows still open when the app quits reopen with their tabs on the next launch. Raising the app, for example with a second launch, brings forward a window already on screen.
+
+The window the app starts with also hosts app-wide work, such as schedulers, update checks, and Music playback. Closing it while other windows stay open hides it, so that work keeps running. It returns with fresh tabs when the app needs it again, for example to open a notification. Every window has the Music panel and the title bar Music controls. YouTube and in-app video show only in the starting window, and the panel in other windows offers to bring it forward.
 
 ## Phone
 
-The bottom bar, or the rail on larger windows, shows the first four tabs and a tabs button marked with an add sign while every tab fits, or with the number of tabs past the bar. When the active tab sits past them it takes the last slot, so the bar always shows where the user is. Holding a bar tab lifts it to reorder the bar by dragging, while a tap switches to it. The tabs button toggles a panel above the bar, without a backdrop, that switches, reorders by drag, and closes tabs, leaving stepwise moves, locking, and closing other tabs to desktop; a New tab row opens a second level listing the tab kinds, so the panel stays short. Phones have no recently closed list, which suits desktop windows more than a thumb-sized panel. The only tab has no close there, because a phone app is left with Back, not closed. Android Back first returns to the first tab, then leaves the app from it.
+On phones, the tabs live in the Projects page of the [bottom bar](../platforms/android/experience.md) and work like a mobile browser. No tab shows Calendar, and the address field does not list it, because the bottom bar's Calendar is its only place. A link to Calendar opens that page.
+
+One top bar holds the open view's project switcher, an address pill with the active tab's name and the same search as desktop, and the open tab count.
+
+The tab count, or a swipe to the left, opens the tab switcher: a drawer from the right with a grid of tab cards. It switches and closes tabs, filters them, shows a Groups view, and selects several tabs to group or close. It starts with a + that adds a tab, or a group in the Groups view. Its ⋮ menu holds new tab group, select tabs, close all tabs, and help. Android Back leaves the switcher.
+
+A card previews its tab's page as it was last on screen, and a group's card previews its tabs. Preview images stay on this device across app restarts, until the tab closes or a week passes since the last copy. A tab without a preview shows its icon.
+
+Holding a card lifts it. Dropped beside a card, it moves there. Dropped onto a card, it groups with it, or joins the group when that card is a group. A new group gets a name and color at once. A group shows as one card that opens its tabs in a sheet. The sheet adds a tab, renames, recolors, ungroups, or closes the group, and takes out or closes several of its tabs.
+
+Closing every tab leaves a new tab, as a phone browser does. Phones have no recently closed list.
+
+Android Back first closes the open layer, such as the tab switcher, a sheet, or a dialog. With no layer open in Projects, Back returns to the first tab, then shows Calendar. From Calendar, Back leaves the app.
 
 ## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+T | Open the tab launcher |
+| Ctrl+T | Open a new tab after the active one |
+| F6 | Open the address field on the active tab |
 | Ctrl+W | Close the active tab |
 | Ctrl+Shift+T | Reopen the most recently closed tab |
 | Ctrl+Shift+W | Close the app |
@@ -62,5 +113,8 @@ The bottom bar, or the rail on larger windows, shows the first four tabs and a t
 | Ctrl+PageDown, Ctrl+PageUp | Next or previous tab |
 | Alt+1 to Alt+8 | Select a tab by position |
 | Alt+9 | Select the last tab |
+| Ctrl+Shift+Q | Open or close Quick notes |
+| Ctrl+Shift+N | Open or close notifications |
+| Ctrl+Shift+M | Open or close the Music panel |
 
-Ctrl+Shift+T follows the browser convention for reopening a tab, so the theme picker uses Ctrl+Shift+O.
+The theme picker uses Ctrl+Shift+O, because Ctrl+Shift+T follows the browser convention for reopening a tab.

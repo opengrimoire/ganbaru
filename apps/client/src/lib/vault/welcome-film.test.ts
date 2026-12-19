@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expectTouchLeavesForTyping } from "./welcome-cursor.test-helpers";
 import {
   FILM_BEATS,
   FILM_BREAK_TINT_MAX,
@@ -19,6 +20,8 @@ import {
   filmBreakTint,
   filmClockMinute,
   filmCursorScript,
+  filmEventPanelFrame,
+  filmTouchScript,
   filmDayRails,
   filmFocusSpans,
   filmPanelOpen,
@@ -483,8 +486,8 @@ describe("the film's desktop pointer", () => {
   const clicks = [
     { target: "panel-project", tap: FILM_BEATS.projectTap, shown: FILM_BEATS.panelOpen },
     { target: "panel-project-pick", tap: FILM_BEATS.projectPick, shown: FILM_BEATS.groupTap },
-    { target: "panel-title", tap: FILM_BEATS.typeStart, shown: FILM_BEATS.panelOpen },
-    { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.panelOpen },
+    { target: "panel-title", tap: FILM_BEATS.titleTap, shown: FILM_BEATS.panelOpen },
+    { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.typeEnd },
     { target: "film-ring", tap: FILM_BEATS.pauseTap + FILM_TAP_MS, shown: FILM_BEATS.breakEnd },
     { target: "film-ring-pause", tap: FILM_BEATS.pauseStart, shown: FILM_BEATS.pauseTap + FILM_TAP_MS },
     { target: "notification-action-0", tap: FILM_BEATS.resumeAt, shown: FILM_BEATS.notificationIn },
@@ -548,5 +551,70 @@ describe("the film's desktop pointer", () => {
       expect(welcomeCursorHovered(script, elapsed)).toBeNull();
     }
     for (const { tap } of clicks) expect(welcomeCursorFrame(script, tap - FILM_TAP_MS).shown).toBe(1);
+  });
+});
+
+describe("the film's phone touch", () => {
+  const script = filmTouchScript();
+  const stop = (target: string) => {
+    const found = script.find((entry) => entry.target === target);
+    if (!found) throw new Error(`no stop for ${target}`);
+    return found;
+  };
+  /** Each control the touch taps on a phone, the beat its tap lands on, and the beat that draws the control. */
+  const taps = [
+    { target: "panel-project", tap: FILM_BEATS.projectTap, shown: FILM_BEATS.panelOpen + FILM_SHEET_RISE_MS },
+    { target: "panel-group", tap: FILM_BEATS.groupTap, shown: FILM_BEATS.projectTap },
+    { target: "panel-project-pick", tap: FILM_BEATS.projectPick, shown: FILM_BEATS.groupTap },
+    { target: "panel-title", tap: FILM_BEATS.titleTap, shown: FILM_BEATS.panelOpen },
+    { target: "panel-save", tap: FILM_BEATS.createSaved, shown: FILM_BEATS.panelOpen },
+    { target: "phone-ring", tap: FILM_BEATS.pauseTap + FILM_TAP_MS, shown: FILM_BEATS.breakEnd },
+    { target: "film-ring-pause", tap: FILM_BEATS.pauseStart, shown: FILM_BEATS.pauseTap + FILM_TAP_MS },
+    { target: "notification-action-0", tap: FILM_BEATS.resumeAt, shown: FILM_BEATS.notificationIn },
+  ];
+
+  it("goes from place to place in order", () => {
+    expect(welcomeCursorScriptOrdered(script)).toBe(true);
+  });
+
+  it("drops out of view to the keyboard while the title is typed and comes back up in time to tap Save", () => {
+    expectTouchLeavesForTyping(script, [{ start: FILM_BEATS.typeStart, end: FILM_BEATS.typeEnd }]);
+  });
+
+  it("presses exactly as the phone's taps land, and leaves for each control only once it is drawn", () => {
+    for (const { target, tap, shown } of taps) {
+      expect(stop(target).press).toEqual({ start: tap - FILM_TAP_MS, end: tap });
+      expect(stop(target).depart).toBeGreaterThanOrEqual(shown);
+    }
+  });
+
+  it("presses wherever the phone's taps showed, and nowhere else outside the drag", () => {
+    const { createStart, createEnd } = FILM_BEATS;
+    for (let elapsed = 0; elapsed <= FILM_BEATS.end; elapsed += 10) {
+      if (elapsed >= createStart && elapsed <= createEnd) continue;
+      const { touches } = filmEventPanelFrame(elapsed, "Title");
+      const tapped = Math.max(
+        filmPanelOpen(elapsed) ? Math.max(touches.project, touches.group, touches.projectPick, touches.title, touches.save) : 0,
+        filmTap(elapsed, FILM_BEATS.pauseTap + FILM_TAP_MS),
+        filmTap(elapsed, FILM_BEATS.pauseStart),
+        filmTap(elapsed, FILM_BEATS.resumeAt),
+      );
+      expect(welcomeCursorFrame(script, elapsed).pressed, `at ${elapsed}`).toBeCloseTo(tapped);
+    }
+  });
+
+  it("holds the press through the drag, following the drawn event's edge until it is let go", () => {
+    const drag = stop("film-drag");
+    expect(drag).toMatchObject({ follow: true, depart: FILM_BEATS.createStart, arrive: FILM_BEATS.createEnd });
+    expect(drag.press).toEqual({ start: FILM_BEATS.createStart, end: FILM_BEATS.createEnd });
+    expect(welcomeCursorFrame(script, (FILM_BEATS.createStart + FILM_BEATS.createEnd) / 2).pressed).toBe(1);
+  });
+
+  it("hides while nothing needs it, as the desktop pointer does, and for good once Focus has resumed", () => {
+    const resumed = FILM_BEATS.resumeAt + WELCOME_CURSOR_IDLE_MS + WELCOME_CURSOR_FADE_MS;
+    for (const elapsed of [FILM_BEATS.breakStart, FILM_BEATS.notificationIn - 300, resumed, FILM_BEATS.end]) {
+      expect(welcomeCursorFrame(script, elapsed)).toMatchObject({ shown: 0, away: true });
+    }
+    for (const { tap } of taps) expect(welcomeCursorFrame(script, tap - FILM_TAP_MS).shown).toBe(1);
   });
 });

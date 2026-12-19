@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { mount, tick, unmount } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MusicItemListEntry } from "$lib/music/library/contracts";
 import MusicReviewTree from "./MusicReviewTree.svelte";
 
@@ -19,8 +19,16 @@ describe("MusicReviewTree", () => {
   let target: HTMLDivElement | null = null;
   let component: ReturnType<typeof mount> | null = null;
 
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      disconnect(): void {}
+    });
+  });
+
   afterEach(async () => {
     if (component) await unmount(component);
+    vi.unstubAllGlobals();
     target?.remove();
     component = null;
     target = null;
@@ -71,12 +79,12 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const ignoredToggle = target.querySelector<HTMLButtonElement>('button[aria-label="Hide ignored tracks"]');
+    const ignoredToggle = target.querySelector<HTMLButtonElement>('button[aria-label="Ignored tracks (shown)"]');
     const refresh = target.querySelector<HTMLButtonElement>('button[aria-label="Refresh local folders"]');
     expect(ignoredToggle?.nextElementSibling).toBe(refresh);
     expect(ignoredToggle?.getAttribute("aria-pressed")).toBe("true");
-    expect(ignoredToggle?.querySelector(".lucide-eye-off")).not.toBeNull();
-    expect(target.querySelector('[data-review-state="ignored"]')).not.toBeNull();
+    expect(ignoredToggle?.querySelector(".lucide-eye")).not.toBeNull();
+    expect(target.querySelector('[data-review-state="ignored"] .lucide-eye-off')).not.toBeNull();
     ignoredToggle?.click();
 
     expect(onShowIgnoredChange).toHaveBeenCalledWith(false);
@@ -166,7 +174,7 @@ describe("MusicReviewTree", () => {
     });
     await tick();
 
-    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search folders and tracks"]');
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
     expect(search).not.toBeNull();
     if (!search) return;
     search.value = "theme";
@@ -182,6 +190,111 @@ describe("MusicReviewTree", () => {
     await tick();
     expect(search.value).toBe("");
     expect(target.textContent).toContain("Ending");
+  });
+
+  it("counts and selects only a folder's search matches", async () => {
+    const onViewStateChange = vi.fn();
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(MusicReviewTree, {
+      target,
+      props: {
+        items: [
+          item("op1", "Opening 1", "Anime/op1.flac"),
+          item("op2", "Opening 2", "Anime/op2.flac"),
+          item("ed1", "Ending 1", "Anime/ed1.flac"),
+          item("op3", "Opening 3", "Anime/Openings/op3.flac"),
+        ],
+        totalCount: 4,
+        activeItemId: null,
+        onActivate: vi.fn(),
+        onViewStateChange,
+      },
+    });
+    await tick();
+
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
+    if (!search) throw new Error("Missing search field");
+    search.value = "opening";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+
+    expect(target.querySelector('[aria-label="Clear folder and track search"]')).toBeNull();
+    expect(target.textContent).toContain("3 (4)");
+    const anime = target.querySelector<HTMLInputElement>('input[aria-label="Select the 3 matching tracks in Anime"]');
+    if (!anime) throw new Error("Missing folder checkbox");
+    anime.click();
+    await tick();
+    expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      selectedItemIds: ["op1", "op2", "op3"],
+      selectedFolderIds: ["review-folder:Anime/Openings"],
+    }));
+    expect(anime.checked).toBe(true);
+    expect(target.querySelector<HTMLInputElement>('input[aria-label="Select all 1 tracks in Openings"]')?.checked).toBe(true);
+
+    anime.click();
+    await tick();
+    expect(onViewStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ selectedItemIds: [] , selectedFolderIds: [] }));
+  });
+
+  it("collapses folders inside search results until the query changes", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(MusicReviewTree, {
+      target,
+      props: {
+        items: [item("op1", "Opening 1", "Anime/op1.flac"), item("op2", "Opening 2", "Games/op2.flac")],
+        totalCount: 2,
+        activeItemId: null,
+        onActivate: vi.fn(),
+      },
+    });
+    await tick();
+
+    const search = target.querySelector<HTMLInputElement>('input[aria-label="Search tracks and metadata"]');
+    if (!search) throw new Error("Missing search field");
+    search.value = "opening";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Collapse Anime"]')?.click();
+    await tick();
+    expect(target.textContent).not.toContain("Opening 1");
+    expect(target.textContent).toContain("Opening 2");
+    expect(target.querySelector('button[aria-label="Expand Anime"]')?.getAttribute("aria-expanded")).toBe("false");
+
+    search.value = "OPENING";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    expect(target.textContent).not.toContain("Opening 1");
+
+    search.value = "open";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    expect(target.textContent).toContain("Opening 1");
+  });
+
+  it("renders only the rows near the viewport of a large library", async () => {
+    const items = Array.from({ length: 500 }, (_, index) => {
+      const number = String(index).padStart(3, "0");
+      return item(`track-${number}`, `Track ${number}`, `Album/track-${number}.flac`);
+    });
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(MusicReviewTree, {
+      target,
+      props: { items, totalCount: items.length, activeItemId: null, onActivate: vi.fn() },
+    });
+    await tick();
+
+    const renderedTracks = target.querySelectorAll("[data-review-item-id]");
+    expect(renderedTracks.length).toBeGreaterThan(0);
+    expect(renderedTracks.length).toBeLessThan(40);
+    expect(target.textContent).toContain("Track 000");
+    expect(target.textContent).not.toContain("Track 499");
+    const spacers = target.querySelectorAll<HTMLElement>('[data-music-scrollable] > [aria-hidden="true"]');
+    const bottomSpacer = spacers[spacers.length - 1];
+    expect(Number.parseFloat(bottomSpacer?.style.height ?? "0")).toBeGreaterThan(0);
   });
 
   it("requests a local-folder refresh from the search toolbar", async () => {

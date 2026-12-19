@@ -41,6 +41,7 @@ use crate::bounds::{
 };
 use crate::certificate::{CertificateError, SignedCertificate};
 use crate::codec::{CodecError, Reader, Writer};
+use crate::compatibility::{VersionGap, VersionWindow};
 use crate::crypto::{CryptoError, SpaceKey, Subkey, TAG_BYTES};
 use crate::ids::{Seq, SpaceId, WriterId, hex};
 use crate::op::Envelope;
@@ -82,8 +83,8 @@ pub const MAX_RELAY_ASSET_CHUNK_BYTES: usize =
 pub enum RelayError {
     /// The encoding is malformed or exceeds a bound.
     Codec(CodecError),
-    /// The format version is newer than this build reads.
-    Version(u8),
+    /// The format version is outside the family's window, naming both versions and the older side.
+    Version(VersionGap),
     /// The replica holds no key of the stated epoch.
     UnknownEpoch(u32),
     /// The replica holds no epoch key at all, so it cannot seal.
@@ -115,7 +116,7 @@ impl fmt::Display for RelayError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Codec(error) => write!(formatter, "relay encoding: {error}"),
-            Self::Version(version) => write!(formatter, "relay format version {version} is newer"),
+            Self::Version(gap) => write!(formatter, "{gap}"),
             Self::UnknownEpoch(epoch) => write!(formatter, "key epoch {epoch} is not held"),
             Self::NoKey => formatter.write_str("no key epoch is held"),
             Self::WrongEpoch { stated, key } => {
@@ -211,11 +212,22 @@ fn check_epoch(stated: u32, key: &SpaceKey) -> Result<(), RelayError> {
     }
 }
 
-fn read_version(reader: &mut Reader<'_>, current: u8) -> Result<(), RelayError> {
+/// The window of a relay format that numbers its versions in one byte and reads only `current`.
+const fn byte_window(current: u8) -> VersionWindow {
+    VersionWindow::exact(current as u16)
+}
+
+/// Reads the version byte of a relay format and checks it against the family's window.
+fn read_version(
+    reader: &mut Reader<'_>,
+    family: &'static str,
+    window: VersionWindow,
+) -> Result<(), RelayError> {
     match reader.u8()? {
-        version if version == current => Ok(()),
         0 => Err(CodecError::Malformed("format version").into()),
-        version => Err(RelayError::Version(version)),
+        version => window
+            .check(family, u16::from(version))
+            .map_err(RelayError::Version),
     }
 }
 
@@ -251,7 +263,7 @@ impl RelayRecordHeader {
         if reader.take(RELAY_RECORD_MAGIC.len())? != RELAY_RECORD_MAGIC {
             return Err(CodecError::Malformed("magic").into());
         }
-        read_version(reader, RELAY_RECORD_VERSION)?;
+        read_version(reader, "relay record", byte_window(RELAY_RECORD_VERSION))?;
         let space = SpaceId::from_bytes(reader.array()?);
         let writer = WriterId::from_bytes(reader.array()?);
         let seq = reader.u64()?;
@@ -568,7 +580,11 @@ impl RelayAssetHeader {
         if reader.take(RELAY_ASSET_MAGIC.len())? != RELAY_ASSET_MAGIC {
             return Err(CodecError::Malformed("magic").into());
         }
-        read_version(reader, RELAY_ASSET_VERSION)?;
+        read_version(
+            reader,
+            "relay asset chunk",
+            byte_window(RELAY_ASSET_VERSION),
+        )?;
         let header = Self {
             space: SpaceId::from_bytes(reader.array()?),
             asset: RelayAssetId(reader.array()?),

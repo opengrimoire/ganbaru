@@ -3,7 +3,7 @@
 
 use super::follow::remote_executing_device;
 use crate::sync::chat_live::{ChatApprovalRequest, resolve_chat_approval};
-use crate::vault::handoff::protocol::{
+use crate::sync::lan::protocol::{
     CHAT_APPROVAL_REFUSED_CODE, CHAT_APPROVAL_STALE_CODE, CHAT_LIVE_NOT_HERE_CODE,
     ChatRemoteApprovalDecision, ControlMessage,
 };
@@ -91,7 +91,7 @@ fn interpret(response: Result<Option<ControlMessage>, String>) -> ChatRemoteAppr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::handoff::protocol::CHAT_LIVE_UNAVAILABLE_CODE;
+    use crate::sync::lan::protocol::CHAT_LIVE_UNAVAILABLE_CODE;
 
     fn error(code: &str) -> ControlMessage {
         ControlMessage::Error {

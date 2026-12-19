@@ -13,9 +13,11 @@
 
 use super::service::HeadlessPass;
 use super::status::{SyncRole, SyncState, SyncStatusView};
-use crate::vault::handoff::pairing::CoordinatorPin;
-use crate::vault::handoff::protocol::decode_certificate_fingerprint;
-use ganbaru_handoff::discovery::{self, DiscoveredRecord, DiscoveryKey, MAX_ADVERTISED_ADDRESSES};
+use crate::sync::lan::pairing::CoordinatorPin;
+use crate::sync::lan::protocol::decode_certificate_fingerprint;
+use ganbaru_sync_network::discovery::{
+    self, DiscoveredRecord, DiscoveryKey, MAX_ADVERTISED_ADDRESSES,
+};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,7 +47,7 @@ const MAX_VERSION_BYTES: usize = 16;
 pub(crate) enum PassOutcome {
     /// The pass exchanged with the coordinator.
     Synced,
-    /// The pass had nothing to exchange: not linked, paused, waiting for the person key, or
+    /// The pass had nothing to exchange: not enrolled, paused, waiting for the person key, or
     /// this device is the coordinator.
     Idle,
     /// The coordinator could not be reached.
@@ -64,6 +66,10 @@ pub(crate) struct PassResult {
     /// DNS-SD instance names the coordinator may advertise now, for an unreachable coordinator
     /// whose pin carries a discovery key; empty otherwise.
     pub(crate) discovery_names: Vec<String>,
+    /// System notifications for new rows of the notifications list, after a pass that read
+    /// the vault; absent when they could not be collected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) phone_notices: Option<crate::notifications::phone::PhoneNotices>,
 }
 
 impl PassResult {
@@ -71,6 +77,7 @@ impl PassResult {
         Self {
             outcome: PassOutcome::Failed,
             discovery_names: Vec::new(),
+            phone_notices: None,
         }
     }
 
@@ -337,13 +344,15 @@ fn outcome_of(pass: &Result<HeadlessPass, String>) -> PassOutcome {
 /// Runs a background pass for the worker's arguments and returns its JSON result. While an
 /// exchange stops at its byte bound, up to [`MAX_PASSES`] passes continue it. The arguments are
 /// validated before use, the records or relay network in `input` are visible to the pass only
-/// while it runs, and a panic in `pass` or `names` is reported as `failed`.
+/// while it runs, and a panic in `pass`, `names`, or `notices` is reported as `failed`. After a
+/// pass that read the vault, `notices` collects the phone notifications it carries.
 fn run_pass_with(
     store: &PassInputs,
     config_dir: JavaText,
     input: JavaText,
     mut pass: impl FnMut(&Path) -> Result<HeadlessPass, String>,
     names: impl FnOnce(&Path) -> Result<Vec<String>, String>,
+    notices: impl FnOnce(&Path) -> Option<crate::notifications::phone::PhoneNotices>,
 ) -> String {
     let run = catch_unwind(AssertUnwindSafe(|| {
         let JavaText::Text(config_dir) = config_dir else {
@@ -381,9 +390,16 @@ fn run_pass_with(
         } else {
             Vec::new()
         };
+        let phone_notices = match outcome {
+            PassOutcome::Synced | PassOutcome::Idle | PassOutcome::Delegated => {
+                notices(&config_dir)
+            }
+            PassOutcome::Unreachable | PassOutcome::Failed => None,
+        };
         PassResult {
             outcome,
             discovery_names,
+            phone_notices,
         }
     }));
     match run {
@@ -427,8 +443,21 @@ fn run_pass_json(
     input: JavaText,
     pass: impl FnMut(&Path) -> Result<HeadlessPass, String>,
     names: impl FnOnce(&Path) -> Result<Vec<String>, String>,
+    notices: impl FnOnce(&Path) -> Option<crate::notifications::phone::PhoneNotices>,
 ) -> String {
-    run_pass_with(&PROVIDED, config_dir, input, pass, names)
+    run_pass_with(&PROVIDED, config_dir, input, pass, names, notices)
+}
+
+/// The phone notifications after a pass, collected on a pass thread. A failure is logged and
+/// leaves the result without them.
+#[cfg(target_os = "android")]
+fn collect_phone_notices(config_dir: &Path) -> Option<crate::notifications::phone::PhoneNotices> {
+    let config_dir = config_dir.to_path_buf();
+    on_pass_thread(move || {
+        tauri::async_runtime::block_on(crate::notifications::phone::collect(&config_dir))
+    })
+    .map_err(|error| eprintln!("phone notifications: {error}"))
+    .ok()
 }
 
 /// The discovery names of the coordinator pinned in `config_dir`, read through the pairing
@@ -504,6 +533,7 @@ pub extern "system" fn native_sync_run_pass<'local>(
                 })
             },
             pinned_discovery_names,
+            collect_phone_notices,
         );
         env.new_string(json)
             .map(jni::objects::JString::into_raw)
@@ -550,7 +580,7 @@ pub extern "system" fn native_sync_register_keystore<'local>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BackgroundConfig {
     /// This device syncs the active vault with a coordinator, so background work is scheduled.
-    pub(crate) linked: bool,
+    pub(crate) enrolled: bool,
     /// Local changes wait to be exchanged.
     pub(crate) pending: bool,
     /// The sync space uses a relay, so relay passes run on any connected network.
@@ -559,12 +589,12 @@ pub(crate) struct BackgroundConfig {
 }
 
 impl BackgroundConfig {
-    /// The state for a device whose linking is `linked` and whose status is `view`. Relay work
+    /// The state for a device whose enrollment is `enrolled` and whose status is `view`. Relay work
     /// is scheduled while the last pass ran a relay step, which an unpaused pass of an enabled
     /// space whose server configuration names a relay does.
-    pub(crate) fn of(linked: bool, view: &SyncStatusView, config_dir: PathBuf) -> Self {
+    pub(crate) fn of(enrolled: bool, view: &SyncStatusView, config_dir: PathBuf) -> Self {
         Self {
-            linked,
+            enrolled,
             pending: view.pending_local_changes > 0,
             relay: view.relay.is_some(),
             config_dir,
@@ -629,13 +659,13 @@ fn deliver_latest(
 }
 
 /// Tells the background sync plugin the state at startup, before the service publishes a status,
-/// so a device that is no longer linked cancels work scheduled by an earlier process.
+/// so a device that is no longer enrolled cancels work scheduled by an earlier process.
 #[cfg(target_os = "android")]
 pub(crate) fn configure_background_at_start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     configure_background(app, &SyncStatusView::default());
 }
 
-/// Tells the background sync plugin the linked state, whether changes are pending, and the app
+/// Tells the background sync plugin the enrollment state, whether changes are pending, and the app
 /// config directory, when any of them changed since the last call. The plugin call blocks on the
 /// Android main thread, so it runs on the blocking pool.
 #[cfg(target_os = "android")]
@@ -647,7 +677,7 @@ pub(crate) fn configure_background<R: tauri::Runtime>(
     use ganbaru_mobile_sync::MobileSyncExt;
     let host = super::host::AppHost::of(app);
     let config = match (host.sync_enabled(), host.config_dir()) {
-        (Ok(linked), Ok(config_dir)) => BackgroundConfig::of(linked, view, config_dir),
+        (Ok(enrolled), Ok(config_dir)) => BackgroundConfig::of(enrolled, view, config_dir),
         (Err(error), _) | (_, Err(error)) => {
             eprintln!("background sync configuration: {error}");
             return;
@@ -662,7 +692,7 @@ pub(crate) fn configure_background<R: tauri::Runtime>(
             app.mobile_sync()
                 .ok_or_else(|| "the background sync plugin is not registered".to_string())?
                 .configure(
-                    config.linked,
+                    config.enrolled,
                     config.pending,
                     config.relay,
                     &config.config_dir,
@@ -732,6 +762,7 @@ mod tests {
             records,
             |_| result.take().expect("one pass"),
             |_| Ok(vec!["name".to_string()]),
+            |_| None,
         );
         serde_json::from_str(&json).expect("result JSON")
     }
@@ -814,8 +845,44 @@ mod tests {
             JavaText::Null,
             |_| Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
             |_| Err("pairing state is unreadable".to_string()),
+            |_| None,
         );
         assert_eq!(unnamed, r#"{"outcome":"unreachable","discoveryNames":[]}"#);
+    }
+
+    #[test]
+    fn phone_notices_ride_only_on_passes_that_read_the_vault() {
+        let with_notices = |result: Result<HeadlessPass, String>| {
+            let mut result = Some(result);
+            let json = run_pass_with(
+                &store(),
+                config_dir(),
+                JavaText::Null,
+                |_| result.take().expect("one pass"),
+                |_| Ok(Vec::new()),
+                |_| {
+                    Some(crate::notifications::phone::PhoneNotices {
+                        channel_name: "Messages".to_string(),
+                        ..Default::default()
+                    })
+                },
+            );
+            serde_json::from_str::<serde_json::Value>(&json).expect("result JSON")
+        };
+        for result in [
+            Ok(pass(SyncState::Idle, Some(SyncRole::Client), false)),
+            Ok(pass(SyncState::Idle, Some(SyncRole::Client), true)),
+        ] {
+            let json = with_notices(result);
+            assert_eq!(json["phoneNotices"]["channelName"], "Messages");
+            assert_eq!(json["phoneNotices"]["items"], serde_json::json!([]));
+        }
+        for result in [
+            Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
+            Err("failed".to_string()),
+        ] {
+            assert!(with_notices(result).get("phoneNotices").is_none());
+        }
     }
 
     #[test]
@@ -834,6 +901,7 @@ mod tests {
                 Ok(continuing(false))
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(calls, MAX_PASSES);
         assert_eq!(json, r#"{"outcome":"synced","discoveryNames":[]}"#);
@@ -852,6 +920,7 @@ mod tests {
                 })
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(calls, 2);
 
@@ -865,6 +934,7 @@ mod tests {
                 Ok(continuing(true))
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(calls, 1);
         assert_eq!(json, r#"{"outcome":"delegated","discoveryNames":[]}"#);
@@ -888,6 +958,7 @@ mod tests {
                 JavaText::Null,
                 |_| panic!("an invalid config directory must not run a pass"),
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -920,6 +991,7 @@ mod tests {
                 records,
                 |_| panic!("invalid records must not run a pass"),
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -978,6 +1050,7 @@ mod tests {
                 Ok(pass(SyncState::Idle, Some(SyncRole::Client), false))
             },
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(seen, vec!["192.168.1.30:43821".parse().expect("endpoint")]);
         assert!(store.records.lock().expect("store").is_empty());
@@ -1002,6 +1075,7 @@ mod tests {
                     Ok(pass(SyncState::Idle, Some(SyncRole::Client), false))
                 },
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"synced","discoveryNames":[]}"#);
             assert_eq!(seen, expected, "{input}");
@@ -1028,6 +1102,7 @@ mod tests {
                 JavaText::Text(input),
                 |_| panic!("an invalid relay input must not run a pass"),
                 |_| Ok(Vec::new()),
+                |_| None,
             );
             assert_eq!(json, r#"{"outcome":"failed","discoveryNames":[]}"#);
         }
@@ -1124,6 +1199,7 @@ mod tests {
             JavaText::Text("[]".to_string()),
             |_| panic!("pass failed"),
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(json, failed);
         let json = run_pass_with(
@@ -1132,6 +1208,7 @@ mod tests {
             JavaText::Null,
             |_| std::panic::panic_any(PanicOnDrop),
             |_| Ok(Vec::new()),
+            |_| None,
         );
         assert_eq!(json, failed);
         let json = run_pass_with(
@@ -1140,6 +1217,7 @@ mod tests {
             JavaText::Null,
             |_| Ok(pass(SyncState::Offline, Some(SyncRole::Client), false)),
             |_| panic!("names failed"),
+            |_| None,
         );
         assert_eq!(json, failed);
         assert!(store.records.lock().expect("store").is_empty());
@@ -1172,16 +1250,16 @@ mod tests {
         let desired = Mutex::new(None);
         let delivered = Mutex::new(None);
         let view = SyncStatusView::default();
-        let linked = BackgroundConfig::of(true, &view, PathBuf::from("/config"));
-        let unlinked = BackgroundConfig::of(false, &view, PathBuf::from("/config"));
+        let enrolled = BackgroundConfig::of(true, &view, PathBuf::from("/config"));
+        let unenrolled = BackgroundConfig::of(false, &view, PathBuf::from("/config"));
         let mut sent = Vec::new();
 
         assert_eq!(
             deliver_latest(&desired, &delivered, |_| panic!("nothing to send")),
             Ok(())
         );
-        assert!(take_change(&desired, linked.clone()));
-        assert!(take_change(&desired, unlinked.clone()));
+        assert!(take_change(&desired, enrolled.clone()));
+        assert!(take_change(&desired, unenrolled.clone()));
         deliver_latest(&desired, &delivered, |config| {
             sent.push(config.clone());
             Ok(())
@@ -1189,19 +1267,19 @@ mod tests {
         .expect("first delivery");
         deliver_latest(&desired, &delivered, |_| panic!("already delivered"))
             .expect("second delivery");
-        assert_eq!(sent, vec![unlinked.clone()]);
+        assert_eq!(sent, vec![unenrolled.clone()]);
 
-        assert!(take_change(&desired, linked.clone()));
+        assert!(take_change(&desired, enrolled.clone()));
         let failed = deliver_latest(&desired, &delivered, |_| Err("plugin failed".to_string()));
         assert_eq!(failed, Err("plugin failed".to_string()));
-        assert_eq!(*delivered.lock().expect("delivered"), Some(unlinked));
-        assert!(take_change(&desired, linked.clone()));
+        assert_eq!(*delivered.lock().expect("delivered"), Some(unenrolled));
+        assert!(take_change(&desired, enrolled.clone()));
         deliver_latest(&desired, &delivered, |config| {
             sent.push(config.clone());
             Ok(())
         })
         .expect("retried delivery");
-        assert_eq!(sent.last(), Some(&linked));
+        assert_eq!(sent.last(), Some(&enrolled));
     }
 
     #[test]

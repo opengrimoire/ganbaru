@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
   ChatAiAgentRead,
-  ChatLinkedProviderStatusRead,
+  ChatDeviceProviderStatusRead,
   ProviderInstanceRead,
   ProviderModel,
   ProviderUsageLimitsObservation,
@@ -39,12 +39,12 @@ function limits(usedPercent: number): ProviderUsageLimitsObservation {
   };
 }
 
-function linked(available: boolean, models: ProviderModel[] = []): ChatLinkedProviderStatusRead {
+function deviceStatus(available: boolean, models: ProviderModel[] = []): ChatDeviceProviderStatusRead {
   return { deviceId: "device-desktop", available, models, usageLimits: limits(30) };
 }
 
 function agent(
-  options: { healthy?: boolean; linked?: ChatLinkedProviderStatusRead | null; modelId?: string | null } = {},
+  options: { healthy?: boolean; device?: ChatDeviceProviderStatusRead | null; modelId?: string | null } = {},
 ): ChatAiAgentRead {
   return {
     participant: {
@@ -75,7 +75,7 @@ function agent(
     channelCount: 1,
     activeAssignmentCount: 0,
     hiddenAt: null,
-    linkedProviderStatus: options.linked ?? null,
+    deviceProviderStatus: options.device ?? null,
   };
 }
 
@@ -120,8 +120,8 @@ describe("agentCardStatus on a device that runs agents", () => {
     expect(status.usageLimits).toEqual(limits(10));
   });
 
-  it("needs setup without a healthy provider, even when a linked desktop could run the agent", () => {
-    const status = agentCardStatus(agent({ linked: linked(true, [model("gpt-5", "GPT-5")]) }), null, false, true);
+  it("needs setup without a healthy provider, even when an enrolled desktop could run the agent", () => {
+    const status = agentCardStatus(agent({ device: deviceStatus(true, [model("gpt-5", "GPT-5")]) }), null, false, true);
     expect(status).toEqual({ availability: "needs_setup", models: [], usageLimits: null });
   });
 
@@ -130,34 +130,34 @@ describe("agentCardStatus on a device that runs agents", () => {
   });
 });
 
-describe("agentCardStatus on a device that leaves the work to a linked desktop", () => {
+describe("agentCardStatus on a device that leaves the work to an enrolled desktop", () => {
   it("is available with the desktop's catalog and limits when that desktop can run the agent", () => {
-    const status = agentCardStatus(agent({ linked: linked(true, [model("gpt-5", "GPT-5")]) }), null, false, false);
+    const status = agentCardStatus(agent({ device: deviceStatus(true, [model("gpt-5", "GPT-5")]) }), null, false, false);
     expect(status.availability).toBe("available");
     expect(status.models.map((entry) => entry.id)).toEqual(["gpt-5"]);
     expect(status.usageLimits).toEqual(limits(30));
   });
 
-  it("names no linked desktop when the desktop cannot run the provider or shares nothing", () => {
-    expect(agentCardStatus(agent({ linked: linked(false) }), null, false, false).availability)
-      .toBe("no_linked_desktop");
+  it("names no enrolled desktop when the desktop cannot run the provider or shares nothing", () => {
+    expect(agentCardStatus(agent({ device: deviceStatus(false) }), null, false, false).availability)
+      .toBe("no_enrolled_desktop");
     expect(agentCardStatus(agent(), null, false, false)).toEqual({
-      availability: "no_linked_desktop",
+      availability: "no_enrolled_desktop",
       models: [],
       usageLimits: null,
     });
-    expect(agentCardStatus(null, null, false, false).availability).toBe("no_linked_desktop");
+    expect(agentCardStatus(null, null, false, false).availability).toBe("no_enrolled_desktop");
   });
 
   it("says archived even when the desktop can run the agent", () => {
-    expect(agentCardStatus(agent({ linked: linked(true) }), null, true, false).availability).toBe("archived");
+    expect(agentCardStatus(agent({ device: deviceStatus(true) }), null, true, false).availability).toBe("archived");
   });
 });
 
-describe("chatAgentModelParticipant with a linked desktop catalog", () => {
-  const atlas = agent({ linked: linked(true, [model("gpt-5", "GPT-5 Sol")]), modelId: "gpt-5" });
+describe("chatAgentModelParticipant with an enrolled desktop catalog", () => {
+  const atlas = agent({ device: deviceStatus(true, [model("gpt-5", "GPT-5 Sol")]), modelId: "gpt-5" });
 
-  it("names the agent's model from the catalog the linked desktop shares", () => {
+  it("names the agent's model from the catalog the enrolled desktop shares", () => {
     expect(chatAgentModelParticipant(atlas.participant.id, [atlas], null, false)?.displayName).toBe("GPT-5 Sol");
   });
 

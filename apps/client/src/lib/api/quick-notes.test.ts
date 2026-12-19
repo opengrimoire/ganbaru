@@ -1,20 +1,27 @@
 import { describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  addQuickNoteReminder,
+  listUpcomingQuickNoteReminders,
   createQuickNoteTag,
   downloadQuickNoteImage,
   getQuickNoteConflict,
   importQuickNoteImage,
+  importQuickNoteRecording,
   mapQuickNote,
+  mapQuickNoteBackground,
   mapQuickNoteConflict,
   mapQuickNoteImage,
   mapQuickNoteImagePick,
+  mapQuickNoteRecording,
   mapQuickNotesTrashPurge,
   mapQuickNoteTag,
   purgeExpiredQuickNotesTrash,
   QuickNoteConflictError,
   QuickNoteImageError,
   readQuickNoteImage,
+  readQuickNoteRecording,
+  QuickNoteRecordingError,
   QuickNoteTagError,
   QuickNoteWriteError,
   resolveQuickNoteConflict,
@@ -29,6 +36,10 @@ const DIGEST = "ab".repeat(32);
 
 function validImage(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return { sha256: DIGEST, contentType: "image/png", byteSize: 2_048, width: 640, height: 480, ...overrides };
+}
+
+function validRecording(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { sha256: DIGEST, contentType: "audio/webm", byteSize: 4_096, durationMs: 2_500, ...overrides };
 }
 
 function validQuickNote(): Record<string, unknown> {
@@ -46,7 +57,9 @@ function validQuickNote(): Record<string, unknown> {
     ],
     previewTruncated: false,
     images: [validImage()],
+    recordings: [validRecording()],
     color: 4,
+    background: "clouds",
     tagId: "tag-1",
     pinned: true,
     archived: false,
@@ -55,6 +68,10 @@ function validQuickNote(): Record<string, unknown> {
     createdAt: "2026-07-13T12:00:00.000Z",
     updatedAt: "2026-07-13T12:01:00.000Z",
     hasConflict: false,
+    checklist: [{ id: "item-1", text: "Milk", checked: true }],
+    checklistSize: 1,
+    checklistChecked: 1,
+    reminders: [1_765_000_000_000],
   };
 }
 
@@ -67,6 +84,7 @@ function conflictVersion(overrides: Record<string, unknown>): Record<string, unk
     title: "Plan",
     runs: null,
     images: null,
+    recordings: null,
     ...overrides,
   };
 }
@@ -90,6 +108,59 @@ describe("Quick notes API boundary", () => {
     });
   });
 
+  it("maps reminder times and refuses ones outside the native range", () => {
+    expect(mapQuickNote(validQuickNote()).reminders).toEqual([1_765_000_000_000]);
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: [0] })).toThrow();
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: [1.5] })).toThrow();
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: [253_402_300_800_000] })).toThrow();
+    expect(() => mapQuickNote({ ...validQuickNote(), reminders: null })).toThrow();
+  });
+
+  it("sends reminder changes with the note and time and validates the stored times", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce([1_000, 2_000]);
+    await expect(addQuickNoteReminder("note-1", 2_000)).resolves.toEqual([1_000, 2_000]);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_add_reminder", {
+      dbUrl: "sqlite:test",
+      change: { noteId: "note-1", remindAtMs: 2_000 },
+    });
+    vi.mocked(invoke).mockResolvedValueOnce(["soon"]);
+    await expect(addQuickNoteReminder("note-1", 2_000)).rejects.toThrow();
+  });
+
+  it("validates upcoming reminders for the schedulers", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce([
+      { noteId: "note-1", remindAtMs: 5_000, title: "Call", preview: "the dentist" },
+    ]);
+    await expect(listUpcomingQuickNoteReminders(4_000)).resolves.toEqual([
+      { noteId: "note-1", remindAtMs: 5_000, title: "Call", preview: "the dentist" },
+    ]);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_upcoming_reminders", { dbUrl: "sqlite:test", fromMs: 4_000 });
+    vi.mocked(invoke).mockResolvedValueOnce([{ noteId: "note-1", remindAtMs: 5_000, title: "Call" }]);
+    await expect(listUpcomingQuickNoteReminders(4_000)).rejects.toThrow();
+  });
+
+  it("keeps line headings and leaves normal text without one", () => {
+    const note = mapQuickNote({
+      ...validQuickNote(),
+      runs: [
+        { content: "Title\n", bold: false, italic: false, underline: false, heading: 1 },
+        { content: "Body", bold: false, italic: false, underline: false, heading: 0 },
+      ],
+    });
+    expect(note.runs).toEqual([
+      { content: "Title\n", bold: false, italic: false, underline: false, heading: 1 },
+      { content: "Body", bold: false, italic: false, underline: false },
+    ]);
+  });
+
+  it("maps a known background and reads an unknown design from a newer device as none", () => {
+    expect(mapQuickNote(validQuickNote()).background).toBe("clouds");
+    expect(mapQuickNote({ ...validQuickNote(), background: null }).background).toBeNull();
+    expect(mapQuickNoteBackground("stripes", "background")).toBeNull();
+    expect(mapQuickNoteBackground("clouds", "background")).toBe("clouds");
+    expect(() => mapQuickNote({ ...validQuickNote(), background: 3 })).toThrow("background");
+  });
+
   it("rejects malformed rows and nested runs", () => {
     expect(() => mapQuickNote({ ...validQuickNote(), color: null })).toThrow("color is invalid");
     expect(() => mapQuickNote({ ...validQuickNote(), color: 32 })).toThrow("color is invalid");
@@ -99,6 +170,12 @@ describe("Quick notes API boundary", () => {
         runs: [{ content: "text", bold: "yes", italic: false, underline: false }],
       }),
     ).toThrow("runs[0].bold must be a boolean");
+    expect(() =>
+      mapQuickNote({
+        ...validQuickNote(),
+        runs: [{ content: "text", bold: false, italic: false, underline: false, heading: 3 }],
+      }),
+    ).toThrow("runs[0].heading must be 0, 1, or 2");
     expect(() => mapQuickNote({ ...validQuickNote(), revision: 1.5 })).toThrow(
       "revision must be an integer",
     );
@@ -110,10 +187,14 @@ describe("Quick notes API boundary", () => {
       name: "Work",
       orderKey: "a0V",
       color: 4,
+      background: "clouds",
       createdAt: "2026-07-13T12:00:00.000Z",
       updatedAt: "2026-07-13T12:00:00.000Z",
     };
-    expect(mapQuickNoteTag(validTag)).toMatchObject({ name: "Work", orderKey: "a0V", color: 4 });
+    expect(mapQuickNoteTag(validTag)).toMatchObject({ name: "Work", orderKey: "a0V", color: 4, background: "clouds" });
+    expect(mapQuickNoteTag({ ...validTag, background: null }).background).toBeNull();
+    expect(mapQuickNoteTag({ ...validTag, background: "plaid" }).background).toBeNull();
+    expect(() => mapQuickNoteTag({ ...validTag, background: 3 })).toThrow("background");
     expect(() => mapQuickNoteTag({ ...validTag, color: 32 })).toThrow("color is invalid");
     expect(() => mapQuickNoteTag({ ...validTag, name: " Work " })).toThrow("name is invalid");
     expect(() => mapQuickNoteTag({ ...validTag, orderKey: 8 })).toThrow("orderKey must be a string");
@@ -128,16 +209,39 @@ describe("Quick notes API boundary", () => {
     "preserves the native %s tag code",
     async (code) => {
       vi.mocked(invoke).mockRejectedValueOnce({ code, message: "native wording" });
-      const result = updateQuickNoteTag("tag-1", "Work", 4);
+      const result = updateQuickNoteTag("tag-1", "Work", 4, null);
       await expect(result).rejects.toBeInstanceOf(QuickNoteTagError);
       await expect(result).rejects.toMatchObject({ code, message: "native wording" });
     },
   );
 
+  it("sends the tag background with creates and updates", async () => {
+    const row = {
+      id: "tag-1",
+      name: "Work",
+      orderKey: "a0",
+      color: 4,
+      background: "stars",
+      createdAt: "2026-07-13T12:00:00.000Z",
+      updatedAt: "2026-07-13T12:00:00.000Z",
+    };
+    vi.mocked(invoke).mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, background: null });
+    await expect(createQuickNoteTag("tag-1", "Work", 4, "stars")).resolves.toMatchObject({ background: "stars" });
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_create_tag", {
+      dbUrl: "sqlite:test",
+      tag: { id: "tag-1", name: "Work", color: 4, background: "stars" },
+    });
+    await expect(updateQuickNoteTag("tag-1", "Work", 4, null)).resolves.toMatchObject({ background: null });
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_update_tag", {
+      dbUrl: "sqlite:test",
+      tag: { id: "tag-1", name: "Work", color: 4, background: null },
+    });
+  });
+
   it("passes unknown tag failures through unchanged", async () => {
     const failure = { code: "revision_conflict", message: "not a tag code" };
     vi.mocked(invoke).mockRejectedValueOnce(failure);
-    await expect(createQuickNoteTag("tag-1", "Work", 4)).rejects.toBe(failure);
+    await expect(createQuickNoteTag("tag-1", "Work", 4, null)).rejects.toBe(failure);
   });
 
   it("validates trash purge results", async () => {
@@ -292,5 +396,58 @@ describe("Quick notes API boundary", () => {
     expect(invoke).toHaveBeenLastCalledWith("quick_notes_download_image", {
       file: { sha256: DIGEST, contentType: "image/png" },
     });
+  });
+
+  it("validates recording references against the supported types and limits", () => {
+    expect(mapQuickNoteRecording(validRecording())).toEqual(validRecording());
+    expect(() => mapQuickNoteRecording(validRecording({ contentType: "audio/wav" }))).toThrow("contentType is invalid");
+    expect(() => mapQuickNoteRecording(validRecording({ sha256: "nope" }))).toThrow("sha256 is invalid");
+    expect(() => mapQuickNoteRecording(validRecording({ durationMs: 0 }))).toThrow("durationMs");
+    expect(() => mapQuickNoteRecording(validRecording({ durationMs: 30 * 60_000 + 1 }))).toThrow("durationMs is invalid");
+    expect(() => mapQuickNoteRecording(validRecording({ byteSize: 24 * 1024 * 1024 + 1 }))).toThrow("byteSize is invalid");
+    expect(() => mapQuickNote({ ...validQuickNote(), recordings: null })).toThrow("recordings must be an array");
+  });
+
+  it("maps recording conflict versions and requires the recording list for that field", () => {
+    const conflict = mapQuickNoteConflict({
+      id: "note-1",
+      groups: [{ field: "recordings", versions: [conflictVersion({ title: null, recordings: [validRecording()] })] }],
+    });
+    expect(conflict.groups[0]?.versions[0]?.recordings).toEqual([validRecording()]);
+    expect(() => mapQuickNoteConflict({ id: "note-1", groups: [{ field: "recordings", versions: [conflictVersion({})] }] }))
+      .toThrow();
+  });
+
+  it("imports recordings as raw bytes on desktop and base64 text on Android", async () => {
+    const bytes = new Uint8Array([26, 69, 223, 163]);
+    const file = { sha256: DIGEST, contentType: "audio/webm", byteSize: 4_096 };
+    vi.mocked(invoke).mockResolvedValueOnce(file);
+    await expect(importQuickNoteRecording(bytes)).resolves.toEqual(file);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_import_recording", bytes);
+
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "android");
+    try {
+      vi.mocked(invoke).mockResolvedValueOnce(file);
+      await importQuickNoteRecording(bytes);
+      expect(invoke).toHaveBeenLastCalledWith("quick_notes_import_recording", { base64: "GkXfow==" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves native recording codes and reads bytes by file reference only", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce({ code: "too_large", message: "Recording is too large" });
+    const failure = await importQuickNoteRecording(new Uint8Array([1])).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(QuickNoteRecordingError);
+    expect(failure).toMatchObject({ code: "too_large" });
+
+    const buffer = new ArrayBuffer(4);
+    vi.mocked(invoke).mockResolvedValueOnce(buffer);
+    await expect(readQuickNoteRecording(mapQuickNoteRecording(validRecording()))).resolves.toBe(buffer);
+    expect(invoke).toHaveBeenLastCalledWith("quick_notes_read_recording", {
+      file: { sha256: DIGEST, contentType: "audio/webm", byteSize: 4_096 },
+    });
+    vi.mocked(invoke).mockResolvedValueOnce("bytes");
+    await expect(readQuickNoteRecording(mapQuickNoteRecording(validRecording()))).rejects.toThrow("must be an ArrayBuffer");
   });
 });

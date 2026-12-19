@@ -11,6 +11,12 @@ use serde_json::json;
 
 const DESKTOP_PLATFORMS: &[&str] = &["linux", "windows", "macos"];
 
+pub(crate) use ganbaru_chat_contracts::provider_names::CLAUDE_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::CODEX_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::CURSOR_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::GROK_DISPLAY_NAME;
+pub(crate) use ganbaru_chat_contracts::provider_names::OPENCODE_DISPLAY_NAME;
+
 const CODEX_CAPABILITIES: &[ProviderCapability] = &[
     ProviderCapability::NativeResume,
     ProviderCapability::NativeRollback,
@@ -160,7 +166,7 @@ impl ProviderMetadataDefinition {
 pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     ProviderMetadataDefinition {
         family_id: "codex",
-        display_name: "OpenAI",
+        display_name: CODEX_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -169,7 +175,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "claude",
-        display_name: "Anthropic",
+        display_name: CLAUDE_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -178,7 +184,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "cursor",
-        display_name: "Cursor",
+        display_name: CURSOR_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -187,7 +193,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "grok",
-        display_name: "xAI",
+        display_name: GROK_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -196,7 +202,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "opencode",
-        display_name: "OpenCode",
+        display_name: OPENCODE_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,
@@ -205,7 +211,7 @@ pub const PROVIDER_METADATA: [ProviderMetadataDefinition; 6] = [
     },
     ProviderMetadataDefinition {
         family_id: "acp",
-        display_name: "ACP agent",
+        display_name: ganbaru_chat_contracts::provider_names::ACP_DISPLAY_NAME,
         configuration_schema_version: 1,
         supported_platforms: DESKTOP_PLATFORMS,
         minimum_tested_cli_version: None,

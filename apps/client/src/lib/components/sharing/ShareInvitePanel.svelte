@@ -5,6 +5,7 @@
   import type { Contact } from "$lib/api/contacts";
   import { readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
   import PersonAvatar from "$lib/components/contacts/PersonAvatar.svelte";
+  import PersonNameLines from "$lib/components/contacts/PersonNameLines.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
@@ -145,7 +146,7 @@
       {#if chosen}
         <span class="field invite-chosen py-0">
           <PersonAvatar displayName={chosen.displayName} color={chosen.color} size={AVATAR_SIZE} />
-          <span class="min-w-0 flex-1 truncate" dir="auto">{chosen.displayName}</span>
+          <PersonNameLines person={chosen} />
           <button type="button" class="grid shrink-0 place-items-center text-muted-foreground" aria-label={t("collaboration.share.invite.removePerson", chosen.displayName)} disabled={pending} onclick={() => void clearChosen()}><X size={14} /></button>
         </span>
       {:else}
@@ -175,7 +176,7 @@
             <li role="option" aria-selected={index === activeIndex}>
               <button type="button" class="menu-item" data-highlighted={index === activeIndex ? "" : undefined} tabindex="-1" disabled={disabled} onpointerenter={() => { activeIndex = index; }} onclick={() => void choose(contact)}>
                 <PersonAvatar displayName={contact.displayName} color={contact.color} size={AVATAR_SIZE} />
-                <span class="min-w-0 flex-1 truncate text-start" dir="auto">{contact.displayName}</span>
+                <PersonNameLines person={contact} />
               </button>
             </li>
           {/each}

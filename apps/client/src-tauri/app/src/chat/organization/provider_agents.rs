@@ -14,8 +14,8 @@ use super::workflow::insert_policy_revision;
 use super::{identifier_error, now_timestamp, persistence_error};
 use crate::chat::device_state::read_active_device_scope;
 use crate::chat::settings_commands::ProviderInstanceRead;
-use ganbaru_chat::conversion::{catalog_agent_id, line_agent_id};
 use ganbaru_chat::coordination::contracts::ChatAgentPolicyInput;
+use ganbaru_chat::derived_keys::{catalog_agent_id, line_agent_id};
 use ganbaru_chat::provider_status::ProviderStatusContent;
 use ganbaru_chat_contracts::model_recommendation::{
     is_gated_line, is_model_line, newest_model_of_line,
@@ -77,7 +77,7 @@ impl DeviceProviders {
         })
     }
 
-    /// What this device shares with its linked devices about each provider family it has
+    /// What this device shares with its enrolled devices about each provider family it has
     /// configured: whether it can start the family's work here, with the catalog and the plan
     /// limits it last saw, reduced to their shared canonical form.
     pub(crate) fn read_shared_statuses(

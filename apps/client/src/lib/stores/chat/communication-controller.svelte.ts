@@ -1,5 +1,6 @@
 import * as chatApi from "$lib/api/chat";
 import { ChatConversationPageCache } from "$lib/chat/timeline/conversation-page-cache";
+import { joinNewestChannelPage } from "$lib/chat/timeline/newest-page-join";
 import type {
   ChatChannelId,
   ChatChannelPageRead,
@@ -104,6 +105,10 @@ export class ChatCommunicationController {
     return true;
   }
 
+  /**
+   * Shows a channel's newest messages. Without `force` a cached channel shows at once; with it, a shown channel rereads
+   * its newest page and keeps the older pages already loaded, so a new message costs one bounded read.
+   */
   async loadChannel(channelId: ChatChannelId, force = false): Promise<void> {
     if (!force && this.showCachedChannel(channelId)) return;
     const request = ++this.channelRequest;
@@ -112,8 +117,12 @@ export class ChatCommunicationController {
     try {
       const page = await chatApi.readChatChannelPage(channelId);
       if (!this.isCurrentChannelRequest(request, channelId)) return;
-      this.channelPages = [page];
-      this.channelMessages = page.messages;
+      const shown = this.channelMessagesChannelId === channelId ? this.channelPages : [];
+      const pages = (force && joinNewestChannelPage(shown, page, MAX_PAGES_PER_CONVERSATION)) || [page];
+      this.channelPages = pages;
+      this.channelMessages = pages.length === 1 && pages[0] === page
+        ? page.messages
+        : mergeMessages(pages.flatMap((entry) => entry.messages));
       this.channelMessagesChannelId = channelId;
       this.channelCache.set(channelId, this.channelPages);
     } catch (error: unknown) {
@@ -236,6 +245,22 @@ export class ChatCommunicationController {
     } finally {
       if (request === this.replyThreadRequest) this.replyThreadLoading = false;
     }
+  }
+
+  /**
+   * Shows a message this window just changed in the loaded channel pages that hold it, since a forced channel read
+   * refreshes only the newest page.
+   */
+  applyChannelMessage(message: ChatMessageRead): void {
+    const channelId = this.channelMessagesChannelId;
+    if (!channelId || !this.channelMessages.some((loaded) => loaded.itemId === message.itemId)) return;
+    this.channelPages = this.channelPages.map((page) => (
+      page.messages.some((loaded) => loaded.itemId === message.itemId)
+        ? { ...page, messages: page.messages.map((loaded) => (loaded.itemId === message.itemId ? message : loaded)) }
+        : page
+    ));
+    this.channelMessages = this.channelMessages.map((loaded) => (loaded.itemId === message.itemId ? message : loaded));
+    this.channelCache.set(channelId, this.channelPages);
   }
 
   private isCurrentChannelRequest(request: number, channelId: ChatChannelId): boolean {

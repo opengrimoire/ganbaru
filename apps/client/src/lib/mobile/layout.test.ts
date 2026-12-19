@@ -1,44 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  MOBILE_NAVIGATION_RAIL_MIN_WIDTH,
   mobileCenteredPanelGeometry,
-  mobileMusicPlayerPanelHeight,
-  mobileNavigationPresentation,
+  mobileSidePanelGeometry,
   mobileTopBarPanelGeometry,
 } from "./layout";
-
-describe("mobileMusicPlayerPanelHeight", () => {
-  it("keeps the player's chrome around a 16:9 media area", () => {
-    expect(mobileMusicPlayerPanelHeight(320)).toBe(132 + 180);
-    expect(mobileMusicPlayerPanelHeight(0)).toBe(132);
-  });
-
-  it("grows with the panel's width", () => {
-    expect(mobileMusicPlayerPanelHeight(640) - mobileMusicPlayerPanelHeight(320)).toBe(180);
-  });
-
-  it("leaves the media its share of the height when the playlist is stacked under it", () => {
-    const withPlaylist = mobileMusicPlayerPanelHeight(320, true);
-    expect(withPlaylist).toBeGreaterThan(mobileMusicPlayerPanelHeight(320));
-    expect(180 / (withPlaylist - 132)).toBeCloseTo(0.65);
-  });
-});
-
-describe("mobileNavigationPresentation", () => {
-  it("keeps compact Android navigation in the bottom tab bar", () => {
-    expect(mobileNavigationPresentation(MOBILE_NAVIGATION_RAIL_MIN_WIDTH - 1)).toBe("bottom");
-  });
-
-  it("uses a rail from the Android medium-width boundary", () => {
-    expect(mobileNavigationPresentation(MOBILE_NAVIGATION_RAIL_MIN_WIDTH)).toBe("rail");
-    expect(mobileNavigationPresentation(840)).toBe("rail");
-  });
-
-  it("falls back safely for invalid measurements", () => {
-    expect(mobileNavigationPresentation(Number.NaN)).toBe("bottom");
-    expect(mobileNavigationPresentation(Number.POSITIVE_INFINITY)).toBe("bottom");
-  });
-});
 
 describe("mobileCenteredPanelGeometry", () => {
   it("centers the panel on its trigger when the viewport has room", () => {
@@ -106,5 +71,59 @@ describe("mobileTopBarPanelGeometry", () => {
       viewportTop: 24,
       viewportHeight: 700,
     })).toEqual({ left: 20, width: 372, top: 84, height: 632 });
+  });
+});
+
+describe("mobileSidePanelGeometry", () => {
+  const viewport = { viewportLeft: 0, viewportWidth: 360, viewportTop: 0, viewportHeight: 700 };
+
+  it("ends the panel just before its trigger and centers it on the trigger when the viewport has room", () => {
+    expect(mobileSidePanelGeometry({
+      anchorLeft: 288,
+      anchorTop: 500,
+      anchorHeight: 56,
+      desiredWidth: 240,
+      panelHeight: 200,
+      ...viewport,
+    })).toEqual({ left: 40, width: 240, top: 428, maxHeight: 684 });
+  });
+
+  it("narrows the panel to the room beside its trigger and lifts it only as far as the viewport bottom needs", () => {
+    expect(mobileSidePanelGeometry({
+      anchorLeft: 200,
+      anchorTop: 560,
+      anchorHeight: 56,
+      desiredWidth: 240,
+      panelHeight: 300,
+      viewportLeft: 0,
+      viewportWidth: 280,
+      viewportTop: 24,
+      viewportHeight: 600,
+    })).toEqual({ left: 8, width: 184, top: 316, maxHeight: 584 });
+  });
+
+  it("pins a panel taller than the viewport to its top", () => {
+    expect(mobileSidePanelGeometry({
+      anchorLeft: 300,
+      anchorTop: 400,
+      anchorHeight: 56,
+      desiredWidth: 200,
+      panelHeight: 1000,
+      viewportLeft: 0,
+      viewportWidth: 400,
+      viewportTop: 0,
+      viewportHeight: 600,
+    })).toEqual({ left: 92, width: 200, top: 8, maxHeight: 584 });
+  });
+
+  it("starts an unmeasured panel at the trigger's center and treats an invalid left edge as the viewport's right", () => {
+    expect(mobileSidePanelGeometry({
+      anchorLeft: Number.NaN,
+      anchorTop: 400,
+      anchorHeight: 56,
+      desiredWidth: 200,
+      panelHeight: 0,
+      ...viewport,
+    })).toEqual({ left: 144, width: 200, top: 428, maxHeight: 684 });
   });
 });

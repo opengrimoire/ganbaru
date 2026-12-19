@@ -4,9 +4,9 @@
 use super::state::{Activation, DataPaths, KeyFiles};
 use ganbaru_contacts::{PersonKeyPair, PersonPublicKey};
 use ganbaru_db::DatabasePoolRegistry;
-use ganbaru_handoff::pairing::PairingManager;
-use ganbaru_handoff::protocol::ControlMessage;
 use ganbaru_sync::Engine;
+use ganbaru_sync_network::pairing::PairingManager;
+use ganbaru_sync_network::protocol::ControlMessage;
 use ganbaru_sync_replica::assets::{
     AssetStore, ContentAddressedStore, InFlightAssets, STALE_STAGING_AGE,
 };
@@ -159,11 +159,6 @@ impl SyncHost for AnchorHost {
         Ok(false)
     }
 
-    /// A snapshot comes from a converted vault, and an anchor writes no domain rows of its own.
-    async fn assert_converted(&self, _pool: &SqlitePool) -> Result<(), String> {
-        Ok(())
-    }
-
     /// Structure repair is derived state, which a device rebuilds from a stale snapshot.
     async fn repair_notes(&self, _pool: &SqlitePool) -> Result<Vec<String>, String> {
         Ok(Vec::new())
@@ -177,6 +172,13 @@ impl SyncHost for AnchorHost {
 
     fn is_server(&self) -> bool {
         true
+    }
+
+    fn build(&self) -> Option<ganbaru_sync_network::protocol::PeerBuild> {
+        crate::config::RELEASE_VERSION.map(|version| ganbaru_sync_network::protocol::PeerBuild {
+            app_version: version.to_string(),
+            platform: ganbaru_sync_network::protocol::BuildPlatform::Server,
+        })
     }
 
     fn wants_anchor(&self) -> Result<bool, String> {

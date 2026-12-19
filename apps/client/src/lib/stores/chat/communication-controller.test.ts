@@ -137,6 +137,41 @@ describe("ChatCommunicationController channel history ownership", () => {
     expect(communication.channelMessagesChannelId).toBe("channel:b");
   });
 
+  it("keeps older pages on a forced reload and shows a local edit in an older page", async () => {
+    const communication = controller();
+    selectedChannelId = "channel:a";
+    api.readChannelPage.mockResolvedValueOnce(pageOf("channel:a", [3, 4], "cursor:2"));
+    await communication.loadChannel("channel:a");
+    api.readChannelPage.mockResolvedValueOnce(pageOf("channel:a", [1, 2], null));
+    await communication.loadOlderChannel();
+
+    api.readChannelPage.mockResolvedValueOnce(pageOf("channel:a", [4, 5], "cursor:3"));
+    await communication.loadChannel("channel:a", true);
+
+    expect(communication.channelPages).toHaveLength(2);
+    expect(communication.channelMessages.map((entry) => entry.itemId)).toEqual(["m:1", "m:2", "m:3", "m:4", "m:5"]);
+
+    communication.applyChannelMessage({ ...message("m:1", 1), normalizedMarkdown: "edited" });
+    expect(communication.channelMessages[0].normalizedMarkdown).toBe("edited");
+    expect(communication.channelPages[0].messages[0].normalizedMarkdown).toBe("edited");
+    communication.applyChannelMessage({ ...message("m:9", 9), normalizedMarkdown: "elsewhere" });
+    expect(communication.channelMessages).toHaveLength(5);
+  });
+
+  it("shows every message of the joined page when one page is loaded and one message arrives", async () => {
+    const communication = controller();
+    selectedChannelId = "channel:a";
+    api.readChannelPage.mockResolvedValueOnce(pageOf("channel:a", [1, 2, 3], "cursor:1"));
+    await communication.loadChannel("channel:a");
+
+    api.readChannelPage.mockResolvedValueOnce(pageOf("channel:a", [2, 3, 4], "cursor:2"));
+    await communication.loadChannel("channel:a", true);
+
+    const paged = communication.channelPages.flatMap((entry) => entry.messages.map((item) => item.itemId));
+    expect(paged).toEqual(["m:1", "m:2", "m:3", "m:4"]);
+    expect(communication.channelMessages.map((entry) => entry.itemId)).toEqual(paged);
+  });
+
   it("forgets the history owner on reset", async () => {
     const communication = controller();
     selectedChannelId = "channel:a";
@@ -152,6 +187,10 @@ describe("ChatCommunicationController channel history ownership", () => {
 
 function channelPage(channelId: string, itemId: string): ChatChannelPageRead {
   return { channelId, messages: [message(itemId, 1)], previousCursor: null, revision: 1 };
+}
+
+function pageOf(channelId: string, positions: number[], previousCursor: string | null): ChatChannelPageRead {
+  return { channelId, messages: positions.map((position) => message(`m:${position}`, position)), previousCursor, revision: 1 };
 }
 
 function replyPage(previousCursor: string | null, replyPosition: number): ChatReplyThreadPageRead {
@@ -191,7 +230,10 @@ function message(itemId: string, position: number): ChatMessageRead {
     replyThread: null,
     orderKey: `c${String(position).padStart(3, "0")}`,
     awaitingDelivery: false,
+    reactions: [],
+    referenceTargets: [],
     editedAt: null,
+    deletedAt: null,
     createdAt: `2026-08-04T17:0${position}:00.000Z`,
   };
 }

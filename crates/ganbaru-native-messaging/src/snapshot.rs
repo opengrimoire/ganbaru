@@ -49,7 +49,7 @@ pub(super) struct LimitState {
     pub(super) week_start_local_date: String,
     pub(super) updated_at: String,
     pub(super) database_path: String,
-    #[serde(default)]
+    #[serde(deserialize_with = "required_nullable")]
     pub(super) configuration_digest: Option<String>,
     pub(super) limits: Vec<LimitStateItem>,
 }

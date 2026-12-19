@@ -142,7 +142,7 @@ pub struct ChatBehaviorPreferences {
     pub timeline_density: ChatTimelineDensity,
     pub terminal_scrollback_lines: u32,
     pub idle_session_timeout_seconds: u32,
-    /// Stored per device, so a linked device cannot remove this safety prompt.
+    /// Stored per device, so an enrolled device cannot remove this safety prompt.
     pub confirm_multiline_terminal_paste: bool,
     /// Sends a system notification when work waits for an answer or an approval.
     pub notify_waiting_for_you: bool,

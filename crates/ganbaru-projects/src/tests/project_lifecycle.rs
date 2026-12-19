@@ -6,8 +6,9 @@ fn project_update_rejects_blank_automation_default_ids() {
         id: "project-a".to_string(),
         group_id: Some("group-a".to_string()),
         name: "Project A".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
+        image: no_image(),
+        icon: no_icon(),
         placement: None,
         default_event_name: None,
         default_event_time_mode: "timed".to_string(),
@@ -41,8 +42,9 @@ fn project_update_rejects_blank_default_event_name() {
         id: "project-a".to_string(),
         group_id: Some("group-a".to_string()),
         name: "Project A".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
+        image: no_image(),
+        icon: no_icon(),
         placement: None,
         default_event_name: Some(" ".to_string()),
         default_event_time_mode: "timed".to_string(),
@@ -70,13 +72,14 @@ fn project_update_rejects_blank_default_event_name() {
     );
 }
 
-fn valid_project_update() -> ProjectUpdate {
+pub(super) fn valid_project_update() -> ProjectUpdate {
     ProjectUpdate {
         id: "project-a".to_string(),
         group_id: Some("group-a".to_string()),
         name: "Renamed project".to_string(),
-        icon: "lucide:folder".to_string(),
         color: None,
+        image: no_image(),
+        icon: no_icon(),
         placement: None,
         default_event_name: None,
         default_event_time_mode: "timed".to_string(),
@@ -115,14 +118,14 @@ fn project_settings_and_soundtrack_defaults_commit_atomically() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key)
-         VALUES ('group-a', 'Group A', 'lucide:folder', 'a1')",
+            "INSERT INTO project_groups (id, name, order_key)
+         VALUES ('group-a', 'Group A', 'a1')",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Original project', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
+            "INSERT INTO projects (id, name) VALUES ('project-a', 'Original project'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1')",
         )
         .execute(&pool)
         .await
@@ -185,10 +188,10 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         sqlx::query(
-            "INSERT INTO project_groups (id, name, icon, order_key) VALUES
-                ('group-a', 'Group A', 'lucide:folder', 'a1'),
-                ('group-b', 'Group B', 'lucide:folder', 'a2');
-             INSERT INTO projects (id, name, icon) VALUES ('project-a', 'Draft', 'lucide:folder'), ('project-b', 'Thesis', 'lucide:folder'), ('project-c', 'draft', 'lucide:folder'), ('project-d', 'Draft', 'lucide:folder'); INSERT INTO collab_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1'), ('project-b', 'group-a', 'a2'), ('project-c', 'group-b', 'a1'), ('project-d', 'group-b', 'a2');",
+            "INSERT INTO project_groups (id, name, order_key) VALUES
+                ('group-a', 'Group A', 'a1'),
+                ('group-b', 'Group B', 'a2');
+             INSERT INTO projects (id, name) VALUES ('project-a', 'Draft'), ('project-b', 'Thesis'), ('project-c', 'draft'), ('project-d', 'Draft'); INSERT INTO collaboration_placements (id, group_id, order_key) VALUES ('project-a', 'group-a', 'a1'), ('project-b', 'group-a', 'a2'), ('project-c', 'group-b', 'a1'), ('project-d', 'group-b', 'a2');",
         )
         .execute(&pool)
         .await
@@ -227,7 +230,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
             .await
             .unwrap();
         let names: Vec<String> = sqlx::query_scalar(
-            "SELECT p.name FROM projects p JOIN collab_placements pl ON pl.id = p.id
+            "SELECT p.name FROM projects p JOIN collaboration_placements pl ON pl.id = p.id
              WHERE pl.group_id IN ('group-a', 'group-b') ORDER BY p.id",
         )
         .fetch_all(&pool)
@@ -245,7 +248,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
             .await
             .unwrap();
         let ungrouped: Vec<(String, String)> = sqlx::query_as(
-            "SELECT p.id, p.name FROM projects p LEFT JOIN collab_placements pl ON pl.id = p.id
+            "SELECT p.id, p.name FROM projects p LEFT JOIN collaboration_placements pl ON pl.id = p.id
                  WHERE pl.group_id IS NULL ORDER BY p.id",
         )
         .fetch_all(&pool)
@@ -262,34 +265,7 @@ fn renames_and_moves_refuse_a_name_taken_in_the_target_group() {
 }
 
 #[test]
-fn built_in_routine_projects_stay_in_the_routine_group() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-        let project = ProjectUpdate {
-            id: "project-routine-learning".to_string(),
-            group_id: None,
-            name: "Learning".to_string(),
-            music_assignments: None,
-            music_assignments_updated_at: None,
-            ..valid_project_update()
-        };
-
-        super::super::project_commands::update_project(&pool, &std::env::temp_dir(), project)
-            .await
-            .unwrap();
-
-        let group_id: Option<String> = sqlx::query_scalar(
-            "SELECT group_id FROM collab_placements WHERE id = 'project-routine-learning'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(group_id.as_deref(), Some(ROUTINE_GROUP_ID));
-    });
-}
-
-#[test]
-fn delete_project_removes_what_it_owns_and_unassigns_its_notes_and_events() {
+fn delete_project_removes_what_it_owns_with_its_notes_and_unassigns_its_events() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
@@ -340,9 +316,8 @@ fn delete_project_removes_what_it_owns_and_unassigns_its_notes_and_events() {
             1
         );
         assert_eq!(
-            count("SELECT COUNT(*) FROM notes_pages WHERE id = 'page-a' AND project_id IS NULL")
-                .await,
-            1
+            count("SELECT COUNT(*) FROM notes_pages WHERE id = 'page-a'").await,
+            0
         );
         assert_eq!(
             crate::project_commands::delete_project(&pool, "project-a".to_string())
@@ -354,33 +329,11 @@ fn delete_project_removes_what_it_owns_and_unassigns_its_notes_and_events() {
 }
 
 #[test]
-fn delete_project_refuses_built_in_routine_projects() {
-    block_on(async {
-        let pool = migrated_memory_pool().await;
-
-        let refused =
-            crate::project_commands::delete_project(&pool, "project-routine-sleep".to_string())
-                .await;
-
-        assert_eq!(
-            refused.err(),
-            Some("built-in Routine projects cannot be deleted".to_string())
-        );
-        let remaining: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE id = 'project-routine-sleep'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(remaining, 1);
-    });
-}
-
-#[test]
 fn a_project_edit_keeps_a_hidden_project_hidden() {
     block_on(async {
         let pool = migrated_memory_pool().await;
         insert_project_graph_fixture(&pool).await;
-        sqlx::query("UPDATE collab_placements SET hidden = 1 WHERE id = 'project-a'")
+        sqlx::query("UPDATE collaboration_placements SET hidden = 1 WHERE id = 'project-a'")
             .execute(&pool)
             .await
             .unwrap();

@@ -1,20 +1,20 @@
 # Calendar migration CPU measurements
 
-**Reference:** isolated engine CPU diagnostics recorded when recurrence expansion and edit preview moved from TypeScript to Rust. They do not measure installed-app latency, WebView work, Tauri transport, painting, or retained memory, and do not show a general Rust speedup. Release interaction benchmarks are in [performance records](results.md).
+**Reference:** isolated engine CPU diagnostics, recorded when recurrence expansion and edit preview moved from TypeScript to Rust. They do not measure installed-app latency, WebView work, Tauri transport, painting, or retained memory. They do not show a general Rust speedup. Release interaction benchmarks are in [performance records](results.md).
 
 ## Workload
 
-Both records use the same fixture: 64 UTC daily templates (`baseline-{index}`), each starting `2026-05-01 09:00`, one hour long, with COUNT 365 and no exclusions, additional dates, overrides, imported data, or Focus evidence.
+Both records use the same fixture: 64 UTC daily templates (`baseline-{index}`). Each starts `2026-05-01 09:00`, lasts one hour, and has COUNT 365. The fixture has no exclusions, additional dates, overrides, imported data, or Focus evidence.
 
-- **Navigation:** 12 consecutive seven-day windows starting May 11; one sample covers all 12 expansions and emits 5,376 occurrences.
+- **Navigation:** 12 consecutive seven-day windows starting May 11. One sample covers all 12 expansions and emits 5,376 occurrences.
 - **Preview:** a whole-series title edit selected at `baseline-0::2026-05-15`, with a May 8 scope clock and no active occurrence, over 448 cached visible occurrences.
-- **Sampling:** one initial invocation, five warmups, then 30 measured samples; sorted indices 15 and 28 give P50 and P95.
+- **Sampling:** one initial invocation, five warmups, then 30 measured samples. Sorted indices 15 and 28 give P50 and P95.
 
-Machine: Linux `7.0.0-31-generic`, AMD Ryzen 3 7320U, 5,926,703,104 bytes of RAM. No other validation ran concurrently.
+Machine: Linux `7.0.0-31-generic`, AMD Ryzen 3 7320U, 5,926,703,104 bytes of RAM. No other validation ran at the same time.
 
 ## TypeScript record, 2026-10-03
 
-Recorded at `2026-10-03T18:11:10.110Z` with Node `v24.15.0`, one Vitest worker, `TZ=UTC`, repository base `6b7c01c7cb0758ea732ba14a008154f7e033fbab`. Preview used the former `computeEditDisplay` path and returned 448 visible events. The measuring test was temporary and has been removed along with the measured sources.
+Recorded at `2026-10-03T18:11:10.110Z` with Node `v24.15.0`, one Vitest worker, `TZ=UTC`, repository base `6b7c01c7cb0758ea732ba14a008154f7e033fbab`. Preview used the `computeEditDisplay` path and returned 448 visible events. The measuring test was temporary, and it was removed with the measured sources.
 
 | Former TypeScript CPU path | Initial invocation, ms | Warm P50, ms | Warm P95, ms |
 | --- | ---: | ---: | ---: |
@@ -29,7 +29,7 @@ Recorded at `2026-10-03T18:11:10.110Z` with Node `v24.15.0`, one Vitest worker, 
 
 ## Native record, 2026-10-04 UTC
 
-Recorded at `2026-10-04T03:20:35.134751598Z` with Rust `1.98.0 (88d9e12ae 2026-08-18)`, unoptimized Cargo test profile, one job and one test thread. Preview returns seven native source-family occurrences plus 441 unchanged cached ones (448 cards). Snapshot read and preview CPU are timed separately; serialization (a 6,613-byte preview body) is outside the timer.
+Recorded at `2026-10-04T03:20:35.134751598Z` with Rust `1.98.0 (88d9e12ae 2026-08-18)`, the unoptimized Cargo test profile, one job, and one test thread. Preview returns seven native source-family occurrences plus 441 unchanged cached ones, 448 cards in total. The diagnostic times snapshot read and preview CPU separately. Serialization of the 6,613-byte preview body is outside the timer.
 
 | Native diagnostic | Initial invocation, ms | Warm P50, ms | Warm P95, ms |
 | --- | ---: | ---: | ---: |
@@ -37,9 +37,9 @@ Recorded at `2026-10-04T03:20:35.134751598Z` with Rust `1.98.0 (88d9e12ae 2026-0
 | Complete bounded native preview CPU | 4.633 | 3.363 | 4.167 |
 | Preview SQLite snapshot read | 9.277 | 2.952 | 3.672 |
 
-The native preview costs more CPU than the former TypeScript preview because it performs full protection and metadata preparation that the cached frontend calculation skipped. Compiler profiles and result shapes also differ.
+The native preview costs more CPU than the TypeScript preview. It performs full protection and metadata preparation that the cached frontend calculation skipped. Compiler profiles and result shapes also differ.
 
-The hashes pin the measured sources at record time, so they are intentionally not refreshed. The surviving modules now live under `crates/ganbaru-calendar/src/` (`recurrence/` and `events/`, with the diagnostic in `events/tests/migration_measurements.rs`) and have changed since; a rerun produces a new record rather than updating this one.
+The hashes pin the measured sources at record time, so do not refresh them. The modules now live under `crates/ganbaru-calendar/src/` and have changed since. A rerun produces a new record; it does not update this one.
 
 | Source at record time under `apps/client/src-tauri/app/src/` | SHA-256 |
 | --- | --- |
@@ -50,10 +50,10 @@ The hashes pin the measured sources at record time, so they are intentionally no
 | `calendar_events/preview.rs` | `b808f66873cb1916ac7e52864b5497f62bee503104ae9c116153a4550654770f` |
 | `calendar_events/tests/migration_measurements.rs` | `5f51b056fb0e17696cae2f0a7eaaeba21ab9e0063f95c93624af9b1ab4bd4f16` |
 
-The native diagnostic is an ignored test and adds no timing gate to normal validation. Rerun it while other validation is idle:
+The native diagnostic is the ignored test `calendar_migration_cpu_measurements` in `crates/ganbaru-calendar/src/events/tests/migration_measurements.rs`. It adds no timing gate to normal validation. Rerun it while other validation is idle:
 
 ```sh
-cargo test -p ganbaru-tauri-app --lib -j 1 calendar_migration_cpu_measurements -- --ignored --nocapture --test-threads=1
+cargo test -p ganbaru-calendar --lib -j 1 calendar_migration_cpu_measurements -- --ignored --nocapture --test-threads=1
 ```
 
-Installed desktop and Android held-navigation and editing measurements belong in the [benchmark harness](harness.md) and [performance records](results.md), following the [performance methodology](README.md).
+The [benchmark harness](harness.md) and [performance records](results.md) own installed desktop and Android measurements of held navigation and editing.

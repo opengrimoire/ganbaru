@@ -5,8 +5,8 @@ use super::relay_proposals::assert_apart;
 use super::*;
 use crate::relay::Connection;
 use crate::relay::epoch::open_entry;
-use ganbaru_handoff::dial::LoopbackPolicy;
-use ganbaru_handoff::protocol::relay::{
+use ganbaru_sync_network::dial::LoopbackPolicy;
+use ganbaru_sync_network::protocol::relay::{
     RELAY_AUTH_DOMAIN, RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes,
     encode_relay_asset, encode_relay_bytes,
 };

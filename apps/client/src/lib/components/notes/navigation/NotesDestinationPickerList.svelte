@@ -10,6 +10,7 @@
     type NotesDestinationPickerTarget,
   } from "$lib/notes/pages/destination-picker";
   import Search from "@lucide/svelte/icons/search";
+  import { cn } from "$lib/utils";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { OPENING_MAY_FOCUS_TEXT } from "$lib/mobile/keyboard";
 
@@ -23,6 +24,7 @@
     optionLabel,
     onSelect,
     onClose,
+    fill = false,
   }: {
     targets: NotesDestinationPickerTarget[];
     searchLabel: string;
@@ -33,6 +35,8 @@
     optionLabel: (target: NotesDestinationPickerTarget) => string;
     onSelect: (key: string) => void;
     onClose: () => void;
+    /** Takes the height of a flex column parent and scrolls the list in it, for a panel that shows only this picker. */
+    fill?: boolean;
   } = $props();
 
   let query = $state("");
@@ -107,11 +111,11 @@
 </script>
 
 <div
-  class="notes-destination-picker min-w-0"
+  class={cn("notes-destination-picker min-w-0", fill && "flex min-h-0 grow flex-col")}
   role="group"
   aria-label={searchLabel}
 >
-  <label class="field mx-2 mb-1 flex items-center gap-1.5">
+  <label class="field mx-2 shrink-0 mb-1 flex items-center gap-1.5">
     <Search class="size-3.5 shrink-0 text-muted-foreground" />
     <input
       bind:this={searchInput}
@@ -130,7 +134,7 @@
       {emptyLabel}
     </div>
   {:else}
-    <div id={listboxId} class="max-h-60 overflow-auto py-1" role="listbox" use:scrollEdgeFadeAction aria-label={searchLabel}>
+    <div id={listboxId} class={cn("overflow-auto py-1", fill ? "min-h-0 grow" : "max-h-60")} role="listbox" use:scrollEdgeFadeAction aria-label={searchLabel}>
       {#each sectionList as section (section.key)}
         <div class="menu-label">
           {sectionLabel(section.key)}

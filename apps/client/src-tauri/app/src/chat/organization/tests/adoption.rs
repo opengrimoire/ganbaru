@@ -1,4 +1,4 @@
-//! Adoption of synced work: queued work a linked device created for this device dispatches by
+//! Adoption of synced work: queued work an enrolled device created for this device dispatches by
 //! itself when its agent can run here.
 
 use super::*;
@@ -350,7 +350,7 @@ fn a_scheduled_send_dispatches_the_work_it_queues_here() {
         assert_eq!(
             dispatch_job_count(&pool, &assignment_id).await,
             1,
-            "a scheduled message from any linked device starts like a local post"
+            "a scheduled message from any enrolled device starts like a local post"
         );
         assert!(
             super::dispatch::claim_dispatch_job(

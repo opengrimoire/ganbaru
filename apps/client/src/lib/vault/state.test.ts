@@ -46,6 +46,9 @@ describe("vault state api", () => {
     expect(formatVaultError("parse Ganbaru folder marker: expected value", "import")).toBe(
       "This folder's information is damaged. Restore a backup or choose another.",
     );
+    expect(formatVaultError("the database was written by a newer version of Ganbaru")).toBe(
+      "This folder needs a newer app version. Update Ganbaru.",
+    );
   });
 
   it("formats permission and database errors without raw backend text", async () => {
@@ -259,7 +262,8 @@ describe("database rollbacks", () => {
     expect(restorable({ ...rollback, createdAt: "yesterday" })).toThrow("incomplete");
     expect(restorable({ ...rollback, sizeBytes: -1 })).toThrow("incomplete");
     expect(restorable({ ...rollback, sizeBytes: 1.5 })).toThrow("incomplete");
-    expect(restorable({ ...rollback, origin: "handoff" })).toThrow("incomplete");
+    expect(restorable({ ...rollback, origin: "sideload" })).toThrow("incomplete");
+    expect(parseDatabaseRollbacks(listing([{ ...rollback, origin: "upgrade" }])).restorable[0]?.origin).toBe("upgrade");
     expect(restorable({ ...rollback, flagged: "yes" })).toThrow("incomplete");
     const { dismissed: _omitted, ...withoutDismissed } = rollback;
     expect(restorable(withoutDismissed)).toThrow("incomplete");
@@ -342,11 +346,11 @@ describe("kept vault folders", () => {
     await expect(startNewVaultAfterLostDatabase()).rejects.toThrow();
   });
 
-  it("explains that a linked phone must unlink before starting a new vault", async () => {
+  it("explains that a synced phone must leave sync before starting a new vault", async () => {
     const { formatVaultError } = await loadModule();
     expect(
-      formatVaultError("this phone is linked to other devices; unlink it before starting a new vault"),
-    ).toBe("This phone is linked to other devices. Unlink this phone first, then start a new vault.");
+      formatVaultError("this phone syncs with other devices; remove it from sync before starting a new vault"),
+    ).toBe("This phone syncs with other devices. Remove it from sync first, then start a new vault.");
   });
 
   it("puts a kept folder back by its identifier and activates the vault Rust returned", async () => {
@@ -424,25 +428,25 @@ describe("replaced vault backups", () => {
     expect(invokeMock).toHaveBeenCalledWith("vault_delete_replaced_backup", { id: backup.id });
   });
 
-  it("restores a backup by its ID and returns a refusal for a linked phone", async () => {
+  it("restores a backup by its ID and returns a refusal for an enrolled phone", async () => {
     const { restoreReplacedVaultBackup } = await loadModule();
-    invokeMock.mockResolvedValueOnce({ kind: "refused", reason: "linkedAndroid" });
+    invokeMock.mockResolvedValueOnce({ kind: "refused", reason: "enrolledAndroid" });
     await expect(restoreReplacedVaultBackup(backup.id)).resolves.toEqual({
       kind: "refused",
-      reason: "linkedAndroid",
+      reason: "enrolledAndroid",
     });
     expect(invokeMock).toHaveBeenCalledWith("vault_restore_replaced_backup", { id: backup.id });
     invokeMock.mockResolvedValueOnce({ kind: "restored", placement: "elsewhere" });
     await expect(restoreReplacedVaultBackup(backup.id)).rejects.toThrow("unknown");
   });
 
-  it("asks to unlink when a linked phone restores another vault's rollback copy", async () => {
+  it("asks a synced phone to leave sync before it restores another vault's rollback copy", async () => {
     const { formatVaultError } = await loadModule();
     expect(
       formatVaultError(
-        "this phone is linked to other devices; unlink it before restoring another vault",
+        "this phone syncs with other devices; remove it from sync before restoring another vault",
       ),
-    ).toBe("This phone is linked to other devices. Unlink this phone first, then restore.");
+    ).toBe("This phone syncs with other devices. Remove it from sync first, then restore.");
   });
 
   it("asks an anchor to hand over before a rollback that would undo what others follow", async () => {
@@ -453,7 +457,7 @@ describe("replaced vault backups", () => {
         "restore",
       ),
     ).toBe(
-      "This computer anchors your linked devices and this copy would undo changes they already follow. Hand the anchor over or remove those devices, then restore.",
+      "This computer anchors your other devices and this copy would undo changes they already follow. Hand the anchor over or remove those devices, then restore.",
     );
   });
 });

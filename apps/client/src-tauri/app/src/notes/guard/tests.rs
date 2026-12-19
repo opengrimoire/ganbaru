@@ -535,7 +535,7 @@ async fn name_resolution_groups_pages_by_the_engine_space() {
 }
 
 /// Every Notes command source, by file, for the guard coverage check.
-const COMMAND_SOURCES: [(&str, &str); 14] = [
+const COMMAND_SOURCES: [(&str, &str); 15] = [
     (
         "notes.rs",
         include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/notes.rs")),
@@ -611,6 +611,13 @@ const COMMAND_SOURCES: [(&str, &str); 14] = [
         )),
     ),
     (
+        "people_property.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/notes/people_property.rs"
+        )),
+    ),
+    (
         "project_history.rs",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -640,10 +647,12 @@ const COMMAND_SOURCES: [(&str, &str); 14] = [
 /// project's folder, external links, the text merge of values given to it, and the import cancel.
 const UNGUARDED: &[&str] = &[
     "notes_load_workspace_shell",
+    "notes_count_project_pages",
     "notes_list_folders",
     "notes_list_backlinks",
     "notes_page_breadcrumb",
     "notes_page_location",
+    "notes_page_project",
     "notes_page_shared_roots",
     "notes_page_move_spaces",
     "notes_block_move_crosses_spaces",
@@ -666,6 +675,7 @@ const UNGUARDED: &[&str] = &[
     "notes_set_comment_thread_muted",
     "notes_list_suggestions",
     "notes_list_pending_mention_notifications",
+    "notes_list_recent_mentions",
     "notes_mark_mention_notifications_delivered",
     "notes_get_page_notification_settings",
     "notes_set_page_notification_level",
@@ -693,6 +703,7 @@ const UNGUARDED: &[&str] = &[
     "notes_data_source_list_view",
     "notes_data_source_calendar_view",
     "notes_data_source_timeline_view",
+    "notes_people_candidates",
     "notes_get_data_source_row_page_context",
     "notes_open_external_url",
     "notes_pick_file_asset",
@@ -1113,6 +1124,7 @@ fn every_refusal_carries_a_code_the_interface_reads() {
         NO_IDENTITY,
         ACROSS_SPACES,
         SHARED_SUBPAGES,
+        crate::notes::people_property::NOT_NAMEABLE,
     ] {
         let code = refusal
             .strip_prefix("Notes refused (")

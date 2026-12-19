@@ -4,9 +4,9 @@
 //! The listeners own TLS, connection limits, admission, frame IO, and sync dispatch. Requests
 //! outside sync, such as enrollment, contacts, and vault copies, go to the caller's [`Routes`].
 
-use ganbaru_handoff::dial::{LoopbackPolicy, admit_inbound_peer};
-use ganbaru_handoff::pairing::{PairingManager, TlsIdentity};
-use ganbaru_handoff::protocol::{ControlMessage, write_control};
+use ganbaru_sync_network::dial::{LoopbackPolicy, admit_inbound_peer};
+use ganbaru_sync_network::pairing::{PairingManager, TlsIdentity};
+use ganbaru_sync_network::protocol::{ControlMessage, ControlReadError, write_control};
 use rustls::pki_types::CertificateDer;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -32,18 +32,19 @@ pub use listener::CoordinatorListener;
 pub use member::{MemberAdmissionSource, MemberServices, serve_member};
 pub use server::{PreAuthGate, PreAuthPolicy, ServerServices, serve_server};
 
+use crate::hub::SyncHub;
 use crate::peers::admission::MemberAdmission;
 use limits::ConnectionLimits;
 
 const ACCEPT_BACKOFF_MIN: Duration = Duration::from_millis(10);
 const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
-/// Error code for a linked device turned away because the authenticated budget is full.
+/// Error code for an enrolled device turned away because the authenticated budget is full.
 pub const COORDINATOR_BUSY_CODE: &str = "coordinator_busy";
 /// How long a TLS handshake may take before the connection is dropped.
 pub const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one control frame may take to read or write.
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
-/// Error code for a device the coordinator unlinked.
+/// Error code for a device the coordinator removed.
 pub const MEMBERSHIP_REVOKED_CODE: &str = "membership_revoked";
 
 /// The server side of an accepted TLS connection.
@@ -188,12 +189,12 @@ impl<A: Routes, B: Routes> Routes for (A, B) {
     }
 }
 /// Runs one control frame read or write within [`CONTROL_TIMEOUT`].
-pub async fn timeout_control<T>(
-    future: impl Future<Output = Result<T, String>>,
-) -> Result<T, String> {
+pub async fn timeout_control<T, E: From<String>>(
+    future: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     tokio::time::timeout(CONTROL_TIMEOUT, future)
         .await
-        .map_err(|_| "handoff control message timed out".to_string())?
+        .map_err(|_| E::from("sync control message timed out".to_string()))?
 }
 
 /// Completes the server side of a TLS handshake on `socket` within `timeout`.
@@ -233,7 +234,7 @@ pub async fn load_tls_identity(manager: &PairingManager) -> Result<(String, TlsI
     let manager = manager.clone();
     tokio::task::spawn_blocking(move || manager.identity())
         .await
-        .map_err(|error| format!("load device linking key: {error}"))?
+        .map_err(|error| format!("load device sync network key: {error}"))?
 }
 
 /// The accepted socket's own address when the shared address policy admits a peer at `source`
@@ -251,7 +252,7 @@ fn admitted_local_address(
 }
 
 /// Accepts until shutdown. Accept errors such as descriptor or buffer exhaustion and aborted
-/// handshakes are transient, so the loop logs them and backs off instead of stopping linking.
+/// handshakes are transient, so the loop logs them and backs off instead of stopping pairing.
 pub async fn accept_connections<S, A, F>(
     mut accept: A,
     mut shutdown: tokio::sync::oneshot::Receiver<()>,
@@ -270,7 +271,7 @@ pub async fn accept_connections<S, A, F>(
                     on_accepted(socket, source);
                 }
                 Err(error) => {
-                    eprintln!("vault handoff coordinator accept failed, retrying: {error}");
+                    eprintln!("sync coordinator accept failed, retrying: {error}");
                     tokio::select! {
                         _ = &mut shutdown => break,
                         () = tokio::time::sleep(backoff) => {}
@@ -301,6 +302,24 @@ where
         },
     ))
     .await
+}
+
+/// Answers a first control frame that could not be read. A version gap answers with the code
+/// that names the side needing an update and, for enrolled device `device_id`, is recorded on
+/// `hub` so this device's sync status names it too; anything else is a malformed frame.
+pub async fn refuse_unread<W>(
+    writer: &mut W,
+    error: &ControlReadError,
+    hub: Option<&SyncHub>,
+    device_id: Option<&str>,
+) -> Result<(), String>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    if let (ControlReadError::Version(gap), Some(hub), Some(device_id)) = (error, hub, device_id) {
+        hub.note_version_gap(device_id, gap.older());
+    }
+    send_error(writer, error.code(), &error.to_string(), false).await
 }
 
 #[cfg(test)]

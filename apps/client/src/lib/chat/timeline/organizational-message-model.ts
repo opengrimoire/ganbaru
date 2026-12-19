@@ -1,15 +1,11 @@
 import { chatParticipantDisplayName } from "$lib/chat/agents/participant-display";
-import type { ChatMessageRead, ChatReplyThreadSummaryRead } from "$lib/chat/contracts";
-
-export interface ChatMessageReactionParticipant {
-  participantId: string;
-  displayName: string;
-}
-
-export interface ChatMessageReaction {
-  value: string;
-  participants: readonly ChatMessageReactionParticipant[];
-}
+import type {
+  ChatMessageRead,
+  ChatMessageReactionRead,
+  ChatMessageReference,
+  ChatReferenceTargetRead,
+  ChatReplyThreadSummaryRead,
+} from "$lib/chat/contracts";
 
 type AuthorFields = Pick<ChatMessageRead, "author" | "authorLabelSnapshot" | "sharedAuthor">;
 
@@ -63,7 +59,7 @@ export function unreadMessageStartIndex(
 export type ChatMessageAuthorView =
   | { kind: "participant"; name: string }
   | { kind: "self"; name: string }
-  | { kind: "person"; name: string; personKey: string; hue: number; left: boolean }
+  | { kind: "person"; name: string; publishedName: string | null; fullName: string | null; personKey: string; hue: number; left: boolean }
   | { kind: "published_agent"; name: string; ownerName: string | null; hue: number; left: boolean; ownAgent: boolean }
   | { kind: "unknown"; name: string }
   | { kind: "snapshot"; name: string };
@@ -96,6 +92,8 @@ export function organizationalMessageAuthor(
       return {
         kind: "person",
         name: name ?? labels.unknownAuthor,
+        publishedName: sharedAuthor.publishedName?.trim() || null,
+        fullName: sharedAuthor.fullName?.trim() || null,
         personKey: sharedAuthor.personKey,
         hue: sharedAuthor.hue ?? idHue(sharedAuthor.personKey),
         left,
@@ -170,31 +168,47 @@ export function isChatMessageReactionValue(value: string): boolean {
     || (normalized.startsWith("custom-emoji:") && normalized.slice("custom-emoji:".length).trim().length > 0);
 }
 
-/** Adds or removes one participant from a reaction without disturbing other participants. */
-export function toggleChatMessageReactionParticipant(
-  reactions: readonly ChatMessageReaction[],
-  value: string,
-  participant: ChatMessageReactionParticipant,
-): ChatMessageReaction[] {
-  const normalizedValue = value.trim();
-  if (!isChatMessageReactionValue(normalizedValue)) return [...reactions];
-  const reactionIndex = reactions.findIndex((reaction) => reaction.value === normalizedValue);
-  if (reactionIndex < 0) {
-    return [...reactions, { value: normalizedValue, participants: [participant] }];
-  }
-
-  const reaction = reactions[reactionIndex];
-  if (!reaction) return [...reactions];
-  const alreadySelected = reaction.participants.some(
-    (entry) => entry.participantId === participant.participantId,
-  );
-  const participants = alreadySelected
-    ? reaction.participants.filter((entry) => entry.participantId !== participant.participantId)
-    : [...reaction.participants, participant];
-  if (participants.length === 0) {
-    return reactions.filter((_, index) => index !== reactionIndex);
-  }
-  return reactions.map((entry, index) => index === reactionIndex
-    ? { ...entry, participants }
-    : entry);
+/**
+ * The names of the people who left a reaction, in the order they reacted: the local person under their own name, and
+ * anyone else under the name this device knows, else `unknownName`.
+ */
+export function chatMessageReactionNames(
+  reaction: Pick<ChatMessageReactionRead, "people">,
+  localName: string,
+  unknownName: string,
+): string[] {
+  return reaction.people.map((person) => person.isSelf ? localName : person.displayName?.trim() || unknownName);
 }
+
+/** Whether the local person is among those who left a reaction. */
+export function isChatMessageReactionSelected(reaction: Pick<ChatMessageReactionRead, "people">): boolean {
+  return reaction.people.some((person) => person.isSelf);
+}
+
+/** How one inline reference shows in a posted message. */
+export interface InlineReferenceView {
+  text: string;
+  /** Whether the target is on this device, so the reference opens it. */
+  available: boolean;
+}
+
+/**
+ * Shows a reference under its target's current title when this device reads the target, and as unavailable under
+ * its posted text when the target is not on this device. A reference with no listed target, or whose target now has
+ * a blank title, keeps its posted text. Channel, task, and page links read as `#title`.
+ */
+export function inlineReferenceView(
+  reference: ChatMessageReference,
+  postedText: string,
+  targets: readonly ChatReferenceTargetRead[],
+): InlineReferenceView {
+  const target = targets.find((entry) => entry.referenceId === reference.metadata.referenceId);
+  if (!target) return { text: postedText, available: true };
+  if (target.title === null) return { text: postedText, available: false };
+  const title = target.title.trim();
+  if (!title) return { text: postedText, available: true };
+  return { text: HASH_REFERENCE_KINDS.has(reference.kind) ? `#${title}` : title, available: true };
+}
+
+/** Reference kinds whose links read as `#title`. */
+const HASH_REFERENCE_KINDS: ReadonlySet<ChatMessageReference["kind"]> = new Set(["channel", "task", "notesPage"]);

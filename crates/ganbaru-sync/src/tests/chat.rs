@@ -62,7 +62,7 @@ const POLICY_ROUNDS: usize = 4;
 const LATER_MS: u64 = 60_000;
 
 /// Replicas that each seeded their existing rows at vault open, as the app does, with operations
-/// exchanged, so the local owner, vault agent settings, and routine projects are published
+/// exchanged, so the local owner, vault agent settings, and [`PROJECT`] are published
 /// everywhere. Built once per count and copied, since converging the seeded rows dominates every
 /// Chat test.
 async fn replicas(count: usize) -> Vec<Replica> {
@@ -71,6 +71,11 @@ async fn replicas(count: usize) -> Vec<Replica> {
         for index in 0..count {
             let mut replica = Replica::new(index, SALT).await;
             seed_owner(&mut replica).await;
+            replica
+                .exec(&ganbaru_db::test_support::test_project_sql(
+                    PROJECT, "Learning",
+                ))
+                .await;
             let now = replica.now_ms;
             replica
                 .engine
@@ -878,7 +883,7 @@ fn chat_vault_agent_settings_are_never_deleted() {
     });
 }
 
-/// The person participant every replica adopts, as the same person on linked devices.
+/// The person participant every replica adopts, as the same person on enrolled devices.
 const OWNER: &str = "person:AbC-_9AbC-_9AbC-_9AbC-_9AbC-_9Ab";
 
 /// Gives `replica` the participant of the local person under [`OWNER`], as Chat creates it for the
@@ -896,8 +901,8 @@ pub(super) async fn seed_owner(replica: &mut Replica) {
         .await;
 }
 
-const PROJECT: &str = "project-routine-learning";
-const FOLDER: &str = "working-folder-routine-learning";
+const PROJECT: &str = "project-learning";
+const FOLDER: &str = "working-folder:project-learning";
 const CONVERSATION: &str = "conversation:design";
 pub(super) const CHANNEL: &str = "channel:design";
 
@@ -1025,7 +1030,7 @@ impl Scope {
             Self::App => ("chat_agent_app_settings", "id = 'vault'"),
             Self::Project => (
                 "chat_project_agent_settings",
-                "project_id = 'project-routine-learning'",
+                "project_id = 'project-learning'",
             ),
             Self::Channel => ("chat_channels", "id = 'channel:design'"),
         }
@@ -2155,8 +2160,8 @@ fn chat_an_offline_post_in_a_deleted_project_is_readable_in_its_recovery_offer()
     });
 }
 
-/// Unseen previews and omitted count of the recovery offer of [`PROJECT`] on `replica`.
-async fn project_offer_unseen(replica: &mut Replica) -> (Vec<String>, usize) {
+/// Unseen previews and omitted count of the recovery offer of row `key` of `table` on `replica`.
+async fn offer_unseen(replica: &mut Replica, table: TableId, key: &str) -> (Vec<String>, usize) {
     let entries = replica
         .engine
         .recovery_entries(&mut replica.conn, &replica.ctx)
@@ -2164,14 +2169,19 @@ async fn project_offer_unseen(replica: &mut Replica) -> (Vec<String>, usize) {
         .unwrap();
     let entry = entries
         .into_iter()
-        .find(|entry| (entry.table, entry.row_key.as_str()) == (PROJECTS_TABLE, PROJECT))
-        .expect("an offer for the deleted project");
+        .find(|entry| (entry.table, entry.row_key.as_str()) == (table, key))
+        .expect("an offer for the deleted row");
     let previews = entry
         .unseen
         .into_iter()
         .map(|presentation| presentation.preview)
         .collect();
     (previews, entry.unseen_omitted)
+}
+
+/// [`offer_unseen`] of [`PROJECT`].
+async fn project_offer_unseen(replica: &mut Replica) -> (Vec<String>, usize) {
+    offer_unseen(replica, PROJECTS_TABLE, PROJECT).await
 }
 
 /// Deletes [`PROJECT`] on the first replica while the second runs `offline`, then converges.
@@ -2187,6 +2197,71 @@ async fn delete_project_against(replicas: &mut [Replica], offline: &str) {
     replicas[1].exec(offline).await;
     converge(replicas).await;
     assert_converged(replicas).await;
+}
+
+/// Deleting an archived channel's conversation removes the channel with its messages on every
+/// replica. A post and a restore of the channel made offline never bring it back; the post stays
+/// in the recovery offer, in both arrival orders.
+#[test]
+fn chat_a_deleted_channel_stays_deleted_against_an_offline_post_and_restore() {
+    block_on(async {
+        let mut replicas = conversation_replicas(2).await;
+        let archive = |value: &str| {
+            format!(
+                "UPDATE chat_channels SET archived_at = {value} WHERE id = {channel};
+                 UPDATE chat_conversations SET archived_at = {value} WHERE id = {conversation};",
+                channel = quoted(CHANNEL),
+                conversation = quoted(CONVERSATION),
+            )
+        };
+        replicas[0]
+            .exec(&format!(
+                "{}{}",
+                message_sql(ROOT, None, "c001", "Root"),
+                archive(&quoted(CREATED))
+            ))
+            .await;
+        converge(&mut replicas).await;
+
+        replicas[0]
+            .exec(&format!(
+                "DELETE FROM chat_conversations WHERE id = {}",
+                quoted(CONVERSATION)
+            ))
+            .await;
+        replicas[1]
+            .exec(&format!(
+                "{}{}",
+                archive("NULL"),
+                message_sql("item:offline", None, "c002", "Offline post")
+            ))
+            .await;
+        converge(&mut replicas).await;
+        assert_converged(&mut replicas).await;
+
+        for replica in &mut replicas {
+            let left: i64 = sqlx::query_scalar(
+                "SELECT (SELECT count(*) FROM chat_conversations)
+                      + (SELECT count(*) FROM chat_channels)
+                      + (SELECT count(*) FROM chat_conversation_items)",
+            )
+            .fetch_one(&mut replica.conn)
+            .await
+            .unwrap();
+            assert_eq!(left, 0);
+            assert_eq!(
+                offer_unseen(replica, CONVERSATIONS_TABLE, CONVERSATION).await,
+                (vec!["Offline post".to_string()], 0)
+            );
+            let entries = replica
+                .engine
+                .recovery_entries(&mut replica.conn, &replica.ctx)
+                .await
+                .unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].presentation.title, "design");
+        }
+    });
 }
 
 /// An edit from another device leaves the message's creator alone and names the editing device

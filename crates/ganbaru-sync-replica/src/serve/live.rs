@@ -1,4 +1,4 @@
-//! The Chat live execution reads a desktop answers for the linked devices that follow a work
+//! The Chat live execution reads a desktop answers for the enrolled devices that follow a work
 //! assignment it executes, so a phone shows the run while it happens.
 //!
 //! Each read is admitted against a fresh read of the selected log and this installation's
@@ -12,8 +12,8 @@
 use super::member::MemberAdmissionSource;
 use super::{CONTROL_TIMEOUT, Peer, Routes, ServerStream, send_error, timeout_control};
 use crate::peers::admission::{MemberAdmission, MemberRefusal};
-use ganbaru_handoff::pairing::certificate_fingerprint;
-use ganbaru_handoff::protocol::{ChatRemoteApprovalDecision, ControlMessage, write_control};
+use ganbaru_sync_network::pairing::certificate_fingerprint;
+use ganbaru_sync_network::protocol::{ChatRemoteApprovalDecision, ControlMessage, write_control};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -26,7 +26,7 @@ use tokio::sync::{Notify, watch};
 pub const CHAT_LIVE_WAIT: Duration = Duration::from_secs(12);
 const _: () = assert!(CHAT_LIVE_WAIT.as_secs() + 3 <= CONTROL_TIMEOUT.as_secs());
 
-pub use ganbaru_handoff::protocol::{
+pub use ganbaru_sync_network::protocol::{
     CHAT_APPROVAL_REFUSED_CODE, CHAT_APPROVAL_STALE_CODE, CHAT_LIVE_NOT_HERE_CODE,
     CHAT_LIVE_UNAVAILABLE_CODE,
 };

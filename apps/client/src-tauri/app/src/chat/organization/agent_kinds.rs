@@ -2,7 +2,7 @@
 //! named. The kind is read from how the agent's id was made, so it needs no stored column and
 //! every device reads it alike.
 
-use ganbaru_chat::conversion::{catalog_agent_id, line_agent_id};
+use ganbaru_chat::derived_keys::{catalog_agent_id, line_agent_id};
 use ganbaru_chat_contracts::model_recommendation::{family_native_company, model_lines};
 use ganbaru_chat_contracts::models::ChatAgentKind;
 

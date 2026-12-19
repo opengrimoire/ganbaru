@@ -7,9 +7,10 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { contactsMutationErrorKey } from "$lib/contacts/presentation";
+  import { personSecondaryName } from "$lib/contacts/names";
   import { getContacts } from "$lib/stores/contacts.svelte";
 
-  /** Contacts the local person blocked. Blocking is silent; unblocking only lets them send a new contact request. */
+  /** People the local person blocked, contacts or not. Blocking is silent; unblocking only lets them reach this person again. */
   const AVATAR_SIZE = 26;
   const { t } = getLocalization();
   const contacts = getContacts();
@@ -42,7 +43,7 @@
   {:else}
     <ul class="flex flex-col">
       {#each contacts.blocked as contact (contact.id)}
-        <MemberRow name={contact.displayName}>
+        <MemberRow name={contact.displayName} subtitle={personSecondaryName(contact)}>
           {#snippet avatar()}<PersonAvatar displayName={contact.displayName} color={contact.color} size={AVATAR_SIZE} />{/snippet}
           {#snippet trailing()}
             <button type="button" class="row-text-action" onclick={() => void unblock(contact.id, contact.revision)}>{t("contacts.blocked.unblock")}</button>

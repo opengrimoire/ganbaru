@@ -135,9 +135,16 @@
     }, SCENE_RESTART_FADE_MS + SCENE_RESTART_PAUSE_MS);
   }
 
+  /** Whether reduced motion shows the scene as a still, which follows the still's moment as the scene's layout settles. */
+  let reduced = $state(false);
+
+  $effect(() => {
+    if (reduced) elapsed = Math.min(duration, still ?? duration);
+  });
+
   onMount(() => {
     if (duration <= 0) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) elapsed = Math.min(duration, still ?? duration);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) reduced = true;
     else play(START_DELAY_MS);
     return stop;
   });
@@ -153,8 +160,10 @@
     {#if shown}
       <div class="flex h-full items-center justify-center">
         <div style:width={`${sceneWidth * zoom}px`} style:height={`${sceneHeight * zoom}px`}>
+          <!-- While it fades, the drawing paints into a layer of its own box, which would clip what rises past its edge, such as the
+               current time's dot of the blocking scene, so the layer reaches a little past the drawing on every side. -->
           <div
-            class={cn("transition-opacity ease-in-out motion-reduce:transition-none", restarting ? "opacity-0" : "opacity-100")}
+            class={cn("-m-2 p-2 transition-opacity ease-in-out motion-reduce:transition-none", restarting ? "opacity-0" : "opacity-100")}
             style:zoom={zoom}
             style:transition-duration={`${SCENE_RESTART_FADE_MS}ms`}
           >

@@ -10,9 +10,9 @@ use super::{
     Connection, RelayError, RelayKeys, RelayPass, RelayProblem, RelaySession, RelayTarget,
     access_key, live_admin_keys, relay_admin_set,
 };
-use ganbaru_handoff::protocol::relay::{RelayAdminCommand, RelayRepairDirection};
 use ganbaru_sync::{AuthorizationView, KeyEpochStanding};
 use ganbaru_sync_contracts::{AdminKeyPair, AdminPublicKey, DeviceRole};
+use ganbaru_sync_network::protocol::relay::{RelayAdminCommand, RelayRepairDirection};
 use std::collections::BTreeSet;
 
 /// What a device met at the relay that its own chain does not explain.

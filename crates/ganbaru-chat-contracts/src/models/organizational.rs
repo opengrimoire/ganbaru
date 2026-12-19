@@ -4,8 +4,8 @@ use super::{
     ChatMessageReferenceId, ChatMessageRevisionId, ChatParticipantId, ChatReplyThreadId,
     ChatScratchCleanupJobId, ChatScratchGenerationId, ChatScratchPromotionId, ChatScratchScopeId,
     ChatThreadId, ChatTurnId, ChatWorkAssignmentId, InteractionMode, ModelId, ModelOptionSelection,
-    ProjectWorkingFolderId, ProviderFamilyId, ProviderInstanceId, ProviderModel, UtcTimestamp,
-    VersionedJson,
+    NotesPageId, ProjectTaskId, ProjectWorkingFolderId, ProviderFamilyId, ProviderInstanceId,
+    ProviderModel, UtcTimestamp, VersionedJson,
 };
 use serde::{Deserialize, Serialize};
 
@@ -831,6 +831,12 @@ mod tests {
                 "kind": "review",
                 "projectId": "project:alpha",
                 "projectName": "Alpha",
+                "projectPicture": {
+                    "color": 4,
+                    "iconName": "sprout",
+                    "iconShown": true,
+                    "image": null
+                },
                 "channelId": "channel:general",
                 "channelName": "general",
                 "replyThreadId": "reply-thread:review",
@@ -1160,29 +1166,29 @@ pub struct ChatAiAgentRead {
     /// When a person removed the agent after it had been used, which archived it and hides it
     /// from the Settings agent list until it is restored. A hidden agent is always off.
     pub hidden_at: Option<UtcTimestamp>,
-    /// What the linked desktop that would run the agent shares about its provider, read only
-    /// on a device without the provider installed; absent otherwise or when no linked device
+    /// What the enrolled desktop that would run the agent shares about its provider, read only
+    /// on a device without the provider installed; absent otherwise or when no enrolled device
     /// shared a status.
     #[serde(default)]
-    pub linked_provider_status: Option<ChatLinkedProviderStatusRead>,
+    pub device_provider_status: Option<ChatDeviceProviderStatusRead>,
 }
 
-/// The provider status a linked device shares for one provider family: whether it can run the
+/// The provider status an enrolled device shares for one provider family: whether it can run the
 /// family now, the model names and option labels of its catalog, and the plan limits it last
 /// saw. Descriptions, account details, paths, and executables are never shared.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChatLinkedProviderStatusRead {
+pub struct ChatDeviceProviderStatusRead {
     pub device_id: String,
     pub available: bool,
     pub models: Vec<ProviderModel>,
-    pub usage_limits: Option<ChatLinkedUsageLimitsRead>,
+    pub usage_limits: Option<ChatDeviceUsageLimitsRead>,
 }
 
-/// Plan limits a linked device observed, with the time it observed them.
+/// Plan limits an enrolled device observed, with the time it observed them.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChatLinkedUsageLimitsRead {
+pub struct ChatDeviceUsageLimitsRead {
     pub observed_at: UtcTimestamp,
     pub status: crate::events::RateLimitStatusEvent,
 }
@@ -1244,6 +1250,16 @@ pub struct ChatReferenceMetadata {
     pub plain_text_projection: String,
 }
 
+/// The target of one message reference as this device reads it now: its current title, or
+/// `None` when the target is not on this device, so the reference shows as unavailable under
+/// the label it was posted with.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReferenceTargetRead {
+    pub reference_id: ChatMessageReferenceId,
+    pub title: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatWorkspacePathKind {
@@ -1281,6 +1297,16 @@ pub enum ChatMessageReference {
         metadata: ChatReferenceMetadata,
         execution_environment_id: ChatExecutionEnvironmentId,
     },
+    /// A task of the project the message is posted in.
+    Task {
+        metadata: ChatReferenceMetadata,
+        task_id: ProjectTaskId,
+    },
+    /// A Notes page of the project the message is posted in.
+    NotesPage {
+        metadata: ChatReferenceMetadata,
+        page_id: NotesPageId,
+    },
 }
 
 impl ChatMessageReference {
@@ -1291,7 +1317,9 @@ impl ChatMessageReference {
             | Self::Channel { metadata, .. }
             | Self::WorkingFolder { metadata, .. }
             | Self::WorkspacePath { metadata, .. }
-            | Self::ExecutionEnvironment { metadata, .. } => metadata,
+            | Self::ExecutionEnvironment { metadata, .. }
+            | Self::Task { metadata, .. }
+            | Self::NotesPage { metadata, .. } => metadata,
         }
     }
 
@@ -1302,7 +1330,9 @@ impl ChatMessageReference {
             | Self::Channel { metadata, .. }
             | Self::WorkingFolder { metadata, .. }
             | Self::WorkspacePath { metadata, .. }
-            | Self::ExecutionEnvironment { metadata, .. } => metadata,
+            | Self::ExecutionEnvironment { metadata, .. }
+            | Self::Task { metadata, .. }
+            | Self::NotesPage { metadata, .. } => metadata,
         }
     }
 }
@@ -1341,16 +1371,72 @@ pub struct ChatMessageRead {
     pub rich_content: VersionedJson,
     pub attachment_ids: Vec<ChatAttachmentId>,
     pub references: Vec<ChatMessageReference>,
+    /// What this device reads of each channel reference's target, in reference order.
+    pub reference_targets: Vec<ChatReferenceTargetRead>,
     pub reply_thread: Option<ChatReplyThreadSummaryRead>,
     /// Position of the item within its scope; items order by `(order_key, item_id)`.
     pub order_key: String,
     pub edited_at: Option<UtcTimestamp>,
+    /// When the author deleted the message. A deleted message reads with no text, references,
+    /// or attachments, and keeps its place and its reply thread.
+    pub deleted_at: Option<UtcTimestamp>,
     /// When the item entered its scope: the post time, or for a reply that waited for running
     /// work, the time the work received it.
     pub created_at: UtcTimestamp,
     /// Whether the message is a reply waiting for running work, or one cancelled before it
     /// reached a run. The timeline leaves it out; the queue of its work lists a waiting one.
     pub awaiting_delivery: bool,
+    /// The reactions people left on the message, one entry per reaction value in the order it
+    /// was first left. A deleted message reads with none.
+    pub reactions: Vec<ChatMessageReactionRead>,
+}
+
+/// One reaction value on a message and the people who left it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageReactionRead {
+    /// The reaction, `emoji:` followed by a Unicode emoji or `custom-emoji:` followed by a
+    /// custom emoji name.
+    pub value: String,
+    /// The people who left it, in the order they reacted.
+    pub people: Vec<ChatReactionPersonRead>,
+}
+
+/// A person who left a reaction, named as this device knows them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReactionPersonRead {
+    /// The person's participant id, `person:` followed by the digest of their key.
+    pub participant_id: String,
+    /// The contact name this device keeps for the person, else the name they publish in the
+    /// space; `None` when neither is known or the person is the local person.
+    pub display_name: Option<String>,
+    /// Whether the person is the local person.
+    pub is_self: bool,
+}
+
+/// A person who can read a conversation, offered as a mention, named as this device knows them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatConversationPersonRead {
+    /// The person's participant id, `person:` followed by the digest of their key.
+    pub participant_id: String,
+    /// The contact name this device keeps for the person, else the name they publish in the
+    /// space; `None` when neither is known or the person is the local person.
+    pub display_name: Option<String>,
+    /// The name the person publishes in the conversation's space, shown beside a contact name
+    /// that differs; `None` when unknown or for the local person.
+    pub published_name: Option<String>,
+    /// The full name the person shares in the conversation's space; `None` when they share none,
+    /// when unknown, or for the local person.
+    pub full_name: Option<String>,
+    /// The person's public key as text, which picks their contact color; `None` for the local
+    /// person or when this device does not know the key.
+    pub person_key: Option<String>,
+    /// The hue the person shows in, 0 to 359, when this device knows it.
+    pub hue: Option<u16>,
+    /// Whether the person is the local person.
+    pub is_self: bool,
 }
 
 /// The author of a shared-space message as the signed log binds it, never as the message row
@@ -1364,6 +1450,12 @@ pub struct ChatSharedAuthorRead {
     /// The name this device knows for that participant: a contact's own name first, then the
     /// name the person or agent published in the space. `None` when neither is known.
     pub display_name: Option<String>,
+    /// The name a person author publishes in the space, shown beside a contact name that
+    /// differs; `None` when unknown, for a published agent, and for the local person.
+    pub published_name: Option<String>,
+    /// The full name a person author shares in the space; `None` when they share none, when
+    /// unknown, for a published agent, and for the local person.
+    pub full_name: Option<String>,
     /// Whether the author is a person or a person's published agent.
     pub kind: ChatSharedAuthorKind,
     /// The public key text of the person, or of the agent's owner, when this device knows it.
@@ -1408,6 +1500,8 @@ pub struct ChatScheduledMessageDispatchRead {
     pub processed_count: u32,
     pub dispatched_count: u32,
     pub dispatched_channel_ids: Vec<ChatChannelId>,
+    /// Direct conversations that received a scheduled message in this pass.
+    pub dispatched_conversation_ids: Vec<ChatConversationId>,
     pub next_dispatch_at: Option<UtcTimestamp>,
 }
 
@@ -1508,6 +1602,33 @@ impl ChatReviewQueueKind {
     }
 }
 
+/// What a project draws as its avatar: its color with an image or an icon over it, or its initials.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProjectPictureRead {
+    /// The project's event palette slot, `None` for the default color.
+    pub color: Option<u8>,
+    /// A Lucide name, or `emoji:` followed by an emoji; `None` for no icon.
+    pub icon_name: Option<String>,
+    /// Whether the icon shows instead of the initials.
+    pub icon_shown: bool,
+    /// The project's image, `None` for no image.
+    pub image: Option<ChatProjectImageRead>,
+}
+
+/// A project image with its square crop, in ten thousandths of the image.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProjectImageRead {
+    /// Managed path, `project-icons/{file}`.
+    pub path: String,
+    pub center_x: i64,
+    pub center_y: i64,
+    pub zoom: i64,
+    /// Whether the image shows instead of the icon or the initials.
+    pub shown: bool,
+}
+
 /// One assignment that waits for the person, in any channel of any project.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1518,6 +1639,8 @@ pub struct ChatReviewQueueItemRead {
     pub kind: ChatReviewQueueKind,
     pub project_id: String,
     pub project_name: String,
+    /// What the project draws as its avatar.
+    pub project_picture: ChatProjectPictureRead,
     pub channel_id: ChatChannelId,
     pub channel_name: String,
     pub reply_thread_id: ChatReplyThreadId,

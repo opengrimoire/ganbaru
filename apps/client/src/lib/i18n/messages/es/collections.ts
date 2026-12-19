@@ -63,6 +63,8 @@ export const collections = {
     unselectAll: "Deseleccionar todas las filas",
     expand: (name: string) => `Expandir ${name}`,
     collapse: (name: string) => `Contraer ${name}`,
+    expandTooltip: "Expandir",
+    collapseTooltip: "Contraer",
     more: "Más acciones",
     mixed: "Valores distintos",
     mixedHint: "Las filas seleccionadas son distintas. Una elección reemplaza cada uno de sus valores.",

@@ -328,7 +328,7 @@ async fn a_shared_space_names_people_and_published_agents_but_never_a_local_agen
 }
 
 #[tokio::test]
-async fn a_shared_space_never_names_a_local_environment_or_a_channel_outside_it() {
+async fn a_shared_space_never_names_a_local_environment_or_a_channel_task_or_page_outside_it() {
     let pool = migrated_memory_pool().await;
     let shared = ConversationHome::Shared(space(2));
     let environment = reference(
@@ -339,7 +339,14 @@ async fn a_shared_space_never_names_a_local_environment_or_a_channel_outside_it(
         "channel",
         serde_json::json!({ "channelId": "channel-private" }),
     );
-    for refused in [&environment, &personal_channel] {
+    let personal_task = reference("task", serde_json::json!({ "taskId": "task-private" }));
+    let personal_page = reference("notesPage", serde_json::json!({ "pageId": "page-private" }));
+    for refused in [
+        &environment,
+        &personal_channel,
+        &personal_task,
+        &personal_page,
+    ] {
         let error = require_shareable_references(&pool, shared, std::slice::from_ref(refused))
             .await
             .unwrap_err();
@@ -387,6 +394,14 @@ const GUARD_SOURCES: &[&str] = &[
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/message_edits.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/chat/organization/reactions.rs"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
         "/src/chat/organization/assignments.rs"
     )),
     include_str!(concat!(
@@ -406,6 +421,8 @@ const ORGANIZATIONAL_MODULES: &[&str] = &[
     "chat::organization",
     "chat::organization::access",
     "chat::organization::direct",
+    "chat::organization::message_edits",
+    "chat::organization::reactions",
     "chat::organization::notices",
 ];
 
@@ -416,9 +433,13 @@ const GUARDED: &[(&str, &str)] = &[
     ("chat_update_channel_details", "chat_update_channel_details"),
     ("chat_archive_channel", "set_channel_archived"),
     ("chat_restore_channel", "set_channel_archived"),
+    ("chat_delete_channel", "chat_delete_channel"),
     ("chat_resolve_conflict", "chat_resolve_conflict"),
     ("chat_post_message", "post_message"),
     ("chat_post_direct_message", "post_direct_message"),
+    ("chat_edit_message", "edit_own_message"),
+    ("chat_delete_message", "delete_own_message"),
+    ("chat_toggle_message_reaction", "toggle_reaction"),
     ("chat_create_channel_note", "chat_create_channel_note"),
     ("chat_update_channel_note", "chat_update_channel_note"),
     ("chat_delete_channel_note", "chat_delete_channel_note"),
@@ -436,13 +457,10 @@ const GUARDED: &[(&str, &str)] = &[
     ),
     ("chat_review_assignment", "review_assignment"),
     ("chat_confirm_push_request", "answer_push_request"),
-    (
-        "chat_send_scheduled_message_now",
-        "send_scheduled_message_now",
-    ),
+    ("chat_send_scheduled_message_now", "post_stored_request"),
     (
         "chat_dispatch_due_scheduled_messages",
-        "dispatch_due_scheduled_messages",
+        "post_stored_request",
     ),
 ];
 
@@ -453,6 +471,7 @@ const GUARDED: &[(&str, &str)] = &[
 const UNGUARDED: &[&str] = &[
     "chat_list_channels",
     "chat_list_navigation_channels",
+    "chat_search_reference_items",
     "chat_read_channel",
     "chat_read_local_participant_id",
     "chat_set_channel_read",
@@ -480,6 +499,7 @@ const UNGUARDED: &[&str] = &[
     "chat_list_push_approvals",
     "chat_list_remembered_approvals",
     "chat_list_review_queue",
+    "chat_list_scheduled_direct_messages",
     "chat_list_scheduled_messages",
     "chat_read_agent",
     "chat_read_channel_page",
@@ -498,6 +518,7 @@ const UNGUARDED: &[&str] = &[
     "chat_retry_scheduled_message",
     "chat_revoke_push_approval",
     "chat_revoke_remembered_approval",
+    "chat_schedule_direct_message",
     "chat_schedule_message",
     "chat_search_messages",
     "chat_set_agent_policy",
@@ -566,4 +587,127 @@ fn every_organizational_chat_command_is_guarded_or_writes_nothing_shared() {
             "{command} writes shared rows without a space guard in {guard}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_shared_conversation_is_read_by_its_active_members_and_mentions_only_them() {
+    use crate::chat::shared_authors::{conversation_people, require_conversation_reader_on};
+    let pool = migrated_memory_pool().await;
+    shared_project(&pool, "active").await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, '{owner}', '2026-08-04T10:00:00.000Z');
+         INSERT INTO project_groups (id, name, order_key) VALUES ('group:test', 'Test', 'a1');
+         INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
+         INSERT INTO collaboration_placements (id, group_id, order_key)
+         VALUES ('{PROJECT}', 'group:test', 'a1');
+         INSERT INTO chat_conversations
+             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('{CONVERSATION}', '{PROJECT}', 'channel', '2026-08-04T10:00:00.000Z',
+                 '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z');",
+        owner = person(1).to_text(),
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let people = conversation_people(&pool, CONVERSATION).await.unwrap();
+    let listed: Vec<_> = people
+        .iter()
+        .map(|person| (person.participant_id.clone(), person.is_self))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (person(1).contact_id(), true),
+            (person(2).contact_id(), false)
+        ],
+        "the local person comes first, then every active member"
+    );
+    assert_eq!(
+        people[0].person_key, None,
+        "the local person draws their own picture"
+    );
+    assert_eq!(
+        people[1].person_key,
+        Some(person(2).to_text()),
+        "another person carries the key that picks their contact color"
+    );
+    assert!(people[1].hue.is_some_and(|hue| hue < 360));
+
+    let mut conn = pool.acquire().await.unwrap();
+    require_conversation_reader_on(&mut conn, CONVERSATION, &person(2).contact_id())
+        .await
+        .unwrap();
+    let error = require_conversation_reader_on(&mut conn, CONVERSATION, &person(3).contact_id())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::Validation);
+
+    sqlx::query("UPDATE sync_people SET removed_revision = 1 WHERE person_key = ?")
+        .bind(person(2).as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let error = require_conversation_reader_on(&mut conn, CONVERSATION, &person(2).contact_id())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code,
+        ChatErrorCode::Validation,
+        "a removed member no longer reads the conversation"
+    );
+}
+
+#[tokio::test]
+async fn a_contact_shows_the_name_they_publish_in_the_space_beside_their_contact_name() {
+    use crate::chat::shared_authors::conversation_people;
+    let pool = migrated_memory_pool().await;
+    let space = shared_project(&pool, "active").await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO contacts_local_identity (singleton, public_key, created_at)
+         VALUES (1, '{owner}', '2026-08-04T10:00:00.000Z');
+         INSERT INTO contacts (public_key, id, display_name, created_at, updated_at)
+         VALUES ('{bea}', 'contact-{bea}', 'Bee', '2026-08-04T10:00:00.000Z',
+                 '2026-08-04T10:00:00.000Z');
+         INSERT INTO collaboration_space_members (space_id, person_id, name, hue, full_name, sync_key)
+         VALUES ('{space}', '{bea_id}', 'Beatriz', 120, 'Beatriz Ruiz', 'member:bea');
+         INSERT INTO project_groups (id, name, order_key) VALUES ('group:test', 'Test', 'a1');
+         INSERT INTO projects (id, name) VALUES ('{PROJECT}', 'Shared');
+         INSERT INTO collaboration_placements (id, group_id, order_key)
+         VALUES ('{PROJECT}', 'group:test', 'a1');
+         INSERT INTO chat_conversations
+             (id, project_id, conversation_kind, last_activity_at, created_at, updated_at)
+         VALUES ('{CONVERSATION}', '{PROJECT}', 'channel', '2026-08-04T10:00:00.000Z',
+                 '2026-08-04T10:00:00.000Z', '2026-08-04T10:00:00.000Z');",
+        owner = person(1).to_text(),
+        bea = person(2).to_text(),
+        bea_id = person(2).contact_id(),
+        space = space.to_hex(),
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let people = conversation_people(&pool, CONVERSATION).await.unwrap();
+    assert_eq!(
+        people[0].published_name, None,
+        "the local person needs no published name"
+    );
+    assert_eq!(
+        people[1].display_name.as_deref(),
+        Some("Bee"),
+        "the contact name comes first"
+    );
+    assert_eq!(
+        people[1].published_name.as_deref(),
+        Some("Beatriz"),
+        "the name published in the space shows beside it"
+    );
+    assert_eq!(
+        people[1].full_name.as_deref(),
+        Some("Beatriz Ruiz"),
+        "the full name shared in the space shows on the card"
+    );
+    assert_eq!(people[0].full_name, None);
 }

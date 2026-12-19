@@ -208,7 +208,7 @@ fn backup_snapshot_archive_leaves_installation_sync_state_behind() {
         assert!(pending > 0, "the live vault holds an unsealed capture");
         registry.close_all().await.expect("close vault");
         write_layout(&root);
-        let archive = directory.path().join("handoff.ganbaru-backup");
+        let archive = directory.path().join("snapshot.ganbaru-backup");
 
         create_snapshot_archive(
             &ArchiveGate::default(),
@@ -283,7 +283,7 @@ fn a_snapshot_archive_keeps_no_page_of_a_cleared_row() {
         drop(conn);
         registry.close_all().await.expect("close vault");
         write_layout(&root);
-        let archive = directory.path().join("handoff.ganbaru-backup");
+        let archive = directory.path().join("snapshot.ganbaru-backup");
 
         create_snapshot_archive(
             &ArchiveGate::default(),
@@ -375,7 +375,7 @@ fn kit() -> EncryptionKeyPair {
     EncryptionKeyPair::from_secret(Zeroizing::new([7u8; 32])).expect("kit key")
 }
 
-/// Seal keys for the test space, with `epoch_key` when the vault is linked.
+/// Seal keys for the test space, with `epoch_key` when the vault is enrolled.
 fn seal_keys(epoch_key: Option<SpaceKey>) -> BackupSealKeys {
     BackupSealKeys {
         space: test_space(),
@@ -533,9 +533,9 @@ fn encrypted_backup_files_open_with_the_epoch_key_or_the_kit_only() {
     let directory = TestDirectory::new("backup-keys");
     let epoch_key = SpaceKey::generate(2).expect("epoch key");
     let plaintext = noise(4096);
-    let linked = sealed(&directory, &plaintext, &seal_keys(Some(epoch_key.clone())));
-    let source = directory.path().join("linked.ganbaru-backup");
-    std::fs::write(&source, &linked).expect("write backup");
+    let enrolled = sealed(&directory, &plaintext, &seal_keys(Some(epoch_key.clone())));
+    let source = directory.path().join("enrolled.ganbaru-backup");
+    std::fs::write(&source, &enrolled).expect("write backup");
     let header = read_backup_header(&source).expect("read header");
     assert_eq!((header.space, header.epoch), (test_space(), 2));
 
@@ -568,8 +568,8 @@ fn encrypted_backup_files_open_with_the_epoch_key_or_the_kit_only() {
     );
     assert!(!refused.exists());
 
-    let unlinked = sealed(&directory, &plaintext, &seal_keys(None));
-    std::fs::write(&source, &unlinked).expect("write backup");
+    let removed = sealed(&directory, &plaintext, &seal_keys(None));
+    std::fs::write(&source, &removed).expect("write backup");
     assert_eq!(read_backup_header(&source).expect("header").epoch, 0);
     assert_eq!(
         decrypt_backup(
@@ -580,7 +580,7 @@ fn encrypted_backup_files_open_with_the_epoch_key_or_the_kit_only() {
         Err(BackupFileError::Format(BackupError::Epoch))
     );
     assert_eq!(
-        open_with_kit(&directory, &unlinked).expect("open"),
+        open_with_kit(&directory, &removed).expect("open"),
         plaintext
     );
 }

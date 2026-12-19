@@ -8,18 +8,19 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use ganbaru_sync_contracts::{Field, GroupId, TableId, Value};
+use ganbaru_sync_contracts::music_root_links::root_link_key;
+use ganbaru_sync_contracts::{Field, GroupId, GroupValue, RowKey, TableId, Value};
 
 use crate::adapter::{AdapterError, DomainAdapter, Presentation};
 use crate::assets::{self, AssetRef};
 use crate::codec;
 use crate::manifest::vault::music::{
     ADAPTER, ARTWORK_CLASS, ASSIGNMENTS_TABLE, COLLECTION_ITEMS_TABLE, COLLECTIONS_TABLE,
-    INTENDED_USES_TABLE, ITEMS_TABLE, LOCATIONS_TABLE, MEMBERSHIPS_TABLE, PLAYLISTS_TABLE,
-    PRESET_SOUNDS_TABLE, SIGNALS_TABLE, SKIP_RANGES, SNOOZES_TABLE, SOUNDSCAPES_TABLE,
-    STATISTICS_TABLE, assignment_group, collection_group, collection_item_group,
-    intended_use_group, item_group, location_group, membership_group, playlist_group,
-    preset_sound_group, signal_group, snooze_group, soundscape_group, statistics_group,
+    ITEMS_TABLE, LOCATIONS_TABLE, MEMBERSHIPS_TABLE, PLAYLISTS_TABLE, PRESET_SOUNDS_TABLE,
+    ROOT_LINKS_TABLE, SIGNALS_TABLE, SKIP_RANGES, SNOOZES_TABLE, SOUNDSCAPES_TABLE,
+    STATISTICS_TABLE, assignment_group, collection_group, collection_item_group, item_group,
+    location_group, membership_group, playlist_group, preset_sound_group, root_link_group,
+    signal_group, snooze_group, soundscape_group, statistics_group,
 };
 
 /// Bytes in one artwork file.
@@ -192,7 +193,6 @@ mod allowed {
     ];
     pub const COLLECTION_KINDS: &[&str] = &["local-root", "youtube-playlist"];
     pub const REPEAT_MODES: &[&str] = &["off", "all", "one"];
-    pub const INTENDED_USES: &[&str] = &["general", "focus", "reading", "relaxation", "energizing"];
     pub const WEIGHTS: &[&str] = &[
         "rarely",
         "less-often",
@@ -508,6 +508,24 @@ fn validate_assignment(group: GroupId, value: &Value) -> Result<(), AdapterError
     }
 }
 
+/// A root device link is filed under the key its device and root derive, so no device can file
+/// a link under another device's key.
+fn validate_root_link_row(row: &RowKey, groups: &[GroupValue]) -> Result<(), AdapterError> {
+    let Some(identity) = groups
+        .iter()
+        .find(|value| value.group == root_link_group::IDENTITY)
+    else {
+        return Ok(());
+    };
+    let [Field::Text(device), Field::Text(root)] = identity.value.fields() else {
+        return Err(AdapterError("music root link identity"));
+    };
+    match root_link_key(device, root) {
+        Ok(expected) if expected == *row => Ok(()),
+        _ => Err(AdapterError("music root link key")),
+    }
+}
+
 /// Checks the row keys of an identity group the schema declares `NOT NULL`.
 fn required_identity(value: &Value, what: &'static str) -> Result<(), AdapterError> {
     value.fields().iter().try_for_each(|field| match field {
@@ -589,11 +607,6 @@ impl DomainAdapter for MusicAdapter {
                 let [_, repeat, _] = fields(value, "music playlist playback")?;
                 one_of(repeat, allowed::REPEAT_MODES, "music playlist repeat mode")
             }
-            INTENDED_USES_TABLE if group == intended_use_group::IDENTITY => {
-                let [playlist, intended_use] = fields(value, "music intended use")?;
-                required(playlist, "music intended use playlist")?;
-                one_of(intended_use, allowed::INTENDED_USES, "music intended use")
-            }
             MEMBERSHIPS_TABLE => validate_membership(group, value),
             SNOOZES_TABLE => validate_snooze(group, value),
             SOUNDSCAPES_TABLE => validate_soundscape(group, value),
@@ -601,7 +614,25 @@ impl DomainAdapter for MusicAdapter {
                 required_identity(value, "music preset sound identity")
             }
             ASSIGNMENTS_TABLE => validate_assignment(group, value),
+            ROOT_LINKS_TABLE if group == root_link_group::IDENTITY => {
+                let [device, root] = fields(value, "music root link identity")?;
+                required(device, "music root link device")?;
+                required(root, "music root link root")
+            }
             _ => Ok(()),
+        }
+    }
+
+    fn validate_row(
+        &self,
+        table: TableId,
+        row: &RowKey,
+        groups: &[GroupValue],
+    ) -> Result<(), AdapterError> {
+        if table == ROOT_LINKS_TABLE {
+            validate_root_link_row(row, groups)
+        } else {
+            Ok(())
         }
     }
 
@@ -626,6 +657,39 @@ mod tests {
     use super::*;
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn root_link_identity(device: &str, root: &str) -> Vec<GroupValue> {
+        let value = Value::new(vec![
+            Field::Text(device.to_string()),
+            Field::Text(root.to_string()),
+        ])
+        .unwrap();
+        vec![GroupValue::new(
+            ROOT_LINKS_TABLE,
+            root_link_group::IDENTITY,
+            value,
+        )]
+    }
+
+    #[test]
+    fn root_links_are_valid_only_under_the_key_their_device_and_root_derive() {
+        let key = root_link_key("device-a", "root-1").unwrap();
+        let groups = root_link_identity("device-a", "root-1");
+        assert_eq!(
+            MusicAdapter.validate_row(ROOT_LINKS_TABLE, &key, &groups),
+            Ok(())
+        );
+        for (device, root) in [("device-b", "root-1"), ("device-a", "root-2")] {
+            assert_eq!(
+                MusicAdapter.validate_row(
+                    ROOT_LINKS_TABLE,
+                    &key,
+                    &root_link_identity(device, root)
+                ),
+                Err(AdapterError("music root link key"))
+            );
+        }
+    }
 
     #[test]
     fn artwork_references_round_trip_every_content_type() {

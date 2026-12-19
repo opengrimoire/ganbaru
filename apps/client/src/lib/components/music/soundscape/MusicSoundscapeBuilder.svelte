@@ -1,14 +1,12 @@
 <script lang="ts">
   import Plus from "@lucide/svelte/icons/plus";
-  import { untrack } from "svelte";
   import IconPicker from "$lib/components/icon-picker/IconPicker.svelte";
   import { pickSoundscapeFile } from "$lib/api/music";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { MusicSoundscapeDefinition, MusicSoundscapePreset } from "$lib/music/soundscape/contracts";
-  import { NEW_LAYER_ICON, orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS } from "$lib/music/soundscape/presentation";
+  import { NEW_LAYER_ICON, orderedGeneratedSounds, SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground } from "$lib/music/soundscape/presentation";
   import { presetDisplayName, soundDisplayName } from "$lib/music/soundscape/presets";
-  import type { SoundscapeFilter } from "$lib/music/builder/view-state";
   import { getSoundscapeStore } from "$lib/stores/soundscape.svelte";
   import { portal } from "$lib/utils/portal";
   import ConfirmDialog from "$lib/components/ui/ConfirmDialog.svelte";
@@ -29,20 +27,13 @@
   let presetEditor = $state<{ preset: MusicSoundscapePreset | null } | null>(null);
   let pendingPresetDelete = $state<MusicSoundscapePreset | null>(null);
   let {
-    filter = "all",
-    addRequest = 0,
     onPlaybackStart = () => undefined,
   }: {
-    filter?: SoundscapeFilter;
-    addRequest?: number;
     onPlaybackStart?: () => void;
   } = $props();
-  let handledAddRequest = $state(0);
 
   const generated = $derived(orderedGeneratedSounds(soundscape.definitions));
   const local = $derived(soundscape.definitions.filter((entry) => entry.sourceKind === "local-loop"));
-  const showPresets = $derived(filter !== "layers");
-  const showLayers = $derived(filter !== "presets");
 
   async function addLoop(replace?: MusicSoundscapeDefinition): Promise<void> {
     try {
@@ -92,19 +83,6 @@
     }
   }
 
-  $effect(() => {
-    if (addRequest <= handledAddRequest) return;
-    handledAddRequest = addRequest;
-    presetEditor = null;
-    void addLoop();
-  });
-
-  // Choosing another section in the sidebar leaves the preset editor.
-  $effect(() => {
-    void filter;
-    untrack(() => presetEditor = null);
-  });
-
   /** Plays a layer on its own, or stops it when it already plays. */
   function playLayer(definition: MusicSoundscapeDefinition): void {
     if (soundscape.playingLayerId !== definition.id) onPlaybackStart();
@@ -114,55 +92,51 @@
 
 <div class="h-full min-h-0 overflow-y-auto px-4 py-4" aria-busy={soundscape.loading || soundscape.saving} data-music-scrollable="true">
   <div class="@container flex max-w-2xl flex-col gap-7">
-    <div class="flex flex-col gap-1 text-xs">
+    <div class="flex flex-col gap-1 text-sm">
       <MusicSoundscapeActiveLevel idPrefix="builder-soundscape" />
       {#if soundscape.error}
-        <Notice class="text-xs" message={soundscape.error} />
+        <Notice class="text-sm" message={soundscape.error} />
       {/if}
     </div>
 
-    {#if showPresets}
-      <section aria-labelledby="soundscape-presets">
-        <div class="mb-2 flex h-8 items-center gap-2">
-          <h2 id="soundscape-presets" class="min-w-0 flex-1 truncate text-xs font-semibold">{t("music.soundscape.choice.presets")}</h2>
-        </div>
-        <div class="flex flex-wrap gap-1.5 text-xs">
-          {#each soundscape.presets as preset (preset.id)}
-            <MusicSoundscapePresetTile {preset} {onPlaybackStart} onEdit={(entry) => presetEditor = { preset: entry }} onRemove={(entry) => pendingPresetDelete = entry} />
-          {/each}
-        </div>
-        <button type="button" disabled={!soundscape.persisted || soundscape.saving} class={[SOUNDSCAPE_CHIP_CLASS, "mt-1.5 text-xs text-muted-foreground hover:text-foreground"]} onclick={() => presetEditor = { preset: null }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.preset.new")}</span></button>
-      </section>
-    {/if}
+    <section aria-labelledby="soundscape-presets">
+      <div class="mb-2 flex h-8 items-center gap-2">
+        <h2 id="soundscape-presets" class="min-w-0 flex-1 truncate text-sm font-semibold">{t("music.soundscape.choice.presets")}</h2>
+      </div>
+      <div class="flex flex-wrap gap-1.5 text-sm">
+        {#each soundscape.presets as preset (preset.id)}
+          <MusicSoundscapePresetTile {preset} {onPlaybackStart} onEdit={(entry) => presetEditor = { preset: entry }} onRemove={(entry) => pendingPresetDelete = entry} />
+        {/each}
+      </div>
+      <button type="button" disabled={!soundscape.persisted || soundscape.saving} class={[SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground(false), "mt-1.5 text-sm text-muted-foreground hover:text-foreground"]} onclick={() => presetEditor = { preset: null }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.preset.new")}</span></button>
+    </section>
 
-    {#if showLayers}
-      <section aria-labelledby="soundscape-layers">
-        <div class="mb-2 flex h-8 items-center gap-2"><h2 id="soundscape-layers" class="min-w-0 flex-1 truncate text-xs font-semibold">{t("music.soundscape.layers")}</h2></div>
-        <div class="flex flex-wrap gap-1.5 text-xs">
-          {#each generated as definition (definition.id)}
-            {@const playing = soundscape.playingLayerId === definition.id}
-            {@const name = soundDisplayName(definition, t)}
-            <MusicSoundscapeChip icon={definition.icon} label={name} active={playing} ariaLabel={playing ? t("music.soundscape.stopLayer", name) : t("music.soundscape.play", name)} tooltip={playing ? t("music.soundscape.stopHint") : undefined} disabled={soundscape.saving} onclick={() => playLayer(definition)} />
-          {/each}
-          {#each local as definition (definition.id)}
-            <MusicSoundscapeLocalRow {definition} onRepair={(entry) => { void addLoop(entry); }} onRemove={(entry) => pendingDelete = entry} {onPlaybackStart} />
-          {/each}
-        </div>
-        {#if pendingLayerPath}
-          <form class="mt-1.5 rounded-xl bg-secondary/35 p-3" onsubmit={(event) => { event.preventDefault(); void saveSound(); }}>
-            <div class="flex items-center gap-2">
-              <IconPicker value={soundIconDraft} onChange={(value) => soundIconDraft = value} ariaLabel={t("music.soundscape.soundIcon")} showUpload={false} showRemove={false}>
-                {#snippet trigger({ open, toggle, panelId })}<button type="button" class="grid size-(--control-height) shrink-0 place-items-center rounded-lg bg-background text-foreground hover:bg-accent" aria-label={t("music.soundscape.soundIcon")} aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId} onclick={toggle}><MusicSoundscapeIcon icon={soundIconDraft} /></button>{/snippet}
-              </IconPicker>
-              <input class="field min-w-0 flex-1 px-3 text-xs" bind:value={soundNameDraft} aria-label={t("music.soundscape.name")} placeholder={t("music.soundscape.name")} maxlength="200" />
-            </div>
-            <div class="mt-2 flex justify-end gap-2"><button type="button" class="h-8 rounded-lg px-3 text-xs hover:bg-accent" onclick={() => pendingLayerPath = null}>{t("common.cancel")}</button><button type="submit" disabled={!soundNameDraft.trim() || soundscape.saving} class="h-8 rounded-lg bg-primary px-3 text-xs text-primary-foreground disabled:opacity-40">{t("music.soundscape.addLoop")}</button></div>
-          </form>
-        {:else}
-          <button type="button" disabled={!soundscape.catalogReady} class={[SOUNDSCAPE_CHIP_CLASS, "mt-1.5 text-xs text-muted-foreground hover:text-foreground"]} onclick={() => { void addLoop(); }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.addLoop")}</span></button>
-        {/if}
-      </section>
-    {/if}
+    <section aria-labelledby="soundscape-layers">
+      <div class="mb-2 flex h-8 items-center gap-2"><h2 id="soundscape-layers" class="min-w-0 flex-1 truncate text-sm font-semibold">{t("music.soundscape.layers")}</h2></div>
+      <div class="flex flex-wrap gap-1.5 text-sm">
+        {#each generated as definition (definition.id)}
+          {@const playing = soundscape.playingLayerId === definition.id}
+          {@const name = soundDisplayName(definition, t)}
+          <MusicSoundscapeChip icon={definition.icon} label={name} active={playing} ariaLabel={playing ? t("music.soundscape.stopLayer", name) : t("music.soundscape.play", name)} tooltip={playing ? t("music.soundscape.stopHint") : undefined} disabled={soundscape.saving} onclick={() => playLayer(definition)} />
+        {/each}
+        {#each local as definition (definition.id)}
+          <MusicSoundscapeLocalRow {definition} onRepair={(entry) => { void addLoop(entry); }} onRemove={(entry) => pendingDelete = entry} {onPlaybackStart} />
+        {/each}
+      </div>
+      {#if pendingLayerPath}
+        <form class="mt-1.5 rounded-xl bg-secondary/35 p-3" onsubmit={(event) => { event.preventDefault(); void saveSound(); }}>
+          <div class="flex items-center gap-2">
+            <IconPicker value={soundIconDraft} onChange={(value) => soundIconDraft = value} ariaLabel={t("music.soundscape.soundIcon")} showUpload={false} showRemove={false}>
+              {#snippet trigger({ open, toggle, panelId })}<button type="button" class="grid size-(--control-height) shrink-0 place-items-center rounded-lg bg-background text-foreground hover:bg-accent" aria-label={t("music.soundscape.soundIcon")} aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId} onclick={toggle}><MusicSoundscapeIcon icon={soundIconDraft} /></button>{/snippet}
+            </IconPicker>
+            <input class="field min-w-0 flex-1 px-3 text-sm" bind:value={soundNameDraft} aria-label={t("music.soundscape.name")} placeholder={t("music.soundscape.name")} maxlength="200" />
+          </div>
+          <div class="mt-2 flex justify-end gap-2"><button type="button" class="h-8 rounded-lg px-3 text-sm hover:bg-accent" onclick={() => pendingLayerPath = null}>{t("common.cancel")}</button><button type="submit" disabled={!soundNameDraft.trim() || soundscape.saving} class="h-8 rounded-lg bg-primary px-3 text-sm text-primary-foreground disabled:opacity-40">{t("music.soundscape.addLoop")}</button></div>
+        </form>
+      {:else}
+        <button type="button" disabled={!soundscape.catalogReady} class={[SOUNDSCAPE_CHIP_CLASS, soundscapeChipBackground(false), "mt-1.5 text-sm text-muted-foreground hover:text-foreground"]} onclick={() => { void addLoop(); }}><Plus size={14} class="shrink-0" /><span class="truncate">{t("music.soundscape.addLoop")}</span></button>
+      {/if}
+    </section>
   </div>
 </div>
 

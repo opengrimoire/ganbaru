@@ -5,19 +5,19 @@ import {
   type MusicBuilderPrimaryDestinationKind,
 } from "./routing";
 
-export interface MusicBuilderDockItem {
+export interface MusicBuilderDestinationItem {
   kind: MusicBuilderPrimaryDestinationKind;
   active: boolean;
   badge: number | null;
   shortcut: string;
 }
 
-/** Projects stable navigation dock items from builder state. */
-export function projectMusicBuilderDockItems(
+/** Projects the builder destination menu items from builder state. */
+export function projectMusicBuilderDestinationItems(
   destination: MusicBuilderDestination,
   reviewCount: number,
   includeSoundscapes = true,
-): MusicBuilderDockItem[] {
+): MusicBuilderDestinationItem[] {
   const activeKind = destination.kind === "playlist" ? "playlists" : destination.kind;
   return MUSIC_BUILDER_PRIMARY_DESTINATIONS
     .filter((kind) => includeSoundscapes || kind !== "soundscapes")

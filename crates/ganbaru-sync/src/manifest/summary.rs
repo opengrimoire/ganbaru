@@ -9,8 +9,8 @@
 use std::fmt::Write as _;
 
 use super::{
-    ColumnType, Deletion, Manifest, MergeKind, OnDelete, OwnedBound, OwnedCodec, OwnedOrder,
-    OwnedTable, Resolution, RowKeyRule, RowOwner,
+    ColumnType, DefaultField, Deletion, Manifest, MergeKind, OnDelete, OwnedBound, OwnedCodec,
+    OwnedOrder, OwnedTable, Resolution, Retired, RetiredField, RetiredGroup, RowKeyRule, RowOwner,
 };
 use crate::edges::WALK_BUDGET;
 
@@ -19,6 +19,53 @@ impl Manifest {
     pub fn summary(&self) -> String {
         let mut text = String::new();
         let _ = writeln!(text, "manifest {}", self.version);
+        let _ = writeln!(text, "minimum {}", self.minimum);
+        for addition in self.additions {
+            let _ = writeln!(
+                text,
+                "addition table {} group {} since {} defaults {}",
+                addition.table.0,
+                addition.group.get(),
+                addition.since,
+                addition
+                    .defaults
+                    .iter()
+                    .map(|field| default_field(*field))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+        }
+        for retirement in self.retirements {
+            match retirement.retired {
+                Retired::Table { key_rule, groups } => {
+                    let _ = writeln!(
+                        text,
+                        "retirement table {} since {} rule {}",
+                        retirement.table.0,
+                        retirement.since,
+                        row_key_rule(key_rule)
+                    );
+                    for group in groups {
+                        let _ = writeln!(
+                            text,
+                            "  retired group {} fields {}",
+                            group.id.get(),
+                            retired_fields(group)
+                        );
+                    }
+                }
+                Retired::Group(group) => {
+                    let _ = writeln!(
+                        text,
+                        "retirement table {} group {} since {} fields {}",
+                        retirement.table.0,
+                        group.id.get(),
+                        retirement.since,
+                        retired_fields(&group)
+                    );
+                }
+            }
+        }
         for table in self.tables {
             let _ = writeln!(
                 text,
@@ -221,7 +268,30 @@ const fn on_delete(action: OnDelete) -> &'static str {
     }
 }
 
-fn row_key_rule(rule: RowKeyRule) -> String {
+fn default_field(field: DefaultField) -> String {
+    match field {
+        DefaultField::Null => "null".to_string(),
+        DefaultField::Integer(value) => format!("int({value})"),
+        DefaultField::Text(text) => format!("text({text:?})"),
+    }
+}
+
+/// The value fields of a retired group, comma separated.
+pub(crate) fn retired_fields(group: &RetiredGroup) -> String {
+    group
+        .fields
+        .iter()
+        .map(|field| match field {
+            RetiredField::Column(ty) => column_type(*ty),
+            RetiredField::Existence => "existence".to_string(),
+            RetiredField::Owned => "owned".to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// A row key rule as the summary writes it.
+pub(crate) fn row_key_rule(rule: RowKeyRule) -> String {
     match rule {
         RowKeyRule::Any => "any".to_string(),
         RowKeyRule::Fixed(key) => format!("fixed({key})"),
@@ -231,7 +301,8 @@ fn row_key_rule(rule: RowKeyRule) -> String {
     }
 }
 
-fn column_type(ty: ColumnType) -> String {
+/// A column's value rule as the summary writes it.
+pub(crate) fn column_type(ty: ColumnType) -> String {
     match ty {
         ColumnType::Text { max_chars } => format!("text(..={max_chars})"),
         ColumnType::OptionalText { max_chars } => format!("optional_text(..={max_chars})"),

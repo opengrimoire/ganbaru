@@ -142,14 +142,14 @@ async fn execute(conn: &mut SqliteConnection, sql: &str) {
         .unwrap_or_else(|error| panic!("{sql}: {error}"));
 }
 
-/// Snapshots `source` into a handoff archive and stages it at `staging`.
+/// Snapshots `source` into a snapshot archive and stages it at `staging`.
 async fn hand_off(source: &Path, staging: &Path, parent: &Path, label: &str, vault_id: &str) {
     let snapshot = parent.join(format!("{label}.sqlite"));
     let archive = parent.join(format!("{label}.zip"));
-    create_handoff_archive(source, &snapshot, &archive)
+    create_snapshot_archive(source, &snapshot, &archive)
         .await
         .unwrap();
-    stage_handoff_archive(&archive, staging, vault_id)
+    stage_snapshot_archive(&archive, staging, vault_id)
         .await
         .unwrap();
 }

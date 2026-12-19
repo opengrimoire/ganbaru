@@ -50,7 +50,10 @@ use crate::error::{SyncError, SyncResult, corrupt};
 use crate::log;
 use crate::merge;
 use crate::seal::baseline;
-use crate::{Engine, SpaceContext, StoreOutcome, StoreRefusal, bind, joining, local, materialize};
+use crate::{
+    DomainChanges, Engine, SpaceContext, StoreOutcome, StoreRefusal, bind, joining, local,
+    materialize,
+};
 
 mod key;
 pub(crate) use key::CarriedKey;
@@ -166,6 +169,8 @@ pub struct CheckpointImport {
     /// Child spaces the imported log binds, with the charter digest each one's checkpoint must
     /// carry.
     pub child_spaces: Vec<(SpaceId, Digest32)>,
+    /// Domain tables the import wrote rows of, and what the registered hooks reported.
+    pub changes: DomainChanges,
 }
 
 /// The local device that imports a checkpoint: its id and the device key its certificate names.
@@ -510,7 +515,7 @@ impl Engine {
                     JoinedRootRefusal::Taken => CheckpointRefusal::ScopeTaken,
                 })?;
         }
-        self.store_and_apply(&mut tx, &ctx, chains, now_ms).await?;
+        let changes = self.store_and_apply(&mut tx, &ctx, chains, now_ms).await?;
         self.accept(&mut tx, &ctx, &opened, joiner).await?;
         if let Some(carried) = &carried {
             key::receive(self, &mut tx, &ctx, carried, recipient).await?;
@@ -523,6 +528,7 @@ impl Engine {
             ctx,
             applied,
             child_spaces,
+            changes,
         })
     }
 
@@ -538,7 +544,7 @@ impl Engine {
             let Ok(envelope) = Envelope::decode(bytes) else {
                 continue;
             };
-            let Ok(operation) = envelope.operation() else {
+            let Some(operation) = self.open(&envelope) else {
                 continue;
             };
             let Content::Changes(changes) = &operation.content else {
@@ -569,13 +575,15 @@ impl Engine {
     /// a device a later entry enrolls is refused until that entry applies, so its chain waits
     /// and only its next operation is offered again after each apply. Any other refusal, a
     /// round that stores nothing, or operations left after [`MAX_STORE_ROUNDS`] fail the import.
+    /// Returns what the applies changed.
     async fn store_and_apply(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
         mut chains: Vec<Chain<'_>>,
         now_ms: u64,
-    ) -> SyncResult<()> {
+    ) -> SyncResult<DomainChanges> {
+        let mut changes = DomainChanges::default();
         let no_quarantine = BTreeSet::new();
         for _ in 0..MAX_STORE_ROUNDS {
             let offers: Vec<usize> = chains.iter().map(Chain::offer).collect();
@@ -589,7 +597,7 @@ impl Engine {
                 })
                 .collect();
             if page.is_empty() {
-                return Ok(());
+                return Ok(changes);
             }
             let outcomes = self
                 .store_page(conn, ctx, &page, &no_quarantine, now_ms)
@@ -632,7 +640,7 @@ impl Engine {
                     }
                 }
             }
-            self.apply_ready(conn, ctx, now_ms).await?;
+            changes.merge(self.apply_ready(conn, ctx, now_ms).await?);
             if let Some(refusal) = waiting
                 && !stored_any
             {
@@ -641,24 +649,27 @@ impl Engine {
         }
         match chains.iter().any(|chain| chain.stored < chain.ops.len()) {
             true => Err(CheckpointRefusal::Store(StoreRefusal::Unenrolled).into()),
-            false => Ok(()),
+            false => Ok(changes),
         }
     }
 
-    /// Applies until no ready operation remains.
+    /// Applies until no ready operation remains, and returns what the applies changed.
     async fn apply_ready(
         &self,
         conn: &mut SqliteConnection,
         ctx: &SpaceContext,
         now_ms: u64,
-    ) -> SyncResult<()> {
+    ) -> SyncResult<DomainChanges> {
+        let mut changes = DomainChanges::default();
         loop {
             let report = self.apply(conn, ctx, None, now_ms).await?;
             if report.pending_captures {
                 return Err(corrupt("a new space holds captures"));
             }
+            changes.tables.extend(report.changed_tables);
+            changes.notices.extend(report.notices);
             if !report.more {
-                return Ok(());
+                return Ok(changes);
             }
         }
     }

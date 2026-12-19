@@ -13,7 +13,6 @@ function project(overrides: Partial<Project> = {}): Project {
     id: "project-1",
     groupId: "group-1",
     name: "Project",
-    icon: "lucide:folder",
     color: 8,
     orderKey: "a0",
     status: "active",
@@ -61,6 +60,19 @@ describe("projectDraftFromProject", () => {
 });
 
 describe("projectDraftDirty", () => {
+  it("notices an icon that was chosen or turned off, and saves it", () => {
+    const currentProject = project({ icon: { name: "rocket", shown: true } });
+    const clean = projectDraftFromProject(currentProject);
+    expect(projectDraftDirty(currentProject, clean)).toBe(false);
+    const draft = updateDraft(clean, { icon: { name: "rocket", shown: false } });
+    expect(projectDraftDirty(currentProject, draft)).toBe(true);
+    expect(projectDraftDirty(currentProject, updateDraft(clean, { icon: undefined }))).toBe(true);
+    expect(projectUpdateFromDraft({ project: currentProject, draft, visibleGroupIds: new Set(["group-1"]) })).toMatchObject({
+      ok: true,
+      value: { icon: { name: "rocket", enabled: false } },
+    });
+  });
+
   it("treats a loaded project draft as clean", () => {
     const currentProject = project();
 
@@ -78,20 +90,6 @@ describe("projectDraftDirty", () => {
     });
 
     expect(projectDraftDirty(currentProject, draft)).toBe(true);
-  });
-
-  it("ignores locked identity drafts for built-in Routine projects", () => {
-    const currentProject = project({
-      id: "project-routine-eat",
-      groupId: "group-routine",
-      name: "Eating",
-    });
-    const draft = updateDraft(projectDraftFromProject(currentProject), {
-      name: "Renamed",
-      groupId: "group-2",
-    });
-
-    expect(projectDraftDirty(currentProject, draft)).toBe(false);
   });
 });
 
@@ -126,6 +124,29 @@ describe("projectUpdateFromDraft", () => {
     });
   });
 
+  it("saves a new color and image together, and drops the image once it is removed", () => {
+    const image = { path: "project-icons/a.png", crop: { x: 0.25, y: 0.5, zoom: 2 }, shown: true };
+    const current = project({ image });
+    const saved = (draft: ProjectDraft) => projectUpdateFromDraft({ project: current, draft, visibleGroupIds: new Set(["group-1"]) });
+    const opened = projectDraftFromProject(current);
+    expect(projectDraftDirty(current, opened)).toBe(false);
+
+    const recolored = updateDraft(opened, { color: 3 });
+    expect(projectDraftDirty(current, recolored)).toBe(true);
+    expect(saved(recolored)).toMatchObject({
+      ok: true,
+      value: { color: 3, image: { path: "project-icons/a.png", centerX: 2500, centerY: 5000, zoom: 20000, enabled: true } },
+    });
+
+    const hidden = updateDraft(opened, { image: { ...image, shown: false } });
+    expect(projectDraftDirty(current, hidden)).toBe(true);
+    expect(saved(hidden)).toMatchObject({ ok: true, value: { color: 8, image: { path: "project-icons/a.png", enabled: false } } });
+
+    const removed = updateDraft(opened, { image: undefined });
+    expect(projectDraftDirty(current, removed)).toBe(true);
+    expect(saved(removed)).toMatchObject({ ok: true, value: { color: 8, image: { path: null } } });
+  });
+
   it("appends the project to the end of a new group", () => {
     const currentProject = project();
     const draft = updateDraft(projectDraftFromProject(currentProject), {
@@ -141,43 +162,6 @@ describe("projectUpdateFromDraft", () => {
     expect(result).toMatchObject({
       ok: true,
       value: { groupId: "group-2", placement: { kind: "end" } },
-    });
-  });
-
-  it("preserves the built-in Routine project identity", () => {
-    const currentProject = project({
-      id: "project-routine-eat",
-      groupId: "group-routine",
-      name: "Comer",
-      orderKey: "a0",
-    });
-    const draft = updateDraft(projectDraftFromProject(currentProject), {
-      name: "Renamed",
-      groupId: "group-2",
-      icon: "lucide:utensils",
-      status: "hidden",
-    });
-
-    const result = projectUpdateFromDraft({
-      project: currentProject,
-      draft,
-      visibleGroupIds: new Set(["group-routine", "group-2"]),
-    });
-
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        groupId: "group-routine",
-        name: "Comer",
-        placement: undefined,
-        icon: "lucide:utensils",
-      },
-    });
-    expect(result.ok && "status" in result.value).toBe(false);
-    expect(projectLifecycleChangeFromDraft(currentProject.id, draft)).toEqual({
-      projectId: "project-routine-eat",
-      expected: "active",
-      next: "hidden",
     });
   });
 

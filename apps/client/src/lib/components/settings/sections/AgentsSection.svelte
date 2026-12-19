@@ -14,12 +14,10 @@
     initialSubsection,
     onOpenProviderSetup = () => {},
     onSubsectionChange = () => {},
-    onRequestNavigation = (navigate) => navigate(),
   }: {
     initialSubsection?: AgentsSettingsSubsection;
     onOpenProviderSetup?: (target: ChatProviderSetupTarget) => void;
     onSubsectionChange?: (subsection: AgentsSettingsSubsection) => void;
-    onRequestNavigation?: (navigate: () => void) => void;
   } = $props();
 
   const { t } = getLocalization();
@@ -63,10 +61,8 @@
 
   function selectTab(tab: AgentsSettingsSubsection): void {
     if (tab === activeTab) return;
-    onRequestNavigation(() => {
-      activeTab = tab;
-      onSubsectionChange(tab);
-    });
+    activeTab = tab;
+    onSubsectionChange(tab);
   }
 </script>
 

@@ -4,7 +4,7 @@
 use ganbaru_atomic_files::{
     FileAccess, FinalSymlink, read_regular_file_capped, write_file_atomically,
 };
-use ganbaru_handoff::protocol::relay::RelaySetupToken;
+use ganbaru_sync_network::protocol::relay::RelaySetupToken;
 use ganbaru_sync_replica::writer::{SyncKey, SyncKeyStore, key_reference};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 const MAX_STATE_FILE_BYTES: u64 = 16 * 1024;
 const FINGERPRINT_BYTES: usize = 32;
 /// Refusal for an activated vault whose database is gone.
-const LOST_DATABASE_ERROR: &str = "the vault database is missing or empty, so it was not opened; move the data folder aside and set the server up again from a linked desktop";
+const LOST_DATABASE_ERROR: &str = "the vault database is missing or empty, so it was not opened; move the data folder aside and set the server up again from an enrolled desktop";
 
 /// Files of an anchor data directory.
 #[derive(Clone, Debug)]

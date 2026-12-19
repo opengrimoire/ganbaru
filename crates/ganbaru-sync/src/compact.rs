@@ -10,6 +10,10 @@
 //! compacted operation; that writer is no longer local, so only its head hash and clock are
 //! read.
 //!
+//! A shared space is never compacted. A checkpoint for a person who joins carries every signed
+//! operation of the space, see [`crate::checkpoint`], and the counted devices name only those
+//! already enrolled, so a body dropped once they all hold it would keep the next person out.
+//!
 //! Before a body is dropped, every elided version the operation wrote is stored back from the
 //! body, since a later invalid local edit or a concurrent sibling may need the old winner after
 //! the domain row changed.
@@ -24,10 +28,11 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use ganbaru_sync_contracts::{
-    Content, Envelope, OperationKind, Seq, SpaceId, VersionVector, WriterId,
+    Content, Envelope, OperationKind, Seq, SpaceId, SpaceKind, VersionVector, WriterId,
 };
 use sqlx::{Connection, Row, SqliteConnection};
 
+use crate::authorization::load_charter;
 use crate::error::{SyncResult, corrupt, failpoint};
 use crate::log::{self, WriterState, seq_i64, stored_u64};
 use crate::merge::table_param;
@@ -86,7 +91,7 @@ struct Lane {
 
 impl Engine {
     /// Replaces the stored stability vector of the space, which only the coordinator's reports
-    /// change.
+    /// change. A report equal to the stored vector writes nothing, so it commits nothing.
     pub async fn record_stable(
         &self,
         conn: &mut SqliteConnection,
@@ -94,7 +99,14 @@ impl Engine {
         stable: &VersionVector,
     ) -> SyncResult<()> {
         let mut tx = conn.begin().await?;
-        log::ensure_space(&mut tx, ctx.space).await?;
+        let stored = self.stable_vector(&mut tx, ctx).await?;
+        let unchanged = stored
+            .iter()
+            .filter(|(_, seq)| *seq > 0)
+            .eq(stable.iter().filter(|(_, seq)| *seq > 0));
+        if unchanged {
+            return Ok(());
+        }
         sqlx::query("DELETE FROM sync_stable WHERE space_id = ?")
             .bind(ctx.space.as_bytes().as_slice())
             .execute(&mut *tx)
@@ -162,7 +174,8 @@ impl Engine {
 
     /// Compacts operations up to `limit` in transactions of at most `batch_ops` operations,
     /// starting no transaction after `budget`. Every committed transaction leaves each writer's
-    /// compacted operations a contiguous prefix.
+    /// compacted operations a contiguous prefix. A shared space keeps every body, so a run over
+    /// one compacts nothing.
     pub async fn compact_with(
         &self,
         conn: &mut SqliteConnection,
@@ -175,6 +188,12 @@ impl Engine {
         let batch_ops = batch_ops.max(1);
         let mut report = CompactionReport::default();
         log::ensure_space(conn, ctx.space).await?;
+        if load_charter(conn, ctx.space)
+            .await?
+            .is_some_and(|charter| matches!(charter.charter.kind, SpaceKind::Shared { .. }))
+        {
+            return Ok(report);
+        }
         let mut lanes = lanes(conn, ctx.space, limit).await?;
         while !lanes.is_empty() {
             if report.batches > 0 && started.elapsed() >= budget {
@@ -186,7 +205,8 @@ impl Engine {
             for lane in &mut lanes {
                 while visited < batch_ops && lane.next <= lane.through {
                     let take = (lane.through - lane.next + 1).min((batch_ops - visited) as u64);
-                    let done = compact_range(&mut tx, ctx.space, lane, take, &mut report).await?;
+                    let done =
+                        compact_range(self, &mut tx, ctx.space, lane, take, &mut report).await?;
                     visited += done;
                 }
                 if visited >= batch_ops {
@@ -233,6 +253,7 @@ async fn lanes(
 /// Compacts up to `take` operations of a lane from its next sequence and advances its
 /// `compacted_seq`. Returns how many operations it visited.
 async fn compact_range(
+    engine: &Engine,
     conn: &mut SqliteConnection,
     space: SpaceId,
     lane: &mut Lane,
@@ -263,7 +284,7 @@ async fn compact_range(
             ));
         }
         let envelope: Vec<u8> = row.try_get(3)?;
-        report.hydrated += hydrate_versions(conn, lane.writer, seq, &envelope).await?;
+        report.hydrated += hydrate_versions(engine, conn, lane.writer, seq, &envelope).await?;
         let kind: i64 = row.try_get(1)?;
         if compactable(kind) {
             sqlx::query(
@@ -301,6 +322,7 @@ fn compactable(kind: i64) -> bool {
 /// Stores back every elided version operation `(writer, seq)` wrote, from its body. Returns how
 /// many it stored.
 async fn hydrate_versions(
+    engine: &Engine,
     conn: &mut SqliteConnection,
     writer: WriterId,
     seq: Seq,
@@ -313,7 +335,7 @@ async fn hydrate_versions(
     }
     let operation = Envelope::decode(envelope)
         .ok()
-        .and_then(|envelope| envelope.operation().ok())
+        .and_then(|envelope| engine.open(&envelope))
         .ok_or_else(|| corrupt("an applied operation does not decode"))?;
     let Content::Changes(changes) = operation.content else {
         return Ok(0);

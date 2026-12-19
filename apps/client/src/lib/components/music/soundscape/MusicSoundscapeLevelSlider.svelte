@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * Soundscape level slider. A centered slider fills from its midpoint, for levels relative to the Music volume;
-   * otherwise it fills from the start, for a sound's share of its preset.
+   * Soundscape level slider. A centered slider fills from its midpoint, for levels relative to the Music volume, and
+   * marks its value with a thumb because nothing is filled at 0%; otherwise it fills from the start, for a sound's
+   * share of its preset.
    */
   let {
     id,
@@ -44,62 +45,26 @@
   aria-label={label}
   aria-valuetext={valueText}
   aria-describedby={describedBy}
-  class="soundscape-level-slider min-w-8 flex-1 disabled:opacity-40"
-  style={`--soundscape-level-start: ${start}%; --soundscape-level-end: ${end}%;`}
+  class={["sound-slider min-w-8 flex-1 disabled:opacity-40", centered && "centered-level"]}
+  style={`--sound-slider-start: ${start}%; --sound-slider-end: ${end}%;`}
   oninput={(event) => onchange(Number(event.currentTarget.value))}
 />
 
 <style>
-  .soundscape-level-slider {
-    --soundscape-level-thumb-size: 0.875rem;
-    --soundscape-level-track-height: 0.25rem;
-    --soundscape-level-track-color: color-mix(in srgb, var(--foreground) 22%, transparent);
-    --soundscape-level-thumb-border: color-mix(in srgb, var(--foreground) 18%, transparent);
-
-    height: var(--soundscape-level-thumb-size);
-    appearance: none;
-    cursor: pointer;
-    background: linear-gradient(
-      to right,
-      var(--soundscape-level-track-color) 0%,
-      var(--soundscape-level-track-color) var(--soundscape-level-start),
-      var(--primary) var(--soundscape-level-start),
-      var(--primary) var(--soundscape-level-end),
-      var(--soundscape-level-track-color) var(--soundscape-level-end),
-      var(--soundscape-level-track-color) 100%
-    ) center / calc(100% - var(--soundscape-level-thumb-size)) var(--soundscape-level-track-height) no-repeat;
+  .centered-level::-webkit-slider-thumb {
+    width: var(--sound-slider-hit-height);
+    height: var(--sound-slider-hit-height);
+    margin-top: calc((var(--sound-slider-track-height) - var(--sound-slider-hit-height)) / 2);
+    border: 0;
+    border-radius: 999px;
+    background: var(--sound-slider-fill-color);
   }
 
-  .soundscape-level-slider:disabled { cursor: default; }
-
-  .soundscape-level-slider::-webkit-slider-runnable-track {
-    height: var(--soundscape-level-track-height);
+  .centered-level::-moz-range-thumb {
+    width: var(--sound-slider-hit-height);
+    height: var(--sound-slider-hit-height);
+    border: 0;
     border-radius: 999px;
-    background: transparent;
-  }
-
-  .soundscape-level-slider::-webkit-slider-thumb {
-    width: var(--soundscape-level-thumb-size);
-    height: var(--soundscape-level-thumb-size);
-    margin-top: calc((var(--soundscape-level-track-height) - var(--soundscape-level-thumb-size)) / 2);
-    appearance: none;
-    border: 1px solid var(--soundscape-level-thumb-border);
-    border-radius: 999px;
-    background: var(--card);
-  }
-
-  .soundscape-level-slider::-moz-range-track,
-  .soundscape-level-slider::-moz-range-progress {
-    height: var(--soundscape-level-track-height);
-    border-radius: 999px;
-    background: transparent;
-  }
-
-  .soundscape-level-slider::-moz-range-thumb {
-    width: var(--soundscape-level-thumb-size);
-    height: var(--soundscape-level-thumb-size);
-    border: 1px solid var(--soundscape-level-thumb-border);
-    border-radius: 999px;
-    background: var(--card);
+    background: var(--sound-slider-fill-color);
   }
 </style>

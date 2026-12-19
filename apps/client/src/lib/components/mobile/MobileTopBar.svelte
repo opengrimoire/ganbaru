@@ -1,228 +1,130 @@
+<script lang="ts" module>
+  import type { Component } from "svelte";
+
+  /** The address field, loaded once the database is ready because it reads the Projects, Notes, and Chat stores. */
+  export type MobileSearchFieldComponent = Component<{ focusRequest: number; listOpenTabs: boolean; phone?: boolean }>;
+</script>
+
 <script lang="ts">
-  import type { Snippet } from "svelte";
-  import Settings from "@lucide/svelte/icons/settings";
-  import Music from "@lucide/svelte/icons/eighth-notes";
-  import StickyNote from "@lucide/svelte/icons/sticky-note";
-  import { mobileCenteredPanelGeometry } from "$lib/mobile/layout";
-  import PomodoroProgressRing from "$lib/components/pomodoro/PomodoroProgressRing.svelte";
+  import { untrack } from "svelte";
+  import Search from "@lucide/svelte/icons/search";
+  import Notice from "$lib/components/ui/Notice.svelte";
+  import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
+  import { getMobileTopBarLeading } from "$lib/stores/mobile-top-bar.svelte";
+  import MobileTopBarLeading from "./MobileTopBarLeading.svelte";
+  import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
   import { cn } from "$lib/utils";
-  import { FLOATING_WIDTH } from "$lib/components/ui/floating-width";
-  import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import { workspaceTabAddressLabel } from "$lib/workspace-tabs/presentation";
 
-  type PomodoroMenuComponent = typeof import("$lib/components/pomodoro/PomodoroMenuContent.svelte").default;
-  type LinkedDeviceControlComponent = typeof import("$lib/components/vault/handoff/LinkedDeviceControl.svelte").default;
-
+  /**
+   * The Projects section's bar, shaped like a phone browser's: the open view's context switcher, the active tab's
+   * address, which turns into the search field when tapped, and the tab count that opens the tab switcher.
+   */
   let {
-    pomodoroTime,
-    pomodoroActive,
-    pomodoroRemainingSeconds,
-    pomodoroTotalSeconds,
-    pomodoroPaused,
-    pomodoroPausedPulseAmount,
-    pomodoroOpen,
-    PomodoroMenuSurface,
-    LinkedDeviceControlSurface,
-    quickNotesOpen,
-    quickNotesDisabled,
-    musicOpen,
-    musicDisabled,
-    musicVisible = true,
-    onTogglePomodoro,
-    onClosePomodoro,
-    onOpenQuickNotes,
-    onOpenMusic,
-    onOpenSettings,
-    identityTarget = $bindable(null),
-    identityLabel = null,
-    identityIcon,
+    SearchFieldSurface,
+    searchFieldFailure,
+    onRetrySearchField,
+    onOpenTabs,
   }: {
-    pomodoroTime: string;
-    pomodoroActive: boolean;
-    pomodoroRemainingSeconds: number;
-    pomodoroTotalSeconds: number;
-    pomodoroPaused: boolean;
-    pomodoroPausedPulseAmount: number | null;
-    pomodoroOpen: boolean;
-    PomodoroMenuSurface: PomodoroMenuComponent;
-    LinkedDeviceControlSurface: LinkedDeviceControlComponent;
-    quickNotesOpen: boolean;
-    quickNotesDisabled: boolean;
-    musicOpen: boolean;
-    musicDisabled: boolean;
-    musicVisible?: boolean;
-    onTogglePomodoro: () => void;
-    onClosePomodoro: () => void;
-    onOpenQuickNotes: () => void;
-    onOpenMusic: () => void;
-    onOpenSettings: () => void;
-    /** The leading slot where the active destination places its context switcher. */
-    identityTarget?: HTMLElement | null;
-    /** Names a destination that has no context switcher, so the leading slot is not left empty. */
-    identityLabel?: string | null;
-    /** Icon shown before `identityLabel`. */
-    identityIcon?: Snippet;
+    /** The address field, or null until it loads. */
+    SearchFieldSurface: MobileSearchFieldComponent | null;
+    /** Why the address field could not load, or null. */
+    searchFieldFailure: string | null;
+    onRetrySearchField: () => void;
+    onOpenTabs: () => void;
   } = $props();
 
-  const { t } = getLocalization();
-  const utilityButtonClass = "group flex h-full w-(--mobile-chrome-column) shrink-0 items-center justify-center text-muted-foreground transition-colors disabled:opacity-40";
-  const utilityIconClass = "grid size-(--mobile-chrome-highlight) place-items-center rounded-full transition-colors group-active:bg-accent/70";
-  let pomodoroAnchorElement = $state<HTMLDivElement | null>(null);
-  let pomodoroTriggerElement = $state<HTMLButtonElement | null>(null);
-  let pomodoroMenuStyle = $state("left:50%;width:min(16rem,calc(100vw - 1rem));transform:translateX(-50%)");
-  const pomodoroMenuDesiredWidth = FLOATING_WIDTH.sm;
-  const pomodoroMenuViewportInset = 8;
+  const localization = getLocalization();
+  const { t } = localization;
+  const tabs = getWorkspaceTabs();
+  const mobileBackStack = getMobileBackStack();
+  const leading = getMobileTopBarLeading();
+  const chromeButtonClass = "mobile-chrome-button flex shrink-0 items-center justify-center text-foreground transition-colors disabled:opacity-40";
 
-  function rootPixelValue(property: string): number {
-    const value = Number.parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue(property),
-    );
-    return Number.isFinite(value) ? Math.max(0, value) : 0;
-  }
-
-  function updatePomodoroMenuPosition(): void {
-    if (!pomodoroAnchorElement || !pomodoroTriggerElement) return;
-    const triggerRect = pomodoroTriggerElement.getBoundingClientRect();
-    const anchorRect = pomodoroAnchorElement.getBoundingClientRect();
-    const visualViewport = window.visualViewport;
-    const viewportOffsetLeft = visualViewport?.offsetLeft ?? 0;
-    const viewportWidth = visualViewport?.width ?? window.innerWidth;
-    const safeAreaLeft = rootPixelValue("--safe-area-left");
-    const safeAreaRight = rootPixelValue("--safe-area-right");
-    const geometry = mobileCenteredPanelGeometry({
-      anchorLeft: triggerRect.left,
-      anchorWidth: triggerRect.width,
-      desiredWidth: pomodoroMenuDesiredWidth,
-      viewportLeft: viewportOffsetLeft + safeAreaLeft,
-      viewportWidth: Math.max(0, viewportWidth - safeAreaLeft - safeAreaRight),
-      inset: pomodoroMenuViewportInset,
-    });
-    pomodoroMenuStyle = [
-      `left:${Math.round(geometry.left - anchorRect.left)}px`,
-      `width:${Math.round(geometry.width)}px`,
-      "transform:none",
-    ].join(";");
-  }
-
-  function togglePomodoro(): void {
-    if (!pomodoroOpen) updatePomodoroMenuPosition();
-    onTogglePomodoro();
-  }
+  /**
+   * Whether the address shows the search field. It opens when the person taps the address or a new tab asks for it,
+   * and not when a new tab is merely restored, so starting the app never raises the keyboard.
+   */
+  let editing = $state(false);
+  let seenFocusRequest = untrack(() => tabs.address?.focusRequest ?? 0);
+  const address = $derived(tabs.address);
+  const activeTab = $derived(tabs.activeTab);
+  const addressLabel = $derived(activeTab.location ? workspaceTabAddressLabel(activeTab, t) : t("titleBar.tab.newTab"));
+  /** A new tab covers the last place, so the switcher of the view beneath it stays hidden. */
+  const showsLeading = $derived(activeTab.location !== null && leading.current !== null);
+  const tabCount = $derived(tabs.tabs.length);
+  /** The most tabs the count square shows before it reads as that number and more. */
+  const MAX_COUNT_SHOWN = 99;
 
   $effect(() => {
-    if (!pomodoroOpen || !pomodoroAnchorElement || !pomodoroTriggerElement) return;
-    updatePomodoroMenuPosition();
-    const visualViewport = window.visualViewport;
-    window.addEventListener("resize", updatePomodoroMenuPosition);
-    visualViewport?.addEventListener("resize", updatePomodoroMenuPosition);
-    visualViewport?.addEventListener("scroll", updatePomodoroMenuPosition);
-    return () => {
-      window.removeEventListener("resize", updatePomodoroMenuPosition);
-      visualViewport?.removeEventListener("resize", updatePomodoroMenuPosition);
-      visualViewport?.removeEventListener("scroll", updatePomodoroMenuPosition);
-    };
+    const current = address;
+    if (current === null) {
+      editing = false;
+      return;
+    }
+    if (current.focusRequest === seenFocusRequest) return;
+    seenFocusRequest = current.focusRequest;
+    editing = true;
   });
+
+  // System back leaves the field first, as it hides a phone browser's address editing.
+  $effect(() => {
+    if (!editing) return;
+    return mobileBackStack.activate({ handle: stopEditing });
+  });
+
+  function stopEditing(): void {
+    editing = false;
+    tabs.closeAddress();
+  }
+
+  function editAddress(): void {
+    tabs.editAddress();
+    editing = true;
+  }
 </script>
 
 <header
-  class="mobile-top-bar flex h-(--mobile-topbar-h) shrink-0 items-center justify-between gap-1 pr-(--mobile-chrome-inset) pl-2 text-foreground"
+  class={cn(
+    "mobile-top-bar relative flex h-(--mobile-topbar-h) shrink-0 items-center gap-0.5 pr-(--mobile-chrome-inset) text-foreground",
+    showsLeading ? "pl-(--mobile-chrome-inset)" : "pl-2",
+  )}
   style="background-color: var(--cal-bg);"
 >
-  <div bind:this={identityTarget} class="flex h-full min-w-0 flex-1 items-center" data-mobile-identity-slot>
-    {#if identityLabel}
-      <!-- Shaped like the context switcher pill, without its open affordance, since there is no context to switch. -->
-      <span class="flex h-9 min-w-0 max-w-full items-center gap-2 rounded-full bg-accent/55 pr-2.5 pl-2 text-identity font-medium text-foreground" data-mobile-identity-label>
-        {#if identityIcon}<span class="grid size-5 shrink-0 place-items-center" aria-hidden="true">{@render identityIcon()}</span>{/if}
-        <span class="min-w-0 truncate">{identityLabel}</span>
-      </span>
-    {/if}
-  </div>
-  <div class="flex h-full shrink-0 items-center">
-    <div bind:this={pomodoroAnchorElement} class="relative flex h-full shrink-0 items-center">
-      <button
-        bind:this={pomodoroTriggerElement}
-        type="button"
-        data-mobile-pomodoro-trigger
-        onclick={togglePomodoro}
-        aria-label={pomodoroActive
-          ? t("titleBar.pomodoro.remaining", pomodoroTime)
-          : t("titleBar.control.pomodoro")}
-        aria-haspopup="menu"
-        aria-expanded={pomodoroOpen}
-        class={cn(utilityButtonClass, pomodoroOpen && "text-foreground")}
-      >
-        <span class={cn(utilityIconClass, pomodoroOpen && "bg-accent/70")}>
-          <PomodoroProgressRing
-            active={pomodoroActive}
-            remainingSeconds={pomodoroRemainingSeconds}
-            totalSeconds={pomodoroTotalSeconds}
-            paused={pomodoroPaused}
-            pausedPulseAmount={pomodoroPausedPulseAmount}
-            size={20}
-            trackClass="stroke-muted-foreground/35"
-            progressClass="text-foreground/76 stroke-foreground/76"
-          />
-        </span>
-      </button>
-      {#if pomodoroOpen}
-        <button
-          type="button"
-          class="fixed inset-0 z-40 h-full w-full bg-transparent"
-          aria-label={t("common.close")}
-          onclick={onClosePomodoro}
-        ></button>
-        <div
-          role="menu"
-          class="surface-floating absolute top-[calc(100%+0.25rem)] z-50 flex max-h-[calc(var(--visual-viewport-height)-var(--safe-area-top)-var(--mobile-topbar-h)-0.75rem)] flex-col overflow-hidden"
-          style={pomodoroMenuStyle}
-        >
-          <div use:scrollEdgeFadeAction class="surface-floating-body min-h-0 overflow-y-auto">
-            <PomodoroMenuSurface
-              includeMusic={musicVisible}
-              onDismiss={onClosePomodoro}
-              onOpenMusic={onOpenMusic}
-            />
-          </div>
-        </div>
-      {/if}
-    </div>
-    <div class="flex h-full w-(--mobile-chrome-column) justify-center *:w-full">
-      <LinkedDeviceControlSurface platform="android" presentation="mobile" onOpened={onClosePomodoro} />
-    </div>
-    <button
-      type="button"
-      data-mobile-quick-notes-trigger
-      disabled={quickNotesDisabled}
-      onclick={onOpenQuickNotes}
-      aria-label={t("titleBar.control.quickNotes")}
-      aria-haspopup="dialog"
-      aria-expanded={quickNotesOpen}
-      class={cn(utilityButtonClass, quickNotesOpen && "text-foreground")}
-    >
-      <span class={cn(utilityIconClass, quickNotesOpen && "bg-accent/70")}><StickyNote size={19} strokeWidth={1.8} aria-hidden="true" /></span>
-    </button>
-    {#if musicVisible}
+  {#if showsLeading}<MobileTopBarLeading />{/if}
+  <div class="flex h-10 min-w-0 flex-1 items-center rounded-full bg-accent/55" data-mobile-address>
+    {#if editing && SearchFieldSurface && address}
+      <SearchFieldSurface focusRequest={address.focusRequest} listOpenTabs={false} phone />
+    {:else if editing && searchFieldFailure}
+      <Notice class="min-w-0 flex-1 px-3 text-xs" message={searchFieldFailure} onRetry={onRetrySearchField} />
+    {:else}
       <button
         type="button"
-        data-mobile-music-trigger
-        disabled={musicDisabled}
-        onclick={onOpenMusic}
-        aria-label={t("titleBar.control.music")}
-        aria-haspopup="dialog"
-        aria-expanded={musicOpen}
-        class={cn(utilityButtonClass, musicOpen && "text-foreground")}
+        class="flex h-full min-w-0 flex-1 items-center gap-2 rounded-full px-3.5 text-left font-medium"
+        aria-label={t("titleBar.search.label")}
+        onclick={editAddress}
       >
-        <span class={cn(utilityIconClass, musicOpen && "bg-accent/70")}><Music size={19} strokeWidth={1.8} aria-hidden="true" /></span>
+        {#if activeTab.location}
+          <span class="min-w-0 truncate">{addressLabel}</span>
+        {:else}
+          <Search size={18} strokeWidth={1.5} class="shrink-0 opacity-60" aria-hidden="true" />
+          <span class="min-w-0 truncate text-muted-foreground">{t("titleBar.search.placeholder")}</span>
+        {/if}
       </button>
     {/if}
-    <button
-      type="button"
-      onclick={onOpenSettings}
-      aria-label={t("titleBar.control.settings")}
-      aria-haspopup="dialog"
-      class={utilityButtonClass}
-    >
-      <span class={utilityIconClass}><Settings size={19} strokeWidth={1.8} aria-hidden="true" /></span>
-    </button>
   </div>
+  <button
+    type="button"
+    class={chromeButtonClass}
+    aria-label={t("titleBar.tab.showTabs", tabCount)}
+    aria-haspopup="dialog"
+    onclick={onOpenTabs}
+    data-mobile-tabs-button
+  >
+    <span class="grid size-5 place-items-center rounded-[0.3125rem] border-[1.5px] border-current text-[0.625rem] leading-none font-semibold tabular-nums">
+      {tabCount > MAX_COUNT_SHOWN ? `${formatNumber(localization.locale, MAX_COUNT_SHOWN)}+` : formatNumber(localization.locale, tabCount)}
+    </span>
+  </button>
 </header>

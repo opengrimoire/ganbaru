@@ -70,6 +70,7 @@ mod sql;
 mod status;
 mod store;
 mod tree;
+mod upgrade;
 mod validate;
 mod visibility;
 mod withheld;
@@ -82,13 +83,13 @@ mod tests;
 pub use adapter::{AdapterError, Adapters, DomainAdapter, Presentation};
 pub use apply::{ApplyReport, ClockWarning, MAX_CHANGES_PER_APPLY, MAX_OPS_PER_APPLY};
 pub use authorization::{
-    AuthorizationStorage, AuthorizationTotals, AuthorizationView, CandidateKind, ContestAction,
-    ContestCandidate, ContestCause, ContestEntry, ContestInstance, ContestObjection,
-    ContestRejection, ContestRole, ContestView, ContestYield, ContestsView, EnrolledDevice,
-    ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace, LaneBounds, LaneItem,
-    LaneTier, LosingRemoval, MAX_MIRRORED_PER_PASS, PersonAccessView, RECORD_CLASSES,
-    RecordAdmission, RecordClass, RecordCursor, RecordEnvelope, RecordPage, RecordRole,
-    RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
+    AuthorizationStorage, AuthorizationTotals, AuthorizationView, CandidateKind, ChannelAdmins,
+    ChildAnchorProof, ContestAction, ContestCandidate, ContestCause, ContestEntry, ContestInstance,
+    ContestObjection, ContestRejection, ContestRole, ContestView, ContestYield, ContestsView,
+    EnrolledDevice, ForkedWriter, HandoverPoint, KeyEpochStanding, KitPoint, KitPointPlace,
+    LaneBounds, LaneItem, LaneTier, LosingRemoval, MAX_MIRRORED_PER_PASS, OfferedKey,
+    PersonAccessView, RECORD_CLASSES, RecordAdmission, RecordClass, RecordCursor, RecordEnvelope,
+    RecordPage, RecordRole, RecordWants, StopSharing, StoredSpaceKey, UnenrolledDeadline,
 };
 pub use checkpoint::{
     CheckpointBuilder, CheckpointImport, CheckpointRefusal, HistoryBoundary, Joiner,
@@ -118,13 +119,13 @@ pub use seal::{
     MAX_SCOPE_CONTENTS_WALK, ScopeContents, SealReport, UnrestatableRow,
 };
 pub use space_recovery::SpaceRecovery;
-pub use status::{HeldCounts, HeldOp, SyncStatus, WriterSummary};
+pub use status::{ChangeMark, HeldCounts, HeldOp, SyncStatus, WriterSummary};
 pub use store::{HoldReason, StoreOutcome, StoreRefusal};
 
 use domains::{vault_adapters, vault_hooks};
 pub use hooks::{
-    ChangeNotice, ChangeSink, ConcurrentVersion, HookError, HookFuture, Hooks, MaterializeHook,
-    MergeBase, SettleFuture, rebuild_every_key,
+    ChangeNotice, ChangeSink, ConcurrentVersion, DomainChanges, HookError, HookFuture, Hooks,
+    MaterializeHook, MergeBase, SettleFuture, rebuild_every_key,
 };
 use manifest::Manifest;
 use manifest::vault::VAULT_MANIFEST;
@@ -210,6 +211,10 @@ pub struct Engine {
     bodies: hydrate::BodyCache,
     /// The component of every table, see [`Manifest::reference_components`].
     components: BTreeMap<TableId, TableId>,
+    /// The default value of every group the manifest history adds, see [`upgrade`].
+    defaults: upgrade::Defaults,
+    /// Plain inserts a seal call plans first when more are pending.
+    seal_window: usize,
 }
 
 impl Engine {
@@ -280,14 +285,27 @@ impl Engine {
                 )));
             }
         }
-        Ok(Self {
+        let mut engine = Self {
             manifest,
             adapters,
             hooks,
             enrolled: authorization::EnrolledCache::default(),
             bodies: hydrate::BodyCache::default(),
             components: manifest.reference_components(),
-        })
+            defaults: upgrade::Defaults::new(),
+            seal_window: seal::SEAL_WINDOW,
+        };
+        engine.defaults = upgrade::defaults(&engine)?;
+        Ok(engine)
+    }
+
+    /// The engine planning `captures` plain inserts of a larger backlog per seal call, at least
+    /// one. `usize::MAX` plans the whole backlog every time. Every value seals the same batches;
+    /// the window only bounds the work of one call.
+    #[must_use]
+    pub fn with_seal_window(mut self, captures: usize) -> Self {
+        self.seal_window = captures.max(1);
+        self
     }
 
     /// Whether two replicated tables share a reference component.
@@ -329,18 +347,16 @@ impl Engine {
 
     /// Creates the personal space of a vault if it does not exist and returns its id.
     ///
-    /// Refuses with [`SyncError::PendingKey`] while a replicated row still holds a `pending:`
-    /// placeholder key, and with [`SyncError::Corrupt`] when the database already holds another
-    /// vault's space: a vault database holds only its own vault's spaces, so such a database was
-    /// moved in from another vault and its sync state must not be mixed with this one's. Reset
-    /// sync state clears the space and lets the next start found this vault's.
+    /// Refuses with [`SyncError::Corrupt`] when the database already holds another vault's space:
+    /// a vault database holds only its own vault's spaces, so such a database was moved in from
+    /// another vault and its sync state must not be mixed with this one's. Reset sync state
+    /// clears the space and lets the next start found this vault's.
     pub async fn init_space(
         &self,
         conn: &mut SqliteConnection,
         vault_id: &str,
         now_ms: u64,
     ) -> SyncResult<SpaceId> {
-        self.refuse_pending_keys(conn).await?;
         let foreign: Option<String> =
             sqlx::query_scalar("SELECT vault_id FROM sync_spaces WHERE vault_id <> ? LIMIT 1")
                 .bind(vault_id)
@@ -352,33 +368,37 @@ impl Engine {
             ));
         }
         let space = SpaceId::personal(vault_id);
-        sqlx::query(
-            "INSERT INTO sync_spaces (space_id, vault_id, kind, created_at_ms)
-             VALUES (?, ?, 'personal', ?)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(space.as_bytes().as_slice())
-        .bind(vault_id)
-        .bind(log::clamp_ms(now_ms))
-        .execute(&mut *conn)
-        .await?;
-        let stored: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT space_id FROM sync_spaces WHERE vault_id = ? AND kind = 'personal'",
-        )
-        .bind(vault_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+        // A space that exists is only read, so starting a pass on it commits nothing.
+        let mut stored = personal_space_id(conn, vault_id).await?;
+        if stored.is_none() {
+            sqlx::query(
+                "INSERT INTO sync_spaces (space_id, vault_id, kind, created_at_ms)
+                 VALUES (?, ?, 'personal', ?)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(space.as_bytes().as_slice())
+            .bind(vault_id)
+            .bind(log::clamp_ms(now_ms))
+            .execute(&mut *conn)
+            .await?;
+            stored = personal_space_id(conn, vault_id).await?;
+        }
         match stored {
             Some(bytes) if bytes == space.as_bytes() => Ok(space),
             _ => Err(error::corrupt("sync space does not match the vault id")),
         }
     }
+}
 
-    /// Refuses when a replicated row holds a `pending:` placeholder key.
-    async fn refuse_pending_keys(&self, conn: &mut SqliteConnection) -> SyncResult<()> {
-        for table in self.manifest().tables {
-            seed::refuse_pending_key(conn, table).await?;
-        }
-        Ok(())
-    }
+/// The id of the personal space `sync_spaces` holds for `vault_id`, if any.
+async fn personal_space_id(
+    conn: &mut SqliteConnection,
+    vault_id: &str,
+) -> SyncResult<Option<Vec<u8>>> {
+    Ok(sqlx::query_scalar(
+        "SELECT space_id FROM sync_spaces WHERE vault_id = ? AND kind = 'personal'",
+    )
+    .bind(vault_id)
+    .fetch_optional(&mut *conn)
+    .await?)
 }

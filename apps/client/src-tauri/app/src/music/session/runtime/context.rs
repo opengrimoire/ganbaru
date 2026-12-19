@@ -237,7 +237,7 @@ impl Owner {
                     self.state.owner,
                     SessionOwner::CalendarEvent | SessionOwner::Pomodoro
                 );
-            #[cfg(desktop)]
+            #[cfg(not(target_os = "ios"))]
             let soundscape = super::context_soundscape::prepare(
                 &mut transaction,
                 &BTreeMap::new(),
@@ -245,9 +245,9 @@ impl Owner {
                 None,
             )
             .await?;
-            #[cfg(desktop)]
+            #[cfg(not(target_os = "ios"))]
             let soundscape_acts = soundscape.acts();
-            #[cfg(mobile)]
+            #[cfg(target_os = "ios")]
             let soundscape_acts = false;
             if action.is_some() || clear_context || soundscape_acts {
                 let mut next = self.state.clone();
@@ -288,7 +288,7 @@ impl Owner {
                 })?;
                 self.install(next, transition).await?;
             }
-            #[cfg(desktop)]
+            #[cfg(not(target_os = "ios"))]
             if soundscape_acts {
                 self.finish_context_soundscape(soundscape, activation, permit)
                     .await?;
@@ -305,7 +305,7 @@ impl Owner {
         let behavior = MusicAssignmentBehavior::try_from(behavior.as_str())
             .map_err(|error| MusicLibraryError::validation("assignment.behavior", error))?;
         let mut next = self.state.clone();
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         {
             next.context_error = None;
         }
@@ -429,7 +429,7 @@ impl Owner {
                 .listening
                 .extend(prior.apply(SessionIntent::Stop, now_ms()).listening);
         }
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         let soundscape_paths = {
             let app = self.app.clone();
             let vault_id = self.vault_id.clone().unwrap_or_default();
@@ -440,7 +440,7 @@ impl Owner {
             .map_err(|error| MusicLibraryError::runtime("read soundscape paths", error))?
             .map_err(|error| MusicLibraryError::runtime("read soundscape paths", error))?
         };
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         let soundscape = super::context_soundscape::prepare(
             &mut transaction,
             &soundscape_paths,
@@ -448,9 +448,9 @@ impl Owner {
             soundscape_preset_id.as_deref(),
         )
         .await?;
-        #[cfg(mobile)]
+        #[cfg(target_os = "ios")]
         let _ = (soundscape_behavior, soundscape_preset_id);
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         if soundscape.missing
             && let Some(context) = &mut next.context
             && context.issue.is_none()
@@ -479,16 +479,16 @@ impl Owner {
             .await
             .map_err(|error| MusicLibraryError::database("commit accepted soundtrack", error))?;
         self.install(next, transition).await?;
-        #[cfg(desktop)]
+        #[cfg(not(target_os = "ios"))]
         self.finish_context_soundscape(soundscape, activation, permit)
             .await?;
-        #[cfg(mobile)]
+        #[cfg(target_os = "ios")]
         drop(permit);
         Ok(true)
     }
 
     /// Deliver a committed soundscape effect, then project the accepted soundscape version.
-    #[cfg(desktop)]
+    #[cfg(not(target_os = "ios"))]
     async fn finish_context_soundscape(
         &mut self,
         soundscape: super::context_soundscape::PreparedSoundscape,
@@ -520,6 +520,8 @@ impl Owner {
 mod calendar;
 #[cfg(desktop)]
 pub(super) use calendar::CalendarActivationState;
+#[cfg(all(test, desktop))]
+pub(crate) use calendar::{quiet_check_vault_work, read_snapshot};
 
 #[cfg(test)]
 mod tests;

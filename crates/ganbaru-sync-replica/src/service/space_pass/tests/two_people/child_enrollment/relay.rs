@@ -70,7 +70,10 @@ async fn bob_asks(alice: &Person, bob: &Person, child: SpaceId) -> OutgoingChild
 }
 
 /// Has Alice's sync service serve `request` while her device runs its passes.
-async fn alice_serves(alice: &Person, request: ChildEnrollRequest) -> Option<ChildCheckpointGrant> {
+pub(super) async fn alice_serves(
+    alice: &Person,
+    request: ChildEnrollRequest,
+) -> Option<ChildCheckpointGrant> {
     let (served, ()) = tokio::join!(
         alice
             .device
@@ -92,7 +95,7 @@ async fn alice_serves(alice: &Person, request: ChildEnrollRequest) -> Option<Chi
 /// Carries `request` from Bob's mailbox key to Alice's mailbox and back as the collaboration
 /// passes do: Alice opens it, her sync service serves it, and a grant reaches Bob's mailbox and
 /// his sync service. Returns the grant Alice sent, `None` when she sent nothing.
-async fn through_mailboxes(
+pub(super) async fn through_mailboxes(
     relay: &TestRelay,
     alice: &mut Person,
     bob: &mut Person,

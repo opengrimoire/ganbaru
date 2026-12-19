@@ -1,24 +1,25 @@
-//! Mailbox sessions over TLS: creation, deposit, owner authentication bound to the connection,
-//! polling, acknowledgement, removal, request separation from space sessions, and the rate
-//! limit that closes a hostile source's connection, and a relay with mailboxes turned off.
+//! Mailbox sessions over TLS: creation with a setup token or by a vault admin, deposit, owner
+//! authentication bound to the connection, polling, acknowledgement, removal, request separation
+//! from space sessions, the rate limit that closes a hostile source's connection, and a relay
+//! with mailboxes turned off.
 
 use super::{Client, Relay, issue_token, refusal, start_relay, start_relay_on};
 use crate::server::{ConnectionLimits, unix_time_ms};
 use crate::store::{MailboxPolicy, RetentionPolicy};
-use crate::tests::{TempDir, open_store};
+use crate::tests::{TempDir, access, admin, open_store, space_id};
 use ganbaru_contacts::PersonKeyPair;
-use ganbaru_handoff::protocol::relay::RelaySetupToken;
-use ganbaru_handoff::protocol::relay::{
-    MailboxBinding, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION,
-    RelayDepositOutcome, RelayMailboxEntry, RelayRefusalCode, RelayRequest, RelayResponse,
-    decode_relay_bytes, encode_relay_bytes,
-};
-use ganbaru_handoff::protocol::{MAX_CONTROL_BYTES, read_frame};
 use ganbaru_sync_contracts::EncryptionKeyPair;
-use ganbaru_sync_contracts::MailboxOwnerKeyPair;
 use ganbaru_sync_contracts::mailbox::{
     MAX_MAILBOX_MESSAGE_BYTES, MailboxId, MailboxMessage, MailboxMessageKind,
 };
+use ganbaru_sync_contracts::{AdminKeyPair, MailboxOwnerKeyPair, SpaceId};
+use ganbaru_sync_network::protocol::relay::RelaySetupToken;
+use ganbaru_sync_network::protocol::relay::{
+    MailboxBinding, RELAY_CLAIM_DOMAIN, RELAY_MAILBOX_AUTH_DOMAIN, RELAY_MAILBOX_CLAIM_DOMAIN,
+    RELAY_MAILBOX_CREATE_DOMAIN, RELAY_PROTOCOL_VERSION, RelayDepositOutcome, RelayMailboxEntry,
+    RelayRefusalCode, RelayRequest, RelayResponse, decode_relay_bytes, encode_relay_bytes,
+};
+use ganbaru_sync_network::protocol::{MAX_CONTROL_BYTES, read_frame};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
@@ -161,7 +162,12 @@ async fn an_owner_creates_receives_acknowledges_and_removes_a_mailbox_over_tls()
         panic!("expected mailbox messages");
     };
     assert!(!more);
-    let [RelayMailboxEntry { seq, message: text }] = messages.as_slice() else {
+    let [
+        RelayMailboxEntry {
+            seq, message: text, ..
+        },
+    ] = messages.as_slice()
+    else {
         panic!("expected one message");
     };
     let served = decode_relay_bytes("message", text, MAX_MAILBOX_MESSAGE_BYTES).unwrap();
@@ -414,7 +420,7 @@ async fn a_relay_with_mailboxes_turned_off_refuses_existing_mailboxes_at_hello()
 }
 
 async fn write_and_expect_rate_limit(client: &mut Client, message: &[u8]) {
-    ganbaru_handoff::protocol::write_frame(
+    ganbaru_sync_network::protocol::write_frame(
         &mut client.stream,
         &RelayRequest::MailboxDeposit {
             message: encode_relay_bytes(message),
@@ -426,4 +432,160 @@ async fn write_and_expect_rate_limit(client: &mut Client, message: &[u8]) {
         .await
         .unwrap();
     assert_eq!(refusal(&response), Some(RelayRefusalCode::RateLimited));
+}
+
+/// The request that creates `mailbox` for `owner` on the authority of `signer`, an admin of
+/// `claimant`, with the signatures bound to `binding`.
+fn authorized_creation(
+    binding: &MailboxBinding,
+    claimant: SpaceId,
+    signer: &AdminKeyPair,
+    owner: &MailboxOwnerKeyPair,
+) -> RelayRequest {
+    let claim = binding.claim_payload(&claimant, &owner.public_key());
+    RelayRequest::MailboxCreateAuthorized {
+        claimant: claimant.to_hex(),
+        claimant_signer: encode_relay_bytes(signer.public_key().as_bytes()),
+        claimant_signature: encode_relay_bytes(&signer.sign(RELAY_MAILBOX_CLAIM_DOMAIN, &claim)),
+        owner_key: encode_relay_bytes(owner.public_key().as_bytes()),
+        signature: encode_relay_bytes(&owner.sign(RELAY_MAILBOX_CREATE_DOMAIN, &binding.payload())),
+    }
+}
+
+/// A relay with space 1 claimed by setup token for the returned admin.
+async fn relay_with_vault() -> (Relay, AdminKeyPair) {
+    let relay = start_relay(ConnectionLimits::default()).await;
+    let vault = space_id(1);
+    let vault_admin = admin();
+    let token = issue_token(&relay).await;
+    let mut client = Client::connect(&relay).await;
+    client.hello(vault).await;
+    assert_eq!(
+        client
+            .claim(vault, &token, &access(&vault, 1), &vault_admin)
+            .await,
+        RelayResponse::Claimed { epoch: 1 }
+    );
+    (relay, vault_admin)
+}
+
+#[tokio::test]
+async fn a_vault_admin_creates_a_mailbox_its_owner_uses_without_a_token() {
+    let (relay, vault_admin) = relay_with_vault().await;
+    let mailbox = MailboxId::generate().unwrap();
+    let owner = owner_key();
+    let mut creator = Client::connect(&relay).await;
+    creator.mailbox_hello(mailbox).await;
+    let request = authorized_creation(
+        &creator.mailbox_binding(mailbox),
+        space_id(1),
+        &vault_admin,
+        &owner,
+    );
+    assert_eq!(creator.send(&request).await, RelayResponse::MailboxCreated);
+    assert_eq!(
+        refusal(&creator.send(&request).await),
+        Some(RelayRefusalCode::MailboxExists)
+    );
+    let mut reader = Client::connect(&relay).await;
+    reader.mailbox_hello(mailbox).await;
+    assert_eq!(
+        reader.mailbox_auth(mailbox, &owner).await,
+        RelayResponse::MailboxAuthenticated
+    );
+}
+
+/// `request` with the claimant signature of `source`.
+fn with_claimant_signature_of(request: RelayRequest, source: &RelayRequest) -> RelayRequest {
+    match (request, source) {
+        (
+            RelayRequest::MailboxCreateAuthorized {
+                claimant,
+                claimant_signer,
+                owner_key,
+                signature,
+                ..
+            },
+            RelayRequest::MailboxCreateAuthorized {
+                claimant_signature, ..
+            },
+        ) => RelayRequest::MailboxCreateAuthorized {
+            claimant,
+            claimant_signer,
+            claimant_signature: claimant_signature.clone(),
+            owner_key,
+            signature,
+        },
+        _ => panic!("expected authorized mailbox creations"),
+    }
+}
+
+#[tokio::test]
+async fn authorized_mailbox_creations_check_both_signatures_and_their_connection() {
+    let (relay, vault_admin) = relay_with_vault().await;
+    let mailbox = MailboxId::generate().unwrap();
+    let owner = owner_key();
+    let mut client = Client::connect(&relay).await;
+    client.mailbox_hello(mailbox).await;
+    let binding = client.mailbox_binding(mailbox);
+
+    // A signer outside the vault's admin set, an unknown claimant, and a vault admin naming an
+    // unknown claimant.
+    for (claimant, signer) in [
+        (space_id(1), &admin()),
+        (space_id(9), &admin()),
+        (space_id(9), &vault_admin),
+    ] {
+        let request = authorized_creation(&binding, claimant, signer, &owner);
+        assert_eq!(
+            refusal(&client.send(&request).await),
+            Some(RelayRefusalCode::AdminSignature)
+        );
+    }
+    // The claimant's signature names the owner key.
+    let valid = authorized_creation(&binding, space_id(1), &vault_admin, &owner);
+    let other_owner = authorized_creation(&binding, space_id(1), &vault_admin, &owner_key());
+    assert_eq!(
+        refusal(
+            &client
+                .send(&with_claimant_signature_of(other_owner, &valid))
+                .await
+        ),
+        Some(RelayRefusalCode::AdminSignature)
+    );
+
+    // Neither signature carries over to another connection. A bad owner signature closes it.
+    let mut replayer = Client::connect(&relay).await;
+    replayer.mailbox_hello(mailbox).await;
+    assert_eq!(
+        refusal(&replayer.send(&valid).await),
+        Some(RelayRefusalCode::Authentication)
+    );
+    assert!(replayer.closed().await);
+    let mut other = Client::connect(&relay).await;
+    other.mailbox_hello(mailbox).await;
+    let fresh = other.mailbox_binding(mailbox);
+    let current = authorized_creation(&fresh, space_id(1), &vault_admin, &owner);
+    assert_eq!(
+        refusal(
+            &other
+                .send(&with_claimant_signature_of(current.clone(), &valid))
+                .await
+        ),
+        Some(RelayRefusalCode::AdminSignature)
+    );
+    // A space claim signature does not create a mailbox.
+    let claim = fresh.claim_payload(&space_id(1), &owner.public_key());
+    let mut wrong_domain = current.clone();
+    if let RelayRequest::MailboxCreateAuthorized {
+        claimant_signature, ..
+    } = &mut wrong_domain
+    {
+        *claimant_signature = encode_relay_bytes(&vault_admin.sign(RELAY_CLAIM_DOMAIN, &claim));
+    }
+    assert_eq!(
+        refusal(&other.send(&wrong_domain).await),
+        Some(RelayRefusalCode::AdminSignature)
+    );
+    assert_eq!(other.send(&current).await, RelayResponse::MailboxCreated);
 }

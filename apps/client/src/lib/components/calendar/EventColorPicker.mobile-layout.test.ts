@@ -43,7 +43,11 @@ describe("EventColorPicker mobile layout", () => {
     const swatch = dialog?.querySelector<HTMLButtonElement>("[data-color-index='3']");
     expect(dialog?.style.left).toMatch(/^\d+(\.\d+)?px$/);
     expect(dialog?.style.top).toMatch(/^\d+(\.\d+)?px$/);
-    expect(swatch?.classList.contains("size-10")).toBe(true);
+    expect(swatch?.classList.contains("rounded-full")).toBe(true);
+    expect(swatch?.querySelector("svg")).toBeNull();
+    expect(dialog?.querySelector("[data-color-index='2'] svg")).not.toBeNull();
+    const grid = dialog?.querySelector<HTMLElement>("[role='group']");
+    expect(grid?.style.gridTemplateColumns).toContain("2.25rem");
 
     swatch?.click();
     await tick();

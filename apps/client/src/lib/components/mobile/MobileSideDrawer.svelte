@@ -129,10 +129,11 @@
 </div>
 
 <style>
-  /* The layer clips rather than hides, so focus moving into a drawer still past the edge cannot scroll it into view. */
+  /* The layer clips rather than hides, so focus moving into a drawer still past the edge cannot scroll it into view.
+     It reaches over the status bar, so the shade colors that strip with the rest, while the panel stays below it. */
   .mobile-side-drawer {
     position: absolute;
-    inset: 0;
+    inset: calc(-1 * var(--safe-area-top)) 0 0;
     z-index: 30;
     overflow: clip;
     pointer-events: none;
@@ -153,7 +154,7 @@
 
   .mobile-side-drawer-panel {
     position: absolute;
-    inset-block: 0;
+    inset-block: var(--safe-area-top) 0;
     left: 0;
     display: flex;
     flex-direction: column;

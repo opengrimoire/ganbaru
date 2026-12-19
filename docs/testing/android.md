@@ -1,6 +1,6 @@
 # Android testing
 
-**Status: Reference.** Android testing distinguishes source checks, emulator coverage, physical-device behavior, and signed release acceptance. Platform contracts live in [Android](../platforms/android/README.md).
+**Status: Reference.** Android testing has four levels: source checks, emulator coverage, physical-device behavior, and signed release acceptance. [Android](../platforms/android/README.md) owns the platform contracts.
 
 ## Required targets
 
@@ -73,12 +73,21 @@ The native owner holds the queue and decoder; the WebView is only a projection.
 - Queue, playlist, review, assignment, resume, missing item, and offline subset behavior.
 - Suspend the WebView while audio advances; on return the UI shows the current queue and position without replaying old effects or starting a second decoder.
 - A hidden browser source resumes paused after its host lease expires; only explicit Play restarts it.
-- During slow loads or a blocked document provider, pause, seek, stop, change items, switch vaults, change Focus phase, and destroy the service. The newest intent wins, old callbacks are ignored, a stopped decoder never reloads, and resolver work stays bounded.
+- During slow loads or a blocked document provider, pause, seek, stop, change items, switch vaults, change Focus phase, and destroy the service.
+  - The newest intent wins, and old callbacks are ignored.
+  - A stopped decoder never reloads.
+  - Resolver work stays bounded.
 - After service loss, the selected track and position are retained and explicit Play resumes the same track.
 - Another app calling `stopService` on the playback service leaves playback running. Removing the task while paused still stops the service, and removing it while playing keeps playback in the foreground.
 - A vault replacement waits for playback to actually stop or reports a timeout; the old vault's canceled playback never resumes.
-- Soundscapes play with the screen off and the app backgrounded, with their notification pausing, resuming, and stopping them. Another app taking audio pauses the soundscape, a call silences it until the call ends, unplugging headphones pauses it, and starting Music never pauses it. With `Pause if music is paused`, pausing Music from its notification pauses the soundscape and resuming resumes it. The media volume buttons change the soundscape too.
-- A picked local loop survives an app restart, a deleted copy shows as missing and picking the file again repairs it, and a file over 256 MiB is refused.
+- Soundscapes play with the screen off and the app in the background. Their notification pauses, resumes, and stops them.
+  - Another app that takes audio pauses the soundscape.
+  - A call silences it until the call ends.
+  - Unplugging headphones pauses it.
+  - Starting Music never pauses it.
+  - With `Pause if music is paused`, pausing Music from its notification pauses the soundscape, and resuming Music resumes it.
+  - The media volume buttons change the soundscape volume too.
+- A picked local loop survives an app restart. A deleted copy shows as missing, and picking the file again repairs it. The app refuses a file over 256 MiB.
 - Desktop audio, path reveal, and loopback media capabilities are absent.
 
 ## Distraction blocker
@@ -106,7 +115,7 @@ Runtime cases without the WebView are in [Distraction blocker runtime acceptance
 
 ## Background sync
 
-- A change made on the phone reaches the coordinator after the app leaves the foreground, on Android 12 or newer and on Android 10 (no expedited work there).
+- A change made on the phone reaches the coordinator after the app leaves the foreground. Check on Android 12 or newer and on Android 10, which has no expedited work.
 - With the app swiped away, the periodic pass exchanges within about 15 minutes on Wi-Fi, and no pass runs on cellular alone.
 - Joining a Wi-Fi network or changing addresses while the process runs triggers a pass; after a reboot, the periodic pass resumes without opening the app.
 - When the coordinator moved to another address while the phone was closed, a background pass finds it through discovery and exchanges.
@@ -124,10 +133,20 @@ Runtime cases without the WebView are in [Distraction blocker runtime acceptance
 - Minification preserves required command serialization without widening capabilities.
 - Android artifact excludes desktop provider processes, PTYs, Git, Rodio, tray, benchmarks, native messaging, and desktop blocker code.
 - Backup and device transfer exclude the unencrypted live vault.
-- In-app APK update from the previous signed release: the install-unknown-apps prompt and return, download progress, the system confirmation, cancelling it, a successful upgrade that keeps vault data, and a tampered or wrongly signed APK refused before installation.
+- In-app APK update from the previous signed release:
+  - The install-unknown-apps prompt and the return from it.
+  - Download progress.
+  - The system confirmation, and cancelling it.
+  - A successful upgrade that keeps vault data.
+  - A tampered or wrongly signed APK, refused before installation.
 
 ## Release acceptance
 
-Run the complete matrix on the signed minified candidate. Record artifact identity, package version, signing certificate identity, target, device or emulator image, WebView version where relevant, result, and known exceptions.
+Run the complete matrix on the signed minified candidate. Record these values:
+
+- Artifact identity, package version, and signing certificate identity.
+- Target and device or emulator image.
+- WebView version where relevant.
+- Result and known exceptions.
 
 A debug success or source compile does not satisfy release acceptance.

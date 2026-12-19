@@ -23,17 +23,21 @@
 
   /** Ends the line between the list's markers; a row draws no line. */
   const STEP_COUNT = 3;
+  /** The first two steps stack in a column as wide as they need, and the last one takes the rest of the row. */
+  const ROW_CLASS =
+    "grid @min-[760px]:grid-cols-[fit-content(50%)_minmax(0,1fr)] @min-[760px]:gap-x-8 @min-[760px]:*:last:col-start-2 @min-[760px]:*:last:row-span-2 @min-[760px]:*:last:row-start-1";
 
   let {
     layout = "list",
   }: {
-    /** A `list` inside Settings, or a `row` on a screen of its own, which falls back to a list where three columns do not fit. */
+    /** A `list` inside Settings, or a `row` on a screen of its own, which falls back to a list where its two columns do not fit. */
     layout?: "list" | "row";
   } = $props();
 
   const row = $derived(layout === "row");
   const textClass = "pt-0.5";
-  const gapClass = $derived(row ? "pb-4 @min-[760px]:pb-0" : "pb-4");
+  const addressGapClass = "pb-4";
+  const developerGapClass = $derived(row ? "pb-4 @min-[760px]:pb-0" : "pb-4");
 
   type InstallRequest =
     | { kind: "preparing" }
@@ -113,9 +117,9 @@
     {#if browsers.length === 0}
       <Notice tone="warning" role="status" copy={false} message={t("settings.distractions.extension.noBrowser")} />
     {/if}
-    <ol class={row ? "grid @min-[760px]:grid-cols-3 @min-[760px]:gap-6" : "flex flex-col"}>
+    <ol class={row ? ROW_CLASS : "flex flex-col"}>
       <NumberedStep number={1} total={row ? 1 : STEP_COUNT}>
-        <div class={cn("min-w-0 flex-1", textClass, gapClass)}>
+        <div class={cn("min-w-0 flex-1", textClass, addressGapClass)}>
           <p>
             {browsers.length === 0
               ? t("settings.distractions.extension.openPage")
@@ -125,7 +129,7 @@
         </div>
       </NumberedStep>
       <NumberedStep number={2} total={row ? 1 : STEP_COUNT}>
-        <p class={cn("min-w-0 flex-1", textClass, gapClass)}>{t("settings.distractions.extension.developerMode")}</p>
+        <p class={cn("min-w-0 flex-1", textClass, developerGapClass)}>{t("settings.distractions.extension.developerMode")}</p>
       </NumberedStep>
       <NumberedStep number={3} total={row ? 1 : STEP_COUNT}>
         <div class={cn("min-w-0 flex-1", textClass)}>

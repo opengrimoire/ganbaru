@@ -1,14 +1,14 @@
 # Performance records
 
-This is the canonical performance record for Ganbaru. Rows are historical measurements, not claims about the current repository head. Preserve recorded rows and benchmark identifiers so later measurements remain comparable.
+This is the canonical performance record for Ganbaru. Rows are historical measurements, not claims about the current repository head. Do not change recorded rows or benchmark identifiers, so later measurements stay comparable.
 
-Recording procedure, identifiers, dataset definitions, output shape, and versioning rules live in the [performance entry point](README.md) and [benchmark harness](harness.md).
+The [performance entry point](README.md) and the [benchmark harness](harness.md) own the recording procedure, identifiers, dataset definitions, output shape, and versioning rules.
 
 ## Benchmark records
 
 Latest canonical baseline: `2026-06-02-01`.
 
-Canonical rows keep the statistics and memory buckets that can support long-run comparisons. Raw harness diagnostics such as per-action counters, fixed guard timings, and redundant averages are not preserved here unless they answer a specific performance question. Interaction rows use the realistic dense current-window dataset unless the benchmark is explicitly asking about empty-state or total-history behavior.
+Canonical rows keep the statistics and memory buckets that support long-run comparisons. Do not keep raw harness diagnostics here, such as per-action counters, fixed guard timings, and redundant averages, unless they answer a specific performance question. Interaction rows use the realistic dense current-window dataset, unless the benchmark asks about empty-state or total-history behavior.
 
 ### Run metadata
 
@@ -40,7 +40,9 @@ Use `Launch median ms` as the headline app-open comparison value. `Usable paint 
 
 ### Idle memory
 
-Memory uses the best implemented platform metric: PSS on Linux and Working Set on Windows. macOS memory rows must not be recorded until physical footprint sampling is implemented. Record the metric in run notes whenever it is not obvious from the platform. The harness samples idle memory once per second for 30 seconds after the anchored calendar window is ready. `Min` and `Max` are the lowest and highest values observed during that window. `End` is the final sample.
+Memory uses the best implemented platform metric: PSS on Linux and Working Set on Windows. Do not record macOS memory rows until physical footprint sampling exists. Record the metric in run notes when the platform does not make it obvious.
+
+The harness samples idle memory once per second for 30 seconds after the anchored calendar window is ready. `Min` and `Max` are the lowest and highest values in that window. `End` is the final sample.
 
 | Run | Dataset | Statistic | Backend MB | Frontend MB | Network MB | Total MB |
 |---|---|---|---:|---:|---:|---:|
@@ -83,7 +85,7 @@ Memory uses the best implemented platform metric: PSS on Linux and Working Set o
 
 ### Calendar held navigation memory
 
-This records post-action memory after reproducing real held right-arrow navigation in week view against a practical full visible window. The harness holds right arrow for the fixed duration, releases it, then samples memory once per second for 30 seconds. `Min` and `Max` are the lowest and highest values observed during that window. `End` is the final sample.
+These rows record memory after real held right-arrow navigation in week view, with a practical full visible window. The harness holds right arrow for the fixed duration and releases it. It then samples memory once per second for 30 seconds. `Min` and `Max` are the lowest and highest values in that window. `End` is the final sample.
 
 | Run | Dataset | Statistic | Backend MB | Frontend MB | Network MB | Total MB |
 |---|---|---|---:|---:|---:|---:|
@@ -102,7 +104,7 @@ This records post-action memory after reproducing real held right-arrow navigati
 
 ### Calendar panel latency
 
-Rows report user-visible panel-open elapsed time for the two calendar panel actions with a practical full visible window. The fixed repetition count is defined by the harness spec and is not repeated in this canonical table.
+Rows report the user-visible time to open a panel for the two calendar panel actions, with a practical full visible window. The harness doc owns the fixed repetition count.
 
 | Run | Dataset | Action | Median ms | P95 ms |
 |---|---|---|---:|---:|
@@ -117,7 +119,7 @@ Rows report user-visible panel-open elapsed time for the two calendar panel acti
 
 ### Calendar import operations
 
-Rows report one 1000-event add or update pass against the practical dense dataset. Smaller repeated import rows are diagnostic variance checks and are not part of the long-run record.
+Rows report one 1000-event add or update pass against the practical dense dataset. Smaller repeated import runs are diagnostic variance checks and stay out of the long-run record.
 
 | Run | Dataset | Metric | Value ms |
 |---|---|---|---:|
@@ -247,7 +249,13 @@ Recorded 2026-11-29 at build ref b7e5598b6 (clean source tree) with release test
 | Checkpoint of a typical project (200 tasks, 17 operations, 136 KB) | None set | Build 2.3 ms, in-process transfer 1.4 ms in 1 chunk, import 436 ms | Baseline |
 | Checkpoint of a large project (2,000 tasks, 130 operations, 1.31 MB) | None set | Build 23 ms, in-process transfer 15 ms in 3 chunks, import 3,808 ms | Baseline |
 
-The service pass runs a coordinator and a enrolled computer in one process over an in-memory dialer; an idle pass exchanged no shared space, and the cost grows linearly with idle spaces. Most of it is user CPU with few file syncs. At c05f45dab, before the selection cache, the 50-space idle pass took 2,398 ms on the coordinator and 1,956 ms on the enrolled computer, about 37 to 50 ms per idle space. About two thirds of that was the authorization selection: every idle space resolved its chain about 30 times per pass, each time decoding the same stored records again. The engine now keeps the last selection of each space against the exact stored charter and verified record bytes it read, so any change to those rows recomputes it. The remaining per-space cost is mostly opening the space key epochs (about 10 ms, mostly cryptography) and the per-space people maintenance (about 8 ms). Follow-up: reuse the opened epoch keys while the key envelopes are unchanged, and skip people maintenance for a space whose membership did not change. The in-process transfer moves every request and chunk through the control frame encoding and validation, without TLS or a socket. The resolver and write rules are on in the shared rows: tasks resolve into the project's space as they seal, and each applied operation is checked against its author's capabilities. The personal controls are measured at this ref, not at the merge base; the apply control matches the recorded Projects apply row below.
+The service pass runs a coordinator and an enrolled computer in one process over an in-memory dialer. The in-process transfer moves every request and chunk through the control frame encoding and validation, without TLS or a socket. An idle pass exchanged no shared space, and the cost grows linearly with idle spaces. Most of it is user CPU with few file syncs.
+
+At c05f45dab, before the selection cache, the 50-space idle pass took 2,398 ms on the coordinator and 1,956 ms on the enrolled computer, about 37 to 50 ms per idle space. About two thirds of that was the authorization selection: every idle space resolved its chain about 30 times per pass, and decoded the same stored records each time. The engine now keeps the last selection of each space against the exact stored charter and verified record bytes it read, so any change to those rows recomputes it.
+
+The remaining per-space cost is mostly opening the space key epochs (about 10 ms, mostly cryptography) and the per-space people maintenance (about 8 ms). Follow-up: reuse the opened epoch keys while the key envelopes are unchanged, and skip people maintenance for a space whose membership did not change.
+
+The resolver and write rules are on in the shared rows: tasks resolve into the project's space as they seal, and each applied operation is checked against its author's capabilities. The personal controls are measured at this ref, not at the merge base. The apply control matches the recorded Projects apply row below.
 
 The engine budgets measured in the same run, at the same ref:
 
@@ -275,7 +283,7 @@ Pending, run in the app (not measured here, because they need the running app an
 
 ## Package size
 
-Package size is not produced by the benchmark harness, but it is deterministic enough to track here. Use decimal MB from byte size.
+The benchmark harness does not produce package size, but it is deterministic enough to track here. Use decimal MB from the byte size.
 
 ```bash
 stat -c "%n %s" target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm target/release/bundle/appimage/*.AppImage

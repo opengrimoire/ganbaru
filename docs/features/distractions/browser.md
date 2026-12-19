@@ -45,6 +45,7 @@ If the host is unavailable, the popup says that it cannot connect, and the exten
 - Browser start triggers a fresh state request.
 - The extension polls every 30 seconds, so app start and phase changes arrive without a browser restart.
 - Opening the popup asks for fresh state. Open tabs are reevaluated when the phase or the rules changed.
+- `Recheck` on the block page flushes usage, refreshes state, and reevaluates tabs.
 
 ## Block page
 

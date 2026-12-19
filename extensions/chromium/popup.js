@@ -9,6 +9,7 @@ const REFRESH_INTERVAL_MS = 3000;
 const ANSWER_TIMEOUT_MS = 5000;
 /** Time the app gets to publish the next phase. */
 const PHASE_CHANGE_DELAY_MS = 500;
+const ENDED_PHASE_INTERVAL_MS = 1000;
 
 const messages = messagesFor(navigator.language);
 const elements = Object.fromEntries(
@@ -84,8 +85,9 @@ async function refresh() {
  */
 function nextRefreshDelay(current) {
   if (current.kind !== "open" || current.session.kind !== "running") return REFRESH_INTERVAL_MS;
-  const afterPhaseMs = remainingMsAt(current.session, Date.now()) + PHASE_CHANGE_DELAY_MS;
-  return Math.min(REFRESH_INTERVAL_MS, afterPhaseMs);
+  const remainingMs = remainingMsAt(current.session, Date.now());
+  if (remainingMs === 0) return ENDED_PHASE_INTERVAL_MS;
+  return Math.min(REFRESH_INTERVAL_MS, remainingMs + PHASE_CHANGE_DELAY_MS);
 }
 
 /**

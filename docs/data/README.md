@@ -12,7 +12,7 @@ These documents describe the intended contract. When current code does not meet 
 - [Invariants](invariants.md) lists conditions that must remain true across writes, recovery, imports, and refactors.
 - [Hazards](hazards.md) records cross-cutting failure scenarios that are easy to miss in ordinary feature work.
 - [Security](security/README.md) defines the threat model and security boundaries.
-- [Sync](sync.md) defines device enrollment, snapshot bootstrap, and the concurrent synchronization contract, implemented for several domains and planned for the rest.
+- [Sync](sync.md) gives the overview of device sync and shared spaces. Its parts own the detail: [enrollment](sync/enrollment.md), [replication](sync/replication.md), [authority](sync/authority.md), [people and spaces](sync/people-and-spaces.md), and [exchange](sync/exchange.md).
 - [Version policy](version-policy.md) defines how wire and stored formats evolve across devices running different versions.
 
 ## Authority map

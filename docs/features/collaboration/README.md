@@ -49,7 +49,7 @@ Card decoding and Profile both refuse a name that holds control, bidirectional, 
 
 Settings shows the card as a QR code for phones and a copyable code for desktops, the same two forms that adding a device uses. Regenerating the card invalidates the previous one for new contact requests. Existing contacts are unaffected.
 
-The device without a coordinator pin generates the person key, normally the coordinator. The key follows the person to their other devices through [sync](../../data/sync.md#contacts-and-contact-requests). The card is unavailable on another device until its key copy arrives.
+The device without a coordinator pin generates the person key, normally the coordinator. The key follows the person to their other devices through [sync](../../data/sync/people-and-spaces.md#contacts-and-contact-requests). The card is unavailable on another device until its key copy arrives.
 
 A contact sees only the person's display identity and the content inside spaces they share. Contacts, contact requests, the add-contact preview, and the people pickers lead with the display name. A second line shows the full name from the person's card when it differs, and search matches either name. Identity visibility follows the same boundaries as content, so a contact never learns which other spaces, contacts, or devices a person has.
 

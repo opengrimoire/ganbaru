@@ -53,7 +53,7 @@ Where user systemd is unavailable, such as inside Flatpak, or a scoped launch fa
 
 A run executes on one device. Its process, interactive requests, terminal, and execution state stay there. The person's other devices see its messages and can complete or cancel its assignment, which stops the run on the executing device. The execution timeline itself never replicates.
 
-A phone with the reply thread open reads its recent runs from the executing desktop over the LAN, read-only, as the [exchange](../../data/sync.md#exchange) describes:
+A phone with the reply thread open reads its recent runs from the executing desktop over the LAN, read-only, as the [exchange](../../data/sync/exchange.md) describes:
 
 - A working run streams as it happens.
 - A settled run shows its whole turn in place of the replies projected from it, as on the desktop.

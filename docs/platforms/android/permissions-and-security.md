@@ -93,7 +93,7 @@ Background sync runs as WorkManager work and never as a foreground service.
 - Taps on its message and mention notifications reach a non-exported activity through immutable PendingIntents, so another app cannot fake one.
 - Background passes only dial.
 - The app serves other members on the LAN only while it is in the foreground, on IPv4. The listener runs from when the frontend reports the app visible until it is hidden.
-- That listener never answers authorization proposals, pairing, enrollment, or contact requests; see [Exchange](../../data/sync.md#exchange).
+- That listener never answers authorization proposals, pairing, enrollment, or contact requests; see [Exchange](../../data/sync/exchange.md).
 
 The commands of the APK updater plugin are also native-only. The webview reaches the updater only through the app update commands, which take just a version that must be newer than the installed one.
 

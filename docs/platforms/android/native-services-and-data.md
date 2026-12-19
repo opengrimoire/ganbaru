@@ -16,7 +16,7 @@ Import uses the system directory-tree picker and streams the selected folder int
 
 ## Portable backup and restore
 
-Backup writes an [encrypted backup](../../data/sync.md#bootstrap-assets-backup-and-compaction) of a consistent SQLite snapshot to Downloads. File bytes never pass through JavaScript. Live WAL and SHM files are excluded.
+Backup writes an [encrypted backup](../../data/sync/replication.md#bootstrap-assets-backup-and-compaction) of a consistent SQLite snapshot to Downloads. File bytes never pass through JavaScript. Live WAL and SHM files are excluded.
 
 - Automatic backups go through MediaStore to a Documents folder named after the vault, or to a document tree the user picks.
 - The app checks the persisted write permission of a picked tree before each backup. A revoked grant shows the folder as unavailable.
@@ -127,7 +127,7 @@ Profile images, project images, custom emoji, Notes icons, covers, attachments, 
 WorkManager owns background sync and suits other deferrable maintenance. Sync work never runs as a foreground service; see [sync](../../data/sync.md#settings-and-android-delivery). WorkManager must not own Pomodoro deadlines, Calendar reminders, active Music playback, or real-time selected-app enforcement.
 
 - A background pass reads its arguments on the calling JNI thread. It then runs on a dedicated native thread with a 2 MiB stack, the same as a desktop Tokio worker, and joins it before it returns. A WorkManager thread does not guarantee that much stack, and an overflow there aborts the process.
-- The member sync listener belongs to the visible app only, and a WorkManager pass never accepts connections. [Sync](../../data/sync.md#exchange) owns the listener rules.
+- The member sync listener belongs to the visible app only, and a WorkManager pass never accepts connections. [Sync](../../data/sync/exchange.md) owns the listener rules.
 - While the sync space uses a relay, a separate periodic relay worker runs on any connected network. It tells Rust whether the network is metered, and an unknown network counts as metered. A metered pass moves asset files only up to 1 MiB and leaves larger ones for an unmetered pass.
 - Collaboration and contact changes reach the visible app as sync notices, not through a timer, so nothing reads collaboration state while nothing changes. The app reads it again each time it becomes visible.
 - A pass that read the vault returns new Chat mentions, direct messages, and Notes person mentions. The worker posts them as system notifications in the text the app last stored for its language; see [notifications](../../features/notifications.md).

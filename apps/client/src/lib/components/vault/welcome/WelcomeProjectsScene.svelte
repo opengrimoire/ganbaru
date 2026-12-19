@@ -104,7 +104,11 @@
   import { BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { COUNT_PRESET_RHYTHMS, pomodoroPresetChoices, type PomodoroPresetKey } from "$lib/pomodoro/rhythm";
   import { projectPomodoroSummaryLabel } from "$lib/projects/default-pomodoro";
-  import { DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED } from "$lib/stores/preference-options";
+  import {
+    DEFAULT_FOCUS_ADAPTIVE_PRESET_ENABLED,
+    DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE,
+    DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES,
+  } from "$lib/stores/preference-options";
   import { projectListDateLabel } from "$lib/projects/list/presentation";
   import {
     projectTaskListGridMinWidth,
@@ -1277,6 +1281,31 @@
   </span>
 {/snippet}
 
+<!-- A settings switch at rest. -->
+{#snippet switchControl(checked: boolean)}
+  <span
+    class={cn(
+      "inline-flex shrink-0 items-center rounded-full border p-0.5",
+      checked ? "border-primary bg-primary" : "border-border bg-foreground/10",
+      mobileShell ? "h-7 w-12" : "h-6 w-10",
+    )}
+  >
+    <span
+      class={cn(
+        "block rounded-full bg-background",
+        mobileShell ? "size-5.5" : "size-4.5",
+        checked && (mobileShell ? "translate-x-5" : "translate-x-4"),
+      )}
+    ></span>
+  </span>
+{/snippet}
+
+{#snippet idleThresholdControl()}
+  <span class={cn("min-w-0", stackedRows ? "w-full" : "w-44")}>
+    {@render selectTrigger(t("settings.focus.minutesShort", DEFAULT_FOCUS_IDLE_THRESHOLD_MINUTES), false)}
+  </span>
+{/snippet}
+
 {#snippet durationControl()}
   <div bind:this={durationTrigger} data-cursor="projects-duration" class={cn("relative min-w-0", stackedRows ? "w-full" : "w-44")}>
     {@render selectTrigger(durationLabel, picker === "duration")}
@@ -1740,9 +1769,15 @@
                   {#if idleDetectionAvailable}
                     <div class="flex items-center justify-between gap-4 px-1 py-1">
                       <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.useGlobalIdleSettings")}</span>
-                      <span class={cn("inline-flex shrink-0 items-center rounded-full border border-primary bg-primary p-0.5", mobileShell ? "h-7 w-12" : "h-6 w-10")}>
-                        <span class={cn("block rounded-full bg-background", mobileShell ? "size-5.5 translate-x-5" : "size-4.5 translate-x-4")}></span>
-                      </span>
+                      {@render switchControl(true)}
+                    </div>
+                    <!-- The global idle settings the project follows, visible but off. -->
+                    <div class="flex flex-col gap-1.5 opacity-50">
+                      <div class="flex items-center justify-between gap-4 px-1 py-1">
+                        <span class="min-w-0 flex-1 text-[0.866667rem] text-foreground">{t("projects.settings.idlePauseDefault")}</span>
+                        {@render switchControl(DEFAULT_FOCUS_IDLE_PAUSE_ON_EVENT_CREATE)}
+                      </div>
+                      {@render settingsRow(t("projects.settings.idleThreshold"), idleThresholdControl)}
                     </div>
                   {/if}
                   <div class="phase-music">

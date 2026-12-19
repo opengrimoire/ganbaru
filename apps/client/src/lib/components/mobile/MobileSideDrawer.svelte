@@ -20,6 +20,7 @@
     open,
     enabled = () => true,
     label,
+    swipeOpens = true,
     lazy = false,
     panelClass,
     onOpen,
@@ -32,6 +33,8 @@
     open: boolean;
     /** Whether the drawer may open now, read as a swipe starts; it closes at once when this turns false. */
     enabled?: () => boolean;
+    /** Whether a swipe on the page opens the drawer, which its owner can always open. */
+    swipeOpens?: boolean;
     /** Names the drawer. */
     label: string;
     /** Renders `children` only while the drawer is on screen, so closed content takes no memory. */
@@ -59,6 +62,9 @@
   const handle: SideDrawerHandle = {
     get side() {
       return side;
+    },
+    get swipeOpens() {
+      return swipeOpens;
     },
     enabled: () => enabled(),
     isOpen: () => open,

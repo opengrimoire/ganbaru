@@ -37,6 +37,8 @@ export interface SideDrawerElements {
 /** One drawer the phone shell can reveal, registered by the component that renders it. */
 export interface SideDrawerHandle {
   readonly side: SideDrawerSide;
+  /** Whether a swipe on the page may open the drawer; its owner always may, and a swipe on the open drawer closes it. */
+  readonly swipeOpens: boolean;
   /** Whether the drawer may open now; a drawer for a view that is hidden or covered says no. */
   enabled(): boolean;
   /** Whether the drawer's owner holds it open. */
@@ -252,10 +254,10 @@ export class SideDrawers {
     }, ease.duration);
   }
 
-  /** The drawer at `side` that may open now, if any. */
-  #enabledHandle(side: SideDrawerSide): SideDrawerHandle | null {
+  /** The drawer at `side` that a swipe may open now, if any. */
+  #swipeableHandle(side: SideDrawerSide): SideDrawerHandle | null {
     for (const handle of this.#handles) {
-      if (handle.side === side && handle.elements() && handle.enabled()) return handle;
+      if (handle.side === side && handle.swipeOpens && handle.elements() && handle.enabled()) return handle;
     }
     return null;
   }
@@ -306,7 +308,7 @@ export class SideDrawers {
     let startReveal: number;
     if (start.handle === null) {
       const side = motion.kind === "closed" ? sideDrawerClosedDragSide(deltaX, deltaY) : null;
-      handle = side ? this.#enabledHandle(side) : null;
+      handle = side ? this.#swipeableHandle(side) : null;
       startReveal = 0;
     } else {
       handle = motion.kind !== "closed" && motion.handle === start.handle ? start.handle : null;

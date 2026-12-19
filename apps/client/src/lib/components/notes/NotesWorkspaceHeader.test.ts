@@ -277,9 +277,7 @@ describe("NotesWorkspaceHeader", () => {
     switchers[0].click();
     flushSync();
     expect(switchers[0].getAttribute("aria-expanded")).toBe("true");
-    switchers[0].click();
-    flushSync();
-    expect(switchers[0].getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("[data-project-sidebar]")).not.toBeNull();
   });
 
   it("opens the explorer panel from a mobile note and collapses the empty action row at project home", () => {

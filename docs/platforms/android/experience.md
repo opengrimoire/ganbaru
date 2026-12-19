@@ -28,7 +28,7 @@ Projects, Notes, and Chat share one context model. On phones, the top bar starts
 
 The action row under the top bar holds only actions for the current view, and it collapses when it has none. Creation lives in the sidebars and views, not in this row. The exception is the Projects view switcher, because Projects has no sidebar list of views. Its bottom sheet lists the project views, ends with an Add view row, and lets the user rename, move, star, or remove each view. Project settings open from their own button in the row, and task settings from the view configuration button. A project's Notes and Chat views are the phone Notes and Chat workspaces scoped to that project, with the view switcher in their action row.
 
-Notes and Chat keep their sidebar as a side drawer beside the current view. The view and the drawer move together, as if they were one wide surface. The tab switcher moves the same way.
+Notes and Chat keep their sidebar as a side drawer beside the current view. The view and the drawer move together, as if they were one wide surface. The tab switcher moves the same way. The project switcher opens a sidebar of the same kind that lists only projects, in groups. Only the switcher opens it, because a swipe opens the sidebar of the view.
 
 - A swipe to the right on the view or the sidebar button opens the drawer, with search at the top.
 - A swipe to the left, a tap on the pushed view, or Back closes it.

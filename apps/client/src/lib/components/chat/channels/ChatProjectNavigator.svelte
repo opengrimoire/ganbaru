@@ -43,9 +43,6 @@
     onProjectSelected,
     onChannelSelected,
     onCreateChannel,
-    mobileLayout = false,
-    initialMobileGroupId = null,
-    onMobileProjectOpened = undefined,
     onClose = undefined,
   }: {
     selectedProjectId: string | null;
@@ -58,9 +55,6 @@
     onProjectSelected: () => MaybePromise<void>;
     onChannelSelected: () => MaybePromise<void>;
     onCreateChannel: (projectId: string) => MaybePromise<void>;
-    mobileLayout?: boolean;
-    initialMobileGroupId?: string | null;
-    onMobileProjectOpened?: (projectId: string) => MaybePromise<void>;
     onClose?: () => void;
   } = $props();
 
@@ -69,7 +63,6 @@
   const chatSidebarOrder = getChatSidebarOrder();
   const projects = useProjects();
   const tabs = getWorkspaceTabs();
-  const canOpenChannelTabs = $derived(tabs.canOpenTabs && !mobileLayout);
   const panelGap = 4;
   const panelListPadding = 8;
   const panelRowHeight = 32;
@@ -206,13 +199,6 @@
     if (!intent.background) onClose?.();
   }
 
-  async function openMobileProject(project: Project): Promise<void> {
-    await projects.selectProject(project.id);
-    await chat.syncProjectSelection(project.id);
-    closeChannelPanel();
-    await onMobileProjectOpened?.(project.id);
-  }
-
   async function selectChannel(channel: ChatChannelRead): Promise<void> {
     await chat.selectChannel(channel.id);
     closeChannelPanel();
@@ -233,7 +219,7 @@
 
   /** Route a search result click to a new tab when the gesture asks for one, else select the channel. */
   function handleSearchedChannelClick(event: MouseEvent, channel: ChatChannelRead): void {
-    const intent = canOpenChannelTabs ? openInNewTabIntent(event) : null;
+    const intent = tabs.canOpenTabs ? openInNewTabIntent(event) : null;
     if (intent) {
       event.preventDefault();
       openChannelInNewTab(channel, intent);
@@ -284,7 +270,6 @@
                 type="button"
                 class={cn(
                   "menu-item gap-2 text-popover-foreground",
-                  mobileLayout && "min-h-12 px-3 text-sm",
                   chat.selectedChannelId === channel.id && "font-medium",
                 )}
                 aria-current={chat.selectedChannelId === channel.id ? "page" : undefined}
@@ -292,7 +277,7 @@
                 onclick={(event) => handleSearchedChannelClick(event, channel)}
                 onauxclick={(event) => handleSearchedChannelClick(event, channel)}
               >
-                <StarredIconBadge starred={chatSidebarOrder.isChannelStarred(channel.id)}><Hash size={mobileLayout ? 18 : 13} strokeWidth={iconStrokeWidth} /></StarredIconBadge>
+                <StarredIconBadge starred={chatSidebarOrder.isChannelStarred(channel.id)}><Hash size={13} strokeWidth={iconStrokeWidth} /></StarredIconBadge>
                 <span class="min-w-0 flex-1 truncate">{channel.name}</span>
               </button>
             {/each}
@@ -306,7 +291,7 @@
 <ProjectPickerPanels
   {selectedProjectId}
   {selectedGroupId}
-  mode={mobileLayout ? "groups" : panelMode}
+  mode={panelMode}
   {iconStrokeWidth}
   {panelMaxHeight}
   mainVisibleRows={null}
@@ -325,19 +310,16 @@
   searchResultCount={channelSearchRowCount}
   onShowInactiveProjectsChange={onShowInactiveProjectsChange}
   onProjectSelected={selectProject}
-  onProjectOpenInNewTab={tabs.canOpenTabs && !mobileLayout ? openProjectInNewTab : undefined}
+  onProjectOpenInNewTab={tabs.canOpenTabs ? openProjectInNewTab : undefined}
   onProjectPreview={showChannelPanel}
   onProjectPreviewClose={closeChannelPanel}
   projectChildContainsTarget={channelBoundaryContains}
   pointerAimingAtProjectChild={pointerAimingAtChannelPanel}
   projectChildHoverDelay={channelPanelDelay}
-  {mobileLayout}
-  {initialMobileGroupId}
-  onProjectDrilldown={mobileLayout ? openMobileProject : undefined}
   {onClose}
 />
 
-{#if !mobileLayout && activeProjectId && activeProjectAnchorElement && activeProjectPanelElement}
+{#if activeProjectId && activeProjectAnchorElement && activeProjectPanelElement}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={channelPanelBridgeElement}
@@ -362,7 +344,7 @@
     onPointerEnter={channelPanelDelay.cancel}
     onPointerLeave={handleChannelBoundaryLeave}
     onChannelSelected={selectChannel}
-    onChannelOpenInNewTab={canOpenChannelTabs ? openChannelInNewTab : undefined}
+    onChannelOpenInNewTab={tabs.canOpenTabs ? openChannelInNewTab : undefined}
     onCreateChannel={createChannel}
   />
 {/if}

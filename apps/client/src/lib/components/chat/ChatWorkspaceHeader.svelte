@@ -34,7 +34,7 @@
   import type { OpenInNewTabIntent } from "$lib/workspace-tabs/gestures";
   import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
-  import ProjectPickerMobileDialog from "$lib/components/projects/pickers/ProjectPickerMobileDialog.svelte";
+  import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
@@ -95,6 +95,8 @@
   type ChatChannelMembersPanelComponent =
     typeof import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte").default;
   let navigatorOpen = $state(false);
+  /** Whether the phone shows its project sidebar, which stands in for the navigator there. */
+  let projectSidebarOpen = $state(false);
   /** The open picker of people to start a direct message, with the trigger it is anchored to on desktop. */
   let newDirect = $state.raw<{ anchor: HTMLElement | null } | null>(null);
   let membersChannelId = $state<string | null>(null);
@@ -172,11 +174,6 @@
   }
 
   function refreshNavigatorGeometry(): void {
-    if (mobilePresentation) {
-      navigatorPanelStyle = "";
-      navigatorPanelMaxHeight = 0;
-      return;
-    }
     if (!navigatorOpen || !navigatorAnchorElement) return;
     const anchor = navigatorAnchorElement.getBoundingClientRect();
     const rect = headerElement?.closest(".chat-workspace")?.getBoundingClientRect();
@@ -359,8 +356,8 @@
 {#snippet topBarSwitcher()}
   <MobileContextSwitcher
     title={selectedProject?.name ?? t("chat.title")}
-    expanded={navigatorOpen}
-    onclick={() => toggleNavigator(selectedProject ? (createsDirect ? "direct" : "channels") : "projects")}
+    expanded={projectSidebarOpen}
+    onclick={() => { projectSidebarOpen = true; }}
   >
     {#snippet icon()}
       {#if selectedProject}
@@ -373,6 +370,10 @@
 {/snippet}
 
 <svelte:window onpointerdown={handleWindowPointerDown} />
+
+{#if mobilePresentation}
+  <ProjectSidebarPanel bind:open={projectSidebarOpen} />
+{/if}
 
 <!-- A private or held channel shows a lock; its label is read aloud always and shown once the header has room. -->
 {#snippet audienceBadge()}
@@ -427,98 +428,44 @@
     </div>
     {/if}
     {#if navigatorOpen}
-      {#if mobilePresentation}
-        <ProjectPickerMobileDialog
-          label={navigatorMode === "channels" ? t("chat.channels.navigatorLabel") : navigatorMode === "direct" ? t("collaboration.privateChat.section") : t("projects.navigator.pickerLabel")}
-          closeLabel={t("common.close")}
-          onClose={() => { navigatorOpen = false; }}
-        >
-          {#if navigatorMode === "channels"}
-            <ChatChannelPickerPanel
-              channels={selectedProjectChannels}
-              orderProjectId={selectedProject?.id ?? null}
-              selectedChannelId={selectedChannel?.id ?? null}
-              isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
-              frameStyle="height:100%;max-height:100%"
-              iconStrokeWidth={identityIconStrokeWidth}
-              onChannelSelected={(channel) => selectChannel(channel.id)}
-              onCreateChannel={createChannel}
-              mobileLayout={mobilePresentation}
-              title={selectedProject?.name}
-              onBack={() => { navigatorMode = "projects"; }}
-              onClose={() => { navigatorOpen = false; }}
-            />
-          {:else if navigatorMode === "direct"}{#if selectedProject}
-            <ChatDirectMessagePickerPanel
-              projectId={selectedProject.id}
-              selectedConversationId={directConversation?.conversationId ?? null}
-              frameStyle="height:100%;max-height:100%"
-              iconStrokeWidth={identityIconStrokeWidth}
-              onConversationSelected={selectDirect}
-              onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
-              mobileLayout={mobilePresentation}
-              title={selectedProject.name}
-              onBack={() => { navigatorMode = "projects"; }}
-              onClose={() => { navigatorOpen = false; }}
-            />{/if}
-          {:else}
-            <ChatProjectNavigator
-              selectedProjectId={projects.selectedProjectId}
-              selectedGroupId={selectedGroup?.id ?? null}
-              iconStrokeWidth={identityIconStrokeWidth}
-              showInactiveProjects={projects.showInactiveProjects}
-              panelMode="groups"
-              onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
-              onProjectSelected={selectProject}
-              onChannelSelected={() => { navigatorOpen = false; }}
-              onCreateChannel={() => { createChannel(); }}
-              mobileLayout={mobilePresentation}
-              initialMobileGroupId={navigatorMode === "projects" ? selectedGroup?.id ?? null : null}
-              onMobileProjectOpened={() => { navigatorMode = "channels"; }}
-              onClose={() => { navigatorOpen = false; }}
-            />
-          {/if}
-        </ProjectPickerMobileDialog>
-      {:else}
-        <div bind:this={navigatorPanelElement} class="fixed z-80" style={navigatorPanelStyle} role="dialog" tabindex="-1" aria-label={navigatorMode === "channels" ? t("chat.channels.navigatorLabel") : navigatorMode === "direct" ? t("collaboration.privateChat.section") : t("projects.navigator.pickerLabel")} onpointerenter={navigatorHover.enterPanel} onpointerleave={navigatorHover.leave} onpointerdown={navigatorHover.pin} onkeydown={navigatorHover.pin}>
-          {#if navigatorMode === "channels"}
-            <ChatChannelPickerPanel
-              channels={selectedProjectChannels}
-              orderProjectId={selectedProject?.id ?? null}
-              selectedChannelId={selectedChannel?.id ?? null}
-              isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
-              frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
-              iconStrokeWidth={identityIconStrokeWidth}
-              onChannelSelected={(channel) => selectChannel(channel.id)}
-              onChannelOpenInNewTab={tabs.canOpenTabs ? openChannelInNewTab : undefined}
-              onCreateChannel={createChannel}
-            />
-          {:else if navigatorMode === "direct"}{#if selectedProject}
-            <ChatDirectMessagePickerPanel
-              projectId={selectedProject.id}
-              selectedConversationId={directConversation?.conversationId ?? null}
-              frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
-              iconStrokeWidth={identityIconStrokeWidth}
-              onConversationSelected={selectDirect}
-              onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
-            />{/if}
-          {:else}
-            <ChatProjectNavigator
-              selectedProjectId={projects.selectedProjectId}
-              selectedGroupId={selectedGroup?.id ?? null}
-              iconStrokeWidth={identityIconStrokeWidth}
-              showInactiveProjects={projects.showInactiveProjects}
-              panelMode={navigatorMode}
-              panelMaxHeight={navigatorPanelMaxHeight}
-              onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
-              onProjectSelected={selectProject}
-              onChannelSelected={() => { navigatorOpen = false; }}
-              onCreateChannel={() => { createChannel(); }}
-              onClose={() => { navigatorOpen = false; }}
-            />
-          {/if}
-        </div>
-      {/if}
+      <div bind:this={navigatorPanelElement} class="fixed z-80" style={navigatorPanelStyle} role="dialog" tabindex="-1" aria-label={navigatorMode === "channels" ? t("chat.channels.navigatorLabel") : navigatorMode === "direct" ? t("collaboration.privateChat.section") : t("projects.navigator.pickerLabel")} onpointerenter={navigatorHover.enterPanel} onpointerleave={navigatorHover.leave} onpointerdown={navigatorHover.pin} onkeydown={navigatorHover.pin}>
+        {#if navigatorMode === "channels"}
+          <ChatChannelPickerPanel
+            channels={selectedProjectChannels}
+            orderProjectId={selectedProject?.id ?? null}
+            selectedChannelId={selectedChannel?.id ?? null}
+            isChannelStarred={(channelId) => chatSidebarOrder.isChannelStarred(channelId)}
+            frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
+            iconStrokeWidth={identityIconStrokeWidth}
+            onChannelSelected={(channel) => selectChannel(channel.id)}
+            onChannelOpenInNewTab={tabs.canOpenTabs ? openChannelInNewTab : undefined}
+            onCreateChannel={createChannel}
+          />
+        {:else if navigatorMode === "direct"}{#if selectedProject}
+          <ChatDirectMessagePickerPanel
+            projectId={selectedProject.id}
+            selectedConversationId={directConversation?.conversationId ?? null}
+            frameStyle={`width:100%;max-height:${navigatorPanelMaxHeight}px`}
+            iconStrokeWidth={identityIconStrokeWidth}
+            onConversationSelected={selectDirect}
+            onCreateDirect={canStartDirect ? () => createDirect(directTriggerElement) : undefined}
+          />{/if}
+        {:else}
+          <ChatProjectNavigator
+            selectedProjectId={projects.selectedProjectId}
+            selectedGroupId={selectedGroup?.id ?? null}
+            iconStrokeWidth={identityIconStrokeWidth}
+            showInactiveProjects={projects.showInactiveProjects}
+            panelMode={navigatorMode}
+            panelMaxHeight={navigatorPanelMaxHeight}
+            onShowInactiveProjectsChange={(value) => { projects.showInactiveProjects = value; }}
+            onProjectSelected={selectProject}
+            onChannelSelected={() => { navigatorOpen = false; }}
+            onCreateChannel={() => { createChannel(); }}
+            onClose={() => { navigatorOpen = false; }}
+          />
+        {/if}
+      </div>
     {/if}
     {#if newDirect && selectedProject && canStartDirect}
       <ChatNewDirectPicker projectId={selectedProject.id} anchor={newDirect.anchor} onOpened={openPickedDirect} onClose={() => { newDirect = null; }} />

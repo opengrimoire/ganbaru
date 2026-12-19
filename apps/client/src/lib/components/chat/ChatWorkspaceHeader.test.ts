@@ -579,7 +579,7 @@ describe("ChatWorkspaceHeader", () => {
     expect(target.querySelector("[data-chat-project-trigger]")).not.toBeNull();
   });
 
-  it("names the mobile switcher after the project and opens it at the project's channels", async () => {
+  it("names the mobile switcher after the project and opens the project sidebar from it", async () => {
     const target = setup(true, false, false, true);
     const switchers = mountTopBarLeading().querySelectorAll<HTMLButtonElement>("[data-mobile-context-switcher]");
 
@@ -595,7 +595,8 @@ describe("ChatWorkspaceHeader", () => {
     switchers[0].click();
     await tick();
     expect(switchers[0].getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector("[data-chat-channel-picker]")).not.toBeNull();
+    expect(document.querySelector("[data-project-sidebar]")).not.toBeNull();
+    expect(document.querySelector("[data-chat-channel-picker]")).toBeNull();
   });
 
   it("names the mobile switcher after the project when no channel is selected", () => {

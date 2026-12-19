@@ -85,6 +85,7 @@ export const mobile = {
     guideSearchApps: "Search apps",
     guideBackgroundSettings: "Background settings",
     guideNoRestrictions: "No restrictions",
+    guideNoRestrictionsDescription: "Battery saver doesn't restrict app's activity",
     guideUsageAccess: "Apps with usage access",
     guideAccessibility: "Accessibility",
     guidePermitUsageAccess: "Permit usage access",

@@ -88,6 +88,7 @@ export const mobile = {
     guideSearchApps: "Buscar apps",
     guideBackgroundSettings: "Ajustes en segundo plano",
     guideNoRestrictions: "Sin restricciones",
+    guideNoRestrictionsDescription: "El economizador de batería no restringe la actividad de las aplicaciones",
     guideUsageAccess: "Apps con acceso de uso",
     guideAccessibility: "Accesibilidad",
     guidePermitUsageAccess: "Permitir acceso de uso",

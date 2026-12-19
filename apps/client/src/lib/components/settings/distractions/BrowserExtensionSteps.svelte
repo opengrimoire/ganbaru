@@ -21,21 +21,19 @@
 
   /** Ends the line between the list's markers; a row draws no line. */
   const STEP_COUNT = 3;
-  /** The first two steps stack in the first third, and the last one takes the other two. */
-  const ROW_CLASS =
-    "grid @min-[760px]:grid-cols-3 @min-[760px]:gap-x-6 @min-[760px]:*:last:col-span-2 @min-[760px]:*:last:col-start-2 @min-[760px]:*:last:row-span-2 @min-[760px]:*:last:row-start-1";
+  const ROW_CLASS = "grid @min-[760px]:grid-cols-3 @min-[760px]:gap-x-6";
 
   let {
     layout = "list",
   }: {
-    /** A `list` inside Settings, or a `row` on a screen of its own, which falls back to a list where its two columns do not fit. */
+    /** A `list` inside Settings, or a `row` on a screen of its own, which falls back to a list where its three columns do not fit. */
     layout?: "list" | "row";
   } = $props();
 
   const row = $derived(layout === "row");
   const textClass = "pt-0.5";
-  const addressGapClass = "pb-4";
-  const developerGapClass = $derived(row ? "pb-4 @min-[760px]:pb-0" : "pb-4");
+  /** The room under a step that another one follows, which a row's columns do not need. */
+  const gapClass = $derived(row ? "pb-4 @min-[760px]:pb-0" : "pb-4");
 
   const localization = getLocalization();
   const { t } = localization;
@@ -97,7 +95,7 @@
     {/if}
     <ol class={row ? ROW_CLASS : "flex flex-col"}>
       <NumberedStep number={1} total={row ? 1 : STEP_COUNT}>
-        <div class={cn("min-w-0 flex-1", textClass, addressGapClass)}>
+        <div class={cn("min-w-0 flex-1", textClass, gapClass)}>
           <p>
             {browsers.length === 0
               ? t("settings.distractions.extension.openPage")
@@ -107,7 +105,7 @@
         </div>
       </NumberedStep>
       <NumberedStep number={2} total={row ? 1 : STEP_COUNT}>
-        <p class={cn("min-w-0 flex-1", textClass, developerGapClass)}>{t("settings.distractions.extension.developerMode")}</p>
+        <p class={cn("min-w-0 flex-1", textClass, gapClass)}>{t("settings.distractions.extension.developerMode")}</p>
       </NumberedStep>
       <NumberedStep number={3} total={row ? 1 : STEP_COUNT}>
         <div class={cn("min-w-0 flex-1", textClass)}>

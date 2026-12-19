@@ -181,7 +181,7 @@ export const music = {
   },
   builder: {
     defaultPlaylist: {
-      startOfDay: "Start of the day!",
+      startOfDay: "Start of the day",
       workFocus: "Work (focus)",
       workGanbare: "Work (energy)",
       breakCalm: "Break (calm)",

@@ -18,7 +18,7 @@ This document is the command and gate reference for validation. Validation cover
 
 ## Goals
 
-Validation protects durable user data and security boundaries. It catches behavior and build regressions, keeps the code portable across platforms, and stays predictable on machines with little memory.
+Validation protects durable user data and security boundaries. It catches behavior and build regressions, keeps the code portable, and stays predictable on machines with little memory.
 
 Test count and coverage percentage are not quality targets. Coverage follows product risk, state complexity, interoperability, and the cost of failure.
 
@@ -26,7 +26,7 @@ Test count and coverage percentage are not quality targets. Coverage follows pro
 
 - **Frontend tests:** Vitest tests next to source. They use Node by default and jsdom only for real DOM behavior. Scripts under `apps/client/scripts/` keep their `.test.mjs` files beside them in the same suite.
 - **Rust tests:** domain, persistence, provider, platform, migration, transaction, recovery, and command-boundary tests in the owning crate.
-- **Provider replay transcripts:** recorded and authored provider protocol transcripts. They run against the real Chat drivers in the normal Rust tests. Recording a new transcript is a manual step that needs a real provider CLI and never runs in CI.
+- **Provider replay transcripts:** recorded provider protocol transcripts that run against the real Chat drivers in the normal Rust tests. Recording a new transcript needs a real provider CLI and never runs in CI.
 - **Static checks:** Svelte Check, TypeScript, Rust formatting, Clippy, provider protocol snapshots, and Tailwind diagnostics.
 - **Production bundle contracts:** real Vite builds that verify route closures, source-module ceilings, platform composition, and forbidden eager imports.
 - **Android project and build contracts:** generated-project policy, an isolated Android frontend graph, and an independent ARM64 pull request build.
@@ -51,7 +51,7 @@ Always use the workspace flag for root scripts.
 
 `validate` is the normal comprehensive gate. `validate:full` is required for dependency or lockfile changes, security-sensitive dependency work, releases, and explicit full-security requests.
 
-For pull requests and the merge queue, `.github/workflows/check.yml` runs `validate:rust` and `validate:frontend` as parallel Linux jobs. Together they are exactly local `validate`. The required `linux validation` check passes only when both jobs pass. [Validation infrastructure](validation-infrastructure.md#validation-profiles) describes their profile and cache. The independent Android job builds an ARM64 debug APK. The Windows job runs `cargo check -p ganbaru` without producing an installer.
+For pull requests and the merge queue, `.github/workflows/check.yml` runs `validate:rust` and `validate:frontend` as parallel Linux jobs. Together they equal local `validate`. The required `linux validation` check passes only when both jobs pass. [Validation infrastructure](validation-infrastructure.md#validation-profiles) describes their profile and cache. The independent Android job builds an ARM64 debug APK. The Windows job runs `cargo check -p ganbaru` without producing an installer.
 
 ## Choosing a gate
 
@@ -89,7 +89,7 @@ Check desktop composition after you change a core crate or Tauri adapter:
 cargo check -p ganbaru --bin ganbaru -j 4
 ```
 
-An ignored test audits Music covers and queue paths against a real collection, which the repository cannot hold. It refreshes the library in a copy of a vault database and prints what each playlist entry would show. Never point it at a live vault.
+An ignored test audits Music covers and queue paths against a real collection. It refreshes the library in a copy of a vault database and prints what each playlist entry would show. Never point it at a live vault.
 
 ```sh
 GANBARU_MUSIC_AUDIT_DATABASE=<copy> GANBARU_MUSIC_AUDIT_FOLDER=<music folder> cargo test -p ganbaru-music-library --lib -j 4 real_collection -- --ignored --nocapture
@@ -119,19 +119,14 @@ The contracts crate owns golden operation vectors, mutation tests, and order key
 
 The engine has two seeded simulations. Each runs 24 seeds of 60 steps in four shards during normal validation.
 
-- **Hub simulation:** several installations edit Quick notes, partly offline, through a hub. The network drops, duplicates, and reorders messages, with crash failpoints, clock skew, and revocations. The simulation checks database invariants after every step and identical replicated state at quiescence.
-- **Peer topology simulation:** the anchor, two admin desktops, and phones exchange with random peers under partitions, crashes, and anchor outages. Admins remove members that keep editing, remove each other, race handovers, restore or clone the anchor, quarantine members, and resolve late changes. Every installation that is still enrolled must converge, including authorization state and late changes. The peer shards together must reach every listed scenario.
+- **Hub simulation:** several installations edit Quick notes, partly offline, through a hub, under message loss, duplication, reordering, crashes, clock skew, and revocations. It checks database invariants after every step and identical replicated state at quiescence.
+- **Peer topology simulation:** the anchor, two admin desktops, and phones exchange with random peers under partitions, crashes, and anchor outages. Admins remove members, race handovers, restore the anchor, and resolve late changes. Every installation that is still enrolled must converge, including authorization state. The peer shards together must reach every listed scenario.
 
-`GANBARU_SYNC_SOAK_SEEDS` sets a larger seed count for a soak run. `GANBARU_SYNC_SEED` replays the single seed that a failing run prints. The simulation keeps one replica set in memory at a time, so a soak run stays within the single-thread memory budget.
+`GANBARU_SYNC_SOAK_SEEDS` sets a larger seed count for a soak run. `GANBARU_SYNC_SEED` replays the single seed that a failing run prints. A soak run stays within the single-thread memory budget.
 
 #### Text simulation
 
-The text simulation (`sim::text`) settles concurrent edits of block texts with the Notes word merge and the retained base. Runs include partitions, an offline device, reordering, compaction, restored backups, and new installations of all replicas but one.
-
-- Two of every three seeds of a shard add a hostile writer that omits contexts and equivocates.
-- One of every three seeds of a shard retains so few bytes that versions are evicted.
-- A second set of seeds lifts a removal after operations were sealed without the excluded one.
-- Fixed schedules cover a row shared into another space, a checkpoint import after the true base was displaced, and texts of maximum size.
+The text simulation (`sim::text`) settles concurrent edits of block texts with the Notes word merge and the retained base. Runs include partitions, an offline device, reordering, compaction, restored backups, new installations, hostile writers, evicted versions, and lifted removals.
 
 Checks:
 
@@ -142,13 +137,11 @@ Checks:
 
 Random runs sample schedules, so they prove none of this for all schedules. A run where one device merges and another leaves the conflict open is not a failure: the simulation counts it.
 
-With `--nocapture`, the measured sessions report how many honest concurrent edits merge and why the others stay conflicts. The fractions are never asserted. The default run measures one short session of each scenario. A soak run measures whole sessions and their variants, one per 50 seeds. A soak run also measures texts that two people edited in separate places, hours apart, with one session per seed. It reports how many end without a conflict card at several retention caps (filter `measured_absences`).
+With `--nocapture`, the measured sessions report how many honest concurrent edits merge and why the others stay conflicts. The fractions are never asserted. A soak run also measures texts that two people edited in separate places, hours apart (filter `measured_absences`).
 
-No shipped group keeps bases, so the text simulation exercises inert support ([Merge bases](../algorithms/sync/README.md#merge-bases)), not app behavior. In the modelled workload of two people editing separate words hours apart, a trial cap of 32 kept versions per text left 717 of 751 texts without a conflict card. The current cap is 8. On seeds not used to choose the cap, the result was 421 of 450. The cap was chosen after seeing the first number.
+No shipped group keeps bases, so the text simulation exercises inert support ([Merge bases](../algorithms/sync/README.md#merge-bases)), not app behavior. The current cap is 8 kept versions per text. In the modelled two-person workload, a trial cap of 32 left 717 of 751 texts without a conflict card. On seeds not used to choose the cap, the result was 421 of 450.
 
-Known failure: four of 1,000 soak seeds (107, 345, 369, and 788) fail the check that replicas with the same stored and applied operations hold the same state. They fail at the current cap of 8. At a cap of 32 the same four fail, and 107 is the only failure among the first 200 seeds; the other 797 seeds were not run at 32. The check exempts none of them, so a soak run that reaches one fails.
-
-All four, traced at 32, are the window that [fork exclusion](../data/sync.md#forks-and-cloned-installations) has without merging. One device released the versions that a confirmed fork branch displaced; the other still holds them (345 and 369 applied the same branch, 107 and 788 only the other one). Both devices have the same operations, evidence, and anchor marks. The anchor's next re-seal or another edit of the row ends the difference, except on an owner-bound row, where it can stay. `text_run_107_holds_one_state_at_every_moment` is an ignored test of this case. `members_that_excluded_a_confirmed_branch_differ_until_the_anchor_publishes_its_state` shows it without a merge, so any register can meet it. Reading the released versions back from stored operations cannot close the gap, because compaction may have emptied those operations on the releasing device.
+Known failure: four of 1,000 soak seeds (107, 345, 369, and 788) fail the check that replicas with the same stored and applied operations hold the same state, so a soak run that reaches one fails. They are the window that [fork exclusion](../data/sync/authority.md#forks-and-cloned-installations) has without merging. The anchor's next re-seal or another edit of the row ends the difference, except on an owner-bound row, where it can stay. `text_run_107_holds_one_state_at_every_moment` is an ignored test of this case.
 
 #### Performance budgets
 
@@ -158,22 +151,23 @@ The engine desktop performance budgets are ignored tests. They assert only in th
 cargo test -p ganbaru-sync --lib --release -j 1 budgets -- --ignored --nocapture --test-threads=1
 ```
 
+They cover:
+
 - Capture overhead per write.
 - The seal of 100 changed notes.
-- One apply transaction of a full 16-operation batch of Quick notes, of Projects tasks, and of one 16-change operation.
-- A removal that excludes 1,024 applied operations.
-- A fork exclusion of 1,024 applied operations on a member and on the anchor.
-- The apply cost of retaining displaced versions, checked on the median ratio of 11 alternating member and anchor runs.
+- One apply transaction of a full batch.
+- A removal and a fork exclusion of 1,024 applied operations.
+- The apply cost of retained displaced versions.
 
 These measurements are recorded, never asserted:
 
 - The Calendar import budgets, in the same command: seal 1,000 imported events under 3 s, and apply them on a second replica under the 10 s Android budget.
 - The first seal of the dense benchmark Music library, without a budget: `cargo test -p ganbaru-sync-replica --lib --release -j 1 --config 'profile.release.package.ganbaru-collaboration.debug-assertions=true' first_seal -- --ignored --nocapture`.
-- Shared-space costs: seal and apply in a shared space against a personal-space control, and checkpoint build and import for a small, a typical, and a large project. Run `cargo test -p ganbaru-sync --lib --release -j 1 checkpoint::budgets -- --ignored --nocapture --test-threads=1`. The `budgets` filter above runs them too.
+- Shared-space costs: seal and apply against a personal-space control, and checkpoint build and import for three project sizes. Run `cargo test -p ganbaru-sync --lib --release -j 1 checkpoint::budgets -- --ignored --nocapture --test-threads=1`. The `budgets` filter above runs them too.
 - The in-process checkpoint transfer: set `GANBARU_CHECKPOINT_DIR` on the checkpoint budgets run so that it writes its checkpoints there, then run `cargo test -p ganbaru-sync-replica --lib --release -j 1 --config 'profile.release.package.ganbaru-collaboration.debug-assertions=true' checkpoint_transfer -- --ignored --nocapture`.
-- The service pass with 1, 10, and 50 idle shared spaces and with 5 active ones. Each scenario runs in its own process, so each memory peak stands alone: `cargo test -p ganbaru-sync-replica --lib --release -j 1 --config 'profile.release.package.ganbaru-collaboration.debug-assertions=true' service::space_pass::tests::budgets::<name> -- --ignored --exact --nocapture`.
+- The service pass with 1, 10, and 50 idle shared spaces and with 5 active ones, each in its own process: `cargo test -p ganbaru-sync-replica --lib --release -j 1 --config 'profile.release.package.ganbaru-collaboration.debug-assertions=true' service::space_pass::tests::budgets::<name> -- --ignored --exact --nocapture`.
 
-Replica measurements carry the `--config` flag because the replica tests enable `test-shareable-scopes`. That feature refuses to compile without debug assertions, and the flag turns them on for `ganbaru-collaboration` alone.
+Replica measurements carry the `--config` flag because the replica tests enable `test-shareable-scopes`, which needs debug assertions in `ganbaru-collaboration`.
 
 ### Focused static feedback
 
@@ -219,7 +213,7 @@ The [benchmark harness](../performance/harness.md) owns the seeded vaults and th
 - The growth registry.
 - The idle ledger on `tiny`.
 
-The frontend count and hot path tests under `apps/client/src/lib/benchmark/` stay outside normal validation with the other harness tests. Run them with `pnpm -w run test:benchmark-contracts`.
+The frontend count and hot path tests under `apps/client/src/lib/benchmark/` stay outside normal validation. Run them with `pnpm -w run test:benchmark-contracts`.
 
 Run everything on `y1` or `y4` or in a real window by hand, under the build lock, when you record a measurement:
 

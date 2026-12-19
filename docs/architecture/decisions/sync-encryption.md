@@ -36,7 +36,7 @@ A credential of an older epoch obtains only the next key epoch record, for a bou
 
 ## Encrypted backups
 
-A backup file (`GBBK`) seals a whole-vault archive in fixed-size chunks under a random file key, each chunk bound to the header digest, its index, and a final-chunk flag, so truncation, reordering, and swapped chunks fail. The file key is sealed separately, so a backup opens with the space key or the recovery kit and a kit holder needs no device. [Sync](../../data/sync.md#bootstrap-assets-backup-and-compaction) owns the behavior.
+A backup file (`GBBK`) seals a whole-vault archive in fixed-size chunks under a random file key, each chunk bound to the header digest, its index, and a final-chunk flag, so truncation, reordering, and swapped chunks fail. The file key is sealed separately, so a backup opens with the space key or the recovery kit and a kit holder needs no device. [Sync](../../data/sync/replication.md#bootstrap-assets-backup-and-compaction) owns the behavior.
 
 ## Supply-chain risk
 

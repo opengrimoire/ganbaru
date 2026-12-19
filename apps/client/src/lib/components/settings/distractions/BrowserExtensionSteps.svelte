@@ -1,11 +1,7 @@
 <script lang="ts">
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { onMount } from "svelte";
-  import {
-    installBrowserExtension,
-    revealBrowserExtension,
-    type BrowserExtensionInstall,
-  } from "$lib/api/distractions";
+  import { revealBrowserExtension } from "$lib/api/distractions";
   import CopyButton from "$lib/components/ui/CopyButton.svelte";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -13,6 +9,7 @@
   import { BROWSER_EXTENSIONS_PAGE } from "$lib/distractions/extension-install";
   import { formatList } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getBrowserExtensionInstall } from "$lib/stores/browser-extension-install.svelte";
   import { cn } from "$lib/utils";
 
   /**
@@ -40,36 +37,16 @@
   const addressGapClass = "pb-4";
   const developerGapClass = $derived(row ? "pb-4 @min-[760px]:pb-0" : "pb-4");
 
-  type InstallRequest =
-    | { kind: "preparing" }
-    | { kind: "failed"; message: string }
-    | { kind: "ready"; install: BrowserExtensionInstall };
-
   const localization = getLocalization();
   const { t } = localization;
 
-  let request = $state.raw<InstallRequest>({ kind: "preparing" });
+  const extensionInstall = getBrowserExtensionInstall();
+  const request = $derived(extensionInstall.request);
   let revealFailed = $state(false);
-  let inFlight: Promise<void> | null = null;
-
-  function prepare(): Promise<void> {
-    inFlight ??= runPrepare().finally(() => {
-      inFlight = null;
-    });
-    return inFlight;
-  }
-
-  async function runPrepare(): Promise<void> {
-    try {
-      request = { kind: "ready", install: await installBrowserExtension() };
-    } catch (error: unknown) {
-      request = { kind: "failed", message: error instanceof Error ? error.message : String(error) };
-    }
-  }
 
   async function retry(): Promise<boolean> {
-    await prepare();
-    return request.kind === "ready";
+    await extensionInstall.prepare();
+    return extensionInstall.request.kind === "ready";
   }
 
   async function reveal(): Promise<void> {
@@ -83,9 +60,9 @@
   }
 
   onMount(() => {
-    void prepare();
+    void extensionInstall.prepare();
     const lookAgain = () => {
-      if (request.kind === "ready" && request.install.browsers.length === 0) void prepare();
+      if (request.kind === "ready" && request.install.browsers.length === 0) void extensionInstall.prepare();
     };
     window.addEventListener("focus", lookAgain);
     return () => window.removeEventListener("focus", lookAgain);

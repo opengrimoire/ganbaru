@@ -37,14 +37,17 @@
 
   /**
    * The phone's project sidebar: every group with its projects, to pick the project the view shows. The top bar's
-   * project button opens it in Projects, Notes, and Chat, and no swipe does, since a swipe there opens the view's own
-   * sidebar.
+   * project button opens it in every view. Notes and Chat swipe open their own sidebar, so a swipe opens this one only
+   * in the views without one.
    */
   let {
     open = $bindable(),
+    swipeOpens = false,
     onProjectSelected = undefined,
   }: {
     open: boolean;
+    /** Whether a swipe to the right on the view opens it too, which keeps its list ready so the first swipe is smooth. */
+    swipeOpens?: boolean;
     /** Called once the view's project is the picked or created one. */
     onProjectSelected?: () => void;
   } = $props();
@@ -221,12 +224,14 @@
     onProjectSelected?.();
   }
 
-  /** Scrolls the open project into view as the sidebar opens, without moving anything outside the list. */
+  /** Scrolls the open project into view, without moving anything outside the list, and again whenever it changes. */
   function revealSelected(list: HTMLElement): void {
-    const row = list.querySelector('[aria-current="true"]');
+    if (!projects.loaded || projects.selectedProjectId === null) return;
+    const row = list.querySelector('[aria-current="true"]')?.getBoundingClientRect();
     if (!row) return;
-    const hidden = row.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
-    if (hidden > 0) list.scrollTop += hidden + list.clientHeight / 2;
+    const view = list.getBoundingClientRect();
+    if (row.bottom > view.bottom) list.scrollTop += row.bottom - view.bottom + list.clientHeight / 2;
+    else if (row.top < view.top) list.scrollTop += row.top - view.top - list.clientHeight / 2;
   }
 </script>
 
@@ -235,8 +240,8 @@
   title={t("projects.navigator.pickerLabel")}
   searchLabel={t("calendar.eventPanel.searchProjects")}
   clearSearchLabel={t("projects.navigator.clearSearch")}
-  swipeOpens={false}
-  lazy
+  {swipeOpens}
+  lazy={!swipeOpens}
   bind:query
   onOpen={() => { open = true; }}
   onClose={close}

@@ -92,6 +92,8 @@ const MAX_SAMPLES = 8;
 /** Elements under a touch that keep horizontal drags: text entry and overlays a view opens over itself. */
 const INNER_CONTROL_SELECTOR =
   'input, textarea, select, [role="dialog"], [aria-modal="true"], .surface-floating, .surface-dialog';
+/** How long after a horizontal scroll a swipe over the same scroller still belongs to it, so swiping back to its edge opens no drawer. */
+const SCROLL_REST_MS = 400;
 const SIDE_DRAWERS_KEY = Symbol("side-drawers");
 
 /** Return whether `element` scrolls on its own in the direction a finger moving `deltaX` would scroll it. */
@@ -110,7 +112,7 @@ function ownsHorizontalTouch(element: Element): boolean {
 }
 
 /**
- * The phone shell's side drawers: the destination sidebar at the start edge and the tabs at the end edge. Both share one
+ * The phone shell's side drawers: the view's sidebar at the start edge and the tabs at the end edge. Both share one
  * page column, which this controller alone moves together with the drawer beside it, so at most one drawer shows at a time and a drag never crosses
  * from one into the other. Positions are written straight to the elements, so a drag never re-renders the views. At
  * rest the drawer and a closed page carry no transform, so fixed menus inside them position against the screen.
@@ -122,13 +124,18 @@ export class SideDrawers {
   #pending: PendingTouch | null = null;
   #page: HTMLElement | null = null;
   readonly #handles = new Set<SideDrawerHandle>();
+  /** The last horizontal position of each scroller in the page, and when it got there. */
+  readonly #scrolls = new WeakMap<Element, { left: number; movedAt: number }>();
 
   /** Make `page`, the top bar and view column, the element the drawers push aside, and listen there for swipes. */
   attachPage(page: HTMLElement): () => void {
     this.#page = page;
     const stopListening = this.#listen(page, null);
+    const onScroll = (event: Event) => this.#noteScroll(event);
+    page.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       stopListening();
+      page.removeEventListener("scroll", onScroll, { capture: true });
       if (this.#page === page) this.#page = null;
       page.style.transform = "";
       page.style.transition = "";
@@ -254,6 +261,15 @@ export class SideDrawers {
     }, ease.duration);
   }
 
+  /** Remember when a scroller in the page last moved horizontally; vertical scrolling leaves it alone. */
+  #noteScroll(event: Event): void {
+    const scroller = event.target;
+    if (!(scroller instanceof Element)) return;
+    const left = scroller.scrollLeft;
+    if (left === (this.#scrolls.get(scroller)?.left ?? 0)) return;
+    this.#scrolls.set(scroller, { left, movedAt: event.timeStamp });
+  }
+
   /** The drawer at `side` that a swipe may open now, if any. */
   #swipeableHandle(side: SideDrawerSide): SideDrawerHandle | null {
     for (const handle of this.#handles) {
@@ -264,13 +280,16 @@ export class SideDrawers {
 
   /**
    * Return whether something under the touch keeps a horizontal drag for itself: text entry, an overlay the view opened
-   * over itself, a drag handle such as a column resize grip, a horizontal scroller with room to scroll, or a selection.
+   * over itself, a drag handle such as a column resize grip, a horizontal scroller with room to scroll or
+   * only just at rest, or a selection.
    */
   #innerControlKeepsDrag(touch: PendingTouch, deltaX: number, handle: SideDrawerHandle): boolean {
     const panel = handle.elements()?.panel ?? null;
     for (let current = touch.target; current && current !== touch.root && current !== panel; current = current.parentElement) {
       if (current.matches(INNER_CONTROL_SELECTOR)) return true;
       if (ownsHorizontalTouch(current) || scrollsHorizontallyToward(current, deltaX)) return true;
+      const scroll = this.#scrolls.get(current);
+      if (scroll && touch.startTime - scroll.movedAt < SCROLL_REST_MS) return true;
     }
     const selection = document.getSelection();
     return Boolean(selection && !selection.isCollapsed && selection.anchorNode && touch.root.contains(selection.anchorNode));

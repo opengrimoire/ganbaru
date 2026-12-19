@@ -6,6 +6,7 @@
   import Layers from "@lucide/svelte/icons/layers";
   import ListFilter from "@lucide/svelte/icons/list-filter";
   import MessageSquare from "@lucide/svelte/icons/message-square";
+  import PanelLeft from "@lucide/svelte/icons/panel-left";
   import Settings from "@lucide/svelte/icons/settings";
   import Settings2 from "@lucide/svelte/icons/settings-2";
   import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
@@ -321,6 +322,11 @@
       || headerSpacerElement.getBoundingClientRect().width >= requiredWidth;
   }
 
+  function openProjectSidebar(): void {
+    closeMobileMenus();
+    projectSidebarOpen = true;
+  }
+
   const mobileTopBarLeading = getMobileTopBarLeading();
   $effect(() => {
     if (!mobileLayout) return;
@@ -333,7 +339,7 @@
   <MobileContextSwitcher
     title={selectedProject.name}
     expanded={projectSidebarOpen}
-    onclick={() => { closeMobileMenus(); projectSidebarOpen = true; }}
+    onclick={openProjectSidebar}
   >
     {#snippet icon()}
       <ProjectAvatar place={selectedProject} size={MOBILE_CHROME_AVATAR_SIZE} />
@@ -344,7 +350,12 @@
 <svelte:window onpointerdown={handleProjectWindowPointerDown} />
 
 {#if mobileLayout}
-  <ProjectSidebarPanel bind:open={projectSidebarOpen} {onProjectSelected} />
+  <!-- The Calendar view pages its days with the same swipe. -->
+  <ProjectSidebarPanel
+    bind:open={projectSidebarOpen}
+    swipeOpens={projects.activeTaskView !== "calendar"}
+    {onProjectSelected}
+  />
 {/if}
 
 <div
@@ -368,6 +379,16 @@
   >
     {#if mobileLayout}
       <div class="flex h-12 min-w-0 flex-1 items-center">
+        <button
+          type="button"
+          class={toolbarIconButtonClass(false)}
+          aria-label={t("notes.expandExplorerSidebar")}
+          title={t("notes.expandExplorerSidebar")}
+          data-project-sidebar-button
+          onclick={openProjectSidebar}
+        >
+          <PanelLeft size={16} strokeWidth={1.75} />
+        </button>
         <ProjectMobileViewSwitcher projectId={selectedProject.id} {onSelectView} />
       </div>
     {:else}

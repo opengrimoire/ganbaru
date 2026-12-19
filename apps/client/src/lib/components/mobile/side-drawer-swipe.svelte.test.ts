@@ -108,4 +108,54 @@ describe("side drawer swipes", () => {
     expect(notes.open).toBe(false);
     expect(projects.open).toBe(true);
   });
+
+  describe("over a wide view", () => {
+    /** Adds a horizontal scroller to the page, such as the task table, resting at `left`. */
+    function wideView(left: number): HTMLElement {
+      const view = pageOf().appendChild(document.createElement("div"));
+      view.style.overflowX = "auto";
+      view.style.setProperty("touch-action", "auto");
+      Object.defineProperty(view, "clientWidth", { value: 300 });
+      Object.defineProperty(view, "scrollWidth", { value: 900 });
+      view.scrollLeft = left;
+      return view;
+    }
+
+    function scrollAt(view: HTMLElement, left: number, time: number): void {
+      view.scrollLeft = left;
+      const event = new Event("scroll");
+      Object.defineProperty(event, "timeStamp", { value: time });
+      view.dispatchEvent(event);
+    }
+
+    it("opens the sidebar from the far left and leaves the swipe to a scrolled view", () => {
+      const [entry] = mountDrawers([sidebar()]);
+      const view = wideView(120);
+      swipe(view, 20, 280);
+      expect(entry.open).toBe(false);
+      view.scrollLeft = 0;
+      swipe(view, 20, 280);
+      expect(entry.open).toBe(true);
+    });
+
+    it.each([
+      ["keeps the sidebar shut just after the view scrolled back to the far left", -100, false],
+      ["opens the sidebar once the view has rested at the far left", -1000, true],
+    ])("%s", (_name, reachedEdgeAt, open) => {
+      const [entry] = mountDrawers([sidebar()]);
+      const view = wideView(120);
+      scrollAt(view, 60, reachedEdgeAt - 50);
+      scrollAt(view, 0, reachedEdgeAt);
+      swipe(view, 20, 280);
+      expect(entry.open).toBe(open);
+    });
+
+    it("ignores vertical scrolling of a view at the far left", () => {
+      const [entry] = mountDrawers([sidebar()]);
+      const view = wideView(0);
+      scrollAt(view, 0, -10);
+      swipe(view, 20, 280);
+      expect(entry.open).toBe(true);
+    });
+  });
 });

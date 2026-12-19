@@ -1,6 +1,6 @@
 import { HOST_NAME } from "./host-config.js";
 import { decisionUrl, hostFromUrl, isSupportedPageUrl } from "./page-url.js";
-import { messagesFor } from "./popup-messages.js";
+import { messagesFor } from "./messages.js";
 import { formatCountdown, popupView, remainingMsAt, ringFraction } from "./popup-view.js";
 
 /** @typedef {import("./popup-view.js").PopupView} PopupView */

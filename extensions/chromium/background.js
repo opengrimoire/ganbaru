@@ -92,17 +92,6 @@ function applyStatus(status) {
   }
 }
 
-async function forceRecheckStatus() {
-  await refreshActiveUsage({ forceFlush: true });
-  const state = await sendNativeMessage({ type: "get_state" });
-  applyStatus(state);
-  await Promise.all([
-    recheckOpenTabs(),
-    recheckBlockedPages(),
-  ]);
-  return state;
-}
-
 function localDateString(timestampMs) {
   const date = new Date(timestampMs);
   const year = date.getFullYear();
@@ -194,6 +183,8 @@ async function storeBlockedPageState(originalUrl, decision) {
         ? decision.remainingSeconds
         : null,
       matchedRuleName: typeof decision.matchedRuleName === "string" ? decision.matchedRuleName : null,
+      phase: typeof decision.phase === "string" ? decision.phase : "inactive",
+      paused: decision.paused === true,
       createdAt: Date.now(),
     },
   });
@@ -382,7 +373,7 @@ if (chrome.idle?.onStateChanged) {
   });
 }
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== "object") return false;
 
   if (message.type === "get_status") {
@@ -391,12 +382,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         applyStatus(state);
         sendResponse(state);
       });
-    return true;
-  }
-
-  if (message.type === "force_recheck") {
-    forceRecheckStatus()
-      .then((state) => sendResponse(state));
     return true;
   }
 
@@ -410,14 +395,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     clearBlockedPageState(message.id)
       .then((state) => sendResponse(state));
     return true;
-  }
-
-  if (message.type === "close_tab") {
-    if (sender.tab?.id) {
-      chrome.tabs.remove(sender.tab.id);
-      sendResponse({ ok: true });
-      return false;
-    }
   }
 
   return false;

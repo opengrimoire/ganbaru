@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { messagesFor } from "../../../../extensions/chromium/popup-messages.js";
+import { messagesFor } from "../../../../extensions/chromium/messages.js";
 import {
   formatCountdown,
   formatMinutes,

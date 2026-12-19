@@ -45,11 +45,10 @@ If the host is unavailable, the popup says that it cannot connect, and the exten
 - Browser start triggers a fresh state request.
 - The extension polls every 30 seconds, so app start and phase changes arrive without a browser restart.
 - Opening the popup asks for fresh state. Open tabs are reevaluated when the phase or the rules changed.
-- `Recheck` on the block page flushes usage, refreshes state, and reevaluates tabs.
 
 ## Block page
 
-The block page is deliberately quiet. It shows the normalized host, the rule or exhausted budget, remaining focus time when relevant, and a close-tab action. It has no feeds, rewards, streaks, statistics, browsing history, or quick bypass. Access changes happen in Ganbaru settings, where their scope is explicit. The page uses only extension-owned assets.
+The block page is deliberately quiet. It shows the normalized host, whether a daily or weekly limit blocked it, the time left in the current phase, and a close-tab action. It checks by itself whether the site is still blocked and returns to the site when it is not. It has no feeds, rewards, streaks, statistics, browsing history, or quick bypass. Access changes happen in Ganbaru settings, where their scope is explicit. The page uses only extension-owned assets.
 
 ## Popup
 

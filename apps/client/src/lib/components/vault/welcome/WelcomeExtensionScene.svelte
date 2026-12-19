@@ -9,20 +9,12 @@
 <script lang="ts">
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import ArrowRight from "@lucide/svelte/icons/arrow-right";
-  import AppWindow from "@lucide/svelte/icons/app-window";
-  import Bookmark from "@lucide/svelte/icons/bookmark";
-  import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Download from "@lucide/svelte/icons/download";
   import Globe from "@lucide/svelte/icons/globe";
-  import HistoryIcon from "@lucide/svelte/icons/history";
   import Menu from "@lucide/svelte/icons/menu";
   import Plus from "@lucide/svelte/icons/plus";
-  import Printer from "@lucide/svelte/icons/printer";
   import Puzzle from "@lucide/svelte/icons/puzzle";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
   import Search from "@lucide/svelte/icons/search";
-  import Settings from "@lucide/svelte/icons/settings";
-  import ShoppingBag from "@lucide/svelte/icons/shopping-bag";
   import X from "@lucide/svelte/icons/x";
   import appIconUrl from "../../../../../src-tauri/icons/64x64.png";
   import DefaultThemePalette from "$lib/components/ui/DefaultThemePalette.svelte";
@@ -30,13 +22,13 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { BUILD_PLATFORM } from "$lib/platform";
   import { WELCOME_CURSOR_BROWSER_SIZE_PX, welcomeCursorOn, type WelcomeCursorPoint } from "$lib/vault/welcome-cursor";
-  import { EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
+  import { EXTENSION_BEATS, EXTENSION_CURSOR, EXTENSION_CURSOR_TARGETS, extensionSceneFrame } from "$lib/vault/welcome-extension-scene";
   import { filmCaretOn } from "$lib/vault/welcome-film";
   import WelcomeCursor from "./WelcomeCursor.svelte";
 
   /**
    * One frame of the welcome scene about the browser extension: a browser drawn as in the blocker's scenes, in the
-   * default light or dark theme, where the pointer goes from a new tab to the extensions page and drags Ganbaru's folder
+   * default light or dark theme, where the extensions page is opened from its address and the pointer drags Ganbaru's folder
    * onto it from the file manager, beside extensions already there, drawn as placeholders. Every style is a function of `elapsed`, with no CSS transitions.
    */
   let { elapsed, width, height }: { elapsed: number; width: number; height: number } = $props();
@@ -70,9 +62,6 @@
   const NAME_WIDTHS = [0.4, 0.62, 0.7, 0.5, 0.55, 0.45];
   /** The widths of the file manager's places, as fractions of their room. */
   const PLACE_WIDTHS = [0.6, 0.5, 0.75, 0.65];
-  /** The widths of the browser's menu and its submenu, which fit side by side on the narrowest canvas. */
-  const MENU_W = { narrow: 140, wide: 190 };
-  const SUBMENU_W = { narrow: 176, wide: 190 };
   /** The file manager's widest size, its height, and its distance from the browser's edges, in pixels. */
   const FILES_MAX_W = 320;
   const FILES_H = 138;
@@ -94,13 +83,11 @@
   const hovered = (target: string) => welcomeCursorOn(EXTENSION_CURSOR, elapsed, target);
   const TabIcon = $derived(frame.page === "extensions" ? Puzzle : Globe);
   const pageTitle = $derived(frame.page === "extensions" ? t("vaultSetup.extension.scene.title") : t("vaultSetup.extension.scene.newTab"));
-  const menuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? MENU_W.wide : MENU_W.narrow);
-  const submenuW = $derived(canvasW >= TWO_COLUMNS_MIN_W ? SUBMENU_W.wide : SUBMENU_W.narrow);
   const filesW = $derived(Math.min(FILES_MAX_W, canvasW - 2 * FILES_INSET));
   /** The page's height above the file manager, where the folder is dropped in view. */
   const dropH = $derived(canvasH - TABS_H - ADDRESS_H - FILES_H - FILES_INSET);
   let pointer = $state<WelcomeCursorPoint | null>(null);
-  const newTabCaret = $derived(frame.menu === 0 && filmCaretOn(elapsed, 0));
+  const newTabCaret = $derived(filmCaretOn(elapsed, frame.pasted ? EXTENSION_BEATS.paste : 0));
 </script>
 
 {#snippet controls()}
@@ -151,14 +138,6 @@
   </span>
 {/snippet}
 
-{#snippet menuRow(Icon: typeof Plus, label: string, highlighted = false, opens = false)}
-  <span class={["flex h-6 items-center gap-2 px-2.5", highlighted && "bg-foreground/8"]}>
-    <Icon size={12} strokeWidth={1.8} class="shrink-0 text-muted-foreground" />
-    <span class="min-w-0 flex-1 truncate">{label}</span>
-    {#if opens}<ChevronRight size={11} strokeWidth={1.8} class="shrink-0 text-muted-foreground" />{/if}
-  </span>
-{/snippet}
-
 <!-- A folder drawn as in the scene about the data folder. -->
 {#snippet folder(size: number)}
   <svg width={size} height={size} viewBox="0 0 64 64" class="shrink-0" aria-hidden="true">
@@ -203,24 +182,15 @@
         <ArrowLeft size={12} strokeWidth={1.8} class={["shrink-0", frame.page === "newTab" && "opacity-50"]} />
         <ArrowRight size={12} strokeWidth={1.8} class="shrink-0 opacity-50" />
         <RotateCw size={11} strokeWidth={1.8} class="shrink-0" />
-        <!-- A new tab opens with a caret in the empty address bar. -->
+        <!-- A new tab opens with a caret in the empty address bar, which stays after the pasted address until it opens. -->
         <span class="flex h-5 min-w-0 flex-1 items-center rounded-full bg-foreground/6 px-2.5 text-[10px] text-foreground">
-          {#if frame.page === "extensions"}
-            <span class="truncate">{BROWSER_EXTENSIONS_PAGE}</span>
-          {:else}
-            <span class="h-3 w-px bg-foreground" style:opacity={newTabCaret ? 1 : 0}></span>
+          {#if frame.pasted}<span class="truncate">{BROWSER_EXTENSIONS_PAGE}</span>{/if}
+          {#if frame.page === "newTab"}
+            <span class="h-3 w-px shrink-0 bg-foreground" style:opacity={newTabCaret ? 1 : 0}></span>
           {/if}
         </span>
         <Puzzle size={12} strokeWidth={1.8} class="shrink-0" />
-        <span
-          class={[
-            "-mx-1 grid size-5 shrink-0 place-items-center rounded-md",
-            (frame.menu > 0 || (frame.page === "newTab" && hovered(EXTENSION_CURSOR_TARGETS.menu))) && "bg-foreground/10 text-foreground",
-          ]}
-          data-cursor={EXTENSION_CURSOR_TARGETS.menu}
-        >
-          <Menu size={12} strokeWidth={1.8} />
-        </span>
+        <Menu size={12} strokeWidth={1.8} class="shrink-0" />
       </div>
 
       <!-- The extensions page stays in the layout under the new tab, so the pointer can find its controls. -->
@@ -304,46 +274,6 @@
         </div>
 
         {#if frame.page === "newTab"}<div class="absolute inset-0 bg-background"></div>{/if}
-      </div>
-
-      <!-- The browser's menu, kept in the layout while hidden like the file manager, so the pointer can find its rows. -->
-      <div
-        class="absolute right-1.5 rounded-lg border border-border bg-background py-1 text-[11px] shadow-lg"
-        style:top={`${TABS_H + ADDRESS_H - 4}px`}
-        style:width={`${menuW}px`}
-        style:opacity={frame.menu}
-      >
-        {@render menuRow(Plus, t("vaultSetup.extension.scene.newTab"))}
-        {@render menuRow(AppWindow, t("vaultSetup.extension.scene.newWindow"))}
-        <span class="my-1 block h-px bg-border"></span>
-        {@render menuRow(HistoryIcon, t("vaultSetup.extension.scene.history"))}
-        {@render menuRow(Bookmark, t("vaultSetup.extension.scene.bookmarks"))}
-        {@render menuRow(Download, t("vaultSetup.extension.scene.downloads"))}
-        <div class="relative" data-cursor={EXTENSION_CURSOR_TARGETS.submenu}>
-          {@render menuRow(
-            Puzzle,
-            t("vaultSetup.extension.scene.title"),
-            frame.submenu > 0 || hovered(EXTENSION_CURSOR_TARGETS.submenu),
-            true,
-          )}
-          <div
-            class="absolute -top-1 right-full rounded-lg border border-border bg-background py-1 shadow-lg"
-            style:width={`${submenuW}px`}
-            style:opacity={frame.submenu}
-          >
-            <div data-cursor={EXTENSION_CURSOR_TARGETS.manage}>
-              {@render menuRow(
-                Puzzle,
-                t("vaultSetup.extension.scene.manageExtensions"),
-                hovered(EXTENSION_CURSOR_TARGETS.manage),
-              )}
-            </div>
-            {@render menuRow(ShoppingBag, t("vaultSetup.extension.scene.webStore"))}
-          </div>
-        </div>
-        <span class="my-1 block h-px bg-border"></span>
-        {@render menuRow(Printer, t("vaultSetup.extension.scene.print"))}
-        {@render menuRow(Settings, t("vaultSetup.extension.scene.settings"))}
       </div>
 
       <!-- The system's file manager over the browser, with a list of places beside the folders. -->

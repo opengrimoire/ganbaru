@@ -9,27 +9,25 @@ const T = EXTENSION_CURSOR_TARGETS;
 describe("welcome extension scene", () => {
   it("starts on an empty new tab, before any step of the setup", () => {
     expect(extensionSceneFrame(0)).toEqual({
-      page: "newTab", menu: 0, submenu: 0, developer: 0, actions: 0, files: 0, dragging: false, over: false, card: 0, enabled: 0,
+      page: "newTab", pasted: false, developer: 0, actions: 0, files: 0, dragging: false, over: false, card: 0, enabled: 0,
     });
   });
 
-  it("ends with Ganbaru turned on in the list and every menu and window closed", () => {
+  it("ends with Ganbaru turned on in the list and the file manager closed", () => {
     expect(extensionSceneFrame(B.end)).toEqual({
-      page: "extensions", menu: 0, submenu: 0, developer: 1, actions: 1, files: 0, dragging: false, over: false, card: 1, enabled: 1,
+      page: "extensions", pasted: true, developer: 1, actions: 1, files: 0, dragging: false, over: false, card: 1, enabled: 1,
     });
   });
 
-  it("goes from the new tab through the menu to the extensions page", () => {
-    expect(extensionSceneFrame(B.manageTap - 1)).toMatchObject({ page: "newTab", menu: 1, submenu: 1 });
-    expect(extensionSceneFrame(B.manageTap).page).toBe("extensions");
+  it("opens the extensions page from its address, pasted into the new tab", () => {
+    expect(extensionSceneFrame(B.paste - 1)).toMatchObject({ page: "newTab", pasted: false });
+    expect(extensionSceneFrame(B.open - 1)).toMatchObject({ page: "newTab", pasted: true });
+    expect(extensionSceneFrame(B.open).page).toBe("extensions");
   });
 
   it("rests the pointer on the control of each step as it happens", () => {
     expect(welcomeCursorScriptOrdered(EXTENSION_CURSOR)).toBe(true);
     const steps: [number, string][] = [
-      [B.menuTap, T.menu],
-      [B.submenuHover, T.submenu],
-      [B.manageTap, T.manage],
       [B.developerTap, T.developer],
       [B.grab, T.folder],
       [B.drop, T.drop],
@@ -40,8 +38,6 @@ describe("welcome extension scene", () => {
 
   it("sends the pointer only to controls that are fully in view", () => {
     const leavingFor = (target: string) => extensionSceneFrame(EXTENSION_CURSOR.find((stop) => stop.target === target)!.depart);
-    expect(leavingFor(T.submenu).menu).toBe(1);
-    expect(leavingFor(T.manage).submenu).toBe(1);
     expect(leavingFor(T.developer).page).toBe("extensions");
     expect(leavingFor(T.folder).files).toBe(1);
     expect(leavingFor(T.enable).card).toBe(1);

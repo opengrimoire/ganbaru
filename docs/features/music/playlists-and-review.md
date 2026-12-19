@@ -41,7 +41,7 @@ Newly discovered items enter review. Review shows source hierarchy, metadata, ar
 - Ignored items are hidden by default, can be revealed, and can return to unreviewed one at a time or in bulk.
 - The Review badge counts unique unreviewed canonical items, not per-source totals, because one item can belong to several collections.
 - The builder shows a complete projection, not a progressively filling list. It keeps its workspace, active item, and drafts while the app shell is alive.
-- Review tree search matches folder names, titles, artists, albums, and paths. It keeps spaces the user types, so " OP" needs a space before "OP". Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
+- Review tree search matches folder names, titles, artists, albums, and paths. It keeps the spaces that the user types. Folders show matching and total track counts. Selecting a folder during a search selects only its matches.
 
 Opening the builder does not interrupt current playback unless Review autoplay is on. Review playback suspends the prior player source, queue, position, and play state, and returning to the player restores them. Explicit playback of another playlist, or Calendar or Focus automation, replaces the suspended state instead. YouTube durations learned during playback are stored and used at once.
 

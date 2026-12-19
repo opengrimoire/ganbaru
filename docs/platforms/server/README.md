@@ -27,15 +27,14 @@ Pick one mode per server, and one server per vault.
 
 - It stores encrypted changes until your devices pick them up.
 - It cannot read them. It sees only sizes, timing, and opaque ids.
-- It keeps at most 2 GiB per vault, for 90 days (`--quota-mib`, `--max-age-days`).
-- When a vault adds shared spaces, the vault keeps half of that quota, and the spaces share the other half ([Shared spaces](#shared-spaces)).
+- It keeps at most 2 GiB per vault, for 90 days (`--quota-mib`, `--max-age-days`). [Shared spaces](#shared-spaces) share this quota.
 
 ## What you need
 
 - A Linux machine that stays on, x86_64 or 64-bit ARM. A relay fits the smallest rented server. An anchor needs disk space for the whole vault.
 - TCP port 43823, reachable from your devices through a VPN or a forwarded port. You need no domain or certificate, because devices pin the server's certificate.
 - No TLS-terminating proxy in front of the server. Plain TCP forwarding is fine.
-- An open port in the machine's firewall, if it has one. Fedora and many servers turn one on. Run `sudo ufw allow 43823/tcp`, or `sudo firewall-cmd --permanent --add-port=43823/tcp && sudo firewall-cmd --reload`. Docker usually opens published ports by itself. `setup` prints the same reminder, and the app says so when it cannot reach the server.
+- An open port in the machine's firewall, if it has one. Run `sudo ufw allow 43823/tcp`, or `sudo firewall-cmd --permanent --add-port=43823/tcp && sudo firewall-cmd --reload`. Docker usually opens published ports by itself.
 - The same version as your app. Ganbaru updates itself, so let the server update too ([Updates](#updates)).
 
 Below, `<address>` is an address your devices can reach. You can replace `anchor` with `relay`. `ganbaru-server help` lists every command.
@@ -179,7 +178,7 @@ A NAS container screen needs the same settings: the image, the `anchor` or `rela
 **A VPN (safest, recommended).**
 
 - Put the server and every device on the same VPN. Use the server's VPN address as `<address>`. No port is open to the Internet.
-- [Tailscale](https://tailscale.com) is the easiest. [Headscale](https://headscale.net) (a self-hosted Tailscale server) and [NetBird](https://netbird.io) are fully open and self-hostable. Plain [WireGuard](https://www.wireguard.com) works too. All are fast.
+- [Tailscale](https://tailscale.com) is the easiest. [Headscale](https://headscale.net) and [NetBird](https://netbird.io) are fully open and self-hostable. Plain [WireGuard](https://www.wireguard.com) works too.
 - Phones need the VPN app on.
 - If the server has a firewall, allow the port on the VPN, for example `sudo ufw allow in on tailscale0 to any port 43823 proto tcp`.
 
@@ -203,7 +202,7 @@ A setup code works for 10 minutes and for one vault. Print a new one when it exp
 
 Every device then learns the server and dials it from any network.
 
-An anchor server takes the anchor role only when you add it. If a desktop later takes the anchor, or you kept the anchor on a desktop, the server keeps serving but cannot take the anchor back. To give it the anchor, remove the server and add it again on an empty data folder.
+An anchor server takes the anchor role only when you add it. If a desktop holds the anchor later, the server keeps serving but cannot take the anchor back. To give it the anchor, remove the server and add it again on an empty data folder.
 
 You cannot regenerate the recovery kit while a server is the anchor. Take the anchor to a desktop first.
 
@@ -211,16 +210,12 @@ You cannot regenerate the recovery kit while a server is the anchor. Take the an
 
 A relay can also hold person mailboxes. People who are never online together can then exchange contact requests, invitations, and acceptances. Mailboxes are on by default.
 
-- Each mailbox needs its own setup code from `relay setup`.
-- The exception: an admin of a space that the relay holds through a setup code can create a mailbox without a code. That admin signs the mailbox owner key, and the owner signs the creation. The mailbox counts against the same `--max-claims` limit as the spaces that vault added.
-- Each mailbox holds at most 128 sealed messages that the relay cannot read. It keeps each message for at most 9 days.
+- Each mailbox needs its own setup code from `relay setup`. An admin of a vault that the relay holds through a setup code can create one without a code, by signing the mailbox owner key. It counts against the vault's `--max-claims` limit.
+- Each mailbox holds at most 128 sealed messages that the relay cannot read, each for at most 9 days.
 - A relay holds 1024 mailboxes unless `--max-mailboxes` sets another number. `--max-mailboxes 0` turns them off, existing ones included.
-- A mailbox needs a relay. An anchor holds no mailboxes.
+- An anchor holds no mailboxes.
 
-To send and receive invitations, each person needs a mailbox. A desktop creates one under Settings > Contacts > Invitations:
-
-- On the vault's own relay, when the vault uses one and the desktop holds a vault admin key.
-- Elsewhere, from a relay setup code that differs from the vault's own server code.
+Each person needs a mailbox to send and receive invitations. A desktop creates one under Settings > Contacts > Invitations. It uses the vault's own relay when the desktop holds a vault admin key, or else a separate relay setup code.
 
 ## Shared spaces
 
@@ -229,18 +224,14 @@ An admin of a vault that was added with a setup code can add further spaces to t
 - An admin of the vault signs each claim, and so does an admin of the new space.
 - A vault adds at most 64 spaces unless `--max-claims` sets another number. `--max-claims 0` turns this off and keeps the spaces already added.
 - A space added this way cannot add other spaces.
-- A desktop whose vault is on a relay adds each shared space it anchors by itself. It does this when it founds the space, and also for spaces founded earlier. When the relay refuses or cannot be reached, the space stays direct and the desktop tries again later.
+- A desktop whose vault is on a relay adds each shared space it anchors by itself. When the relay refuses or cannot be reached, the space stays direct and the desktop tries again later.
 
-The vault and the spaces it added share one storage quota, split by a fixed line:
+While the vault has added at least one space, the vault keeps half of the quota, and its spaces share the other half. Neither half trims the other, so space members cannot push out personal data.
 
-- While the vault has added at least one space, the vault may hold half of the quota. The spaces it added share the other half.
-- Neither side trims the other. Every member of a shared space can fill it and must not push out personal data, and a full vault must still leave room for shared spaces.
 - Over its half, the vault loses its own oldest data.
-- Over their half, the added spaces lose the oldest data of whichever space holds the most.
-- Adding the first space lowers the vault's limit. The relay trims the vault to the new limit on the vault's next write or within 10 minutes.
+- Over their half, the spaces lose the oldest data of the largest space.
 - Removing the last space gives the vault the whole quota again.
-- Removing a space frees its place.
-- Removing the vault keeps the spaces it added, still under the same shared half. A removed vault whose spaces remain can be added again only with a setup code.
+- Removing the vault keeps its spaces under the same half. The vault can then come back only with a setup code.
 
 ## Removed devices
 
@@ -264,38 +255,31 @@ A relay also holds the sealed proposals of a shared space until the anchor reads
 
 - Any member deposits proposals. An admin key of the space reads and drops them.
 - Each admin key has a share of 64 proposals and 256 KiB. Past that share, its own oldest proposals go.
-- A deposit that no admin key signed counts against its source address, with the same share. All unsigned deposits together have a limit of 256 proposals and 1 MiB. Past that limit, the relay refuses a deposit.
-- Every member shares the credential, so the relay cannot tell apart members behind one address. One member with many addresses can fill the unsigned part for a time. That takes nothing from an admin key's share, the authorization records, or the storage quota.
-- Proposal bytes do not count in the space's stored bytes. The shares bound them instead.
-- The relay expires no proposal by age, because it cannot read the signed time. The anchor refuses a proposal older than 8 days.
-- The anchor drops what it read, whether or not it accepted it.
+- Unsigned deposits count against their source address, with the same share. Together they have a limit of 256 proposals and 1 MiB. Past that limit, the relay refuses a deposit.
+- One member with many addresses can fill the unsigned part for a time. That never takes from an admin key's share.
+- Proposals do not count against the storage quota or the authorization records.
+- The anchor refuses a proposal older than 8 days, and drops what it read.
 - A new key epoch empties the proposals.
 
 ## Log heads
 
-A device that joins a space asks the anchor for the current head of the space's authorization log. It asks through the proposals above.
+A device that joins a space asks the anchor for the current head of the space's authorization log, through a proposal. The anchor stores its signed and sealed answer on the relay, and any member fetches it.
 
-- The anchor signs the answer, seals it, and stores it on the relay with an admin key.
-- Any member fetches the answer by an opaque id.
 - A space keeps 64 answers. Past that, the oldest go.
-- A new key epoch, a wipe, or an epoch repair removes all answers.
-- A device whose answer is gone asks again.
+- A new key epoch, a wipe, or an epoch repair removes all answers. A device whose answer is gone asks again.
 
 ## Shared space checkpoints
 
 A relay can also hand a shared space's sealed checkpoint to a person who joins the space. The relay cannot read the checkpoint.
 
-- A device of the space uploads the checkpoint.
 - The relay gives it out once, to whoever presents the one-time secret from the invitation answer, then deletes it.
 - Each checkpoint lasts at most a day. Once opened, it must be read within 15 minutes.
 - A space holds at most 2 checkpoints. A relay holds 8 (1 GiB in total) unless `--max-checkpoints` sets another number. `--max-checkpoints 0` turns them off.
-- Opening a checkpoint spends its secret. A second read gets the same refusal as a wrong secret.
-- A relay at its connection limit refuses before it spends a secret.
-- The app fetches through a grant only when the joiner cannot reach the space's anchor directly, and only from a space that names a relay.
+- The app uses a checkpoint only when the joiner cannot reach the space's anchor directly.
 
 ## Adding a device through the server
 
-A new computer or phone can join through an anchor server without meeting another device. Examples are a work PC, or a device that replaces every lost device.
+A new computer or phone can join through an anchor server without meeting another device, for example after you lose every device.
 
 1. Run `anchor setup` on the server for a fresh code.
 2. On a new computer, switch the first launch title to **a server**. Or choose **Add device** in Settings > Sync, switch the dialog title to **a server**, and choose to enter its setup code.
@@ -307,10 +291,10 @@ A new computer or phone can join through an anchor server without meeting anothe
 - On a phone, the copy replaces the vault on the phone. The app backs up anything already added there first.
 - A phone cannot put its vault on an empty server yet. Add the server from a desktop first.
 - A device that joins this way is an admin of the vault.
-- If it is your only device besides the server, keep the recovery kit safe. You need the kit to recover through the server if you lose the device.
+- If it is your only device besides the server, keep the recovery kit safe. You need it to recover if you lose the device.
 - If the copy fails, repeat with a fresh code.
 
-The code alone is enough, because printing it takes a shell on the server, which can already read the vault. The new device opens the copy only when the vault's log adds this device's own keys. Until an enrolled device shares the person key with it, the new device cannot sign contact cards or requests.
+The code alone is enough, because printing it takes a shell on the server, which can already read the vault. The new device opens the copy only after the vault's log adds its own keys. Until an enrolled device shares the person key with it, the new device cannot sign contact cards or requests.
 
 ## Updates
 
@@ -324,7 +308,7 @@ When the server needs an update, the app shows these steps with the commands fil
 
 To choose when you update, use `:<version>` or `@sha256:<digest>` (from the release job summary) in place of `:latest`.
 
-- Each start upgrades the data folder in one transaction per step, so a failed upgrade leaves the folder as it was.
+- A failed upgrade leaves the data folder as it was.
 - After a newer version has run, an older one cannot use the folder.
 - Do not restore an old copy of an anchor's folder over one your devices used. The old copy signs with the same keys, and devices treat that as a fork.
 - To recover from a bad release, update to the fixed one.
@@ -359,7 +343,7 @@ An anchor's vault also lives on your devices. To make a file that restores on an
 
 A copy of the data folder is not a backup for another machine. Copy the folder only to move the server, and never run both copies.
 
-An activated anchor whose vault database is missing or empty refuses to sync or back up. It does not start an empty vault. Move the data folder aside, and set the server up again from an enrolled desktop.
+An activated anchor whose vault database is missing or empty refuses to sync or back up, and never starts an empty vault. Move the data folder aside, and set the server up again from an enrolled desktop.
 
 A relay holds only copies of what your devices hold. If you lose its folder, run a fresh relay, remove the old one in Settings, and add the new one.
 

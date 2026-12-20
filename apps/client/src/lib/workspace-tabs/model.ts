@@ -694,6 +694,17 @@ export function editWorkspaceTabGroup(
 }
 
 /**
+ * Show the nearest tab outside a group while the group is pulled out of the strip or collapses, passing over collapsed
+ * groups. The state stays the same when the group does not hold the active tab or no such tab exists.
+ */
+export function showWorkspaceTabOutsideGroup(state: WorkspaceTabsState, groupId: string): WorkspaceTabsState {
+  const memberIds = workspaceTabGroupTabIds(state, groupId);
+  if (!memberIds.includes(state.activeTabId)) return state;
+  const shown = nearestTabId(expandedWorkspaceTabs(state), state, memberIds);
+  return shown ? activateWorkspaceTab(state, shown) : state;
+}
+
+/**
  * Collapse a group to its label, or expand it. Collapsing the active tab's group shows the nearest tab outside it
  * first, passing over collapsed groups, and leaves the state unchanged when there is none.
  */
@@ -704,13 +715,8 @@ export function setWorkspaceTabGroupCollapsed(
 ): WorkspaceTabsState {
   const group = state.groups.find((candidate) => candidate.id === groupId);
   if (!group || group.collapsed === collapsed) return state;
-  let activeTabId = state.activeTabId;
-  const memberIds = workspaceTabGroupTabIds(state, groupId);
-  if (collapsed && memberIds.includes(activeTabId)) {
-    const shown = nearestTabId(expandedWorkspaceTabs(state), state, memberIds);
-    if (!shown) return state;
-    activeTabId = shown;
-  }
+  const { activeTabId } = collapsed ? showWorkspaceTabOutsideGroup(state, groupId) : state;
+  if (collapsed && workspaceTabGroupTabIds(state, groupId).includes(activeTabId)) return state;
   const groups = state.groups.map((candidate) => (candidate === group ? { ...group, collapsed } : candidate));
   return { ...state, activeTabId, groups };
 }

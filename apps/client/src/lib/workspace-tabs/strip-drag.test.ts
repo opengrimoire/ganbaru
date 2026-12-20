@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  groupStripPlace,
   tabDragLeftBar,
   tabDragPassedTrack,
   tabStripPlace,
@@ -17,17 +18,53 @@ function slots(...ids: string[]): TabStripSlot[] {
   return ids.map((id, index) => ({ id, left: 10 + index * (WIDTH + GAP), width: WIDTH }));
 }
 
+const LABEL = 40;
+
+function unit(id: string, overrides: Partial<TabStripUnit> = {}): TabStripUnit {
+  return { tabIds: [id], width: WIDTH, groupId: null, label: null, pinned: false, joined: false, ...overrides };
+}
+
+function label(tabIds: string[], collapsed = false): TabStripUnit {
+  return unit("", { tabIds, width: LABEL, groupId: "g", label: collapsed ? "collapsed" : "expanded" });
+}
+
+describe("group strip place", () => {
+  const place = (units: readonly TabStripUnit[], left: number) => groupStripPlace(units, "own", left, GAP);
+
+  it("takes the nearest gap and keeps its own group", () => {
+    const units = [unit("a"), unit("b")];
+    expect(place(units, 50)).toEqual({ anchorIds: ["a"], placement: "before", pinned: false, groupId: "own" });
+    expect(place(units, 52)).toEqual({ anchorIds: ["b"], placement: "before", pinned: false, groupId: "own" });
+    expect(place(units, 5_000)).toEqual({ anchorIds: ["b"], placement: "after", pinned: false, groupId: "own" });
+  });
+
+  it("passes another group whole, keeping its own group right before and after it", () => {
+    const units = [label(["a", "b"]), unit("a", { groupId: "g" }), unit("b", { groupId: "g" }), unit("c")];
+    const width = LABEL + 2 * WIDTH + 3 * GAP;
+    expect(place(units, width / 2 - 1)).toMatchObject({ anchorIds: ["a", "b"], placement: "before", groupId: "own" });
+    expect(place(units, width / 2 + 1)).toMatchObject({ anchorIds: ["c"], placement: "before", groupId: "own" });
+    expect(place(units.slice(0, 3), width)).toMatchObject({ anchorIds: ["b"], placement: "after", groupId: "own" });
+  });
+
+  it("passes a collapsed group by its label", () => {
+    const units = [label(["a", "b"], true), unit("c")];
+    expect(place(units, 0)).toMatchObject({ anchorIds: ["a", "b"], placement: "before" });
+    expect(place(units, LABEL)).toMatchObject({ anchorIds: ["c"], placement: "before" });
+  });
+
+  it("stays after the pinned tabs and out of a split", () => {
+    const units = [unit("p", { pinned: true }), unit("q", { pinned: true }), unit("a"), unit("b", { joined: true })];
+    expect(place(units, -100)).toMatchObject({ anchorIds: ["a"], placement: "before", pinned: false });
+    expect(place(units, 3 * (WIDTH + GAP) + 10)).toMatchObject({ anchorIds: ["b"], placement: "after" });
+    expect(place(units.slice(0, 2), 0)).toMatchObject({ anchorIds: ["q"], placement: "after", pinned: false });
+  });
+
+  it("has no place in an empty strip", () => {
+    expect(place([], 10)).toBeNull();
+  });
+});
+
 describe("tab strip place", () => {
-  const LABEL = 40;
-
-  function unit(id: string, overrides: Partial<TabStripUnit> = {}): TabStripUnit {
-    return { tabIds: [id], width: WIDTH, groupId: null, label: null, pinned: false, joined: false, ...overrides };
-  }
-
-  function label(tabIds: string[], collapsed = false): TabStripUnit {
-    return unit("", { tabIds, width: LABEL, groupId: "g", label: collapsed ? "collapsed" : "expanded" });
-  }
-
   function dragged(left: number, overrides: Partial<DraggedTabUnit> = {}): DraggedTabUnit {
     return { left, width: WIDTH, lead: 0, groupId: null, carriedGroupId: null, pinned: false, ...overrides };
   }

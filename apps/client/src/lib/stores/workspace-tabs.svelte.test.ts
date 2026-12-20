@@ -596,9 +596,28 @@ describe("tab menu actions", () => {
     expect(tabs.tabs).toHaveLength(2);
 
     await tabs.detachGroup(groupId);
-    expect(windows.reopen).toHaveBeenLastCalledWith("tab-window-new", { focus: true });
+    expect(windows.reopen).toHaveBeenLastCalledWith("tab-window-new", { focus: true, position: null });
     expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id]);
     expect(tabs.groups).toHaveLength(0);
+  });
+
+  it("opens a dragged group's window where it was dropped, showing the tab that was shown before the drag", async () => {
+    const { tabs, windows } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    tabs.newTab("end");
+    const third = tabs.activeTab;
+    const groupId = tabs.createGroup([second.id, third.id]);
+    if (!groupId || !windows) throw new Error("expected a group and windows");
+
+    tabs.showOutsideGroup(groupId);
+    expect(tabs.activeTabId).toBe(first.id);
+
+    const position = { x: 40, y: 60 };
+    await tabs.detachGroup(groupId, { position, shownTabId: third.id });
+    expect(windows.reopen).toHaveBeenLastCalledWith("tab-window-new", { focus: true, position });
+    const saved = Object.entries(localStorage).find(([key]) => key.endsWith(`:${VAULT_ID}:tab-window-new`))?.[1] as string;
+    expect(JSON.parse(saved)).toMatchObject({ activeTabId: third.id, groups: [{ id: groupId }] });
+    expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id]);
   });
 
   it("cannot move a group that holds every tab of its window", async () => {

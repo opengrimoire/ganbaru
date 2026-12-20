@@ -103,6 +103,36 @@ export function tabStripPlace(
 }
 
 /**
+ * Where the group `groupId` dragged along the strip lands, with its left edge at `left`. `units` leave out the group's
+ * own label and tabs. Like a tab, it takes the nearest place, but never one among the pinned tabs, inside another
+ * group, or between the tabs of a split. Returns null when the strip has no other tab.
+ */
+export function groupStripPlace(
+  units: readonly TabStripUnit[],
+  groupId: string,
+  left: number,
+  gap: number,
+): WorkspaceTabsPlace | null {
+  let index = units.length;
+  let nearest = Number.POSITIVE_INFINITY;
+  let gapLeft = 0;
+  for (let at = 0; at <= units.length; at += 1) {
+    const after = units[at];
+    const open = !after || (!after.pinned && !after.joined && (after.label !== null || after.groupId === null));
+    const distance = Math.abs(left - gapLeft);
+    if (open && distance < nearest) {
+      index = at;
+      nearest = distance;
+    }
+    gapLeft += (after?.width ?? 0) + gap;
+  }
+  const after = units[index];
+  if (after) return { anchorIds: after.tabIds, placement: "before", pinned: false, groupId };
+  const before = units[index - 1];
+  return before ? { anchorIds: before.tabIds, placement: "after", pinned: false, groupId } : null;
+}
+
+/**
  * Whether a tab dragged to `y` has been pulled far enough off its bar to leave the window, as when a browser
  * tab is dragged down from its strip. `margin` is how far past the bar the pointer may stray while reordering.
  */

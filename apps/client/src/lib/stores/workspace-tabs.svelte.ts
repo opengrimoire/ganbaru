@@ -49,6 +49,7 @@ import {
   setWorkspaceTabGroupCollapsed,
   secondaryScopeTabId,
   showWorkspaceTabNeighbor,
+  showWorkspaceTabOutsideGroup,
   splitWorkspaceTabs,
   swapWorkspaceSplit,
   takeWorkspaceTab,
@@ -891,6 +892,13 @@ function showNeighborOf(id: string): void {
   commitState(showWorkspaceTabNeighbor(recorded, id));
 }
 
+/** Show the nearest tab outside a group while the group is dragged out of the strip. */
+function showOutsideGroup(groupId: string): void {
+  if (!connection) return;
+  const recorded = recordShownTabs();
+  commitState(showWorkspaceTabOutsideGroup(recorded, groupId));
+}
+
 export interface OpenWorkspaceLocationOptions {
   /** Leave the current tab in front. */
   background?: boolean;
@@ -997,10 +1005,14 @@ function canDetachGroup(groupId: string): boolean {
 }
 
 /**
- * Move a group, with its name, color, and splits, into a new window. The new window loads the group as the tabs it
- * saved, and they leave this one once it is open.
+ * Move a group, with its name, color, and splits, into a new window, opening it at `position` when given. The new
+ * window loads the group as the tabs it saved, showing `shownTabId`, or the tab shown here when the group holds it. The
+ * tabs leave this window once that one is open.
  */
-async function detachGroup(groupId: string): Promise<void> {
+async function detachGroup(
+  groupId: string,
+  { position = null, shownTabId = null }: { position?: ScreenPoint | null; shownTabId?: string | null } = {},
+): Promise<void> {
   const host = connection;
   const windows = host?.windows;
   const vaultId = storageVaultId;
@@ -1009,13 +1021,17 @@ async function detachGroup(groupId: string): Promise<void> {
   for (const id of ids) departingTabIds.add(id);
   try {
     if (!(await saveBeforeDeparture(host))) return;
-    const moved = workspaceTabGroupWindowState(recordShownTabs(), groupId);
+    const recorded = recordShownTabs();
+    const moved = workspaceTabGroupWindowState(
+      shownTabId && ids.includes(shownTabId) ? { ...recorded, activeTabId: shownTabId } : recorded,
+      groupId,
+    );
     if (!moved) return;
     const label = windows.createLabel();
     const key = `${STORAGE_PREFIX}:${vaultId}:${label}`;
     localStorage.setItem(key, serializeWorkspaceTabsState(moved));
     try {
-      await windows.reopen(label, { focus: true });
+      await windows.reopen(label, { focus: true, position });
     } catch (error) {
       forgetKey(key);
       throw error;
@@ -1366,6 +1382,7 @@ export function getWorkspaceTabs() {
       closeMany(workspaceTabGroupTabIds(tabsState, groupId));
     },
     showNeighborOf,
+    showOutsideGroup,
     openLocation,
     close,
     reopen,

@@ -16,6 +16,7 @@
   import X from "@lucide/svelte/icons/x";
   import { getEventColor } from "$lib/calendar/utils";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { TAB_AVATAR_SIZE } from "$lib/icon-sizing";
   import { formatShortcut } from "$lib/keyboard-shortcuts";
   import { getPreferences } from "$lib/stores/preferences.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
@@ -918,7 +919,7 @@
 />
 
 {#snippet tabFace(tab: WorkspaceTab, iconOnly: boolean)}
-  <WorkspaceTabIcon {tab} class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
+  <WorkspaceTabIcon {tab} class="shrink-0" size={ICON_SIZE} avatarSize={TAB_AVATAR_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
   {#if !iconOnly}
     <span class="titlebar-tab-label min-w-0 flex-1 truncate text-start">
       {workspaceTabLabel(tab, t)}

@@ -194,6 +194,22 @@ fn a_channel_is_found_with_or_without_its_mark() {
 }
 
 #[test]
+fn a_word_with_a_typo_finds_places_only_when_no_title_contains_it() {
+    let (client, mut notes) = sample();
+    notes
+        .pages
+        .push(page("n-sprint", "p2", None, None, "Sprint"));
+    let index = NavigationIndex::build(&client, &notes, &[]);
+    let found = find(&index, "plannign");
+    assert_eq!(found.key, "channel:c1");
+    assert_eq!(found.highlights, vec![[1, 9]]);
+    assert_eq!(keys(&index, "cafe lanuch"), vec!["page:n1"]);
+    assert_eq!(keys(&index, "spring"), vec!["page:n1"]);
+    assert_eq!(keys(&index, "sprimt")[0], "page:n-sprint");
+    assert!(keys(&index, "cafe garden").is_empty());
+}
+
+#[test]
 fn naming_a_project_lists_its_views_first_and_never_the_project() {
     let found = keys(&index(&[]), "launch");
     assert!(

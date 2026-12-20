@@ -3,6 +3,9 @@
 //! A token can match as a prefix of the whole text, as a substring that starts a word, as a substring inside a word,
 //! or as an ordered subsequence whose first character starts a word. Each kind scores lower than the one before, and a
 //! subsequence scores higher when its characters run together or start words.
+//!
+//! A token can also match the start of a word with a typo or two. The caller asks for that only when no text contains
+//! the token, so a correct word never brings look-alikes.
 
 use crate::fold::FoldedText;
 
@@ -15,6 +18,16 @@ const INNER_SUBSTRING_SCORE: f64 = 0.55;
 /// Lowest score of a subsequence match; its runs and word starts add up to [`SUBSEQUENCE_SPREAD`] more.
 const SUBSEQUENCE_BASE_SCORE: f64 = 0.2;
 const SUBSEQUENCE_SPREAD: f64 = 0.25;
+/// Score of a whole word typed with one typo; each further typo takes [`TYPO_PENALTY`] off.
+const TYPO_WORD_SCORE: f64 = 0.5;
+/// Score of the start of a word typed with one typo.
+const TYPO_PREFIX_SCORE: f64 = 0.4;
+const TYPO_PENALTY: f64 = 0.1;
+/// Shortest tokens that may hold one typo and two, as established search engines set them.
+const MIN_ONE_TYPO_CHARS: usize = 4;
+const MIN_TWO_TYPO_CHARS: usize = 8;
+/// Longest token checked for typos, so pasted text stays cheap to search.
+const MAX_TYPO_TOKEN_CHARS: usize = 32;
 /// Shortest token matched inside a word or as a subsequence; shorter tokens only match where words start.
 const MIN_LOOSE_TOKEN_CHARS: usize = 2;
 const MIN_SUBSEQUENCE_TOKEN_CHARS: usize = 3;
@@ -28,6 +41,119 @@ const MAX_SUBSEQUENCE_STARTS: usize = 8;
 pub struct TokenMatch {
     pub score: f64,
     pub positions: Vec<usize>,
+}
+
+impl TokenMatch {
+    /// Whether the text contains the token as typed.
+    pub fn is_contained(&self) -> bool {
+        self.score >= INNER_SUBSTRING_SCORE
+    }
+}
+
+/// A query token with how many typos it may hold.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueryToken {
+    pub chars: Vec<char>,
+    typos: usize,
+}
+
+impl QueryToken {
+    /// A token that matches only as typed.
+    pub fn exact(chars: Vec<char>) -> Self {
+        Self { chars, typos: 0 }
+    }
+
+    /// The same token with the typos its length allows, or `None` when it allows none. A token with a digit allows
+    /// none, because another number is another thing.
+    pub fn with_typos(&self) -> Option<Self> {
+        if self.chars.len() > MAX_TYPO_TOKEN_CHARS
+            || self.chars.iter().any(|value| value.is_numeric())
+        {
+            return None;
+        }
+        let letters = self
+            .chars
+            .iter()
+            .filter(|value| value.is_alphabetic())
+            .count();
+        let typos = match letters {
+            MIN_TWO_TYPO_CHARS.. => 2,
+            MIN_ONE_TYPO_CHARS.. => 1,
+            _ => return None,
+        };
+        Some(Self {
+            chars: self.chars.clone(),
+            typos,
+        })
+    }
+
+    /// Find the best match in `text`, or `None` when it does not match.
+    pub fn find(&self, text: &FoldedText) -> Option<TokenMatch> {
+        let typed = match_token(&self.chars, text);
+        if self.typos == 0 {
+            return typed;
+        }
+        let corrected = match_with_typos(&self.chars, text, self.typos);
+        [typed, corrected]
+            .into_iter()
+            .flatten()
+            .max_by(|left, right| left.score.total_cmp(&right.score))
+    }
+}
+
+/// Find the word of `text` that starts most like `token`, within `max_typos`. A typo is a wrong, missing, extra, or
+/// swapped letter; the first letter must be right, which keeps look-alikes out.
+fn match_with_typos(token: &[char], text: &FoldedText, max_typos: usize) -> Option<TokenMatch> {
+    let haystack = text.chars();
+    let mut best: Option<(usize, usize, f64)> = None;
+    for start in (0..haystack.len())
+        .filter(|&index| text.is_word_start(index) && Some(&haystack[index]) == token.first())
+    {
+        let end = haystack.len().min(start + token.len() + max_typos);
+        for (length, typos) in prefix_typos(token, &haystack[start..end])
+            .into_iter()
+            .enumerate()
+            .skip(1)
+        {
+            if typos > max_typos || !haystack[start + length - 1].is_alphanumeric() {
+                continue;
+            }
+            let whole_word = haystack
+                .get(start + length)
+                .is_none_or(|next| !next.is_alphanumeric());
+            let base = if whole_word {
+                TYPO_WORD_SCORE
+            } else {
+                TYPO_PREFIX_SCORE
+            };
+            let score = base - TYPO_PENALTY * typos.saturating_sub(1) as f64;
+            if best.is_none_or(|(_, _, current)| score > current) {
+                best = Some((start, length, score));
+            }
+        }
+    }
+    best.map(|(start, length, score)| contiguous(start, length, score))
+}
+
+/// How many typos turn `token` into each prefix of `text`, indexed by the prefix length (optimal string alignment).
+fn prefix_typos(token: &[char], text: &[char]) -> Vec<usize> {
+    let mut before: Vec<usize> = Vec::new();
+    let mut previous: Vec<usize> = (0..=text.len()).collect();
+    for (row, &typed) in token.iter().enumerate() {
+        let mut current = Vec::with_capacity(previous.len());
+        current.push(row + 1);
+        for (column, &wanted) in text.iter().enumerate() {
+            let mut typos = (previous[column] + usize::from(typed != wanted))
+                .min(previous[column + 1] + 1)
+                .min(current[column] + 1);
+            if row > 0 && column > 0 && typed == text[column - 1] && token[row - 1] == wanted {
+                typos = typos.min(before[column - 1] + 1);
+            }
+            current.push(typos);
+        }
+        before = std::mem::replace(&mut previous, current);
+    }
+    previous
 }
 
 /// Find the best match of `token` in `text`, or `None` when it does not match.
@@ -187,6 +313,44 @@ mod tests {
         let initials = score("wpn", "Weekly plan notes").unwrap();
         let scattered = score("wkn", "Weekly plan notes").unwrap();
         assert!(initials > scattered);
+    }
+
+    fn corrected(query: &str, text: &str) -> Option<TokenMatch> {
+        QueryToken::exact(fold_tokens(query, 64, 1).remove(0))
+            .with_typos()?
+            .find(&FoldedText::new(text, 512))
+    }
+
+    #[test]
+    fn a_wrong_missing_extra_or_swapped_letter_still_matches() {
+        for query in ["meetign", "meeeting", "meetimg", "meting", "meetig"] {
+            assert!(corrected(query, "Weekly meeting").is_some(), "{query}");
+        }
+        assert_eq!(
+            corrected("chta", "The chat room").unwrap().positions,
+            vec![4, 5, 6, 7]
+        );
+        assert!(corrected("#planing", "#planning").is_some());
+        assert!(corrected("standup", "Stand up").is_some());
+    }
+
+    #[test]
+    fn typos_stay_below_what_the_text_contains_and_prefer_whole_words() {
+        let word = corrected("chta", "Chat").unwrap();
+        let start = corrected("chta", "Champion").unwrap();
+        assert!(word.score > start.score);
+        assert!(!word.is_contained());
+        assert!(corrected("chat", "Chat").unwrap().is_contained());
+        let twice = corrected("intervwei", "Interview").unwrap();
+        assert!(twice.score < word.score);
+    }
+
+    #[test]
+    fn short_words_numbers_and_first_letters_allow_no_typos() {
+        assert!(corrected("pln", "Plum").is_none());
+        assert!(corrected("2025", "2026").is_none());
+        assert!(corrected("neeting", "Meeting").is_none());
+        assert!(corrected("mxxting", "Meeting").is_none());
     }
 
     #[test]

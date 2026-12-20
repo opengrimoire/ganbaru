@@ -4,10 +4,10 @@
 //! projects, folders, and the pages above a subpage form each result's route, and a query may name a result through
 //! its route as well as its title. Ranking adds four signals: how well the query matches the title and the route, how
 //! often and how recently the place was used (frecency), what the person picked before for the same typed text, and
-//! small priors by kind. Archived or inactive places and deeply nested ones rank a little lower.
+//! small priors by kind. A word of the query that no place contains may match with a typo instead. Archived or inactive places and deeply nested ones rank a little lower.
 
 use crate::fold::{FoldedText, fold_tokens};
-use crate::matcher::match_token;
+use crate::matcher::QueryToken;
 use crate::places::{ClientPlace, ContentView, NotesPlaces, PlaceKey, PlaceKind, PlaceWeight};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -341,7 +341,11 @@ impl NavigationIndex {
                 .filter(|entry| entry.weight.is_finite() && entry.weight > 0.0)
                 .map(|entry| (entry.key.as_str(), entry.weight))
                 .collect();
-            self.matches(&tokens, &boosts, limit)
+            let (tokens, title_scores): (Vec<QueryToken>, Vec<_>) = tokens
+                .into_iter()
+                .map(|token| self.score_titles(token))
+                .unzip();
+            self.matches(&tokens, &title_scores, &boosts, limit)
                 .into_iter()
                 .map(|position| {
                     let hits = self.token_hits(position, &tokens);
@@ -370,25 +374,42 @@ impl NavigationIndex {
             .collect()
     }
 
+    /// Score a token against every title, allowing typos when no title contains it.
+    fn score_titles(&self, chars: Vec<char>) -> (QueryToken, Vec<Option<f64>>) {
+        let token = QueryToken::exact(chars);
+        let mut contained = false;
+        let scores = self
+            .places
+            .iter()
+            .map(|place| {
+                let found = token.find(&place.folded)?;
+                contained |= found.is_contained();
+                Some(found.score)
+            })
+            .collect();
+        let corrected = if contained { None } else { token.with_typos() };
+        let Some(token) = corrected else {
+            return (token, scores);
+        };
+        let scores = self
+            .places
+            .iter()
+            .map(|place| token.find(&place.folded).map(|found| found.score))
+            .collect();
+        (token, scores)
+    }
+
     fn matches(
         &self,
-        tokens: &[Vec<char>],
+        tokens: &[QueryToken],
+        title_scores: &[Vec<Option<f64>>],
         boosts: &HashMap<&str, f64>,
         limit: usize,
     ) -> Vec<usize> {
-        let title_scores: Vec<Vec<Option<f64>>> = tokens
-            .iter()
-            .map(|token| {
-                self.places
-                    .iter()
-                    .map(|place| match_token(token, &place.folded).map(|found| found.score))
-                    .collect()
-            })
-            .collect();
         let phrase: Vec<char> = join_tokens(tokens);
         let mut scored: Vec<(usize, f64)> = Vec::new();
         for (position, place) in self.destinations() {
-            let Some(relevance) = self.relevance(position, &title_scores) else {
+            let Some(relevance) = self.relevance(position, title_scores) else {
                 continue;
             };
             let mut rank = relevance * RELEVANCE_WEIGHT;
@@ -447,11 +468,11 @@ impl NavigationIndex {
     }
 
     /// Where each token matched: the title when it can, otherwise the nearest route place that scores best.
-    fn token_hits(&self, position: usize, tokens: &[Vec<char>]) -> Vec<Option<TokenHit>> {
+    fn token_hits(&self, position: usize, tokens: &[QueryToken]) -> Vec<Option<TokenHit>> {
         tokens
             .iter()
             .map(|token| {
-                if let Some(found) = match_token(token, &self.places[position].folded) {
+                if let Some(found) = token.find(&self.places[position].folded) {
                     return Some(TokenHit {
                         place: position,
                         score: found.score,
@@ -460,10 +481,12 @@ impl NavigationIndex {
                 self.ancestors(position)
                     .enumerate()
                     .filter_map(|(distance, ancestor)| {
-                        match_token(token, &self.places[ancestor].folded).map(|found| TokenHit {
-                            place: ancestor,
-                            score: found.score - ROUTE_DISTANCE_PENALTY * distance as f64,
-                        })
+                        token
+                            .find(&self.places[ancestor].folded)
+                            .map(|found| TokenHit {
+                                place: ancestor,
+                                score: found.score - ROUTE_DISTANCE_PENALTY * distance as f64,
+                            })
                     })
                     .max_by(|left, right| left.score.total_cmp(&right.score))
             })
@@ -473,7 +496,7 @@ impl NavigationIndex {
     /// The folded positions each place matched, keyed by place.
     fn hit_positions(
         &self,
-        tokens: &[Vec<char>],
+        tokens: &[QueryToken],
         hits: &[Option<TokenHit>],
     ) -> Vec<(usize, Vec<usize>)> {
         let mut positions: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -481,7 +504,7 @@ impl NavigationIndex {
             let Some(hit) = hit else {
                 continue;
             };
-            let Some(found) = match_token(token, &self.places[hit.place].folded) else {
+            let Some(found) = token.find(&self.places[hit.place].folded) else {
                 continue;
             };
             match positions.iter_mut().find(|(place, _)| *place == hit.place) {
@@ -544,13 +567,13 @@ impl NavigationIndex {
     }
 }
 
-fn join_tokens(tokens: &[Vec<char>]) -> Vec<char> {
+fn join_tokens(tokens: &[QueryToken]) -> Vec<char> {
     let mut phrase = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 {
             phrase.push(' ');
         }
-        phrase.extend_from_slice(token);
+        phrase.extend_from_slice(&token.chars);
     }
     phrase
 }

@@ -6,6 +6,10 @@ import { activeVaultIdentity, onActiveVaultIdentityChange } from "$lib/vault/act
 import { reportNotesHeldEditFailure } from "$lib/stores/notes/held-edit-notice.svelte";
 import type {
   ScreenPoint,
+  TabGroupClaim,
+  TabGroupDragStarted,
+  TabGroupRelease,
+  TabGroupTransfer,
   TabDragGrab,
   TabDragOutcome,
   TabWindowClaim,
@@ -17,7 +21,9 @@ import type {
 import {
   activateWorkspaceTab,
   activeWorkspaceTab,
+  adoptWorkspaceTabGroup,
   canAddWorkspaceTab,
+  canAddWorkspaceTabs,
   closeWorkspaceTab,
   closeWorkspaceTabs,
   closeWorkspaceTabsToNewTab,
@@ -127,6 +133,28 @@ export interface WorkspaceTabsConnection {
 
 export type WorkspaceTabDetachBlock = "unsupported" | "last-tab";
 
+/** Another window's dragged group: passing over, or dropped at a place here and on its way. */
+export type VisitingGroup =
+  | { phase: "dragged"; drag: TabGroupDragStarted }
+  | { phase: "dropped"; drag: TabGroupDragStarted; place: WorkspaceTabsPlace };
+
+/**
+ * A group this window drags. Tabs that another window took before the drag ends are `moved` and leave the strip when
+ * it ends, since the drag needs its label in the page until then.
+ */
+interface OwnGroupDrag {
+  groupId: string;
+  shownTabId: string | null;
+  state: { phase: "dragging" } | { phase: "moved"; tabIds: readonly string[] } | { phase: "ended" };
+}
+
+/** A group another window asked for, until that window has it or fails to take it. */
+interface GroupHandoff {
+  groupId: string;
+  settled: Promise<void>;
+  settle(): void;
+}
+
 export type { LiveTabDrag } from "$lib/workspace-tabs/drag-state";
 
 /** How a tab drag ended, as each window hears of it once. */
@@ -198,6 +226,10 @@ const requestedTabIds = new Set<string>();
 let dragState = $state.raw<TabDragState>(IDLE_TAB_DRAG);
 /** The drawn drag alone, so its readers wake only when it changes, not on every claim. */
 const liveDrag = $derived(dragState.live);
+let visitingGroup = $state.raw<VisitingGroup | null>(null);
+let visitingGroupTimer: ReturnType<typeof setTimeout> | null = null;
+let ownGroupDrag: OwnGroupDrag | null = null;
+let groupHandoff: GroupHandoff | null = null;
 let arrivalTimer: ReturnType<typeof setTimeout> | null = null;
 /** What this window does when a drag ends elsewhere. */
 let dragEndListener: ((end: TabDragEnd) => void) | null = null;
@@ -544,6 +576,67 @@ function releaseTab(tabId: string, vaultId: string): void {
   }
 }
 
+/** Replace or forget the group another window drags, with any wait for its arrival. */
+function setVisitingGroup(next: VisitingGroup | null): void {
+  if (visitingGroupTimer !== null) clearTimeout(visitingGroupTimer);
+  visitingGroupTimer = null;
+  visitingGroup = next;
+}
+
+/**
+ * Adopt a whole group another window offers, where it was dropped, then tell that window to drop its copy. Without
+ * room for every tab the group stays where it is. A group this window already holds is only confirmed.
+ */
+function adoptGroupTransfer({ sourceLabel, vaultId, moved }: TabGroupTransfer): void {
+  const windows = connection?.windows;
+  const group = moved.groups[0];
+  if (!windows || !group || vaultId !== storageVaultId) return;
+  const visiting = visitingGroup?.drag.group.id === group.id ? visitingGroup : null;
+  const ids = moved.tabs.map((tab) => tab.id);
+  if (!ids.every(holds)) {
+    const place = visiting?.phase === "dropped"
+      ? visiting.place
+      : { anchorIds: [], placement: "after" as const, pinned: false, groupId: group.id };
+    const next = adoptWorkspaceTabGroup(tabsState, moved, place, visiting?.drag.group.collapsed ?? false);
+    if (next === tabsState) {
+      if (visiting) setVisitingGroup(null);
+      return;
+    }
+    for (const id of ids) departedTabIds.delete(id);
+    commitState(next);
+  }
+  if (visiting) setVisitingGroup(null);
+  void windows.releaseGroup(sourceLabel, vaultId, group.id, ids).catch((error: unknown) => {
+    console.error("Failed to confirm a moved tab group:", error);
+  });
+}
+
+/** Take tabs that now live in another window out of this one. Returns whether any tab remains here. */
+function removeDeparted(ids: readonly string[]): boolean {
+  let next: WorkspaceTabsState | null = recordShownTabs();
+  for (const id of ids) {
+    departedTabIds.add(id);
+    next = next && takeWorkspaceTab(next, id);
+  }
+  if (next) commitState(next);
+  return next !== null;
+}
+
+/** Drop a group that now lives in another window, once its drag ended, closing this window when nothing else is in it. */
+function releaseGroup({ groupId, vaultId, tabIds }: TabGroupRelease): void {
+  if (vaultId !== storageVaultId) return;
+  const ids = tabIds.filter(holds);
+  if (ids.length > 0) {
+    if (ownGroupDrag?.groupId === groupId && ownGroupDrag.state.phase === "dragging") {
+      for (const id of ids) departedTabIds.add(id);
+      ownGroupDrag = { ...ownGroupDrag, state: { phase: "moved", tabIds: ids } };
+    } else if (!removeDeparted(ids)) {
+      connection?.requestWindowClose();
+    }
+  }
+  if (groupHandoff?.groupId === groupId) groupHandoff.settle();
+}
+
 /**
  * Take over the tabs another window saved, forgetting them there. The host window does this at launch when
  * it saved no tabs of its own, because it was hidden when the app quit, so the app reopens as it was left.
@@ -614,6 +707,20 @@ function connectWindows(host: WorkspaceTabsConnection): () => void {
     dragEnded: (ended) => {
       if (ended.vaultId === storageVaultId) concludeDrag(ended);
     },
+    groupDragStarted: (started) => {
+      if (started.vaultId === storageVaultId) setVisitingGroup({ phase: "dragged", drag: started });
+    },
+    groupDragEnded: (ended) => {
+      // A group dropped here keeps its place until it arrives.
+      if (visitingGroup?.phase === "dragged" && visitingGroup.drag.group.id === ended.groupId) setVisitingGroup(null);
+    },
+    groupClaim: (request) => {
+      void offerClaimedGroup(request).catch((error: unknown) => {
+        console.error("Failed to move a dragged tab group:", error);
+      });
+    },
+    groupTransfer: adoptGroupTransfer,
+    groupRelease: releaseGroup,
     raised: reviveHostWindow,
   });
   return () => {
@@ -1021,11 +1128,7 @@ async function detachGroup(
   for (const id of ids) departingTabIds.add(id);
   try {
     if (!(await saveBeforeDeparture(host))) return;
-    const recorded = recordShownTabs();
-    const moved = workspaceTabGroupWindowState(
-      shownTabId && ids.includes(shownTabId) ? { ...recorded, activeTabId: shownTabId } : recorded,
-      groupId,
-    );
+    const moved = movedGroupState(groupId, shownTabId);
     if (!moved) return;
     const label = windows.createLabel();
     const key = `${STORAGE_PREFIX}:${vaultId}:${label}`;
@@ -1036,16 +1139,107 @@ async function detachGroup(
       forgetKey(key);
       throw error;
     }
-    let next: WorkspaceTabsState | null = recordShownTabs();
-    for (const tab of moved.tabs) {
-      departedTabIds.add(tab.id);
-      next = next && takeWorkspaceTab(next, tab.id);
-    }
-    if (next) commitState(next);
-    else host.requestWindowClose();
+    if (!removeDeparted(moved.tabs.map((tab) => tab.id))) host.requestWindowClose();
   } finally {
     for (const id of ids) departingTabIds.delete(id);
   }
+}
+
+/** A group with its live locations as another window takes it over, showing `shownTabId` when the group holds it. */
+function movedGroupState(groupId: string, shownTabId: string | null): WorkspaceTabsState | null {
+  const recorded = recordShownTabs();
+  const shown = shownTabId !== null && workspaceTabGroupTabIds(recorded, groupId).includes(shownTabId);
+  return workspaceTabGroupWindowState(shown ? { ...recorded, activeTabId: shownTabId } : recorded, groupId);
+}
+
+/**
+ * Start dragging a group by its label, held at `grab`, telling the other windows so they can draw it and take its
+ * drop. `shownTabId` is the group's tab on screen, which shows again wherever the group lands.
+ */
+function beginGroupDrag(groupId: string, grab: TabDragGrab, shownTabId: string | null): void {
+  const windows = connection?.windows;
+  const vaultId = storageVaultId;
+  const group = tabsState.groups.find((candidate) => candidate.id === groupId);
+  if (!windows || !vaultId || !group) return;
+  ownGroupDrag = { groupId, shownTabId, state: { phase: "dragging" } };
+  void connection?.flushPendingEdits?.().catch((error: unknown) => {
+    if (!reportNotesHeldEditFailure(error)) console.error("Failed to save pending edits before a tab group drag:", error);
+  });
+  const tabCount = workspaceTabGroupTabIds(tabsState, groupId).length;
+  void windows.announceGroupDrag(vaultId, group, tabCount, grab).catch((error: unknown) => {
+    console.error("Failed to announce a tab group drag:", error);
+  });
+}
+
+/** End the group drag started here, letting go of the group when another window took it meanwhile. */
+function endGroupDrag(groupId: string): void {
+  if (ownGroupDrag?.groupId !== groupId || ownGroupDrag.state.phase === "ended") return;
+  const { state } = ownGroupDrag;
+  ownGroupDrag = { ...ownGroupDrag, state: { phase: "ended" } };
+  const windows = connection?.windows;
+  if (windows && storageVaultId) {
+    void windows.announceGroupDragEnd(storageVaultId, groupId).catch((error: unknown) => {
+      console.error("Failed to announce the end of a tab group drag:", error);
+    });
+  }
+  if (state.phase === "moved" && !removeDeparted(state.tabIds)) connection?.requestWindowClose();
+}
+
+/**
+ * Settle a group whose drag ended outside this window. A window that took the drop asks for the group within a short
+ * wait and gets it; otherwise the group opens in a new window at `position`, unless it holds every tab of this one.
+ */
+async function tearOffGroup(groupId: string, position: ScreenPoint | null, shownTabId: string | null): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, TEAR_OFF_SETTLE_MS));
+  if (groupHandoff?.groupId === groupId) await groupHandoff.settled;
+  else if (workspaceTabGroupTabIds(tabsState, groupId).some(holds)) await detachGroup(groupId, { position, shownTabId });
+}
+
+/**
+ * Offer the group dragged from here to the window it was dropped on. Its tabs cannot start another move until that
+ * window has them or the wait for it runs out.
+ */
+async function offerClaimedGroup({ sourceLabel, vaultId, groupId }: TabGroupClaim): Promise<void> {
+  const host = connection;
+  const ids = workspaceTabGroupTabIds(tabsState, groupId);
+  if (!host?.windows || vaultId !== storageVaultId || ownGroupDrag?.groupId !== groupId || groupHandoff) return;
+  if (ids.length === 0 || !ids.every(holds) || ids.some((id) => departingTabIds.has(id))) return;
+  const { shownTabId } = ownGroupDrag;
+  let settle: () => void = () => undefined;
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  groupHandoff = { groupId, settled, settle };
+  for (const id of ids) departingTabIds.add(id);
+  const timer = setTimeout(settle, TAB_ARRIVAL_TIMEOUT_MS);
+  try {
+    const moved = (await saveBeforeDeparture(host)) ? movedGroupState(groupId, shownTabId) : null;
+    if (!moved) return;
+    await host.windows.offerGroup(sourceLabel, vaultId, moved);
+    await settled;
+  } finally {
+    clearTimeout(timer);
+    settle();
+    groupHandoff = null;
+    for (const id of ids) departingTabIds.delete(id);
+  }
+}
+
+/** Whether this window's strip has room for the whole group another window drags. */
+function canReceiveGroup(): boolean {
+  return visitingGroup !== null && canAddWorkspaceTabs(tabsState, visitingGroup.drag.tabCount);
+}
+
+/** Take another window's dragged group, dropped here at `place`. Returns whether this window can take it. */
+function claimGroup(place: WorkspaceTabsPlace): boolean {
+  const windows = connection?.windows;
+  if (!windows || visitingGroup?.phase !== "dragged" || !canReceiveGroup()) return false;
+  const { drag } = visitingGroup;
+  setVisitingGroup({ phase: "dropped", drag, place });
+  visitingGroupTimer = setTimeout(() => setVisitingGroup(null), TAB_ARRIVAL_TIMEOUT_MS);
+  void windows.claimGroup(drag.sourceLabel, drag.vaultId, drag.group.id).catch((error: unknown) => {
+    console.error("Failed to ask for a dragged tab group:", error);
+    setVisitingGroup(null);
+  });
+  return true;
 }
 
 /**
@@ -1128,6 +1322,9 @@ function closeIfLeftEmpty(): void {
 function resetDrag(): void {
   dispatchDrag({ type: "reset" });
   stopAwaitingArrival();
+  setVisitingGroup(null);
+  ownGroupDrag = null;
+  groupHandoff?.settle();
 }
 
 /** Apply a tab drag event to this window's drag state. */
@@ -1295,6 +1492,14 @@ export function getWorkspaceTabs() {
     get canReceiveTab(): boolean {
       return canAddWorkspaceTab(tabsState);
     },
+    /** The group another window drags or just dropped here, for this strip to draw. */
+    get visitingGroup(): VisitingGroup | null {
+      return visitingGroup;
+    },
+    /** Whether this window's strip has room for all of {@link visitingGroup}. */
+    get canReceiveGroup(): boolean {
+      return canReceiveGroup();
+    },
     /** The split the active tab shows in, or null. */
     get split(): WorkspaceTabSplit | null {
       return workspaceTabSplit(tabsState, tabsState.activeTabId);
@@ -1367,6 +1572,10 @@ export function getWorkspaceTabs() {
     setGroupCollapsed,
     canDetachGroup,
     detachGroup,
+    beginGroupDrag,
+    endGroupDrag,
+    tearOffGroup,
+    claimGroup,
     closeMany,
     editGroup(groupId: string, patch: Partial<Pick<WorkspaceTabGroup, "title" | "color">>): void {
       setState(editWorkspaceTabGroup(tabsState, groupId, patch));

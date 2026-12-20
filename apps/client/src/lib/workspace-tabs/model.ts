@@ -286,6 +286,11 @@ export function canAddWorkspaceTab(state: WorkspaceTabsState): boolean {
   return state.tabs.length < MAX_WORKSPACE_TABS;
 }
 
+/** Whether the strip has room for `count` more tabs. */
+export function canAddWorkspaceTabs(state: WorkspaceTabsState, count: number): boolean {
+  return state.tabs.length + count <= MAX_WORKSPACE_TABS;
+}
+
 /** Where a new tab goes: the end, right after the active tab, or right after a given tab. */
 export type WorkspaceTabInsertPosition = "end" | "after-active" | { afterId: string };
 
@@ -733,6 +738,30 @@ export function workspaceTabGroupWindowState(state: WorkspaceTabsState, groupId:
 }
 
 /**
+ * Add a group that comes from another window, given as that window's {@link workspaceTabGroupWindowState}, at `place`.
+ * The group's tab shows, unless the group arrives `collapsed`, which leaves the shown tab as it is. Tabs already here
+ * are not added twice. Returns the same state when the strip lacks room for the whole group.
+ */
+export function adoptWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  moved: WorkspaceTabsState,
+  place: WorkspaceTabsPlace,
+  collapsed: boolean,
+): WorkspaceTabsState {
+  const held = new Set(state.tabs.map((tab) => tab.id));
+  const arriving = moved.tabs.filter((tab) => !held.has(tab.id));
+  if (arriving.length === 0 || !canAddWorkspaceTabs(state, arriving.length)) return state;
+  const added = normalizeWorkspaceTabs({
+    ...state,
+    tabs: [...state.tabs, ...arriving],
+    activeTabId: collapsed ? state.activeTabId : moved.activeTabId,
+    splits: [...state.splits, ...moved.splits],
+    groups: [...state.groups, ...moved.groups.map((group) => ({ ...group, collapsed }))],
+  });
+  return placeWorkspaceTabs(added, arriving.map((tab) => tab.id), place);
+}
+
+/**
  * Add a tab, with its split partner, to the end of an existing group, or take it out of its group with
  * `groupId` null, which places it right after the group.
  */
@@ -912,7 +941,8 @@ export function parseWorkspaceTab(value: unknown, availableKinds: readonly View[
   });
 }
 
-function parseGroup(value: unknown): WorkspaceTabGroup | null {
+/** Validate a tab group from outside this window, such as a saved one. */
+export function parseWorkspaceTabGroup(value: unknown): WorkspaceTabGroup | null {
   if (!isRecord(value)) return null;
   const id = boundedId(value.id);
   const color = value.color;
@@ -969,8 +999,23 @@ export function parseWorkspaceTabsState(
   if (tabs.length === 0) return null;
   const activeTabId = tabs.find((tab) => tab.id === value.activeTabId)?.id ?? tabs[0].id;
   const splits = Array.isArray(value.splits) ? value.splits.flatMap((entry) => parseSplit(entry) ?? []) : [];
-  const groups = Array.isArray(value.groups) ? value.groups.flatMap((entry) => parseGroup(entry) ?? []) : [];
+  const groups = Array.isArray(value.groups) ? value.groups.flatMap((entry) => parseWorkspaceTabGroup(entry) ?? []) : [];
   return normalizeWorkspaceTabs({ tabs, activeTabId, closed: [], splits, groups });
+}
+
+/**
+ * Validate a group sent by another window with its tabs and splits. Returns null unless every tab is usable and
+ * belongs to the one group, since a group only moves whole.
+ */
+export function parseWorkspaceTabGroupWindow(
+  value: unknown,
+  availableKinds: readonly View[],
+): WorkspaceTabsState | null {
+  const state = parseWorkspaceTabsState(value, availableKinds);
+  if (!state || !isRecord(value) || !Array.isArray(value.tabs) || value.tabs.length !== state.tabs.length) return null;
+  const [group, ...others] = state.groups;
+  if (!group || others.length > 0) return null;
+  return state.tabs.every((tab) => tab.groupId === group.id) ? state : null;
 }
 
 function parseSplit(value: unknown): WorkspaceTabSplit | null {

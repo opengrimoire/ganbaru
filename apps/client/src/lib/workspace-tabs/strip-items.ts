@@ -32,6 +32,25 @@ export function tabStripItems(
   });
 }
 
+/**
+ * Return the strip's items with the label of a group from another window drawn at `place`, or at the end when the
+ * place names no tab here. The group shows collapsed, since its tabs are still in that window.
+ */
+export function withVisitingGroup(
+  tabs: readonly WorkspaceTab[],
+  groups: readonly WorkspaceTabGroup[],
+  visitor: { group: WorkspaceTabGroup; tabCount: number },
+  place: WorkspaceTabsPlace,
+): TabStripItem[] {
+  const key = tabStripLabelKey(visitor.group.id);
+  const label: TabStripItem = { kind: "label", key, group: { ...visitor.group, collapsed: true }, count: visitor.tabCount };
+  const anchors = tabs.filter((tab) => place.anchorIds.includes(tab.id));
+  const anchor = place.placement === "before" ? anchors[0] : anchors.at(-1);
+  if (!anchor) return [...tabStripItems(tabs, groups), label];
+  const index = tabs.indexOf(anchor) + (place.placement === "before" ? 0 : 1);
+  return [...tabStripItems(tabs.slice(0, index), groups), label, ...tabStripItems(tabs.slice(index), groups)];
+}
+
 /** Return the tabs with one from another window drawn at `place`, or at the end when the place names no tab here. */
 export function withVisitingTab(
   tabs: readonly WorkspaceTab[],

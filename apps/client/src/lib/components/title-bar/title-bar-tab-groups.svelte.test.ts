@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { availableAppViews } from "$lib/navigation";
 import { getWorkspaceTabs } from "$lib/stores/workspace-tabs.svelte";
 import { setActiveVaultIdentity } from "$lib/vault/active-vault";
-import type { WorkspaceTabWindows } from "$lib/windows/tab-windows";
-import { kindLocation } from "$lib/workspace-tabs/model";
+import type { TabWindowHandlers, WorkspaceTabWindows } from "$lib/windows/tab-windows";
+import { kindLocation, WORKSPACE_TAB_GROUP_COLORS } from "$lib/workspace-tabs/model";
 import TitleBarTabs from "./TitleBarTabs.svelte";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: () => Promise.resolve(null) }));
@@ -14,6 +14,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: () => Promise.resolve(null) }))
 const tabs = getWorkspaceTabs();
 let vaultCount = 0;
 let cleanups: (() => void)[] = [];
+/** What the mounted window hears from the other windows. */
+let handlers: TabWindowHandlers | null = null;
 
 function fakeWindows(): WorkspaceTabWindows {
   const done = () => Promise.resolve();
@@ -28,9 +30,17 @@ function fakeWindows(): WorkspaceTabWindows {
     claim: vi.fn(done),
     announceDrag: vi.fn(done),
     announceDragEnd: vi.fn(done),
+    announceGroupDrag: vi.fn(done),
+    announceGroupDragEnd: vi.fn(done),
+    claimGroup: vi.fn(done),
+    offerGroup: vi.fn(done),
+    releaseGroup: vi.fn(done),
     otherOpenWindows: () => Promise.resolve(1),
     minimize: vi.fn(done),
-    listen: () => () => undefined,
+    listen: (listeners) => {
+      handlers = listeners;
+      return () => undefined;
+    },
   };
 }
 
@@ -153,6 +163,58 @@ describe("title bar tab groups", () => {
     expect(tabs.groupTabIds(groupId)).toEqual(ids.slice(1));
     expect(tabs.activeTabId).toBe(shown);
     expect(windows.reopen).not.toHaveBeenCalled();
+  });
+
+  it("draws another window's group over the bar and keeps its slot from the drop until it arrives", () => {
+    const { windows, target, ids } = mountStrip();
+    const group = { id: "foreign", title: "Away", color: WORKSPACE_TAB_GROUP_COLORS[0], collapsed: false };
+    const labels = () => [...target.querySelectorAll("[data-strip-key^='label:']")].map((label) => label.textContent?.trim());
+    const vaultId = `strip-vault-${vaultCount}`;
+    const types = ["application/x-ganbaru-workspace-tab-group"];
+    const onBar = { clientX: 0, clientY: 0 };
+    handlers?.groupDragStarted({ sourceLabel: "view-b", vaultId, group, tabCount: 1, grabX: 0, grabY: 0, width: 0 });
+    document.body.dispatchEvent(drag("dragenter", types));
+    document.body.dispatchEvent(drag("dragover", types, OFF_BAR));
+    flushSync();
+    expect(labels()).toHaveLength(1);
+    expect(target.textContent).toContain("Away");
+
+    document.body.dispatchEvent(drag("dragover", types, onBar));
+    flushSync();
+    expect(labels()).toContain("Away");
+    document.body.dispatchEvent(drag("drop", types, onBar));
+    flushSync();
+    expect(windows.claimGroup).toHaveBeenCalledWith("view-b", vaultId, "foreign");
+    expect(labels()).toContain("Away");
+
+    const tab = { ...tabs.tabs[0], id: "f1", groupId: "foreign" };
+    handlers?.groupTransfer({
+      sourceLabel: "view-b",
+      targetLabel: "view-a",
+      vaultId,
+      moved: { tabs: [tab], activeTabId: "f1", closed: [], splits: [], groups: [group] },
+    });
+    flushSync();
+    expect(labels()).toHaveLength(2);
+    expect(tabs.tabs).toHaveLength(ids.length + 1);
+    expect(tabs.groupTabIds("foreign")).toEqual(["f1"]);
+    expect(target.querySelector(".titlebar-tab-floating")).toBeNull();
+  });
+
+  it("takes another window's group out of the strip when it leaves the window", () => {
+    const { target } = mountStrip();
+    const group = { id: "foreign", title: "Away", color: WORKSPACE_TAB_GROUP_COLORS[0], collapsed: false };
+    const types = ["application/x-ganbaru-workspace-tab-group"];
+    handlers?.groupDragStarted({
+      sourceLabel: "view-b", vaultId: `strip-vault-${vaultCount}`, group, tabCount: 1, grabX: 0, grabY: 0, width: 0,
+    });
+    document.body.dispatchEvent(drag("dragenter", types));
+    document.body.dispatchEvent(drag("dragover", types));
+    flushSync();
+    expect(target.querySelectorAll(".titlebar-group-label")).toHaveLength(2);
+    document.body.dispatchEvent(drag("dragleave", types));
+    flushSync();
+    expect(target.querySelectorAll(".titlebar-group-label")).toHaveLength(1);
   });
 
   it("keeps a group that holds every tab of the window in the strip", () => {

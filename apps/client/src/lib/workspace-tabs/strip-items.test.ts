@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createWorkspaceTab, kindLocation, type WorkspaceTab, type WorkspaceTabGroup } from "./model";
-import { tabStripItems, tabStripLabelKey, withVisitingTab } from "./strip-items";
+import { tabStripItems, tabStripLabelKey, withVisitingGroup, withVisitingTab } from "./strip-items";
 
 function tab(id: string, groupId: string | null = null): WorkspaceTab {
   return { ...createWorkspaceTab(id, kindLocation("notes")), groupId };
@@ -24,6 +24,23 @@ describe("tab strip items", () => {
 
   it("shows a tab whose group is unknown without a label", () => {
     expect(tabStripItems([tab("a", "missing")], [group]).map((item) => item.key)).toEqual(["a"]);
+  });
+});
+
+describe("a group visiting from another window", () => {
+  const visitor = { group: { ...group, id: "v" }, tabCount: 3 };
+  const keys = (anchorIds: string[], placement: "before" | "after"): string[] =>
+    withVisitingGroup(tabs, [group], visitor, { anchorIds, placement, pinned: false, groupId: "v" }).map((item) => item.key);
+
+  it("is drawn as one collapsed label at its place, beside whole groups", () => {
+    expect(keys(["g1", "g2"], "before")).toEqual(["a", tabStripLabelKey("v"), tabStripLabelKey("g"), "g1", "g2", "b"]);
+    expect(keys(["g1", "g2"], "after")).toEqual(["a", tabStripLabelKey("g"), "g1", "g2", tabStripLabelKey("v"), "b"]);
+    const [label] = withVisitingGroup([], [], visitor, { anchorIds: [], placement: "after", pinned: false, groupId: "v" });
+    expect(label).toMatchObject({ kind: "label", count: 3, group: { id: "v", collapsed: true } });
+  });
+
+  it("is drawn at the end without a place here", () => {
+    expect(keys(["gone"], "before").at(-1)).toBe(tabStripLabelKey("v"));
   });
 });
 

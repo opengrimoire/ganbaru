@@ -3,6 +3,7 @@ import type { View } from "$lib/navigation";
 import {
   activateWorkspaceTab,
   activeWorkspaceTab,
+  adoptWorkspaceTabGroup,
   closeWorkspaceTab,
   createWorkspaceTab,
   DEFAULT_SPLIT_RATIO,
@@ -15,6 +16,7 @@ import {
   moveWorkspaceTab,
   normalizeWorkspaceTabs,
   parseClosedWorkspaceTabs,
+  parseWorkspaceTabGroupWindow,
   parseWorkspaceTabLocation,
   parseWorkspaceTabsState,
   relativeWorkspaceTabId,
@@ -910,5 +912,53 @@ describe("collapsed tab groups", () => {
     const back = placeWorkspaceTabs(left, ["g1"], { anchorIds: ["a"], placement: "after", pinned: false, groupId: "g" }, group);
     expect(back.groups).toEqual([group]);
     expect(back.tabs[1]).toMatchObject({ id: "g1", groupId: "g" });
+  });
+});
+
+describe("groups from another window", () => {
+  const group = { id: "g", title: "Work", color: WORKSPACE_TAB_GROUP_COLORS[0], collapsed: false };
+  const moved = (): WorkspaceTabsState => splitWorkspaceTabs(
+    { ...state([tab("g1", "notes", { groupId: "g" }), tab("g2", "chat", { groupId: "g" })], "g2"), groups: [group] },
+    "g2",
+    "g1",
+  );
+  const here = (): WorkspaceTabsState => state([tab("a", "projects"), tab("b", "calendar")]);
+  const between = { anchorIds: ["b"], placement: "before" as const, pinned: false, groupId: "g" };
+
+  it("lands whole where it was dropped, with its split, label, and shown tab", () => {
+    const source = moved();
+    const next = adoptWorkspaceTabGroup(here(), source, between, false);
+    expect(ids(next)).toEqual(["a", ...ids(source), "b"]);
+    expect(next.groups).toEqual([group]);
+    expect(next.splits).toEqual(source.splits);
+    expect(next.activeTabId).toBe("g2");
+  });
+
+  it("stays collapsed beside the tab that was shown", () => {
+    const next = adoptWorkspaceTabGroup(here(), moved(), between, true);
+    expect(next.activeTabId).toBe("a");
+    expect(next.groups[0].collapsed).toBe(true);
+  });
+
+  it("lands at the end when its place is gone", () => {
+    const next = adoptWorkspaceTabGroup(here(), moved(), { ...between, anchorIds: ["gone"] }, false);
+    expect(ids(next).slice(0, 2)).toEqual(["a", "b"]);
+    expect(next.tabs.slice(2).every((entry) => entry.groupId === "g")).toBe(true);
+  });
+
+  it("stays out when the strip lacks room for all of it or already holds it", () => {
+    const full = state(Array.from({ length: MAX_WORKSPACE_TABS - 1 }, (_, index) => tab(`t${index}`, "notes")));
+    expect(adoptWorkspaceTabGroup(full, moved(), between, false)).toBe(full);
+    const held = adoptWorkspaceTabGroup(here(), moved(), between, false);
+    expect(adoptWorkspaceTabGroup(held, moved(), between, false)).toBe(held);
+  });
+
+  it("is read only when every tab is usable and in the one group", () => {
+    const raw = (value: WorkspaceTabsState): unknown => JSON.parse(serializeWorkspaceTabsState(value));
+    expect(parseWorkspaceTabGroupWindow(raw(moved()), ALL_KINDS)).toEqual(moved());
+    expect(parseWorkspaceTabGroupWindow(raw(moved()), ["notes"])).toBeNull();
+    expect(parseWorkspaceTabGroupWindow(raw({ ...moved(), tabs: [...moved().tabs, tab("a", "projects")] }), ALL_KINDS)).toBeNull();
+    expect(parseWorkspaceTabGroupWindow(raw(here()), ALL_KINDS)).toBeNull();
+    expect(parseWorkspaceTabGroupWindow(null, ALL_KINDS)).toBeNull();
   });
 });

@@ -62,7 +62,7 @@ Grouped tabs sit together after a label with the group's name and color. On desk
 On desktop, a group works like a browser tab group:
 
 - Click the label to collapse or expand the group. A collapsed group shows only its label, and tab shortcuts skip its tabs. The active tab always shows, so a group expands when one of its tabs opens.
-- Drag the label to move the whole group along the bar. It never lands inside another group or among the pinned tabs. Dropped off the bar or outside the window, it opens in a new window, unless it holds every tab of its window.
+- Drag the label to move the whole group along the bar. It never lands inside another group or among the pinned tabs. Dropped on another window's tab strip, it moves there whole. Dropped off the bar or outside every window, it opens in a new window, unless it holds every tab of its window.
 - Right-click the label to open the group menu. The menu renames the group and offers every color of the event palette. It also adds a new tab to the group, moves the group to a new window, closes it, or ungroups its tabs.
 - Drag a tab to any position in a group to add it, including the end. Drag it past the group to take it out. A tab passes a collapsed group without joining it. The only tab of a group takes the group along.
 
@@ -79,6 +79,7 @@ Any two places can sit side by side, including the same place twice. Each pane k
 On desktop, all windows are equal, as in a browser. Each window holds its own tabs and opens new ones.
 
 - A tab dragged onto another window's tab strip moves there.
+- A tab group dropped on another window's tab strip moves there with all its tabs. A window without room for all of them does not take it.
 - A window's last tab can move this way too. Its window closes, or hides when it is the starting window.
 - A tab dropped outside every window opens in a new window at that point, where the window manager allows it.
 - A moved tab carries its place. The app saves pending edits first, so the new window shows them.

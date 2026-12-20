@@ -50,7 +50,12 @@
     type TabStripSlot,
     type TabStripUnit,
   } from "$lib/workspace-tabs/strip-drag";
-  import { tabStripItems, tabStripLabelKey, withVisitingTab } from "$lib/workspace-tabs/strip-items";
+  import {
+    tabStripItems,
+    tabStripLabelKey,
+    withVisitingGroup,
+    withVisitingTab,
+  } from "$lib/workspace-tabs/strip-items";
   import WorkspaceSearchTab from "$lib/components/workspace-tabs/WorkspaceSearchTab.svelte";
   import TitleBarTabGroupEditor from "./TitleBarTabGroupEditor.svelte";
   import { TabDepartures } from "./tab-departures.svelte";
@@ -61,6 +66,7 @@
     tearOffWindowPosition,
     type ScreenPoint,
     type TabDragGrab,
+    type TabGroupDragStarted,
   } from "$lib/windows/tab-windows";
 
   let {
@@ -178,8 +184,17 @@
   /** The drag of a whole group, from its start until it is dropped or, when it leaves, its new window opened. */
   let groupDrag = $state.raw<GroupDrag | null>(null);
   const liftedGroupId = $derived(groupDrag && groupLifted(groupDrag) ? groupDrag.groupId : null);
+  /** The group another window drags or just dropped here. */
+  const visiting = $derived(tabs.visitingGroup);
+  /** Place that group takes in this strip, or null while it is not on the bar. */
+  let visitingPlace = $state.raw<WorkspaceTabsPlace | null>(null);
+  /** That group while it holds a slot in this strip. */
+  const drawnVisitor = $derived(visiting !== null && visitingPlace !== null ? visiting.drag : null);
   /** The group that follows the pointer along the strip. */
-  const movingGroupId = $derived(groupDrag && !groupLifted(groupDrag) ? groupDrag.groupId : null);
+  const movingGroupId = $derived.by((): string | null => {
+    if (groupDrag) return groupLifted(groupDrag) ? null : groupDrag.groupId;
+    return visiting?.phase === "dragged" ? drawnVisitor?.group.id ?? null : null;
+  });
   /** The dragged tab has been pulled off the title bar and floats under the pointer, leaving the window when dropped. */
   let offBar = $state(false);
   /** The drag has left this window, so nothing here draws the tab. */
@@ -236,10 +251,17 @@
     return source && !shown.some((tab) => tab.id === source.id) ? [...shown, { ...source, groupId: null }] : shown;
   });
   /** The labels and tabs the strip draws, in order. */
-  const shownItems = $derived(tabStripItems(shownTabs, tabs.groups));
+  const shownItems = $derived(
+    drawnVisitor && visitingPlace
+      ? withVisitingGroup(shownTabs, tabs.groups, drawnVisitor, visitingPlace)
+      : tabStripItems(shownTabs, tabs.groups),
+  );
+  /** The groups the strip draws a label and line for. */
+  const shownGroups = $derived(drawnVisitor ? [...tabs.groups, drawnVisitor.group] : tabs.groups);
   /** A tab or group is dragged along this strip, so the others slide out of its way. */
   const stripDragActive = $derived(
-    heldId !== null || incomingTab !== null || (groupDrag !== null && groupDrag.stage.at !== "leaving"),
+    heldId !== null || incomingTab !== null || drawnVisitor !== null
+      || (groupDrag !== null && groupDrag.stage.at !== "leaving"),
   );
   const hoverQuiet = $derived(stripDragActive || hoverHeld);
   const hoveredKey = $derived(hoverQuiet ? null : pointerItemKey);
@@ -264,9 +286,13 @@
   });
   /** The label of a dragged group, floating under the pointer once the group is off the bar. */
   const floatingGroup = $derived.by((): { group: WorkspaceTabGroup; style: string } | null => {
-    const group = groupDrag?.stage.at === "offBar" ? groupsById.get(groupDrag.groupId) : undefined;
-    if (!pointer || !groupDrag || !group) return null;
-    const { grabX, grabY, width } = groupDrag;
+    const visitor = visiting?.phase === "dragged" && visitingPlace === null ? visiting.drag : null;
+    const grab = groupDrag ?? visitor;
+    const group = groupDrag
+      ? (groupDrag.stage.at === "offBar" ? groupsById.get(groupDrag.groupId) : undefined)
+      : visitor?.group;
+    if (!pointer || !grab || !group) return null;
+    const { grabX, grabY, width } = grab;
     return { group, style: `left: ${pointer.x - grabX}px; top: ${pointer.y - grabY}px; width: ${width}px;` };
   });
   /** Document drag entries minus exits while a tab or group is dragged, which reaches zero once the drag leaves the window. */
@@ -389,7 +415,7 @@
    * dragged as a whole is drawn shifted along with it.
    */
   function measureGroupLines(): void {
-    groupLines = tabs.groups.flatMap((group) => {
+    groupLines = shownGroups.flatMap((group) => {
       if (group.id === liftedGroupId) return [];
       let left = Number.POSITIVE_INFINITY;
       let right = 0;
@@ -436,7 +462,7 @@
   }
 
   /** Each group by id, for the line it draws and its editor. */
-  const groupsById = $derived(new Map(tabs.groups.map((group) => [group.id, group])));
+  const groupsById = $derived(new Map(shownGroups.map((group) => [group.id, group])));
   /** The group whose editor is open, with the left edge it opens at. */
   let editingGroup = $state<{ id: string; left: number } | null>(null);
   const editedGroup = $derived(editingGroup ? groupsById.get(editingGroup.id) ?? null : null);
@@ -895,9 +921,9 @@
     droppedTab = null;
   }
 
-  /** Whether a dragged group holds no slot in the strip. */
+  /** Whether a dragged group holds no slot in the strip. One that holds every tab of its window always keeps it. */
   function groupLifted({ stage, canTearOff }: GroupDrag): boolean {
-    return stage.at !== "strip" && (canTearOff || stage.at !== "outside");
+    return canTearOff && stage.at !== "strip";
   }
 
   function handleGroupDragStart(event: DragEvent, group: WorkspaceTabGroup): void {
@@ -917,16 +943,17 @@
     transfer.setDragImage(EMPTY_DRAG_IMAGE, 0, 0);
     endDrag();
     pointer = { x: event.clientX, y: event.clientY };
+    const grab = { grabX: event.clientX - rect.left, grabY: event.clientY - rect.top, width: rect.width };
+    const shownTabId = ids.includes(tabs.activeTabId) ? tabs.activeTabId : null;
     groupDrag = {
       groupId: group.id,
-      grabX: event.clientX - rect.left,
-      grabY: event.clientY - rect.top,
-      width: rect.width,
+      ...grab,
       stage: { at: "strip" },
       canTearOff: tabs.canDetachGroup(group.id),
       origin: currentPlace(ids, false, group.id),
-      shownTabId: ids.includes(tabs.activeTabId) ? tabs.activeTabId : null,
+      shownTabId,
     };
+    tabs.beginGroupDrag(group.id, grab, shownTabId);
   }
 
   /** The dragged group an event over this window is about, until it is dropped. */
@@ -1003,14 +1030,24 @@
   }
 
   /**
-   * End a group drag. Released off the bar, or ended outside the window at `outside`, the group opens in a new window.
-   * Otherwise it goes back where it started.
+   * End a group drag. Released off the bar, the group opens in a new window. Ended outside the window at `outside`, it
+   * goes to the window it was dropped on, or else to a new one. Otherwise it goes back where it started.
    */
   function concludeGroupDrag(drag: GroupDrag, outside?: ScreenPoint | null): void {
     if (drag.stage.at === "leaving") return;
-    const screen = drag.stage.at === "released" ? drag.stage.screen : outside;
-    if (screen !== undefined && drag.canTearOff) {
-      void tearOffGroup(drag, screen);
+    tabs.endGroupDrag(drag.groupId);
+    if (!tabs.groupTabIds(drag.groupId).some(tabs.holds)) {
+      groupDrag = null;
+      endDrag();
+      return;
+    }
+    if (drag.stage.at === "released") {
+      const { screen } = drag.stage;
+      void sendGroupAway(drag, () => tabs.detachGroup(drag.groupId, { position: screen, shownTabId: drag.shownTabId }));
+      return;
+    }
+    if (outside !== undefined) {
+      void sendGroupAway(drag, () => tabs.tearOffGroup(drag.groupId, outside, drag.shownTabId));
       return;
     }
     slideLayout(() => {
@@ -1020,14 +1057,18 @@
     });
   }
 
-  /** Move a dragged group to a new window, out of the strip meanwhile, and put it back when it could not leave. */
-  async function tearOffGroup(drag: GroupDrag, screen: ScreenPoint | null): Promise<void> {
+  /** Run the `move` of a dragged group to another window, out of the strip meanwhile, and put it back when it stays. */
+  async function sendGroupAway(drag: GroupDrag, move: () => Promise<void>): Promise<void> {
     setGroupStage(drag, { at: "leaving" });
     endDrag();
-    await moveGroupToNewWindow(drag.groupId, { position: screen, shownTabId: drag.shownTabId });
+    try {
+      await move();
+    } catch (error) {
+      console.error("Failed to move a dragged tab group:", error);
+    }
     slideLayout(() => {
       groupDrag = null;
-      if (tabs.groupTabIds(drag.groupId).length > 0) restoreGroup(drag);
+      if (tabs.groupTabIds(drag.groupId).some(tabs.holds)) restoreGroup(drag);
     });
   }
 
@@ -1036,6 +1077,78 @@
     if (origin) tabs.place(tabs.groupTabIds(groupId), origin);
     if (shownTabId && tabs.holds(shownTabId)) tabs.activate(shownTabId);
   }
+
+  /** The group of another window that an event over this window drags, until it is dropped. */
+  function visitorOf(event: DragEvent): TabGroupDragStarted | null {
+    if (groupDrag || visiting?.phase !== "dragged") return null;
+    return event.dataTransfer?.types.includes(GROUP_REORDER_MIME) ? visiting.drag : null;
+  }
+
+  /** Whether another window's group can take a slot in this strip at the pointer of `event`. */
+  function visitorFits(event: DragEvent, { grabX, width }: TabGroupDragStarted): boolean {
+    return tabs.canReceiveGroup && !pulledOffBar(event.clientY) && !passedTrack(event.clientX, grabX, width);
+  }
+
+  /** Left edge, in strip coordinates, of another window's group dragged to `clientX`. */
+  function visitorLeft({ grabX, width }: TabGroupDragStarted, clientX: number): number {
+    return tabStripVisualLeft(stripX(clientX), grabX, width, trackRight());
+  }
+
+  /** Place another window's group takes with its left edge at `left`. */
+  function visitorPlaceAt({ group }: TabGroupDragStarted, left: number): WorkspaceTabsPlace {
+    const gap = stripGap();
+    return groupStripPlace(stripUnits([], gap), group.id, left, gap) ?? { ...STRIP_END, groupId: group.id };
+  }
+
+  /**
+   * Draw the label of another window's group in the strip while it is over the bar. Off the bar, or without room for
+   * all its tabs, it only floats under the pointer. The group stays in its window until it is dropped.
+   */
+  function dragVisitor(event: DragEvent, visitor: TabGroupDragStarted): void {
+    pointer = { x: event.clientX, y: event.clientY };
+    if (!visitorFits(event, visitor)) {
+      visitorLeavesStrip(visitor);
+      return;
+    }
+    acceptDrag(event);
+    const key = tabStripLabelKey(visitor.group.id);
+    const left = visitorLeft(visitor, event.clientX);
+    const place = visitorPlaceAt(visitor, left);
+    if (!samePlace(visitingPlace, place)) slideLayout(() => { visitingPlace = place; }, [key]);
+    movingOffset = left - (itemElements[key]?.offsetLeft ?? left);
+    pushAddButton(left + visitor.width);
+  }
+
+  /** Take another window's group dropped on the bar into the slot it is drawn in, which it keeps until it arrives. */
+  function dropVisitor(event: DragEvent, visitor: TabGroupDragStarted): void {
+    const place = visitingPlace ?? visitorPlaceAt(visitor, visitorLeft(visitor, event.clientX));
+    if (!visitorFits(event, visitor) || !tabs.claimGroup(place)) {
+      visitorLeavesStrip(visitor);
+      return;
+    }
+    acceptDrag(event);
+    visitingPlace = place;
+    settle(tabStripLabelKey(visitor.group.id));
+    endDrag();
+  }
+
+  /** Take another window's group out of the strip, sliding the rest back. */
+  function visitorLeavesStrip({ group }: TabGroupDragStarted): void {
+    if (visitingPlace !== null) slideLayout(() => { visitingPlace = null; }, [tabStripLabelKey(group.id)]);
+    movingOffset = 0;
+    addOffset = 0;
+  }
+
+  $effect(() => {
+    // The group went back to its window, or arrived and is drawn as a group of this one.
+    if (visiting !== null) return;
+    untrack(() => {
+      if (visitingPlace !== null || (pointer !== null && !groupDrag && !live)) {
+        visitingPlace = null;
+        endDrag();
+      }
+    });
+  });
 
   /**
    * Tab drags are handled for the whole window before any other drop target sees them, so a tab can be dropped
@@ -1047,6 +1160,11 @@
     const group = groupDragOf(event);
     if (group) {
       dragGroup(event, group);
+      return;
+    }
+    const visitor = visitorOf(event);
+    if (visitor) {
+      dragVisitor(event, visitor);
       return;
     }
     const kind = dragKind(event);
@@ -1063,6 +1181,11 @@
     const group = groupDragOf(event);
     if (group) {
       dropGroup(event, group);
+      return;
+    }
+    const visitor = visitorOf(event);
+    if (visitor) {
+      dropVisitor(event, visitor);
       return;
     }
     const kind = dragKind(event);
@@ -1161,6 +1284,14 @@
       if (dragDepth > 0) return;
       setGroupStage(group, { at: "outside" });
       addOffset = 0;
+      return;
+    }
+    const visitor = visitorOf(event);
+    if (visitor) {
+      dragDepth += change;
+      if (dragDepth > 0) return;
+      visitorLeavesStrip(visitor);
+      pointer = null;
       return;
     }
     if (!dragKind(event)) return;
@@ -1361,6 +1492,7 @@
         {@const { group } = item}
         {@const groupLabel = workspaceTabGroupLabel(group, t)}
         {@const moving = group.id === movingGroupId}
+        {@const visitor = group.id === drawnVisitor?.group.id}
         <div
           bind:this={itemElements[item.key]}
           data-strip-key={item.key}
@@ -1368,14 +1500,15 @@
           class={cn(
             "titlebar-group-label relative z-1 flex shrink-0 rounded-md text-sm font-medium",
             group.title && "max-w-40",
-            activeOnly && "hidden",
+            activeOnly && !moving && "hidden",
             moving && "titlebar-tab-moving",
             group.id === liftedGroupId && "titlebar-tab-lifted",
             settlingKey === item.key && "titlebar-settling",
           )}
           style:--group-color={getEventColor(group.color, theme.current).bg}
           style:translate={moving ? `${movingOffset}px 0` : undefined}
-          draggable="true"
+          draggable={!visitor}
+          inert={visitor}
           role="presentation"
           title={t("titleBar.group.label", groupLabel, item.count)}
           ondragstart={(event) => handleGroupDragStart(event, group)}

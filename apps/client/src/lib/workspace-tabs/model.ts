@@ -45,6 +45,8 @@ export interface WorkspaceTabGroup {
   title: string;
   /** Event palette slot the group is drawn in. */
   color: EventColor;
+  /** Whether the desktop strip shows only the group's label. The active tab's group is never collapsed. */
+  collapsed: boolean;
 }
 
 /** A closed tab kept for reopening at its former position. */
@@ -184,7 +186,16 @@ export function clampSplitRatio(ratio: number): number {
   return Math.min(1 - MIN_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, ratio));
 }
 
-/** Clear group memberships that name no group, and pinned tabs' memberships, then drop groups left without tabs. */
+/** Expand a group, returning the same groups when it is already expanded or does not exist. */
+function expandGroup(groups: readonly WorkspaceTabGroup[], groupId: string | null): readonly WorkspaceTabGroup[] {
+  if (!groups.some((group) => group.id === groupId && group.collapsed)) return groups;
+  return groups.map((group) => (group.id === groupId ? { ...group, collapsed: false } : group));
+}
+
+/**
+ * Clear group memberships that name no group, and pinned tabs' memberships, then drop groups left without tabs and
+ * expand the active tab's group.
+ */
 function normalizeGroupMembership(state: WorkspaceTabsState): {
   tabs: WorkspaceTab[];
   groups: readonly WorkspaceTabGroup[];
@@ -194,10 +205,12 @@ function normalizeGroupMembership(state: WorkspaceTabsState): {
     tab.groupId !== null && (tab.pinned || !groupIds.has(tab.groupId)) ? { ...tab, groupId: null } : tab
   ));
   const used = new Set(tabs.map((tab) => tab.groupId));
-  const groups = state.groups.filter((group, index) => (
+  const kept = state.groups.filter((group, index) => (
     used.has(group.id) && state.groups.findIndex((candidate) => candidate.id === group.id) === index
   ));
-  return { tabs, groups: groups.length === state.groups.length ? state.groups : groups };
+  const groups = kept.length === state.groups.length ? state.groups : kept;
+  const activeGroupId = tabs.find((tab) => tab.id === state.activeTabId)?.groupId ?? null;
+  return { tabs, groups: expandGroup(groups, activeGroupId) };
 }
 
 /** Order tabs as the strip draws them: pinned tabs first, then the rest with each group's tabs together. */
@@ -218,7 +231,7 @@ function orderStrip(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
 
 /**
  * Keep the strip consistent: pinned tabs first and outside groups, each group's tabs together, groups without tabs
- * dropped, splits only between tabs that are pinned alike and in the same group, splits whose tabs are gone or
+ * dropped, the active tab's group expanded, splits only between tabs that are pinned alike and in the same group, splits whose tabs are gone or
  * claimed twice dropped, and each split's second tab right after its first. Returns the same state when nothing
  * changed.
  */
@@ -254,10 +267,19 @@ export function activeWorkspaceTab(state: WorkspaceTabsState): WorkspaceTab {
   return state.tabs.find((tab) => tab.id === state.activeTabId) ?? state.tabs[0];
 }
 
+/** Show a tab, expanding its group when it is collapsed. */
 export function activateWorkspaceTab(state: WorkspaceTabsState, id: string): WorkspaceTabsState {
   if (state.activeTabId === id) return state;
   const tab = state.tabs.find((candidate) => candidate.id === id);
-  return tab ? { ...state, activeTabId: id } : state;
+  return tab ? { ...state, activeTabId: id, groups: expandGroup(state.groups, tab.groupId) } : state;
+}
+
+/** Return the tabs the strip shows, which leaves out those of collapsed groups. */
+export function expandedWorkspaceTabs(
+  state: { tabs: readonly WorkspaceTab[]; groups: readonly WorkspaceTabGroup[] },
+): readonly WorkspaceTab[] {
+  const collapsed = new Set(state.groups.filter((group) => group.collapsed).map((group) => group.id));
+  return collapsed.size === 0 ? state.tabs : state.tabs.filter((tab) => tab.groupId === null || !collapsed.has(tab.groupId));
 }
 
 export function canAddWorkspaceTab(state: WorkspaceTabsState): boolean {
@@ -344,14 +366,25 @@ export function rememberClosedWorkspaceTabs(
 
 /**
  * Pick the tab that takes focus when one closes or leaves: the other tab of its split, else its right neighbor,
- * else its left one.
+ * else its left one, passing over collapsed groups while any other tab remains.
  */
 function neighborTabId(state: WorkspaceTabsState, id: string): string | null {
   const partner = workspaceSplitPartnerId(state, id);
   if (partner) return partner;
-  const index = state.tabs.findIndex((tab) => tab.id === id);
-  const neighbor = state.tabs[index + 1] ?? state.tabs[index - 1];
-  return neighbor && neighbor.id !== id ? neighbor.id : null;
+  return nearestTabId(expandedWorkspaceTabs(state), state, [id]) ?? nearestTabId(state.tabs, state, [id]);
+}
+
+/** Return the candidate nearest after the run of tabs `ids`, else the nearest before it. */
+function nearestTabId(
+  candidates: readonly WorkspaceTab[],
+  state: WorkspaceTabsState,
+  ids: readonly string[],
+): string | null {
+  const order = new Map(state.tabs.map((tab, index) => [tab.id, index]));
+  const start = Math.min(...ids.map((id) => order.get(id) ?? Infinity));
+  const others = candidates.filter((tab) => !ids.includes(tab.id));
+  const after = others.find((tab) => (order.get(tab.id) ?? -1) > start);
+  return (after ?? others.at(-1))?.id ?? null;
 }
 
 /**
@@ -433,13 +466,15 @@ export interface WorkspaceTabsPlace {
 
 /**
  * Move `ids`, with their split partners, as one run before the first of `place.anchorIds` or after the last of them,
- * giving them the place's pinning and group. A phone's tab grid uses it to drop a tab beside a whole group without
- * joining it, or to move a group's tabs together. Returns the same state when nothing moves.
+ * giving them the place's pinning and group. It drops a tab beside a whole group without joining it, or moves a
+ * group's tabs together. `restoredGroup` brings back the group the tabs return to when it was dropped with its last
+ * tab. Returns the same state when nothing moves.
  */
 export function placeWorkspaceTabs(
   state: WorkspaceTabsState,
   ids: readonly string[],
   place: WorkspaceTabsPlace,
+  restoredGroup: WorkspaceTabGroup | null = null,
 ): WorkspaceTabsState {
   const moving = new Set(ids.flatMap((id) => tabBlockIds(state, id)));
   const anchors = state.tabs.filter((tab) => place.anchorIds.includes(tab.id) && !moving.has(tab.id));
@@ -456,7 +491,9 @@ export function placeWorkspaceTabs(
   const anchorIndex = tabs.findIndex((tab) => tab.id === anchorId);
   tabs.splice(place.placement === "before" ? anchorIndex : anchorIndex + 1, 0, ...run);
   if (tabs.every((tab, index) => tab === state.tabs[index])) return state;
-  return normalizeWorkspaceTabs({ ...state, tabs });
+  const missing = restoredGroup && restoredGroup.id === place.groupId
+    && !state.groups.some((group) => group.id === restoredGroup.id);
+  return normalizeWorkspaceTabs({ ...state, tabs, groups: missing ? [...state.groups, restoredGroup] : state.groups });
 }
 
 /**
@@ -657,6 +694,39 @@ export function editWorkspaceTabGroup(
 }
 
 /**
+ * Collapse a group to its label, or expand it. Collapsing the active tab's group shows the nearest tab outside it
+ * first, passing over collapsed groups, and leaves the state unchanged when there is none.
+ */
+export function setWorkspaceTabGroupCollapsed(
+  state: WorkspaceTabsState,
+  groupId: string,
+  collapsed: boolean,
+): WorkspaceTabsState {
+  const group = state.groups.find((candidate) => candidate.id === groupId);
+  if (!group || group.collapsed === collapsed) return state;
+  let activeTabId = state.activeTabId;
+  const memberIds = workspaceTabGroupTabIds(state, groupId);
+  if (collapsed && memberIds.includes(activeTabId)) {
+    const shown = nearestTabId(expandedWorkspaceTabs(state), state, memberIds);
+    if (!shown) return state;
+    activeTabId = shown;
+  }
+  const groups = state.groups.map((candidate) => (candidate === group ? { ...group, collapsed } : candidate));
+  return { ...state, activeTabId, groups };
+}
+
+/**
+ * Return a window state that holds only a group's tabs, with their splits, as when the group moves to a window of its
+ * own. Returns null when the group has no tabs.
+ */
+export function workspaceTabGroupWindowState(state: WorkspaceTabsState, groupId: string): WorkspaceTabsState | null {
+  const tabs = state.tabs.filter((tab) => tab.groupId === groupId);
+  if (tabs.length === 0) return null;
+  const activeTabId = tabs.some((tab) => tab.id === state.activeTabId) ? state.activeTabId : tabs[0].id;
+  return normalizeWorkspaceTabs({ ...state, tabs, activeTabId, closed: [] });
+}
+
+/**
  * Add a tab, with its split partner, to the end of an existing group, or take it out of its group with
  * `groupId` null, which places it right after the group.
  */
@@ -749,17 +819,19 @@ export function reopenWorkspaceTab(
   return { state: normalizeWorkspaceTabs({ ...state, tabs, activeTabId: tab.id, closed }), tab };
 }
 
-/** Return the tab next to the active one, wrapping around the ends. */
+/** Return the tab next to the active one, wrapping around the ends and passing over collapsed groups. */
 export function relativeWorkspaceTabId(state: WorkspaceTabsState, direction: -1 | 1): string | null {
-  const { tabs } = state;
+  const tabs = expandedWorkspaceTabs(state);
   if (tabs.length === 0) return null;
   const index = Math.max(0, tabs.findIndex((tab) => tab.id === state.activeTabId));
   return tabs[(index + direction + tabs.length) % tabs.length].id;
 }
 
-/** Return the tab at a zero-based position; the ninth position always means the last tab. */
+/**
+ * Return the tab at a zero-based position among those the strip shows; the ninth position always means the last one.
+ */
 export function workspaceTabIdAtPosition(state: WorkspaceTabsState, index: number): string | null {
-  const { tabs } = state;
+  const tabs = expandedWorkspaceTabs(state);
   if (index === 8) return tabs.at(-1)?.id ?? null;
   return tabs[index]?.id ?? null;
 }
@@ -840,7 +912,7 @@ function parseGroup(value: unknown): WorkspaceTabGroup | null {
   const color = value.color;
   if (!id || typeof value.title !== "string") return null;
   if (typeof color !== "number" || !Number.isInteger(color) || color < 0 || color >= PALETTE_SIZE) return null;
-  return { id, title: groupTitle(value.title), color };
+  return { id, title: groupTitle(value.title), color, collapsed: value.collapsed === true };
 }
 
 function parseClosedTab(value: unknown, availableKinds: readonly View[]): ClosedWorkspaceTab | null {

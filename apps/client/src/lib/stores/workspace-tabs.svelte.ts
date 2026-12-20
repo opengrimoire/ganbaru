@@ -34,7 +34,6 @@ import {
   defaultWorkspaceTabsState,
   insertWorkspaceTab,
   kindLocation,
-  moveWorkspaceTab,
   placeWorkspaceTabs,
   normalizeWorkspaceTabs,
   parseClosedWorkspaceTabs,
@@ -47,6 +46,7 @@ import {
   serializeClosedWorkspaceTabs,
   serializeWorkspaceTabsState,
   setWorkspaceSplitOrientation,
+  setWorkspaceTabGroupCollapsed,
   secondaryScopeTabId,
   showWorkspaceTabNeighbor,
   splitWorkspaceTabs,
@@ -55,6 +55,7 @@ import {
   unsplitWorkspaceTab,
   updateWorkspaceTab,
   workspaceSplitPartnerId,
+  workspaceTabGroupWindowState,
   workspaceTabIdAtPosition,
   workspaceTabSplit,
   sameTabLocation,
@@ -64,7 +65,6 @@ import {
   type WorkspaceTab,
   type WorkspaceTabInsertPosition,
   type WorkspaceTabLocation,
-  type WorkspaceTabPlacement,
   type WorkspaceTabsPlace,
   type WorkspaceTabGroup,
   type WorkspaceTabSplit,
@@ -509,7 +509,7 @@ function adoptTransfer(transfer: TabWindowTransfer): void {
   } else if (canAddWorkspaceTab(tabsState)) {
     departedTabIds.delete(id);
     const inserted = insertWorkspaceTab(tabsState, transfer.tab, "end");
-    commitState(target ? moveWorkspaceTab(inserted, id, target.id, target.placement) : inserted);
+    commitState(target ? placeWorkspaceTabs(inserted, [id], target) : inserted);
   } else {
     return;
   }
@@ -831,8 +831,33 @@ function createGroup(
   color: WorkspaceTabGroup["color"] = nextWorkspaceTabGroupColor(tabsState.groups),
 ): string | null {
   if (!connection) return null;
-  const group = { id: createTabId(), title, color };
+  const group = { id: createTabId(), title, color, collapsed: false };
   return setState(createWorkspaceTabGroup(tabsState, typeof ids === "string" ? [ids] : ids, group)) ? group.id : null;
+}
+
+/** Open a new tab at the end of a group, expanding it when it is collapsed. */
+function newTabInGroup(groupId: string): void {
+  const lastId = workspaceTabGroupTabIds(tabsState, groupId).at(-1);
+  if (lastId) newTab({ afterId: lastId });
+}
+
+/**
+ * Collapse a group to its label, or expand it. Collapsing a group that holds every tab the strip shows opens a new
+ * tab outside it, since the active tab always shows; with a full strip the group stays expanded.
+ */
+function setGroupCollapsed(groupId: string, collapsed: boolean): void {
+  const group = tabsState.groups.find((candidate) => candidate.id === groupId);
+  if (!connection || !group || group.collapsed === collapsed) return;
+  const recorded = recordShownTabs();
+  const next = setWorkspaceTabGroupCollapsed(recorded, groupId, collapsed);
+  if (next !== recorded) {
+    commitState(next);
+    return;
+  }
+  if (!canAddTab() || connection.interceptNewTab?.()) return;
+  const withTab = insertWorkspaceTab(recorded, createWorkspaceTab(createTabId(), null), "end");
+  commitState(setWorkspaceTabGroupCollapsed(withTab, groupId, collapsed));
+  addressFocusRequest += 1;
 }
 
 /** Close several tabs; closing every tab asks to close this window, or leaves a new tab where the host keeps one. */
@@ -914,18 +939,23 @@ function detachBlock(id: string): WorkspaceTabDetachBlock | null {
   return tabsState.tabs.length <= 1 ? "last-tab" : null;
 }
 
+/** Save pending edits before tabs leave this window. Returns whether they may leave. */
+async function saveBeforeDeparture(host: WorkspaceTabsConnection): Promise<boolean> {
+  try {
+    await host.flushPendingEdits?.();
+    return true;
+  } catch (error) {
+    // A held Notes edit keeps the tabs here; the notice leads the user to the page that waits for a choice.
+    if (reportNotesHeldEditFailure(error)) return false;
+    throw error;
+  }
+}
+
 /** Take a tab out of this window with its live location, after saving its pending edits. */
 async function prepareDeparture(id: string): Promise<WorkspaceTab | null> {
   const host = connection;
   const tab = tabsState.tabs.find((candidate) => candidate.id === id);
-  if (!host || !tab) return null;
-  try {
-    await host.flushPendingEdits?.();
-  } catch (error) {
-    // A held Notes edit keeps the tab here; the notice leads the user to the page that waits for a choice.
-    if (reportNotesHeldEditFailure(error)) return null;
-    throw error;
-  }
+  if (!host || !tab || !(await saveBeforeDeparture(host))) return null;
   const location = liveLocation(tab);
   setState(updateWorkspaceTab(tabsState, id, { location }));
   return tabsState.tabs.find((candidate) => candidate.id === id) ?? null;
@@ -959,6 +989,47 @@ function detach(id: string, position: ScreenPoint | null = null): Promise<void> 
       commitState(next);
     }
   });
+}
+
+/** Whether a group can move to a window of its own: it cannot without other windows or when it holds every tab. */
+function canDetachGroup(groupId: string): boolean {
+  return Boolean(connection?.windows) && tabsState.tabs.some((tab) => tab.groupId !== groupId);
+}
+
+/**
+ * Move a group, with its name, color, and splits, into a new window. The new window loads the group as the tabs it
+ * saved, and they leave this one once it is open.
+ */
+async function detachGroup(groupId: string): Promise<void> {
+  const host = connection;
+  const windows = host?.windows;
+  const vaultId = storageVaultId;
+  const ids = workspaceTabGroupTabIds(tabsState, groupId);
+  if (!host || !windows || !vaultId || !canDetachGroup(groupId) || ids.some((id) => departingTabIds.has(id))) return;
+  for (const id of ids) departingTabIds.add(id);
+  try {
+    if (!(await saveBeforeDeparture(host))) return;
+    const moved = workspaceTabGroupWindowState(recordShownTabs(), groupId);
+    if (!moved) return;
+    const label = windows.createLabel();
+    const key = `${STORAGE_PREFIX}:${vaultId}:${label}`;
+    localStorage.setItem(key, serializeWorkspaceTabsState(moved));
+    try {
+      await windows.reopen(label, { focus: true });
+    } catch (error) {
+      forgetKey(key);
+      throw error;
+    }
+    let next: WorkspaceTabsState | null = recordShownTabs();
+    for (const tab of moved.tabs) {
+      departedTabIds.add(tab.id);
+      next = next && takeWorkspaceTab(next, tab.id);
+    }
+    if (next) commitState(next);
+    else host.requestWindowClose();
+  } finally {
+    for (const id of ids) departingTabIds.delete(id);
+  }
 }
 
 /**
@@ -1276,6 +1347,10 @@ export function getWorkspaceTabs() {
     duplicate,
     setPinned,
     createGroup,
+    newTabInGroup,
+    setGroupCollapsed,
+    canDetachGroup,
+    detachGroup,
     closeMany,
     editGroup(groupId: string, patch: Partial<Pick<WorkspaceTabGroup, "title" | "color">>): void {
       setState(editWorkspaceTabGroup(tabsState, groupId, patch));
@@ -1294,12 +1369,16 @@ export function getWorkspaceTabs() {
     openLocation,
     close,
     reopen,
-    move(id: string, targetId: string, placement: WorkspaceTabPlacement): void {
-      setState(moveWorkspaceTab(tabsState, id, targetId, placement));
+    /** Whether {@link place} would move anything. */
+    wouldMove(ids: readonly string[], place: WorkspaceTabsPlace): boolean {
+      return placeWorkspaceTabs(tabsState, ids, place) !== tabsState;
     },
-    /** Move tabs as one run beside others, taking the place's pinning and group, as the phone's tab grid does. */
-    place(ids: readonly string[], place: WorkspaceTabsPlace): void {
-      setState(placeWorkspaceTabs(tabsState, ids, place));
+    /**
+     * Move tabs as one run beside others, taking the place's pinning and group. `restoredGroup` brings back the group
+     * they return to when it was dropped with its last tab.
+     */
+    place(ids: readonly string[], place: WorkspaceTabsPlace, restoredGroup: WorkspaceTabGroup | null = null): void {
+      setState(placeWorkspaceTabs(tabsState, ids, place, restoredGroup));
     },
     activateRelative(direction: -1 | 1): void {
       const id = relativeWorkspaceTabId(tabsState, direction);

@@ -1,5 +1,5 @@
 import type { TabDragGrab } from "$lib/windows/tab-windows";
-import type { WorkspaceTab, WorkspaceTabPlacement } from "./model";
+import type { WorkspaceTab, WorkspaceTabsPlace } from "./model";
 
 /**
  * A tab drag under way in this vault, started in this window or another. Every window draws the tab while the
@@ -12,7 +12,7 @@ export interface LiveTabDrag extends TabDragGrab {
 }
 
 /** Where a tab this window asked for goes once it arrives, or null to keep it at the end. */
-export type TabDropTarget = { id: string; placement: WorkspaceTabPlacement } | null;
+export type TabDropTarget = WorkspaceTabsPlace | null;
 
 /**
  * The drag whose source is in this window. Its source must stay on screen until the drag ends, so a window

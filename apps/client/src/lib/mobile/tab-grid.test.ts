@@ -11,8 +11,8 @@ import {
 } from "./tab-grid";
 import type { WorkspaceTabGroup } from "$lib/workspace-tabs/model";
 
-const work: WorkspaceTabGroup = { id: "work", title: "Work", color: 3 };
-const home: WorkspaceTabGroup = { id: "home", title: "", color: 8 };
+const work: WorkspaceTabGroup = { id: "work", title: "Work", color: 3, collapsed: false };
+const home: WorkspaceTabGroup = { id: "home", title: "", color: 8, collapsed: false };
 
 function tab(id: string, overrides: Partial<TabGridTab> = {}): TabGridTab {
   return { id, pinned: false, groupId: null, ...overrides };

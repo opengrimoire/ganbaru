@@ -1,14 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { EventColor } from "$lib/calendar/types";
-  import { getEventColor } from "$lib/calendar/utils";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { activateModalFocus } from "$lib/modal-focus";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { portal } from "$lib/utils/portal";
-  import { WORKSPACE_TAB_GROUP_COLORS } from "$lib/workspace-tabs/model";
-  import { workspaceTabGroupColorLabel } from "$lib/workspace-tabs/presentation";
 
   /**
    * Names and colors a tab group on the phone. The group exists while this shows and takes each change at once, so
@@ -77,20 +75,15 @@
         onfocus={(event) => event.currentTarget.select()}
         oninput={(event) => onRename(event.currentTarget.value)}
       />
-      <div class="mx-auto flex max-w-64 flex-wrap justify-center gap-3" role="radiogroup" aria-label={t("titleBar.group.color")}>
-        {#each WORKSPACE_TAB_GROUP_COLORS as choice (choice)}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={choice === color}
-            aria-label={workspaceTabGroupColorLabel(choice, t)}
-            class={["size-10 rounded-full border-2 p-0.75", choice === color ? "border-foreground" : "border-transparent"]}
-            onclick={() => onRecolor(choice)}
-          >
-            <span class="block size-full rounded-full" style:background-color={getEventColor(choice, theme.current).bg}></span>
-          </button>
-        {/each}
-      </div>
+      <ColorSwatchGrid
+        selected={color}
+        theme={theme.current}
+        label={t("titleBar.group.color")}
+        swatchLabel={(_color, index) => `${t("titleBar.group.color")} ${index + 1}`}
+        touch
+        fill
+        onSelect={onRecolor}
+      />
       <button type="submit" class="h-11 self-end rounded-full bg-primary px-6 text-sm font-medium text-primary-foreground">{t("common.done")}</button>
     </form>
   </div>

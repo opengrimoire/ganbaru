@@ -30,6 +30,7 @@ function fakeWindows(label = "tab-window-a"): FakeWindows {
       dragEnded: () => undefined,
       raised: () => undefined,
     },
+    createLabel: () => "tab-window-new",
     open: vi.fn(async () => undefined),
     reopen: vi.fn(async () => undefined),
     offer: vi.fn(async () => undefined),
@@ -186,7 +187,7 @@ describe("workspace tab drags", () => {
     const [first] = openSecondTab(tabs);
     const arriving = foreignTab("foreign", first);
 
-    tabs.claim("foreign", { id: first.id, placement: "before" });
+    tabs.claim("foreign", { anchorIds: [first.id], placement: "before", pinned: false, groupId: null });
     windows?.handlers.transfer({ sourceLabel: "tab-window-b", targetLabel: "tab-window-a", vaultId: VAULT_ID, tab: arriving });
 
     expect(tabs.tabs.map(({ id }) => id).indexOf("foreign")).toBe(0);
@@ -199,7 +200,7 @@ describe("workspace tab drags", () => {
     const dragged = foreignTab("foreign", first);
     windows?.handlers.dragStarted({ sourceLabel: "tab-window-b", vaultId: VAULT_ID, tab: dragged, ...GRAB });
 
-    tabs.claim("foreign", { id: first.id, placement: "before" }, { dropped: true });
+    tabs.claim("foreign", { anchorIds: [first.id], placement: "before", pinned: false, groupId: null }, { dropped: true });
     windows?.handlers.dragEnded({ sourceLabel: "tab-window-b", vaultId: VAULT_ID, tabId: "foreign", ...ACCEPTED });
     windows?.handlers.transfer({ sourceLabel: "tab-window-b", targetLabel: "tab-window-a", vaultId: VAULT_ID, tab: dragged });
 
@@ -212,7 +213,7 @@ describe("workspace tab drags", () => {
     const dragged = foreignTab("foreign", first);
     windows?.handlers.dragStarted({ sourceLabel: "tab-window-b", vaultId: VAULT_ID, tab: dragged, ...GRAB });
 
-    tabs.claim("foreign", { id: first.id, placement: "before" });
+    tabs.claim("foreign", { anchorIds: [first.id], placement: "before", pinned: false, groupId: null });
     windows?.handlers.dragEnded({ sourceLabel: "tab-window-b", vaultId: VAULT_ID, tabId: "foreign", ...NO_SCREEN });
     windows?.handlers.transfer({ sourceLabel: "tab-window-b", targetLabel: "tab-window-a", vaultId: VAULT_ID, tab: dragged });
 
@@ -224,7 +225,7 @@ describe("workspace tab drags", () => {
     const [first] = openSecondTab(tabs);
     const dragged = foreignTab("foreign", first);
 
-    tabs.claim("foreign", { id: first.id, placement: "before" }, { dropped: true });
+    tabs.claim("foreign", { anchorIds: [first.id], placement: "before", pinned: false, groupId: null }, { dropped: true });
     const { TAB_ARRIVAL_TIMEOUT_MS } = await import("./workspace-tabs.svelte");
     vi.advanceTimersByTime(TAB_ARRIVAL_TIMEOUT_MS);
     windows?.handlers.transfer({ sourceLabel: "tab-window-b", targetLabel: "tab-window-a", vaultId: VAULT_ID, tab: dragged });
@@ -550,6 +551,64 @@ describe("tab menu actions", () => {
     expect(tabs.tabs[0]?.pinned).toBe(true);
     expect(tabs.tabs[0]?.groupId).toBeNull();
     expect(tabs.groups).toHaveLength(0);
+  });
+
+  it("collapses the active group onto a tab outside it, opening a new one when there is none", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    const groupId = tabs.createGroup(second.id);
+    if (!groupId) throw new Error("expected a group");
+
+    tabs.setGroupCollapsed(groupId, true);
+    expect(tabs.activeTabId).toBe(first.id);
+    expect(tabs.groups[0]?.collapsed).toBe(true);
+
+    tabs.setGroupCollapsed(groupId, false);
+    tabs.setGroup(first.id, groupId);
+    tabs.setGroupCollapsed(groupId, true);
+    expect(tabs.tabs).toHaveLength(3);
+    expect(tabs.activeTab).toMatchObject({ location: null, groupId: null });
+    expect(tabs.groups[0]?.collapsed).toBe(true);
+  });
+
+  it("opens a new tab at the end of a group, expanding it", async () => {
+    const { tabs } = await connect();
+    const [first] = openSecondTab(tabs);
+    const groupId = tabs.createGroup(first.id);
+    if (!groupId) throw new Error("expected a group");
+    tabs.setGroupCollapsed(groupId, true);
+
+    tabs.newTabInGroup(groupId);
+
+    expect(tabs.tabs[1]).toMatchObject({ location: null, groupId });
+    expect(tabs.activeTabId).toBe(tabs.tabs[1]?.id);
+    expect(tabs.groups[0]?.collapsed).toBe(false);
+  });
+
+  it("moves a group to a new window and keeps it here when the window does not open", async () => {
+    const { tabs, windows } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    const groupId = tabs.createGroup(second.id);
+    if (!groupId || !windows) throw new Error("expected a group and windows");
+
+    vi.mocked(windows.reopen).mockRejectedValueOnce(new Error("no window"));
+    await expect(tabs.detachGroup(groupId)).rejects.toThrow("no window");
+    expect(tabs.tabs).toHaveLength(2);
+
+    await tabs.detachGroup(groupId);
+    expect(windows.reopen).toHaveBeenLastCalledWith("tab-window-new", { focus: true });
+    expect(tabs.tabs.map((tab) => tab.id)).toEqual([first.id]);
+    expect(tabs.groups).toHaveLength(0);
+  });
+
+  it("cannot move a group that holds every tab of its window", async () => {
+    const { tabs } = await connect();
+    const [first, second] = openSecondTab(tabs);
+    const groupId = tabs.createGroup(first.id);
+    if (!groupId) throw new Error("expected a group");
+    expect(tabs.canDetachGroup(groupId)).toBe(true);
+    tabs.setGroup(second.id, groupId);
+    expect(tabs.canDetachGroup(groupId)).toBe(false);
   });
 
   it("closes the tabs after a tab and keeps the window when some remain", async () => {

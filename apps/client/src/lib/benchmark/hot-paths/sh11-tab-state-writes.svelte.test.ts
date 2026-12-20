@@ -59,11 +59,11 @@ function openTabs(tabs: WorkspaceTabs, count: number): void {
   if (tabs.tabs.length !== count) throw new Error(`expected ${count} tabs, found ${tabs.tabs.length}`);
 }
 
-/** Drag the first tab past every other tab, one `move` per crossing, as `slideAlongStrip` does. */
+/** Drag the first tab past every other tab, one `place` per crossing, as `slideAlongStrip` does. */
 function stripDrag(tabs: WorkspaceTabs): void {
   const ids = tabs.tabs.map((tab) => tab.id);
   const [dragged, ...others] = ids;
-  for (const target of others) tabs.move(dragged, target, "after");
+  for (const target of others) tabs.place([dragged], { anchorIds: [target], placement: "after", pinned: false, groupId: null });
   flushSync();
 }
 

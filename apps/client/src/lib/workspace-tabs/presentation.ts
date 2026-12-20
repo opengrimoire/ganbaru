@@ -8,7 +8,7 @@ import Search from "@lucide/svelte/icons/search";
 import type { Translate } from "$lib/i18n/translator.svelte";
 import type { View } from "$lib/navigation";
 import type { EventColor } from "$lib/calendar/types";
-import { WORKSPACE_TAB_GROUP_COLORS, type WorkspaceTab, type WorkspaceTabGroup } from "./model";
+import type { WorkspaceTab, WorkspaceTabGroup } from "./model";
 
 export type WorkspaceTabIcon = typeof Calendar;
 
@@ -111,15 +111,6 @@ export function workspaceTabFullLabel(
 export function workspaceTabPositionShortcut(index: number, count: number): string | null {
   if (index < 8) return `Alt+${index + 1}`;
   return index === count - 1 ? "Alt+9" : null;
-}
-
-/** Names of the group colors, in the order of `WORKSPACE_TAB_GROUP_COLORS`. */
-const GROUP_COLOR_NAMES = ["gray", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"] as const;
-
-/** Localized name of a tab group color, or the generic color label for a slot outside the group colors. */
-export function workspaceTabGroupColorLabel(color: EventColor, t: Translate): string {
-  const name = GROUP_COLOR_NAMES[WORKSPACE_TAB_GROUP_COLORS.indexOf(color)];
-  return name ? t(`titleBar.group.colors.${name}`) : t("titleBar.group.color");
 }
 
 /** Name a tab group shows, which falls back to a generic name while the group has none. */

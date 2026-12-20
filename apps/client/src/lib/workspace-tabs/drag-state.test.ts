@@ -10,7 +10,7 @@ import {
   type TabDragEvent,
   type TabDragState,
 } from "./drag-state";
-import { createWorkspaceTab, kindLocation } from "./model";
+import { createWorkspaceTab, kindLocation, type WorkspaceTabsPlace } from "./model";
 
 function drag(id: string, sourceLabel: string | null = "a"): LiveTabDrag {
   return { sourceLabel, tab: createWorkspaceTab(id, kindLocation("notes")), grabX: 0, grabY: 0, width: 100 };
@@ -20,7 +20,7 @@ function run(events: TabDragEvent[], from: TabDragState = IDLE_TAB_DRAG): TabDra
   return events.reduce(transitionTabDrag, from);
 }
 
-const TARGET = { id: "t", placement: "before" as const };
+const TARGET: WorkspaceTabsPlace = { anchorIds: ["t"], placement: "before", pinned: false, groupId: null };
 
 describe("transitionTabDrag", () => {
   it("draws and owns a drag this window starts, and ends both when it settles", () => {

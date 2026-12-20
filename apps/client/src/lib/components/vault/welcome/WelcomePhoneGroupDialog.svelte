@@ -1,7 +1,7 @@
 <script lang="ts">
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { getEventColor } from "$lib/calendar/utils";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import { getTheme } from "$lib/stores/theme.svelte";
   import { CHAT_GROUP_DONE_TARGET } from "$lib/vault/welcome-chat-tabs";
   import { filmPressTransform } from "$lib/vault/welcome-film";
@@ -29,12 +29,16 @@
   <div class="surface-dialog relative flex w-full max-w-sm flex-col gap-5 p-5">
     <span class="text-lg font-medium">{t("mobile.tabs.newTabGroup")}</span>
     <span class="field flex h-11 w-full items-center text-base"><span class="min-w-0 truncate">{name}</span>{#if caretOn}<WelcomeCaret />{/if}</span>
-    <div class="mx-auto flex max-w-64 flex-wrap justify-center gap-3">
-      {#each WORKSPACE_TAB_GROUP_COLORS as color, index (color)}
-        <span class={["size-10 rounded-full border-2 p-0.75", index === 0 ? "border-foreground" : "border-transparent"]}>
-          <span class="block size-full rounded-full" style:background-color={getEventColor(color, theme.current).bg}></span>
-        </span>
-      {/each}
+    <div class="contents" inert>
+      <ColorSwatchGrid
+        selected={WORKSPACE_TAB_GROUP_COLORS[0]}
+        theme={theme.current}
+        label={t("titleBar.group.color")}
+        swatchLabel={(_color, index) => `${t("titleBar.group.color")} ${index + 1}`}
+        touch
+        fill
+        onSelect={() => {}}
+      />
     </div>
     <span
       data-cursor={CHAT_GROUP_DONE_TARGET}

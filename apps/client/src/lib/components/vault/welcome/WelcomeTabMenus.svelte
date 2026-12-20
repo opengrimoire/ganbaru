@@ -1,6 +1,10 @@
 <script lang="ts">
-  import Check from "@lucide/svelte/icons/check";
+  import AppWindow from "@lucide/svelte/icons/app-window";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import Plus from "@lucide/svelte/icons/plus";
+  import Ungroup from "@lucide/svelte/icons/ungroup";
+  import X from "@lucide/svelte/icons/x";
+  import ColorSwatchGrid from "$lib/components/ui/ColorSwatchGrid.svelte";
   import WelcomeCaret from "$lib/components/vault/welcome/WelcomeCaret.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getEventColor } from "$lib/calendar/utils";
@@ -54,8 +58,12 @@
   }
 </script>
 
-{#snippet row(name: string, label: string, options: { cursor?: string; submenu?: boolean; dot?: boolean; open?: boolean } = {})}
+{#snippet row(name: string, label: string, options: { cursor?: string; submenu?: boolean; dot?: boolean; open?: boolean; icon?: typeof Plus } = {})}
   <span data-cursor={options.cursor} data-scene-hover={`tab-menu:${name}`} class="menu-item" data-highlighted={options.open || hovered(`tab-menu:${name}`) ? "" : undefined}>
+    {#if options.icon}
+      {@const Icon = options.icon}
+      <Icon size={14} strokeWidth={1.5} class="shrink-0 text-muted-foreground" />
+    {/if}
     {#if options.dot}<span class="size-2.5 shrink-0 rounded-full" style:background-color={groupColor.bg}></span>{/if}
     <span class="min-w-0 flex-1 truncate">{label}</span>
     {#if options.submenu}<ChevronRight class="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />{/if}
@@ -102,22 +110,26 @@
 
 {#if editor}
   <div data-scene-cover class="surface-floating absolute z-50" style:left={`${fitted(editor.left, EDITOR_W)}px`} style:top={`${top.editor}px`} style:width={`${EDITOR_W}px`}>
-    <div class="surface-floating-body flex flex-col gap-1">
+    <div class="surface-floating-body flex flex-col">
       <span class="field flex w-full items-center">
         {#if groupName}<span class="min-w-0 truncate">{groupName}</span>{/if}{#if caretOn}<WelcomeCaret />{/if}
         {#if !groupName}<span class="min-w-0 truncate text-muted-foreground">{t("titleBar.group.name")}</span>{/if}
       </span>
-      <div class="flex flex-wrap gap-1 px-1 py-1">
-        {#each WORKSPACE_TAB_GROUP_COLORS as color, index (color)}
-          {@const entry = getEventColor(color, theme.current)}
-          <span class="flex size-5 items-center justify-center rounded-full" style:background-color={entry.bg} style:color={entry.text}>
-            {#if index === 0}<Check size={12} strokeWidth={2.5} />{/if}
-          </span>
-        {/each}
+      <div class="px-1 py-2" inert>
+        <ColorSwatchGrid
+          selected={WORKSPACE_TAB_GROUP_COLORS[0]}
+          theme={theme.current}
+          label={t("titleBar.group.color")}
+          swatchLabel={(_color, index) => `${t("titleBar.group.color")} ${index + 1}`}
+          onSelect={() => {}}
+        />
       </div>
       <div class="menu-separator"></div>
-      {@render row("ungroup", t("titleBar.group.ungroup"))}
-      {@render row("close-group", t("titleBar.group.closeGroup"))}
+      {@render row("group-new-tab", t("titleBar.group.newTab"), { icon: Plus })}
+      {@render row("group-window", t("titleBar.group.moveToNewWindow"), { icon: AppWindow })}
+      {@render row("close-group", t("titleBar.group.closeGroup"), { icon: X })}
+      <div class="menu-separator"></div>
+      {@render row("ungroup", t("titleBar.group.ungroup"), { icon: Ungroup })}
     </div>
   </div>
 {/if}

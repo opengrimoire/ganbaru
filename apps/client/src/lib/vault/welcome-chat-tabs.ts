@@ -51,6 +51,7 @@ export const CHAT_SHEET_HANDLE_TARGET = "chat-sheet-handle";
 export const CHAT_TAB_CARD_TARGET = "chat-tab-card";
 export const CHAT_GROUP_DONE_TARGET = "chat-group-done";
 export const CHAT_CHANNEL_TAB_TARGET = "chat-tab-channel";
+export const CHAT_GROUP_LABEL_TARGET = "chat-tab-group-label";
 export const CHAT_NOTE_TAB_TARGET = "chat-tab-note";
 export const CHAT_NEW_GROUP_TARGET = "chat-tab-new-group";
 export const CHAT_GROUPS_TARGET = "chat-tab-groups";

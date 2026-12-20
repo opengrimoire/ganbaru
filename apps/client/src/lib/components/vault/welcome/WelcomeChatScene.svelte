@@ -97,6 +97,7 @@
   } from "$lib/vault/welcome-chat-scene";
   import {
     CHAT_CHANNEL_TAB_TARGET,
+    CHAT_GROUP_LABEL_TARGET,
     CHAT_DESKTOP_TAB_BEATS,
     CHAT_NOTE_TAB_TARGET,
     CHAT_PHONE_TAB_BEATS,
@@ -200,14 +201,14 @@
       place: channelName,
       active: true,
       cursor: CHAT_CHANNEL_TAB_TARGET,
-      group: tabGroup.members > 0 ? { name: tabGroup.name, color: tabGroupColor, start: true } : undefined,
+      group: tabGroup.members > 0 ? { name: tabGroup.name, color: tabGroupColor.bg, start: true, cursor: CHAT_GROUP_LABEL_TARGET } : undefined,
     },
     {
       place: noteName,
       active: false,
       hovered: tabHovered === CHAT_NOTE_TAB_TARGET,
       cursor: CHAT_NOTE_TAB_TARGET,
-      group: tabGroup.members > 1 ? { name: tabGroup.name, color: tabGroupColor, start: false } : undefined,
+      group: tabGroup.members > 1 ? { name: tabGroup.name, color: tabGroupColor.bg, start: false } : undefined,
     },
   ]);
   const question = $derived(t("vaultSetup.chat.prompt"));
@@ -290,13 +291,14 @@
   });
 
   /** Where the title bar's tabs start and center, in logical pixels, which place the menus they open. */
-  let tabPlaces = $state({ channel: { start: 0, center: 0 }, note: { start: 0, center: 0 } });
-  /** A menu opens where the pointer clicks, and the group editor just under the group's chip. */
-  const TAB_MENU_TOP = { menu: TOP_BAR_H / 2, editor: 31 } as const;
-  /** The room before a group's chip in its first tab. */
-  const TAB_CHIP_START_PX = 6;
+  let tabPlaces = $state({ group: { start: 0, center: 0 }, channel: { start: 0, center: 0 }, note: { start: 0, center: 0 } });
+  /** A menu opens where the pointer clicks, and the group editor below the title bar. */
+  const TAB_MENU_TOP = { menu: TOP_BAR_H / 2, editor: TOP_BAR_H + 8 } as const;
+  /** The group's label, which moves the tabs after it as it appears and takes its name. */
+  const groupLabel = $derived(tabGroup.members > 0 ? tabGroup.name : null);
 
   $effect(() => {
+    void groupLabel;
     if (mobileShell || !canvas) return;
     const root = canvas;
     const canvasRect = root.getBoundingClientRect();
@@ -308,7 +310,7 @@
       const start = (rect.left - canvasRect.left) * scale;
       return { start, center: start + (rect.width * scale) / 2 };
     };
-    tabPlaces = { channel: place(CHAT_CHANNEL_TAB_TARGET), note: place(CHAT_NOTE_TAB_TARGET) };
+    tabPlaces = { group: place(CHAT_GROUP_LABEL_TARGET), channel: place(CHAT_CHANNEL_TAB_TARGET), note: place(CHAT_NOTE_TAB_TARGET) };
   });
 
   /** Whether the part named `name` is under the desktop pointer. */
@@ -651,7 +653,7 @@
         canvasWidth={canvasW}
         top={TAB_MENU_TOP}
         menu={tabMenu && { left: tabPlaces[tabMenu.tab].center, grouping: tabMenu.tab === "channel" ? "new" : "join", groups: tabMenu.groups }}
-        editor={tabGroup.editing ? { left: tabPlaces.channel.start + TAB_CHIP_START_PX } : null}
+        editor={tabGroup.editing ? { left: tabPlaces.group.start } : null}
         groupName={tabGroup.name}
         caretOn={groupCaretOn}
         {hovered}

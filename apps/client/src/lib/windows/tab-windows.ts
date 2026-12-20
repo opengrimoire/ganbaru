@@ -347,8 +347,13 @@ export interface WorkspaceTabWindows {
   readonly isHost: boolean;
   /** Open a new window that starts with `tab`, at `position` when given and centered otherwise. */
   open(tab: WorkspaceTab, position?: ScreenPoint | null): Promise<void>;
-  /** Reopen a window with the tabs it saved, behind the current one. Labels that name no tab window are ignored. */
-  reopen(label: string): Promise<void>;
+  /** Return the label of a window that does not exist yet, under which its tabs can be saved before it opens. */
+  createLabel(): string;
+  /**
+   * Open a window with the tabs saved under its label, behind the current one unless it takes the focus. Labels that
+   * name no tab window are ignored.
+   */
+  reopen(label: string, options?: { focus?: boolean }): Promise<void>;
   /** Offer a tab to another window, which adopts it and then releases it from this one. */
   offer(targetLabel: string, vaultId: string, tab: WorkspaceTab): Promise<void>;
   /** Confirm to the window that offered a tab that it now lives here. */
@@ -373,8 +378,9 @@ export function createWorkspaceTabWindows(label: string, availableKinds: readonl
     label,
     isHost: label === MAIN_WINDOW_LABEL,
     open: (tab, position = null) => openTabWindow(createTabWindowLabel(), tab, { position }),
-    reopen: async (savedLabel) => {
-      if (isTabWindowLabel(savedLabel)) await openTabWindow(savedLabel, null, { focus: false });
+    createLabel: createTabWindowLabel,
+    reopen: async (savedLabel, { focus = false } = {}) => {
+      if (isTabWindowLabel(savedLabel)) await openTabWindow(savedLabel, null, { focus });
     },
     offer: (targetLabel, vaultId, tab) =>
       sendTabWindowMessage(TAB_WINDOW_TRANSFER_EVENT, { targetLabel, sourceLabel: label, vaultId, tab }),

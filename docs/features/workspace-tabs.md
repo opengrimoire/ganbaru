@@ -53,7 +53,17 @@ Tabs size like browser tabs: equal widths that shrink evenly only when the bar r
 
 The user can reorder the icons between the tabs and the window controls, and hide them from the bar's context menu. The order and hidden icons persist per device.
 
-A tab's context menu follows a browser's: a new tab to the right, groups, [split view](#split-view), move into a new window, reload, duplicate, pin, close the tab, the other tabs, or the tabs to its right, and reopen a closed tab. Grouped tabs sit together behind a colored, named group chip. The chip menu renames, recolors, ungroups, or closes the group. Pinned tabs stay at the start of the strip, outside every group.
+A tab's context menu follows a browser's: a new tab to the right, groups, [split view](#split-view), move into a new window, reload, duplicate, pin, close the tab, the other tabs, or the tabs to its right, and reopen a closed tab. Pinned tabs stay at the start of the strip, outside every group.
+
+## Tab groups
+
+Grouped tabs sit together after a label with the group's name and color. On desktop, one line in that color runs under the label and every tab of the group, including a new tab.
+
+On desktop, a group works like a browser tab group:
+
+- Click the label to collapse or expand the group. A collapsed group shows only its label, and tab shortcuts skip its tabs. The active tab always shows, so a group expands when one of its tabs opens.
+- Right-click the label to open the group menu. The menu renames the group and offers every color of the event palette. It also adds a new tab to the group, moves the group to a new window, closes it, or ungroups its tabs.
+- Drag a tab to any position in a group to add it, including the end. Drag it past the group to take it out. A tab passes a collapsed group without joining it.
 
 ## Split view
 

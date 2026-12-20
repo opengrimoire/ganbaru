@@ -9,8 +9,11 @@
     hovered?: boolean;
     /** The name the scene's pointer finds the tab by. */
     cursor?: string;
-    /** The tab group the tab is in: its name, empty while it has none, its colors, and whether the tab is its first. */
-    group?: { name: string; color: { bg: string; text: string }; start: boolean };
+    /**
+     * The tab group the tab is in: its name, empty while it has none, its color, and whether the tab is its first,
+     * which the group's label comes before. The scene finds the label by `cursor`.
+     */
+    group?: { name: string; color: string; start: boolean; cursor?: string };
   }
 
   /** The tab strip's icon size and stroke, as the title bar draws them. */
@@ -90,10 +93,28 @@
   const { t } = getLocalization();
 </script>
 
+<!-- One group's line runs under its label and tabs, so each part but the last also covers the gap after it. -->
+{#snippet groupLine(color: string, last: boolean)}
+  <span class={cn("pointer-events-none absolute -bottom-0.75 left-0 h-0.5", last ? "right-0" : "-right-0.5")} style:background-color={color}></span>
+{/snippet}
+
 <div class="flex shrink-0 items-center gap-2 bg-sidebar" style:height={`${height}px`} style:padding-right={`${endPadding}px`}>
   <div class="flex min-w-0 flex-1 items-center gap-0.5 pl-1.5">
-    <div class="flex min-w-0 items-center gap-0.5 overflow-hidden">
-      {#each tabs as tab (tab.place)}
+    <div class="flex min-w-0 items-center gap-0.5 overflow-hidden py-1">
+      {#each tabs as tab, index (tab.place)}
+        {#if tab.group?.start}
+          <span
+            data-cursor={tab.group.cursor}
+            class={cn(
+              "title-group-label relative flex h-7 shrink-0 items-center justify-center rounded-md text-sm font-medium",
+              tab.group.name ? "max-w-40 px-2.5" : "w-7",
+            )}
+            style:--group-color={tab.group.color}
+          >
+            <span class="truncate">{tab.group.name}</span>
+            {@render groupLine(tab.group.color, false)}
+          </span>
+        {/if}
         <span
           data-cursor={tab.cursor}
           data-active={tab.active ? "" : undefined}
@@ -106,22 +127,8 @@
                 : "text-sidebar-foreground/70",
           )}
         >
-          {#if tab.group}
-            <span class="pointer-events-none absolute inset-x-1.5 bottom-0 h-0.5 rounded-full" style:background-color={tab.group.color.bg}></span>
-            {#if tab.group.start}
-              <span
-                class={cn(
-                  "ml-1.5 flex shrink-0 items-center justify-center",
-                  tab.group.name ? "h-4.5 max-w-24 rounded-sm px-1.5 text-xs font-semibold" : "size-2.5 rounded-full",
-                )}
-                style:background-color={tab.group.color.bg}
-                style:color={tab.group.color.text}
-              >
-                {#if tab.group.name}<span class="truncate">{tab.group.name}</span>{/if}
-              </span>
-            {/if}
-          {/if}
-          <span class={cn("title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1", tab.group?.start ? "pl-1.5" : "pl-3")}>
+          {#if tab.group}{@render groupLine(tab.group.color, !tabs[index + 1]?.group)}{/if}
+          <span class="title-tab-face flex h-full min-w-0 flex-1 items-center gap-1.5 pr-1 pl-3">
             {#if tab.place === null}
               <Calendar class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
             {:else}
@@ -172,6 +179,10 @@
     width: 12.5rem;
     min-width: 2.25rem;
     height: 28px;
+  }
+  .title-group-label {
+    background-color: color-mix(in srgb, var(--group-color) 24%, transparent);
+    color: color-mix(in srgb, var(--group-color) 65%, var(--foreground));
   }
   .title-tab-close {
     width: 18px;

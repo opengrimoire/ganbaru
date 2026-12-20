@@ -39,7 +39,6 @@ impl std::error::Error for NavigationError {}
 struct Session {
     id: String,
     notes: Arc<NotesPlaces>,
-    client: Arc<Vec<ClientPlace>>,
     weights: Arc<Vec<PlaceWeight>>,
     index: Arc<NavigationIndex>,
 }
@@ -75,7 +74,6 @@ impl NavigationSessions {
         let session = Session {
             id: id.to_owned(),
             notes: Arc::new(notes),
-            client: Arc::new(client),
             weights: Arc::new(weights),
             index,
         };
@@ -109,7 +107,6 @@ impl NavigationSessions {
             .iter_mut()
             .find(|session| session.id == id)
             .ok_or(NavigationError::UnknownSession)?;
-        session.client = Arc::new(client);
         session.index = index;
         Ok(())
     }
@@ -147,14 +144,6 @@ impl NavigationSessions {
 
     pub fn is_empty(&self) -> bool {
         self.lock().is_empty()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn client_place_count(&self, id: &str) -> Option<usize> {
-        self.lock()
-            .iter()
-            .find(|session| session.id == id)
-            .map(|session| session.client.len())
     }
 }
 
@@ -268,7 +257,6 @@ mod tests {
             search(&sessions, "s1", "road").unwrap(),
             vec!["page:page-1"]
         );
-        assert_eq!(sessions.client_place_count("s1"), Some(1));
     }
 
     #[test]

@@ -63,6 +63,12 @@ const SECRET_NAME_SEGMENTS: ReadonlySet<string> = new Set([
   "TOKEN",
 ]);
 
+/**
+ * Variables that carry a vendor account's sign-in token; mirrors
+ * `ganbaru_chat_contracts::secret_names::VENDOR_SIGN_IN_TOKEN_VARIABLES`.
+ */
+const VENDOR_SIGN_IN_TOKEN_VARIABLES: ReadonlySet<string> = new Set(["CLAUDE_CODE_OAUTH_TOKEN"]);
+
 /** Family identifier of the generic Agent Client Protocol integration. */
 export const GENERIC_ACP_FAMILY_ID: ProviderFamilyId = "acp";
 
@@ -114,12 +120,19 @@ export function isSecretLikeEnvironmentName(name: string): boolean {
   return name.split("_").some((segment) => SECRET_NAME_SEGMENTS.has(segment.toUpperCase()));
 }
 
+/** Whether a variable carries a vendor account's sign-in token, which Ganbaru only inherits and never stores. */
+export function isVendorSignInTokenVariable(name: string): boolean {
+  return VENDOR_SIGN_IN_TOKEN_VARIABLES.has(name.toUpperCase());
+}
+
 /**
  * Whether a row stores a secret-like value as plaintext portable config. This only drives a
  * warning: name matching cannot tell credentials from ordinary settings, so the value stays valid.
+ * Vendor sign-in tokens are left out because validation refuses them.
  */
 export function storesPlaintextSecret(row: ProviderEnvironmentDraft): boolean {
-  return row.valueType === "text" && row.value.length > 0 && isSecretLikeEnvironmentName(row.name);
+  return row.valueType === "text" && row.value.length > 0 && isSecretLikeEnvironmentName(row.name)
+    && !isVendorSignInTokenVariable(row.name);
 }
 
 /**
@@ -196,7 +209,9 @@ export function validateProviderSetup(
     if (row.valueType === "text" && row.value.length === 0) {
       fields[`${field}.value`] = "Enter a value or remove this row.";
     }
-    if (row.valueType === "secret" && !row.credentialReference) {
+    if (row.valueType !== "inherit" && isVendorSignInTokenVariable(row.name)) {
+      fields[`${field}.value`] = "Ganbaru does not store account sign-in tokens. Inherit this variable instead.";
+    } else if (row.valueType === "secret" && !row.credentialReference) {
       fields[`${field}.value`] = "Store a secret value before saving.";
     }
   }

@@ -71,7 +71,7 @@ pub fn process_environment_for(
     provider_name: &str,
 ) -> ChatResult<BTreeMap<String, String>> {
     let mut environment = BTreeMap::new();
-    for name in inherited_environment_names() {
+    for name in crate::host_path::BASE_VARIABLE_NAMES {
         if let Some(value) = crate::host_path::host_variable(name) {
             if !value.contains('\0') {
                 environment.insert((*name).to_string(), value);
@@ -716,25 +716,6 @@ fn is_executable(path: &Path) -> bool {
     #[cfg(not(unix))]
     {
         path.is_file()
-    }
-}
-
-fn inherited_environment_names() -> &'static [&'static str] {
-    #[cfg(windows)]
-    {
-        &[
-            "PATH",
-            "PATHEXT",
-            "SYSTEMROOT",
-            "WINDIR",
-            "TEMP",
-            "TMP",
-            "USERPROFILE",
-        ]
-    }
-    #[cfg(not(windows))]
-    {
-        &["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"]
     }
 }
 

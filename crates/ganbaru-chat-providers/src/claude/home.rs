@@ -248,7 +248,7 @@ const PORTABLE_INHERITED_ENVIRONMENT_NAMES: [&str; 11] = [
 pub(super) fn inherited_environment(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> BTreeMap<String, String> {
-    let host = minimal_inherited_environment_names()
+    let host = crate::host_path::BASE_VARIABLE_NAMES
         .iter()
         .chain(PORTABLE_INHERITED_ENVIRONMENT_NAMES.iter())
         .filter_map(|name| {
@@ -262,25 +262,6 @@ pub(super) fn inherited_environment(
             .map(|value| (name.to_string(), value))
     });
     host.chain(preferences).collect()
-}
-
-fn minimal_inherited_environment_names() -> &'static [&'static str] {
-    #[cfg(windows)]
-    {
-        &[
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "WINDIR",
-            "USERPROFILE",
-            "TEMP",
-            "TMP",
-        ]
-    }
-    #[cfg(not(windows))]
-    {
-        &["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
-    }
 }
 
 fn path_has_separator(value: &str) -> bool {

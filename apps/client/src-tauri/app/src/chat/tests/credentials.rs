@@ -1,7 +1,7 @@
 use crate::chat::credentials::{
     CredentialStore, CredentialStoreAvailability, CredentialStoreError, CredentialStoreErrorCode,
     CredentialStoreOperation, SecretValue, materialize_provider_environment,
-    provider_credential_reference,
+    provider_credential_reference, require_no_stored_sign_in_tokens, require_storable_variable,
 };
 use ganbaru_chat_contracts::models::{
     ChatErrorCode, CredentialReferenceId, ProviderInstanceConfig, ProviderInstanceId,
@@ -193,6 +193,37 @@ fn a_stored_xai_key_makes_grok_authenticate_with_the_api_key() {
         ProviderDriverRegistry.auth_source(&provider_configuration()),
         None
     );
+}
+
+/// A vendor account's sign-in token is refused as text and as a stored secret, before the store is
+/// read, while an API key stays usable both ways.
+#[test]
+fn vendor_sign_in_tokens_are_never_kept_by_ganbaru() {
+    const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+    let store = RecordingCredentialStore::default();
+    let mut as_text = provider_configuration();
+    as_text
+        .environment
+        .insert(TOKEN.to_string(), SENTINEL_SECRET.to_string());
+    let mut as_secret = provider_configuration();
+    as_secret.credential_references.insert(
+        TOKEN.to_string(),
+        provider_credential_reference(&as_secret.instance_id, TOKEN).unwrap(),
+    );
+    for configuration in [as_text, as_secret] {
+        let error = materialize_provider_environment(&configuration, &store).unwrap_err();
+        assert!(error.message.contains(TOKEN));
+        assert!(!error.message.contains(SENTINEL_SECRET));
+    }
+    assert!(store.reads.lock().unwrap().is_empty());
+    assert!(require_storable_variable(TOKEN).is_err());
+
+    let mut inherited = provider_configuration();
+    inherited
+        .environment
+        .insert(TOKEN.to_string(), format!("inherit:{TOKEN}"));
+    assert!(require_no_stored_sign_in_tokens(&inherited).is_ok());
+    assert!(require_storable_variable("ANTHROPIC_API_KEY").is_ok());
 }
 
 #[derive(Clone, Debug, Default)]

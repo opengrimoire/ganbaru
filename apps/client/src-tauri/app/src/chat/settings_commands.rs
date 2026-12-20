@@ -3,6 +3,7 @@
 use super::credentials::{
     CredentialStore, CredentialStoreAvailability, PlatformCredentialStore, SecretValue,
     is_provider_credential_reference, provider_credential_reference,
+    require_no_stored_sign_in_tokens, require_storable_variable,
 };
 #[cfg(test)]
 use super::device_state::ChatProviderDeviceState;
@@ -234,6 +235,7 @@ pub async fn chat_save_provider(
     prompt: ProviderRuntimePrompt,
 ) -> ChatResult<Option<ProviderInstanceRead>> {
     validate_runtime_prompt(&prompt)?;
+    require_no_stored_sign_in_tokens(&request.configuration)?;
     ProviderDriverRegistry.create_driver(request.configuration.clone())?;
     let scope = read_active_device_scope(&app).map_err(device_state_error)?;
     let saved: Vec<ProviderInstanceConfig> = read_chat_configuration(&app)
@@ -637,6 +639,7 @@ pub fn chat_replace_credential(
     environment_name: String,
     secret: String,
 ) -> ChatResult<CredentialReferenceId> {
+    require_storable_variable(&environment_name)?;
     let reference_id = provider_credential_reference(&instance_id, &environment_name)?;
     let secret = SecretValue::new(secret).map_err(credential_error)?;
     PlatformCredentialStore::default()

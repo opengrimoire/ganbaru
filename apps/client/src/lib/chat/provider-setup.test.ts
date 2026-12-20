@@ -7,6 +7,7 @@ import {
   providerFamilyDisplayName,
   providerInstanceIdFromLabel,
   storesPlaintextSecret,
+  type ProviderEnvironmentDraft,
   validateProviderSetup,
 } from "./provider-setup";
 
@@ -221,5 +222,17 @@ describe("plaintext secret warning", () => {
 
     const draft = { ...createProviderSetupDraft(), familyId: "cursor", label: "Cursor", instanceId: "cursor", executable: "cursor-agent", environment: [row] };
     expect(validateProviderSetup(draft, new Set()).fields["environment.row-1.value"]).toBeUndefined();
+  });
+
+  it("accepts a vendor sign-in token only from the inherited environment", () => {
+    const row = { key: "row-1", name: "CLAUDE_CODE_OAUTH_TOKEN", valueType: "text" as const, value: "token", credentialReference: "" };
+    const errorFor = (environment: ProviderEnvironmentDraft): string | undefined => validateProviderSetup(
+      { ...createProviderSetupDraft(), familyId: "claude", label: "Claude", instanceId: "claude", executable: "claude", environment: [environment] },
+      new Set(),
+    ).fields["environment.row-1.value"];
+    expect(storesPlaintextSecret(row)).toBe(false);
+    expect(errorFor(row)).toBeDefined();
+    expect(errorFor({ ...row, valueType: "secret", value: "", credentialReference: "stored" })).toBeDefined();
+    expect(errorFor({ ...row, valueType: "inherit", value: "" })).toBeUndefined();
   });
 });

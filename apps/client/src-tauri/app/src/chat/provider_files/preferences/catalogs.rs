@@ -1,7 +1,7 @@
 //! Preferences the Agent files page edits in the configuration files of providers whose
 //! agents read that configuration themselves.
 //!
-//! Codex, Grok, and OpenCode agents load the user's file natively, so these catalogs only
+//! Codex, Google, Grok, and OpenCode agents load the user's file natively, so these catalogs only
 //! make common entries editable without raw TOML or JSON. Like the Claude
 //! allowlist, they hold entries that shape answers, limits, history, sharing, or what the CLI
 //! reports, and leave out models and effort, which Ganbaru picks per agent, and approvals,
@@ -41,6 +41,16 @@ const CODEX_PREFERENCES: &[AgentPreference] = &[
     setting(&["model_auto_compact_token_limit"], PreferenceType::Count),
     setting(&["tool_output_token_limit"], PreferenceType::Count),
     setting(&["project_doc_max_bytes"], PreferenceType::Count),
+];
+
+/// Antigravity CLI `settings.json` entries, as its settings schema documents them.
+const GOOGLE_PREFERENCES: &[AgentPreference] = &[
+    setting(
+        &["verbosity"],
+        PreferenceType::Choice(&["low", "medium", "high"]),
+    ),
+    setting(&["showThinking"], PreferenceType::Boolean),
+    setting(&["showFeedbackSurvey"], PreferenceType::Boolean),
 ];
 
 /// Grok `config.toml` entries, as the Grok settings reference documents them.
@@ -95,6 +105,7 @@ pub(in crate::chat::provider_files) fn file_preferences(
             (DocumentSyntax::Json, agent_preferences(family_id))
         }
         ("codex", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, CODEX_PREFERENCES),
+        ("google", ProviderFileFormat::Json) => (DocumentSyntax::Json, GOOGLE_PREFERENCES),
         ("grok", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, GROK_PREFERENCES),
         // OpenCode reads both files as JSON with comments.
         ("opencode", ProviderFileFormat::Json | ProviderFileFormat::Jsonc) => {
@@ -114,7 +125,12 @@ mod tests {
 
     #[test]
     fn identifiers_are_unique_settings() {
-        for catalog in [CODEX_PREFERENCES, GROK_PREFERENCES, OPENCODE_PREFERENCES] {
+        for catalog in [
+            CODEX_PREFERENCES,
+            GOOGLE_PREFERENCES,
+            GROK_PREFERENCES,
+            OPENCODE_PREFERENCES,
+        ] {
             let mut ids = catalog.iter().map(AgentPreference::id).collect::<Vec<_>>();
             let count = ids.len();
             ids.sort();
@@ -138,6 +154,10 @@ mod tests {
         assert_eq!(
             syntax("codex", ProviderFileFormat::Toml),
             Some(DocumentSyntax::Toml)
+        );
+        assert_eq!(
+            syntax("google", ProviderFileFormat::Json),
+            Some(DocumentSyntax::Json)
         );
         assert_eq!(
             syntax("grok", ProviderFileFormat::Toml),

@@ -266,6 +266,19 @@ fn provider_file_specs(
             ProviderFileFormat::Json,
             "CLAUDE.md",
         ),
+        // The CLI reads both instruction files.
+        "google" => vec![
+            configuration_spec(
+                "configuration",
+                home.join("antigravity-cli").join("settings.json"),
+                ProviderFileFormat::Json,
+            ),
+            ProviderFileSpec {
+                file_id: "gemini_instructions".to_string(),
+                ..instructions_spec(home.join("GEMINI.md"))
+            },
+            instructions_spec(home.join("AGENTS.md")),
+        ],
         "grok" => standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md"),
         "opencode" => opencode_specs(configuration, &home)?,
         _ => {
@@ -427,6 +440,8 @@ pub(crate) fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResul
             .or_else(|| process_environment("CLAUDE_CONFIG_DIR"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".claude")),
+        // No option or variable moves this folder.
+        "google" => user_home().join(".gemini"),
         "grok" => configured
             .map(str::to_string)
             .or_else(|| configured_environment(configuration, "GROK_HOME"))
@@ -760,6 +775,27 @@ mod tests {
     }
 
     #[test]
+    fn google_files_are_the_settings_and_both_instruction_files() {
+        let specs = provider_file_specs(&configuration("google", Path::new("/unused")), None)
+            .unwrap()
+            .into_iter()
+            .map(|spec| (spec.file_id, spec.path))
+            .collect::<Vec<_>>();
+        let home = resolve_absolute_path("~/.gemini", "home").unwrap();
+        assert_eq!(
+            specs,
+            [
+                (
+                    "configuration".to_string(),
+                    home.join("antigravity-cli/settings.json")
+                ),
+                ("gemini_instructions".to_string(), home.join("GEMINI.md")),
+                ("instructions".to_string(), home.join("AGENTS.md")),
+            ]
+        );
+    }
+
+    #[test]
     fn generic_acp_agents_expose_no_provider_files() {
         let specs =
             provider_file_specs(&configuration("acp", Path::new("/provider-home")), None).unwrap();
@@ -860,7 +896,7 @@ mod tests {
     #[test]
     fn configuration_files_carry_preferences_and_instructions_do_not() {
         let root = PathBuf::from("/provider-home");
-        for family in ["claude", "codex", "grok", "opencode"] {
+        for family in ["claude", "codex", "google", "grok", "opencode"] {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
             for spec in &specs {
                 assert_eq!(

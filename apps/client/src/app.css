@@ -512,7 +512,6 @@ svg.lucide[stroke-width="1.5"]:not(.app-title-bar *, .explorer-sidebar *) {
   }
   html[data-shell="mobile"] {
     --titlebar-h: var(--mobile-topbar-h);
-    --toolbar-h: 56px;
   }
   .mobile-viewport-height {
     height: calc(100% - var(--page-keyboard-inset));
@@ -1147,10 +1146,6 @@ html[data-hover-suppressed] .content-panel * {
   }
 }
 
-.explorer-touch .explorer-toolbar {
-  --explorer-toolbar-height: calc(var(--touch-target-min) + 0.5rem);
-  padding-block: 0.25rem;
-}
 
 .explorer-touch :is(.explorer-icon, .explorer-row-disclosure, .channel-row, .archive-button, .section-heading > button) {
   min-height: var(--touch-target-min);
@@ -1231,9 +1226,25 @@ html[data-hover-suppressed] .content-panel * {
   --explorer-row-radius: 9999px;
 }
 
-/* Toolbar and heading buttons share the pill shape. */
+/* Row and heading buttons share the pill shape. */
 .explorer-panel :is(.section-heading > button, .explorer-icon) {
   border-radius: var(--explorer-row-radius);
+}
+
+/* The phone toolbar continues the view's action row beside it: the same row height, icon columns, and round highlight. */
+.explorer-panel .explorer-toolbar {
+  gap: 0;
+  padding-inline: var(--mobile-chrome-inset);
+}
+
+.explorer-panel .explorer-toolbar .explorer-icon {
+  @apply mobile-chrome-button;
+  min-height: 0;
+}
+
+/* Without a toolbar, the first row centers on the view's action row instead. */
+.explorer-panel-rows-first {
+  padding-top: calc((var(--toolbar-h) - var(--explorer-row-height)) / 2);
 }
 
 .explorer-panel .explorer-row :is(.channel-row, .explorer-row-disclosure) {

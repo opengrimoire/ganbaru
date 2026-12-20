@@ -993,7 +993,7 @@
     onOpen={onExpand}
     onClose={onCollapse}
   >
-    <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" role="group" aria-label={t("chat.channels.explorerLabel")}>
+    <div bind:this={railElement} class="explorer-sidebar explorer-touch explorer-panel explorer-panel-rows-first flex min-h-0 flex-1 flex-col" role="group" aria-label={t("chat.channels.explorerLabel")}>
       {@render railBody("hide-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2")}
     </div>
     {#if expanded}

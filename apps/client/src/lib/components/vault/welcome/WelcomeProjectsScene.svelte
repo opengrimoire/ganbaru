@@ -290,8 +290,8 @@
   const TOP_BAR_H = mobileShell ? WELCOME_PHONE_CALENDAR_TOOLBAR_H : 36;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
-  /** The project header, as `--toolbar-h` sizes it on each shell. */
-  const HEADER_H = mobileShell ? 56 : 40;
+  /** The project header, as `--toolbar-h` sizes it. */
+  const HEADER_H = 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The project's header icons, as the view toolbar draws them. */

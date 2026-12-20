@@ -234,8 +234,8 @@
 
   /** The title bar on desktop, or the phone's top bar, tall enough for its context switcher. */
   const TOP_BAR_H = mobileShell ? 48 : 36;
-  /** The page header, as `--toolbar-h` sizes it on each shell. */
-  const HEADER_H = mobileShell ? 56 : 40;
+  /** The page header, as `--toolbar-h` sizes it. */
+  const HEADER_H = 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   const pageName = $derived(t("vaultSetup.notes.page"));

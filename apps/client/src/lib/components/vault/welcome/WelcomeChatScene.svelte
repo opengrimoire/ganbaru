@@ -132,8 +132,8 @@
   const TOP_BAR_H = mobileShell ? 48 : 36;
   /** The phone's bottom bar, which desktop does not draw. */
   const BOTTOM_BAR_H = mobileShell ? WELCOME_PHONE_BOTTOM_BAR_H : 0;
-  /** The workspace header and the desktop thread header, as `--toolbar-h` sizes them on each shell. */
-  const HEADER_H = mobileShell ? 56 : 40;
+  /** The workspace header and the desktop thread header, as `--toolbar-h` sizes them. */
+  const HEADER_H = 40;
   /** The title bar's end padding, as the title bar draws it. */
   const TITLE_BAR_END_PX = 6;
   /** The header's identity icons, as the breadcrumb draws them, and the phone header's icons. */

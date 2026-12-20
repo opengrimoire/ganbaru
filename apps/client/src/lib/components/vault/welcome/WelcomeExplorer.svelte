@@ -116,7 +116,7 @@
         <span class="min-w-0 truncate font-medium text-muted-foreground">{searchLabel}</span>
       </span>
     </div>
-    <div class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2">
+    <div class="explorer-sidebar explorer-touch explorer-panel explorer-panel-rows-first flex min-h-0 flex-1 flex-col">
       <div class="min-h-0 flex-1 overflow-hidden px-2 pb-2">{@render rows()}</div>
     </div>
   </div>

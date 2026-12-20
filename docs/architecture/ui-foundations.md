@@ -172,7 +172,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - The phone tag sheet and new tag dialog of Quick notes also keep the Calendar background, since tag colors need the neutral surface the notes sit on.
 - The settings panels opened from the Projects, Notes, and Chat toolbars keep their own section order and layout inside shared chrome.
 - Quick notes tags are created and renamed in a chip-shaped input instead of a bordered `field`, so the tag row keeps its height.
-- Phone sidebar explorers (Notes, Chat) use dense 2.5rem pill rows below the touch row height, so a long list fits on screen. Row actions open from a long press in a bottom sheet.
+- Phone sidebar explorers (Notes, Chat) use dense 2.5rem pill rows below the touch row height, so a long list fits on screen. Row actions open from a long press in a bottom sheet. The first row of the sidebar, its toolbar or its first heading, centers on the action row of the view beside it, and toolbar icons use the same columns and size as that row. The two then read as one surface while the drawer moves.
 - The Quick notes editor's formatting panel paints with the note color, so it reads as part of the note it formats.
 
 New exceptions need a product reason recorded here.

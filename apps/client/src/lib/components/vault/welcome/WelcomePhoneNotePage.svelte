@@ -23,7 +23,7 @@
    */
   const { t } = getLocalization();
 
-  const HEADER_H = 56;
+  const HEADER_H = 40;
   const ICON_SIZE = 16;
   const ICON_STROKE_WIDTH = 1.75;
   const BUTTON_CLASS = "mobile-chrome-button flex w-(--mobile-chrome-column) shrink-0 items-center justify-center text-foreground";

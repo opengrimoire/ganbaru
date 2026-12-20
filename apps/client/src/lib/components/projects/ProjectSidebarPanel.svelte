@@ -246,7 +246,7 @@
   onOpen={() => { open = true; }}
   onClose={close}
 >
-  <div class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col pt-2" data-project-sidebar>
+  <div class="explorer-sidebar explorer-touch explorer-panel flex min-h-0 flex-1 flex-col" data-project-sidebar>
     <div class="explorer-toolbar">
       <SidebarOrderMenu
         order={preferences.projectsSidebarOrder}

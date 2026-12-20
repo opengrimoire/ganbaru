@@ -20,8 +20,8 @@ import {
 } from "./draft";
 import { searchTabKeyAction, type SearchTabFieldState, type SearchTabKey } from "./keys";
 
-/** Most results one search asks for. */
-export const SEARCH_DRAFT_RESULT_LIMIT = 40;
+/** Most results one search lists: past the best few, typing another word finds a place sooner than reading on. */
+export const SEARCH_DRAFT_RESULT_LIMIT = 10;
 /** Most recent places listed before anything is typed. */
 export const SEARCH_DRAFT_RECENT_LIMIT = 8;
 

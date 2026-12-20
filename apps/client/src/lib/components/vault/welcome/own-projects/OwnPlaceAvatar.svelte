@@ -30,7 +30,7 @@
   <ProjectAvatar {place} {size} />
 {:else}
   <span
-    class={cn("grid shrink-0 place-items-center rounded-[22%] border border-border", color === null && "border-dashed text-muted-foreground")}
+    class={cn("grid shrink-0 place-items-center rounded-[22%]", color === null && "border border-dashed border-border text-muted-foreground")}
     style:width="{size}px"
     style:height="{size}px"
     style:background-color={color?.bg}

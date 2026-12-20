@@ -26,6 +26,7 @@
     color = null,
     size = 36,
     decorative = false,
+    bordered = true,
     class: className = "",
   }: {
     name: string;
@@ -44,6 +45,8 @@
     size?: number;
     /** Hides the avatar from assistive technology when its name is written beside it. */
     decorative?: boolean;
+    /** Draws a thin edge around the avatar. */
+    bordered?: boolean;
     class?: string;
   } = $props();
 
@@ -115,6 +118,7 @@
 
 <span
   class={["picture-avatar", className]}
+  class:bordered
   class:has-image={imageUrl !== null}
   class:image-pending={imagePending}
   style:width={`${size}px`}
@@ -160,13 +164,16 @@
     flex: 0 0 auto;
     place-items: center;
     overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
     border-radius: var(--chat-participant-avatar-radius, 22%);
     background: var(--picture-avatar-bg, color-mix(in srgb, var(--foreground) 10%, var(--card)));
     color: var(--picture-avatar-text, var(--foreground));
     font-size: var(--picture-avatar-font-size);
     font-weight: 700;
     line-height: 1;
+  }
+
+  .picture-avatar.bordered {
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   }
 
   /* A picture paints no color, so subpixel gaps at the rounded edge show the surface instead of the palette slot. */

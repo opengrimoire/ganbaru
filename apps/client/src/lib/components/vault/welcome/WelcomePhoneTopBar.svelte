@@ -34,7 +34,7 @@
 >
   <span class={BUTTON_CLASS}>
     <span class="grid place-items-center">
-      <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={MOBILE_CHROME_AVATAR_SIZE} class="border-0!" />
+      <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={MOBILE_CHROME_AVATAR_SIZE} />
     </span>
   </span>
   <span class="flex h-10 min-w-0 flex-1 items-center rounded-full bg-accent/55 px-3.5 font-medium">

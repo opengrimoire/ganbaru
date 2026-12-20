@@ -28,5 +28,6 @@
   color={place.color ?? null}
   {size}
   decorative
+  bordered={false}
   class={className}
 />

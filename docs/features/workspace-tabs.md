@@ -43,7 +43,7 @@ F6 opens the address field on the current tab. The field works like a browser ad
 - Words match in any order, and accents are ignored. Notes without a title match the name the app shows for them, such as "Untitled". Channels match with or without the "#" before their name, and "#" alone lists them. Places used often and recently rank first.
 - Each result starts with its project's picture. A place outside a project, such as Calendar, shows its icon.
 - Each result shows the place's name, then its route from the group down to the place itself, such as "Work / Launch / Notes / Interview plan". A route that does not fit ends with an ellipsis. Results never land on a bare project.
-- A word that no name contains matches names with a small typo: a wrong, missing, extra, or swapped letter. Words under four letters and numbers must be exact, and so must the first letter.
+- A word that no name contains matches names with a small typo: a wrong, missing, extra, or swapped letter. The first letter must be right. Words under four letters and words with a number accept no typo.
 - The top result completes the typed text inline.
 - When nothing matches, no row is highlighted, so Enter does nothing.
 

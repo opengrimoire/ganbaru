@@ -89,16 +89,22 @@ impl QueryToken {
 
     /// Find the best match in `text`, or `None` when it does not match.
     pub fn find(&self, text: &FoldedText) -> Option<TokenMatch> {
-        let typed = match_token(&self.chars, text);
-        if self.typos == 0 {
-            return typed;
-        }
-        let corrected = match_with_typos(&self.chars, text, self.typos);
-        [typed, corrected]
-            .into_iter()
-            .flatten()
-            .max_by(|left, right| left.score.total_cmp(&right.score))
+        better_match(match_token(&self.chars, text), self.find_corrected(text))
     }
+
+    /// Find the best match that needs the typos the token may hold.
+    pub fn find_corrected(&self, text: &FoldedText) -> Option<TokenMatch> {
+        if self.typos == 0 {
+            return None;
+        }
+        match_with_typos(&self.chars, text, self.typos)
+    }
+}
+
+fn better_match(left: Option<TokenMatch>, right: Option<TokenMatch>) -> Option<TokenMatch> {
+    left.into_iter()
+        .chain(right)
+        .max_by(|left, right| left.score.total_cmp(&right.score))
 }
 
 /// Find the word of `text` that starts most like `token`, within `max_typos`. A typo is a wrong, missing, extra, or

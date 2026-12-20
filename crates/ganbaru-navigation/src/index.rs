@@ -4,7 +4,8 @@
 //! projects, folders, and the pages above a subpage form each result's route, and a query may name a result through
 //! its route as well as its title. Ranking adds four signals: how well the query matches the title and the route, how
 //! often and how recently the place was used (frecency), what the person picked before for the same typed text, and
-//! small priors by kind. A word of the query that no place contains may match with a typo instead. Archived or inactive places and deeply nested ones rank a little lower.
+//! small priors by kind. Archived or inactive places and deeply nested ones rank a little lower. A word of the query
+//! that no place contains may match with a typo instead.
 
 use crate::fold::{FoldedText, fold_tokens};
 use crate::matcher::QueryToken;
@@ -378,7 +379,7 @@ impl NavigationIndex {
     fn score_titles(&self, chars: Vec<char>) -> (QueryToken, Vec<Option<f64>>) {
         let token = QueryToken::exact(chars);
         let mut contained = false;
-        let scores = self
+        let scores: Vec<Option<f64>> = self
             .places
             .iter()
             .map(|place| {
@@ -394,7 +395,14 @@ impl NavigationIndex {
         let scores = self
             .places
             .iter()
-            .map(|place| token.find(&place.folded).map(|found| found.score))
+            .zip(scores)
+            .map(|(place, typed)| {
+                let corrected = token.find_corrected(&place.folded);
+                typed
+                    .into_iter()
+                    .chain(corrected.map(|found| found.score))
+                    .max_by(f64::total_cmp)
+            })
             .collect();
         (token, scores)
     }

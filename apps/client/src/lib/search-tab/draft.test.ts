@@ -102,10 +102,19 @@ describe("search draft", () => {
   });
 
   it("wraps the highlight around the rows", () => {
-    const state = answered([result("page", "a"), result("page", "b")]);
+    const typed = setDraftQuery(answered([]), "p");
+    const state = answer(typed, [result("page", "a"), result("page", "b")]);
     expect(moveDraftHighlight(state, -1).state.highlight).toBe(1);
     expect(moveDraftHighlight(moveDraftHighlight(state, 1).state, 1).state.highlight).toBe(0);
-    expect(moveDraftHighlight(answered([]), 1).state.highlight).toBe(0);
+    expect(moveDraftHighlight(answer(typed, []), 1).state.highlight).toBe(0);
+  });
+
+  it("highlights nothing before anything is typed, and starts from either end", () => {
+    const state = answered([result("page", "a"), result("page", "b")]);
+    expect(state.highlight).toBe(-1);
+    expect(pickDraftRow(state, null).pick).toBeUndefined();
+    expect(moveDraftHighlight(state, 1).state.highlight).toBe(0);
+    expect(moveDraftHighlight(state, -1).state.highlight).toBe(1);
   });
 });
 

@@ -20,7 +20,7 @@
   import type { ProjectViewType } from "$lib/projects/types";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
   import { highlightSegments, type SearchTabRow } from "$lib/search-tab/draft";
-  import { emptyFrecency, inputBoosts, placeWeights } from "$lib/search-tab/frecency";
+  import { emptyFrecency, inputBoosts, placeWeights, recentPlaceKeys } from "$lib/search-tab/frecency";
   import { readFrecency, recordPlaceUse } from "$lib/search-tab/frecency-storage";
   import { resolveSearchPick } from "$lib/search-tab/pick";
   import {
@@ -138,11 +138,13 @@
   const session = new SearchSession(sessionId, {
     places: () => places,
     weights: () => placeWeights(frecency, Date.now()),
+    untitled: () => t("notes.untitled"),
   });
 
   const controller = new SearchDraftController({
     search: (request) => session.search(request),
     boosts: (query) => inputBoosts(frecency, query, Date.now()),
+    recents: () => recentPlaceKeys(frecency),
     listedTabIds: () => (listOpenTabs ? tabs.tabs.map((tab) => tab.id) : []),
     open: openResult,
     activateTab: (tabId) => {
@@ -156,7 +158,7 @@
   const opening = $derived(controller.opening);
   const completion = $derived(composing || overflowing ? "" : controller.completion);
   const browsing = $derived(draft.query.trim() === "");
-  /** Nothing to list before typing, unless the strip hides tabs, so no empty list hangs under the field. */
+  /** Nothing to list before typing, such as before the first pick, so no empty list hangs under the field. */
   const emptyList = $derived(
     browsing && draft.answered && !draft.failure && draft.rows.length === 0 && opening.type === "idle",
   );
@@ -167,11 +169,12 @@
     (projects.loaded || projectsLoadFailed) && (!chatAvailable || chat.loaded || chatLoadFailed),
   );
   /**
-   * Typed text with no rows to show yet, because its search or the places it searches are still coming, so the list
-   * waits instead of saying nothing matches just before the results land.
+   * No rows to show yet, because the search or the places it searches are still coming, so the list waits instead of
+   * saying nothing matches just before the results land.
    */
   const waiting = $derived(
-    !browsing && !draft.failure && draft.rows.length === 0 && (!draft.answered || draft.pending !== null || !placesSettled),
+    !draft.failure && draft.rows.length === 0
+      && (!draft.answered || draft.pending !== null || (!browsing && !placesSettled)),
   );
   /** Whether a wait lasted long enough to show the list with its loader; a short one shows nothing. */
   let waitShown = $state(false);
@@ -438,8 +441,6 @@
     {:else if waiting}
       <!-- The list itself waited before showing, so the loader shows at once. -->
       <Loading layout="rows" rows={3} delay={0} label={t("common.loading")} />
-    {:else if !draft.answered}
-      <Loading layout="rows" rows={3} label={t("common.loading")} />
     {:else if draft.rows.length === 0 && !browsing}
       <p class="px-2 py-1.5 text-panel-detail text-muted-foreground">{t("titleBar.search.noResults")}</p>
     {/if}

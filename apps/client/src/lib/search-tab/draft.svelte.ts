@@ -1,7 +1,7 @@
 import type { SearchPlaceWeight, SearchResult, SearchResults, SearchQuery } from "$lib/api/navigation-search";
 import {
   answerDraftSearch,
-    completeDraftQuery,
+  completeDraftQuery,
   draftCompletion,
   failDraftSearch,
   moveDraftHighlight,
@@ -16,17 +16,22 @@ import {
   type SearchDraftRequest,
   type SearchDraftState,
   type SearchDraftStep,
+  type SearchTabRow,
 } from "./draft";
 import { searchTabKeyAction, type SearchTabFieldState, type SearchTabKey } from "./keys";
 
 /** Most results one search asks for. */
 export const SEARCH_DRAFT_RESULT_LIMIT = 40;
+/** Most recent places listed before anything is typed. */
+export const SEARCH_DRAFT_RECENT_LIMIT = 8;
 
 /** What the draft needs from the search tab around it. */
 export interface SearchDraftHost {
   search(request: SearchQuery): Promise<SearchResults>;
   /** Places picked before after typing text like this. */
   boosts(query: string): readonly SearchPlaceWeight[];
+  /** Keys of the places picked before, newest first. The first ones that still exist show before anything is typed. */
+  recents(): readonly string[];
   /** Open tabs to list before anything is typed, or none while the strip shows every tab. */
   listedTabIds(): readonly string[];
   /**
@@ -67,17 +72,19 @@ export class SearchDraftController {
   }
 
   async #search(request: SearchDraftRequest): Promise<void> {
-    if (request.query.trim() === "") {
-      this.#apply(answerDraftSearch(this.state, request.token, tabRows(this.#host.listedTabIds())));
+    const browsing = request.query.trim() === "";
+    const recents = browsing ? this.#host.recents() : [];
+    const openTabRows = (): SearchTabRow[] => (browsing ? tabRows(this.#host.listedTabIds()) : []);
+    if (browsing && recents.length === 0) {
+      this.#apply(answerDraftSearch(this.state, request.token, openTabRows()));
       return;
     }
     try {
-      const answer = await this.#host.search({
-        query: request.query,
-        boosts: this.#host.boosts(request.query),
-        limit: SEARCH_DRAFT_RESULT_LIMIT,
-      });
-      this.#apply(answerDraftSearch(this.state, request.token, answer.results.map(placeRow)));
+      const answer = await this.#host.search(browsing
+        ? { query: "", boosts: [], recents, limit: SEARCH_DRAFT_RECENT_LIMIT }
+        : { query: request.query, boosts: this.#host.boosts(request.query), limit: SEARCH_DRAFT_RESULT_LIMIT });
+      const rows = [...answer.results.map(placeRow), ...openTabRows()];
+      this.#apply(answerDraftSearch(this.state, request.token, rows));
     } catch (error) {
       this.#apply(failDraftSearch(this.state, request.token, error));
     }

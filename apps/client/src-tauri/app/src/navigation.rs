@@ -23,11 +23,12 @@ pub async fn navigation_search_open<R: Runtime>(
     session_id: String,
     places: Vec<ClientPlace>,
     weights: Vec<PlaceWeight>,
+    untitled: String,
 ) -> Result<(), String> {
     let pool = crate::db::connect_sqlite(app.clone(), db_url).await?;
     let rows = load_navigation_rows(&pool).await?;
     run_blocking(app, move |sessions| {
-        sessions.open(&session_id, notes_places(rows), places, weights)
+        sessions.open(&session_id, notes_places(rows, untitled), places, weights)
     })
     .await
 }
@@ -75,7 +76,8 @@ async fn run_blocking<R: Runtime, T: Send + 'static>(
 
 /// Keeps the pages the Notes sidebar places in its hierarchy: subpages under their page and workspace pages in their
 /// folder or at the project root, with the databases on them. Pages inside blocks are reached through their page.
-pub(crate) fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
+/// `untitled` names the ones without a title.
+pub(crate) fn notes_places(rows: NotesNavigationRows, untitled: String) -> NotesPlaces {
     let folders = rows
         .folders
         .into_iter()
@@ -117,6 +119,7 @@ pub(crate) fn notes_places(rows: NotesNavigationRows) -> NotesPlaces {
         folders,
         pages,
         databases,
+        untitled,
     }
 }
 
@@ -145,7 +148,7 @@ mod tests {
 
     #[test]
     fn notes_places_follow_the_sidebar_hierarchy() {
-        let places = notes_places(NotesNavigationRows {
+        let rows = NotesNavigationRows {
             pages: vec![
                 page("subpage", PAGE_PARENT_TYPE),
                 page("top", WORKSPACE_PARENT_TYPE),
@@ -160,7 +163,8 @@ mod tests {
                 last_edited_time: String::new(),
             }],
             databases: Vec::new(),
-        });
+        };
+        let places = notes_places(rows, "Untitled".to_owned());
         let pages: Vec<_> = places
             .pages
             .iter()
@@ -180,5 +184,6 @@ mod tests {
             ]
         );
         assert_eq!(places.folders[0].project_id.as_deref(), Some("project"));
+        assert_eq!(places.untitled, "Untitled");
     }
 }

@@ -138,6 +138,19 @@ pub struct NotesPlaces {
     pub folders: Vec<NotesFolderPlace>,
     pub pages: Vec<NotesPagePlace>,
     pub databases: Vec<NotesDatabasePlace>,
+    /// The name a page or database with a blank title goes by, in the person's language.
+    pub untitled: String,
+}
+
+impl NotesPlaces {
+    /// The name a page or database shows and is found by.
+    pub(crate) fn shown_title(&self, title: &str) -> String {
+        if title.trim().is_empty() {
+            self.untitled.clone()
+        } else {
+            title.to_owned()
+        }
+    }
 }
 
 /// How often and how recently a place was used, already decayed to now by the client.

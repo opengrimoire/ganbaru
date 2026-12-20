@@ -34,6 +34,8 @@ export interface SearchQuery {
   query: string;
   /** Places the person picked before for this typed text. */
   boosts: readonly SearchPlaceWeight[];
+  /** Keys of the places an empty query lists, in this order. */
+  recents?: readonly string[];
   limit?: number;
 }
 
@@ -69,13 +71,14 @@ export function searchPlaceKey(kind: SearchPlaceKind, id: string): string {
   return `${kind}:${id}`;
 }
 
-/** Open a search session over the vault, replacing one with the same id. */
+/** Open a search session over the vault, replacing one with the same id. `untitled` names the notes without a title. */
 export async function openSearchSession(
   sessionId: string,
   places: readonly SearchClientPlace[],
   weights: readonly SearchPlaceWeight[],
+  untitled: string,
 ): Promise<void> {
-  await invoke("navigation_search_open", { dbUrl: await ensureDbUrl(), sessionId, places, weights });
+  await invoke("navigation_search_open", { dbUrl: await ensureDbUrl(), sessionId, places, weights, untitled });
 }
 
 /** Replace the client places of an open session. */

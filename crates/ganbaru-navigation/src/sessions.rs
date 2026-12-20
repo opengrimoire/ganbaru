@@ -68,6 +68,9 @@ impl NavigationSessions {
         validate_session_id(id)?;
         validate_client_places(&client)?;
         validate_weights(&weights)?;
+        if notes.untitled.len() > MAX_TITLE_BYTES {
+            return Err(NavigationError::InvalidRequest("untitled name"));
+        }
         let index = Arc::new(NavigationIndex::build(&client, &notes, &weights));
         let session = Session {
             id: id.to_owned(),
@@ -195,6 +198,11 @@ fn validate_search(request: &SearchRequest) -> Result<(), NavigationError> {
     if request.query.len() > MAX_QUERY_BYTES {
         return Err(NavigationError::InvalidRequest("query size"));
     }
+    if request.recents.len() > MAX_WEIGHTS
+        || request.recents.iter().any(|key| key.len() > MAX_ID_BYTES)
+    {
+        return Err(NavigationError::InvalidRequest("recents"));
+    }
     validate_weights(&request.boosts)
 }
 
@@ -225,6 +233,7 @@ mod tests {
                 title: "Roadmap".to_owned(),
             }],
             databases: Vec::new(),
+            untitled: "Untitled".to_owned(),
         }
     }
 
@@ -321,6 +330,14 @@ mod tests {
                 .open("", NotesPlaces::default(), Vec::new(), Vec::new())
                 .is_err()
         );
+        let long_name = NotesPlaces {
+            untitled: "x".repeat(MAX_TITLE_BYTES + 1),
+            ..NotesPlaces::default()
+        };
+        assert_eq!(
+            sessions.open("s", long_name, Vec::new(), Vec::new()),
+            Err(NavigationError::InvalidRequest("untitled name"))
+        );
         let page = ClientPlace {
             kind: PlaceKind::Page,
             ..project("x", "x")
@@ -335,6 +352,14 @@ mod tests {
         assert_eq!(
             search(&sessions, "s", &"x".repeat(MAX_QUERY_BYTES + 1)),
             Err(NavigationError::InvalidRequest("query size"))
+        );
+        let too_many = SearchRequest {
+            recents: vec!["page:n1".to_owned(); MAX_WEIGHTS + 1],
+            ..SearchRequest::default()
+        };
+        assert_eq!(
+            sessions.search("s", &too_many),
+            Err(NavigationError::InvalidRequest("recents"))
         );
     }
 }

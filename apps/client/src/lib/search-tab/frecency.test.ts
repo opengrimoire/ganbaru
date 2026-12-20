@@ -10,6 +10,7 @@ import {
   normalizeInput,
   parseFrecency,
   placeWeights,
+  recentPlaceKeys,
   recordUse,
   serializeFrecency,
 } from "./frecency";
@@ -27,6 +28,15 @@ describe("search tab frecency", () => {
     for (let day = 0; day < 5; day += 1) state = recordUse(state, "page:daily", NOW + day * 86_400_000);
     state = recordUse(state, "page:once", NOW + 6 * 86_400_000);
     expect(placeWeights(state, NOW + 6 * 86_400_000).map((entry) => entry.key)).toEqual(["page:daily", "page:once"]);
+  });
+
+  it("lists the places picked last, newest first, however often each was picked", () => {
+    let state = recordUse(emptyFrecency(), "page:often", NOW);
+    state = recordUse(state, "page:often", NOW + 1_000);
+    state = recordUse(state, "page:b", NOW + 2_000);
+    state = recordUse(state, "page:c", NOW + 3_000);
+    expect(recentPlaceKeys(state)).toEqual(["page:c", "page:b", "page:often"]);
+    expect(recentPlaceKeys(recordUse(state, "page:often", NOW + 4_000))[0]).toBe("page:often");
   });
 
   it("lets an old place fade below a fresh one", () => {

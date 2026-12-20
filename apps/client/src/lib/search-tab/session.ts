@@ -12,7 +12,12 @@ import {
 
 /** The backend calls a search session makes, replaceable in tests. */
 export interface SearchSessionApi {
-  open(sessionId: string, places: readonly SearchClientPlace[], weights: readonly SearchPlaceWeight[]): Promise<void>;
+  open(
+    sessionId: string,
+    places: readonly SearchClientPlace[],
+    weights: readonly SearchPlaceWeight[],
+    untitled: string,
+  ): Promise<void>;
   update(sessionId: string, places: readonly SearchClientPlace[]): Promise<void>;
   query(sessionId: string, request: SearchQuery): Promise<SearchResults>;
   close(sessionId: string): Promise<void>;
@@ -27,10 +32,11 @@ export const SEARCH_SESSION_API: SearchSessionApi = {
   isMissing: isMissingSearchSession,
 };
 
-/** What a session reads when it opens: the latest client places and place weights. */
+/** What a session reads when it opens: the latest client places, place weights, and the name of untitled notes. */
 export interface SearchSessionSources {
   places(): readonly SearchClientPlace[];
   weights(): readonly SearchPlaceWeight[];
+  untitled(): string;
 }
 
 /**
@@ -83,7 +89,9 @@ export class SearchSession {
     if (phase.type === "open") return Promise.resolve();
     if (phase.type === "opening") return phase.request;
     if (phase.type === "disposed") return Promise.reject(new Error("search session closed"));
-    const request: Promise<void> = this.#api.open(this.#id, this.#sources.places(), this.#sources.weights())
+    const sources = this.#sources;
+    const request: Promise<void> = this.#api
+      .open(this.#id, sources.places(), sources.weights(), sources.untitled())
       .then(() => this.#catchUp(request))
       .then(
         () => {

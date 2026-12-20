@@ -46,6 +46,9 @@ pub struct SearchRequest {
     /// Places the person picked before for this typed text, with how strongly.
     #[serde(default)]
     pub boosts: Vec<PlaceWeight>,
+    /// Keys of the places the person searched for last, newest first, which an empty query lists.
+    #[serde(default)]
+    pub recents: Vec<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -214,7 +217,7 @@ impl NavigationIndex {
             pending.push(PendingPlace {
                 kind: PlaceKind::Page,
                 id: page.id.clone(),
-                title: page.title.clone(),
+                title: notes.shown_title(&page.title),
                 dimmed: false,
                 parents,
             });
@@ -227,7 +230,7 @@ impl NavigationIndex {
             pending.push(PendingPlace {
                 kind: PlaceKind::Database,
                 id: database.id.clone(),
-                title: database.title.clone(),
+                title: notes.shown_title(&database.title),
                 dimmed: false,
                 parents: vec![PlaceKey::new(PlaceKind::Page, &database.page_id)],
             });
@@ -319,25 +322,25 @@ impl NavigationIndex {
         self.places.is_empty()
     }
 
-    /// Run a search. An empty query lists the places used most.
+    /// Run a search. An empty query lists the request's recents.
     pub fn search(&self, request: &SearchRequest) -> SearchResults {
         let limit = request
             .limit
             .unwrap_or(DEFAULT_RESULT_LIMIT)
             .clamp(1, MAX_RESULT_LIMIT);
-        let boosts: HashMap<&str, f64> = request
-            .boosts
-            .iter()
-            .filter(|entry| entry.weight.is_finite() && entry.weight > 0.0)
-            .map(|entry| (entry.key.as_str(), entry.weight))
-            .collect();
         let tokens = fold_tokens(&request.query, MAX_QUERY_CHARS, MAX_QUERY_TOKENS);
         let results = if tokens.is_empty() {
-            self.recent(&boosts, limit)
+            self.recents(&request.recents, limit)
                 .into_iter()
                 .map(|position| self.result(position, &[]))
                 .collect()
         } else {
+            let boosts: HashMap<&str, f64> = request
+                .boosts
+                .iter()
+                .filter(|entry| entry.weight.is_finite() && entry.weight > 0.0)
+                .map(|entry| (entry.key.as_str(), entry.weight))
+                .collect();
             self.matches(&tokens, &boosts, limit)
                 .into_iter()
                 .map(|position| {
@@ -356,18 +359,15 @@ impl NavigationIndex {
             .filter(|(_, place)| place.kind.is_destination())
     }
 
-    /// The most used places, for an empty query.
-    fn recent(&self, boosts: &HashMap<&str, f64>, limit: usize) -> Vec<usize> {
-        let mut scored: Vec<(usize, f64)> = self
-            .destinations()
-            .filter_map(|(position, place)| {
-                let weight =
-                    place.frecency + boosts.get(place.key.as_str()).copied().unwrap_or(0.0);
-                (weight > 0.0).then_some((position, weight))
-            })
-            .collect();
-        Self::keep_best(&mut scored, limit);
-        scored.into_iter().map(|(position, _)| position).collect()
+    /// The places `keys` names, in order and once each. Keys of places that are gone or no tab lands on are skipped.
+    fn recents(&self, keys: &[String], limit: usize) -> Vec<usize> {
+        let mut seen = HashSet::new();
+        keys.iter()
+            .filter_map(|key| self.by_key.get(&PlaceKey::from_raw(key)).copied())
+            .filter(|&position| self.places[position].kind.is_destination())
+            .filter(|&position| seen.insert(position))
+            .take(limit)
+            .collect()
     }
 
     fn matches(

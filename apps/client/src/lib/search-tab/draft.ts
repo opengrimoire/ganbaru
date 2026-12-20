@@ -53,6 +53,14 @@ function search(state: SearchDraftState, changes: Partial<SearchDraftState>): Se
   return { state: { ...next, pending: request, queuedPick: null, lastToken: request.token }, request };
 }
 
+/**
+ * The row highlighted when rows arrive: the top pick of typed text, or none before anything is typed, so Enter in a
+ * fresh field goes nowhere until a key or the pointer picks a row.
+ */
+function initialHighlight(query: string): number {
+  return query.trim() === "" ? -1 : 0;
+}
+
 /** A new draft with nothing typed yet. */
 export function openSearchDraft(): SearchDraftStep {
   return search({
@@ -62,7 +70,7 @@ export function openSearchDraft(): SearchDraftStep {
     answered: false,
     pending: null,
     failure: null,
-    highlight: 0,
+    highlight: initialHighlight(""),
     queuedPick: null,
     lastToken: 0,
   }, {});
@@ -91,7 +99,7 @@ function resolvePick(state: SearchDraftState, index: number | null): number | un
   return target >= 0 && target < state.rows.length ? target : undefined;
 }
 
-/** Take the answer to a search, highlighting the top pick. An answer to an older search is ignored. */
+/** Take the answer to a search, highlighting the top pick of typed text. An answer to an older search is ignored. */
 export function answerDraftSearch(
   state: SearchDraftState,
   token: number,
@@ -105,7 +113,7 @@ export function answerDraftSearch(
     answered: true,
     pending: null,
     failure: null,
-    highlight: 0,
+    highlight: initialHighlight(state.query),
     queuedPick: null,
   };
   const pick = queued ? resolvePick(next, queued.index) : undefined;
@@ -191,10 +199,7 @@ export function highlightSegments(title: string, ranges: readonly (readonly [num
   return segments;
 }
 
-/**
- * The rows shown before anything is typed: none, unless the strip has no room to show every tab, when they are the open
- * tabs `tabIds` names.
- */
+/** Rows for the open tabs `tabIds` names, listed before anything is typed while the strip cannot show every tab. */
 export function tabRows(tabIds: readonly string[]): SearchTabRow[] {
   return tabIds.map((tabId): SearchTabRow => ({ type: "tab", key: `tab:${tabId}`, tabId }));
 }

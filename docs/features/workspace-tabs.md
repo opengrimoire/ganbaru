@@ -38,9 +38,9 @@ The + and Ctrl+T add a tab titled "New tab" with the address field open on it. C
 
 F6 opens the address field on the current tab. The field works like a browser address bar:
 
-- Before anything is typed, it lists nothing, except the open tabs when the strip cannot show them all.
+- Before anything is typed, it lists the places last opened from the search, newest first. The open tabs follow when the strip cannot show them all. No row is highlighted, so Enter does nothing until the user picks one.
 - Typing searches every concrete place: Calendar, project views, Notes pages and databases, and Chat channels at any depth.
-- Words match in any order, and accents are ignored. Places used often and recently rank first.
+- Words match in any order, and accents are ignored. Notes without a title match the name the app shows for them, such as "Untitled". Places used often and recently rank first.
 - Each result shows the place's name and its route through groups and projects. Results never land on a bare project.
 - The top result completes the typed text inline.
 - When nothing matches, no row is highlighted, so Enter after a typo does nothing.

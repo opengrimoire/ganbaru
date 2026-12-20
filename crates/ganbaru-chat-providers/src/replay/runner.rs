@@ -118,16 +118,18 @@ pub(crate) enum ReplayProvider {
     Claude,
     Codex,
     Grok,
+    Google,
     /// A generic ACP agent with no vendor extension.
     Acp,
     OpenCode,
 }
 
 /// Every provider the harness drives, in scenario directory order.
-const REPLAY_PROVIDERS: [ReplayProvider; 5] = [
+const REPLAY_PROVIDERS: [ReplayProvider; 6] = [
     ReplayProvider::Claude,
     ReplayProvider::Codex,
     ReplayProvider::Grok,
+    ReplayProvider::Google,
     ReplayProvider::Acp,
     ReplayProvider::OpenCode,
 ];
@@ -139,6 +141,7 @@ impl ReplayProvider {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Grok => "grok",
+            Self::Google => "google",
             Self::Acp => "acp",
             Self::OpenCode => "opencode",
         }
@@ -182,7 +185,9 @@ impl ReplayProvider {
                 .join("fixtures")
         };
         match self {
-            Self::Grok | Self::Acp => fixtures("acp").join(format!("{}-scenarios", self.name())),
+            Self::Grok | Self::Google | Self::Acp => {
+                fixtures("acp").join(format!("{}-scenarios", self.name()))
+            }
             _ => fixtures(self.name()).join("scenarios"),
         }
     }
@@ -205,7 +210,7 @@ impl ReplayProvider {
         match self {
             Self::Claude => "stream-json",
             Self::Codex => "app-server",
-            Self::Grok | Self::Acp => "acp",
+            Self::Grok | Self::Google | Self::Acp => "acp",
             Self::OpenCode => "http",
         }
     }

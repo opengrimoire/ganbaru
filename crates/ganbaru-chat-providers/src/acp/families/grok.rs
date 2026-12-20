@@ -146,6 +146,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         prompt_usage: Some(grok_prompt_usage),
         streams_reasoning: true,
         structured_extensions: true,
+        steering: false,
         mentions: AcpMentions::PathsInText,
         host_tool_prefix: None,
         // Grok ends Plan mode with `_x.ai/exit_plan_mode` and sends the plan again as

@@ -125,6 +125,9 @@ pub struct AcpSessionTraits {
     /// Whether the agent asks questions, sends plans, and reports edits through vendor
     /// extensions.
     pub structured_extensions: bool,
+    /// Whether the agent takes another `session/prompt` while one runs, as a message for the
+    /// running turn. ACP declares no such capability, so each family states it.
+    pub steering: bool,
     pub mentions: AcpMentions,
     /// The prefix the agent puts before the tools of the MCP server of this name, for an agent
     /// whose calls the router checks in an organizational conversation.

@@ -46,7 +46,8 @@ type TestConnectionFactory =
 pub(super) struct AcpLiveSession {
     pub connection: AcpRpcConnection,
     pub router_task: JoinHandle<()>,
-    pub prompt_task: Option<JoinHandle<()>>,
+    /// The tasks that wait for the prompts of the running turn.
+    pub prompt_tasks: Vec<JoinHandle<()>>,
     pub route: Arc<Mutex<AcpRouteState>>,
     pub setup: Arc<Mutex<AcpSessionSetup>>,
     pub pending: PendingAcpRequests,
@@ -65,7 +66,7 @@ impl Drop for AcpLiveSession {
     fn drop(&mut self) {
         self.lifecycle.begin_stop();
         self.router_task.abort();
-        if let Some(task) = self.prompt_task.as_ref() {
+        for task in &self.prompt_tasks {
             task.abort();
         }
     }
@@ -514,7 +515,7 @@ impl AcpProviderDriver {
         self.live = Some(AcpLiveSession {
             connection,
             router_task,
-            prompt_task: None,
+            prompt_tasks: Vec::new(),
             route,
             setup,
             pending,

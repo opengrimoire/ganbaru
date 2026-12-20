@@ -1,0 +1,188 @@
+{
+  "calls": [
+    {
+      "call": "start_session",
+      "result": "ok"
+    },
+    {
+      "call": "send_turn",
+      "result": "ok"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_started",
+      "state": "ready"
+    },
+    {
+      "type": "session_configured"
+    },
+    {
+      "type": "turn_started",
+      "turn": "turn-1",
+      "state": "active"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "I will read it."
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "completed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": "Showing lines 1-3 of 3\nalpha\nbeta\ngamma"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "completed"
+    },
+    {
+      "type": "diff_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "completed"
+    },
+    {
+      "type": "diff_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "completed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": "Showing lines 1-1 of 1\nsecret outside"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "\nWhich color?\n- [1] (Recommended) Red\n- [2] Blue\n"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "turn_completed",
+      "turn": "turn-1",
+      "state": "completed",
+      "stopReason": "end_turn"
+    }
+  ]
+}

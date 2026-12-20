@@ -53,6 +53,7 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         prompt_usage: None,
         streams_reasoning: false,
         structured_extensions: false,
+        steering: false,
         mentions: AcpMentions::ResourceLinks,
         host_tool_prefix: None,
         requests: &[],

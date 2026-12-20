@@ -145,6 +145,7 @@ Google runs through the person's own Antigravity CLI and its ACP server, `agy ac
 - The account signs in with `agy login`. Ganbaru asks the CLI for the account state with `agy login --status`, and never asks the agent to sign in, because that would open a browser.
 - A configuration with `GEMINI_API_KEY`, or with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, uses that key or project and never the account.
 - A direct thread offers full access or custom permissions only. Reason: the CLI edits files without asking, so Ganbaru cannot promise to ask before an edit.
+- A message can steer the running turn. While the CLI waits for an answer to a permission request, it refuses another message, so that message goes out with the next turn.
 
 ## OpenCode
 

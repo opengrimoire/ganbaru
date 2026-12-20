@@ -2,6 +2,9 @@
 
 mod tools;
 
+pub(super) use tools::tool_detail;
+
+use super::prompts::OpenPrompts;
 use super::protocol::{
     AcpAvailableCommand, AcpConfigOption, MAX_PROTOCOL_TEXT_BYTES, ObservedAcpCapabilities,
     bounded_text, is_valid_identifier, object, parse_available_commands_update,
@@ -32,6 +35,8 @@ struct NormalizedItemInput {
 pub struct AcpRouteState {
     pub provider_thread_id: String,
     pub active_turn_id: Option<ChatTurnId>,
+    /// The prompts of the active turn the agent has not answered.
+    pub(super) prompts: OpenPrompts,
     pub modes: TurnModeSnapshot,
     pub model_id: Option<ModelId>,
     pub config_options: Vec<AcpConfigOption>,
@@ -39,6 +44,8 @@ pub struct AcpRouteState {
     pub workspace: PathBuf,
     /// Capabilities the agent showed during this session.
     pub observed: ObservedAcpCapabilities,
+    /// Context fill and window of the newest `usage_update`.
+    context: Option<(u64, u64)>,
     assistant_item_id: Option<String>,
     reasoning_item_id: Option<String>,
     tools: HashMap<String, ToolState>,
@@ -55,12 +62,14 @@ impl AcpRouteState {
         Self {
             provider_thread_id,
             active_turn_id: None,
+            prompts: OpenPrompts::default(),
             modes,
             model_id,
             config_options,
             available_commands: Vec::new(),
             workspace,
             observed: ObservedAcpCapabilities::default(),
+            context: None,
             assistant_item_id: None,
             reasoning_item_id: None,
             tools: HashMap::new(),
@@ -132,6 +141,7 @@ impl AcpEventNormalizer {
                 Some(usage) => {
                     state.observed.usage = true;
                     state.observed.cost |= usage.cost.is_some();
+                    state.context = usage.context_tokens.zip(usage.context_limit);
                     Ok(vec![self.event(
                         state,
                         "session/update/usage",
@@ -199,7 +209,8 @@ impl AcpEventNormalizer {
         )
     }
 
-    /// Ends the turn the agent answered. Its usage comes first, so a cancelled turn counts too.
+    /// Ends the turn the agent answered. Its usage comes first, so a cancelled turn counts too,
+    /// and repeats the context fill of the updates when the answer names none.
     pub fn finish_turn(
         &self,
         state: &mut AcpRouteState,
@@ -208,7 +219,13 @@ impl AcpEventNormalizer {
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let mut events = self.close_text_items(state)?;
         events.extend(self.interrupt_open_tools(state)?);
-        if let Some(usage) = usage.filter(|_| state.active_turn_id.is_some()) {
+        if let Some(mut usage) = usage.filter(|_| state.active_turn_id.is_some()) {
+            if usage.context_tokens.is_none()
+                && let Some((used, size)) = state.context
+            {
+                usage.context_tokens = Some(used);
+                usage.context_limit = Some(size);
+            }
             state.observed.usage = true;
             events.push(self.event(
                 state,

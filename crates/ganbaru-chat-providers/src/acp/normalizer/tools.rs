@@ -149,7 +149,14 @@ impl AcpEventNormalizer {
                                     additions: None,
                                     deletions: None,
                                     binary: false,
-                                    status: "modified".to_string(),
+                                    // ACP leaves the old text out for a new file.
+                                    status:
+                                        if object.get("oldText").is_some_and(Value::is_string) {
+                                            "modified"
+                                        } else {
+                                            "added"
+                                        }
+                                        .to_string(),
                                 }],
                                 provider_diff: diff_text(object),
                             }),
@@ -195,13 +202,12 @@ fn tool_status(status: Option<&str>, initial: bool) -> ActivityStatus {
     }
 }
 
-fn tool_detail(update: &Map<String, Value>) -> Option<String> {
-    let input = update.get("rawInput")?.as_object()?;
-    input
-        .get("command")
-        .and_then(Value::as_str)
-        .or_else(|| input.get("path").and_then(Value::as_str))
-        .or_else(|| input.get("file_path").and_then(Value::as_str))
+/// What a tool works on, as its own input names it: the command, else the path.
+pub(in crate::acp) fn tool_detail(tool: &Map<String, Value>) -> Option<String> {
+    let input = tool.get("rawInput")?.as_object()?;
+    ["command", "CommandLine", "path", "Path", "file_path"]
+        .into_iter()
+        .find_map(|key| input.get(key).and_then(Value::as_str))
         .map(|value| bounded_text(value, MAX_PROTOCOL_TEXT_BYTES))
 }
 

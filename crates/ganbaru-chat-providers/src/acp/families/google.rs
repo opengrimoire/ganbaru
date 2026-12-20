@@ -106,6 +106,7 @@ pub static GOOGLE_PROFILE: AcpProfile = AcpProfile {
         prompt_usage: Some(google_prompt_usage),
         streams_reasoning: true,
         structured_extensions: false,
+        steering: true,
         mentions: AcpMentions::ResourceLinks,
         host_tool_prefix: Some(google_host_tool_prefix),
         requests: &[],

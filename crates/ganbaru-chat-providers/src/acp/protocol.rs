@@ -540,6 +540,10 @@ pub fn acp_capability_kinds(profile: &AcpProfile) -> Vec<ProviderCapability> {
         Some(ProviderCapability::Images),
         Some(ProviderCapability::FileReferences),
         Some(ProviderCapability::Approvals),
+        profile
+            .session
+            .steering
+            .then_some(ProviderCapability::Steering),
         extensions.then_some(ProviderCapability::StructuredQuestions),
         Some(ProviderCapability::ReasoningSummaries),
         extensions.then_some(ProviderCapability::StructuredPlans),
@@ -624,6 +628,7 @@ pub fn negotiated_capabilities_for(
                 ProviderCapability::ReasoningSummaries => {
                     profile.session.streams_reasoning || observed.reasoning
                 }
+                ProviderCapability::Steering => profile.session.steering,
                 ProviderCapability::SlashCommands => observed.slash_commands,
                 ProviderCapability::ContextUsage => observed.usage,
                 ProviderCapability::CostReporting => observed.cost,

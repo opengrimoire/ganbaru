@@ -62,7 +62,11 @@ const SECRET_NAME_SEGMENTS: ReadonlySet<string> = new Set([
  * Variables that carry a vendor account's sign-in token; mirrors
  * `ganbaru_chat_contracts::secret_names::VENDOR_SIGN_IN_TOKEN_VARIABLES`.
  */
-const VENDOR_SIGN_IN_TOKEN_VARIABLES: ReadonlySet<string> = new Set(["CLAUDE_CODE_OAUTH_TOKEN"]);
+const VENDOR_SIGN_IN_TOKEN_VARIABLES: ReadonlySet<string> = new Set([
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CURSOR_AUTH_TOKEN",
+  "GROK_AUTH",
+]);
 
 /** Family identifier of the generic Agent Client Protocol integration. */
 export const GENERIC_ACP_FAMILY_ID: ProviderFamilyId = "acp";

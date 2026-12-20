@@ -5,14 +5,15 @@ use super::interactions::{
     PendingAcpRequestKind, resolve_approval_result, resolve_question_result,
 };
 use super::profile::*;
+use super::prompts::{PromptRun, spawn_prompt};
 use super::protocol::*;
 use super::session::*;
 use crate::events::*;
 use crate::models::*;
 use crate::registry::refused_version;
 use crate::{
-    DriverCancellation, DriverFuture, DriverOperationContext, ProviderAuthoritySupport,
-    ProviderDriver, ProviderEventSink,
+    DriverFuture, DriverOperationContext, ProviderAuthoritySupport, ProviderDriver,
+    ProviderEventSink,
 };
 use base64::{Engine as _, engine::general_purpose};
 use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
@@ -20,12 +21,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const MAX_PROMPT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
-const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a steering prompt waits for the agent to take or refuse it. An agent that says
+/// neither has queued the prompt.
+const STEER_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl ProviderDriver for AcpProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
@@ -267,11 +270,8 @@ impl ProviderDriver for AcpProviderDriver {
                 instructions: sent_instructions,
             } = build_prompt(&request, profile, &workspace, delivered).await?;
             let live = self.live_mut(&request.session_id)?;
-            if live
-                .prompt_task
-                .as_ref()
-                .is_some_and(|task| !task.is_finished())
-            {
+            live.prompt_tasks.retain(|task| !task.is_finished());
+            if !live.prompt_tasks.is_empty() {
                 return Err(ChatError::new(
                     ChatErrorCode::Busy,
                     format!("{provider_name} already has an active prompt"),
@@ -287,9 +287,6 @@ impl ProviderDriver for AcpProviderDriver {
                 return Err(ChatError::unsupported(format!(
                     "{provider_name} did not advertise ACP image prompts"
                 )));
-            }
-            if let Some(task) = live.prompt_task.take() {
-                let _ = task.await;
             }
             let mut setup = live.setup.lock().map_err(|_| driver_state_error())?.clone();
             let provider_thread_id = live
@@ -311,10 +308,6 @@ impl ProviderDriver for AcpProviderDriver {
                 context,
             )
             .await?;
-            let context_limit = setup
-                .models
-                .as_ref()
-                .and_then(AcpModelState::current_context_limit);
             *live.setup.lock().map_err(|_| driver_state_error())? = setup.clone();
             let provider_turn_id = ProviderTurnId::new(format!(
                 "{}-{}",
@@ -322,7 +315,7 @@ impl ProviderDriver for AcpProviderDriver {
                 request.turn_id.as_str()
             ))
             .map_err(|_| protocol_error("turn ID"))?;
-            let started_event = {
+            let (started_event, number) = {
                 let mut state = live.route.lock().map_err(|_| driver_state_error())?;
                 if state.active_turn_id.is_some() {
                     return Err(ChatError::new(
@@ -335,7 +328,8 @@ impl ProviderDriver for AcpProviderDriver {
                 state.modes = request.modes;
                 state.model_id = request.model_id.clone();
                 state.config_options = setup.config_options;
-                live.normalizer.external_event(
+                let number = state.prompts.open();
+                let event = live.normalizer.external_event(
                     &state,
                     "session/prompt/started",
                     None,
@@ -346,87 +340,22 @@ impl ProviderDriver for AcpProviderDriver {
                         model_id: request.model_id.clone(),
                         model_options: request.model_options.clone(),
                     }),
-                )?
+                )?;
+                (event, number)
             };
             live.sink.emit(started_event).await?;
-            let client = live.connection.client();
-            let route = Arc::clone(&live.route);
-            let normalizer = Arc::clone(&live.normalizer);
-            let sink = Arc::clone(&live.sink);
-            let delivered_instructions = Arc::clone(&live.delivered_instructions);
-            let lifecycle = live.lifecycle.clone();
-            let kill = live.connection.kill_handle();
-            let prompt_context = DriverOperationContext {
-                operation_id: context.operation_id.clone(),
-                deadline: Instant::now() + PROMPT_TIMEOUT,
-                cancellation: DriverCancellation::default(),
-            };
-            live.prompt_task = Some(tokio::spawn(async move {
-                let response = client
-                    .request(
-                        "session/prompt",
-                        json!({ "sessionId": provider_thread_id, "prompt": prompt }),
-                        &prompt_context,
-                    )
-                    .await;
-                let events = match response {
-                    Ok(response) => {
-                        // The agent answered the prompt, so its context holds the instructions
-                        // whatever the stop reason.
-                        if let (Some(digest), Ok(mut delivered)) =
-                            (sent_instructions, delivered_instructions.lock())
-                        {
-                            *delivered = Some(digest);
-                        }
-                        let stop_reason = response
-                            .get("stopReason")
-                            .and_then(Value::as_str)
-                            .unwrap_or("unknown");
-                        let usage = profile
-                            .session
-                            .prompt_usage
-                            .and_then(|read| read(&response, context_limit));
-                        route
-                            .lock()
-                            .map_err(|_| driver_state_error())
-                            .and_then(|mut state| {
-                                normalizer.finish_turn(&mut state, stop_reason, usage)
-                            })
-                    }
-                    // A lost transport fails the session, which the router owns: stopping the
-                    // agent ends its output, so the router sees the close even when only the
-                    // writer failed, and it interrupts the turn as part of the failure.
-                    Err(super::transport::AcpRpcFailure::Closed) if lifecycle.is_running() => {
-                        let _ = kill.kill(SESSION_FORCE_STOP).await;
-                        Ok(Vec::new())
-                    }
-                    // Any other failed prompt ends only its turn. An agent whose prompt timed
-                    // out may still run it, so it is asked to cancel before the next turn.
-                    Err(error) => {
-                        if error == super::transport::AcpRpcFailure::Timeout {
-                            let _ = client
-                                .notify(
-                                    "session/cancel",
-                                    json!({ "sessionId": provider_thread_id }),
-                                )
-                                .await;
-                        }
-                        let chat_error = error.to_chat_error("prompt");
-                        route
-                            .lock()
-                            .map_err(|_| driver_state_error())
-                            .and_then(|mut state| {
-                                normalizer.interrupted(&mut state, &chat_error.message)
-                            })
-                    }
-                };
-                if let Ok(events) = events {
-                    for event in events {
-                        let _ = sink.emit(event).await;
-                    }
-                    let _ = sink.flush().await;
-                }
-            }));
+            let task = spawn_prompt(
+                live,
+                profile,
+                context,
+                PromptRun {
+                    number,
+                    content: prompt,
+                    instructions: sent_instructions,
+                    refused: None,
+                },
+            )?;
+            live.prompt_tasks.push(task);
             Ok(TurnDispatchReceipt {
                 turn_id: request.turn_id,
                 state: ChatTurnState::Active,
@@ -437,16 +366,87 @@ impl ProviderDriver for AcpProviderDriver {
         })
     }
 
+    /// Sends another prompt while the turn runs. The agent answers the earlier prompt when it
+    /// takes the new one, which then owns the turn.
     fn steer_turn<'a>(
         &'a mut self,
-        _request: SteerTurnRequest,
-        _context: &'a DriverOperationContext,
+        request: SteerTurnRequest,
+        context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
-        let provider_name = self.profile.family.display_name;
         Box::pin(async move {
-            Err(ChatError::unsupported(format!(
-                "{provider_name} steering is not declared"
-            )))
+            let profile = self.profile;
+            let provider_name = profile.family.display_name;
+            if !profile.session.steering {
+                return Err(ChatError::unsupported(format!(
+                    "{provider_name} steering is not declared"
+                )));
+            }
+            if request.prompt.trim().is_empty()
+                || request.prompt.len() > MAX_PROMPT_BYTES
+                || request.prompt.contains('\0')
+            {
+                return Err(ChatError::validation(
+                    "prompt",
+                    format!("{provider_name} steering text is invalid"),
+                ));
+            }
+            let live = self.live_mut(&request.session_id)?;
+            // The agent takes no prompt while it waits for an answer.
+            if !live
+                .pending
+                .lock()
+                .map_err(|_| driver_state_error())?
+                .is_empty()
+            {
+                return Err(ChatError::new(
+                    ChatErrorCode::Busy,
+                    format!("{provider_name} waits for an answer before it takes a message"),
+                    true,
+                ));
+            }
+            let number = {
+                let mut state = live.route.lock().map_err(|_| driver_state_error())?;
+                if state.active_turn_id.as_ref() != Some(&request.turn_id) {
+                    return Err(ChatError::invalid_transition(format!(
+                        "{provider_name} has no active turn to steer"
+                    )));
+                }
+                state.prompts.open()
+            };
+            let (refused, mut refusal) = tokio::sync::oneshot::channel();
+            let task = spawn_prompt(
+                live,
+                profile,
+                context,
+                PromptRun {
+                    number,
+                    content: vec![json!({ "type": "text", "text": request.prompt })],
+                    instructions: None,
+                    refused: Some(refused),
+                },
+            )?;
+            live.prompt_tasks.retain(|task| !task.is_finished());
+            live.prompt_tasks.push(task);
+            let earlier = live.prompt_tasks.len() - 1;
+            let taken = async {
+                for task in &mut live.prompt_tasks[..earlier] {
+                    let _ = task.await;
+                }
+            };
+            let refusal = tokio::select! {
+                biased;
+                refusal = &mut refusal => refusal.ok(),
+                () = taken => None,
+                () = tokio::time::sleep(STEER_ANSWER_TIMEOUT) => None,
+            };
+            live.prompt_tasks.retain(|task| !task.is_finished());
+            match refusal {
+                Some(error) => Err(error),
+                None => Ok(operation_receipt(
+                    request.command.client_command_id.as_str(),
+                    &format!("{provider_name} steering message accepted"),
+                )),
+            }
         })
     }
 
@@ -685,7 +685,8 @@ impl ProviderDriver for AcpProviderDriver {
                     SESSION_FORCE_STOP,
                 )
                 .await?;
-            if let Some(mut task) = live.prompt_task.take() {
+            live.prompt_tasks.retain(|task| !task.is_finished());
+            for mut task in std::mem::take(&mut live.prompt_tasks) {
                 let _ = tokio::time::timeout(SESSION_GRACEFUL_STOP, &mut task).await;
                 if !task.is_finished() {
                     task.abort();

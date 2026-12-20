@@ -24,7 +24,8 @@ pub const SECRET_NAME_SEGMENTS: &[&str] = &[
 ///
 /// Vendors do not let other programs collect or store these tokens, so Ganbaru accepts them only as
 /// inherited entries that name the person's own environment.
-pub const VENDOR_SIGN_IN_TOKEN_VARIABLES: &[&str] = &["CLAUDE_CODE_OAUTH_TOKEN"];
+pub const VENDOR_SIGN_IN_TOKEN_VARIABLES: &[&str] =
+    &["CLAUDE_CODE_OAUTH_TOKEN", "CURSOR_AUTH_TOKEN", "GROK_AUTH"];
 
 /// Whether a variable carries a vendor account's sign-in token.
 ///
@@ -53,6 +54,7 @@ mod tests {
     #[test]
     fn sign_in_tokens_are_told_apart_from_api_keys() {
         assert!(is_vendor_sign_in_token_variable("CLAUDE_CODE_OAUTH_TOKEN"));
+        assert!(is_vendor_sign_in_token_variable("GROK_AUTH"));
         assert!(is_vendor_sign_in_token_variable("claude_code_oauth_token"));
         for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "API_TOKEN", ""] {
             assert!(!is_vendor_sign_in_token_variable(name), "{name}");

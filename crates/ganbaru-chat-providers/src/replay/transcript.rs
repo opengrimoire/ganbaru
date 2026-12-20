@@ -704,7 +704,7 @@ pub fn mask_for_provider(provider: &str) -> Option<ReplayMask> {
     match provider {
         "claude" => Some(CLAUDE_MASK),
         "codex" => Some(CODEX_MASK),
-        "grok" | "acp" => Some(ACP_MASK),
+        "grok" | "google" | "acp" => Some(ACP_MASK),
         "opencode" => Some(OPENCODE_MASK),
         _ => None,
     }

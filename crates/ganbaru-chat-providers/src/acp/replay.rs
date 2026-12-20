@@ -54,7 +54,7 @@ pub(crate) fn recording_driver(
 }
 
 /// The instance a replay of `profile` runs: Grok signs in with its cached token rather than an
-/// API key from the test process, and a generic agent offers no authentication method.
+/// API key from the test process, Google with the sign-in `agy` saved, and a generic agent offers no authentication method.
 fn replay_configuration(
     profile: &'static AcpProfile,
     setup: &ReplaySetup<'_>,
@@ -70,6 +70,7 @@ fn replay_configuration(
                 .insert("XAI_API_KEY".to_string(), String::new());
             configuration
         }
+        "google" => super::tests::support::google_configuration(setup.home),
         _ => super::tests::support::generic_configuration(setup.home, None),
     };
     if setup.organizational {

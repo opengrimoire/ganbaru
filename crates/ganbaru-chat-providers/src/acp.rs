@@ -8,6 +8,7 @@ mod interactions;
 mod normalizer;
 mod operations;
 mod profile;
+mod prompts;
 mod protocol;
 mod session;
 mod transport;

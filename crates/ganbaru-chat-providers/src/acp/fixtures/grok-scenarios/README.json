@@ -2,7 +2,7 @@
   "absent": [
     {
       "scenario": "message_steering",
-      "reason": "ACP has no steering request; the driver declares no steering and refuses steer_turn as unsupported."
+      "reason": "Grok holds a second prompt until the first one ends, so the driver declares no steering and refuses steer_turn as unsupported."
     },
     {
       "scenario": "compaction",

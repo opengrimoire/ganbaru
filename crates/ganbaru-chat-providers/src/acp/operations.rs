@@ -159,6 +159,7 @@ impl ProviderDriver for AcpProviderDriver {
                         detail: None,
                         version_admission,
                         agent_minimum_version,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }
@@ -168,6 +169,10 @@ impl ProviderDriver for AcpProviderDriver {
                     let agent_minimum = refusal
                         .as_ref()
                         .and_then(|(_, version)| self.profile.agent_minimum_version(version));
+                    let update_command = refusal.as_ref().and_then(|(_, version)| {
+                        let older_line = self.profile.family.updates?.older_line?;
+                        older_line(version).map(str::to_string)
+                    });
                     Ok(ProviderProbeResult {
                         instance_id: self.configuration.instance_id.clone(),
                         state: probe_state(error.code),
@@ -182,6 +187,7 @@ impl ProviderDriver for AcpProviderDriver {
                         detail: Some(probe_detail(self.profile, &error)),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: agent_minimum,
+                        update_command,
                         usage_limits: None,
                     })
                 }

@@ -154,6 +154,7 @@ impl ProviderDriver for OpenCodeProviderDriver {
                         detail: Some(snapshot.toolchain_detail),
                         version_admission,
                         agent_minimum_version: agent_minimum,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }
@@ -177,6 +178,7 @@ impl ProviderDriver for OpenCodeProviderDriver {
                         detail: Some(probe_detail(error.code).to_string()),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: agent_minimum,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }

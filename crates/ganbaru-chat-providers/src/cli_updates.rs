@@ -50,6 +50,9 @@ pub(crate) struct CliUpdates {
     /// The CLI's own update command.
     pub command: &'static str,
     pub pin: VersionPin,
+    /// The command that brings a version of an older release line into the supported range, for a
+    /// CLI whose `command` stays on its own line; `None` for a version `command` updates.
+    pub older_line: Option<fn(&str) -> Option<&'static str>>,
     /// Where the newest release is read; `None` for a CLI that updates itself.
     pub releases: Option<ReleaseSource>,
 }

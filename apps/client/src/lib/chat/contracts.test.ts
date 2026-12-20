@@ -692,6 +692,7 @@ describe("Chat provider contracts", () => {
       detail: "Newer than the tested version 2.1.322",
       versionAdmission: "untested_newer",
       agentMinimumVersion: null,
+      updateCommand: null,
     };
     expect(parseProviderProbeResult(probe)).toEqual(probe);
     expect(parseProviderProbeResult({ ...probe, versionAdmission: null }).versionAdmission).toBeNull();
@@ -708,6 +709,8 @@ describe("Chat provider contracts", () => {
     expect(parseProviderProbeResult({ ...probe, agentMinimumVersion: "2.1.325" }).agentMinimumVersion).toBe("2.1.325");
     expect(() => parseProviderProbeResult({ ...probe, agentMinimumVersion: 2 }))
       .toThrow("agentMinimumVersion must be a string");
+    expect(parseProviderProbeResult({ ...probe, updateCommand: "grok update --channel unified" }).updateCommand)
+      .toBe("grok update --channel unified");
   });
 
   it("reads the newest tested CLI version from provider metadata", () => {

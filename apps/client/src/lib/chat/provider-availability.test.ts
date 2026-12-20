@@ -74,6 +74,7 @@ function instance(
       detail: null,
       versionAdmission: null,
       agentMinimumVersion: options.agentMinimumVersion ?? null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: null,
     modelCatalog: null,

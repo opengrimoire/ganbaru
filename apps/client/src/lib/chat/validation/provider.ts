@@ -178,6 +178,7 @@ export function parseProviderProbeResult(value: unknown, label = "provider probe
       readEnum(entry, PROVIDER_VERSION_ADMISSIONS, entryLabel),
     ),
     agentMinimumVersion: readNullable(record.agentMinimumVersion, `${label}.agentMinimumVersion`, readString),
+    updateCommand: readNullable(record.updateCommand, `${label}.updateCommand`, readString),
   };
 }
 

@@ -61,6 +61,7 @@ function provider(
       detail: null,
       versionAdmission: null,
       agentMinimumVersion: null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: state === "healthy" ? "2026-11-16T11:00:00Z" : null,
     modelCatalog: null,

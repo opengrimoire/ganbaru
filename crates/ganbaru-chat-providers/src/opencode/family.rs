@@ -45,6 +45,7 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
     updates: Some(CliUpdates {
         command: "opencode upgrade",
         pin: VersionPin::Positional,
+        older_line: None,
         releases: Some(ReleaseSource::Npm("opencode-ai")),
     }),
     // Each release has its notes on its GitHub release, tagged `v<version>`.

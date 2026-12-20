@@ -149,6 +149,8 @@ export interface ProviderProbeResult {
   versionAdmission: ProviderVersionAdmission | null;
   /** The oldest CLI version agent runs on this device accept, present only when the probed version is older. */
   agentMinimumVersion: string | null;
+  /** The command that brings the probed version into the supported range, or `null` when the family's own does. */
+  updateCommand: string | null;
 }
 
 export interface ModelChoiceOption {

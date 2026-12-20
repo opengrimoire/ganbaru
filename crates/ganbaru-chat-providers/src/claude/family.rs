@@ -40,6 +40,7 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
     updates: Some(CliUpdates {
         command: "claude update",
         pin: VersionPin::None,
+        older_line: None,
         releases: Some(ReleaseSource::ClaudeChannel),
     }),
     // The headings of the page carry ids such as `2-1-337`.

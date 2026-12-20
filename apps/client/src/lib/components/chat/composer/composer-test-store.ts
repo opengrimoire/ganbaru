@@ -309,6 +309,7 @@ export function modelSettings(): ChatSettingsRead {
         detail: null,
         versionAdmission: "supported",
         agentMinimumVersion: null,
+        updateCommand: null,
       },
       lastSuccessfulProbeAt: "2026-07-22T12:00:00.000Z",
       usageLimits: null,

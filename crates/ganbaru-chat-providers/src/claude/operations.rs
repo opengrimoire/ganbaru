@@ -166,6 +166,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                             crate::confinement::sandbox_helper().is_some(),
                         )
                         .map(|minimum| minimum.to_string()),
+                        update_command: None,
                         usage_limits: snapshot.usage_limits,
                     })
                 }
@@ -196,6 +197,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                         detail: Some(probe_detail(error.code).to_string()),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: agent_minimum,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }

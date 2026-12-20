@@ -149,7 +149,7 @@ Recorded replay transcripts and focused tests define the supported protocol surf
 Each provider has a minimum version, a newest tested version, and optionally a ceiling. The ceiling is where a protocol line begins that Ganbaru has no runtime for. Ganbaru refuses a version below the minimum or at the ceiling with a recoverable error, prereleases of the ceiling included. A newer untested version below the ceiling runs without a notice, because provider CLIs release faster than the tested range moves.
 
 - Codex accepts 0.156.0 and later, is tested through 0.167.1, and stops at 1.0.0.
-- Grok accepts 1.0.77 and later and stops at 2.0.0.
+- xAI accepts Grok CLI 2.0.21 and later and stops at 3.0.0. Below the minimum, the notice names the command that reaches the unified line: `grok update --channel unified` for 1.x, and `cursor-agent update --channel grok` for a dated build of the legacy agent CLI.
 - Claude, Cursor, and OpenCode keep their ranges beside their protocol code.
 
 Agent runs can need a newer version than direct threads:

@@ -334,6 +334,10 @@ pub struct ProviderProbeResult {
     /// the probed version is older, so agent runs fail while direct threads still start.
     #[serde(default)]
     pub agent_minimum_version: Option<String>,
+    /// The command that brings the probed version into the supported range, present only when it
+    /// is not the family's own update command.
+    #[serde(default)]
+    pub update_command: Option<String>,
     /// Usage limits the provider reported during the probe; `None` when it cannot report them
     /// without a turn. The app keeps them as the device's newest limit observation rather
     /// than inside the stored probe.

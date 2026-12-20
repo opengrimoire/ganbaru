@@ -134,10 +134,30 @@ fn executable_probe_parses_versions_accounts_and_protected_arguments() {
 fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
     assert_eq!(
         grok_launch_arguments(&["--verbose".to_string()]).unwrap(),
-        ["--verbose", "agent", "stdio"]
+        [
+            "--verbose",
+            "--no-auto-update",
+            "--permission-mode",
+            "default",
+            "agent",
+            "stdio"
+        ]
     );
-    assert!(grok_launch_arguments(&["agent".to_string()]).is_err());
-    assert!(grok_launch_arguments(&["--api-key=secret".to_string()]).is_err());
+    for refused in [
+        "agent",
+        "--api-key=secret",
+        "--Always-Approve",
+        "--yolo",
+        "--allowedTools=Bash",
+        "--permission-mode=bypassPermissions",
+        "--xai-api-base-url",
+        "--leader",
+    ] {
+        assert!(
+            grok_launch_arguments(&[refused.to_string()]).is_err(),
+            "{refused}"
+        );
+    }
 
     let mut fallback_setup =
         parse_session_setup(json!({ "sessionId": "grok-fallback-session" }), true).unwrap();
@@ -1485,10 +1505,14 @@ fn grok_versions_admit_against_the_tested_range() {
     use crate::registry::{admits_sessions, refused_version};
     for (version, admission) in [
         ("0.2.40", ProviderVersionAdmission::BelowMinimum),
-        ("1.0.76", ProviderVersionAdmission::BelowMinimum),
-        ("1.0.77", ProviderVersionAdmission::Supported),
-        ("1.0.88", ProviderVersionAdmission::UntestedNewer),
-        ("2.0.0", ProviderVersionAdmission::AtOrAboveCeiling),
+        ("1.0.116", ProviderVersionAdmission::BelowMinimum),
+        ("2026.04.08-a1b2c3d", ProviderVersionAdmission::BelowMinimum),
+        ("2.0.20", ProviderVersionAdmission::BelowMinimum),
+        ("2.0.21", ProviderVersionAdmission::Supported),
+        ("2.0.25", ProviderVersionAdmission::Supported),
+        ("2.1.0", ProviderVersionAdmission::UntestedNewer),
+        ("3.0.0-alpha.1", ProviderVersionAdmission::AtOrAboveCeiling),
+        ("3.0.0", ProviderVersionAdmission::AtOrAboveCeiling),
         ("stable", ProviderVersionAdmission::Unreadable),
     ] {
         let result = ensure_supported_grok_version(version);
@@ -1501,6 +1525,22 @@ fn grok_versions_admit_against_the_tested_range() {
                 "{version}"
             ),
         }
+    }
+}
+
+#[test]
+fn a_grok_version_below_the_minimum_names_the_command_of_its_own_line() {
+    for (version, command) in [
+        ("1.0.116", "grok update --channel unified"),
+        ("2026.04.08-a1b2c3d", "cursor-agent update --channel grok"),
+        ("2.0.20", "grok update"),
+    ] {
+        let error = ensure_supported_grok_version(version).unwrap_err();
+        assert!(
+            error.message.contains(&format!("run `{command}` to get")),
+            "{}",
+            error.message
+        );
     }
 }
 

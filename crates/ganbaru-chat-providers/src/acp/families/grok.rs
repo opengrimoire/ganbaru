@@ -25,7 +25,7 @@ use crate::process::{
     BoundedCommand, BoundedCommandFailure, ProviderProcessConfig, run_bounded_command,
     spawn_provider_process,
 };
-use crate::registry::{CoreVersion, admit_version, admits_sessions, version_refusal};
+use crate::registry::{CoreVersion, VersionOrder, admit_version, admits_sessions, version_refusal};
 use crate::runtime_review::RuntimeAllowlist;
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::GROK_DISPLAY_NAME;
@@ -35,14 +35,46 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path};
 
-/// Grok CLI versions whose ACP surface, `GROK_WEB_FETCH` switch, and permission modes the Grok
-/// driver relies on, up to the version its focused checks cover, below the next major line.
+/// Grok CLI versions whose ACP surface and launch switches the driver relies on, from the first
+/// unified release up to the version the recorded fixtures come from, below the next major line.
 pub const GROK_COMPATIBILITY: crate::registry::ProviderCompatibilityRange =
     crate::registry::ProviderCompatibilityRange {
-        minimum: "1.0.77",
-        maximum_tested: "1.0.77",
-        ceiling_exclusive: Some("2.0.0"),
+        minimum: "2.0.21",
+        maximum_tested: "2.0.25",
+        ceiling_exclusive: Some("3.0.0"),
     };
+
+/// A Grok CLI version. A dated build of the legacy agent CLI, such as `2026.04.08-a1b2c3d`,
+/// orders before every numbered release, because the unified CLI replaces it.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum GrokVersion {
+    Dated(CoreVersion),
+    Release(CoreVersion),
+}
+
+/// The smallest first part that reads as a year rather than a major version.
+const FIRST_DATED_MAJOR: u64 = 1000;
+
+impl VersionOrder for GrokVersion {
+    fn parse_version(value: &str) -> ChatResult<Self> {
+        let version = CoreVersion::parse_version(value)?;
+        Ok(if version.major >= FIRST_DATED_MAJOR {
+            Self::Dated(version)
+        } else {
+            Self::Release(version)
+        })
+    }
+}
+
+/// The command that moves a CLI below the minimum to the unified line, which the plain
+/// `grok update` of the older lines does not do.
+fn unified_update_command(version: &str) -> Option<&'static str> {
+    match GrokVersion::parse_version(version).ok()? {
+        GrokVersion::Dated(_) => Some("cursor-agent update --channel grok"),
+        GrokVersion::Release(version) if version.major < 2 => Some("grok update --channel unified"),
+        GrokVersion::Release(_) => None,
+    }
+}
 
 /// Grok Build, through ACP with Grok's question and prompt completion extensions.
 pub static GROK_PROFILE: AcpProfile = AcpProfile {
@@ -53,7 +85,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         protocol_name: "acp",
         maturity: ProviderMaturity::Beta,
         executable_candidates: &["grok"],
-        versions: Some(SupportedVersions::new::<CoreVersion>(GROK_COMPATIBILITY)),
+        versions: Some(SupportedVersions::new::<GrokVersion>(GROK_COMPATIBILITY)),
         capabilities: || acp_capability_kinds(&GROK_PROFILE),
         installer: Some(Installer {
             unix: "curl -fsSL https://x.ai/cli/install.sh | bash",
@@ -70,6 +102,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         }),
         updates: Some(CliUpdates {
             command: "grok update",
+            older_line: Some(unified_update_command),
             pin: VersionPin::VersionOption,
             releases: Some(ReleaseSource::GrokSelfCheck),
         }),
@@ -303,22 +336,23 @@ pub async fn probe_grok_about(
 }
 
 /// Where the Grok `version` falls in `GROK_COMPATIBILITY`, refusing one below the minimum or at
-/// or above the ceiling, since an older build may ignore the switches that keep it offline.
+/// or above the ceiling, with the command that brings an older build into the range.
 pub fn ensure_supported_grok_version(version: &str) -> ChatResult<ProviderVersionAdmission> {
-    let admission = admit_version::<CoreVersion>(&GROK_COMPATIBILITY, version)?;
+    let admission = admit_version::<GrokVersion>(&GROK_COMPATIBILITY, version)?;
     if admits_sessions(admission) {
         return Ok(admission);
     }
-    Err(version_refusal(
-        admission,
-        version,
+    let minimum = GROK_COMPATIBILITY.minimum;
+    let message = if admission == ProviderVersionAdmission::BelowMinimum {
+        let command = unified_update_command(version).unwrap_or("grok update");
+        format!("xAI {version} is too old; run `{command}` to get {minimum} or later")
+    } else {
         format!(
-            "xAI {version} is unsupported; Ganbaru supports versions from {} and below {}",
-            GROK_COMPATIBILITY.minimum,
+            "xAI {version} is unsupported; Ganbaru supports versions from {minimum} and below {}",
             GROK_COMPATIBILITY.ceiling_exclusive.unwrap_or_default()
-        ),
-        true,
-    ))
+        )
+    };
+    Err(version_refusal(admission, version, message, true))
 }
 
 /// Starts Grok over ACP, under the sandbox helper for an organizational launch when the device
@@ -395,19 +429,52 @@ pub fn spawn_grok_connection_process(
 /// The Grok command that serves ACP on standard input and output, after any global switch.
 const GROK_COMMAND_ARGUMENTS: [&str; 2] = ["agent", "stdio"];
 
+/// Switches every launch sets: no update may replace the program during a session, and the
+/// permission mode of the person's own settings never answers for them.
+const GROK_LAUNCH_SWITCHES: [&str; 3] = ["--no-auto-update", "--permission-mode", "default"];
+
+/// Arguments Ganbaru sets itself or that would change who the agent talks to.
+const GROK_RESERVED_ARGUMENTS: &[&str] = &[
+    // The command and its transport.
+    "agent",
+    "stdio",
+    "--leader",
+    "--no-leader",
+    "--leader-socket",
+    "--grok-ws-origin",
+    "--grok-ws-url",
+    // Credentials, sign-in, and endpoints.
+    "--api-key",
+    "--oauth",
+    "--reauth",
+    "----reauthenticate",
+    "--cli-chat-proxy-base-url",
+    "--xai-api-base-url",
+    // Approvals.
+    "--always-approve",
+    "--yolo",
+    "--permission-mode",
+    "--allow",
+    "--allowedtools",
+    "--allowed-tools",
+    // Updates.
+    "--no-auto-update",
+];
+
+/// The configured arguments, the switches every launch sets, and the command.
 pub fn grok_launch_arguments(configured: &[String]) -> ChatResult<Vec<String>> {
     if configured.iter().any(|argument| {
         let normalized = argument.trim().to_ascii_lowercase();
-        argument.contains('\0')
-            || matches!(normalized.as_str(), "agent" | "stdio" | "--api-key")
-            || normalized.starts_with("--api-key=")
+        let name = normalized.split('=').next().unwrap_or_default();
+        argument.contains('\0') || GROK_RESERVED_ARGUMENTS.contains(&name)
     }) {
         return Err(ChatError::validation(
             "launchArguments",
-            "xAI launch arguments cannot override the ACP transport or credentials",
+            "xAI launch arguments cannot override the ACP transport, credentials, or approvals",
         ));
     }
     let mut arguments = configured.to_vec();
+    arguments.extend(GROK_LAUNCH_SWITCHES.map(str::to_string));
     arguments.extend(GROK_COMMAND_ARGUMENTS.map(str::to_string));
     Ok(arguments)
 }

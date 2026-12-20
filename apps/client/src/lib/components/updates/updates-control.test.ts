@@ -57,6 +57,7 @@ function provider(instanceId: string, familyId: string, lastUsedAt: string | nul
       detail: null,
       versionAdmission: null,
       agentMinimumVersion: null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: "2026-11-17T11:00:00Z",
     modelCatalog: null,

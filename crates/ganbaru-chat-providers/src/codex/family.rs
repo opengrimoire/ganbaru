@@ -40,6 +40,7 @@ pub static CODEX_FAMILY: ProviderFamily = ProviderFamily {
     updates: Some(CliUpdates {
         command: "codex update",
         pin: VersionPin::None,
+        older_line: None,
         releases: Some(ReleaseSource::Npm("@openai%2Fcodex")),
     }),
     // Each release has its notes on its GitHub release, tagged `rust-v<version>`.

@@ -499,6 +499,7 @@ impl ProviderDriver for CodexProviderDriver {
                             .then(|| "OpenAI requires authentication".to_string()),
                         version_admission,
                         agent_minimum_version: None,
+                        update_command: None,
                         usage_limits: snapshot.usage_limits,
                     })
                 }
@@ -519,6 +520,7 @@ impl ProviderDriver for CodexProviderDriver {
                         detail: Some(probe_detail(error.code).to_string()),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: None,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }

@@ -81,6 +81,7 @@ function provider(state: ProviderInstanceRead["lastProbe"] extends infer _Probe 
       detail: null,
       versionAdmission: "supported",
       agentMinimumVersion: null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: timestamp,
     usageLimits: null,

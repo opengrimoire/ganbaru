@@ -171,6 +171,7 @@ pub static CURSOR_PROFILE: AcpProfile = AcpProfile {
         updates: Some(CliUpdates {
             command: "cursor-agent update",
             pin: VersionPin::None,
+            older_line: None,
             releases: None,
         }),
         // The CLI changelog address leads to another product's documentation.

@@ -25,6 +25,9 @@ const MAX_MODEL_DESCRIPTION_BYTES: usize = 1_024;
 const MAX_AUTH_METHOD_ID_BYTES: usize = 128;
 /// Longest `agentInfo` name, title, or version Ganbaru keeps.
 const MAX_AGENT_INFO_BYTES: usize = 256;
+const MAX_AVAILABLE_COMMANDS: usize = 512;
+const MAX_COMMAND_DESCRIPTION_BYTES: usize = 1_000;
+const MAX_COMMAND_HINT_BYTES: usize = 500;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -262,6 +265,11 @@ pub struct AcpAvailableCommand {
     pub argument_hint: Option<String>,
 }
 
+/// The slash commands of an `available_commands_update`.
+///
+/// The list only feeds the composer's suggestions, and skills bring their own texts into it, so
+/// an entry that cannot be shown is left out and a long description is cut instead of failing the
+/// session.
 pub fn parse_available_commands_update(
     update: &Map<String, Value>,
 ) -> ChatResult<Vec<AcpAvailableCommand>> {
@@ -269,54 +277,51 @@ pub fn parse_available_commands_update(
         .get("availableCommands")
         .and_then(Value::as_array)
         .ok_or_else(|| protocol_error("available commands update"))?;
-    if commands.len() > 512 {
-        return Err(protocol_error("available commands update"));
-    }
     let mut seen = BTreeSet::new();
-    commands
+    Ok(commands
         .iter()
-        .map(|value| {
-            let command = value
-                .as_object()
-                .ok_or_else(|| protocol_error("available command"))?;
-            let name = command
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .map(|value| value.trim_start_matches('/'))
-                .filter(|value| {
-                    !value.is_empty()
-                        && value.len() <= 200
-                        && !value.chars().any(char::is_control)
-                        && !value.chars().any(char::is_whitespace)
-                })
-                .ok_or_else(|| protocol_error("available command name"))?;
-            if !seen.insert(name.to_ascii_lowercase()) {
-                return Err(protocol_error("duplicate available command"));
-            }
-            let description = command
-                .get("description")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| value.len() <= 1_000 && !value.chars().any(char::is_control))
-                .ok_or_else(|| protocol_error("available command description"))?;
-            let argument_hint = command
-                .get("input")
-                .and_then(Value::as_object)
-                .and_then(|input| input.get("hint"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| {
-                    !value.is_empty() && value.len() <= 500 && !value.chars().any(char::is_control)
-                })
-                .map(str::to_string);
-            Ok(AcpAvailableCommand {
-                name: name.to_string(),
-                description: description.to_string(),
-                argument_hint,
-            })
-        })
-        .collect()
+        .filter_map(available_command)
+        .filter(|command| seen.insert(command.name.to_ascii_lowercase()))
+        .take(MAX_AVAILABLE_COMMANDS)
+        .collect())
+}
+
+fn available_command(value: &Value) -> Option<AcpAvailableCommand> {
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .map(|name| name.trim_start_matches('/'))
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= 200
+                && !name.chars().any(|c| c.is_control() || c.is_whitespace())
+        })?;
+    let argument_hint = value
+        .get("input")
+        .and_then(|input| input.get("hint"))
+        .and_then(Value::as_str)
+        .map(|hint| single_line(hint, MAX_COMMAND_HINT_BYTES))
+        .filter(|hint| !hint.is_empty());
+    Some(AcpAvailableCommand {
+        name: name.to_string(),
+        description: value
+            .get("description")
+            .and_then(Value::as_str)
+            .map(|description| single_line(description, MAX_COMMAND_DESCRIPTION_BYTES))
+            .unwrap_or_default(),
+        argument_hint,
+    })
+}
+
+/// `value` on one line without control characters, cut to `max_bytes`.
+fn single_line(value: &str, max_bytes: usize) -> String {
+    let line = value
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    bounded_text(&line, max_bytes).trim_end().to_string()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

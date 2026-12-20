@@ -131,7 +131,6 @@ fn prompt_usage_keeps_cached_input_apart() {
 #[cfg(unix)]
 mod probe {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     async fn probe(
         directory: &Path,
@@ -142,8 +141,7 @@ mod probe {
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> calls\ncase \"$1\" in\n--version) echo 1.6.1;;\nlogin) exit {status_exit};;\nesac\n"
         );
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::acp::tests::support::write_program(&program, &script);
         let mut environment = environment
             .iter()
             .map(|(name, value)| ((*name).to_string(), (*value).to_string()))

@@ -73,7 +73,7 @@ fn registry_lists_every_known_family_as_available_in_stable_order() {
     assert_eq!(
         family_ids,
         [
-            "codex", "claude", "google", "grok", "github", "opencode", "kiro", "pi", "acp"
+            "codex", "claude", "google", "grok", "github", "opencode", "kiro", "meta", "pi", "acp"
         ]
     );
     assert_eq!(
@@ -89,6 +89,7 @@ fn registry_lists_every_known_family_as_available_in_stable_order() {
             "GitHub",
             "OpenCode",
             "Kiro",
+            "Meta",
             "Pi",
             "ACP agent"
         ]
@@ -232,6 +233,11 @@ fn only_verified_providers_enforce_a_restricted_project_configuration() {
             ProjectConfigurationRestriction::Unavailable,
         ),
         ("kiro", json!({}), ProjectConfigurationRestriction::Enforced),
+        (
+            "meta",
+            json!({}),
+            ProjectConfigurationRestriction::Unavailable,
+        ),
         ("pi", json!({}), ProjectConfigurationRestriction::Enforced),
     ] {
         let mut configuration = configuration(family_id);

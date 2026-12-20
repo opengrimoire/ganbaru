@@ -73,6 +73,7 @@ The provider digest of the trust record covers these paths. A path counts for ev
 | GitHub | `.github/mcp.json`, `.github/lsp.json`, and the `.github/copilot`, `.github/agents`, `.github/skills`, `.github/hooks`, `.copilot`, and `.agents` trees; Copilot also loads `.mcp.json` and the covered paths of Claude |
 | OpenCode | `opencode.json`, `opencode.jsonc`, the `.opencode` tree, and `.claude/skills` |
 | Kiro | The `.kiro` and `.agents` trees |
+| Meta | The `.muse`, `.agents`, `.claude/skills`, and `.codex` trees, and `.mcp.json` |
 | Pi | The `.pi` and `.agents` trees |
 
 **Claude, direct runs.** When no decision covers the current configuration of the folder, a start asks once and retries. An unattended assignment turn starts restricted instead. A restricted launch loads only user settings. It drops project settings, hooks, MCP servers, skills, commands, agents, and `CLAUDE.md`, and keeps the user's own settings, hooks, and MCP servers. A `--setting-sources` launch argument that the user confirmed on this device overrides this.
@@ -108,7 +109,7 @@ Organizational Codex runs follow these rules:
 - On Linux, where the Codex sandbox cannot start, Codex holds conversations only and refuses folder and scratch sessions.
 - Notifications and telemetry exporters are off and verified, because they would send turn content outside the sandbox. Project configuration cannot choose providers or endpoints.
 
-**Google, Grok, and GitHub.** These CLIs have no restricted launch, so a direct run in a folder with a covered entry needs trust. Their agents hold conversations only (see [conversation-only agents](#conversation-only-agents)).
+**Google, Grok, GitHub, and Meta.** These CLIs have no restricted launch, so a direct run in a folder with a covered entry needs trust. Meta's CLI also keeps its own list of trusted folders, which no option overrides. Their agents hold conversations only (see [conversation-only agents](#conversation-only-agents)).
 
 **Kiro.** Every launch names the trust of the folder, because the CLI otherwise trusts it. A folder without trust starts restricted: it loads none of its hooks, agents, settings, or MCP servers. Kiro's agents hold conversations only.
 
@@ -211,7 +212,7 @@ Abstract Unix sockets and other connectable local sockets are unreachable in eve
 
 ### Conversation-only agents
 
-Google, xAI, GitHub, Kiro, and Pi agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
+Google, xAI, GitHub, Kiro, Meta, and Pi agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
 
 #### Google
 
@@ -264,6 +265,17 @@ A Kiro agent states its own tools. So Ganbaru writes one into the neutral direct
 The neutral directory counts as trusted, because an agent of a folder loads only there. It holds nothing else.
 
 Known limit: the process runs unconfined with the person's own Kiro home, and the hooks configured there can run.
+
+#### Meta
+
+A conversation launch turns off file changes, commands, and questions, and names the exact tools of the session. The list holds only the host tools that need no approval. So the session can use the full access mode, because no other tool exists in it. When the CLI does not know a name in the list, the turn fails. A call to any other tool ends the session.
+
+The neutral directory counts as trusted, because the CLI otherwise ignores the host tools. It holds nothing else.
+
+Known limits:
+
+- An agent of Meta cannot use host tools that need an approval, such as pushes, delegation, and secrets. Reason: in every mode that asks, the CLI first lets a model decide whether the person sees the request.
+- The process runs unconfined with the person's own Muse home. The hooks, MCP servers, and user rules configured there still load.
 
 #### Pi
 

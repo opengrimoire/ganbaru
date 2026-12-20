@@ -52,7 +52,9 @@ fn only_providers_that_skip_files_in_agent_runs_get_them_as_text() {
         InstructionFileFamily::from_family_id("opencode"),
         Some(InstructionFileFamily::OpenCode)
     );
-    for native in ["codex", "google", "grok", "github", "kiro", "pi", "acp"] {
+    for native in [
+        "codex", "google", "grok", "github", "kiro", "meta", "pi", "acp",
+    ] {
         assert_eq!(InstructionFileFamily::from_family_id(native), None);
     }
 }

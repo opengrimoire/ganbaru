@@ -116,6 +116,7 @@ fn organizational_launch_access_fails_closed_without_a_scope() {
         bearer_token: "token".to_string(),
         organizational_authority,
         pre_approved_tools: Vec::new(),
+        conditional_tools: Vec::new(),
         organizational_scope,
     };
 

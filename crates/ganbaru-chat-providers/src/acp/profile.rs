@@ -180,6 +180,18 @@ pub struct AcpApprovalOption {
     pub allow_all: &'static str,
     /// Whether an agent without the option asks. Otherwise a session that has to ask is refused.
     pub missing_asks: bool,
+    /// The value in an organizational conversation.
+    pub conversation: &'static str,
+    /// Whether custom permissions in a direct thread leave the option to the agent's own settings.
+    pub custom_keeps_settings: bool,
+}
+
+impl AcpApprovalOption {
+    /// Whether the session modes of the agent are its approvals, so none of them is a Plan or a
+    /// Build mode.
+    pub fn is_session_mode(self) -> bool {
+        self.id == "mode"
+    }
 }
 
 /// The file and terminal callbacks a family's agents are offered in `initialize`.

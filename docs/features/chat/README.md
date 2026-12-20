@@ -10,7 +10,7 @@ Chat is Ganbaru's surface for project communication and coding work. It combines
 | --- | --- |
 | Project `#general`, custom channels, personal sections, navigation, archive, and search | Implemented |
 | Messages, reply threads, mentions, drafts, attachments, scheduled sends, and combined timeline | Implemented |
-| Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, Pi, and generic ACP agent execution | Implemented |
+| Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, Meta, Pi, and generic ACP agent execution | Implemented |
 | Interactive requests, cancellation, inspector, file browser and editor, review, terminals, browser previews, and Git checkpoints | Implemented |
 | AI agents configured per channel, with access and instructions inherited from the app and project, and frozen context packages | Implemented |
 | Private scratch execution with explicit promotion and cleanup | Partial; the native target exists, but no composer surface starts scratch work |
@@ -54,6 +54,6 @@ Approval prompts show what the tool acts on, such as the command and its folder,
 
 - Claude, Codex, OpenCode, and Pi: "Allow for session" lists what it grants for the rest of the session (rules, folders, or accepting edits). Ganbaru withholds the option when it cannot show that grant in full.
 - OpenCode and Pi: Ganbaru keeps the session grant itself and answers each later matching request once.
-- Google, Grok, GitHub, Kiro, and generic ACP agents: the prompt offers only the options the agent sends, under the agent's own labels.
+- Google, Grok, GitHub, Kiro, Meta, and generic ACP agents: the prompt offers only the options the agent sends, under the agent's own labels.
 
 All conversation, navigation, composer, request, file, review, and terminal controls are keyboard reachable. Responsive layouts render the same canonical conversation; there is no separate mobile copy.

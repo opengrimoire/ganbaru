@@ -8,8 +8,10 @@ use std::collections::HashSet;
 const PERSON_NAMED_PROGRAM: &str = "acp";
 /// The families whose vendor publishes no list of versions.
 const NO_RELEASE_LIST: [&str; 2] = ["google", "kiro"];
-/// The family whose program has no setting that moves its home.
-const NO_HOME_SETTING: &str = "google";
+/// The families whose program has no setting that moves its home.
+const NO_HOME_SETTING: [&str; 2] = ["google", "meta"];
+/// The family whose program updates itself and has no command for it.
+const UPDATES_ITSELF: &str = "meta";
 
 fn configuration(family_id: &str) -> ProviderInstanceConfig {
     let value = if family_id == "opencode" {
@@ -73,16 +75,22 @@ fn every_family_with_its_own_program_has_setup_versions_and_updates() {
         assert!(!family.executable_candidates.is_empty(), "{id}");
         assert!(family.installer.is_some(), "{id}");
         assert!(family.versions.is_some(), "{id}");
-        let updates = family.updates.expect(id);
-        let program = updates.command.split_whitespace().next();
-        assert_eq!(program, family.executable_candidates.first().copied());
+        assert_eq!(family.updates.is_some(), id != UPDATES_ITSELF, "{id}");
+        if let Some(updates) = family.updates {
+            let program = updates.command.split_whitespace().next();
+            assert_eq!(program, family.executable_candidates.first().copied());
+            assert_eq!(
+                updates.releases.is_some(),
+                !NO_RELEASE_LIST.contains(&id),
+                "{id}"
+            );
+        }
+        assert!(family.changelog.is_some(), "{id}");
         assert_eq!(
-            updates.releases.is_some(),
-            !NO_RELEASE_LIST.contains(&id),
+            family.default_home.is_some(),
+            !NO_HOME_SETTING.contains(&id),
             "{id}"
         );
-        assert!(family.changelog.is_some(), "{id}");
-        assert_eq!(family.default_home.is_some(), id != NO_HOME_SETTING, "{id}");
     }
 }
 

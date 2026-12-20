@@ -200,6 +200,7 @@ fn fixture_driver_with(
             bearer_token: "fixture-token".to_string(),
             organizational_authority: true,
             pre_approved_tools: Vec::new(),
+            conditional_tools: Vec::new(),
             organizational_scope: Some(ProviderOrganizationalScope::Conversation),
         });
     }

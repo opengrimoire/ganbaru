@@ -34,6 +34,8 @@ const PERMISSION_WIDENING_ENVIRONMENT: &[&str] = &[
     "HTTP_PROXY",
     "KIRO_HOME",
     "LD_",
+    "MUSE_CUSTOM_HEADERS",
+    "MUSE_PERMISSION_PROFILE_FAIL_OPEN",
     "NODE_EXTRA_CA_CERTS",
     "NODE_OPTIONS",
     "NODE_PATH",
@@ -45,6 +47,7 @@ const PERMISSION_WIDENING_ENVIRONMENT: &[&str] = &[
     "PYTHONPATH",
     "SSL_CERT_",
     "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
 ];
 
 /// Launch arguments that change tools, directories, plugins, prompts, sandboxing, or approvals.
@@ -54,8 +57,10 @@ const PERMISSION_WIDENING_ARGUMENTS: &[&str] = &[
     "--allowedTools",
     "--allowed-tools",
     "--append-system-prompt",
+    "--disable-sandbox",
     "--disallowedTools",
     "--plugin-dir",
+    "--sandbox-network",
     "--system-prompt",
     "-c",
     "--config",

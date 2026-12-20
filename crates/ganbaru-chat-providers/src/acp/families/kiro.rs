@@ -117,6 +117,8 @@ pub static KIRO_PROFILE: AcpProfile = AcpProfile {
             ask: "off",
             allow_all: "on",
             missing_asks: false,
+            conversation: "off",
+            custom_keeps_settings: false,
         }),
         conversation_mode: Some(CONVERSATION_AGENT),
         person_driven_metadata: None,

@@ -28,6 +28,7 @@ describe("Chat model companies", () => {
     expect(integrationCompany("google").name).toBe("Google");
     expect(integrationCompany("github").name).toBe("GitHub");
     expect(integrationCompany("kiro").name).toBe("Kiro");
+    expect(integrationCompany("meta").name).toBe("Meta");
     expect(integrationCompany("pi").name).toBe("Pi");
     expect(integrationCompany("grok").name).toBe("xAI");
     expect(integrationCompany("opencode").name).toBe("OpenCode");
@@ -44,6 +45,7 @@ describe("Chat model companies", () => {
     expect(modelCompanyForIdentity("opencode", "google/gemini-3-pro").id).toBe("google");
     expect(modelCompanyForIdentity("github", "claude-sonnet-4.5").id).toBe("anthropic");
     expect(modelCompanyForIdentity("kiro", "auto").id).toBe("kiro");
+    expect(modelCompanyForIdentity("opencode", "muse-spark-1.3").id).toBe("meta");
     expect(modelCompanyForIdentity("pi", "anthropic/claude-opus-5.5").id).toBe("anthropic");
     expect(modelCompanyForIdentity("pi", "lmstudio/local").id).toBe("pi");
     expect(modelCompanyForIdentity("opencode", "anthropic/claude-opus-5").id).toBe("anthropic");

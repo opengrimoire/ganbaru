@@ -530,6 +530,12 @@ fn resolve_session_mode(
             });
     }
     let interaction = requested.modes.interaction_mode;
+    let modes = modes.filter(|_| {
+        !profile
+            .session
+            .approvals
+            .is_some_and(AcpApprovalOption::is_session_mode)
+    });
     let mode = modes.and_then(|available| find_mode(available, interaction));
     if mode.is_none() {
         if interaction == InteractionMode::Plan {
@@ -555,12 +561,18 @@ fn resolve_approval_update(
     let Some(approvals) = profile.session.approvals else {
         return Ok(None);
     };
-    let acts_alone = requested.modes.safety_mode == SafetyMode::FullAccess
-        && requested.purpose == AcpSessionPurpose::Direct;
+    let direct = requested.purpose == AcpSessionPurpose::Direct;
+    let safety_mode = requested.modes.safety_mode;
+    if direct && safety_mode == SafetyMode::Custom && approvals.custom_keeps_settings {
+        return Ok(None);
+    }
+    let acts_alone = direct && safety_mode == SafetyMode::FullAccess;
     let value = if acts_alone {
         approvals.allow_all
-    } else {
+    } else if direct {
         approvals.ask
+    } else {
+        approvals.conversation
     };
     let offered = options
         .iter()
@@ -776,7 +788,9 @@ fn authentication_error(
     if let AcpRpcFailure::Remote { code, message } = &error {
         let lower = message.to_ascii_lowercase();
         if *code == -32000
-            && (lower.contains("auth") || lower.contains("login") || lower.contains("credential"))
+            && ["auth", "login", "log in", "sign in", "credential"]
+                .iter()
+                .any(|word| lower.contains(word))
         {
             return ChatError::new(
                 ChatErrorCode::AuthenticationRequired,

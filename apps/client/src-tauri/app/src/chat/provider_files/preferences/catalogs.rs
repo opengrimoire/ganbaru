@@ -1,9 +1,9 @@
 //! Preferences the Agent files page edits in the configuration files of providers whose
 //! agents read that configuration themselves.
 //!
-//! Codex, Google, Grok, GitHub, OpenCode, Kiro, and Pi agents load the user's file natively, so these catalogs only
-//! make common entries editable without raw TOML or JSON. Like the Claude
-//! allowlist, they hold entries that shape answers, limits, history, sharing, or what the CLI
+//! Codex, Google, Grok, GitHub, OpenCode, Kiro, Meta, and Pi agents load the user's file
+//! natively, so these catalogs only make common entries editable without raw TOML or JSON. Like
+//! the Claude allowlist, they hold entries that shape answers, limits, history, sharing, or what the CLI
 //! reports, and leave out models and effort, which Ganbaru picks per agent, and approvals,
 //! sandboxes, permissions, tools, servers, providers, hooks, and credentials.
 
@@ -101,6 +101,18 @@ const KIRO_PREFERENCES: &[AgentPreference] = &[
     setting(&["app.disableAutoupdates"], PreferenceType::Boolean),
 ];
 
+/// Meta `settings.json` entries, as its configuration guide documents them.
+const META_PREFERENCES: &[AgentPreference] = &[
+    setting(&["session_retention_days"], PreferenceType::Count),
+    setting(&["contributor_mode_enabled"], PreferenceType::Boolean),
+    setting(&["telemetry", "enabled"], PreferenceType::Boolean),
+    setting(&["tui", "feedback_enabled"], PreferenceType::Boolean),
+];
+
+/// The start of a new Meta settings file. The CLI rejects a file without a schema version. Without
+/// a file its sessions keep Contributor mode off, and a file that does not name it can turn it on.
+const META_BLANK_DOCUMENT: &str = r#"{"schema_version":1,"contributor_mode_enabled":false}"#;
+
 /// Pi `settings.json` entries, as its settings reference documents them.
 const PI_PREFERENCES: &[AgentPreference] = &[
     setting(&["compaction", "enabled"], PreferenceType::Boolean),
@@ -149,6 +161,7 @@ pub(in crate::chat::provider_files) fn file_preferences(
         ("grok", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, GROK_PREFERENCES),
         ("github", ProviderFileFormat::Jsonc) => (DocumentSyntax::Jsonc, GITHUB_PREFERENCES),
         ("kiro", ProviderFileFormat::Json) => (DocumentSyntax::Json, KIRO_PREFERENCES),
+        ("meta", ProviderFileFormat::Json) => (DocumentSyntax::Json, META_PREFERENCES),
         ("pi", ProviderFileFormat::Json) => (DocumentSyntax::Json, PI_PREFERENCES),
         // OpenCode reads both files as JSON with comments.
         ("opencode", ProviderFileFormat::Json | ProviderFileFormat::Jsonc) => {
@@ -159,6 +172,11 @@ pub(in crate::chat::provider_files) fn file_preferences(
     (!preferences.is_empty()).then_some(PreferenceCatalog {
         syntax,
         preferences,
+        blank_document: if family_id == "meta" {
+            META_BLANK_DOCUMENT
+        } else {
+            ""
+        },
     })
 }
 
@@ -175,6 +193,7 @@ mod tests {
             GITHUB_PREFERENCES,
             OPENCODE_PREFERENCES,
             KIRO_PREFERENCES,
+            META_PREFERENCES,
             PI_PREFERENCES,
         ] {
             let mut ids = catalog.iter().map(AgentPreference::id).collect::<Vec<_>>();

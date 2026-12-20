@@ -340,6 +340,7 @@ mod tests {
             organizational_authority: true,
             organizational_scope: Some(ProviderOrganizationalScope::Conversation),
             pre_approved_tools: vec!["mcp__ganbaru-chat__post_note".to_string()],
+            conditional_tools: Vec::new(),
         };
         let policy = PiToolPolicy::new(directory.to_path_buf(), Some(&server)).unwrap();
         let decide = |name: &str| policy.decide(&call(name, json!({})), SafetyMode::FullAccess);

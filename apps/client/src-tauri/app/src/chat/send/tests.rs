@@ -656,18 +656,15 @@ fn agents_without_editable_permissions_accept_only_ask_and_full_access() {
 }
 
 #[test]
-fn a_direct_google_thread_cannot_promise_to_ask_before_edits() {
-    let asks = |direct| family_supports_safety_mode("google", SafetyMode::AskForApproval, direct);
-    assert!(!asks(true));
-    assert!(asks(false));
-    for mode in [SafetyMode::FullAccess, SafetyMode::Custom] {
-        assert!(family_supports_safety_mode("google", mode, true));
+fn a_cli_that_edits_files_without_asking_cannot_promise_to_ask_in_a_direct_thread() {
+    for family in ["google", "meta"] {
+        let supports = |mode, direct| family_supports_safety_mode(family, mode, direct);
+        assert!(!supports(SafetyMode::AskForApproval, true), "{family}");
+        assert!(supports(SafetyMode::AskForApproval, false), "{family}");
+        assert!(supports(SafetyMode::FullAccess, true), "{family}");
+        assert!(supports(SafetyMode::Custom, true), "{family}");
+        assert!(!supports(SafetyMode::ApproveForMe, true), "{family}");
     }
-    assert!(!family_supports_safety_mode(
-        "google",
-        SafetyMode::ApproveForMe,
-        true
-    ));
 }
 
 #[tokio::test]

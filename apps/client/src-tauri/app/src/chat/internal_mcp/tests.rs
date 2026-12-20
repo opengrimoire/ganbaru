@@ -199,6 +199,7 @@ fn endpoint_descriptors_keep_bearer_tokens_out_of_debug_output() {
         bearer_token: token.clone(),
         organizational_authority: true,
         pre_approved_tools: Vec::new(),
+        conditional_tools: Vec::new(),
         organizational_scope: Some(
             ganbaru_chat_contracts::models::ProviderOrganizationalScope::Conversation,
         ),

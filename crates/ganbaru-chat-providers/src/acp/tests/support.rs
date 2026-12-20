@@ -41,6 +41,20 @@ impl Drop for TestDirectory {
     }
 }
 
+/// Writes an executable script for a test to launch. A child process writes it, because a write
+/// handle of this process can be inherited by a program another test starts at the same moment,
+/// and the system refuses to launch a file that is open for writing.
+#[cfg(unix)]
+pub fn write_program(path: &Path, script: &str) {
+    let written = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .arg(script)
+        .status()
+        .unwrap();
+    assert!(written.success());
+}
+
 #[derive(Default)]
 pub struct RecordingSink {
     events: Mutex<Vec<CanonicalRuntimeEvent>>,
@@ -109,6 +123,11 @@ pub fn github_configuration(home: &Path) -> ProviderInstanceConfig {
 /// A Kiro instance that uses the account signed in to the CLI.
 pub fn kiro_configuration(home: &Path) -> ProviderInstanceConfig {
     vendor_configuration(home, "kiro", "Kiro", "kiro-cli")
+}
+
+/// A Meta instance that uses the account signed in to the CLI.
+pub fn meta_configuration(home: &Path) -> ProviderInstanceConfig {
+    vendor_configuration(home, "meta", "Meta", "muse")
 }
 
 fn vendor_configuration(

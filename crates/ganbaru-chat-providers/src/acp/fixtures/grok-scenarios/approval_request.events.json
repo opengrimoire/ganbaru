@@ -184,12 +184,6 @@
       "status": "completed"
     },
     {
-      "type": "content_delta",
-      "turn": "turn-1",
-      "streamKind": "command_output",
-      "delta": ""
-    },
-    {
       "type": "item_started",
       "turn": "turn-1",
       "kind": "reasoning",

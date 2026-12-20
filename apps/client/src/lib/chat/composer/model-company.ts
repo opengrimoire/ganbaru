@@ -49,7 +49,7 @@ const MODEL_MATCHERS: readonly [ModelCompanyId, RegExp][] = [
   ["openai", /(?:^|[\s/_.-])(openai|chatgpt|gpt|codex|o[134])(?:$|[\s/_.-]|\d)/i],
   ["google", /(?:^|[\s/_.-])(google|gemini|gemma)(?:$|[\s/_.-]|\d)/i],
   ["xai", /(?:^|[\s/_.-])(xai|grok)(?:$|[\s/_.-]|\d)/i],
-  ["meta", /(?:^|[\s/_.-])(meta|llama)(?:$|[\s/_.-]|\d)/i],
+  ["meta", /(?:^|[\s/_.-])(meta|llama|muse)(?:$|[\s/_.-]|\d)/i],
   ["mistral", /(?:^|[\s/_.-])(mistral|codestral|ministral|mixtral)(?:$|[\s/_.-]|\d)/i],
   ["deepseek", /(?:^|[\s/_.-])deepseek(?:$|[\s/_.-])/i],
   ["alibaba", /(?:^|[\s/_.-])(alibaba|qwen)(?:$|[\s/_.-]|\d)/i],

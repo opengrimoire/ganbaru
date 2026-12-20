@@ -293,6 +293,12 @@ fn provider_file_specs(
             ProviderFileFormat::Json,
             "steering/AGENTS.md",
         ),
+        "meta" => standard_pair(
+            &home,
+            "settings.json",
+            ProviderFileFormat::Json,
+            "AGENTS.md",
+        ),
         "pi" => standard_pair(
             &home,
             "settings.json",
@@ -476,6 +482,11 @@ pub(crate) fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResul
             .or_else(|| configured_environment(configuration, "KIRO_HOME"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".kiro")),
+        // The CLI keeps its folder name inside the folder that `XDG_CONFIG_HOME` names.
+        "meta" => configured_environment(configuration, "XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".config"))
+            .join("muse"),
         "pi" => configured
             .map(str::to_string)
             .or_else(|| configured_environment(configuration, "PI_CODING_AGENT_DIR"))
@@ -812,6 +823,20 @@ mod tests {
     }
 
     #[test]
+    fn meta_files_follow_the_configuration_folder_of_the_instance() {
+        let mut meta = configuration("meta", Path::new("/unused"));
+        meta.environment
+            .insert("XDG_CONFIG_HOME".into(), "/configuration".into());
+        let paths = provider_file_specs(&meta, None)
+            .unwrap()
+            .into_iter()
+            .map(|spec| spec.path)
+            .collect::<Vec<_>>();
+        let home = resolve_absolute_path("/configuration/muse", "home").unwrap();
+        assert_eq!(paths, [home.join("settings.json"), home.join("AGENTS.md")]);
+    }
+
+    #[test]
     fn google_files_are_the_settings_and_both_instruction_files() {
         let specs = provider_file_specs(&configuration("google", Path::new("/unused")), None)
             .unwrap()
@@ -934,7 +959,7 @@ mod tests {
     fn configuration_files_carry_preferences_and_instructions_do_not() {
         let root = PathBuf::from("/provider-home");
         for family in [
-            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "pi",
+            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "meta", "pi",
         ] {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
             for spec in &specs {

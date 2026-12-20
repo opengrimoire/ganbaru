@@ -21,6 +21,7 @@ fn conversation(pre_approved: &[&str]) -> ProviderInternalMcpConfig {
             .iter()
             .map(|tool| format!("mcp__ganbaru-chat__{tool}"))
             .collect(),
+        conditional_tools: Vec::new(),
         organizational_scope: Some(ProviderOrganizationalScope::Conversation),
     }
 }

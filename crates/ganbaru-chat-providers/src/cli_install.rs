@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn every_available_family_names_an_https_installer_and_page() {
         for family in [
-            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "pi",
+            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "meta", "pi",
         ] {
             for windows in [false, true] {
                 let guide = install_guide_for(family, windows).expect(family);
@@ -253,7 +253,9 @@ mod tests {
             install_guide_for("opencode", false).unwrap().requirement,
             None
         );
-        for family in ["claude", "codex", "google", "grok", "github", "kiro", "pi"] {
+        for family in [
+            "claude", "codex", "google", "grok", "github", "kiro", "meta", "pi",
+        ] {
             for windows in [false, true] {
                 assert_eq!(
                     install_guide_for(family, windows).unwrap().requirement,

@@ -42,6 +42,8 @@ pub(super) enum DocumentSyntax {
 pub(super) struct PreferenceCatalog {
     pub syntax: DocumentSyntax,
     pub preferences: &'static [AgentPreference],
+    /// The text a blank file starts from, for a CLI that rejects a file without a fixed entry.
+    pub blank_document: &'static str,
 }
 
 /// A configuration document whose entries a preference reads and edits.
@@ -165,6 +167,11 @@ pub(super) fn apply_preference(
     value: &Value,
 ) -> ChatResult<String> {
     let preferences = catalog.preferences;
+    let contents = if contents.trim().is_empty() {
+        catalog.blank_document
+    } else {
+        contents
+    };
     match catalog.syntax {
         DocumentSyntax::Json => {
             apply_to_document::<JsonDocument>(contents, preferences, preference_id, value)
@@ -350,6 +357,7 @@ mod tests {
     const CLAUDE: PreferenceCatalog = PreferenceCatalog {
         syntax: DocumentSyntax::Json,
         preferences: CLAUDE_PREFERENCES,
+        blank_document: "",
     };
     fn catalog(family: &str, format: ProviderFileFormat) -> PreferenceCatalog {
         file_preferences(family, format).unwrap()
@@ -469,6 +477,25 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&counted).unwrap(),
             json!({ "env": { "MAX_THINKING_TOKENS": "8000" } })
+        );
+    }
+
+    #[test]
+    fn a_new_meta_file_has_its_schema_version_and_keeps_training_off() {
+        let meta = catalog("meta", ProviderFileFormat::Json);
+        let created = apply_preference("\n", meta, "telemetry.enabled", &json!(false)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&created).unwrap(),
+            json!({
+                "schema_version": 1,
+                "contributor_mode_enabled": false,
+                "telemetry": { "enabled": false },
+            })
+        );
+        let cleared = apply_preference(&created, meta, "telemetry.enabled", &Value::Null).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&cleared).unwrap(),
+            json!({ "schema_version": 1, "contributor_mode_enabled": false })
         );
     }
 

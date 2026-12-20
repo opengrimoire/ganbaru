@@ -108,6 +108,7 @@ pub(crate) fn organizational_mcp() -> ProviderInternalMcpConfig {
         bearer_token: "replay-token".to_string(),
         organizational_authority: true,
         pre_approved_tools: Vec::new(),
+        conditional_tools: Vec::new(),
         organizational_scope: Some(crate::models::ProviderOrganizationalScope::Conversation),
     }
 }
@@ -121,6 +122,7 @@ pub(crate) enum ReplayProvider {
     Google,
     Github,
     Kiro,
+    Meta,
     /// A generic ACP agent with no vendor extension.
     Acp,
     OpenCode,
@@ -128,13 +130,14 @@ pub(crate) enum ReplayProvider {
 }
 
 /// Every provider the harness drives, in scenario directory order.
-const REPLAY_PROVIDERS: [ReplayProvider; 9] = [
+const REPLAY_PROVIDERS: [ReplayProvider; 10] = [
     ReplayProvider::Claude,
     ReplayProvider::Codex,
     ReplayProvider::Grok,
     ReplayProvider::Google,
     ReplayProvider::Github,
     ReplayProvider::Kiro,
+    ReplayProvider::Meta,
     ReplayProvider::Acp,
     ReplayProvider::OpenCode,
     ReplayProvider::Pi,
@@ -150,6 +153,7 @@ impl ReplayProvider {
             Self::Google => "google",
             Self::Github => "github",
             Self::Kiro => "kiro",
+            Self::Meta => "meta",
             Self::Acp => "acp",
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
@@ -194,7 +198,7 @@ impl ReplayProvider {
                 .join("fixtures")
         };
         match self {
-            Self::Grok | Self::Google | Self::Github | Self::Kiro | Self::Acp => {
+            Self::Grok | Self::Google | Self::Github | Self::Kiro | Self::Meta | Self::Acp => {
                 fixtures("acp").join(format!("{}-scenarios", self.name()))
             }
             _ => fixtures(self.name()).join("scenarios"),
@@ -220,7 +224,7 @@ impl ReplayProvider {
         match self {
             Self::Claude => "stream-json",
             Self::Codex => "app-server",
-            Self::Grok | Self::Google | Self::Github | Self::Kiro | Self::Acp => "acp",
+            Self::Grok | Self::Google | Self::Github | Self::Kiro | Self::Meta | Self::Acp => "acp",
             Self::OpenCode => "http",
             Self::Pi => "rpc",
         }

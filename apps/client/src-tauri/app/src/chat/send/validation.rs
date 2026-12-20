@@ -97,15 +97,18 @@ pub(super) async fn validate_approval_decision(
 ///
 /// Custom permissions leave the decision to the permissions in a provider's own documented files. A
 /// generic ACP agent has none, and the sessions of GitHub, Kiro, and Pi always name their own answer.
-/// Google's CLI edits files without asking, so it has no mode that asks in a `direct` thread; an
-/// agent run has no file tools there, so it may ask for the rest.
+/// The CLIs of Google and Meta edit files without asking, so they have no mode that asks in a
+/// `direct` thread; an agent run has no file tools there, so it may ask for the rest.
 pub(super) fn family_supports_safety_mode(family: &str, mode: SafetyMode, direct: bool) -> bool {
     match mode {
-        SafetyMode::AskForApproval => !(direct && family == "google"),
+        SafetyMode::AskForApproval => !(direct && matches!(family, "google" | "meta")),
         SafetyMode::FullAccess => true,
         SafetyMode::ApproveForMe => matches!(family, "codex" | "claude"),
         SafetyMode::Custom => {
-            matches!(family, "codex" | "claude" | "google" | "grok" | "opencode")
+            matches!(
+                family,
+                "codex" | "claude" | "google" | "grok" | "meta" | "opencode"
+            )
         }
     }
 }

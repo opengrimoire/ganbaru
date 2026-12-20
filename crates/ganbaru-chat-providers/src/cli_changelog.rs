@@ -83,6 +83,10 @@ mod tests {
             changelog_url("kiro", "3.13.0").as_deref(),
             Some("https://kiro.dev/changelog/cli/")
         );
+        assert_eq!(
+            changelog_url("meta", "1.5.1").as_deref(),
+            Some("https://dev.meta.ai/docs/muse-code/changelog")
+        );
     }
 
     #[test]

@@ -86,9 +86,20 @@ pub(crate) fn definitions(scope: &InternalMcpRunScope) -> Vec<Tool> {
 /// Provider tool names, as `mcp__<server>__<tool>`, of the host tools an organizational run
 /// calls without a provider approval prompt.
 pub(crate) fn pre_approved_tool_names(server_name: &str) -> Vec<String> {
+    provider_tool_names(server_name, HostTool::pre_approved)
+}
+
+/// The pre-approved tools that only some organizational runs are offered, named the same way.
+pub(crate) fn conditional_tool_names(server_name: &str) -> Vec<String> {
+    provider_tool_names(server_name, |tool| {
+        tool.pre_approved() && tool.conditional()
+    })
+}
+
+fn provider_tool_names(server_name: &str, included: fn(HostTool) -> bool) -> Vec<String> {
     HostTool::ALL
         .into_iter()
-        .filter(|tool| tool.pre_approved())
+        .filter(|tool| included(*tool))
         .map(|tool| format!("mcp__{server_name}__{}", tool.name()))
         .collect()
 }
@@ -935,6 +946,19 @@ mod tests {
             ) {
                 assert!(!listed, "{tool:?} keeps its provider approval");
             }
+        }
+    }
+
+    #[test]
+    fn only_conditional_tools_are_missing_from_a_run() {
+        let conditional = conditional_tool_names("ganbaru-chat");
+        assert_eq!(conditional, ["mcp__ganbaru-chat__chat_request_push"]);
+        for tool in HostTool::ALL.into_iter().filter(|tool| tool.pre_approved()) {
+            assert_eq!(
+                tool.offered(&working_scope(ChatFolderCapability::Read)),
+                !tool.conditional(),
+                "{tool:?}"
+            );
         }
     }
 

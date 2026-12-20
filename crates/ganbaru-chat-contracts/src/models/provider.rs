@@ -21,6 +21,9 @@ pub struct ProviderInternalMcpConfig {
     /// approval prompt. Empty for a direct thread, and ignored by providers without a
     /// verified per-tool approval setting.
     pub pre_approved_tools: Vec<String>,
+    /// The pre-approved tools that only some runs are offered. An agent that refuses to start
+    /// when its tool list names an absent tool leaves them out.
+    pub conditional_tools: Vec<String>,
     /// The execution target an organizational run was authorized for, set exactly when
     /// `organizational_authority` is. A driver that enforces scopes fails closed without it.
     pub organizational_scope: Option<ProviderOrganizationalScope>,

@@ -22,6 +22,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 struct ToolState {
     kind: CanonicalItemKind,
     title: Option<String>,
+    /// Whether the agent has yet to report how the call ended.
+    open: bool,
+    detail: Option<String>,
+    /// The newest `TOOL_CALL_FIELDS` the agent sent, while the call is open.
+    call: Map<String, Value>,
+    /// The content texts already emitted, by their position in the content of the open call.
+    shown: Vec<String>,
 }
 
 struct NormalizedItemInput {

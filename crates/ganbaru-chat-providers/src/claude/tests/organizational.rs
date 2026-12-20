@@ -1007,6 +1007,7 @@ fn driver_refuses_organizational_authority_without_a_scope() {
         bearer_token: "test-token".to_string(),
         organizational_authority: true,
         pre_approved_tools: Vec::new(),
+        conditional_tools: Vec::new(),
         organizational_scope: None,
     });
     let driver = ClaudeProviderDriver::new(configuration).unwrap();

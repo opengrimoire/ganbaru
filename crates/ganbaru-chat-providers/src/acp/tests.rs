@@ -90,13 +90,20 @@ fn available_command_updates_are_typed_bounded_and_deduplicated() {
     let commands = parse_available_commands_update(update.as_object().unwrap()).unwrap();
     assert_eq!(commands[0].name, "review");
     assert_eq!(commands[0].argument_hint.as_deref(), Some("[scope]"));
-    let duplicate = json!({
+    let unusual = json!({
         "availableCommands": [
-            { "name": "review", "description": "One" },
-            { "name": "/REVIEW", "description": "Two" }
+            { "name": "review", "description": format!("Review\n\tchanges {}", "x".repeat(2_000)) },
+            { "name": "/REVIEW", "description": "Duplicate" },
+            { "name": "two words", "description": "Not a command" },
+            { "name": "plain" }
         ]
     });
-    assert!(parse_available_commands_update(duplicate.as_object().unwrap()).is_err());
+    let commands = parse_available_commands_update(unusual.as_object().unwrap()).unwrap();
+    let names: Vec<_> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["review", "plain"]);
+    assert!(commands[0].description.starts_with("Review changes x"));
+    assert_eq!(commands[0].description.len(), 1_000);
+    assert_eq!(commands[1].description, "");
 }
 
 #[test]
@@ -107,6 +114,7 @@ fn grok_conversations_deny_every_tool_of_its_own() {
         bearer_token: "token".to_string(),
         organizational_authority: true,
         pre_approved_tools: tools.iter().map(|tool| (*tool).to_string()).collect(),
+        conditional_tools: Vec::new(),
         organizational_scope: Some(ProviderOrganizationalScope::Conversation),
     };
     let arguments = grok_launch_arguments(
@@ -715,6 +723,84 @@ fn test_route_state() -> AcpRouteState {
 }
 
 #[test]
+fn a_permission_that_names_only_the_call_id_shows_what_the_call_does() {
+    let normalizer = test_normalizer();
+    let mut state = test_route_state();
+    state.active_turn_id = Some(ChatTurnId::new("turn-1").unwrap());
+    normalizer
+        .normalize_session_update(
+            &mut state,
+            json!({ "sessionId": "provider-thread", "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call-1",
+                "title": "bash rm -rf a",
+                "kind": "execute",
+                "status": "pending",
+                "rawInput": { "command": "rm -rf a" }
+            } }),
+        )
+        .unwrap();
+    let request = |tool_call: Value| {
+        json!({
+            "toolCall": tool_call,
+            "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
+        })
+    };
+
+    let mut by_id = request(json!({ "toolCallId": "call-1" }));
+    state.complete_permission(&mut by_id);
+    let parsed = parse_permission(&by_id, &state.workspace).unwrap().request;
+    assert_eq!(parsed.kind, CanonicalRequestKind::CommandExecution);
+    assert_eq!(parsed.title, "bash rm -rf a");
+    assert_eq!(parsed.detail.as_deref(), Some("rm -rf a"));
+
+    // What the request itself says wins, and another call is never mixed in.
+    let mut named = request(json!({ "toolCallId": "call-1", "title": "Remove" }));
+    state.complete_permission(&mut named);
+    assert_eq!(named["toolCall"]["title"], "Remove");
+    let mut unknown = request(json!({ "toolCallId": "call-2" }));
+    state.complete_permission(&mut unknown);
+    assert_eq!(unknown["toolCall"], json!({ "toolCallId": "call-2" }));
+}
+
+#[test]
+fn repeated_tool_content_is_emitted_once() {
+    let normalizer = test_normalizer();
+    let mut state = test_route_state();
+    state.active_turn_id = Some(ChatTurnId::new("turn-1").unwrap());
+    let mut output = |status: &str, texts: &[&str]| {
+        let content: Vec<_> = texts
+            .iter()
+            .map(|text| json!({ "type": "content", "content": { "type": "text", "text": text } }))
+            .collect();
+        normalizer
+            .normalize_session_update(
+                &mut state,
+                json!({ "sessionId": "provider-thread", "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "call-1",
+                    "kind": "execute",
+                    "status": status,
+                    "rawInput": { "command": "seq 2" },
+                    "content": content
+                } }),
+            )
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event.event {
+                CanonicalEvent::ContentDelta(delta) => Some(delta.delta),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let echo = "```sh\nseq 2\n```";
+    assert!(output("in_progress", &[echo]).is_empty());
+    assert_eq!(output("in_progress", &[echo, "1\n"]), ["1\n"]);
+    assert!(output("in_progress", &[echo, "1\n"]).is_empty());
+    assert_eq!(output("completed", &[echo, "1\n2\n"]), ["2\n"]);
+}
+
+#[test]
 fn mcp_capabilities_parse_tolerantly() {
     for (agent_capabilities, http, sse) in [
         (json!({}), false, false),
@@ -986,6 +1072,10 @@ fn compatibility_fixture_normalizes_every_core_update() {
 #[test]
 fn confirmed_resume_not_found_is_narrow() {
     assert!(confirmed_session_not_found(-32004, "Session not found"));
+    assert!(confirmed_session_not_found(
+        -32020,
+        "session 01a29420 not found"
+    ));
     assert!(confirmed_session_not_found(
         -32602,
         "Conversation does not exist"

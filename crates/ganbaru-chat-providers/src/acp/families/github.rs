@@ -107,6 +107,8 @@ pub static GITHUB_PROFILE: AcpProfile = AcpProfile {
             ask: "off",
             allow_all: "on",
             missing_asks: true,
+            conversation: "off",
+            custom_keeps_settings: false,
         }),
         conversation_mode: None,
         person_driven_metadata: Some(|| json!({ "github.com/copilot": { "interactive": true } })),

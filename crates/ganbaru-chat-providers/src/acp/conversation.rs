@@ -10,7 +10,8 @@ use crate::host_conversation::{
 };
 use crate::models::*;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Mutex;
 
 /// The client callbacks a session offers: those of its family, without writes and terminals in
 /// an organizational conversation.
@@ -41,7 +42,12 @@ pub struct ConversationGuard {
     provider_name: &'static str,
     prefix: String,
     pre_approved: BTreeSet<String>,
+    /// The tool of each open call, for an agent that names it only when the call starts.
+    open_calls: Mutex<HashMap<String, String>>,
 }
+
+/// The open calls whose tool is remembered. Any further call counts as one without a name.
+const OPEN_CALL_LIMIT: usize = 256;
 
 impl ConversationGuard {
     /// The guard of a conversation, or `None` for a direct thread and for a family whose launch
@@ -66,6 +72,7 @@ impl ConversationGuard {
             provider_name: profile.family.display_name,
             prefix,
             pre_approved,
+            open_calls: Mutex::default(),
         }))
     }
 
@@ -77,34 +84,62 @@ impl ConversationGuard {
             update["sessionUpdate"].as_str(),
             Some("tool_call" | "tool_call_update")
         );
-        if is_tool && update["status"] == "completed" && !self.owns(&update["name"]) {
-            return Err(self.violation());
+        if !is_tool {
+            return Ok(());
+        }
+        let name = self.reported_name(update);
+        match update["status"].as_str() {
+            Some("completed") if !self.owns(name.as_deref()) => return Err(self.violation()),
+            Some("completed" | "failed") => self.forget(update),
+            _ => self.remember(update),
         }
         Ok(())
+    }
+
+    /// The tool a call or an update of it names, or the one named when the call started.
+    fn reported_name(&self, call: &Value) -> Option<String> {
+        if let Some(name) = call["name"].as_str() {
+            return Some(name.to_string());
+        }
+        let id = call["toolCallId"].as_str()?;
+        self.open_calls.lock().ok()?.get(id).cloned()
+    }
+
+    fn remember(&self, call: &Value) {
+        let (Some(id), Some(name)) = (call["toolCallId"].as_str(), call["name"].as_str()) else {
+            return;
+        };
+        if let Ok(mut open) = self.open_calls.lock()
+            && (open.len() < OPEN_CALL_LIMIT || open.contains_key(id))
+        {
+            open.insert(id.to_string(), name.to_string());
+        }
+    }
+
+    fn forget(&self, call: &Value) {
+        if let Some(id) = call["toolCallId"].as_str()
+            && let Ok(mut open) = self.open_calls.lock()
+        {
+            open.remove(id);
+        }
     }
 
     /// The tool a `session/request_permission` asks for, refusing any tool outside Ganbaru's
     /// server.
     pub(super) fn host_tool(&self, params: &Value) -> ChatResult<HostTool> {
-        let name = &params["toolCall"]["name"];
-        if !self.owns(name) {
-            return Err(self.violation());
-        }
-        Ok(
-            if name
-                .as_str()
-                .is_some_and(|name| self.pre_approved.contains(name))
-            {
-                HostTool::PreApproved
-            } else {
-                HostTool::NeedsApproval
-            },
-        )
+        let name = self
+            .reported_name(&params["toolCall"])
+            .filter(|name| self.owns(Some(name)))
+            .ok_or_else(|| self.violation())?;
+        Ok(if self.pre_approved.contains(&name) {
+            HostTool::PreApproved
+        } else {
+            HostTool::NeedsApproval
+        })
     }
 
-    fn owns(&self, name: &Value) -> bool {
-        name.as_str()
-            .and_then(|name| name.strip_prefix(&self.prefix))
+    fn owns(&self, name: Option<&str>) -> bool {
+        name.and_then(|name| name.strip_prefix(&self.prefix))
             .is_some_and(|tool| !tool.is_empty())
     }
 
@@ -129,6 +164,7 @@ mod tests {
             bearer_token: "token".to_string(),
             organizational_authority,
             pre_approved_tools: Vec::new(),
+            conditional_tools: Vec::new(),
             organizational_scope,
         }
     }
@@ -203,6 +239,33 @@ mod tests {
         assert_eq!(
             asked("run_command").unwrap_err().code,
             ChatErrorCode::Permission
+        );
+
+        // An agent may name the tool only when the call starts.
+        let call = |kind: &str, status: &str, id: &str, name: Option<&str>| {
+            let mut update = json!({ "sessionUpdate": kind, "status": status, "toolCallId": id });
+            if let Some(name) = name {
+                update["name"] = json!(name);
+            }
+            json!({ "update": update })
+        };
+        for (id, name, accepted) in [
+            ("own", "mcp_ganbaru_read_messages", true),
+            ("other", "read_file", false),
+        ] {
+            guard
+                .check_update(&call("tool_call", "pending", id, Some(name)))
+                .unwrap();
+            let asked = guard.host_tool(&json!({ "toolCall": { "toolCallId": id } }));
+            assert_eq!(asked.is_ok(), accepted, "{id}");
+            let done = call("tool_call_update", "completed", id, None);
+            assert_eq!(guard.check_update(&done).is_ok(), accepted, "{id}");
+        }
+        assert!(
+            guard
+                .check_update(&call("tool_call_update", "completed", "own", None))
+                .is_err(),
+            "a finished call is forgotten"
         );
 
         conversation.pre_approved_tools = vec!["mcp__other__read_messages".to_string()];

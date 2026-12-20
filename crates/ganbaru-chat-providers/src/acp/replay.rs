@@ -73,6 +73,7 @@ fn replay_configuration(
         "google" => super::tests::support::google_configuration(setup.home),
         "github" => super::tests::support::github_configuration(setup.home),
         "kiro" => super::tests::support::kiro_configuration(setup.home),
+        "meta" => super::tests::support::meta_configuration(setup.home),
         _ => super::tests::support::generic_configuration(setup.home, None),
     };
     if setup.organizational {

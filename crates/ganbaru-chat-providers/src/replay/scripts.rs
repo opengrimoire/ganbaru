@@ -146,6 +146,7 @@ pub(crate) fn script(provider: ReplayProvider, scenario: &str) -> Option<ReplayS
         ReplayProvider::Google => google::script(scenario),
         ReplayProvider::Github => github::script(scenario),
         ReplayProvider::Kiro => kiro::script(scenario),
+        ReplayProvider::Meta => meta::script(scenario),
         ReplayProvider::Acp => acp::script(scenario),
         ReplayProvider::OpenCode => opencode::script(scenario),
         ReplayProvider::Pi => pi::script(scenario),
@@ -179,5 +180,6 @@ mod github;
 mod google;
 mod grok;
 mod kiro;
+mod meta;
 mod opencode;
 mod pi;

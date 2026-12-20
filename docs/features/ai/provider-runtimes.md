@@ -1,6 +1,6 @@
 # AI provider runtimes
 
-Status: Implemented on desktop for Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, and Pi.
+Status: Implemented on desktop for Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, Meta, and Pi.
 
 Each provider adapter turns provider-native events into stable Ganbaru contracts. It keeps enough native detail for inspection and recovery. [Chat security](../../data/security/chat.md) owns the security side of each provider: launch confirmation, project configuration, and confinement.
 
@@ -81,6 +81,7 @@ The vendors' own pages are the authority, and they change:
 - GitHub: [Copilot CLI ACP server](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server).
 - OpenCode: [server](https://opencode.ai/docs/build/api).
 - Kiro: [CLI over ACP](https://kiro.dev/docs/cli/acp/) and [headless mode](https://kiro.dev/docs/cli/headless/).
+- Meta: [subscriptions](https://dev.meta.ai/docs/muse-code/subscriptions) and [command line](https://dev.meta.ai/docs/muse-code/cli).
 - Pi: [RPC mode](https://docs.pi.dev/latest/rpc) and [extensions](https://docs.pi.dev/latest/extensions).
 
 ## Discovery and model catalogs
@@ -109,7 +110,7 @@ Model pickers, the Settings provider list, and the choice of provider for a new 
 
 1. The account plan the probe read: a paid plan or an API key, then a provider that does not say, then a plan the provider names as free.
 2. The most recent use.
-3. The company order OpenAI, Anthropic, Google, xAI, GitHub, OpenCode, Kiro, Pi, and other ACP agents.
+3. The company order OpenAI, Anthropic, Google, xAI, GitHub, OpenCode, Kiro, Meta, Pi, and other ACP agents.
 
 The plan comes before recent use, so a trial turn on a free plan does not outrank a paid one.
 
@@ -135,7 +136,7 @@ A Claude request stays rate limited until every limit type that rejected it rese
 
 ## ACP agents
 
-Google, Grok, GitHub, Kiro, and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. The named families keep their own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
+Google, Grok, GitHub, Kiro, Meta, and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. The named families keep their own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
 
 An ACP agent in a channel holds conversations only, because no ACP agent proves a folder boundary ([Chat security](../../data/security/chat.md#conversation-only-agents)). Direct threads are not affected.
 
@@ -172,6 +173,17 @@ Kiro runs through the person's own Kiro CLI and its ACP server, `kiro-cli acp`. 
 - Only a person starts Kiro's work. A scheduled message or another agent cannot, because Kiro's terms do not permit third-party automation.
 - The CLI opens an empty session for an unknown session identity. So Ganbaru asks for the list of sessions before it resumes one.
 
+### Meta
+
+Meta runs through the person's own Muse Code CLI and its ACP server, `muse acp`. A recorded session with a local stand-in for the model confirms the protocol. No real turn with a Meta account has confirmed it yet.
+
+- The account signs in with `muse login`. The CLI has no command that reports the account state, so a status check cannot tell whether an account is signed in. The first turn reports it. Ganbaru never asks the agent to sign in, because that would open a browser.
+- A configuration with `META_API_KEY` uses that key. Ganbaru passes the key on only when the person sets it on this configuration. Reason: the CLI prefers the key over the account.
+- A direct thread offers full access or custom permissions only. Reason: the CLI edits files of the folder without asking in every mode, so Ganbaru cannot promise to ask before an edit.
+- The CLI ignores the host tools in a folder that the person did not trust in Muse.
+- A subscription starts in Contributor mode, which lets Meta train on the content. It stays the person's own setting. Settings > Agents > Agent files shows it, and a settings file that Ganbaru creates starts with it off. Reason: without a file, the CLI keeps it off for these sessions.
+- A message cannot steer the running turn. It goes out with the next one.
+
 ## OpenCode
 
 OpenCode runs as a local server. Ganbaru reconciles streamed and fetched history, and keeps subagent sessions out of the thread. When the user allows a request for the session, Ganbaru keeps that grant itself and never writes it into OpenCode configuration.
@@ -202,6 +214,7 @@ Each provider has a minimum version, a newest tested version, and optionally a c
 - xAI accepts Grok CLI 2.0.21 and later and stops at 3.0.0. Below the minimum, the notice names the command that reaches the unified line: `grok update --channel unified` for 1.x, and `cursor-agent update --channel grok` for a dated build of the legacy agent CLI.
 - GitHub accepts Copilot CLI 1.0.127 and later, is tested through 1.0.129, and stops at 2.0.0. The minimum is the first version that asks before read-only shell commands.
 - Kiro accepts Kiro CLI 3.12.0 and later, is tested through 3.13.0, and stops at 4.0.0. The minimum is the first version that loads no MCP server of a folder without trust.
+- Meta accepts Muse Code 1.5.0 and later, is tested with 1.5.1, and stops at 2.0.0.
 - Pi accepts 1.1.0 and later, is tested through 1.10.0, and stops at 2.0.0. The minimum is the first version that says whether a turn was cancelled.
 - Claude and OpenCode keep their ranges beside their protocol code.
 
@@ -210,7 +223,7 @@ Agent runs can need a newer version than direct threads:
 - Claude agents need 2.1.314, or 2.1.325 where the sandbox helper confines their commands.
 - OpenCode agents need 1.19.5.
 
-The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, `copilot update`, `opencode upgrade`, `kiro-cli update`, or `pi update self`.
+The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, `copilot update`, `opencode upgrade`, `kiro-cli update`, or `pi update self`. Meta's CLI updates itself, so its notice has no command.
 
 ### CLI updates
 
@@ -221,13 +234,14 @@ Where automatic update notifications are on, the app checks each enabled provide
 | Claude | Reads its release channel (`autoUpdatesChannel`) from `downloads.claude.ai`. |
 | Codex, GitHub, OpenCode, Pi | Read their npm package's latest version. |
 | Google, Kiro | None, because the vendor publishes no list of versions. |
+| Meta | None, because the CLI updates itself. |
 | Grok | Runs `grok update --check --json`. |
 
 Ganbaru never offers a release at or past the family ceiling. Settings > Agents > Providers names the new version with the update command. An Update button runs that command, unless a package manager owns the install. After an update, open conversations keep their running work and restart onto the new program once they are idle for a minute.
 
 While the app or a configured provider CLI has an update, the desktop title bar shows an updates indicator. Its panel lists this app first, then each of the person's devices on an older version, then each CLI update, with release notes links where the provider publishes them.
 
-The app names each provider by its company: Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, and Pi. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
+The app names each provider by its company: Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, Meta, and Pi. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
 
 ### Setup steps
 
@@ -236,7 +250,7 @@ Setup steps show when a provider has no configuration, its probe cannot find the
 1. Open a terminal or PowerShell.
 2. When discovery cannot find a tool the installer needs, install it and reopen the terminal. On Windows this is Node.js through `winget`, for OpenCode's npm package.
 3. When the program is missing, run the provider's own documented installer for the platform. Then close and reopen the terminal, because a running terminal never sees the `PATH` that an installer changes.
-4. Run the provider's sign-in command: `claude auth login`, `codex login`, `agy login`, `grok login`, `copilot login`, `opencode auth login`, or `kiro-cli login`. Pi signs in inside its own program with `/login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
+4. Run the provider's sign-in command: `claude auth login`, `codex login`, `agy login`, `grok login`, `copilot login`, `opencode auth login`, `kiro-cli login`, or `muse login`. Pi signs in inside its own program with `/login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
 5. Refresh, which adds a program it finds for a family with automatic setup. For the other families, use Set up instead.
 
 A link to the provider's install page follows. Ganbaru never runs an installer or a sign-in itself. Manual setup stays available as an advanced action. It is the only path for a family without automatic setup, and for one whose configuration the user removed to turn it off.

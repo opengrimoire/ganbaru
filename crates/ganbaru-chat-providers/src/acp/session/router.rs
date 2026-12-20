@@ -106,15 +106,20 @@ async fn emit_events(
     sink.flush().await
 }
 
-/// ACP reserves method names with this prefix for vendor extensions, which a client may ignore.
-const VENDOR_METHOD_PREFIX: char = '_';
+/// Prefixes of notifications a client may ignore: vendor extensions, and messages about the
+/// transport. An agent that cancels its own permission request sends one of the second kind, and
+/// the end of the turn settles that request.
+const OPTIONAL_METHOD_PREFIXES: [&str; 2] = ["_", "$/"];
 
 async fn handle_notification(
     resources: &AcpRouterResources,
     method: &str,
     params: Value,
 ) -> ChatResult<()> {
-    if method.starts_with(VENDOR_METHOD_PREFIX) {
+    if OPTIONAL_METHOD_PREFIXES
+        .iter()
+        .any(|prefix| method.starts_with(prefix))
+    {
         return Ok(());
     }
     if let Some(guard) = resources.conversation_guard.as_ref()
@@ -282,7 +287,7 @@ async fn handle_xai_question(
 async fn handle_permission(
     resources: &AcpRouterResources,
     rpc_id: Value,
-    params: Value,
+    mut params: Value,
 ) -> ChatResult<()> {
     let host_tool = match resources.conversation_guard.as_ref() {
         Some(guard) => guard.host_tool(&params).map(Some),
@@ -290,6 +295,7 @@ async fn handle_permission(
     };
     let (parsed, safety_mode) = {
         let state = resources.route.lock().map_err(|_| driver_state_error())?;
+        state.complete_permission(&mut params);
         (
             parse_permission(&params, &state.workspace)?,
             state.modes.safety_mode,

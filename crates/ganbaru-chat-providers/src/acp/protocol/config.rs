@@ -139,7 +139,7 @@ pub(in crate::acp) fn find_mode(
 
 pub(in crate::acp) fn confirmed_session_not_found(code: i64, message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    matches!(code, -32001 | -32002 | -32004 | -32602)
+    matches!(code, -32001 | -32002 | -32004 | -32020 | -32602)
         && (message.contains("session") || message.contains("conversation"))
         && (message.contains("not found")
             || message.contains("does not exist")

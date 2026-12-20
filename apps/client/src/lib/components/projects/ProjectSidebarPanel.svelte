@@ -313,7 +313,7 @@
               <h3 class="explorer-section-title flex min-w-0 flex-1 text-muted-foreground select-none">
                 <button
                   type="button"
-                  class="flex min-w-0 flex-1 items-center gap-2 rounded-(--explorer-row-radius) px-2 text-left text-inherit enabled:active:bg-accent"
+                  class="flex min-w-0 flex-1 items-center gap-2 px-2 text-left text-inherit"
                   aria-label={collapsed ? t("projects.actions.expandSection", listName) : t("projects.actions.collapseSection", listName)}
                   aria-expanded={!collapsed}
                   disabled={searchActive}

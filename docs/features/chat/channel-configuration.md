@@ -18,7 +18,7 @@ When each agent carries its own role, instructions, model, and approval mode, no
 
 ## Agents
 
-Agents appear the first time any device detects a supported provider (Anthropic, OpenAI, xAI, OpenCode). Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
+Agents appear the first time any device detects a supported provider (Anthropic, OpenAI, Google, xAI, OpenCode). Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
 
 - One line agent per model line, such as Claude's `@Opus` or Codex's `@Luna`. A line agent always runs the newest model of its line on the executing device. Line agents start on.
 - `@Mythos`, once a Claude account's catalog offers it.

@@ -579,7 +579,7 @@ export const chat = {
   },
   firstUse: {
     noProviderTitle: "Configura un agente de programación",
-    noProviderDescription: "Chat se conecta con agentes de Anthropic, OpenAI, xAI u OpenCode instalados en este dispositivo. Ganbaru no los instala ni los aloja.",
+    noProviderDescription: "Chat se conecta con los agentes de IA que instales en este dispositivo.",
     setUpProvider: "Configurar proveedor",
     noProjectTitle: "Elige un proyecto",
     noProjectDescription: "Chat siempre trabaja dentro de un proyecto. Selecciona o crea uno para usar inmediatamente su carpeta de trabajo administrada.",

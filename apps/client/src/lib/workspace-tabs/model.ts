@@ -83,7 +83,8 @@ export interface WorkspaceTabsState {
 export type WorkspaceTabPlacement = "before" | "after";
 export type WorkspaceTabIdFactory = () => string;
 
-export const MAX_WORKSPACE_TABS = 32;
+/** The most open tabs. Two digits, so the phone tab count always fits its square. */
+export const MAX_WORKSPACE_TABS = 99;
 export const MAX_CLOSED_WORKSPACE_TABS = 10;
 export const DEFAULT_SPLIT_RATIO = 0.5;
 /** Smallest share either tab of a split keeps, so neither can be dragged out of sight. */

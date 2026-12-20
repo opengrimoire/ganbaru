@@ -56,8 +56,6 @@
   /** A new tab covers the last place, so the switcher of the view beneath it stays hidden. */
   const showsLeading = $derived(workspaceTabHasContextSwitcher(activeTab));
   const tabCount = $derived(tabs.tabs.length);
-  /** The most tabs the count square shows before it reads as that number and more. */
-  const MAX_COUNT_SHOWN = 99;
 
   $effect(() => {
     const current = address;
@@ -124,8 +122,8 @@
     onclick={onOpenTabs}
     data-mobile-tabs-button
   >
-    <span class={cn("grid size-6 place-items-center rounded-[22%] border-[1.25px] border-current leading-none font-semibold tabular-nums transition-colors group-active:bg-accent/70", tabCount > MAX_COUNT_SHOWN ? "text-[0.533333rem]" : "text-xs")}>
-      {tabCount > MAX_COUNT_SHOWN ? `${formatNumber(localization.locale, MAX_COUNT_SHOWN)}+` : formatNumber(localization.locale, tabCount)}
+    <span class="grid size-6 place-items-center rounded-[22%] border-[1.25px] border-current leading-none font-semibold tabular-nums transition-colors group-active:bg-accent/70 text-xs">
+      {formatNumber(localization.locale, tabCount)}
     </span>
   </button>
 </header>

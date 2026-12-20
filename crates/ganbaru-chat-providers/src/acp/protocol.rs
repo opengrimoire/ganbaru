@@ -3,8 +3,9 @@
 mod config;
 
 pub(super) use config::{
-    confirmed_session_not_found, find_mode, model_option_definitions, offers_model_choice,
-    resolve_configuration_updates, resolve_model_update, validate_config_options,
+    confirmed_session_not_found, current_model_choice, find_mode, model_option_definitions,
+    offers_model_choice, resolve_configuration_updates, resolve_model_update,
+    validate_config_options,
 };
 use config::{derive_modes_from_config, ensure_select_value, model_config_choices, validate_modes};
 

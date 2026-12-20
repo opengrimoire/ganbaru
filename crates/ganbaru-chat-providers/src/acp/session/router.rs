@@ -117,6 +117,11 @@ async fn handle_notification(
     if method.starts_with(VENDOR_METHOD_PREFIX) {
         return Ok(());
     }
+    if let Some(guard) = resources.conversation_guard.as_ref()
+        && method == "session/update"
+    {
+        guard.check_update(&params)?;
+    }
     let events = {
         let mut state = resources.route.lock().map_err(|_| driver_state_error())?;
         match method {
@@ -279,6 +284,10 @@ async fn handle_permission(
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
+    let host_tool = match resources.conversation_guard.as_ref() {
+        Some(guard) => guard.host_tool(&params).map(Some),
+        None => Ok(None),
+    };
     let (parsed, safety_mode) = {
         let state = resources.route.lock().map_err(|_| driver_state_error())?;
         (
@@ -286,6 +295,35 @@ async fn handle_permission(
             state.modes.safety_mode,
         )
     };
+    match host_tool {
+        Err(violation) => {
+            let _ = resources
+                .client
+                .respond(rpc_id, json!({ "outcome": { "outcome": "cancelled" } }))
+                .await;
+            return Err(violation);
+        }
+        // The grant of the assignment already answered for these, so nobody is asked.
+        Ok(Some(HostTool::PreApproved)) => {
+            if let Some(option) = parsed
+                .options
+                .iter()
+                .find(|option| option.kind == "allow_once")
+            {
+                return resources
+                    .client
+                    .respond(
+                        rpc_id,
+                        json!({
+                            "outcome": { "outcome": "selected", "optionId": option.option_id }
+                        }),
+                    )
+                    .await
+                    .map_err(|error| error.to_chat_error("host tool permission response"));
+            }
+        }
+        Ok(Some(HostTool::NeedsApproval) | None) => {}
+    }
     let opened = {
         let state = resources.route.lock().map_err(|_| driver_state_error())?;
         resources.normalizer.external_event(

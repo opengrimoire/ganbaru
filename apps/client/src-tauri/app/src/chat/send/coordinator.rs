@@ -128,7 +128,7 @@ pub(crate) async fn send_turn(
     };
     let provider =
         crate::chat::settings_commands::read_provider(&app, &request.provider_instance_id)?;
-    validate_provider_selection(&provider, &request)?;
+    validate_provider_selection(&provider, &request, matches!(origin, TurnOrigin::Direct))?;
     let mut configuration = crate::chat::settings::approved_runtime(&app, &provider.configuration)?;
     let inspection_driver = ProviderDriverRegistry.create_driver(configuration.clone())?;
     let (target, authorized) = resolve_turn_target(

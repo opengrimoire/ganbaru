@@ -1,6 +1,6 @@
 # AI provider runtimes
 
-Status: Implemented on desktop for Anthropic, OpenAI, xAI, and OpenCode.
+Status: Implemented on desktop for Anthropic, OpenAI, Google, xAI, and OpenCode.
 
 Each provider adapter turns provider-native events into stable Ganbaru contracts. It keeps enough native detail for inspection and recovery. [Chat security](../../data/security/chat.md) owns the security side of each provider: launch confirmation, project configuration, and confinement.
 
@@ -74,6 +74,7 @@ The vendors' own pages are the authority, and they change:
 
 - Anthropic: [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
 - OpenAI: [Codex app-server](https://learn.chatgpt.com/docs/app-server).
+- Google: [Antigravity CLI over ACP](https://antigravity.google/docs/cli/acp/) and [questions about other interfaces](https://antigravity.google/docs/faq/).
 - xAI: [headless scripting and ACP](https://docs.grok.com/build/cli/headless-scripting#acp).
 - OpenCode: [server](https://opencode.ai/docs/build/api).
 
@@ -103,7 +104,7 @@ Model pickers, the Settings provider list, and the choice of provider for a new 
 
 1. The account plan the probe read: a paid plan or an API key, then a provider that does not say, then a plan the provider names as free.
 2. The most recent use.
-3. The company order OpenAI, Anthropic, xAI, OpenCode, and other ACP agents.
+3. The company order OpenAI, Anthropic, Google, xAI, OpenCode, and other ACP agents.
 
 The plan comes before recent use, so a trial turn on a free plan does not outrank a paid one.
 
@@ -129,13 +130,21 @@ A Claude request stays rate limited until every limit type that rejected it rese
 
 ## ACP agents
 
-Grok and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. Grok keeps its own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
+Google, Grok, and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. Google and Grok keep their own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
 
-An ACP agent in a channel holds conversations only, because no ACP agent proves a folder boundary ([Chat security](../../data/security/chat.md#xai-agents)). Direct threads are not affected.
+An ACP agent in a channel holds conversations only, because no ACP agent proves a folder boundary ([Chat security](../../data/security/chat.md#conversation-only-agents)). Direct threads are not affected.
 
 - Capabilities such as native resume and image input come from the agent's own declaration.
 - Host tools reach a generic agent only when it supports HTTP MCP servers. Otherwise its sessions run without them.
 - A resumed session does not replay its history into the thread. Reason: the provider already restores its own context, and the Ganbaru timeline is the history the user sees.
+
+### Google
+
+Google runs through the person's own Antigravity CLI and its ACP server, `agy acp`. No real turn with a Google account has confirmed it yet.
+
+- The account signs in with `agy login`. Ganbaru asks the CLI for the account state with `agy login --status`, and never asks the agent to sign in, because that would open a browser.
+- A configuration with `GEMINI_API_KEY`, or with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, uses that key or project and never the account.
+- A direct thread offers full access or custom permissions only. Reason: the CLI edits files without asking, so Ganbaru cannot promise to ask before an edit.
 
 ## OpenCode
 
@@ -150,6 +159,7 @@ Recorded replay transcripts and focused tests define the supported protocol surf
 Each provider has a minimum version, a newest tested version, and optionally a ceiling. The ceiling is where a protocol line begins that Ganbaru has no runtime for. Ganbaru refuses a version below the minimum or at the ceiling with a recoverable error, prereleases of the ceiling included. A newer untested version below the ceiling runs without a notice, because provider CLIs release faster than the tested range moves.
 
 - Codex accepts 0.156.0 and later, is tested through 0.167.1, and stops at 1.0.0.
+- Google accepts Antigravity CLI 1.5.28 and later, is tested through 1.6.1, and stops at 2.0.0. The minimum is the first version that reports the account state without side effects.
 - xAI accepts Grok CLI 2.0.21 and later and stops at 3.0.0. Below the minimum, the notice names the command that reaches the unified line: `grok update --channel unified` for 1.x, and `cursor-agent update --channel grok` for a dated build of the legacy agent CLI.
 - Claude and OpenCode keep their ranges beside their protocol code.
 
@@ -158,7 +168,7 @@ Agent runs can need a newer version than direct threads:
 - Claude agents need 2.1.314, or 2.1.325 where the sandbox helper confines their commands.
 - OpenCode agents need 1.19.5.
 
-The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `grok update`, or `opencode upgrade`.
+The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, or `opencode upgrade`.
 
 ### CLI updates
 
@@ -168,13 +178,14 @@ Where automatic update notifications are on, the app checks each enabled provide
 | --- | --- |
 | Claude | Reads its release channel (`autoUpdatesChannel`) from `downloads.claude.ai`. |
 | Codex, OpenCode | Read their npm package's latest version. |
+| Google | None, because Google publishes no list of versions. |
 | Grok | Runs `grok update --check --json`. |
 
 Ganbaru never offers a release at or past the family ceiling. Settings > Agents > Providers names the new version with the update command. An Update button runs that command, unless a package manager owns the install. After an update, open conversations keep their running work and restart onto the new program once they are idle for a minute.
 
 While the app or a configured provider CLI has an update, the desktop title bar shows an updates indicator. Its panel lists this app first, then each of the person's devices on an older version, then each CLI update, with release notes links where the provider publishes them.
 
-The app names each provider by its company: Anthropic, OpenAI, xAI, and OpenCode. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
+The app names each provider by its company: Anthropic, OpenAI, Google, xAI, and OpenCode. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
 
 ### Setup steps
 
@@ -183,7 +194,7 @@ Setup steps show when a provider has no configuration, its probe cannot find the
 1. Open a terminal or PowerShell.
 2. When discovery cannot find a tool the installer needs, install it and reopen the terminal. On Windows this is Node.js through `winget`, for OpenCode's npm package.
 3. When the program is missing, run the provider's own documented installer for the platform. Then close and reopen the terminal, because a running terminal never sees the `PATH` that an installer changes.
-4. Run the provider's sign-in command: `claude auth login`, `codex login`, `grok login`, or `opencode auth login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
+4. Run the provider's sign-in command: `claude auth login`, `codex login`, `agy login`, `grok login`, or `opencode auth login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
 5. Refresh, which adds a program it finds for a family without a configuration.
 
 A link to the provider's install page follows. Ganbaru never runs an installer or a sign-in itself. Manual setup stays available as an advanced action. It is the only path for a family whose configuration the user removed to turn off automatic setup.

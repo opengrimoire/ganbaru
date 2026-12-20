@@ -48,7 +48,9 @@ pub enum ProjectConfigurationRestriction {
 }
 
 /// Project provider configuration path, relative to the folder root, whose
-/// content can run commands when a provider starts there.
+/// content can run commands when a provider starts there. Plain instruction files
+/// such as `AGENTS.md` run nothing, and every edit of one would ask again, so
+/// they are not covered.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ProviderConfigurationPath {
     /// `.claude/settings.json`.
@@ -79,6 +81,16 @@ pub enum ProviderConfigurationPath {
     /// `.grok`, which holds Grok configuration with MCP servers, plugins, and
     /// permissions, and Grok hooks, skills, and plugins.
     Grok,
+    /// `.agents`, which holds hooks, MCP servers, agents, rules, and skills.
+    Agents,
+    /// `_agents`, which Antigravity reads like `.agents`.
+    AgentsUnderscore,
+    /// `.agent`, which Antigravity reads like `.agents`.
+    Agent,
+    /// `_agent`, which Antigravity reads like `.agents`.
+    AgentUnderscore,
+    /// `.gemini`, which holds Antigravity project configuration.
+    Gemini,
 }
 
 impl ProviderConfigurationPath {
@@ -97,6 +109,11 @@ impl ProviderConfigurationPath {
         Self::OpenCode,
         Self::Cursor,
         Self::Grok,
+        Self::Agents,
+        Self::AgentsUnderscore,
+        Self::Agent,
+        Self::AgentUnderscore,
+        Self::Gemini,
     ];
 
     /// Path relative to the folder root, with `/` separators.
@@ -115,6 +132,11 @@ impl ProviderConfigurationPath {
             Self::OpenCode => ".opencode",
             Self::Cursor => ".cursor",
             Self::Grok => ".grok",
+            Self::Agents => ".agents",
+            Self::AgentsUnderscore => "_agents",
+            Self::Agent => ".agent",
+            Self::AgentUnderscore => "_agent",
+            Self::Gemini => ".gemini",
         }
     }
 
@@ -129,6 +151,11 @@ impl ProviderConfigurationPath {
                 | Self::OpenCode
                 | Self::Cursor
                 | Self::Grok
+                | Self::Agents
+                | Self::AgentsUnderscore
+                | Self::Agent
+                | Self::AgentUnderscore
+                | Self::Gemini
         )
     }
 }

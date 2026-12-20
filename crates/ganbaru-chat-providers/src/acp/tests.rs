@@ -2,7 +2,7 @@
 
 use super::driver::AcpProviderDriver;
 use super::executable::*;
-use super::families::{generic::GENERIC_PROFILE, grok::*};
+use super::families::{generic::GENERIC_PROFILE, google::GOOGLE_PROFILE, grok::*};
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::protocol::*;
@@ -355,7 +355,10 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     assert_eq!(keyed.auth_source(), Some(ProviderAuthSource::ApiKey));
     assert_eq!(
         keyed.auth_preference(),
-        AcpAuthPreference::ApiKey("xai.api_key")
+        AcpAuthPreference::Credential {
+            method: "xai.api_key",
+            source: ProviderAuthSource::ApiKey,
+        }
     );
 
     let mut generic = generic_configuration(home.path(), None);
@@ -1354,30 +1357,51 @@ fn auto_edit_asks_for_repository_metadata_at_any_depth() {
 /// digest bounds would run under a trust decision that never saw its content, and nothing it
 /// never reads, so an oversized tree of another provider leaves it running.
 #[test]
-fn grok_reads_its_verified_configuration_paths() {
+fn each_family_reads_its_verified_configuration_paths() {
     use crate::ProviderDriver;
     use ProviderConfigurationPath as Covered;
 
     let home = TestDirectory::new("configuration-paths");
     let grok = AcpProviderDriver::new(&GROK_PROFILE, configuration(home.path())).unwrap();
+    let google =
+        AcpProviderDriver::new(&GOOGLE_PROFILE, google_configuration(home.path())).unwrap();
 
-    for (driver, loaded, never_read) in [(
-        &grok,
-        &[
-            Covered::Grok,
-            Covered::ProjectMcp,
-            Covered::ClaudeSettings,
-            Covered::ClaudeSkills,
-            Covered::ClaudeAgents,
-            Covered::Cursor,
-        ][..],
-        &[
-            Covered::OpenCodeJson,
-            Covered::OpenCodeJsonc,
-            Covered::OpenCode,
-            Covered::Codex,
-        ][..],
-    )] {
+    for (driver, loaded, never_read) in [
+        (
+            &grok,
+            &[
+                Covered::Grok,
+                Covered::ProjectMcp,
+                Covered::ClaudeSettings,
+                Covered::ClaudeSkills,
+                Covered::ClaudeAgents,
+                Covered::Cursor,
+            ][..],
+            &[
+                Covered::OpenCodeJson,
+                Covered::OpenCodeJsonc,
+                Covered::OpenCode,
+                Covered::Codex,
+                Covered::Gemini,
+            ][..],
+        ),
+        (
+            &google,
+            &[
+                Covered::Gemini,
+                Covered::Agents,
+                Covered::AgentsUnderscore,
+                Covered::Agent,
+                Covered::AgentUnderscore,
+            ][..],
+            &[
+                Covered::Grok,
+                Covered::ClaudeSettings,
+                Covered::OpenCode,
+                Covered::Codex,
+            ][..],
+        ),
+    ] {
         let reads = driver.project_configuration_paths();
         let name = driver.metadata().display_name;
         for path in loaded {
@@ -1389,8 +1413,7 @@ fn grok_reads_its_verified_configuration_paths() {
     }
 }
 
-/// Generic agents claim no folder boundary. Grok claims one only when the sandbox confines its
-/// process on this device.
+/// ACP agents run in conversations only, so none claims a folder boundary.
 #[test]
 fn acp_profiles_hold_only_conversation_boundaries() {
     use crate::ProviderDriver;
@@ -1400,7 +1423,10 @@ fn acp_profiles_hold_only_conversation_boundaries() {
     let generic =
         AcpProviderDriver::new(&GENERIC_PROFILE, generic_configuration(home.path(), None)).unwrap();
 
-    for driver in [&grok, &generic] {
+    let google =
+        AcpProviderDriver::new(&GOOGLE_PROFILE, google_configuration(home.path())).unwrap();
+
+    for driver in [&grok, &google, &generic] {
         let name = driver.metadata().display_name;
         let support = driver.authority_support();
         assert!(support.isolated_conversation, "{name}");
@@ -1486,8 +1512,8 @@ fn auth_selection_follows_advertised_methods() {
     let select = |preference, initialize: &AcpInitializeResponse| {
         select_auth_method(&GROK_PROFILE, preference, initialize)
     };
-    let grok_cached = auth_preference(&GROK_PROFILE, false, None);
-    let grok_api_key = auth_preference(&GROK_PROFILE, true, None);
+    let grok_cached = auth_preference(&GROK_PROFILE, Some(ProviderAuthSource::AccountLogin), None);
+    let grok_api_key = auth_preference(&GROK_PROFILE, Some(ProviderAuthSource::ApiKey), None);
 
     let none = minimal_initialize(json!({}));
     assert_eq!(
@@ -1522,16 +1548,19 @@ fn grok_never_starts_a_sign_in_for_a_missing_account_or_a_refused_key() {
         }]
     }))
     .unwrap();
-    for (uses_api_key, message) in [
+    for (source, message) in [
         (
-            false,
+            ProviderAuthSource::AccountLogin,
             "xAI is signed out, so run `grok login` in a terminal",
         ),
-        (true, "xAI did not accept the configured API key"),
+        (
+            ProviderAuthSource::ApiKey,
+            "xAI did not accept the configured API key",
+        ),
     ] {
         let error = select_auth_method(
             &GROK_PROFILE,
-            auth_preference(&GROK_PROFILE, uses_api_key, None),
+            auth_preference(&GROK_PROFILE, Some(source), None),
             &signed_out,
         )
         .unwrap_err();
@@ -1554,7 +1583,7 @@ fn generic_auth_uses_only_the_configured_method() {
     assert_eq!(
         select_auth_method(
             &GENERIC_PROFILE,
-            auth_preference(&GENERIC_PROFILE, false, Some("api-key")),
+            auth_preference(&GENERIC_PROFILE, None, Some("api-key")),
             &generic
         )
         .unwrap()
@@ -1564,7 +1593,7 @@ fn generic_auth_uses_only_the_configured_method() {
     for configured in [None, Some("password")] {
         let error = select_auth_method(
             &GENERIC_PROFILE,
-            auth_preference(&GENERIC_PROFILE, false, configured),
+            auth_preference(&GENERIC_PROFILE, None, configured),
             &generic,
         )
         .unwrap_err();

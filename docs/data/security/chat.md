@@ -62,12 +62,13 @@ The provider-file settings portal is a narrow exception for user configuration a
 
 Project provider configuration in a working folder can run commands as soon as a provider starts. So it follows the folder trust record described in [Git and hosted CLIs](#git-and-hosted-clis). Trusted folders load it exactly as the CLI does in the user's terminal. Only folders without trust are restricted.
 
-The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading.
+The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading. Instruction files such as `AGENTS.md` and `GEMINI.md` do not count. They run nothing, and every edit would ask for trust again.
 
 | Provider | Covered paths |
 | --- | --- |
 | Claude | `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, and the `.claude/skills`, `.claude/agents`, and `.claude/commands` trees |
 | Codex | The `.codex` tree |
+| Google | The `.agents`, `_agents`, `.agent`, `_agent`, and `.gemini` trees |
 | Grok | `.cursorrules` and the `.cursor` and `.grok` trees; Grok also loads Claude hooks, `.claude/skills`, and `.mcp.json` |
 | OpenCode | `opencode.json`, `opencode.jsonc`, the `.opencode` tree, and `.claude/skills` |
 
@@ -104,7 +105,7 @@ Organizational Codex runs follow these rules:
 - On Linux, where the Codex sandbox cannot start, Codex holds conversations only and refuses folder and scratch sessions.
 - Notifications and telemetry exporters are off and verified, because they would send turn content outside the sandbox. Project configuration cannot choose providers or endpoints.
 
-**Grok.** Grok Build has no restricted launch, so a direct run in a folder with a covered entry needs trust. An agent holds conversations only (see [xAI agents](#xai-agents)).
+**Google and Grok.** Neither CLI has a restricted launch, so a direct run in a folder with a covered entry needs trust. Their agents hold conversations only (see [conversation-only agents](#conversation-only-agents)).
 
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
@@ -201,9 +202,25 @@ Abstract Unix sockets and other connectable local sockets are unreachable in eve
 - UDP stays open in TCP mode for name resolution.
 - The execute right on the dynamic loader lets any readable ELF file run through it.
 
-### xAI agents
+### Conversation-only agents
 
-An xAI agent holds conversations only. It answers from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
+Google and xAI agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
+
+#### Google
+
+The Antigravity CLI edits files inside and outside the working folder without asking. It asks only before commands and MCP tools. So Ganbaru cannot check a path or hold an edit.
+
+A conversation runs in a neutral directory of Ganbaru and has three layers, because the CLI ignores a layer that fails to load:
+
+1. The launch selects an agent definition that holds no built-in tools.
+2. A `PreToolUse` hook denies every tool, except the host tools of Ganbaru.
+3. Ganbaru stops the process when a tool outside its own host tools starts.
+
+The hook also makes the CLI ask for each host tool, so a permission that the person saved never answers for Ganbaru. The process runs unconfined with the person's own home. The MCP servers and hooks configured there still load, and the hook denies those tools.
+
+A key or a Google Cloud project reaches the process only through the environment, and the session names that method. A configuration with neither uses the saved sign-in.
+
+#### xAI
 
 The reason is that nothing can bound Grok Build in a folder:
 

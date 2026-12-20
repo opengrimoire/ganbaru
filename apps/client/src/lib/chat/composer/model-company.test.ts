@@ -25,6 +25,7 @@ describe("Chat model companies", () => {
   it("maps single-company execution integrations to their companies", () => {
     expect(integrationCompany("codex").name).toBe("OpenAI");
     expect(integrationCompany("claude").name).toBe("Anthropic");
+    expect(integrationCompany("google").name).toBe("Google");
     expect(integrationCompany("grok").name).toBe("xAI");
     expect(integrationCompany("opencode").name).toBe("OpenCode");
   });

@@ -76,7 +76,7 @@ pub async fn initialize_provider_session(
         client
             .request("authenticate", json!({ "methodId": method }), context)
             .await
-            .map_err(|error| authentication_error(error, "authentication"))?;
+            .map_err(|error| authentication_error(profile, auth, error, "authentication"))?;
     }
     let accepts_http_mcp = initialize.agent_capabilities.accepts_http_mcp();
     let host_tools_omitted = internal_mcp.is_some() && !accepts_http_mcp;
@@ -101,7 +101,7 @@ pub async fn initialize_provider_session(
                 context,
             )
             .await
-            .map_err(|error| authentication_error(error, "session creation"))?;
+            .map_err(|error| authentication_error(profile, auth, error, "session creation"))?;
         let setup = parse_session_setup(result, true)?;
         let session_id = setup
             .session_id
@@ -109,6 +109,9 @@ pub async fn initialize_provider_session(
             .ok_or_else(|| protocol_error("new session ID"))?;
         (setup, session_id)
     };
+    if profile.session.models_in_options {
+        setup.models = None;
+    }
     apply_provider_configuration(
         profile,
         &client,
@@ -137,8 +140,8 @@ pub async fn initialize_provider_session(
     })
 }
 
-/// Sends `initialize` with the callbacks the family offers, terminals only when `terminal` is
-/// set, and checks the negotiated ACP protocol version.
+/// Sends `initialize` with the offered `callbacks` and checks the negotiated ACP protocol
+/// version.
 ///
 /// This is the whole exchange an `initialize`-only probe makes: no authentication, session, or
 /// extension request follows it.
@@ -179,29 +182,47 @@ pub async fn negotiate_initialize(
 pub enum AcpAuthPreference<'a> {
     /// The method that uses the account the person signed in to with the vendor's command.
     Account(&'static str),
-    /// The method that uses the API key the launched environment carries.
-    ApiKey(&'static str),
+    /// The account the agent uses by itself, so nothing is sent.
+    SavedAccount,
+    /// The method that uses a credential the launched environment carries.
+    Credential {
+        method: &'static str,
+        source: ProviderAuthSource,
+    },
     /// The method the user configured for a generic agent, if any.
     Configured(Option<&'a str>),
 }
 
 /// The authentication preference of a family and its instance settings.
+///
+/// `source` is the result of `AcpProfile::auth_source`.
 pub fn auth_preference<'a>(
     profile: &AcpProfile,
-    uses_api_key: bool,
+    source: Option<ProviderAuthSource>,
     configured: Option<&'a str>,
 ) -> AcpAuthPreference<'a> {
-    match profile.sign_in {
-        AcpSignIn::Configured => AcpAuthPreference::Configured(configured),
-        AcpSignIn::Vendor {
-            api_key: Some(api_key),
-            ..
-        } if uses_api_key => AcpAuthPreference::ApiKey(api_key.method),
-        AcpSignIn::Vendor { account_method, .. } => AcpAuthPreference::Account(account_method),
+    let AcpSignIn::Vendor {
+        account,
+        credentials,
+    } = profile.sign_in
+    else {
+        return AcpAuthPreference::Configured(configured);
+    };
+    let credential = credentials
+        .iter()
+        .find(|credential| Some(credential.source) == source);
+    match (credential, account) {
+        (Some(credential), _) => AcpAuthPreference::Credential {
+            method: credential.method,
+            source: credential.source,
+        },
+        (None, AcpAccountSignIn::Method(method)) => AcpAuthPreference::Account(method),
+        (None, AcpAccountSignIn::Saved) => AcpAuthPreference::SavedAccount,
     }
 }
 
-/// The method to send in `authenticate`, or `None` when the agent advertises none.
+/// The method to send in `authenticate`, or `None` when the agent advertises none or uses a
+/// saved account by itself.
 ///
 /// The preferred method must be among the advertised ones. A dedicated family that does not
 /// advertise it is signed out or did not take the API key, and its other methods are never sent,
@@ -212,11 +233,12 @@ pub fn select_auth_method(
     preference: AcpAuthPreference<'_>,
     initialize: &AcpInitializeResponse,
 ) -> ChatResult<Option<String>> {
-    if initialize.auth_methods.is_empty() {
-        return Ok(None);
-    }
     let preferred = match preference {
-        AcpAuthPreference::Account(method) | AcpAuthPreference::ApiKey(method) => Some(method),
+        AcpAuthPreference::SavedAccount => return Ok(None),
+        _ if initialize.auth_methods.is_empty() => return Ok(None),
+        AcpAuthPreference::Account(method) | AcpAuthPreference::Credential { method, .. } => {
+            Some(method)
+        }
         AcpAuthPreference::Configured(method) => method,
     };
     if let Some(method) = preferred.filter(|method| {
@@ -227,22 +249,18 @@ pub fn select_auth_method(
     }) {
         return Ok(Some(method.to_string()));
     }
-    let provider_name = profile.family.display_name;
-    let message = match preference {
-        AcpAuthPreference::Account(_) => signed_out_message(&profile.family),
-        AcpAuthPreference::ApiKey(_) => {
-            format!("{provider_name} did not accept the configured API key")
-        }
-        AcpAuthPreference::Configured(_) => format!(
-            "{provider_name} requires one of its authentication methods: {}",
+    let message = sign_in_refusal(profile, preference).unwrap_or_else(|| {
+        format!(
+            "{} requires one of its authentication methods: {}",
+            profile.family.display_name,
             initialize
                 .auth_methods
                 .iter()
                 .map(|method| format!("{} ({})", method.name, method.id))
                 .collect::<Vec<_>>()
                 .join(", ")
-        ),
-    };
+        )
+    });
     Err(ChatError::new(
         ChatErrorCode::AuthenticationRequired,
         message,
@@ -250,8 +268,29 @@ pub fn select_auth_method(
     ))
 }
 
+/// What to tell the person when the agent refuses how the configuration signs in; `None` for a
+/// generic agent.
+fn sign_in_refusal(profile: &AcpProfile, preference: AcpAuthPreference<'_>) -> Option<String> {
+    let provider_name = profile.family.display_name;
+    match preference {
+        AcpAuthPreference::Account(_) | AcpAuthPreference::SavedAccount => {
+            Some(signed_out_message(&profile.family))
+        }
+        AcpAuthPreference::Credential {
+            source: ProviderAuthSource::CloudProject,
+            ..
+        } => Some(format!(
+            "{provider_name} did not accept the configured cloud project"
+        )),
+        AcpAuthPreference::Credential { .. } => Some(format!(
+            "{provider_name} did not accept the configured API key"
+        )),
+        AcpAuthPreference::Configured(_) => None,
+    }
+}
+
 /// What a signed-out account needs: the vendor's own sign-in command, run by the person.
-fn signed_out_message(family: &ProviderFamily) -> String {
+pub fn signed_out_message(family: &ProviderFamily) -> String {
     let provider_name = family.display_name;
     match &family.installer {
         Some(installer) => format!(
@@ -562,7 +601,12 @@ fn session_load_error(error: AcpRpcFailure, session_id: &str) -> ChatError {
     error.to_chat_error("session load")
 }
 
-fn authentication_error(error: AcpRpcFailure, operation: &str) -> ChatError {
+fn authentication_error(
+    profile: &AcpProfile,
+    preference: AcpAuthPreference<'_>,
+    error: AcpRpcFailure,
+    operation: &str,
+) -> ChatError {
     if let AcpRpcFailure::Remote { code, message } = &error {
         let lower = message.to_ascii_lowercase();
         if *code == -32000
@@ -570,7 +614,8 @@ fn authentication_error(error: AcpRpcFailure, operation: &str) -> ChatError {
         {
             return ChatError::new(
                 ChatErrorCode::AuthenticationRequired,
-                "ACP provider authentication is required",
+                sign_in_refusal(profile, preference)
+                    .unwrap_or_else(|| "ACP provider authentication is required".to_string()),
                 true,
             );
         }

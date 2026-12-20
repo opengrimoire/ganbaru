@@ -96,6 +96,17 @@ pub fn configuration(home: &Path) -> ProviderInstanceConfig {
     .unwrap()
 }
 
+/// A Google instance that uses the account signed in to the CLI.
+pub fn google_configuration(home: &Path) -> ProviderInstanceConfig {
+    let mut config = configuration(home);
+    config.family_id = serde_json::from_value(json!("google")).unwrap();
+    config.instance_id = serde_json::from_value(json!("google-instance-1")).unwrap();
+    config.label = "Google".to_string();
+    config.executable = "agy".to_string();
+    config.provider_home = None;
+    config
+}
+
 /// An `acp` instance for a plain ACP agent, with the authentication method it should use.
 pub fn generic_configuration(home: &Path, auth_method: Option<&str>) -> ProviderInstanceConfig {
     let mut config = configuration(home);

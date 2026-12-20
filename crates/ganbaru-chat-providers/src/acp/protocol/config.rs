@@ -25,6 +25,11 @@ pub(in crate::acp) fn offers_model_choice(options: &[AcpConfigOption]) -> bool {
     model_config_option(options).is_some()
 }
 
+/// The model the session's `model` config option names now.
+pub(in crate::acp) fn current_model_choice(options: &[AcpConfigOption]) -> Option<&str> {
+    model_config_option(options)?.current_value.as_str()
+}
+
 /// The choices of the session's `model` config option as models.
 pub(super) fn model_config_choices(options: &[AcpConfigOption]) -> Vec<AcpModelInfo> {
     model_config_option(options)
@@ -117,7 +122,7 @@ pub(in crate::acp) fn find_mode(
 
 pub(in crate::acp) fn confirmed_session_not_found(code: i64, message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    matches!(code, -32001 | -32004 | -32602)
+    matches!(code, -32001 | -32002 | -32004 | -32602)
         && (message.contains("session") || message.contains("conversation"))
         && (message.contains("not found")
             || message.contains("does not exist")

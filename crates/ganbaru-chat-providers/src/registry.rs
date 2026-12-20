@@ -27,6 +27,15 @@ impl ProviderDriverRegistry {
     pub fn auth_source(self, configuration: &ProviderInstanceConfig) -> Option<ProviderAuthSource> {
         acp_profile(configuration.family_id.as_str())?.auth_source(configuration)
     }
+
+    /// Whether a configuration resolved for launch runs with a provider home of its own, so the
+    /// API key it names is used instead of an account signed in to the usual home.
+    pub fn needs_private_home(self, configuration: &ProviderInstanceConfig) -> bool {
+        acp_profile(configuration.family_id.as_str()).is_some_and(|profile| {
+            profile.private_home_for_api_key
+                && profile.auth_source(configuration) == Some(ProviderAuthSource::ApiKey)
+        })
+    }
 }
 
 impl ProviderDriverFactory for ProviderDriverRegistry {

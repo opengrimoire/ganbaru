@@ -20,6 +20,7 @@ mod tests;
 
 pub(crate) use families::acp_profile;
 pub(crate) use families::generic::GENERIC_PROFILE;
+pub(crate) use families::google::GOOGLE_PROFILE;
 pub(crate) use families::grok::GROK_PROFILE;
 #[cfg(test)]
 pub(crate) use profile::AcpProfile;

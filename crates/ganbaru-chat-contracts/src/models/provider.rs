@@ -248,6 +248,8 @@ pub enum ProviderAuthSource {
     ApiKey,
     /// The account login the CLI keeps in its own home.
     AccountLogin,
+    /// A cloud project the provider configuration names, billed by the cloud vendor.
+    CloudProject,
 }
 
 /// What the signed-in account pays for the provider, when the CLI reports it. The app ranks

@@ -70,13 +70,23 @@ fn registry_lists_every_known_family_as_available_in_stable_order() {
         .map(|entry| entry.family_id.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(family_ids, ["codex", "claude", "grok", "opencode", "acp"]);
+    assert_eq!(
+        family_ids,
+        ["codex", "claude", "google", "grok", "opencode", "acp"]
+    );
     assert_eq!(
         metadata
             .iter()
             .map(|entry| entry.display_name.as_str())
             .collect::<Vec<_>>(),
-        ["OpenAI", "Anthropic", "xAI", "OpenCode", "ACP agent"]
+        [
+            "OpenAI",
+            "Anthropic",
+            "Google",
+            "xAI",
+            "OpenCode",
+            "ACP agent"
+        ]
     );
     for entry in &metadata {
         assert_eq!(
@@ -203,6 +213,11 @@ fn only_verified_providers_enforce_a_restricted_project_configuration() {
         ),
         (
             "grok",
+            json!({}),
+            ProjectConfigurationRestriction::Unavailable,
+        ),
+        (
+            "google",
             json!({}),
             ProjectConfigurationRestriction::Unavailable,
         ),

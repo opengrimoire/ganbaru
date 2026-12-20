@@ -43,6 +43,14 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
     ],
     defaultConfiguration: {},
   },
+  google: {
+    company: "google",
+    docLinks: [
+      { kind: "settings", url: "https://antigravity.google/docs/settings/?tab=cli" },
+      { kind: "instructions", url: "https://antigravity.google/docs/rules/" },
+    ],
+    defaultConfiguration: {},
+  },
   grok: {
     company: "xai",
     docLinks: [{ kind: "settings", url: "https://docs.grok.com/build/settings/reference" }],

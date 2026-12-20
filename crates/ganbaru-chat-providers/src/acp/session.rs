@@ -1,5 +1,6 @@
 //! ACP session startup, configuration, and inbound request routing.
 
+use super::conversation::{ConversationGuard, HostTool};
 use super::families::grok::*;
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
@@ -51,7 +52,7 @@ use callbacks::{callback_permission_error, require_acp_session};
 pub use configuration::{
     AcpAuthPreference, AcpRequestedConfiguration, AcpSessionInitialization,
     apply_provider_configuration, auth_preference, initialize_provider_session,
-    negotiate_initialize, select_auth_method,
+    negotiate_initialize, select_auth_method, signed_out_message,
 };
 #[cfg(test)]
 pub use configuration::{initialize_session, require_session_loading};
@@ -101,6 +102,8 @@ pub struct AcpRouterResources {
     /// The client callbacks this session offered; any other is refused.
     pub callbacks: AcpClientCallbacks,
     pub terminal_callbacks: AcpTerminalCallbacks,
+    /// Checks the tools of an organizational conversation, for a family that needs it.
+    pub conversation_guard: Option<ConversationGuard>,
     /// Tells whether the resource scope's memory ceiling stopped the provider; `None` when unscoped.
     pub memory_limit: Option<crate::process::systemd_scope::MemoryLimitWatch>,
 }

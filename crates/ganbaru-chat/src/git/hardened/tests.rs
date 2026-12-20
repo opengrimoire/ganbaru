@@ -1180,6 +1180,12 @@ fn provider_digest_covers_every_verified_path() {
         ".grok/hooks/marker.json",
         ".grok/skills/marker/SKILL.md",
         ".grok/plugins/marker/plugin.json",
+        ".gemini/config.json",
+        ".agents/hooks.json",
+        ".agents/agents/marker.md",
+        "_agents/hooks.json",
+        ".agent/hooks.json",
+        "_agent/hooks.json",
         ".mcp.json",
         ".claude/agents/marker.md",
         ".claude/commands/marker.md",
@@ -1197,6 +1203,21 @@ fn provider_digest_covers_every_verified_path() {
         );
         previous = current;
     }
+}
+
+/// Google's CLI creates these folders when it starts, and nobody changed the project's configuration.
+#[test]
+fn empty_skill_folders_and_instructions_leave_a_folder_without_configuration() {
+    let repository = TestRepository::new();
+    let root = repository.root.as_path();
+    for folder in [".gemini/skills", ".agents/skills"] {
+        fs::create_dir_all(root.join(folder)).expect("skills folder should exist");
+    }
+    for instructions in ["AGENTS.md", "GEMINI.md"] {
+        fs::write(root.join(instructions), "Be brief.\n").expect("instructions should write");
+    }
+    let entries = provider_configuration_entries_blocking(root).expect("entries should read");
+    assert!(entries.is_empty());
 }
 
 #[test]

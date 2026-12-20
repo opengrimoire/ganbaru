@@ -20,6 +20,9 @@ pub struct AcpProfile {
     pub family: ProviderFamily,
     pub program: AcpProgram,
     pub sign_in: AcpSignIn,
+    /// Whether a run with an API key needs a home of its own, because the CLI prefers the account
+    /// signed in to its usual home.
+    pub private_home_for_api_key: bool,
     pub session: AcpSessionTraits,
     /// Covered project paths the agent loads, from its vendor's documentation.
     pub project_paths: &'static [ProviderConfigurationPath],
@@ -50,39 +53,55 @@ pub type AcpContinuationGroup = fn(
     Option<&str>,
 ) -> ChatResult<ContinuationGroupId>;
 
-/// Which advertised `authMethods` entry a session uses.
+/// How a session signs in, and which advertised `authMethods` entry it sends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AcpSignIn {
     /// The method the person configured, if any. Ganbaru never picks one itself.
     Configured,
-    /// The method of the CLI's own account sign-in, or of an API key when one is configured.
+    /// The CLI's own account sign-in, or a credential when the configuration has one.
     Vendor {
-        account_method: &'static str,
-        api_key: Option<AcpApiKey>,
+        account: AcpAccountSignIn,
+        /// What a configuration can use instead of the account, the first complete one first.
+        credentials: &'static [AcpCredential],
     },
 }
 
-/// An API key the agent reads from its environment.
+/// How a session uses the account the person signed in to with the vendor's own command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AcpApiKey {
-    pub variable: &'static str,
-    pub method: &'static str,
+pub enum AcpAccountSignIn {
+    /// Through this method, which the agent advertises only while an account is signed in.
+    Method(&'static str),
+    /// By itself. The agent advertises its sign-in methods at any time and each of them starts
+    /// a sign-in, so none is sent.
+    Saved,
 }
 
-impl AcpApiKey {
-    /// Whether the environment a process starts with carries a non-blank key.
+/// A credential the agent reads from its environment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AcpCredential {
+    /// Every variable the agent needs for it.
+    pub variables: &'static [&'static str],
+    /// The authentication method that uses it.
+    pub method: &'static str,
+    pub source: ProviderAuthSource,
+}
+
+impl AcpCredential {
+    /// Whether the environment a process starts with carries a value for every variable.
     ///
     /// Only the launched environment counts: the app's own environment reaches the process only
     /// through a configured entry, so a key that is not configured never selects key
     /// authentication. Names match case-insensitively only where the platform does.
     pub fn is_configured(&self, environment: &BTreeMap<String, String>) -> bool {
-        environment.iter().any(|(name, value)| {
-            let matches = if cfg!(windows) {
-                name.eq_ignore_ascii_case(self.variable)
-            } else {
-                name == self.variable
-            };
-            matches && !value.trim().is_empty()
+        self.variables.iter().all(|variable| {
+            environment.iter().any(|(name, value)| {
+                let matches = if cfg!(windows) {
+                    name.eq_ignore_ascii_case(variable)
+                } else {
+                    name == variable
+                };
+                matches && !value.trim().is_empty()
+            })
         })
     }
 }
@@ -95,6 +114,9 @@ pub struct AcpSessionTraits {
     pub callbacks: AcpClientCallbacks,
     /// Whether a session that names no models still opens, with none to offer.
     pub models_optional: bool,
+    /// Whether the models come from the `model` config option, because the `models` state of
+    /// the agent repeats each model once per effort.
+    pub models_in_options: bool,
     /// Reads what a turn used from the `session/prompt` result and the model's context window,
     /// for an agent that reports usage there instead of in `usage_update`.
     pub prompt_usage: Option<AcpPromptUsage>,
@@ -104,6 +126,9 @@ pub struct AcpSessionTraits {
     /// extensions.
     pub structured_extensions: bool,
     pub mentions: AcpMentions,
+    /// The prefix the agent puts before the tools of the MCP server of this name, for an agent
+    /// whose calls the router checks in an organizational conversation.
+    pub host_tool_prefix: Option<fn(&str) -> String>,
     pub requests: &'static [(&'static str, AcpRequestExtension)],
 }
 
@@ -186,22 +211,21 @@ impl AcpProfile {
             .transpose()
     }
 
-    /// How a configuration authenticates, for a family that takes an account or an API key.
+    /// How a configuration authenticates, for a family that takes an account or a credential.
     pub fn auth_source(
         &self,
         configuration: &ProviderInstanceConfig,
     ) -> Option<ProviderAuthSource> {
-        let AcpSignIn::Vendor {
-            api_key: Some(api_key),
-            ..
-        } = self.sign_in
-        else {
+        let AcpSignIn::Vendor { credentials, .. } = self.sign_in else {
             return None;
         };
-        Some(if api_key.is_configured(&configuration.environment) {
-            ProviderAuthSource::ApiKey
-        } else {
-            ProviderAuthSource::AccountLogin
-        })
+        Some(
+            credentials
+                .iter()
+                .find(|credential| credential.is_configured(&configuration.environment))
+                .map_or(ProviderAuthSource::AccountLogin, |credential| {
+                    credential.source
+                }),
+        )
     }
 }

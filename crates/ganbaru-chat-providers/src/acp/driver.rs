@@ -1,6 +1,6 @@
 //! ACP provider driver and live-session ownership.
 
-use super::conversation::session_callbacks;
+use super::conversation::{ConversationGuard, session_callbacks};
 use super::executable::*;
 use super::interactions::PendingAcpRequests;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
@@ -54,7 +54,6 @@ pub(super) struct AcpLiveSession {
     pub capabilities: ProviderCapabilities,
     pub sink: Arc<dyn ProviderEventSink>,
     pub lifecycle: LiveSessionLifecycle,
-    /// Starts the terminal commands the person approves after the router held them.
     pub session_id: ProviderSessionId,
     /// Instructions this native session holds: accepted in a prompt of this live session, or
     /// reported as delivered when it was loaded for resume. A later turn with the same
@@ -213,6 +212,13 @@ impl AcpProviderDriver {
                 authenticated: None,
             }
         };
+        if about.authenticated == Some(false) {
+            return Err(ChatError::new(
+                ChatErrorCode::AuthenticationRequired,
+                signed_out_message(&self.profile.family),
+                true,
+            ));
+        }
         let process = (self.profile.program.spawn)(&self.configuration, &self.settings, workspace)?;
         Ok((AcpRpcConnection::from_process(process)?, about))
     }
@@ -400,11 +406,13 @@ impl AcpProviderDriver {
             self.observed,
         );
         let effective_model_id = input.model_id().cloned().or_else(|| {
-            started
-                .setup
+            let setup = &started.setup;
+            setup
                 .models
                 .as_ref()
-                .and_then(|models| ModelId::new(models.current_model_id.clone()).ok())
+                .map(|models| models.current_model_id.as_str())
+                .or_else(|| current_model_choice(&setup.config_options))
+                .and_then(|model| ModelId::new(model.to_string()).ok())
         });
         let route = Arc::new(Mutex::new(AcpRouteState::new(
             started.session_id.clone(),
@@ -437,6 +445,10 @@ impl AcpProviderDriver {
             kill: connection.kill_handle(),
             profile: self.profile,
             callbacks,
+            conversation_guard: ConversationGuard::new(
+                self.profile,
+                self.configuration.internal_mcp.as_ref(),
+            )?,
             memory_limit: connection.memory_limit_watch(),
         });
         let state = route.lock().map_err(|_| driver_state_error())?.clone();
@@ -529,7 +541,7 @@ impl AcpProviderDriver {
     pub(super) fn auth_preference(&self) -> AcpAuthPreference<'_> {
         auth_preference(
             self.profile,
-            self.uses_api_key(),
+            self.auth_source(),
             self.settings.auth_method.as_deref(),
         )
     }

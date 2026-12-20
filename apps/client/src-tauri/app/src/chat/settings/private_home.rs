@@ -8,8 +8,7 @@
 use crate::chat::credentials::{PlatformCredentialStore, materialize_provider_environment};
 use crate::vault;
 use ganbaru_chat_contracts::models::{
-    ChatError, ChatErrorCode, ChatResult, ProviderAuthSource, ProviderInstanceConfig,
-    ProviderInstanceId,
+    ChatError, ChatErrorCode, ChatResult, ProviderInstanceConfig, ProviderInstanceId,
 };
 use ganbaru_chat_providers::ProviderDriverRegistry;
 use sha2::{Digest, Sha256};
@@ -107,10 +106,9 @@ pub(crate) fn remove_private_home(app: &tauri::AppHandle, instance_id: &Provider
     }
 }
 
-/// Whether a resolved configuration launches with a private home: a Grok instance that
-/// authenticates with an API key.
+/// Whether a resolved configuration launches with a private home.
 fn needs_private_home(configuration: &ProviderInstanceConfig) -> bool {
-    ProviderDriverRegistry.auth_source(configuration) == Some(ProviderAuthSource::ApiKey)
+    ProviderDriverRegistry.needs_private_home(configuration)
 }
 
 /// The private home of `instance_id` in `vault_id`. Instance ids may hold characters that are
@@ -181,6 +179,10 @@ mod tests {
         assert!(!needs_private_home(&configuration(
             "codex",
             &[("XAI_API_KEY", "xai-test")]
+        )));
+        assert!(!needs_private_home(&configuration(
+            "google",
+            &[("GEMINI_API_KEY", "gemini-test")]
         )));
     }
 

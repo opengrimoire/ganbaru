@@ -1,7 +1,7 @@
 //! Grok Build: version probe, launch, private home, questions, plans, and continuation identity.
 
 use crate::ProviderDriver;
-use crate::acp::conversation::organizational_conversation;
+use crate::acp::conversation::{organizational_conversation, pre_approved_tool_names};
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{
     ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
@@ -134,17 +134,20 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
     sign_in: AcpSignIn::Vendor {
         // Advertised only while an account is signed in. The other method, `grok.com`, starts a
         // sign-in, which is the person's to run.
-        account_method: "cached_token",
-        api_key: Some(GROK_API_KEY),
+        account: AcpAccountSignIn::Method("cached_token"),
+        credentials: &[GROK_API_KEY],
     },
+    private_home_for_api_key: true,
     session: AcpSessionTraits {
         // Grok reads, edits, and runs commands with its own tools and calls none of these.
         callbacks: AcpClientCallbacks::NONE,
         models_optional: false,
+        models_in_options: false,
         prompt_usage: Some(grok_prompt_usage),
         streams_reasoning: true,
         structured_extensions: true,
         mentions: AcpMentions::PathsInText,
+        host_tool_prefix: None,
         // Grok ends Plan mode with `_x.ai/exit_plan_mode` and sends the plan again as
         // `cursor/create_plan`, which also names its steps, once the first is refused.
         requests: &[
@@ -158,9 +161,10 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
 
 /// The xAI API key. Grok advertises the method only for a key it can use, and an account signed
 /// in to its home wins over the key, so a key needs a home without a sign-in.
-pub const GROK_API_KEY: AcpApiKey = AcpApiKey {
-    variable: "XAI_API_KEY",
+pub const GROK_API_KEY: AcpCredential = AcpCredential {
+    variables: &["XAI_API_KEY"],
     method: "xai.api_key",
+    source: ProviderAuthSource::ApiKey,
 };
 
 /// Grok (docs.grok.com/build: `settings`, `features/hooks`, `features/mcp-servers`,
@@ -447,23 +451,7 @@ fn grok_conversation_switches(server: &ProviderInternalMcpConfig) -> ChatResult<
     for tool in GROK_CONVERSATION_DENIED_TOOLS {
         switches.extend(["--deny".to_string(), tool.to_string()]);
     }
-    let prefix = format!("mcp__{}__", server.name);
-    for tool in &server.pre_approved_tools {
-        let name = tool
-            .strip_prefix(&prefix)
-            .filter(|name| {
-                !name.is_empty()
-                    && name
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            })
-            .ok_or_else(|| {
-                ChatError::new(
-                    ChatErrorCode::Permission,
-                    "xAI cannot pre-approve a tool of another server",
-                    false,
-                )
-            })?;
+    for name in pre_approved_tool_names(&GROK_PROFILE, server)? {
         switches.extend([
             "--allow".to_string(),
             format!("MCPTool({}__{name})", server.name),

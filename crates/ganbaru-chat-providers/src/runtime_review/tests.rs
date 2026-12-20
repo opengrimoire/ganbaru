@@ -34,7 +34,7 @@ fn configuration_with(
 
 #[test]
 fn default_configurations_need_no_review() {
-    for family in ["claude", "codex", "grok"] {
+    for family in ["claude", "codex", "google", "grok"] {
         assert!(portable_runtime_review_items(&configuration(family, &[], &[])).is_empty());
     }
     let opencode = configuration_with("opencode", &[], &[], json!({ "mode": "local" }));

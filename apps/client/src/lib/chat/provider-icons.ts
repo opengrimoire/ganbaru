@@ -1,7 +1,7 @@
 import type { KnownProviderFamily } from "./contracts";
 
 /** Logos of model companies that have no provider family of their own. */
-type ModelCompanyIconId = "google" | "meta" | "mistral" | "deepseek" | "alibaba" | "moonshot" | "minimax";
+type ModelCompanyIconId = "meta" | "mistral" | "deepseek" | "alibaba" | "moonshot" | "minimax";
 
 /** Every logo the interface can draw: one per provider family, then one per remaining model company. */
 export type ProviderIconId = KnownProviderFamily | ModelCompanyIconId;

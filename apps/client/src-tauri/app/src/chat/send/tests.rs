@@ -625,20 +625,36 @@ fn mentions_with_control_characters_are_rejected_before_send() {
 
 #[test]
 fn generic_acp_agents_accept_only_ask_and_full_access() {
-    assert!(family_supports_safety_mode(
-        "acp",
-        SafetyMode::AskForApproval
-    ));
-    assert!(family_supports_safety_mode("acp", SafetyMode::FullAccess));
+    for (family, mode, supported) in [
+        ("acp", SafetyMode::AskForApproval, true),
+        ("acp", SafetyMode::FullAccess, true),
+        ("acp", SafetyMode::ApproveForMe, false),
+        ("acp", SafetyMode::Custom, false),
+        ("grok", SafetyMode::Custom, true),
+        ("codex", SafetyMode::ApproveForMe, true),
+    ] {
+        for direct in [true, false] {
+            assert_eq!(
+                family_supports_safety_mode(family, mode, direct),
+                supported,
+                "{family} {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_direct_google_thread_cannot_promise_to_ask_before_edits() {
+    let asks = |direct| family_supports_safety_mode("google", SafetyMode::AskForApproval, direct);
+    assert!(!asks(true));
+    assert!(asks(false));
+    for mode in [SafetyMode::FullAccess, SafetyMode::Custom] {
+        assert!(family_supports_safety_mode("google", mode, true));
+    }
     assert!(!family_supports_safety_mode(
-        "acp",
-        SafetyMode::ApproveForMe
-    ));
-    assert!(!family_supports_safety_mode("acp", SafetyMode::Custom));
-    assert!(family_supports_safety_mode("grok", SafetyMode::Custom));
-    assert!(family_supports_safety_mode(
-        "codex",
-        SafetyMode::ApproveForMe
+        "google",
+        SafetyMode::ApproveForMe,
+        true
     ));
 }
 

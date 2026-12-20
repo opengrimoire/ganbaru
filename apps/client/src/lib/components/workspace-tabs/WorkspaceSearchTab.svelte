@@ -33,7 +33,7 @@
     type SearchChannelSource,
     type SearchViewSource,
   } from "$lib/search-tab/places";
-  import { searchRouteLabel, searchRouteSegments } from "$lib/search-tab/route";
+  import { searchRouteSegments } from "$lib/search-tab/route";
   import { SearchSession } from "$lib/search-tab/session";
   import { getChat } from "$lib/stores/chat.svelte";
   import { getNotes } from "$lib/stores/notes.svelte";
@@ -411,7 +411,7 @@
     {#if route.length > 0}
       <span class="shrink-0" aria-hidden="true">-</span>
     {/if}
-    <span class="min-w-0 flex-1 truncate font-normal" title={searchRouteLabel(row.result) || undefined}>{@render marked(route)}</span>
+    <span class="min-w-0 flex-1 truncate font-normal">{@render marked(route)}</span>
   {:else}
     <span class="min-w-0 flex-1 truncate">{rowLabel(row)}</span>
   {/if}

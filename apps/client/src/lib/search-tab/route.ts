@@ -17,8 +17,3 @@ export function searchRouteSegments(result: Pick<SearchResult, "title" | "route"
   ]);
   return [...segments, { text: result.title, match: false }];
 }
-
-/** A result's whole route as plain text, or empty for a place that nothing holds. */
-export function searchRouteLabel(result: Pick<SearchResult, "title" | "route">): string {
-  return searchRouteSegments(result).map((segment) => segment.text).join("");
-}

@@ -46,6 +46,7 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
     },
     sign_in: AcpSignIn::Configured,
     session: AcpSessionTraits {
+        callbacks: AcpClientCallbacks::ALL,
         models: AcpModels::Session { optional: true },
         complete_setup: None,
         assumes_http_mcp: false,

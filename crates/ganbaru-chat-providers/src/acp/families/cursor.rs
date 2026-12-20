@@ -198,6 +198,7 @@ pub static CURSOR_PROFILE: AcpProfile = AcpProfile {
         api_key: None,
     },
     session: AcpSessionTraits {
+        callbacks: AcpClientCallbacks::ALL,
         models: AcpModels::Extension {
             method: "cursor/list_available_models",
             parse: parse_available_models,

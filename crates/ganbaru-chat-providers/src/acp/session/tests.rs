@@ -6,6 +6,7 @@ use super::{
     AcpTerminalCallbacks, AcpTerminalState, TerminalStreamDecoder, append_terminal_bytes,
     atomic_write_text, verified_existing_file, verified_write_path,
 };
+use crate::acp::profile::AcpClientCallbacks;
 use crate::models::{ChatErrorCode, InteractionMode};
 use agent_client_protocol::schema::v1::CreateTerminalRequest;
 use std::fs;
@@ -665,4 +666,36 @@ fn held_terminal_commands_run_only_on_a_single_allow() {
     ] {
         assert!(terminal_approval_runs(&refused).is_err());
     }
+}
+
+#[test]
+fn withheld_client_callbacks_are_neither_advertised_nor_answered() {
+    let withheld = AcpClientCallbacks {
+        read_files: true,
+        write_files: false,
+        terminals: false,
+    };
+    let advertised = withheld.capabilities(true);
+    assert!(advertised.fs.read_text_file);
+    assert!(!advertised.fs.write_text_file);
+    assert!(!advertised.terminal);
+    assert!(withheld.allows("fs/read_text_file"));
+    assert!(!withheld.allows("fs/write_text_file"));
+    for method in [
+        "terminal/create",
+        "terminal/output",
+        "terminal/wait_for_exit",
+        "terminal/kill",
+        "terminal/release",
+    ] {
+        assert!(!withheld.allows(method), "{method}");
+        assert!(AcpClientCallbacks::ALL.allows(method), "{method}");
+    }
+    assert!(withheld.allows("session/request_permission"));
+}
+
+#[test]
+fn terminals_need_both_the_family_and_the_folder_access() {
+    assert!(AcpClientCallbacks::ALL.capabilities(true).terminal);
+    assert!(!AcpClientCallbacks::ALL.capabilities(false).terminal);
 }

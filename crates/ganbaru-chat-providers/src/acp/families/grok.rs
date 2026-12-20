@@ -104,6 +104,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         api_key: Some(GROK_API_KEY),
     },
     session: AcpSessionTraits {
+        callbacks: AcpClientCallbacks::ALL,
         models: AcpModels::Session { optional: false },
         complete_setup: Some(ensure_grok_model_state),
         // No recorded `initialize` shows whether Grok advertises the HTTP servers it accepts.

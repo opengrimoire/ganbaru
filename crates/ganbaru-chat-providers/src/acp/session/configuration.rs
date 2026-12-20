@@ -149,8 +149,8 @@ pub async fn initialize_provider_session(
     })
 }
 
-/// Sends `initialize`, offering `terminal/create` when `terminal` is set, and checks the
-/// negotiated ACP protocol version.
+/// Sends `initialize` with the callbacks the family offers, terminals only when `terminal` is
+/// set, and checks the negotiated ACP protocol version.
 ///
 /// This is the whole exchange an `initialize`-only probe makes: no authentication, session, or
 /// extension request follows it.
@@ -161,10 +161,7 @@ pub async fn negotiate_initialize(
     context: &DriverOperationContext,
 ) -> ChatResult<AcpInitializeResponse> {
     let provider_name = profile.family.display_name;
-    let filesystem = FileSystemCapabilities::new()
-        .read_text_file(true)
-        .write_text_file(true);
-    let capabilities = ClientCapabilities::new().fs(filesystem).terminal(terminal);
+    let capabilities = profile.session.callbacks.capabilities(terminal);
     // The parameterized model picker is a vendor extension; a generic agent gets the base
     // capabilities only.
     let capabilities = if profile.session.structured_extensions {

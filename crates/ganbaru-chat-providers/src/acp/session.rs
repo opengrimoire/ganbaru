@@ -15,9 +15,8 @@ use crate::{DriverOperationContext, ProviderEventSink};
 use agent_client_protocol::schema::{
     ProtocolVersion,
     v1::{
-        ClientCapabilities, CreateTerminalRequest, CreateTerminalResponse, FileSystemCapabilities,
-        HttpHeader, Implementation, InitializeRequest,
-        InitializeResponse as OfficialInitializeResponse, KillTerminalRequest,
+        CreateTerminalRequest, CreateTerminalResponse, HttpHeader, Implementation,
+        InitializeRequest, InitializeResponse as OfficialInitializeResponse, KillTerminalRequest,
         KillTerminalResponse, McpServer, McpServerHttp, ReadTextFileRequest, ReadTextFileResponse,
         ReleaseTerminalRequest, ReleaseTerminalResponse, TerminalExitStatus, TerminalOutputRequest,
         TerminalOutputResponse, WaitForTerminalExitRequest, WaitForTerminalExitResponse,

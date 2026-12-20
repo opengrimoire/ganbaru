@@ -270,6 +270,9 @@ async fn handle_request(
     method: &str,
     params: Value,
 ) -> ChatResult<()> {
+    if !resources.profile.session.callbacks.allows(method) {
+        return reject_request(resources, rpc_id, method, params).await;
+    }
     match method {
         "session/request_permission" => handle_permission(resources, rpc_id, params).await,
         "fs/read_text_file" => handle_read_text_file(resources, rpc_id, params).await,
@@ -312,7 +315,7 @@ async fn handle_plan(
         .map_err(|error| error.to_chat_error("plan response"))
 }
 
-/// Answers a request of an extension the profile does not name.
+/// Answers a request of an extension the profile does not name or a callback it does not offer.
 async fn reject_request(
     resources: &AcpRouterResources,
     rpc_id: Value,

@@ -9,6 +9,7 @@ use super::protocol::{AcpProviderSettings, AcpSessionSetup};
 use crate::family::ProviderFamily;
 use crate::models::*;
 use crate::process::ProviderProcessHandle;
+use agent_client_protocol::schema::v1::{ClientCapabilities, FileSystemCapabilities};
 use ganbaru_sandbox::SandboxHelper;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -93,6 +94,7 @@ impl AcpApiKey {
 
 /// How a family's sessions differ from the base protocol.
 pub struct AcpSessionTraits {
+    pub callbacks: AcpClientCallbacks,
     /// Where the model catalog comes from and how a model is chosen.
     pub models: AcpModels,
     /// Completes the session setup the agent returned.
@@ -110,6 +112,45 @@ pub struct AcpSessionTraits {
     pub mentions: AcpMentions,
     pub notifications: &'static [(&'static str, AcpNotificationExtension)],
     pub requests: &'static [(&'static str, AcpRequestExtension)],
+}
+
+/// The file and terminal callbacks a family's agents are offered in `initialize`.
+///
+/// A callback that is not offered is refused when the agent calls it anyway.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AcpClientCallbacks {
+    pub read_files: bool,
+    pub write_files: bool,
+    pub terminals: bool,
+}
+
+impl AcpClientCallbacks {
+    pub const ALL: Self = Self {
+        read_files: true,
+        write_files: true,
+        terminals: true,
+    };
+
+    /// The offer as ACP capabilities. A session whose folder access runs no commands passes
+    /// false for `runs_commands`, which leaves terminals out.
+    pub fn capabilities(self, runs_commands: bool) -> ClientCapabilities {
+        let files = FileSystemCapabilities::new()
+            .read_text_file(self.read_files)
+            .write_text_file(self.write_files);
+        ClientCapabilities::new()
+            .fs(files)
+            .terminal(self.terminals && runs_commands)
+    }
+
+    /// Whether the agent may send `method`. Only file and terminal callbacks are offers.
+    pub fn allows(self, method: &str) -> bool {
+        match method {
+            "fs/read_text_file" => self.read_files,
+            "fs/write_text_file" => self.write_files,
+            _ if method.starts_with("terminal/") => self.terminals,
+            _ => true,
+        }
+    }
 }
 
 /// Where a family's models come from.

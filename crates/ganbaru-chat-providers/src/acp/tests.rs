@@ -63,7 +63,7 @@ fn compatibility_matrix_pins_the_native_acp_boundary() {
     assert!(matrix.required_cases.cancellation);
     assert!(matrix.required_cases.unknown_blocks);
 
-    let metadata = AcpProviderDriver::metadata_for(&CURSOR_PROFILE);
+    let metadata = CURSOR_PROFILE.family.metadata();
     assert_eq!(
         metadata.implementation_status,
         ProviderImplementationStatus::Available
@@ -445,7 +445,7 @@ fn every_acp_capability_has_a_source() {
             assert!(
                 capabilities.supports(capability),
                 "{} {capability:?}",
-                profile.display_name
+                profile.family.display_name
             );
         }
         for capability in [
@@ -458,7 +458,7 @@ fn every_acp_capability_has_a_source() {
             assert!(
                 !capabilities.supports(capability),
                 "{} {capability:?}",
-                profile.display_name
+                profile.family.display_name
             );
         }
         assert!(

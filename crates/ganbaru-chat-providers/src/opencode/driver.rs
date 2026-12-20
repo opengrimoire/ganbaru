@@ -183,30 +183,6 @@ impl OpenCodeProviderDriver {
         self
     }
 
-    pub fn metadata_read() -> ProviderFamilyMetadataRead {
-        ProviderFamilyMetadataRead {
-            family_id: ProviderFamilyId::new("opencode")
-                .expect("static OpenCode family ID must be valid"),
-            display_name: crate::registry::OPENCODE_DISPLAY_NAME.to_string(),
-            configuration_schema_version: 1,
-            supported_platforms: vec![
-                "linux".to_string(),
-                "windows".to_string(),
-                "macos".to_string(),
-            ],
-            minimum_tested_cli_version: Some(MINIMUM_OPENCODE_VERSION.to_string()),
-            maximum_tested_cli_version: Some(OPENCODE_COMPATIBILITY.maximum_tested.to_string()),
-            update_command: Some("opencode upgrade".to_string()),
-            install_guide: crate::cli_install::install_guide("opencode"),
-            default_executable_candidates: vec!["opencode".to_string()],
-            implementation_status: ProviderImplementationStatus::Available,
-            maturity: ProviderMaturity::Beta,
-            protocol_name: "opencode-openapi".to_string(),
-            potential_capabilities: capability_kinds(),
-            unavailable_reason: None,
-        }
-    }
-
     pub(super) async fn catalog_snapshot(
         &self,
         workspace: &Path,

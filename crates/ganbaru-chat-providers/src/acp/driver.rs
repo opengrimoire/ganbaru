@@ -160,12 +160,12 @@ impl AcpProviderDriver {
         profile: &'static AcpProfile,
         configuration: ProviderInstanceConfig,
     ) -> ChatResult<Self> {
-        if configuration.family_id.as_str() != profile.family_id {
+        if configuration.family_id.as_str() != profile.family.id {
             return Err(ChatError::validation(
                 "familyId",
                 format!(
                     "{} driver requires the {} provider family",
-                    profile.display_name, profile.display_name
+                    profile.family.display_name, profile.family.display_name
                 ),
             ));
         }
@@ -185,37 +185,6 @@ impl AcpProviderDriver {
     #[cfg(test)]
     pub(super) fn set_connection_factory(&mut self, factory: TestConnectionFactory) {
         self.connection_factory = Some(factory);
-    }
-
-    pub fn metadata_for(profile: &AcpProfile) -> ProviderFamilyMetadataRead {
-        let versions = profile.program.versions.as_ref();
-        ProviderFamilyMetadataRead {
-            family_id: ProviderFamilyId::new(profile.family_id)
-                .expect("static ACP provider family ID must be valid"),
-            display_name: profile.display_name.to_string(),
-            configuration_schema_version: 1,
-            supported_platforms: vec![
-                "linux".to_string(),
-                "windows".to_string(),
-                "macos".to_string(),
-            ],
-            minimum_tested_cli_version: versions.map(|versions| versions.range.minimum.to_string()),
-            maximum_tested_cli_version: versions
-                .map(|versions| versions.range.maximum_tested.to_string()),
-            update_command: profile.program.update_command.map(str::to_string),
-            install_guide: crate::cli_install::install_guide(profile.family_id),
-            default_executable_candidates: profile
-                .program
-                .executable_candidates
-                .iter()
-                .map(|candidate| (*candidate).to_string())
-                .collect(),
-            implementation_status: ProviderImplementationStatus::Available,
-            maturity: ProviderMaturity::Beta,
-            protocol_name: "acp".to_string(),
-            potential_capabilities: acp_capability_kinds(profile),
-            unavailable_reason: None,
-        }
     }
 
     pub(super) async fn open_connection(
@@ -340,7 +309,10 @@ impl AcpProviderDriver {
         if self.live.is_some() {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                format!("{} session is already running", self.profile.display_name),
+                format!(
+                    "{} session is already running",
+                    self.profile.family.display_name
+                ),
                 true,
             ));
         }
@@ -349,7 +321,7 @@ impl AcpProviderDriver {
                 ChatErrorCode::Conflict,
                 format!(
                     "{} provider instance does not match the session request",
-                    self.profile.display_name
+                    self.profile.family.display_name
                 ),
                 false,
             ));
@@ -381,7 +353,7 @@ impl AcpProviderDriver {
                 ChatErrorCode::Conflict,
                 format!(
                     "{} account context change requires a thread fork",
-                    self.profile.display_name
+                    self.profile.family.display_name
                 ),
                 true,
             ));
@@ -451,8 +423,8 @@ impl AcpProviderDriver {
             self.configuration.instance_id.clone(),
             input.thread_id().clone(),
             local_session_id.clone(),
-            self.profile.family_id,
-            self.profile.display_name,
+            self.profile.family.id,
+            self.profile.family.display_name,
         ));
         let lifecycle = LiveSessionLifecycle::default();
         let terminal_callbacks =
@@ -513,7 +485,7 @@ impl AcpProviderDriver {
                     code: "acp_host_tools_unavailable".to_string(),
                     title: format!(
                         "{} runs without Ganbaru host tools",
-                        self.profile.display_name
+                        self.profile.family.display_name
                     ),
                     detail: Some("The agent did not advertise HTTP MCP servers".to_string()),
                 }),
@@ -523,7 +495,7 @@ impl AcpProviderDriver {
         self.cached_models = Some(ProviderModelCatalog {
             instance_id: self.configuration.instance_id.clone(),
             recommended_model_id: recommended_model_id(
-                self.profile.native_company,
+                self.profile.family.native_company,
                 &started.models,
             ),
             models: started.models,
@@ -591,7 +563,7 @@ impl AcpProviderDriver {
         &mut self,
         session_id: &ProviderSessionId,
     ) -> ChatResult<&mut AcpLiveSession> {
-        let provider_name = self.profile.display_name;
+        let provider_name = self.profile.family.display_name;
         let live = self.live.as_mut().ok_or_else(|| {
             ChatError::driver_unavailable(format!("{provider_name} session is not running"))
         })?;
@@ -648,7 +620,7 @@ pub(super) fn new_session_id_for(
         .as_nanos();
     ProviderSessionId::new(format!(
         "{}-{}-{}-{created}-{}",
-        profile.family_id,
+        profile.family.id,
         instance.as_str(),
         std::process::id(),
         NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed)

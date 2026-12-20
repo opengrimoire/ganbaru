@@ -1,10 +1,14 @@
 //! Any other ACP agent, through the base protocol alone.
 
+use crate::ProviderDriver;
+use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{ACP_STDERR_LIMIT_BYTES, process_environment_for, resolve_executable};
 use crate::acp::profile::*;
-use crate::acp::protocol::{AcpProviderSettings, protocol_error};
+use crate::acp::protocol::{AcpProviderSettings, acp_capability_kinds, protocol_error};
+use crate::family::ProviderFamily;
 use crate::models::*;
 use crate::process::{ProviderProcessConfig, ProviderProcessHandle, spawn_provider_process};
+use crate::runtime_review::RuntimeAllowlist;
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::ACP_DISPLAY_NAME;
 use sha2::{Digest, Sha256};
@@ -13,14 +17,27 @@ use std::path::Path;
 /// An agent the person points at, with no vendor extension, default executable, or version
 /// range. It may load any known configuration and documents none, so every path is covered.
 pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
-    family_id: "acp",
-    display_name: ACP_DISPLAY_NAME,
-    native_company: NativeCompany::None,
-    program: AcpProgram {
+    family: ProviderFamily {
+        id: "acp",
+        display_name: ACP_DISPLAY_NAME,
+        native_company: NativeCompany::None,
+        protocol_name: "acp",
+        maturity: ProviderMaturity::Beta,
         executable_candidates: &[],
         versions: None,
+        capabilities: || acp_capability_kinds(&GENERIC_PROFILE),
+        installer: None,
+        updates: None,
+        changelog: None,
+        default_home: None,
+        runtime_allowlist: RuntimeAllowlist::EMPTY,
+        create_driver: |configuration| {
+            AcpProviderDriver::new(&GENERIC_PROFILE, configuration)
+                .map(|driver| Box::new(driver) as Box<dyn ProviderDriver>)
+        },
+    },
+    program: AcpProgram {
         probe: None,
-        update_command: None,
         prepare_environment: None,
         accepts_api_endpoint: false,
         spawn: spawn_generic_connection_process,

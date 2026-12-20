@@ -1,5 +1,6 @@
 //! Claude provider command operations.
 
+use super::CLAUDE_FAMILY;
 use super::driver::*;
 use super::home::resolve_claude_home;
 use super::instructions::{ClaudeSessionInstructions, check_turn_instructions};
@@ -14,14 +15,14 @@ use crate::{
     DriverFuture, DriverOperationContext, ProviderAuthoritySupport, ProviderDriver,
     ProviderEventSink,
 };
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::Duration;
 
 impl ProviderDriver for ClaudeProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        Self::metadata_read()
+        CLAUDE_FAMILY.metadata()
     }
 
     fn project_configuration_restriction(&self) -> ProjectConfigurationRestriction {
@@ -126,7 +127,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                     self.cached_models = Some(ProviderModelCatalog {
                         instance_id: self.configuration.instance_id.clone(),
                         recommended_model_id: recommended_model_id(
-                            NativeCompany::Anthropic,
+                            CLAUDE_FAMILY.native_company,
                             &snapshot.models,
                         ),
                         models: snapshot.models,
@@ -212,7 +213,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
                 recommended_model_id: recommended_model_id(
-                    NativeCompany::Anthropic,
+                    CLAUDE_FAMILY.native_company,
                     &snapshot.models,
                 ),
                 models: snapshot.models,

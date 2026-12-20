@@ -6,6 +6,7 @@
 //! `update --check`. Cursor updates itself, so it has no check. A release at or above the
 //! family's compatibility ceiling is never offered, because Ganbaru would refuse it.
 
+use crate::family::provider_family;
 use crate::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceId, ProviderUpdateRead,
     ProviderUpdateRunRead,
@@ -34,7 +35,7 @@ const MAX_CLAUDE_SETTINGS_BYTES: u64 = 1024 * 1024;
 
 /// Where a family publishes the version its updater would install.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReleaseSource {
+pub(crate) enum ReleaseSource {
     /// Claude's channel file, chosen by `autoUpdatesChannel` in the user settings.
     ClaudeChannel,
     /// The `latest` tag of an npm package.
@@ -43,27 +44,33 @@ enum ReleaseSource {
     GrokSelfCheck,
 }
 
+/// How a family updates its CLI.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CliUpdates {
+    /// The CLI's own update command.
+    pub command: &'static str,
+    pub pin: VersionPin,
+    /// Where the newest release is read; `None` for a CLI that updates itself.
+    pub releases: Option<ReleaseSource>,
+}
+
+/// How an update command names the version to install.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum VersionPin {
+    /// It takes none and installs the newest.
+    None,
+    /// As its last argument.
+    Positional,
+    /// As `--version <version>`.
+    VersionOption,
+}
+
 fn release_source(family_id: &str) -> Option<ReleaseSource> {
-    match family_id {
-        "claude" => Some(ReleaseSource::ClaudeChannel),
-        "codex" => Some(ReleaseSource::Npm("@openai%2Fcodex")),
-        "opencode" => Some(ReleaseSource::Npm("opencode-ai")),
-        "grok" => Some(ReleaseSource::GrokSelfCheck),
-        _ => None,
-    }
+    provider_family(family_id)?.updates?.releases
 }
 
 fn compatibility(family_id: &str) -> Option<&'static ProviderCompatibilityRange> {
-    match family_id {
-        "claude" => Some(&crate::claude::CLAUDE_COMPATIBILITY),
-        "codex" => Some(&crate::codex::CODEX_COMPATIBILITY),
-        "opencode" => Some(&crate::opencode::OPENCODE_COMPATIBILITY),
-        family_id => crate::acp::acp_profile(family_id)?
-            .program
-            .versions
-            .as_ref()
-            .map(|versions| &versions.range),
-    }
+    provider_family(family_id)?.compatibility()
 }
 
 /// Newest versions already read during one round of checks, so several instances of a
@@ -251,10 +258,15 @@ fn pinned_update_arguments(
     mut arguments: Vec<String>,
     target: &str,
 ) -> Vec<String> {
-    match family_id {
-        "opencode" => arguments.push(target.to_string()),
-        "grok" => arguments.extend(["--version".to_string(), target.to_string()]),
-        _ => {}
+    let pin = provider_family(family_id)
+        .and_then(|family| family.updates)
+        .map_or(VersionPin::None, |updates| updates.pin);
+    match pin {
+        VersionPin::Positional => arguments.push(target.to_string()),
+        VersionPin::VersionOption => {
+            arguments.extend(["--version".to_string(), target.to_string()])
+        }
+        VersionPin::None => {}
     }
     arguments
 }

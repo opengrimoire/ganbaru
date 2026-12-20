@@ -29,7 +29,7 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl ProviderDriver for AcpProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        Self::metadata_for(self.profile)
+        self.profile.family.metadata()
     }
 
     fn project_configuration_paths(&self) -> &'static [ProviderConfigurationPath] {
@@ -41,7 +41,7 @@ impl ProviderDriver for AcpProviderDriver {
     }
 
     fn cli_command(&self, arguments: &[&str]) -> ChatResult<crate::ProviderCliCommand> {
-        if self.profile.program.update_command.is_none() {
+        if self.profile.family.updates.is_none() {
             return Err(ChatError::unsupported(
                 "Generic ACP agents run no maintenance commands",
             ));
@@ -123,7 +123,7 @@ impl ProviderDriver for AcpProviderDriver {
                 .await
                 .and_then(|(initialize, about)| {
                     select_auth_method(
-                        self.profile.display_name,
+                        self.profile.family.display_name,
                         self.auth_preference(),
                         &initialize,
                     )?;
@@ -198,7 +198,7 @@ impl ProviderDriver for AcpProviderDriver {
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
                 recommended_model_id: recommended_model_id(
-                    self.profile.native_company,
+                    self.profile.family.native_company,
                     &started.models,
                 ),
                 models: started.models,
@@ -222,7 +222,7 @@ impl ProviderDriver for AcpProviderDriver {
                     ChatErrorCode::Conflict,
                     format!(
                         "{} provider instance does not match continuation request",
-                        self.profile.display_name
+                        self.profile.family.display_name
                     ),
                     false,
                 ));
@@ -266,7 +266,7 @@ impl ProviderDriver for AcpProviderDriver {
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
         Box::pin(async move {
             let profile = self.profile;
-            let provider_name = profile.display_name;
+            let provider_name = profile.family.display_name;
             let (delivered, workspace) = {
                 let live = self.live_mut(&request.session_id)?;
                 let delivered = *live
@@ -333,7 +333,7 @@ impl ProviderDriver for AcpProviderDriver {
             *live.setup.lock().map_err(|_| driver_state_error())? = setup.clone();
             let provider_turn_id = ProviderTurnId::new(format!(
                 "{}-{}",
-                profile.family_id,
+                profile.family.id,
                 request.turn_id.as_str()
             ))
             .map_err(|_| protocol_error("turn ID"))?;
@@ -493,7 +493,7 @@ impl ProviderDriver for AcpProviderDriver {
         _request: SteerTurnRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
-        let provider_name = self.profile.display_name;
+        let provider_name = self.profile.family.display_name;
         Box::pin(async move {
             Err(ChatError::unsupported(format!(
                 "{provider_name} steering is not declared"
@@ -507,7 +507,7 @@ impl ProviderDriver for AcpProviderDriver {
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.profile.display_name;
+            let provider_name = self.profile.family.display_name;
             let live = self.live_mut(&request.session_id)?;
             let provider_thread_id = {
                 let state = live.route.lock().map_err(|_| driver_state_error())?;
@@ -547,7 +547,7 @@ impl ProviderDriver for AcpProviderDriver {
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.profile.display_name;
+            let provider_name = self.profile.family.display_name;
             let live = self.live_mut(&request.session_id)?;
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
             if let PendingAcpRequestKind::Terminal { request: terminal } = &pending.kind {
@@ -647,7 +647,7 @@ impl ProviderDriver for AcpProviderDriver {
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.profile.display_name;
+            let provider_name = self.profile.family.display_name;
             let live = self.live_mut(&request.session_id)?;
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
             if !matches!(
@@ -704,7 +704,7 @@ impl ProviderDriver for AcpProviderDriver {
         _request: RollbackRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
-        let provider_name = self.profile.display_name;
+        let provider_name = self.profile.family.display_name;
         Box::pin(async move {
             Err(ChatError::unsupported(format!(
                 "{provider_name} rollback is not supported"
@@ -717,7 +717,7 @@ impl ProviderDriver for AcpProviderDriver {
         _request: ReadHistoryRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, ProviderHistoryPage> {
-        let provider_name = self.profile.display_name;
+        let provider_name = self.profile.family.display_name;
         Box::pin(async move {
             Err(ChatError::unsupported(format!(
                 "{provider_name} ACP replays history only during session loading"
@@ -731,7 +731,7 @@ impl ProviderDriver for AcpProviderDriver {
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.profile.display_name;
+            let provider_name = self.profile.family.display_name;
             let Some(mut live) = self.live.take() else {
                 return Ok(operation_receipt(
                     &context.operation_id,
@@ -853,7 +853,7 @@ pub(super) async fn build_prompt(
     workspace: &Path,
     delivered: Option<InstructionsDigest>,
 ) -> ChatResult<AcpPrompt> {
-    let provider_name = profile.display_name;
+    let provider_name = profile.family.display_name;
     if request.prompt.len() > MAX_PROMPT_BYTES || request.prompt.contains('\0') {
         return Err(ChatError::validation(
             "prompt",
@@ -977,7 +977,7 @@ async fn image_content(
     attachment: &PromptAttachmentReference,
     profile: &AcpProfile,
 ) -> ChatResult<Value> {
-    let provider_name = profile.display_name;
+    let provider_name = profile.family.display_name;
     let path = attachment.local_path.as_deref().ok_or_else(|| {
         ChatError::validation(
             "attachments",
@@ -1103,7 +1103,7 @@ fn probe_state(code: ChatErrorCode) -> ProbeState {
 /// The probe detail of a failure; the authentication refusal of an agent whose method the person
 /// configures keeps the advertised method names.
 fn probe_detail(profile: &AcpProfile, error: &ChatError) -> String {
-    let provider_name = profile.display_name;
+    let provider_name = profile.family.display_name;
     match error.code {
         ChatErrorCode::AuthenticationRequired if profile.sign_in == AcpSignIn::Configured => {
             error.message.clone()

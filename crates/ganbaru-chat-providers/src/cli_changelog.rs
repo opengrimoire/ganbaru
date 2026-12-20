@@ -5,45 +5,17 @@
 //! changelog for its CLI has no link. Every address here is also listed in the opener
 //! allowlist of the desktop capability, which only opens the exact pages and patterns it names.
 
+use crate::family::provider_family;
+
 /// Where a family's release notes live.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Changelog {
+pub(crate) enum Changelog {
     /// One page with an anchor per release, named by the version with its dots as dashes.
     DashedAnchor { page: &'static str },
     /// One page per release, at `prefix` followed by the version.
     PerRelease { prefix: &'static str },
     /// One page for every release, with no stable address per version.
     Page { page: &'static str },
-}
-
-/// Claude Code's changelog, whose headings carry ids such as `2-1-337`.
-const CLAUDE: Changelog = Changelog::DashedAnchor {
-    page: "https://code.claude.com/docs/en/changelog",
-};
-/// Codex CLI publishes the notes of each release on its GitHub release, tagged `rust-v<version>`.
-const CODEX: Changelog = Changelog::PerRelease {
-    prefix: "https://github.com/openai/codex/releases/tag/rust-v",
-};
-/// OpenCode publishes the notes of each release on its GitHub release, tagged `v<version>`.
-const OPENCODE: Changelog = Changelog::PerRelease {
-    prefix: "https://github.com/anomalyco/opencode/releases/tag/v",
-};
-/// Grok Build's changelog, which has no anchor per release.
-const GROK: Changelog = Changelog::Page {
-    page: "https://x.ai/changelog/build",
-};
-
-/// The changelog of `family_id`, or `None` when its provider publishes none for the CLI.
-/// Cursor's CLI changelog address now leads to another product's documentation, so it has
-/// none, as has a generic ACP agent.
-fn changelog(family_id: &str) -> Option<Changelog> {
-    match family_id {
-        "claude" => Some(CLAUDE),
-        "codex" => Some(CODEX),
-        "opencode" => Some(OPENCODE),
-        "grok" => Some(GROK),
-        _ => None,
-    }
 }
 
 /// The address of the notes for `version` of `family_id`'s CLI, or of its changelog page when
@@ -56,7 +28,7 @@ pub(crate) fn changelog_url(family_id: &str, version: &str) -> Option<String> {
         && version.chars().all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '+')
         });
-    match changelog(family_id)? {
+    match provider_family(family_id)?.changelog? {
         Changelog::DashedAnchor { page } if plain => {
             Some(format!("{page}#{}", version.replace('.', "-")))
         }
@@ -113,5 +85,24 @@ mod tests {
             changelog_url("claude", "2.1.0#top").as_deref(),
             Some("https://code.claude.com/docs/en/changelog")
         );
+    }
+
+    #[test]
+    fn the_desktop_opener_allows_every_changelog_address() {
+        let capability = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../apps/client/src-tauri/capabilities/desktop.json");
+        let capability = std::fs::read_to_string(capability).expect("desktop capability");
+        for changelog in crate::family::PROVIDER_FAMILIES
+            .into_iter()
+            .filter_map(|family| family.changelog)
+        {
+            let pattern = match changelog {
+                Changelog::DashedAnchor { page } => format!("{page}#*"),
+                Changelog::PerRelease { prefix } => format!("{prefix}*"),
+                Changelog::Page { page } => page.to_string(),
+            };
+            let entry = format!("\"url\": \"{pattern}\"");
+            assert!(capability.contains(&entry), "{pattern}");
+        }
     }
 }

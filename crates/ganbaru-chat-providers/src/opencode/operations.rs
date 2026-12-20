@@ -1,5 +1,6 @@
 //! OpenCode implementation of the provider-neutral driver operations.
 
+use super::OPENCODE_FAMILY;
 use super::cli::{OPENCODE_COMPATIBILITY, OpenCodeVersion, agent_minimum_version};
 use super::driver::*;
 use super::permissions::{
@@ -14,12 +15,12 @@ use crate::{
     DriverFuture, DriverOperationContext, ProviderAuthoritySupport, ProviderDriver,
     ProviderEventSink,
 };
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use std::sync::Arc;
 
 impl ProviderDriver for OpenCodeProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        Self::metadata_read()
+        OPENCODE_FAMILY.metadata()
     }
 
     /// Covered paths OpenCode loads, from opencode.ai/docs (`config`, `plugins`, `skills`):
@@ -131,7 +132,7 @@ impl ProviderDriver for OpenCodeProviderDriver {
                     self.cached_models = Some(ProviderModelCatalog {
                         instance_id: self.configuration.instance_id.clone(),
                         recommended_model_id: recommended_model_id(
-                            NativeCompany::None,
+                            OPENCODE_FAMILY.native_company,
                             &snapshot.models,
                         ),
                         models: snapshot.models,
@@ -196,7 +197,10 @@ impl ProviderDriver for OpenCodeProviderDriver {
             self.cached_commands = snapshot.commands.clone();
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
-                recommended_model_id: recommended_model_id(NativeCompany::None, &snapshot.models),
+                recommended_model_id: recommended_model_id(
+                    OPENCODE_FAMILY.native_company,
+                    &snapshot.models,
+                ),
                 models: snapshot.models,
                 source: ModelCatalogSource::Provider,
                 discovered_at: now_utc()?,

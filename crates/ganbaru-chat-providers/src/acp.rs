@@ -18,7 +18,9 @@ pub(crate) mod replay;
 #[cfg(test)]
 mod tests;
 
-pub use driver::AcpProviderDriver;
 pub(crate) use families::acp_profile;
+pub(crate) use families::cursor::CURSOR_PROFILE;
+pub(crate) use families::generic::GENERIC_PROFILE;
+pub(crate) use families::grok::GROK_PROFILE;
 #[cfg(test)]
 pub(crate) use profile::AcpProfile;

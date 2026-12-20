@@ -72,7 +72,7 @@ pub async fn initialize_provider_session(
         context,
     } = initialization;
     let client = connection.client();
-    let provider_name = profile.display_name;
+    let provider_name = profile.family.display_name;
     let initialize = negotiate_initialize(profile, &client, offers_terminal, context).await?;
     if let Some(method) = select_auth_method(provider_name, auth, &initialize)? {
         client
@@ -160,7 +160,7 @@ pub async fn negotiate_initialize(
     terminal: bool,
     context: &DriverOperationContext,
 ) -> ChatResult<AcpInitializeResponse> {
-    let provider_name = profile.display_name;
+    let provider_name = profile.family.display_name;
     let filesystem = FileSystemCapabilities::new()
         .read_text_file(true)
         .write_text_file(true);
@@ -311,7 +311,7 @@ pub async fn apply_provider_configuration(
     requested: AcpRequestedConfiguration<'_>,
     context: &DriverOperationContext,
 ) -> ChatResult<()> {
-    let provider_name = profile.display_name;
+    let provider_name = profile.family.display_name;
     if let AcpModels::Session { .. } = profile.session.models {
         if !requested.model_options.is_empty() {
             return Err(ChatError::validation(

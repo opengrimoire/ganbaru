@@ -5,6 +5,7 @@
 //! this device. Per-family allowlists decide which values apply without asking; they never limit
 //! what the user may configure.
 
+use crate::family::provider_family;
 use crate::models::ProviderInstanceConfig;
 use ganbaru_chat_contracts::secret_names::is_secret_like_environment_name;
 use serde_json::Value;
@@ -72,88 +73,29 @@ pub struct RuntimeReviewItem {
     pub shared_program: bool,
 }
 
-struct FamilyAllowlist {
-    silent_environment: &'static [&'static str],
-    silent_inherited: &'static [&'static str],
-    flags: &'static [&'static str],
-    valued_options: &'static [&'static str],
-    codex_config_keys: &'static [&'static str],
+/// The runtime values of one family that apply without a confirmation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RuntimeAllowlist {
+    /// Variables that apply with any value.
+    pub silent_environment: &'static [&'static str],
+    /// Secret variables that apply when they are inherited from this device.
+    pub silent_inherited: &'static [&'static str],
+    /// Launch flags without a value.
+    pub flags: &'static [&'static str],
+    /// Launch options that take a value.
+    pub valued_options: &'static [&'static str],
+    /// Keys that the Codex `--config` option may set.
+    pub codex_config_keys: &'static [&'static str],
 }
 
-const EMPTY_ALLOWLIST: FamilyAllowlist = FamilyAllowlist {
-    silent_environment: &[],
-    silent_inherited: &[],
-    flags: &[],
-    valued_options: &[],
-    codex_config_keys: &[],
-};
-
-fn family_allowlist(family_id: &str) -> FamilyAllowlist {
-    match family_id {
-        "claude" => FamilyAllowlist {
-            silent_environment: &[
-                "API_TIMEOUT_MS",
-                "BASH_DEFAULT_TIMEOUT_MS",
-                "BASH_MAX_OUTPUT_LENGTH",
-                "BASH_MAX_TIMEOUT_MS",
-                "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
-                "CLAUDE_CODE_DISABLE_1M_CONTEXT",
-                "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING",
-                "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-                "CLAUDE_CODE_DISABLE_THINKING",
-                "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
-                "DISABLE_AUTOUPDATER",
-                "DISABLE_ERROR_REPORTING",
-                "DISABLE_TELEMETRY",
-                "MAX_THINKING_TOKENS",
-                "MCP_TIMEOUT",
-                "MCP_TOOL_TIMEOUT",
-            ],
-            silent_inherited: &["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
-            flags: &[],
-            valued_options: &["--fallback-model"],
-            codex_config_keys: &[],
-        },
-        "codex" => FamilyAllowlist {
-            silent_environment: &[],
-            silent_inherited: &["CODEX_API_KEY", "OPENAI_API_KEY"],
-            flags: &["--strict-config"],
-            valued_options: &[],
-            codex_config_keys: &[
-                "hide_agent_reasoning",
-                "model_reasoning_summary",
-                "model_verbosity",
-                "show_raw_agent_reasoning",
-            ],
-        },
-        "cursor" => FamilyAllowlist {
-            silent_inherited: &["CURSOR_API_KEY"],
-            ..EMPTY_ALLOWLIST
-        },
-        "grok" => FamilyAllowlist {
-            silent_inherited: &["GROK_API_KEY", "XAI_API_KEY"],
-            ..EMPTY_ALLOWLIST
-        },
-        "opencode" => FamilyAllowlist {
-            silent_environment: &[],
-            silent_inherited: &[
-                "ANTHROPIC_API_KEY",
-                "DEEPSEEK_API_KEY",
-                "GEMINI_API_KEY",
-                "GOOGLE_GENERATIVE_AI_API_KEY",
-                "GROQ_API_KEY",
-                "MISTRAL_API_KEY",
-                "OPENAI_API_KEY",
-                "OPENROUTER_API_KEY",
-                "XAI_API_KEY",
-            ],
-            flags: &["--print-logs"],
-            valued_options: &["--log-level"],
-            codex_config_keys: &[],
-        },
-        _ => EMPTY_ALLOWLIST,
-    }
+impl RuntimeAllowlist {
+    pub const EMPTY: Self = Self {
+        silent_environment: &[],
+        silent_inherited: &[],
+        flags: &[],
+        valued_options: &[],
+        codex_config_keys: &[],
+    };
 }
 
 /// Portable runtime values of `configuration` that need device confirmation, in stable order.
@@ -164,7 +106,8 @@ pub fn portable_runtime_review_items(
     configuration: &ProviderInstanceConfig,
 ) -> Vec<RuntimeReviewItem> {
     let family = configuration.family_id.as_str();
-    let allowlist = family_allowlist(family);
+    let allowlist =
+        provider_family(family).map_or(RuntimeAllowlist::EMPTY, |family| family.runtime_allowlist);
     let mut items = Vec::new();
     if !launch_arguments_are_silent(&configuration.launch_arguments, &allowlist) {
         let label = format!(
@@ -233,14 +176,8 @@ pub fn device_path_review_item(
 
 /// Whether `executable` is a bare default command name the family resolves through `PATH`.
 pub fn is_default_executable(family_id: &str, executable: &str) -> bool {
-    crate::registry::PROVIDER_METADATA
-        .iter()
-        .find(|metadata| metadata.family_id == family_id)
-        .is_some_and(|metadata| {
-            metadata
-                .default_executable_candidates
-                .contains(&executable.trim())
-        })
+    provider_family(family_id)
+        .is_some_and(|family| family.executable_candidates.contains(&executable.trim()))
 }
 
 /// Device-local provider paths that a picker or confirmation must vouch for.
@@ -292,7 +229,7 @@ fn bounded_label(label: &str) -> String {
     truncated
 }
 
-fn launch_arguments_are_silent(arguments: &[String], allowlist: &FamilyAllowlist) -> bool {
+fn launch_arguments_are_silent(arguments: &[String], allowlist: &RuntimeAllowlist) -> bool {
     let mut index = 0;
     while index < arguments.len() {
         let argument = arguments[index].as_str();
@@ -318,7 +255,7 @@ fn launch_arguments_are_silent(arguments: &[String], allowlist: &FamilyAllowlist
     true
 }
 
-fn silent_option_value(name: &str, value: &str, allowlist: &FamilyAllowlist) -> bool {
+fn silent_option_value(name: &str, value: &str, allowlist: &RuntimeAllowlist) -> bool {
     if allowlist.valued_options.contains(&name) {
         return !value.is_empty();
     }
@@ -330,7 +267,7 @@ fn silent_option_value(name: &str, value: &str, allowlist: &FamilyAllowlist) -> 
     false
 }
 
-fn environment_is_silent(name: &str, value: &str, allowlist: &FamilyAllowlist) -> bool {
+fn environment_is_silent(name: &str, value: &str, allowlist: &RuntimeAllowlist) -> bool {
     if let Some(inherited) = value.strip_prefix("inherit:") {
         return inherited == name
             && (allowlist.silent_inherited.contains(&name)

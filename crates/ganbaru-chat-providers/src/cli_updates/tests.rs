@@ -146,7 +146,8 @@ fn updates_pin_the_checked_release_where_the_cli_takes_one() {
 
 #[test]
 fn an_update_request_takes_only_an_offered_plain_version() {
-    let ceiling = crate::claude::CLAUDE_COMPATIBILITY
+    let ceiling = compatibility("claude")
+        .unwrap()
         .ceiling_exclusive
         .expect("Claude has a ceiling");
     assert!(takes_target("claude", "2.1.170", "2.1.171"));

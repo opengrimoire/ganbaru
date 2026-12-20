@@ -1,39 +1,17 @@
 //! The provider home a configuration signs in with on this device, so two configurations that
 //! share one account can be told apart from two that only differ in how they name it.
 
+use crate::family::provider_family;
 use ganbaru_chat_contracts::models::ProviderInstanceConfig;
 use std::path::PathBuf;
 
 /// Where a family keeps its sign-in when a configuration names no home: the variable the provider
 /// reads first, then the folder under the user's home.
-struct DefaultHome {
-    family_id: &'static str,
-    variable: &'static str,
-    folder: &'static [&'static str],
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DefaultHome {
+    pub variable: &'static str,
+    pub folder: &'static [&'static str],
 }
-
-const DEFAULT_HOMES: &[DefaultHome] = &[
-    DefaultHome {
-        family_id: "claude",
-        variable: "CLAUDE_CONFIG_DIR",
-        folder: &[".claude"],
-    },
-    DefaultHome {
-        family_id: "codex",
-        variable: "CODEX_HOME",
-        folder: &[".codex"],
-    },
-    DefaultHome {
-        family_id: "grok",
-        variable: "GROK_HOME",
-        folder: &[".grok"],
-    },
-    DefaultHome {
-        family_id: "opencode",
-        variable: "OPENCODE_CONFIG_DIR",
-        folder: &[".config", "opencode"],
-    },
-];
 
 /// The canonical home `configuration` launches with: the configured home, or the family's
 /// default when it names none. A folder that does not exist yet keeps its absolute spelling, and
@@ -50,9 +28,7 @@ pub fn provider_home_identity(configuration: &ProviderInstanceConfig) -> Option<
 }
 
 fn default_home(family_id: &str) -> Option<PathBuf> {
-    let default = DEFAULT_HOMES
-        .iter()
-        .find(|entry| entry.family_id == family_id)?;
+    let default = provider_family(family_id)?.default_home?;
     if let Some(value) = std::env::var_os(default.variable).filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));
     }

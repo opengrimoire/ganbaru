@@ -18,6 +18,7 @@ pub mod cli_updates;
 mod codex;
 mod confinement;
 mod driver;
+mod family;
 mod home_identity;
 mod host_path;
 mod live_session;

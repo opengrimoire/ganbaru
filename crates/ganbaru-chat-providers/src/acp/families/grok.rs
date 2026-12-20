@@ -2,6 +2,8 @@
 
 pub(in crate::acp) mod confinement;
 
+use crate::ProviderDriver;
+use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{
     ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
     process_environment_for, resolve_executable,
@@ -10,15 +12,21 @@ use crate::acp::interactions::{ParsedQuestion, is_valid_display_text, text};
 use crate::acp::profile::*;
 use crate::acp::protocol::{
     AcpModelInfo, AcpModelState, AcpProviderSettings, AcpSessionSetup, MAX_PROTOCOL_TEXT_BYTES,
-    bounded_text, is_valid_identifier, object, protocol_error,
+    acp_capability_kinds, bounded_text, is_valid_identifier, object, protocol_error,
 };
+use crate::cli_changelog::Changelog;
+use crate::cli_install::{Installer, WindowsRoot};
+use crate::cli_updates::{CliUpdates, ReleaseSource, VersionPin};
 use crate::events::*;
+use crate::family::{ProviderFamily, SupportedVersions};
+use crate::home_identity::DefaultHome;
 use crate::models::*;
 use crate::process::{
     BoundedCommand, BoundedCommandFailure, ProviderProcessConfig, run_bounded_command,
     spawn_provider_process,
 };
 use crate::registry::{CoreVersion, admit_version, admits_sessions, version_refusal};
+use crate::runtime_review::RuntimeAllowlist;
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::GROK_DISPLAY_NAME;
 use serde_json::{Map, Value, json};
@@ -38,17 +46,52 @@ pub const GROK_COMPATIBILITY: crate::registry::ProviderCompatibilityRange =
 
 /// Grok Build, through ACP with Grok's question and prompt completion extensions.
 pub static GROK_PROFILE: AcpProfile = AcpProfile {
-    family_id: "grok",
-    display_name: GROK_DISPLAY_NAME,
-    native_company: NativeCompany::Xai,
-    program: AcpProgram {
+    family: ProviderFamily {
+        id: "grok",
+        display_name: GROK_DISPLAY_NAME,
+        native_company: NativeCompany::Xai,
+        protocol_name: "acp",
+        maturity: ProviderMaturity::Beta,
         executable_candidates: &["grok"],
-        versions: Some(AcpVersions {
-            range: GROK_COMPATIBILITY,
-            admit: admit_version::<CoreVersion>,
+        versions: Some(SupportedVersions::new::<CoreVersion>(GROK_COMPATIBILITY)),
+        capabilities: || acp_capability_kinds(&GROK_PROFILE),
+        installer: Some(Installer {
+            unix: "curl -fsSL https://x.ai/cli/install.sh | bash",
+            windows: "irm https://x.ai/cli/install.ps1 | iex",
+            sign_in: "grok login",
+            unix_sign_in_after_install: "grok login",
+            windows_sign_in_after_install: "grok login",
+            docs_url: "https://docs.x.ai/build/overview",
+            windows_requirement: None,
+            // The program lives in `.grok/bin`, linked from `.local/bin` only when that is on
+            // `PATH`.
+            unix_directories: &[&[".grok", "bin"], &[".local", "bin"]],
+            windows_directories: &[(WindowsRoot::Home, &[".grok", "bin"])],
         }),
+        updates: Some(CliUpdates {
+            command: "grok update",
+            pin: VersionPin::VersionOption,
+            releases: Some(ReleaseSource::GrokSelfCheck),
+        }),
+        // The page has no anchor per release.
+        changelog: Some(Changelog::Page {
+            page: "https://x.ai/changelog/build",
+        }),
+        default_home: Some(DefaultHome {
+            variable: "GROK_HOME",
+            folder: &[".grok"],
+        }),
+        runtime_allowlist: RuntimeAllowlist {
+            silent_inherited: &["GROK_API_KEY", "XAI_API_KEY"],
+            ..RuntimeAllowlist::EMPTY
+        },
+        create_driver: |configuration| {
+            AcpProviderDriver::new(&GROK_PROFILE, configuration)
+                .map(|driver| Box::new(driver) as Box<dyn ProviderDriver>)
+        },
+    },
+    program: AcpProgram {
         probe: Some(probe_supported_about),
-        update_command: Some("grok update"),
         prepare_environment: Some(insert_grok_home),
         accepts_api_endpoint: false,
         spawn: spawn_grok_connection_process,

@@ -2,21 +2,28 @@
 
 pub(in crate::acp) mod confinement;
 
+use crate::ProviderDriver;
+use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{
     ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
     executable_missing_error, process_environment_for, resolve_executable,
 };
 use crate::acp::profile::*;
+use crate::acp::protocol::acp_capability_kinds;
 use crate::acp::protocol::{
     AcpConfigOption, AcpProviderSettings, MAX_MODELS, is_valid_identifier,
     model_option_definitions, protocol_error, validate_config_options,
 };
+use crate::cli_install::{Installer, WindowsRoot};
+use crate::cli_updates::{CliUpdates, VersionPin};
+use crate::family::{ProviderFamily, SupportedVersions};
 use crate::models::*;
 use crate::process::{
     BoundedCommand, BoundedCommandFailure, ProviderProcessConfig, run_bounded_command,
     spawn_provider_process,
 };
 use crate::registry::{VersionOrder, admit_version, version_refusal};
+use crate::runtime_review::RuntimeAllowlist;
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::CURSOR_DISPLAY_NAME;
 use serde::Deserialize;
@@ -137,17 +144,49 @@ pub fn process_environment(
 
 /// Cursor Agent, through ACP with Cursor's question, plan, todo, and model list extensions.
 pub static CURSOR_PROFILE: AcpProfile = AcpProfile {
-    family_id: "cursor",
-    display_name: CURSOR_DISPLAY_NAME,
-    native_company: NativeCompany::None,
-    program: AcpProgram {
+    family: ProviderFamily {
+        id: "cursor",
+        display_name: CURSOR_DISPLAY_NAME,
+        native_company: NativeCompany::None,
+        protocol_name: "acp",
+        maturity: ProviderMaturity::Beta,
         executable_candidates: &["cursor-agent", "agent"],
-        versions: Some(AcpVersions {
-            range: CURSOR_COMPATIBILITY,
-            admit: admit_version::<CursorVersion>,
+        versions: Some(SupportedVersions::new::<CursorVersion>(
+            CURSOR_COMPATIBILITY,
+        )),
+        capabilities: || acp_capability_kinds(&CURSOR_PROFILE),
+        installer: Some(Installer {
+            unix: "curl https://cursor.com/install -fsS | bash",
+            windows: "irm 'https://cursor.com/install?win32=true' | iex",
+            sign_in: "cursor-agent login",
+            // The Linux and macOS installer only prints how to add its folder to `PATH`.
+            unix_sign_in_after_install: "~/.local/bin/cursor-agent login",
+            windows_sign_in_after_install: "cursor-agent login",
+            docs_url: "https://cursor.com/docs/cli/installation",
+            windows_requirement: None,
+            unix_directories: &[&[".local", "bin"]],
+            windows_directories: &[(WindowsRoot::LocalAppData, &["cursor-agent"])],
         }),
+        // The CLI updates itself, so there is no release to check for.
+        updates: Some(CliUpdates {
+            command: "cursor-agent update",
+            pin: VersionPin::None,
+            releases: None,
+        }),
+        // The CLI changelog address leads to another product's documentation.
+        changelog: None,
+        default_home: None,
+        runtime_allowlist: RuntimeAllowlist {
+            silent_inherited: &["CURSOR_API_KEY"],
+            ..RuntimeAllowlist::EMPTY
+        },
+        create_driver: |configuration| {
+            AcpProviderDriver::new(&CURSOR_PROFILE, configuration)
+                .map(|driver| Box::new(driver) as Box<dyn ProviderDriver>)
+        },
+    },
+    program: AcpProgram {
         probe: Some(probe_supported_about),
-        update_command: Some("cursor-agent update"),
         prepare_environment: None,
         accepts_api_endpoint: true,
         spawn: spawn_connection_process,

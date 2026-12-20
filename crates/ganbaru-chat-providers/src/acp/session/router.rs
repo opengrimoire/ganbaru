@@ -59,7 +59,7 @@ async fn route_inbound(mut resources: AcpRouterResources) {
             });
         leading.extend(warning);
     }
-    let provider_name = resources.profile.display_name;
+    let provider_name = resources.profile.family.display_name;
     fail_session(
         &resources,
         ChatError::new(
@@ -187,7 +187,7 @@ async fn handle_notification(
                     source_type: format!("acp/notification/{method}"),
                     summary: format!(
                         "{} emitted an unsupported ACP notification",
-                        resources.profile.display_name
+                        resources.profile.family.display_name
                     ),
                     safe_payload: Some(safe_shape(&params)),
                 }),
@@ -329,7 +329,7 @@ async fn reject_request(
                 source_type: format!("acp/request/{method}"),
                 summary: format!(
                     "{} requested an unsupported ACP extension",
-                    resources.profile.display_name
+                    resources.profile.family.display_name
                 ),
                 safe_payload: Some(safe_shape(&params)),
             }),

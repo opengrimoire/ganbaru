@@ -40,7 +40,7 @@ pub fn process_environment_for(
                 "environment",
                 format!(
                     "{} environment contains a prohibited entry",
-                    profile.display_name
+                    profile.family.display_name
                 ),
             ));
         }

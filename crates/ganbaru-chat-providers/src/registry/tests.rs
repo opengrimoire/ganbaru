@@ -131,21 +131,6 @@ fn the_generic_acp_family_is_listed_and_creates_its_driver() {
     );
     assert!(listed.default_executable_candidates.is_empty());
     assert_eq!(listed.minimum_tested_cli_version, None);
-    let definition = PROVIDER_METADATA
-        .iter()
-        .find(|metadata| metadata.family_id == "acp")
-        .unwrap();
-    assert_eq!(
-        listed.potential_capabilities.len(),
-        definition.potential_capabilities.len()
-    );
-    for capability in definition.potential_capabilities {
-        assert!(
-            listed.potential_capabilities.contains(capability),
-            "{capability:?}"
-        );
-    }
-
     let configuration: ProviderInstanceConfig = serde_json::from_value(serde_json::json!({
         "schemaVersion": 1,
         "instanceId": "acp-instance-1",

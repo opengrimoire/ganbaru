@@ -17,5 +17,5 @@ pub(crate) static ACP_PROFILES: [&AcpProfile; 3] = [
 pub(crate) fn acp_profile(family_id: &str) -> Option<&'static AcpProfile> {
     ACP_PROFILES
         .into_iter()
-        .find(|profile| profile.family_id == family_id)
+        .find(|profile| profile.family.id == family_id)
 }

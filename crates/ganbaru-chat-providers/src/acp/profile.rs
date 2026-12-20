@@ -6,10 +6,9 @@
 use super::confinement::AcpFolderAccess;
 use super::executable::AcpProviderAbout;
 use super::protocol::{AcpProviderSettings, AcpSessionSetup};
+use crate::family::ProviderFamily;
 use crate::models::*;
 use crate::process::ProviderProcessHandle;
-use crate::registry::ProviderCompatibilityRange;
-use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_sandbox::SandboxHelper;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -18,10 +17,7 @@ use std::pin::Pin;
 
 /// The facts and hooks of one ACP agent family.
 pub struct AcpProfile {
-    pub family_id: &'static str,
-    pub display_name: &'static str,
-    /// The company whose models this agent runs natively, which its recommended model prefers.
-    pub native_company: NativeCompany,
+    pub family: ProviderFamily,
     pub program: AcpProgram,
     pub sign_in: AcpSignIn,
     pub session: AcpSessionTraits,
@@ -31,17 +27,11 @@ pub struct AcpProfile {
     pub confinement: Option<AcpConfinement>,
 }
 
-/// How a family's program is found, checked, and started.
+/// How a family's program is checked and started.
 pub struct AcpProgram {
-    /// Command names tried in order; empty when the person names the program.
-    pub executable_candidates: &'static [&'static str],
-    /// The supported versions; `None` for agents with no known version scheme.
-    pub versions: Option<AcpVersions>,
     /// Reads the version from the program before it starts over ACP. Without it the version
     /// comes from the `agentInfo` of `initialize`.
     pub probe: Option<AcpProbe>,
-    /// The command that updates the CLI; `None` when the person names the program.
-    pub update_command: Option<&'static str>,
     /// Adds what the family's launch needs to the process environment.
     pub prepare_environment: Option<AcpEnvironmentPreparation>,
     /// Whether the configuration may name another service address.
@@ -63,12 +53,6 @@ pub type AcpContinuationGroup = fn(
     &AcpProviderSettings,
     Option<&str>,
 ) -> ChatResult<ContinuationGroupId>;
-
-/// A supported version range with the parser that reads it.
-pub struct AcpVersions {
-    pub range: ProviderCompatibilityRange,
-    pub admit: fn(&ProviderCompatibilityRange, &str) -> ChatResult<ProviderVersionAdmission>,
-}
 
 /// Which advertised `authMethods` entry a session uses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,7 +187,7 @@ impl AcpProfile {
 
     /// Where `version` falls in the supported range; `None` without a range.
     pub fn admit_version(&self, version: &str) -> ChatResult<Option<ProviderVersionAdmission>> {
-        self.program
+        self.family
             .versions
             .as_ref()
             .map(|versions| (versions.admit)(&versions.range, version))

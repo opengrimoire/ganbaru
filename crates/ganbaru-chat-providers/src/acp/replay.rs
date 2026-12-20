@@ -59,7 +59,7 @@ fn replay_configuration(
     profile: &'static AcpProfile,
     setup: &ReplaySetup<'_>,
 ) -> ProviderInstanceConfig {
-    let mut configuration = match profile.family_id {
+    let mut configuration = match profile.family.id {
         "cursor" => super::tests::support::configuration(setup.home, None),
         "grok" => {
             let mut configuration = super::tests::support::configuration(setup.home, None);

@@ -36,7 +36,7 @@ impl AcpProviderSettings {
         configuration: &ProviderInstanceConfig,
         profile: &AcpProfile,
     ) -> ChatResult<Self> {
-        let provider_name = profile.display_name;
+        let provider_name = profile.family.display_name;
         if configuration.provider_config.schema_version != 1 {
             return Err(ChatError::validation(
                 "providerConfig.schemaVersion",
@@ -542,7 +542,7 @@ pub fn negotiated_capabilities_for(
     setup: Option<&AcpSessionSetup>,
     observed: ObservedAcpCapabilities,
 ) -> ProviderCapabilities {
-    let provider_name = profile.display_name;
+    let provider_name = profile.family.display_name;
     let models_are_dynamic = setup.is_none_or(|setup| match profile.session.models {
         AcpModels::Extension { .. } => model_config_option(&setup.config_options).is_some(),
         AcpModels::Session { .. } => setup

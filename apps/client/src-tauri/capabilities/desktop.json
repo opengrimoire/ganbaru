@@ -84,10 +84,10 @@
           "url": "https://developers.openai.com/codex/config-reference"
         },
         {
-          "url": "https://docs.x.ai/build/settings/reference"
+          "url": "https://docs.grok.com/build/settings/reference"
         },
         {
-          "url": "https://docs.x.ai/build/features/project-rules"
+          "url": "https://docs.grok.com/build/features/project-rules"
         },
         {
           "url": "https://cursor.com/docs/rules"
@@ -108,7 +108,7 @@
           "url": "https://cursor.com/docs/cli/installation"
         },
         {
-          "url": "https://docs.x.ai/build/overview"
+          "url": "https://docs.grok.com/build/overview"
         },
         {
           "url": "https://opencode.ai/docs/"
@@ -123,7 +123,7 @@
           "url": "https://github.com/anomalyco/opencode/releases/tag/v*"
         },
         {
-          "url": "https://x.ai/changelog/build"
+          "url": "https://grok.com/product/build/changelog"
         },
         {
           "url": "https://freesound.org/"

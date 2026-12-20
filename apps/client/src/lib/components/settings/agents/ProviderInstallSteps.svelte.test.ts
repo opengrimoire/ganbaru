@@ -120,6 +120,19 @@ describe("provider install steps", () => {
     expect(buttonWithText(target, "Refresh").disabled).toBe(false);
   });
 
+  it("says which other accounts sign in through a family's command", () => {
+    const note = "Cursor accounts sign in here too.";
+    const props = $state({ family: family("grok"), guide: installGuide("grok"), situation });
+    component = mount(ProviderInstallSteps, { target, props });
+    flushSync();
+    expect(target.textContent).toContain(note);
+
+    props.family = family("codex");
+    props.guide = installGuide("codex");
+    flushSync();
+    expect(target.textContent).not.toContain(note);
+  });
+
   it("keeps a guide link failure for one family off the next family", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const failed = "The guide could not be opened.";

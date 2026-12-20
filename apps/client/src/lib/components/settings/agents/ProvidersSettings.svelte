@@ -576,6 +576,12 @@
                       situation={{ kind: "missing-at", path: selectedProvider.configuration.executable }}
                       onRefresh={() => refreshProvider(selectedProvider)}
                     />
+                  {:else if selectedProvider.lastProbe?.state === "authentication_required" && selectedProvider.lastProbe.authSource === "api_key"}
+                    <Notice
+                      tone="warning"
+                      role="status"
+                      message={t("settings.agents.providers.apiKeyRejected", selectedFamily.displayName)}
+                    />
                   {:else if selectedFamily.installGuide && selectedProvider.lastProbe?.state === "authentication_required"}
                     <ProviderInstallSteps
                       family={selectedFamily}

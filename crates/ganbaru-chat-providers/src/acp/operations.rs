@@ -122,11 +122,7 @@ impl ProviderDriver for AcpProviderDriver {
                 .probe_initialize(context)
                 .await
                 .and_then(|(initialize, about)| {
-                    select_auth_method(
-                        self.profile.family.display_name,
-                        self.auth_preference(),
-                        &initialize,
-                    )?;
+                    select_auth_method(self.profile, self.auth_preference(), &initialize)?;
                     Ok((initialize, about))
                 });
             match outcome {
@@ -1078,22 +1074,17 @@ fn probe_state(code: ChatErrorCode) -> ProbeState {
     }
 }
 
-/// The probe detail of a failure; the authentication refusal of an agent whose method the person
-/// configures keeps the advertised method names.
+/// The probe detail of a failure. An authentication refusal keeps its own message, which says
+/// what the person has to do.
 fn probe_detail(profile: &AcpProfile, error: &ChatError) -> String {
     let provider_name = profile.family.display_name;
     match error.code {
-        ChatErrorCode::AuthenticationRequired if profile.sign_in == AcpSignIn::Configured => {
-            error.message.clone()
-        }
+        ChatErrorCode::AuthenticationRequired => error.message.clone(),
         ChatErrorCode::ExecutableMissing => {
             format!("{provider_name} executable is unavailable")
         }
         ChatErrorCode::UnsupportedVersion => {
             format!("{provider_name} version or ACP capability is unsupported")
-        }
-        ChatErrorCode::AuthenticationRequired => {
-            format!("{provider_name} authentication is required")
         }
         ChatErrorCode::ConfigurationInvalid | ChatErrorCode::Validation => {
             format!("{provider_name} provider configuration is invalid")

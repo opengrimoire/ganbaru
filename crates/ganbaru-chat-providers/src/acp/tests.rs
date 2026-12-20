@@ -371,7 +371,7 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     assert_eq!(login.auth_source(), Some(ProviderAuthSource::AccountLogin));
     assert_eq!(
         login.auth_preference(),
-        AcpAuthPreference::Vendor("cached_token")
+        AcpAuthPreference::Account("cached_token")
     );
     assert!(
         !process_environment_for(&provider, &GROK_PROFILE)
@@ -400,7 +400,7 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     assert_eq!(keyed.auth_source(), Some(ProviderAuthSource::ApiKey));
     assert_eq!(
         keyed.auth_preference(),
-        AcpAuthPreference::Vendor("xai.api_key")
+        AcpAuthPreference::ApiKey("xai.api_key")
     );
 
     let mut cursor = configuration(home.path(), None);
@@ -1657,7 +1657,7 @@ fn cursor_agents_need_the_confined_build_only_where_the_helper_confines_them() {
 #[test]
 fn auth_selection_follows_advertised_methods() {
     let select = |preference, initialize: &AcpInitializeResponse| {
-        select_auth_method("Agent", preference, initialize)
+        select_auth_method(&GROK_PROFILE, preference, initialize)
     };
     let cursor_preference = auth_preference(&CURSOR_PROFILE, false, None);
     let grok_cached = auth_preference(&GROK_PROFILE, false, None);
@@ -1693,6 +1693,38 @@ fn auth_selection_follows_advertised_methods() {
     assert!(select(grok_api_key, &grok).is_err());
 }
 
+/// Grok advertises only `grok.com`, which starts a sign-in, when its home has no account and when
+/// it cannot use the key, so the method is refused with what the person has to do.
+#[test]
+fn grok_never_starts_a_sign_in_for_a_missing_account_or_a_refused_key() {
+    let signed_out = parse_initialize(json!({
+        "protocolVersion": 1,
+        "agentCapabilities": {},
+        "authMethods": [{
+            "id": "grok.com",
+            "name": "Grok Build",
+            "description": "Sign in with Grok Build"
+        }]
+    }))
+    .unwrap();
+    for (uses_api_key, message) in [
+        (
+            false,
+            "xAI is signed out, so run `grok login` in a terminal",
+        ),
+        (true, "xAI did not accept the configured API key"),
+    ] {
+        let error = select_auth_method(
+            &GROK_PROFILE,
+            auth_preference(&GROK_PROFILE, uses_api_key, None),
+            &signed_out,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ChatErrorCode::AuthenticationRequired);
+        assert_eq!(error.message, message);
+    }
+}
+
 #[test]
 fn generic_auth_uses_only_the_configured_method() {
     let generic = parse_initialize(json!({
@@ -1706,7 +1738,7 @@ fn generic_auth_uses_only_the_configured_method() {
     .unwrap();
     assert_eq!(
         select_auth_method(
-            "ACP agent",
+            &GENERIC_PROFILE,
             auth_preference(&GENERIC_PROFILE, false, Some("api-key")),
             &generic
         )
@@ -1716,7 +1748,7 @@ fn generic_auth_uses_only_the_configured_method() {
     );
     for configured in [None, Some("password")] {
         let error = select_auth_method(
-            "ACP agent",
+            &GENERIC_PROFILE,
             auth_preference(&GENERIC_PROFILE, false, configured),
             &generic,
         )

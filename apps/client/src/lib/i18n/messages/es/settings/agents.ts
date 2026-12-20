@@ -115,6 +115,7 @@ export const agentsSettings = {
     authSource: "Autenticación",
     authSourceApiKey: "Clave de API",
     authSourceAccountLogin: "Inicio de sesión de la cuenta",
+    apiKeyRejected: (provider: string) => `${provider} no aceptó la clave de API configurada.`,
     revealAccount: "Mostrar identidad de cuenta",
     hideAccount: "Ocultar identidad de cuenta",
     refresh: "Actualizar",
@@ -148,6 +149,9 @@ export const agentsSettings = {
       reopenPowerShell: "Cierra y vuelve a abrir PowerShell.",
       runSignInIfNeeded: "Si aún no iniciaste sesión, ejecuta este comando para iniciar sesión.",
       runSignIn: "Ejecuta este comando y sigue sus pasos para iniciar sesión.",
+      signInNotes: {
+        cursorAccounts: "Las cuentas de Cursor también inician sesión aquí.",
+      },
       finishSetUp: "Luego configúralo abajo.",
       notAdded: (provider: string) => `Ganbaru aún no pudo agregar ${provider}.`,
       guide: "Guía completa:",

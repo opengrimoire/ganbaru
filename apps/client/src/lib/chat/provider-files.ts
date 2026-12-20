@@ -144,7 +144,7 @@ export const PROVIDER_FILE_NOTE_NAMES = {
   claude_rules: "claudeRules",
 } as const satisfies Record<ProviderFileNoteKind, string>;
 
-const GROK_RULES_DOCS = "https://docs.x.ai/build/features/project-rules";
+const GROK_RULES_DOCS = "https://docs.grok.com/build/features/project-rules";
 const OPENCODE_RULES_DOCS = "https://opencode.ai/docs/rules/";
 
 /**

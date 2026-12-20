@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(test)]
 use crate::acp::families::cursor::{CURSOR_AUTH_METHOD, CURSOR_PROFILE};
+use crate::family::ProviderFamily;
 
 #[derive(Clone, Copy)]
 pub struct AcpRequestedConfiguration<'a> {
@@ -39,7 +40,7 @@ pub async fn initialize_session(
 ) -> ChatResult<AcpStartedSession> {
     initialize_provider_session(AcpSessionInitialization {
         profile: &CURSOR_PROFILE,
-        auth: AcpAuthPreference::Vendor(CURSOR_AUTH_METHOD),
+        auth: AcpAuthPreference::Account(CURSOR_AUTH_METHOD),
         connection,
         inbound,
         workspace,
@@ -74,7 +75,7 @@ pub async fn initialize_provider_session(
     let client = connection.client();
     let provider_name = profile.family.display_name;
     let initialize = negotiate_initialize(profile, &client, offers_terminal, context).await?;
-    if let Some(method) = select_auth_method(provider_name, auth, &initialize)? {
+    if let Some(method) = select_auth_method(profile, auth, &initialize)? {
         client
             .request("authenticate", json!({ "methodId": method }), context)
             .await
@@ -197,8 +198,10 @@ pub async fn negotiate_initialize(
 /// How Ganbaru picks one of the agent's `authMethods`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AcpAuthPreference<'a> {
-    /// The method a dedicated family always uses.
-    Vendor(&'static str),
+    /// The method that uses the account the person signed in to with the vendor's command.
+    Account(&'static str),
+    /// The method that uses the API key the launched environment carries.
+    ApiKey(&'static str),
     /// The method the user configured for a generic agent, if any.
     Configured(Option<&'a str>),
 }
@@ -214,17 +217,19 @@ pub fn auth_preference<'a>(
         AcpSignIn::Vendor {
             api_key: Some(api_key),
             ..
-        } if uses_api_key => AcpAuthPreference::Vendor(api_key.method),
-        AcpSignIn::Vendor { account_method, .. } => AcpAuthPreference::Vendor(account_method),
+        } if uses_api_key => AcpAuthPreference::ApiKey(api_key.method),
+        AcpSignIn::Vendor { account_method, .. } => AcpAuthPreference::Account(account_method),
     }
 }
 
 /// The method to send in `authenticate`, or `None` when the agent advertises none.
 ///
-/// The preferred method must be among the advertised ones. A generic agent without a configured
-/// method fails with the advertised names, because the driver never picks a method itself.
+/// The preferred method must be among the advertised ones. A dedicated family that does not
+/// advertise it is signed out or did not take the API key, and its other methods are never sent,
+/// because they start a sign-in. A generic agent without a configured method fails with the
+/// advertised names, because the driver never picks a method itself.
 pub fn select_auth_method(
-    provider_name: &str,
+    profile: &AcpProfile,
     preference: AcpAuthPreference<'_>,
     initialize: &AcpInitializeResponse,
 ) -> ChatResult<Option<String>> {
@@ -232,7 +237,7 @@ pub fn select_auth_method(
         return Ok(None);
     }
     let preferred = match preference {
-        AcpAuthPreference::Vendor(method) => Some(method),
+        AcpAuthPreference::Account(method) | AcpAuthPreference::ApiKey(method) => Some(method),
         AcpAuthPreference::Configured(method) => method,
     };
     if let Some(method) = preferred.filter(|method| {
@@ -243,31 +248,39 @@ pub fn select_auth_method(
     }) {
         return Ok(Some(method.to_string()));
     }
-    Err(match preference {
-        AcpAuthPreference::Vendor(_) => unsupported_authentication(provider_name),
-        AcpAuthPreference::Configured(_) => ChatError::new(
-            ChatErrorCode::AuthenticationRequired,
-            format!(
-                "{provider_name} requires one of its authentication methods: {}",
-                initialize
-                    .auth_methods
-                    .iter()
-                    .map(|method| format!("{} ({})", method.name, method.id))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            true,
+    let provider_name = profile.family.display_name;
+    let message = match preference {
+        AcpAuthPreference::Account(_) => signed_out_message(&profile.family),
+        AcpAuthPreference::ApiKey(_) => {
+            format!("{provider_name} did not accept the configured API key")
+        }
+        AcpAuthPreference::Configured(_) => format!(
+            "{provider_name} requires one of its authentication methods: {}",
+            initialize
+                .auth_methods
+                .iter()
+                .map(|method| format!("{} ({})", method.name, method.id))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
-    })
+    };
+    Err(ChatError::new(
+        ChatErrorCode::AuthenticationRequired,
+        message,
+        true,
+    ))
 }
 
-/// The error for an agent that requires authentication Ganbaru cannot perform.
-pub fn unsupported_authentication(provider_name: &str) -> ChatError {
-    ChatError::new(
-        ChatErrorCode::AuthenticationRequired,
-        format!("{provider_name} requires an authentication method Ganbaru does not support"),
-        true,
-    )
+/// What a signed-out account needs: the vendor's own sign-in command, run by the person.
+fn signed_out_message(family: &ProviderFamily) -> String {
+    let provider_name = family.display_name;
+    match &family.installer {
+        Some(installer) => format!(
+            "{provider_name} is signed out, so run `{}` in a terminal",
+            installer.sign_in
+        ),
+        None => format!("{provider_name} is signed out"),
+    }
 }
 
 /// Builds the `mcpServers` list for `session/new` or `session/load`.

@@ -112,6 +112,7 @@ export const agentsSettings = {
     authSource: "Authentication",
     authSourceApiKey: "API key",
     authSourceAccountLogin: "Account login",
+    apiKeyRejected: (provider: string) => `${provider} did not accept the configured API key.`,
     revealAccount: "Reveal account identity",
     hideAccount: "Hide account identity",
     refresh: "Refresh",
@@ -145,6 +146,9 @@ export const agentsSettings = {
       reopenPowerShell: "Close and reopen PowerShell.",
       runSignInIfNeeded: "If you have not signed in yet, run this command to sign in.",
       runSignIn: "Run this command and follow its steps to sign in.",
+      signInNotes: {
+        cursorAccounts: "Cursor accounts sign in here too.",
+      },
       finishSetUp: "Then set it up below.",
       notAdded: (provider: string) => `Ganbaru could not add ${provider} yet.`,
       guide: "Full guide:",

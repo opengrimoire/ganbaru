@@ -64,8 +64,8 @@ mod tests {
     #[test]
     fn grok_links_its_changelog_page_for_every_release() {
         assert_eq!(
-            changelog_url("grok", "1.0.92").as_deref(),
-            Some("https://x.ai/changelog/build")
+            changelog_url("grok", "2.0.25").as_deref(),
+            Some("https://grok.com/product/build/changelog")
         );
     }
 

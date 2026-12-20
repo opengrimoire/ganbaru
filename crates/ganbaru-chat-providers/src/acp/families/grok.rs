@@ -1,4 +1,4 @@
-//! Grok Build: version probe, launch, private home, questions, and continuation identity.
+//! Grok Build: version probe, launch, private home, questions, plans, and continuation identity.
 
 pub(in crate::acp) mod confinement;
 
@@ -76,7 +76,7 @@ fn unified_update_command(version: &str) -> Option<&'static str> {
     }
 }
 
-/// Grok Build, through ACP with Grok's question and prompt completion extensions.
+/// Grok Build, through ACP with Grok's question and plan extensions.
 pub static GROK_PROFILE: AcpProfile = AcpProfile {
     family: ProviderFamily {
         id: "grok",
@@ -89,12 +89,12 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         versions: Some(SupportedVersions::new::<GrokVersion>(GROK_COMPATIBILITY)),
         capabilities: || acp_capability_kinds(&GROK_PROFILE),
         installer: Some(Installer {
-            unix: "curl -fsSL https://x.ai/cli/install.sh | bash",
-            windows: "irm https://x.ai/cli/install.ps1 | iex",
+            unix: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+            windows: "irm https://x.ai/cli/unified/install.ps1 | iex",
             sign_in: "grok login",
             unix_sign_in_after_install: "grok login",
             windows_sign_in_after_install: "grok login",
-            docs_url: "https://docs.x.ai/build/overview",
+            docs_url: "https://docs.grok.com/build/overview",
             windows_requirement: None,
             // The program lives in `.grok/bin`, linked from `.local/bin` only when that is on
             // `PATH`.
@@ -109,7 +109,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         }),
         // The page has no anchor per release.
         changelog: Some(Changelog::Page {
-            page: "https://x.ai/changelog/build",
+            page: "https://grok.com/product/build/changelog",
         }),
         default_home: Some(DefaultHome {
             variable: "GROK_HOME",
@@ -134,6 +134,8 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         continuation_group: grok_continuation_group,
     },
     sign_in: AcpSignIn::Vendor {
+        // Advertised only while an account is signed in. The other method, `grok.com`, starts a
+        // sign-in, which is the person's to run.
         account_method: "cached_token",
         api_key: Some(GROK_API_KEY),
     },
@@ -165,13 +167,14 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
     }),
 };
 
-/// The xAI API key Grok reads ahead of the account login in its home.
+/// The xAI API key. Grok advertises the method only for a key it can use, and an account signed
+/// in to its home wins over the key, so a key needs a home without a sign-in.
 pub const GROK_API_KEY: AcpApiKey = AcpApiKey {
     variable: "XAI_API_KEY",
     method: "xai.api_key",
 };
 
-/// Grok (docs.x.ai/build: `settings`, `features/hooks`, `features/mcp-servers`,
+/// Grok (docs.grok.com/build: `settings`, `features/hooks`, `features/mcp-servers`,
 /// `features/skills-plugins-marketplaces`) loads `.grok/config.toml`, `.grok/hooks`,
 /// `.grok/skills`, and `.grok/plugins`, project `.mcp.json`, Claude Code hooks from
 /// `.claude/settings.json`, Cursor hooks from `.cursor/hooks.json`, and Claude Code skills,

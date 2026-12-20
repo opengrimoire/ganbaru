@@ -77,6 +77,9 @@ pub(super) fn script(scenario: &str) -> Option<ReplayScript> {
             },
             settled(1),
         ]),
+        // A signed-out account is told from the advertised methods, without a request that could
+        // start a sign-in.
+        "signed_out" => direct(vec![START, ReplayStep::AwaitTranscript]),
         "exit_before_first_frame" => direct(vec![START, ReplayStep::AwaitTranscript]),
         // A frame that is not JSON closes the transport, so the turn ends interrupted.
         "malformed_frame" => direct(vec![
@@ -97,6 +100,7 @@ replay_scenarios!(
     approval_request,
     structured_question,
     plan_mode,
+    signed_out,
     exit_before_first_frame,
     malformed_frame,
 );

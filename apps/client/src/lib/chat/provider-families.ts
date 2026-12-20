@@ -9,12 +9,17 @@ export interface ProviderDocLink {
   url: string;
 }
 
+/** Catalog names of the notes about who signs in through a family. */
+export type ProviderSignInNote = "cursorAccounts";
+
 /** What the interface adds to the family metadata the backend reports. */
 export interface ProviderFamilyPresentation {
   /** The company shown for the family's configurations, and for its models that name no other company. */
   company: ModelCompanyId;
   /** Official documentation of the CLI's user configuration. Every URL must also be in the desktop opener scope. */
   docLinks: readonly ProviderDocLink[];
+  /** Other accounts the CLI's sign-in takes, which the setup steps name. */
+  signInNote?: ProviderSignInNote;
   /** The connection settings a new configuration starts with. */
   defaultConfiguration: VersionedJson["value"];
 }
@@ -45,7 +50,8 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
   },
   grok: {
     company: "xai",
-    docLinks: [{ kind: "settings", url: "https://docs.x.ai/build/settings/reference" }],
+    docLinks: [{ kind: "settings", url: "https://docs.grok.com/build/settings/reference" }],
+    signInNote: "cursorAccounts",
     defaultConfiguration: {},
   },
   opencode: {

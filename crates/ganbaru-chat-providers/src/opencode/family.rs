@@ -23,6 +23,7 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
     protocol_name: "opencode-openapi",
     maturity: ProviderMaturity::Beta,
     executable_candidates: &["opencode"],
+    executable_aliases: &[],
     versions: Some(SupportedVersions::new::<OpenCodeVersion>(
         OPENCODE_COMPATIBILITY,
     )),

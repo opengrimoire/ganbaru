@@ -27,6 +27,9 @@ pub(crate) struct ProviderFamily {
     pub maturity: ProviderMaturity,
     /// Command names tried in order; empty when the person names the program.
     pub executable_candidates: &'static [&'static str],
+    /// Other names the vendor installs the same program under, which an unrelated or outdated
+    /// program may also use. Discovery takes one only when its probe succeeds.
+    pub executable_aliases: &'static [&'static str],
     /// The supported versions; `None` for a program with no known version scheme.
     pub versions: Option<SupportedVersions>,
     /// What sessions of this family can offer.
@@ -121,6 +124,12 @@ pub(crate) fn provider_family(family_id: &str) -> Option<&'static ProviderFamily
     PROVIDER_FAMILIES
         .into_iter()
         .find(|family| family.id == family_id)
+}
+
+/// The other names the program of `family_id` is installed under, which count only when the
+/// program found there passes the family's probe.
+pub fn executable_aliases(family_id: &str) -> &'static [&'static str] {
+    provider_family(family_id).map_or(&[], |family| family.executable_aliases)
 }
 
 /// Whether a scheduled message or a delegation may start work of `family_id`. A family this build

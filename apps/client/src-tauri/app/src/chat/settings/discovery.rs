@@ -22,8 +22,8 @@ use ganbaru_chat_providers::executable_search::{
     is_safe_executable_candidate, path_search_directories,
 };
 use ganbaru_chat_providers::{
-    InstallRoots, ProviderDriverFactory, ProviderDriverRegistry, installer_executable_directories,
-    search_path,
+    InstallRoots, ProviderDriverFactory, ProviderDriverRegistry, executable_aliases,
+    installer_executable_directories, search_path,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -120,26 +120,109 @@ pub(crate) fn executable_search_directories() -> Vec<PathBuf> {
         .collect()
 }
 
+/// The programs of this family under its own command names. Two paths to one file are one
+/// program, listed under the first.
 pub(crate) fn installed_provider_executables(
     metadata: &ProviderFamilyMetadataRead,
     search_directories: &[PathBuf],
 ) -> Vec<String> {
-    let mut found = BTreeSet::new();
+    installed_programs(
+        metadata
+            .default_executable_candidates
+            .iter()
+            .map(String::as_str),
+        search_directories,
+        &mut BTreeSet::new(),
+    )
+}
+
+/// The safe programs named `names` in `search_directories`, in that order, without the files
+/// `found` already holds.
+fn installed_programs<'a>(
+    names: impl Iterator<Item = &'a str>,
+    search_directories: &[PathBuf],
+    found: &mut BTreeSet<PathBuf>,
+) -> Vec<String> {
     let mut executables = Vec::new();
-    for name in &metadata.default_executable_candidates {
+    for name in names {
         for directory in search_directories {
             for candidate_name in executable_candidate_names(name) {
                 let candidate = directory.join(candidate_name);
-                if !is_safe_executable_candidate(&candidate) || !found.insert(candidate.clone()) {
+                if !is_safe_executable_candidate(&candidate) {
                     continue;
                 }
-                if let Some(path) = candidate.to_str() {
+                let file = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+                if let Some(path) = candidate.to_str()
+                    && found.insert(file)
+                {
                     executables.push(path.to_string());
                 }
             }
         }
     }
     executables
+}
+
+/// A program that discovery can probe for a family.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProviderProgram {
+    pub(crate) executable: String,
+    /// Whether it was found under a name that another program may also use.
+    alias: bool,
+}
+
+/// What discovery does with a probed program.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProbedProgram {
+    Use,
+    /// Configure it only when no program works, so Settings can explain what is wrong with it.
+    Fallback,
+    Skip,
+}
+
+impl ProviderProgram {
+    pub(crate) fn after_probe(&self, state: ProbeState) -> ProbedProgram {
+        match state {
+            ProbeState::Healthy | ProbeState::AuthenticationRequired => ProbedProgram::Use,
+            ProbeState::ExecutableMissing => ProbedProgram::Skip,
+            _ if self.alias => ProbedProgram::Skip,
+            _ => ProbedProgram::Fallback,
+        }
+    }
+}
+
+/// Every program to probe for this family: those under its own command names, then those under
+/// its aliases.
+pub(crate) fn provider_programs(
+    metadata: &ProviderFamilyMetadataRead,
+    search_directories: &[PathBuf],
+) -> Vec<ProviderProgram> {
+    let mut found = BTreeSet::new();
+    let own = installed_programs(
+        metadata
+            .default_executable_candidates
+            .iter()
+            .map(String::as_str),
+        search_directories,
+        &mut found,
+    );
+    let aliases = installed_programs(
+        executable_aliases(metadata.family_id.as_str())
+            .iter()
+            .copied(),
+        search_directories,
+        &mut found,
+    );
+    own.into_iter()
+        .map(|executable| ProviderProgram {
+            executable,
+            alias: false,
+        })
+        .chain(aliases.into_iter().map(|executable| ProviderProgram {
+            executable,
+            alias: true,
+        }))
+        .collect()
 }
 
 /// Clears each install guide's requirement whose program `search_directories` already holds,
@@ -224,17 +307,22 @@ pub(crate) fn resolve_executable_identity(
     })
 }
 
+/// The other programs of its family that could run `configuration`, each with the configuration
+/// that names it.
 pub(crate) fn replacement_provider_configurations(
     metadata: &ProviderFamilyMetadataRead,
     configuration: &ProviderInstanceConfig,
     search_directories: &[PathBuf],
-) -> Vec<ProviderInstanceConfig> {
-    installed_provider_executables(metadata, search_directories)
+) -> Vec<(ProviderProgram, ProviderInstanceConfig)> {
+    provider_programs(metadata, search_directories)
         .into_iter()
-        .filter(|executable| executable != &configuration.executable)
-        .map(|executable| ProviderInstanceConfig {
-            executable,
-            ..configuration.clone()
+        .filter(|program| program.executable != configuration.executable)
+        .map(|program| {
+            let replacement = ProviderInstanceConfig {
+                executable: program.executable.clone(),
+                ..configuration.clone()
+            };
+            (program, replacement)
         })
         .collect()
 }
@@ -415,9 +503,12 @@ pub(crate) async fn probe_installed_provider(
 > {
     let instance_id = automatic_provider_instance_id(config, &metadata.family_id)?;
     let mut fallback = None;
-    for executable in installed_provider_executables(metadata, search_directories) {
-        let configuration =
-            default_provider_configuration(metadata, instance_id.clone(), executable)?;
+    for program in provider_programs(metadata, search_directories) {
+        let configuration = default_provider_configuration(
+            metadata,
+            instance_id.clone(),
+            program.executable.clone(),
+        )?;
         let mut driver = ProviderDriverRegistry.create_driver(configuration.clone())?;
         let Ok(probe) = driver
             .probe(&operation_context("discover-default-provider"))
@@ -425,17 +516,15 @@ pub(crate) async fn probe_installed_provider(
         else {
             continue;
         };
-        if probe.state == ProbeState::ExecutableMissing {
+        let outcome = program.after_probe(probe.state);
+        if outcome == ProbedProgram::Skip {
             continue;
         }
         let model_catalog = driver
             .cached_model_catalog()
             .map(ProviderModelCatalog::without_deprecated_models);
-        let candidate = (configuration, probe.clone(), model_catalog);
-        if matches!(
-            probe.state,
-            ProbeState::Healthy | ProbeState::AuthenticationRequired
-        ) {
+        let candidate = (configuration, probe, model_catalog);
+        if outcome == ProbedProgram::Use {
             return Ok(Some(candidate));
         }
         fallback.get_or_insert(candidate);

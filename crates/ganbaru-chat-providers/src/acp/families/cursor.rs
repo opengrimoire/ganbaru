@@ -151,6 +151,7 @@ pub static CURSOR_PROFILE: AcpProfile = AcpProfile {
         protocol_name: "acp",
         maturity: ProviderMaturity::Beta,
         executable_candidates: &["cursor-agent", "agent"],
+        executable_aliases: &[],
         versions: Some(SupportedVersions::new::<CursorVersion>(
             CURSOR_COMPATIBILITY,
         )),

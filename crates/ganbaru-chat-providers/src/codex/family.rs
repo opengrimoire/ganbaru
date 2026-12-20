@@ -21,6 +21,7 @@ pub static CODEX_FAMILY: ProviderFamily = ProviderFamily {
     protocol_name: "codex-app-server",
     maturity: ProviderMaturity::Stable,
     executable_candidates: &["codex"],
+    executable_aliases: &[],
     versions: Some(SupportedVersions::new::<CoreVersion>(CODEX_COMPATIBILITY)),
     capabilities: codex_capability_kinds,
     installer: Some(Installer {

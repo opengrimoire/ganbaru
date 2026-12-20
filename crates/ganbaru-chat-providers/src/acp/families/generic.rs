@@ -24,6 +24,7 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         protocol_name: "acp",
         maturity: ProviderMaturity::Beta,
         executable_candidates: &[],
+        executable_aliases: &[],
         versions: None,
         capabilities: || acp_capability_kinds(&GENERIC_PROFILE),
         installer: None,

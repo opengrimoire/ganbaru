@@ -21,6 +21,7 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
     protocol_name: "claude-stream-json",
     maturity: ProviderMaturity::Stable,
     executable_candidates: &["claude"],
+    executable_aliases: &[],
     versions: Some(SupportedVersions::new::<ClaudeVersion>(
         CLAUDE_COMPATIBILITY,
     )),

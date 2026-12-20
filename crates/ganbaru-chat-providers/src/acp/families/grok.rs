@@ -85,6 +85,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         protocol_name: "acp",
         maturity: ProviderMaturity::Beta,
         executable_candidates: &["grok"],
+        executable_aliases: &["agent", "cursor-agent"],
         versions: Some(SupportedVersions::new::<GrokVersion>(GROK_COMPATIBILITY)),
         capabilities: || acp_capability_kinds(&GROK_PROFILE),
         installer: Some(Installer {
@@ -318,21 +319,32 @@ pub async fn probe_grok_about(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let version = combined
-        .split_whitespace()
-        .find(|part| part.chars().any(|character| character.is_ascii_digit()))
-        .map(|part| {
-            part.trim_matches(|character: char| {
-                !character.is_ascii_alphanumeric() && character != '.' && character != '-'
-            })
-        })
-        .filter(|part| !part.is_empty() && part.len() <= 128)
-        .ok_or_else(|| protocol_error("xAI version"))?;
+    let version = reported_grok_version(&combined).ok_or_else(|| protocol_error("xAI version"))?;
     Ok(AcpProviderAbout {
         version: version.to_string(),
         account_label: None,
         authenticated: None,
     })
+}
+
+/// The version in `--version` output: the word after the program's own name, or the bare dated
+/// build the legacy agent CLI prints. A number under another name belongs to another program,
+/// because the CLI is also installed under names that other programs use.
+pub(crate) fn reported_grok_version(output: &str) -> Option<&str> {
+    let mut words = output.split_whitespace();
+    let first = words.next()?;
+    let version = if first == "grok" {
+        words.next()?
+    } else if matches!(GrokVersion::parse_version(first), Ok(GrokVersion::Dated(_))) {
+        first
+    } else {
+        return None;
+    };
+    let version = version.trim_matches(|character: char| {
+        !character.is_ascii_alphanumeric() && character != '.' && character != '-'
+    });
+    (version.contains(|character: char| character.is_ascii_digit()) && version.len() <= 128)
+        .then_some(version)
 }
 
 /// Where the Grok `version` falls in `GROK_COMPATIBILITY`, refusing one below the minimum or at

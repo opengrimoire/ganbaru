@@ -36,7 +36,7 @@ Each report names what its counts cover: one model request (OpenCode), the runni
 
 Users may set any launch arguments, environment variables, and provider settings their CLI accepts. Values outside a small per-family allowlist apply only after one native confirmation on this device. Arguments that duplicate options Ganbaru manages, such as output format or session selection, are always rejected. [Chat security](../../data/security/chat.md#provider-configuration-and-secrets) owns these rules. Claude agent runs accept no launch arguments, so a Claude instance with launch arguments cannot run agents.
 
-Default commands and Settings discovery search `PATH` and the usual user install folders. They skip any program that every local account can write, so a planted copy never silently becomes a provider.
+Default commands and Settings discovery search `PATH` and the usual user install folders. They skip any program that every local account can write, so a planted copy never silently becomes a provider. xAI discovery looks for `grok` first. It accepts a program named `agent` or `cursor-agent` only when that program reports a supported Grok version, and links to one program count once.
 
 A family can have several configurations, but each must launch something different on this device. Settings rejects a configuration that matches another in what it runs and how it connects; labels and model lists do not count. Settings marks a synced duplicate and never removes it automatically.
 

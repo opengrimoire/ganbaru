@@ -1529,6 +1529,24 @@ fn grok_versions_admit_against_the_tested_range() {
 }
 
 #[test]
+fn a_grok_version_is_read_only_from_the_output_of_that_program() {
+    for (output, version) in [
+        (
+            "grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\n",
+            Some("2.0.25"),
+        ),
+        ("grok 1.0.116 (0a1b2c3d4e5f)\n", Some("1.0.116")),
+        ("2026.04.08-a1b2c3d\n", Some("2026.04.08-a1b2c3d")),
+        ("2.4.1\n", None),
+        ("agent 2.4.1\n", None),
+        ("grok unknown\n", None),
+        ("", None),
+    ] {
+        assert_eq!(reported_grok_version(output), version, "{output}");
+    }
+}
+
+#[test]
 fn a_grok_version_below_the_minimum_names_the_command_of_its_own_line() {
     for (version, command) in [
         ("1.0.116", "grok update --channel unified"),

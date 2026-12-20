@@ -475,6 +475,15 @@
     };
   }
 
+  /** The group a dragged tab takes along: its own, or the one its drag started in, while no other tab is in it. */
+  function carriedGroup(tab: WorkspaceTab): WorkspaceTabGroup | null {
+    const block = draggedBlock(tab.id);
+    const own = tab.groupId ? groupsById.get(tab.groupId) : undefined;
+    const started = nativeDrag?.tab.id === tab.id ? nativeDrag.origin?.group : undefined;
+    const alone = (group: WorkspaceTabGroup): boolean => tabs.groupTabIds(group.id).every((id) => block.includes(id));
+    return [started, own].find((group) => group && alone(group)) ?? null;
+  }
+
   function handleDragStart(event: DragEvent, tab: WorkspaceTab): void {
     const transfer = event.dataTransfer;
     const element = event.currentTarget;
@@ -540,8 +549,11 @@
       if (!element || element.offsetParent === null) return [];
       if (item.kind === "label") {
         const { id, collapsed } = item.group;
+        const tabIds = tabs.groupTabIds(id).filter((tabId) => !block.includes(tabId));
+        // The label of a group without other tabs moves with the dragged one.
+        if (tabIds.length === 0) return [];
         return [{
-          tabIds: tabs.groupTabIds(id).filter((tabId) => !block.includes(tabId)),
+          tabIds,
           width: element.offsetWidth,
           groupId: id,
           label: collapsed ? "collapsed" : "expanded",
@@ -570,13 +582,17 @@
    */
   function placeAt(
     clientX: number,
-    tab: { id: string; grabX: number; width: number; pinned: boolean; groupId: string | null },
+    tab: { id: string; grabX: number; width: number; pinned: boolean; groupId: string | null; carriedGroupId: string | null },
   ): WorkspaceTabsPlace | null {
     const gap = stripGap();
     const block = draggedBlock(tab.id);
-    const lead = splitSide(tab.id) === 1 ? itemElements[block[0]]?.offsetWidth ?? 0 : 0;
-    const { width, pinned, groupId } = tab;
-    const dragged = { left: stripX(clientX) - tab.grabX, width, lead, pinned, groupId };
+    const { width, pinned, groupId, carriedGroupId } = tab;
+    const label = carriedGroupId !== null && carriedGroupId === groupId
+      ? itemElements[tabStripLabelKey(carriedGroupId)]?.offsetWidth ?? 0
+      : 0;
+    const partner = splitSide(tab.id) === 1 ? itemElements[block[0]]?.offsetWidth ?? 0 : 0;
+    const lead = (label > 0 ? label + gap : 0) + partner;
+    const dragged = { left: stripX(clientX) - tab.grabX, width, lead, pinned, groupId, carriedGroupId };
     return tabStripPlace(stripUnits(block, gap), dragged, gap);
   }
 
@@ -694,8 +710,10 @@
     const left = tabStripVisualLeft(stripX(clientX), current.grabX, current.width, trackRight());
     const tab = tabs.tabs.find((candidate) => candidate.id === current.id);
     if (tab) {
-      const place = placeAt(clientX, { ...current, pinned: tab.pinned, groupId: tab.groupId });
-      if (place && tabs.wouldMove([tab.id], place)) slideLayout(() => tabs.place([tab.id], place), tab.id);
+      const carried = carriedGroup(tab);
+      const { pinned, groupId } = tab;
+      const place = placeAt(clientX, { ...current, pinned, groupId, carriedGroupId: carried?.id ?? null });
+      if (place && tabs.wouldMove([tab.id], place)) slideLayout(() => tabs.place([tab.id], place, carried), tab.id);
     }
     const element = itemElements[current.id];
     movingOffset = element ? left - element.offsetLeft : 0;
@@ -738,6 +756,7 @@
       width,
       pinned: incomingPlace?.pinned ?? current.tab.pinned,
       groupId: incomingPlace?.groupId ?? null,
+      carriedGroupId: null,
     }) ?? STRIP_END;
   }
 
@@ -1116,8 +1135,8 @@
           data-strip-key={item.key}
           data-highlighted={hoveredKey === item.key ? "" : undefined}
           class={cn(
-            "titlebar-group-label relative z-1 flex h-7 shrink-0 items-center justify-center rounded-md text-sm font-medium",
-            group.title ? "max-w-40 px-2.5" : "w-7",
+            "titlebar-group-label relative z-1 flex shrink-0 items-center justify-center rounded-md text-sm font-medium",
+            group.title && "max-w-40 px-2.5",
             activeOnly && "hidden",
           )}
           style:--group-color={getEventColor(group.color, theme.current).bg}
@@ -1313,6 +1332,8 @@
 
   /* A group's label, tinted with its color. Its text leans toward the foreground so pale colors stay readable. */
   .titlebar-group-label {
+    min-width: 28px;
+    height: 28px;
     background-color: color-mix(in srgb, var(--group-color) 24%, transparent);
     color: color-mix(in srgb, var(--group-color) 65%, var(--foreground));
   }

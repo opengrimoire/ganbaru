@@ -882,6 +882,13 @@ describe("collapsed tab groups", () => {
     expect(parseWorkspaceTabsState(raw, ALL_KINDS)?.groups[0].collapsed).toBe(true);
   });
 
+  it("keeps a palette color outside the new group rotation through a save and load", () => {
+    const color = 5;
+    expect(WORKSPACE_TAB_GROUP_COLORS).not.toContain(color);
+    const raw: unknown = JSON.parse(serializeWorkspaceTabsState(editWorkspaceTabGroup(grouped(), "g", { color })));
+    expect(parseWorkspaceTabsState(raw, ALL_KINDS)?.groups[0].color).toBe(color);
+  });
+
   it("shows another shown tab instead of a collapsed group's when the active tab closes", () => {
     expect(closeWorkspaceTab(collapsed(), "a")?.activeTabId).toBe("b");
   });

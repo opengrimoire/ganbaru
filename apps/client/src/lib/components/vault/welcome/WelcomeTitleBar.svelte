@@ -106,8 +106,8 @@
           <span
             data-cursor={tab.group.cursor}
             class={cn(
-              "title-group-label relative flex h-7 shrink-0 items-center justify-center rounded-md text-sm font-medium",
-              tab.group.name ? "max-w-40 px-2.5" : "w-7",
+              "title-group-label relative flex shrink-0 items-center justify-center rounded-md text-sm font-medium",
+              tab.group.name && "max-w-40 px-2.5",
             )}
             style:--group-color={tab.group.color}
           >
@@ -181,6 +181,8 @@
     height: 28px;
   }
   .title-group-label {
+    min-width: 28px;
+    height: 28px;
     background-color: color-mix(in srgb, var(--group-color) 24%, transparent);
     color: color-mix(in srgb, var(--group-color) 65%, var(--foreground));
   }

@@ -13,7 +13,10 @@ export interface TabStripBand {
   bottom: number;
 }
 
-/** What a dragged tab moves among: every label and tab of the strip except the dragged tab and its split partner. */
+/**
+ * What a dragged tab moves among: every label and tab of the strip except the dragged tab, its split partner, and the
+ * label of a group it carries along.
+ */
 export interface TabStripUnit {
   /** The tabs it stands for: one tab, or a group's other tabs for the group's label. */
   tabIds: readonly string[];
@@ -32,9 +35,11 @@ export interface DraggedTabUnit {
   /** Left edge under the pointer, in strip coordinates, which may lie past either end of the strip. */
   left: number;
   width: number;
-  /** Distance from the start of the dragged block to the tab, which is its split partner's extent or zero. */
+  /** Distance from the start of the dragged block to the tab: the carried label and split partner before it. */
   lead: number;
   groupId: string | null;
+  /** The group with no other tabs that the tab takes along, so dragging its only tab does not dissolve it. */
+  carriedGroupId: string | null;
   pinned: boolean;
 }
 
@@ -70,8 +75,8 @@ function pinnedAtGap(before: TabStripUnit | undefined, after: TabStripUnit | und
 /**
  * Where a tab dragged along the strip lands. The places come from the widths of the other units packed from the
  * strip's start, so they hold still while units slide, and the nearest one to the dragged tab wins. Every gap is a
- * place, including the end of a group and a group whose only tab is the dragged one. Returns null when the strip has
- * no other tab.
+ * place, including the end of a group. Outside other groups the tab stays in the group it carries. Returns null when
+ * the strip has no other tab.
  */
 export function tabStripPlace(
   units: readonly TabStripUnit[],
@@ -92,11 +97,9 @@ export function tabStripPlace(
   const before = units[index - 1];
   const after = units[index];
   const pinned = pinnedAtGap(before, after, dragged.pinned);
-  const groupId = pinned ? null : groupAtGap(before, after, dragged, offset);
-  const next = units.slice(index).find((unit) => unit.tabIds.length > 0);
-  if (next) return { anchorIds: next.tabIds, placement: "before", pinned, groupId };
-  const previous = units.slice(0, index).findLast((unit) => unit.tabIds.length > 0);
-  return previous ? { anchorIds: previous.tabIds, placement: "after", pinned, groupId } : null;
+  const groupId = pinned ? null : groupAtGap(before, after, dragged, offset) ?? dragged.carriedGroupId;
+  if (after) return { anchorIds: after.tabIds, placement: "before", pinned, groupId };
+  return before ? { anchorIds: before.tabIds, placement: "after", pinned, groupId } : null;
 }
 
 /**

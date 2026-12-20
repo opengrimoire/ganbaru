@@ -29,7 +29,7 @@ describe("tab strip place", () => {
   }
 
   function dragged(left: number, overrides: Partial<DraggedTabUnit> = {}): DraggedTabUnit {
-    return { left, width: WIDTH, lead: 0, groupId: null, pinned: false, ...overrides };
+    return { left, width: WIDTH, lead: 0, groupId: null, carriedGroupId: null, pinned: false, ...overrides };
   }
 
   it("lands in the nearest gap", () => {
@@ -42,7 +42,6 @@ describe("tab strip place", () => {
 
   it("returns null in a strip with no other tab", () => {
     expect(tabStripPlace([], dragged(0), GAP)).toBeNull();
-    expect(tabStripPlace([label([])], dragged(0, { groupId: "g" }), GAP)).toBeNull();
   });
 
   describe("among a group's tabs", () => {
@@ -82,11 +81,17 @@ describe("tab strip place", () => {
     expect(tabStripPlace(units, dragged(125), GAP)).toMatchObject({ anchorIds: ["g1"], placement: "after", groupId: "g" });
   });
 
-  it("keeps a group's only tab in it behind its label and takes it out past the ends", () => {
-    const units = [unit("a"), label([]), unit("b")];
-    expect(tabStripPlace(units, dragged(144, { groupId: "g" }), GAP)).toMatchObject({ anchorIds: ["b"], placement: "before", groupId: "g" });
-    expect(tabStripPlace(units, dragged(90, { groupId: "g" }), GAP)).toMatchObject({ anchorIds: ["b"], placement: "before", groupId: null });
-    expect(tabStripPlace(units, dragged(165, { groupId: "g" }), GAP)).toMatchObject({ groupId: null });
+  it("keeps a group's only tab in its group wherever it goes outside other groups", () => {
+    const only = { groupId: "own", carriedGroupId: "own", lead: LABEL + GAP };
+    const loose = [unit("a"), unit("b")];
+    expect(tabStripPlace(loose, dragged(42, only), GAP)).toMatchObject({ anchorIds: ["a"], groupId: "own" });
+    expect(tabStripPlace(loose, dragged(165, only), GAP)).toMatchObject({ anchorIds: ["b"], groupId: "own" });
+    expect(tabStripPlace(loose, dragged(5_000, only), GAP)).toMatchObject({ placement: "after", groupId: "own" });
+
+    const beside = [label(["g1", "g2"]), unit("g1", { groupId: "g" }), unit("g2", { groupId: "g" })];
+    expect(tabStripPlace(beside, dragged(186, only), GAP)).toMatchObject({ anchorIds: ["g2"], groupId: "g" });
+    expect(tabStripPlace(beside, dragged(0, { ...only, groupId: "g", lead: 0 }), GAP)?.groupId).toBe("own");
+    expect(tabStripPlace([unit("p", { pinned: true })], dragged(0, only), GAP)).toMatchObject({ pinned: true, groupId: null });
   });
 
   it("passes a collapsed group as one block without joining it", () => {

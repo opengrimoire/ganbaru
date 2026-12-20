@@ -30,6 +30,7 @@ export const titleBar = {
   search: {
     label: "Search tab",
     placeholder: "Search",
+    clear: "Clear search",
     results: "Places",
     noResults: "Nothing matches",
     searchFailed: "Could not search.",

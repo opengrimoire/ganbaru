@@ -89,9 +89,9 @@ const TRAVEL_EASE: SideDrawerEase = { duration: SIDE_DRAWER_TRAVEL_MS, easing: S
 
 /** Release samples kept for velocity; older ones fall outside the velocity window anyway. */
 const MAX_SAMPLES = 8;
-/** Elements under a touch that keep horizontal drags: text entry and overlays a view opens over itself. */
+/** Elements under a touch that keep horizontal drags: text entry, and overlays and pages that cover the view. */
 const INNER_CONTROL_SELECTOR =
-  'input, textarea, select, [role="dialog"], [aria-modal="true"], .surface-floating, .surface-dialog';
+  'input, textarea, select, [role="dialog"], [aria-modal="true"], .surface-floating, .surface-dialog, [data-mobile-search-page]';
 /** How long after a horizontal scroll a swipe over the same scroller still belongs to it, so swiping back to its edge opens no drawer. */
 const SCROLL_REST_MS = 400;
 const SIDE_DRAWERS_KEY = Symbol("side-drawers");

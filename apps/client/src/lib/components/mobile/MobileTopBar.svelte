@@ -27,6 +27,7 @@
     SearchFieldSurface,
     searchFieldFailure,
     onRetrySearchField,
+    onSearchShown,
     onOpenTabs,
   }: {
     /** The project the active tab is inside, or null when it is inside none or it is not known yet. */
@@ -36,6 +37,8 @@
     /** Why the address field could not load, or null. */
     searchFieldFailure: string | null;
     onRetrySearchField: () => void;
+    /** Told when the search field opens, whose results page covers the view, and when it leaves. */
+    onSearchShown: (shown: boolean) => void;
     onOpenTabs: () => void;
   } = $props();
 
@@ -66,6 +69,14 @@
     if (current.focusRequest === seenFocusRequest) return;
     seenFocusRequest = current.focusRequest;
     editing = true;
+  });
+
+  const searchShown = $derived(editing && SearchFieldSurface !== null && address !== null);
+
+  $effect(() => {
+    if (!searchShown) return;
+    untrack(() => onSearchShown(true));
+    return () => onSearchShown(false);
   });
 
   // System back leaves the field first, as it hides a phone browser's address editing.

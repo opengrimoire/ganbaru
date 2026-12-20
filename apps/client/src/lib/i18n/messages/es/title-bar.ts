@@ -33,6 +33,7 @@ export const titleBar = {
   search: {
     label: "Pestaña de búsqueda",
     placeholder: "Buscar",
+    clear: "Borrar búsqueda",
     results: "Lugares",
     noResults: "No hay coincidencias",
     searchFailed: "No se pudo buscar.",

@@ -88,6 +88,14 @@ describe("side drawer swipes", () => {
     expect(entries.filter((entry) => entry.open).map((entry) => entry.label)).toEqual(["Notes"]);
   });
 
+  it("leaves a swipe over the search results page to the results", () => {
+    const [notes] = mountDrawers([sidebar()]);
+    const results = pageOf().appendChild(document.createElement("div"));
+    results.dataset.mobileSearchPage = "";
+    swipe(results.appendChild(document.createElement("div")), 20, 280);
+    expect(notes.open).toBe(false);
+  });
+
   it("closes an open button drawer with a swipe back", () => {
     const [projects] = mountDrawers([projectSidebar(true)]);
     swipe(contentOf("Projects"), 280, 20);

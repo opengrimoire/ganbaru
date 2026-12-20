@@ -219,6 +219,8 @@
   let sectionElement = $state<HTMLElement | null>(null);
   let TabSwitcherSurface = $state<TabSwitcherComponent | null>(null);
   let SearchFieldSurface = $state<MobileSearchFieldComponent | null>(null);
+  /** The top bar's search field is open, with its results page over the view. */
+  let searchShown = $state(false);
   let searchFieldFailure = $state<string | null>(null);
   let markBackendReady = (): void => undefined;
   /** Settles once the database is ready, so restoring a tab never loads a store before it. */
@@ -344,7 +346,7 @@
   });
   $effect(() => listenForMemoryTrims(memoryTrim));
   /** Whether a tab's page is what the phone shows, as far as the shell knows. */
-  const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !projectSetupShown && !sectionCovered);
+  const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !searchShown && !projectSetupShown && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
   /** The keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
   const bottomNavigationVisible = $derived(!viewport.bottomChromeCovered);
@@ -1305,20 +1307,22 @@
       {SearchFieldSurface}
       {searchFieldFailure}
       onRetrySearchField={loadSearchField}
+      onSearchShown={(shown) => { searchShown = shown; }}
       onOpenTabs={() => void openTabs()}
     />
     {/if}
 
-    <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);">
-      <!-- A new tab shows an empty page over the last place, which stays mounted so leaving the new tab is instant. While it shows, the place
-           is its own stacking context, so none of its layers, such as the Calendar create button, paint above the page.
+    <main bind:this={sectionElement} class="relative min-h-0 min-w-0 flex-1 overflow-hidden" style="background-color: var(--cal-bg);" data-mobile-search-host>
+      <!-- A new tab shows an empty page over the last place, and the search field shows its results over it. The place stays mounted, so
+           leaving either is instant. While one shows, the place is its own stacking context, so none of its layers, such as the Calendar
+           create button, paint above the page.
            Project setup hides the places instead, so the ones left stay mounted for when setup ends. -->
       <div
         class="h-full"
         class:hidden={projectSetupShown}
-        class:isolate={blankTab}
-        inert={blankTab || projectSetupShown}
-        aria-hidden={blankTab ? "true" : undefined}
+        class:isolate={blankTab || searchShown}
+        inert={blankTab || searchShown || projectSetupShown}
+        aria-hidden={blankTab || searchShown ? "true" : undefined}
       >
         {#if loadError}
           <div class="flex h-full p-6">
@@ -1365,8 +1369,9 @@
         <div
           class="h-full"
           class:hidden={!projectSetupShown}
+          class:isolate={searchShown}
           style="--page-keyboard-inset: 0px; --background: var(--cal-bg);"
-          inert={!projectSetupShown}
+          inert={!projectSetupShown || searchShown}
         >
           <ProjectSetupSurface listsInvitations onDone={finishProjectSetup} />
         </div>

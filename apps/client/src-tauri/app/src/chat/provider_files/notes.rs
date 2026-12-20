@@ -30,8 +30,6 @@ const OPENCODE_CLAUDE_PROMPT_SWITCHES: &[&str] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderFileNoteKind {
-    /// Cursor keeps User Rules in the Cursor account, outside any local file.
-    CursorUserRules,
     /// An instance with its own Grok folder does not use the user's Grok home.
     GrokPrivateHome,
     /// Grok loads the Markdown files of the rules folder in its home.
@@ -74,7 +72,6 @@ pub(super) fn provider_file_notes(
 ) -> Vec<ProviderFileNote> {
     let mut notes = Vec::new();
     match configuration.family_id.as_str() {
-        "cursor" => notes.push(note(ProviderFileNoteKind::CursorUserRules, Vec::new())),
         "grok" => grok_notes(folders, &mut notes),
         "codex" => {
             // Codex skips an empty override file and reads `AGENTS.md` instead.

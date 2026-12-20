@@ -1,5 +1,5 @@
 {
-  "minimumCursorVersion": "2026.04.08",
+  "minimumXaiVersion": "2.0.21",
   "installedLocalVersionSupported": false,
   "protocolVersion": 1,
   "transport": "native_rust_acp_stdio",

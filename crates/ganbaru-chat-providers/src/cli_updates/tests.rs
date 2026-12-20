@@ -120,7 +120,6 @@ fn every_checked_family_has_a_supported_range() {
         assert!(release_source(family).is_some(), "{family}");
         assert!(compatibility(family).is_some(), "{family}");
     }
-    assert_eq!(release_source("cursor"), None);
     assert_eq!(release_source("acp"), None);
 }
 

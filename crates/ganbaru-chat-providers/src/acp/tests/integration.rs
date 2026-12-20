@@ -2,8 +2,8 @@
 
 use super::support::*;
 use crate::acp::driver::AcpProviderDriver;
-use crate::acp::families::cursor::CURSOR_PROFILE;
 use crate::acp::families::generic::GENERIC_PROFILE;
+use crate::acp::families::grok::GROK_PROFILE;
 use crate::acp::session::AcpInboundQueue;
 use crate::acp::transport::{AcpInboundMessage, AcpRpcConnection, AcpRpcFailure};
 use crate::events::CanonicalEvent;
@@ -174,11 +174,11 @@ fn driver_fixture_covers_prompt_plan_cancel_and_cleanup() {
         let state = Arc::new(AcpFixtureState::default());
         let factory_state = Arc::clone(&state);
         let mut driver =
-            AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
+            AcpProviderDriver::new(&GROK_PROFILE, configuration(workspace.path())).unwrap();
         driver.set_connection_factory(Arc::new(move |_workspace| {
             Ok((
                 fixture_connection(FixtureScenario::Healthy, Arc::clone(&factory_state)),
-                about().into(),
+                about(),
             ))
         }));
         let sink = Arc::new(RecordingSink::default());
@@ -193,7 +193,7 @@ fn driver_fixture_covers_prompt_plan_cancel_and_cleanup() {
             .unwrap();
         assert_eq!(
             snapshot.provider_thread_id.as_ref().unwrap().as_str(),
-            "cursor-session-fixture"
+            "fixture-session"
         );
         assert!(
             snapshot
@@ -207,7 +207,7 @@ fn driver_fixture_covers_prompt_plan_cancel_and_cleanup() {
         assert_eq!(receipt.state, ChatTurnState::Active);
         wait_for_method(&state, "session/prompt").await;
         let stale = serde_json::from_value(json!({
-            "command": { "clientCommandId": "cursor-stale-cancel", "expectedThreadRevision": 3 },
+            "command": { "clientCommandId": "fixture-stale-cancel", "expectedThreadRevision": 3 },
             "sessionId": snapshot.session_id,
             "turnId": "different-turn"
         }))
@@ -258,11 +258,11 @@ fn probe_sends_only_initialize_and_stops_the_agent() {
         let state = Arc::new(AcpFixtureState::default());
         let factory_state = Arc::clone(&state);
         let mut driver =
-            AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
+            AcpProviderDriver::new(&GROK_PROFILE, configuration(workspace.path())).unwrap();
         driver.set_connection_factory(Arc::new(move |_workspace| {
             Ok((
                 fixture_connection(FixtureScenario::Healthy, Arc::clone(&factory_state)),
-                about().into(),
+                about(),
             ))
         }));
         let probe = driver.probe(&context("probe")).await.unwrap();
@@ -298,8 +298,8 @@ fn load_replay_quiet_window_stops_on_cancellation() {
             inbound
                 .load_session(
                     &client,
-                    "cursor-session-fixture",
-                    json!({ "sessionId": "cursor-session-fixture" }),
+                    "fixture-session",
+                    json!({ "sessionId": "fixture-session" }),
                     &loading,
                 )
                 .await
@@ -347,16 +347,16 @@ where
 
 fn start_request(workspace: &std::path::Path) -> StartSessionRequest {
     serde_json::from_value(json!({
-        "threadId": "cursor-thread-fixture",
+        "threadId": "fixture-thread",
         "workspace": {
-            "workingFolderId": "cursor-workspace-fixture",
+            "workingFolderId": "fixture-workspace",
             "canonicalPath": workspace,
             "repositoryKind": "none",
             "repositoryIdentity": null
         },
-        "providerInstanceId": "cursor-instance-1",
+        "providerInstanceId": "xai-instance-1",
         "modes": { "safetyMode": "ask_for_approval", "interactionMode": "build" },
-        "modelId": "cursor-small",
+        "modelId": "fixture-small",
         "modelOptions": []
     }))
     .unwrap()
@@ -364,13 +364,13 @@ fn start_request(workspace: &std::path::Path) -> StartSessionRequest {
 
 fn send_request(session_id: &ProviderSessionId) -> SendTurnRequest {
     serde_json::from_value(json!({
-        "command": { "clientCommandId": "cursor-send", "expectedThreadRevision": 2 },
+        "command": { "clientCommandId": "fixture-send", "expectedThreadRevision": 2 },
         "sessionId": session_id,
-        "turnId": "cursor-turn-fixture",
+        "turnId": "fixture-turn-fixture",
         "prompt": "Implement the fixture",
         "attachments": [],
         "mentions": [{ "relativePath": "src/main.rs", "kind": "file" }],
-        "modelId": "cursor-small",
+        "modelId": "fixture-small",
         "modelOptions": [],
         "modes": { "safetyMode": "ask_for_approval", "interactionMode": "plan" },
         "developerInstructions": "Follow repository rules"
@@ -380,9 +380,9 @@ fn send_request(session_id: &ProviderSessionId) -> SendTurnRequest {
 
 fn interrupt_request(session_id: &ProviderSessionId) -> InterruptTurnRequest {
     serde_json::from_value(json!({
-        "command": { "clientCommandId": "cursor-cancel", "expectedThreadRevision": 3 },
+        "command": { "clientCommandId": "fixture-cancel", "expectedThreadRevision": 3 },
         "sessionId": session_id,
-        "turnId": "cursor-turn-fixture"
+        "turnId": "fixture-turn-fixture"
     }))
     .unwrap()
 }
@@ -474,11 +474,11 @@ fn instructions_reach_each_live_session_once_and_usage_reports_cost() {
         let state = Arc::new(AcpFixtureState::default());
         let factory_state = Arc::clone(&state);
         let mut driver =
-            AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
+            AcpProviderDriver::new(&GROK_PROFILE, configuration(workspace.path())).unwrap();
         driver.set_connection_factory(Arc::new(move |_workspace| {
             Ok((
                 fixture_connection(FixtureScenario::CompletePrompts, Arc::clone(&factory_state)),
-                about().into(),
+                about(),
             ))
         }));
         let sink = Arc::new(RecordingSink::default());
@@ -639,7 +639,7 @@ fn generic_driver(
     driver.set_connection_factory(Arc::new(move |_workspace| {
         Ok((
             fixture_connection(scenario, Arc::clone(&factory_state)),
-            about().into(),
+            about(),
         ))
     }));
     (driver, state)
@@ -704,7 +704,7 @@ fn generic_agent_uses_only_standard_acp_calls() {
         assert!(
             methods
                 .iter()
-                .all(|method| !method.starts_with("cursor/") && *method != "session/set_model"),
+                .all(|method| !method.starts_with('_') && *method != "session/set_model"),
             "{methods:?}"
         );
         for (_, request_id) in GENERIC_EXTENSION_CALLS {
@@ -925,15 +925,14 @@ fn assert_instructions_follow_the_native_session(generic: bool) {
             let state = Arc::new(AcpFixtureState::default());
             let factory_state = Arc::clone(&state);
             let mut driver =
-                AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None))
-                    .unwrap();
+                AcpProviderDriver::new(&GROK_PROFILE, configuration(workspace.path())).unwrap();
             driver.set_connection_factory(Arc::new(move |_workspace| {
                 Ok((
                     fixture_connection(
                         FixtureScenario::CompletePrompts,
                         Arc::clone(&factory_state),
                     ),
-                    about().into(),
+                    about(),
                 ))
             }));
             (driver, state)
@@ -1111,11 +1110,11 @@ async fn started_fixture_session(
 ) {
     let factory_state = Arc::clone(state);
     let mut driver =
-        AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
+        AcpProviderDriver::new(&GROK_PROFILE, configuration(workspace.path())).unwrap();
     driver.set_connection_factory(Arc::new(move |_workspace| {
         Ok((
             fixture_connection(scenario, Arc::clone(&factory_state)),
-            about().into(),
+            about(),
         ))
     }));
     let sink = Arc::new(RecordingSink::default());
@@ -1148,7 +1147,7 @@ fn a_refused_prompt_ends_only_its_turn() {
         })
         .await;
         let mut second = serde_json::to_value(send_request(&snapshot.session_id)).unwrap();
-        second["turnId"] = json!("cursor-turn-second");
+        second["turnId"] = json!("fixture-turn-second");
         let receipt = driver
             .send_turn(serde_json::from_value(second).unwrap(), &context("second"))
             .await
@@ -1191,7 +1190,7 @@ fn a_frame_the_router_cannot_read_fails_the_session_and_stops_the_agent() {
 
         wait_for_closed(&state).await;
         let mut second = serde_json::to_value(send_request(&snapshot.session_id)).unwrap();
-        second["turnId"] = json!("cursor-turn-second");
+        second["turnId"] = json!("fixture-turn-second");
         let refused = driver
             .send_turn(serde_json::from_value(second).unwrap(), &context("second"))
             .await

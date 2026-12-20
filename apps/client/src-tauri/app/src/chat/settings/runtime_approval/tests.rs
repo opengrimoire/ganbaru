@@ -9,10 +9,10 @@ fn configuration(
     serde_json::from_value(json!({
         "schemaVersion": 1,
         "instanceId": "provider-instance-1",
-        "familyId": "cursor",
-        "label": "Cursor",
+        "familyId": "grok",
+        "label": "xAI",
         "enabled": true,
-        "executable": "cursor-agent",
+        "executable": "grok",
         "providerHome": null,
         "launchArguments": arguments,
         "environment": environment.iter().copied().collect::<std::collections::BTreeMap<_, _>>(),
@@ -103,11 +103,7 @@ fn a_changed_value_needs_confirmation_again() {
 
 #[test]
 fn default_configurations_run_without_any_confirmation() {
-    let default = configuration(
-        &[],
-        &[("CURSOR_API_KEY", "inherit:CURSOR_API_KEY")],
-        json!({}),
-    );
+    let default = configuration(&[], &[("XAI_API_KEY", "inherit:XAI_API_KEY")], json!({}));
     assert!(require_approved_runtime(&default, None).is_ok());
     assert!(ingress_review_items(&default, None, &RuntimeReceipts::default()).is_empty());
 }
@@ -224,16 +220,12 @@ fn runtime_prompts_need_distinct_bounded_labels() {
 #[test]
 fn dialog_warns_under_programs_other_accounts_can_replace() {
     let mut shared = device_path_review_item(
-        "cursor",
+        "grok",
         DevicePathKind::Executable,
-        "/home/linuxbrew/.linuxbrew/bin/cursor-agent",
+        "/home/linuxbrew/.linuxbrew/bin/grok",
     );
     shared.shared_program = true;
-    let own = device_path_review_item(
-        "cursor",
-        DevicePathKind::Executable,
-        "/home/user/bin/cursor-agent",
-    );
+    let own = device_path_review_item("grok", DevicePathKind::Executable, "/home/user/bin/grok");
     let prompt = ProviderRuntimePrompt {
         title: "Allow settings".to_string(),
         message: "Review".to_string(),
@@ -243,12 +235,12 @@ fn dialog_warns_under_programs_other_accounts_can_replace() {
         shared_program_label: "Other accounts can change this program.".to_string(),
     };
 
-    let message = runtime_dialog_message(&prompt, "Cursor", &[shared.clone(), own]);
+    let message = runtime_dialog_message(&prompt, "xAI", &[shared.clone(), own]);
 
     assert_eq!(message.matches("Other accounts can change").count(), 1);
     let warning = message.find("Other accounts can change").unwrap();
     assert!(message.find(&shared.label).unwrap() < warning);
-    assert!(message.find("/home/user/bin/cursor-agent").unwrap() > warning);
+    assert!(message.find("/home/user/bin/grok").unwrap() > warning);
 }
 
 #[cfg(target_os = "linux")]
@@ -287,6 +279,6 @@ fn typed_programs_carry_the_shared_flag_into_review_items() {
     assert!(!items[0].shared_program);
     assert_eq!(
         items[0].digest,
-        device_path_review_item("cursor", DevicePathKind::Executable, "/bin/sh").digest
+        device_path_review_item("grok", DevicePathKind::Executable, "/bin/sh").digest
     );
 }

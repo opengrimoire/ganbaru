@@ -8,8 +8,8 @@ describe("provider install steps", () => {
   });
 
   it("reports the first program found for an unconfigured family", () => {
-    expect(unconfiguredFamilySituation(["/home/person/.local/bin/cursor-agent", "/usr/bin/cursor"]))
-      .toEqual({ kind: "installed", path: "/home/person/.local/bin/cursor-agent" });
+    expect(unconfiguredFamilySituation(["/home/person/.local/bin/grok", "/usr/bin/agent"]))
+      .toEqual({ kind: "installed", path: "/home/person/.local/bin/grok" });
   });
 
   it("asks for an install only when the program is missing or unknown", () => {

@@ -6,13 +6,6 @@ use std::collections::HashSet;
 
 /// The family whose program the person names, so it has no setup of its own.
 const PERSON_NAMED_PROGRAM: &str = "acp";
-/// Families whose CLI updates itself without a release Ganbaru can check.
-const WITHOUT_RELEASE_CHECK: &[&str] = &["cursor"];
-/// Families whose vendor publishes no changelog for the CLI.
-const WITHOUT_CHANGELOG: &[&str] = &["cursor"];
-/// Families with no known sign-in folder.
-const WITHOUT_HOME: &[&str] = &["cursor"];
-
 fn configuration(family_id: &str) -> ProviderInstanceConfig {
     let value = if family_id == "opencode" {
         serde_json::json!({ "mode": "local" })
@@ -78,21 +71,9 @@ fn every_family_with_its_own_program_has_setup_versions_and_updates() {
         let updates = family.updates.expect(id);
         let program = updates.command.split_whitespace().next();
         assert_eq!(program, family.executable_candidates.first().copied());
-        assert_eq!(
-            updates.releases.is_none(),
-            WITHOUT_RELEASE_CHECK.contains(&id),
-            "{id}"
-        );
-        assert_eq!(
-            family.changelog.is_none(),
-            WITHOUT_CHANGELOG.contains(&id),
-            "{id}"
-        );
-        assert_eq!(
-            family.default_home.is_none(),
-            WITHOUT_HOME.contains(&id),
-            "{id}"
-        );
+        assert!(updates.releases.is_some(), "{id}");
+        assert!(family.changelog.is_some(), "{id}");
+        assert!(family.default_home.is_some(), "{id}");
     }
 }
 

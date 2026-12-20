@@ -1,6 +1,6 @@
 //! Shared ACP fixture support.
 
-use crate::acp::families::cursor::{CursorAbout, parse_version};
+use crate::acp::executable::AcpProviderAbout;
 use crate::acp::transport::AcpRpcConnection;
 use crate::events::CanonicalRuntimeEvent;
 use crate::models::*;
@@ -22,7 +22,7 @@ pub struct TestDirectory(PathBuf);
 impl TestDirectory {
     pub fn new(label: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
-            "ganbaru-cursor-{label}-{}-{}",
+            "ganbaru-acp-{label}-{}-{}",
             std::process::id(),
             NEXT_TEST_DIRECTORY.fetch_add(1, Ordering::Relaxed)
         ));
@@ -76,21 +76,21 @@ pub fn modes(safety_mode: SafetyMode, interaction_mode: InteractionMode) -> Turn
     }
 }
 
-pub fn configuration(home: &Path, endpoint: Option<&str>) -> ProviderInstanceConfig {
+pub fn configuration(home: &Path) -> ProviderInstanceConfig {
     serde_json::from_value(json!({
         "schemaVersion": 1,
-        "instanceId": "cursor-instance-1",
-        "familyId": "cursor",
-        "label": "Cursor",
+        "instanceId": "xai-instance-1",
+        "familyId": "grok",
+        "label": "xAI",
         "enabled": true,
-        "executable": "cursor-agent",
+        "executable": "grok",
         "providerHome": home,
         "launchArguments": [],
         "environment": {},
         "credentialReferences": {},
         "providerConfig": {
             "schemaVersion": 1,
-            "value": { "apiEndpoint": endpoint }
+            "value": {}
         }
     }))
     .unwrap()
@@ -98,7 +98,7 @@ pub fn configuration(home: &Path, endpoint: Option<&str>) -> ProviderInstanceCon
 
 /// An `acp` instance for a plain ACP agent, with the authentication method it should use.
 pub fn generic_configuration(home: &Path, auth_method: Option<&str>) -> ProviderInstanceConfig {
-    let mut config = configuration(home, None);
+    let mut config = configuration(home);
     config.family_id = serde_json::from_value(json!("acp")).unwrap();
     config.instance_id = serde_json::from_value(json!("acp-instance-1")).unwrap();
     config.label = "Fixture agent".to_string();
@@ -114,10 +114,10 @@ pub fn config_options() -> Value {
             "name": "Model",
             "category": "model",
             "type": "select",
-            "currentValue": "cursor-small",
+            "currentValue": "fixture-small",
             "options": [
-                { "value": "cursor-small", "name": "Cursor Small" },
-                { "value": "cursor-large", "name": "Cursor Large" }
+                { "value": "fixture-small", "name": "Fixture Small" },
+                { "value": "fixture-large", "name": "Fixture Large" }
             ]
         },
         {
@@ -181,14 +181,14 @@ pub fn initialize_response(advertises_auth: bool) -> Value {
             "sessionCapabilities": {}
         },
         "authMethods": if advertises_auth {
-            json!([{ "id": "cursor_login", "name": "Cursor login" }])
+            json!([{ "id": "cached_token", "name": "Cached token" }])
         } else {
             json!([])
         },
         "agentInfo": {
-            "name": "cursor-agent",
-            "title": "Cursor Agent",
-            "version": "2026.04.08"
+            "name": "fixture-agent",
+            "title": "Fixture Agent",
+            "version": "2.0.25"
         }
     })
 }
@@ -197,23 +197,6 @@ pub fn session_setup(session_id: Option<&str>, options: Value) -> Value {
     json!({
         "sessionId": session_id,
         "configOptions": options
-    })
-}
-
-pub fn models_response() -> Value {
-    json!({
-        "models": [
-            {
-                "value": "cursor-small",
-                "name": "Cursor Small",
-                "configOptions": config_options()
-            },
-            {
-                "value": "cursor-large",
-                "name": "Cursor Large",
-                "configOptions": config_options()
-            }
-        ]
     })
 }
 
@@ -228,7 +211,7 @@ pub enum FixtureScenario {
     ReplayOnLoad,
     /// Every `session/prompt` reports usage with a cost and ends its turn at once.
     CompletePrompts,
-    /// A plain ACP agent: no vendor metadata or models, and a prompt that also sends Cursor
+    /// A plain ACP agent: no vendor metadata or models, and a prompt that also sends vendor
     /// extension calls the generic profile must refuse.
     GenericAgent,
     /// A plain ACP agent that advertises the `GENERIC_AUTH_METHODS` for `authenticate`.
@@ -244,7 +227,7 @@ pub enum FixtureScenario {
 }
 
 impl FixtureScenario {
-    /// Whether the fixture plays a plain ACP agent instead of Cursor.
+    /// Whether the fixture plays a plain ACP agent instead of Grok.
     fn is_generic(self) -> bool {
         matches!(
             self,
@@ -262,10 +245,10 @@ pub const GENERIC_AUTH_METHODS: [(&str, &str); 2] =
     [("oauth", "Browser sign in"), ("api-key", "API key")];
 /// Models the `GenericAgentWithModels` fixture advertises; the first is current.
 pub const GENERIC_MODELS: [&str; 2] = ["agent-small", "agent-large"];
-/// Cursor extension calls the generic fixture sends during a prompt, as method and request id.
+/// Vendor extension calls the generic fixture sends during a prompt, as method and request id.
 pub const GENERIC_EXTENSION_CALLS: [(&str, Option<&str>); 3] = [
-    ("cursor/update_todos", None),
-    ("cursor/ask_question", Some("generic-question")),
+    ("vendor/status", None),
+    ("_x.ai/ask_user_question", Some("generic-question")),
     ("cursor/create_plan", Some("generic-plan")),
 ];
 
@@ -313,9 +296,9 @@ pub fn fixture_connection(
     AcpRpcConnection::from_test_io(application_reader, application_writer)
 }
 
-pub fn about() -> CursorAbout {
-    CursorAbout {
-        version: parse_version("2026.04.08").unwrap(),
+pub fn about() -> AcpProviderAbout {
+    AcpProviderAbout {
+        version: "2.0.25".to_string(),
         account_label: Some("fixture@example.test".to_string()),
         authenticated: Some(true),
     }
@@ -382,7 +365,7 @@ async fn run_fixture<R, W>(
                 write_result(&mut writer, id, initialize_response(true)).await;
             }
             "session/new" if scenario.is_generic() => {
-                let mut setup = json!({ "sessionId": "cursor-session-fixture" });
+                let mut setup = json!({ "sessionId": "fixture-session" });
                 if scenario == FixtureScenario::GenericAgentWithModels {
                     setup["models"] = json!({
                         "currentModelId": GENERIC_MODELS[0],
@@ -423,7 +406,7 @@ async fn run_fixture<R, W>(
                 write_result(
                     &mut writer,
                     id,
-                    session_setup(Some("cursor-session-fixture"), options.clone()),
+                    session_setup(Some("fixture-session"), options.clone()),
                 )
                 .await;
             }
@@ -446,7 +429,7 @@ async fn run_fixture<R, W>(
                         "id": REPLAYED_PERMISSION_ID,
                         "method": "session/request_permission",
                         "params": {
-                            "sessionId": "cursor-session-fixture",
+                            "sessionId": "fixture-session",
                             "toolCall": { "toolCallId": "replayed-tool", "title": "Replayed edit" },
                             "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
                         }
@@ -488,9 +471,6 @@ async fn run_fixture<R, W>(
                 write_result(&mut writer, id, json!({ "configOptions": options.clone() })).await;
             }
             "session/set_mode" => write_result(&mut writer, id, json!({})).await,
-            "cursor/list_available_models" => {
-                write_result(&mut writer, id, models_response()).await;
-            }
             "session/prompt" if scenario == FixtureScenario::RefuseFirstPrompt => {
                 prompts += 1;
                 if prompts == 1 {
@@ -525,7 +505,7 @@ async fn run_fixture<R, W>(
                         "jsonrpc": "2.0",
                         "method": "session/update",
                         "params": {
-                            "sessionId": "cursor-session-fixture",
+                            "sessionId": "fixture-session",
                             "update": {
                                 "sessionUpdate": "agent_message_chunk",
                                 "content": { "type": "text", "text": "Fixture response" }
@@ -538,7 +518,7 @@ async fn run_fixture<R, W>(
                     &mut writer,
                     json!({
                         "jsonrpc": "2.0",
-                        "id": "cursor-plan-request",
+                        "id": "fixture-plan-request",
                         "method": "cursor/create_plan",
                         "params": {
                             "toolCallId": "fixture-plan-tool",
@@ -605,7 +585,7 @@ fn session_update(update: Value) -> Value {
     json!({
         "jsonrpc": "2.0",
         "method": "session/update",
-        "params": { "sessionId": "cursor-session-fixture", "update": update }
+        "params": { "sessionId": "fixture-session", "update": update }
     })
 }
 

@@ -34,7 +34,7 @@ fn configuration_with(
 
 #[test]
 fn default_configurations_need_no_review() {
-    for family in ["claude", "codex", "cursor", "grok"] {
+    for family in ["claude", "codex", "grok"] {
         assert!(portable_runtime_review_items(&configuration(family, &[], &[])).is_empty());
     }
     let opencode = configuration_with("opencode", &[], &[], json!({ "mode": "local" }));
@@ -103,9 +103,9 @@ fn codex_overrides_outside_the_allowlist_need_review() {
 }
 
 #[test]
-fn cursor_unknown_flags_and_positional_arguments_need_review() {
+fn unknown_flags_and_positional_arguments_need_review() {
     assert_eq!(
-        portable_runtime_review_items(&configuration("cursor", &["--unknown"], &[])).len(),
+        portable_runtime_review_items(&configuration("grok", &["--unknown"], &[])).len(),
         1
     );
     assert_eq!(
@@ -144,13 +144,13 @@ fn plaintext_api_keys_and_mismatched_inheritance_need_review() {
 
 #[test]
 fn endpoint_and_path_settings_need_review_and_cosmetic_settings_do_not() {
-    let cursor = configuration_with(
-        "cursor",
+    let grok = configuration_with(
+        "grok",
         &[],
         &[],
         json!({ "apiEndpoint": "https://example.test" }),
     );
-    assert_eq!(portable_runtime_review_items(&cursor).len(), 1);
+    assert_eq!(portable_runtime_review_items(&grok).len(), 1);
     let codex = configuration_with(
         "codex",
         &[],
@@ -214,12 +214,12 @@ fn labels_are_bounded_and_free_of_control_characters() {
 #[test]
 fn plaintext_secret_values_are_hidden_from_labels_but_bound_in_digests() {
     let first = portable_runtime_review_items(&configuration(
-        "cursor",
+        "grok",
         &[],
         &[("CUSTOM_API_KEY", "sk-sentinel-1")],
     ));
     let changed = portable_runtime_review_items(&configuration(
-        "cursor",
+        "grok",
         &[],
         &[("CUSTOM_API_KEY", "sk-sentinel-2")],
     ));
@@ -242,7 +242,7 @@ fn device_paths_have_stable_kind_specific_digests() {
 
 #[test]
 fn only_bare_family_defaults_count_as_default_executables() {
-    assert!(is_default_executable("cursor", "cursor-agent"));
+    assert!(is_default_executable("grok", "grok"));
     assert!(is_default_executable("claude", "claude"));
     assert!(!is_default_executable("claude", "codex"));
     assert!(!is_default_executable("claude", "/tmp/claude"));

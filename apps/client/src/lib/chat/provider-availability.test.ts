@@ -104,7 +104,7 @@ describe("provider availability", () => {
   });
 
   it("does not count a healthy configuration whose agents need a newer CLI as ready", () => {
-    expect(providerAvailability(family("cursor"), [instance("cursor", { agentMinimumVersion: "2.0.0" })], [])?.availability)
+    expect(providerAvailability(family("grok"), [instance("grok", { agentMinimumVersion: "2.0.0" })], [])?.availability)
       .toEqual({ kind: "attention" });
   });
 

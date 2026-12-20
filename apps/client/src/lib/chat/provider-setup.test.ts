@@ -239,7 +239,7 @@ describe("plaintext secret warning", () => {
     expect(storesPlaintextSecret({ ...row, valueType: "secret", value: "" })).toBe(false);
     expect(storesPlaintextSecret({ ...row, name: "MAX_THINKING_TOKENS" })).toBe(false);
 
-    const draft = { ...createProviderSetupDraft(), familyId: "cursor", label: "Cursor", instanceId: "cursor", executable: "cursor-agent", environment: [row] };
+    const draft = { ...createProviderSetupDraft(), familyId: "grok", label: "xAI", instanceId: "grok", executable: "grok", environment: [row] };
     expect(validateProviderSetup(draft, new Set(), null).fields["environment.row-1.value"]).toBeUndefined();
   });
 

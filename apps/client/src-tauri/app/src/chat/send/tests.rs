@@ -635,7 +635,7 @@ fn generic_acp_agents_accept_only_ask_and_full_access() {
         SafetyMode::ApproveForMe
     ));
     assert!(!family_supports_safety_mode("acp", SafetyMode::Custom));
-    assert!(family_supports_safety_mode("cursor", SafetyMode::Custom));
+    assert!(family_supports_safety_mode("grok", SafetyMode::Custom));
     assert!(family_supports_safety_mode(
         "codex",
         SafetyMode::ApproveForMe

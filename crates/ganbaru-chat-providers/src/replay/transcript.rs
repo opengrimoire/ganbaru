@@ -683,8 +683,8 @@ pub const CODEX_MASK: ReplayMask = ReplayMask {
     ],
 };
 
-/// ACP frames of Cursor, Grok, and generic agents compared by presence only. Request ids are not masked, as for Codex.
-pub const CURSOR_MASK: ReplayMask = ReplayMask {
+/// ACP frames of Grok and generic agents compared by presence only. Request ids are not masked, as for Codex.
+pub const ACP_MASK: ReplayMask = ReplayMask {
     request_id: "/id",
     presence_only: &[
         // The client version follows the Ganbaru release.
@@ -704,7 +704,7 @@ pub fn mask_for_provider(provider: &str) -> Option<ReplayMask> {
     match provider {
         "claude" => Some(CLAUDE_MASK),
         "codex" => Some(CODEX_MASK),
-        "cursor" | "grok" | "acp" => Some(CURSOR_MASK),
+        "grok" | "acp" => Some(ACP_MASK),
         "opencode" => Some(OPENCODE_MASK),
         _ => None,
     }

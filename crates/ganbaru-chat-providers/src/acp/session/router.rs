@@ -141,7 +141,7 @@ async fn end_after_git_metadata_change(resources: &AcpRouterResources) {
                 None,
                 CanonicalEvent::RuntimeWarning(NotificationEvent {
                     code: crate::confinement::GIT_METADATA_CHANGED_CODE.to_string(),
-                    title: "An agent changed this folder's Git or Cursor configuration".to_string(),
+                    title: "An agent changed this folder's Git or agent configuration".to_string(),
                     detail: Some(error.message.clone()),
                 }),
             )
@@ -165,23 +165,15 @@ async fn handle_notification(
     method: &str,
     params: Value,
 ) -> ChatResult<()> {
-    let extension = resources.profile.notification(method);
-    if method.starts_with(VENDOR_METHOD_PREFIX) && extension.is_none() {
+    if method.starts_with(VENDOR_METHOD_PREFIX) {
         return Ok(());
-    }
-    if method == "session/update" && finishes_tool_call(&params) {
-        // A change trips the guard, whose signal ends the session in `route_inbound`.
-        let _ = resources.terminal_callbacks.verify_direct_writes();
     }
     let events = {
         let mut state = resources.route.lock().map_err(|_| driver_state_error())?;
-        match (method, extension) {
-            ("session/update", _) => resources
+        match method {
+            "session/update" => resources
                 .normalizer
                 .normalize_session_update(&mut state, params)?,
-            (_, Some(AcpNotificationExtension::Todos)) => {
-                vec![resources.normalizer.normalize_todos(&state, &params)?]
-            }
             _ => vec![resources.normalizer.external_event(
                 &state,
                 method,
@@ -201,21 +193,6 @@ async fn handle_notification(
         resources.sink.emit(event).await?;
     }
     Ok(())
-}
-
-/// Whether a `session/update` reports a tool call that completed or failed, after which an
-/// agent that writes the folder itself may have changed it.
-fn finishes_tool_call(params: &Value) -> bool {
-    let Some(update) = params.get("update") else {
-        return false;
-    };
-    matches!(
-        update.get("sessionUpdate").and_then(Value::as_str),
-        Some("tool_call" | "tool_call_update")
-    ) && matches!(
-        update.get("status").and_then(Value::as_str),
-        Some("completed" | "failed")
-    )
 }
 
 async fn handle_request(
@@ -240,7 +217,6 @@ async fn handle_request(
         "terminal/kill" => handle_terminal_kill(resources, rpc_id, params).await,
         "terminal/release" => handle_terminal_release(resources, rpc_id, params).await,
         _ => match resources.profile.request(method) {
-            Some(AcpRequestExtension::Question) => handle_question(resources, rpc_id, params).await,
             Some(AcpRequestExtension::QuestionForm) => {
                 handle_xai_question(resources, rpc_id, params).await
             }
@@ -347,7 +323,7 @@ async fn handle_xai_question(
         parsed.provider_request_id,
         PendingAcpRequest {
             rpc_id,
-            kind: PendingAcpRequestKind::XaiUserInput { questions },
+            kind: PendingAcpRequestKind::UserInput { questions },
         },
     )
 }
@@ -498,34 +474,6 @@ async fn hold_terminal_create(
             rpc_id,
             kind: PendingAcpRequestKind::Terminal {
                 request: Box::new(request),
-            },
-        },
-    )
-}
-
-async fn handle_question(
-    resources: &AcpRouterResources,
-    rpc_id: Value,
-    params: Value,
-) -> ChatResult<()> {
-    let parsed = parse_question(&params)?;
-    let event = {
-        let state = resources.route.lock().map_err(|_| driver_state_error())?;
-        resources.normalizer.external_event(
-            &state,
-            "cursor/ask_question",
-            Some(parsed.provider_request_id.clone()),
-            CanonicalEvent::UserInputRequested(parsed.request),
-        )?
-    };
-    resources.sink.emit(event).await?;
-    insert_pending(
-        &resources.pending,
-        parsed.provider_request_id,
-        PendingAcpRequest {
-            rpc_id,
-            kind: PendingAcpRequestKind::UserInput {
-                questions: parsed.questions,
             },
         },
     )

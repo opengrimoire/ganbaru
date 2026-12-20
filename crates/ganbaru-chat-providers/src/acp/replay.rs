@@ -7,7 +7,7 @@ use super::transport::{AcpRpcConnection, read_bounded_line};
 use crate::ProviderDriver;
 use crate::models::*;
 use crate::replay::runner::{ReplayConnection, ReplaySetup, one_shot, organizational_mcp};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -60,19 +60,14 @@ fn replay_configuration(
     setup: &ReplaySetup<'_>,
 ) -> ProviderInstanceConfig {
     let mut configuration = match profile.family.id {
-        "cursor" => super::tests::support::configuration(setup.home, None),
         "grok" => {
-            let mut configuration = super::tests::support::configuration(setup.home, None);
-            configuration.family_id =
-                ProviderFamilyId::new("grok".to_string()).expect("the grok family id is valid");
+            let mut configuration = super::tests::support::configuration(setup.home);
             configuration.instance_id = ProviderInstanceId::new("grok-instance-1".to_string())
                 .expect("the replay instance id is valid");
             configuration.label = "Grok".to_string();
-            configuration.executable = "grok".to_string();
             configuration
                 .environment
                 .insert("XAI_API_KEY".to_string(), String::new());
-            configuration.provider_config.value = json!({});
             configuration
         }
         _ => super::tests::support::generic_configuration(setup.home, None),

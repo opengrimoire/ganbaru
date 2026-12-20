@@ -101,7 +101,7 @@ pub(super) fn family_supports_safety_mode(family: &str, mode: SafetyMode) -> boo
     match mode {
         SafetyMode::AskForApproval | SafetyMode::FullAccess => true,
         SafetyMode::ApproveForMe => matches!(family, "codex" | "claude"),
-        SafetyMode::Custom => matches!(family, "codex" | "claude" | "cursor" | "grok" | "opencode"),
+        SafetyMode::Custom => matches!(family, "codex" | "claude" | "grok" | "opencode"),
     }
 }
 

@@ -7,7 +7,7 @@
 //! Grok and cannot read the Claude and Cursor homes under the sandbox. Dispatch reads those
 //! files itself, bounded and without leaving the working folder or those homes, and
 //! appends them to the run's instructions, so the continuation key changes whenever a file
-//! does. Codex and Cursor load the same files natively in agent runs and get nothing here.
+//! does. Codex loads the same files natively in agent runs and gets nothing here.
 
 use super::common::truncate_utf8;
 use ganbaru_atomic_files::{FinalSymlink, read_regular_file_capped, require_directories_within};
@@ -69,7 +69,7 @@ pub(super) enum InstructionFileFamily {
 
 impl InstructionFileFamily {
     /// The family whose instruction files dispatch reads, or `None` for providers that load
-    /// them natively in agent runs (Codex and Cursor) or document no files (generic ACP).
+    /// them natively in agent runs (Codex) or document no files (generic ACP).
     pub(super) fn from_family_id(family_id: &str) -> Option<Self> {
         match family_id {
             "claude" => Some(Self::Claude),

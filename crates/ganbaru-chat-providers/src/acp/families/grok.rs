@@ -129,7 +129,6 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
     program: AcpProgram {
         probe: Some(probe_supported_about),
         prepare_environment: Some(insert_grok_home),
-        accepts_api_endpoint: false,
         spawn: spawn_grok_connection_process,
         continuation_group: grok_continuation_group,
     },
@@ -142,13 +141,11 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
     session: AcpSessionTraits {
         // Grok reads, edits, and runs commands with its own tools and calls none of these.
         callbacks: AcpClientCallbacks::NONE,
-        models: AcpModels::Session { optional: false },
+        models_optional: false,
         prompt_usage: Some(grok_prompt_usage),
-        assumes_http_mcp: false,
         streams_reasoning: true,
         structured_extensions: true,
         mentions: AcpMentions::PathsInText,
-        notifications: &[],
         // Grok ends Plan mode with `_x.ai/exit_plan_mode` and sends the plan again as
         // `cursor/create_plan`, which also names its steps, once the first is refused.
         requests: &[
@@ -162,8 +159,6 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         provider: confinement::PROVIDER,
         helper: confinement::grok_confinement,
         authority_support: confinement::grok_authority_support,
-        writes: AcpWriteChannel::ClientCallbacks,
-        minimum_version: None,
     }),
 };
 
@@ -623,7 +618,6 @@ pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<Xai
                 request_id: provider_request_id,
                 questions: canonical,
             },
-            questions: Vec::new(),
         },
         pending,
     ))

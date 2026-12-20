@@ -3,8 +3,8 @@
 //!
 //! Each family's newest release comes from the source its own updater reads: the Claude
 //! release channel files, the npm registry for Codex and OpenCode, and Grok's own
-//! `update --check`. Cursor updates itself, so it has no check. A release at or above the
-//! family's compatibility ceiling is never offered, because Ganbaru would refuse it.
+//! `update --check`. A release at or above the family's compatibility ceiling is never
+//! offered, because Ganbaru would refuse it.
 
 use crate::family::provider_family;
 use crate::models::{

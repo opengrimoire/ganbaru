@@ -199,47 +199,6 @@ impl AcpEventNormalizer {
         )
     }
 
-    pub fn normalize_todos(
-        &self,
-        state: &AcpRouteState,
-        params: &Value,
-    ) -> ChatResult<CanonicalRuntimeEvent> {
-        let object = object(params)?;
-        text(object, "toolCallId")
-            .filter(|value| is_valid_identifier(value, 512))
-            .ok_or_else(|| protocol_error("Cursor todo tool call ID"))?;
-        if !object.get("merge").is_some_and(Value::is_boolean) {
-            return Err(protocol_error("Cursor todo merge flag"));
-        }
-        let todos = object
-            .get("todos")
-            .and_then(Value::as_array)
-            .ok_or_else(|| protocol_error("Cursor todo list"))?;
-        validate_todos(todos)?;
-        let steps = todos
-            .iter()
-            .enumerate()
-            .filter_map(|(index, todo)| {
-                let todo = todo.as_object().expect("todos were validated");
-                let content = text(todo, "content").or_else(|| text(todo, "title"))?;
-                (!content.trim().is_empty()).then(|| PlanStep {
-                    id: text(todo, "id")
-                        .map(str::to_string)
-                        .unwrap_or_else(|| format!("cursor-todo-{index}")),
-                    text: bounded_text(content.trim(), MAX_PROTOCOL_TEXT_BYTES),
-                    status: activity_status(text(todo, "status")),
-                })
-            })
-            .collect::<Vec<_>>();
-        self.event(
-            state,
-            "cursor/update_todos",
-            None,
-            None,
-            CanonicalEvent::PlanUpdated(plan_event(steps)),
-        )
-    }
-
     /// Ends the turn the agent answered. Its usage comes first, so a cancelled turn counts too.
     pub fn finish_turn(
         &self,
@@ -663,12 +622,12 @@ fn activity_status(status: Option<&str>) -> ActivityStatus {
 
 fn validate_todos(todos: &[Value]) -> ChatResult<()> {
     if todos.len() > 256 {
-        return Err(protocol_error("Cursor todo list"));
+        return Err(protocol_error("plan todo list"));
     }
     for todo in todos {
         let todo = todo
             .as_object()
-            .ok_or_else(|| protocol_error("Cursor todo"))?;
+            .ok_or_else(|| protocol_error("plan todo"))?;
         if todo
             .get("id")
             .is_some_and(|id| id.as_str().is_none_or(|id| !is_valid_identifier(id, 256)))
@@ -680,7 +639,7 @@ fn validate_todos(todos: &[Value]) -> ChatResult<()> {
                 })
             })
         {
-            return Err(protocol_error("Cursor todo"));
+            return Err(protocol_error("plan todo"));
         }
     }
     Ok(())

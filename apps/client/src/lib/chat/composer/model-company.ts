@@ -13,7 +13,6 @@ export type ModelCompanyId =
   | "alibaba"
   | "moonshot"
   | "minimax"
-  | "cursor"
   | "opencode"
   | "acp";
 
@@ -35,9 +34,8 @@ const COMPANIES: Record<ModelCompanyId, ModelCompanyIdentity> = {
   alibaba: { id: "alibaba", name: "Alibaba", iconFamilyId: "alibaba", order: 7 },
   moonshot: { id: "moonshot", name: "Moonshot AI", iconFamilyId: "moonshot", order: 8 },
   minimax: { id: "minimax", name: "MiniMax", iconFamilyId: "minimax", order: 9 },
-  cursor: { id: "cursor", name: "Cursor", iconFamilyId: "cursor", order: 10 },
-  opencode: { id: "opencode", name: "OpenCode", iconFamilyId: "opencode", order: 11 },
-  acp: { id: "acp", name: "ACP", iconFamilyId: "acp", order: 12 },
+  opencode: { id: "opencode", name: "OpenCode", iconFamilyId: "opencode", order: 10 },
+  acp: { id: "acp", name: "ACP", iconFamilyId: "acp", order: 11 },
 };
 
 const MODEL_MATCHERS: readonly [ModelCompanyId, RegExp][] = [

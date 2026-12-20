@@ -27,10 +27,6 @@ export const PROVIDER_PREFERENCE_NAMES = {
   DISABLE_ERROR_REPORTING: "disableErrorReporting",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "disableNonessentialTraffic",
   CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "disableFeedbackSurvey",
-  maxMode: "maxMode",
-  "network.useHttp1ForAgent": "http1",
-  "attribution.attributeCommitsToAgent": "cursorCommitAttribution",
-  "attribution.attributePRsToAgent": "cursorPullRequestAttribution",
   model_reasoning_summary: "codexReasoningSummary",
   model_verbosity: "codexVerbosity",
   web_search: "codexWebSearch",
@@ -134,7 +130,6 @@ export function providerPreferenceInputValue(entry: ProviderPreferenceRead, inpu
 
 /** Catalog names of the notes about instruction sources the shown files do not cover. */
 export const PROVIDER_FILE_NOTE_NAMES = {
-  cursor_user_rules: "cursorUserRules",
   grok_private_home: "grokPrivateHome",
   grok_rules: "grokRules",
   grok_other_home_instructions: "grokOtherHomeInstructions",
@@ -152,7 +147,6 @@ const OPENCODE_RULES_DOCS = "https://opencode.ai/docs/rules/";
  * listed in the desktop opener scope.
  */
 export const PROVIDER_FILE_NOTE_LINKS: Readonly<Record<ProviderFileNoteKind, string>> = {
-  cursor_user_rules: "https://cursor.com/docs/rules",
   grok_private_home: GROK_RULES_DOCS,
   grok_rules: GROK_RULES_DOCS,
   grok_other_home_instructions: GROK_RULES_DOCS,

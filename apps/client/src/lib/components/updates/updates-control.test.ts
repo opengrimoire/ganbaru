@@ -251,7 +251,7 @@ describe("cliUpdateName", () => {
 
   it("keeps a label the person wrote next to the provider", () => {
     expect(cliUpdateName("Anthropic", " Work account ")).toEqual({ product: "Anthropic", instance: "Work account" });
-    expect(cliUpdateName("Cursor", "Cursor")).toEqual({ product: "Cursor", instance: null });
+    expect(cliUpdateName("OpenCode", "OpenCode")).toEqual({ product: "OpenCode", instance: null });
     expect(cliUpdateName("OpenCode", "OpenCode local")).toEqual({ product: "OpenCode", instance: "OpenCode local" });
   });
 });

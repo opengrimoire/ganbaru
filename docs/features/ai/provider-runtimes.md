@@ -1,6 +1,6 @@
 # AI provider runtimes
 
-Status: Implemented on desktop for Anthropic, OpenAI, xAI, Cursor, and OpenCode.
+Status: Implemented on desktop for Anthropic, OpenAI, xAI, and OpenCode.
 
 Each provider adapter turns provider-native events into stable Ganbaru contracts. It keeps enough native detail for inspection and recovery. [Chat security](../../data/security/chat.md) owns the security side of each provider: launch confirmation, project configuration, and confinement.
 
@@ -8,7 +8,7 @@ Each provider adapter turns provider-native events into stable Ganbaru contracts
 
 Each adapter supports exactly the capabilities its metadata advertises. Anything else stays absent or disabled. Ganbaru never simulates approval, continuation, cancellation, interactive input, model selection, or reasoning controls that the provider cannot truthfully perform. Agent threads offer no provider direct actions. There, commands only insert text into the message ([slash commands](../chat/conversations.md#slash-commands)).
 
-Agent runs follow the same user and project instruction files (`AGENTS.md`, `CLAUDE.md`, and rules) as a direct run in that folder. Codex and Cursor load them natively. Ganbaru sends them as text to Claude, Grok, and OpenCode, and these skip some files under agent restrictions ([Chat security](../../data/security/chat.md#project-provider-configuration)).
+Agent runs follow the same user and project instruction files (`AGENTS.md`, `CLAUDE.md`, and rules) as a direct run in that folder. Codex loads them natively. Ganbaru sends them as text to Claude, Grok, and OpenCode, and these skip some files under agent restrictions ([Chat security](../../data/security/chat.md#project-provider-configuration)).
 
 A provider that silently starts a fresh session in place of a continued one counts as a lost session ([runs and provider threads](../chat/execution-and-workspace.md#runs-and-provider-threads)).
 
@@ -44,11 +44,11 @@ A family can have several configurations, but each must launch something differe
 
 Settings > Agents > Preferences lists each provider instance beside the user files it reads, under the full path of their folder. For each, it shows the global instructions file, typed controls for common preferences, the raw configuration file, and documentation links.
 
-- The typed controls cover display, compaction, output limits, update, sharing, and telemetry switches. For Claude and Cursor, they are the preferences that agents keep.
+- The typed controls cover display, compaction, output limits, update, sharing, and telemetry switches. For Claude, they are the preferences that agents keep.
 - The controls leave out models and effort, approvals, sandboxes and permissions, MCP servers, providers, credentials, and hooks. These stay in the raw editor or in Ganbaru's own provider settings.
 - Edits stay drafts until one Save writes them. A preference edit changes only that entry and keeps other keys, their order, and comments. A file that does not parse must be fixed in the raw editor first.
 
-Files follow the folders the CLI reads, such as `CURSOR_CONFIG_DIR` for Cursor and the private home of a Grok instance with an API key. Sources that the page cannot show, or that agents skip, get a short notice with the path and a documentation link. Examples are Cursor User Rules kept in the Cursor account, and Claude's home rules folder.
+Files follow the folders the CLI reads, such as the private home of a Grok instance with an API key. Sources that the page cannot show, or that agents skip, get a short notice with the path and a documentation link. An example is Claude's home rules folder.
 
 ## Vendor rules
 
@@ -103,7 +103,7 @@ Model pickers, the Settings provider list, and the choice of provider for a new 
 
 1. The account plan the probe read: a paid plan or an API key, then a provider that does not say, then a plan the provider names as free.
 2. The most recent use.
-3. The company order OpenAI, Anthropic, xAI, Cursor, OpenCode, and other ACP agents.
+3. The company order OpenAI, Anthropic, xAI, OpenCode, and other ACP agents.
 
 The plan comes before recent use, so a trial turn on a free plan does not outrank a paid one.
 
@@ -129,10 +129,9 @@ A Claude request stays rate limited until every limit type that rejected it rese
 
 ## ACP agents
 
-Cursor, Grok, and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. Cursor and Grok keep their own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
+Grok and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. Grok keeps its own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
 
 - Capabilities such as native resume and image input come from the agent's own declaration.
-- Confined Cursor agents keep the Max mode, HTTP/1 transport, and attribution switches of the user's CLI configuration.
 - Host tools reach a generic agent only when it supports HTTP MCP servers. Otherwise its sessions run without them.
 - A resumed session does not replay its history into the thread. Reason: the provider already restores its own context, and the Ganbaru timeline is the history the user sees.
 
@@ -150,15 +149,14 @@ Each provider has a minimum version, a newest tested version, and optionally a c
 
 - Codex accepts 0.156.0 and later, is tested through 0.167.1, and stops at 1.0.0.
 - xAI accepts Grok CLI 2.0.21 and later and stops at 3.0.0. Below the minimum, the notice names the command that reaches the unified line: `grok update --channel unified` for 1.x, and `cursor-agent update --channel grok` for a dated build of the legacy agent CLI.
-- Claude, Cursor, and OpenCode keep their ranges beside their protocol code.
+- Claude and OpenCode keep their ranges beside their protocol code.
 
 Agent runs can need a newer version than direct threads:
 
 - Claude agents need 2.1.314, or 2.1.325 where the sandbox helper confines their commands.
 - OpenCode agents need 1.19.5.
-- Confined Cursor agents need the verified Cursor build.
 
-The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `cursor-agent update`, `grok update`, or `opencode upgrade`.
+The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `grok update`, or `opencode upgrade`.
 
 ### CLI updates
 
@@ -169,13 +167,12 @@ Where automatic update notifications are on, the app checks each enabled provide
 | Claude | Reads its release channel (`autoUpdatesChannel`) from `downloads.claude.ai`. |
 | Codex, OpenCode | Read their npm package's latest version. |
 | Grok | Runs `grok update --check --json`. |
-| Cursor | Not checked, because its CLI updates itself. |
 
 Ganbaru never offers a release at or past the family ceiling. Settings > Agents > Providers names the new version with the update command. An Update button runs that command, unless a package manager owns the install. After an update, open conversations keep their running work and restart onto the new program once they are idle for a minute.
 
 While the app or a configured provider CLI has an update, the desktop title bar shows an updates indicator. Its panel lists this app first, then each of the person's devices on an older version, then each CLI update, with release notes links where the provider publishes them.
 
-The app names each provider by its company: Anthropic, OpenAI, xAI, Cursor, and OpenCode. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
+The app names each provider by its company: Anthropic, OpenAI, xAI, and OpenCode. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
 
 ### Setup steps
 
@@ -184,7 +181,7 @@ Setup steps show when a provider has no configuration, its probe cannot find the
 1. Open a terminal or PowerShell.
 2. When discovery cannot find a tool the installer needs, install it and reopen the terminal. On Windows this is Node.js through `winget`, for OpenCode's npm package.
 3. When the program is missing, run the provider's own documented installer for the platform. Then close and reopen the terminal, because a running terminal never sees the `PATH` that an installer changes.
-4. Run the provider's sign-in command: `claude auth login`, `codex login`, `cursor-agent login`, `grok login`, or `opencode auth login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
+4. Run the provider's sign-in command: `claude auth login`, `codex login`, `grok login`, or `opencode auth login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
 5. Refresh, which adds a program it finds for a family without a configuration.
 
 A link to the provider's install page follows. Ganbaru never runs an installer or a sign-in itself. Manual setup stays available as an advanced action. It is the only path for a family whose configuration the user removed to turn off automatic setup.

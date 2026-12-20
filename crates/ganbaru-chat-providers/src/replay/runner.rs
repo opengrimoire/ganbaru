@@ -117,7 +117,6 @@ pub(crate) fn organizational_mcp() -> ProviderInternalMcpConfig {
 pub(crate) enum ReplayProvider {
     Claude,
     Codex,
-    Cursor,
     Grok,
     /// A generic ACP agent with no vendor extension.
     Acp,
@@ -125,10 +124,9 @@ pub(crate) enum ReplayProvider {
 }
 
 /// Every provider the harness drives, in scenario directory order.
-const REPLAY_PROVIDERS: [ReplayProvider; 6] = [
+const REPLAY_PROVIDERS: [ReplayProvider; 5] = [
     ReplayProvider::Claude,
     ReplayProvider::Codex,
-    ReplayProvider::Cursor,
     ReplayProvider::Grok,
     ReplayProvider::Acp,
     ReplayProvider::OpenCode,
@@ -140,7 +138,6 @@ impl ReplayProvider {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
-            Self::Cursor => "cursor",
             Self::Grok => "grok",
             Self::Acp => "acp",
             Self::OpenCode => "opencode",
@@ -185,9 +182,7 @@ impl ReplayProvider {
                 .join("fixtures")
         };
         match self {
-            Self::Cursor | Self::Grok | Self::Acp => {
-                fixtures("acp").join(format!("{}-scenarios", self.name()))
-            }
+            Self::Grok | Self::Acp => fixtures("acp").join(format!("{}-scenarios", self.name())),
             _ => fixtures(self.name()).join("scenarios"),
         }
     }
@@ -210,7 +205,7 @@ impl ReplayProvider {
         match self {
             Self::Claude => "stream-json",
             Self::Codex => "app-server",
-            Self::Cursor | Self::Grok | Self::Acp => "acp",
+            Self::Grok | Self::Acp => "acp",
             Self::OpenCode => "http",
         }
     }

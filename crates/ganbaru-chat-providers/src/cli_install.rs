@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn every_available_family_names_an_https_installer_and_page() {
-        for family in ["claude", "codex", "cursor", "grok", "opencode"] {
+        for family in ["claude", "codex", "grok", "opencode"] {
             for windows in [false, true] {
                 let guide = install_guide_for(family, windows).expect(family);
                 assert!(guide.docs_url.starts_with("https://"), "{family}");
@@ -250,7 +250,7 @@ mod tests {
             install_guide_for("opencode", false).unwrap().requirement,
             None
         );
-        for family in ["claude", "codex", "cursor", "grok"] {
+        for family in ["claude", "codex", "grok"] {
             for windows in [false, true] {
                 assert_eq!(
                     install_guide_for(family, windows).unwrap().requirement,
@@ -326,7 +326,6 @@ mod tests {
         assert!(!installer_executable_directories_for(&without, true).contains(&codex));
         let directories = installer_executable_directories_for(&with, true);
         assert!(directories.contains(&codex));
-        assert!(directories.contains(&local.join("cursor-agent")));
         assert!(directories.contains(&home.join(".grok").join("bin")));
         assert!(
             !directories

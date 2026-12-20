@@ -599,7 +599,7 @@ mod tests {
             ProviderAuthoritySupport::default()
         );
         assert_eq!(
-            providers.support("cursor"),
+            providers.support("grok"),
             ProviderAuthoritySupport::default()
         );
         assert!(
@@ -656,7 +656,7 @@ mod tests {
                 "CLAUDE",
                 "Opus",
                 "sol",
-                "Cursor",
+                "xAI",
                 "opencode",
                 "two words",
                 "@me",

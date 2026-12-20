@@ -70,7 +70,7 @@ describe("provider files", () => {
 
   it("names only preferences this build describes", () => {
     expect(providerPreferenceName("CLAUDE_CODE_DISABLE_1M_CONTEXT")).toBe("disableLongContext");
-    expect(providerPreferenceName("network.useHttp1ForAgent")).toBe("http1");
+    expect(providerPreferenceName("attribution.commit")).toBe("commitAttribution");
     expect(providerPreferenceName("toString")).toBeNull();
     expect(providerPreferenceName("FUTURE_SETTING")).toBeNull();
     const names = Object.values(PROVIDER_PREFERENCE_NAMES);
@@ -150,7 +150,7 @@ describe("provider file saves", () => {
       editable: true,
       entries: [
         preference({ id: "language", value: "English" }),
-        preference({ id: "maxMode", valueType: "switch", value: null }),
+        preference({ id: "alwaysThinkingEnabled", valueType: "switch", value: null }),
       ],
     },
   };
@@ -158,17 +158,17 @@ describe("provider file saves", () => {
 
   it("writes nothing while every draft matches the saved files", () => {
     expect(providerFileSaves([instructions, configuration], { instructions: "Be brief" }, {
-      configuration: { language: "English", maxMode: null },
+      configuration: { language: "English", alwaysThinkingEnabled: null },
     })).toEqual([]);
   });
 
   it("combines the text and preference edits of one file in a single save", () => {
     expect(providerFileSaves([instructions, configuration], { configuration: "{\"model\": \"m\"}" }, {
-      configuration: { language: "English", maxMode: true },
+      configuration: { language: "English", alwaysThinkingEnabled: true },
     })).toEqual([{
       fileId: "configuration",
       contents: "{\"model\": \"m\"}",
-      preferences: [{ preferenceId: "maxMode", value: true }],
+      preferences: [{ preferenceId: "alwaysThinkingEnabled", value: true }],
       expectedRevision: "configuration-revision",
     }]);
   });

@@ -56,7 +56,7 @@ fn only_providers_that_skip_files_in_agent_runs_get_them_as_text() {
         InstructionFileFamily::from_family_id("opencode"),
         Some(InstructionFileFamily::OpenCode)
     );
-    for native in ["codex", "cursor", "acp"] {
+    for native in ["codex", "acp"] {
         assert_eq!(InstructionFileFamily::from_family_id(native), None);
     }
 }

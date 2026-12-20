@@ -166,17 +166,6 @@ impl AcpTerminalCallbacks {
             .and_then(AcpCallbackConfinement::git_metadata_tripped)
     }
 
-    /// Checks the folder metadata of a session whose agent writes the folder itself; a change
-    /// trips the guard. Other sessions are checked where their writes and commands run.
-    pub(super) fn verify_direct_writes(&self) -> ChatResult<()> {
-        match self.confinement.as_deref() {
-            Some(confinement) if confinement.watches_direct_writes() => {
-                confinement.verify_git_metadata()
-            }
-            _ => Ok(()),
-        }
-    }
-
     /// Refuses a terminal command the session may not run, before the person is asked.
     fn verify_runs_commands(&self) -> ChatResult<()> {
         self.confinement.as_deref().map_or(Ok(()), |confinement| {

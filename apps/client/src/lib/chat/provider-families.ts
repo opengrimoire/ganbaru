@@ -43,11 +43,6 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
     ],
     defaultConfiguration: {},
   },
-  cursor: {
-    company: "cursor",
-    docLinks: [{ kind: "settings", url: "https://cursor.com/docs/cli/reference/configuration" }],
-    defaultConfiguration: {},
-  },
   grok: {
     company: "xai",
     docLinks: [{ kind: "settings", url: "https://docs.grok.com/build/settings/reference" }],

@@ -91,9 +91,9 @@ describe("picker order", () => {
     const claude = provider("claude-main", "claude");
     const codex = provider("codex-main", "codex");
     const grokUsed = provider("grok-main", "grok", { lastUsedAt: "2026-11-17T10:00:00Z" });
-    const cursorSignedOut = provider("cursor-main", "cursor", { state: "authentication_required" });
-    expect(ids(providersInPickerOrder([cursorSignedOut, claude, codex, grokUsed], NOW_MS)))
-      .toEqual(["grok-main", "codex-main", "claude-main", "cursor-main"]);
+    const openCodeSignedOut = provider("opencode-main", "opencode", { state: "authentication_required" });
+    expect(ids(providersInPickerOrder([openCodeSignedOut, claude, codex, grokUsed], NOW_MS)))
+      .toEqual(["grok-main", "codex-main", "claude-main", "opencode-main"]);
   });
 
   it("ranks a paid plan above a free one, before recent use and the company order", () => {
@@ -119,13 +119,13 @@ describe("picker order", () => {
   });
 
   it("lists configured families by their best instance before families without one", () => {
-    const families = [{ familyId: "codex" }, { familyId: "claude" }, { familyId: "grok" }, { familyId: "cursor" }];
+    const families = [{ familyId: "codex" }, { familyId: "claude" }, { familyId: "grok" }, { familyId: "opencode" }];
     const providers = [
-      provider("cursor-main", "cursor", { lastUsedAt: "2026-11-17T10:00:00Z" }),
+      provider("opencode-main", "opencode", { lastUsedAt: "2026-11-17T10:00:00Z" }),
       provider("claude-main", "claude"),
     ];
     expect(familiesInPickerOrder(families, providers, NOW_MS).map((family) => family.familyId))
-      .toEqual(["cursor", "claude", "codex", "grok"]);
+      .toEqual(["opencode", "claude", "codex", "grok"]);
   });
 });
 

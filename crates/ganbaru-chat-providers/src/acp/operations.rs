@@ -128,13 +128,11 @@ impl ProviderDriver for AcpProviderDriver {
             match outcome {
                 Ok((initialize, about)) => {
                     let version_admission = self.profile.admit_version(&about.version)?;
-                    let agent_minimum_version = self.profile.agent_minimum_version(&about.version);
                     let capabilities =
                         negotiated_capabilities_for(self.profile, &initialize, None, self.observed);
                     // Publication is classified only by the push request host tool, which needs
                     // the internal MCP endpoint.
-                    let accepts_http_mcp =
-                        initialize.agent_capabilities.accepts_http_mcp(self.profile);
+                    let accepts_http_mcp = initialize.agent_capabilities.accepts_http_mcp();
                     let base = self.authority_support();
                     let authority_support = ProviderAuthoritySupport {
                         internal_host_tools: accepts_http_mcp,
@@ -154,7 +152,7 @@ impl ProviderDriver for AcpProviderDriver {
                         checked_at,
                         detail: None,
                         version_admission,
-                        agent_minimum_version,
+                        agent_minimum_version: None,
                         update_command: None,
                         usage_limits: None,
                     })
@@ -162,9 +160,6 @@ impl ProviderDriver for AcpProviderDriver {
                 Err(error) if context.is_cancelled() => Err(error),
                 Err(error) => {
                     let refusal = refused_version(&error);
-                    let agent_minimum = refusal
-                        .as_ref()
-                        .and_then(|(_, version)| self.profile.agent_minimum_version(version));
                     let update_command = refusal.as_ref().and_then(|(_, version)| {
                         let older_line = self.profile.family.updates?.older_line?;
                         older_line(version).map(str::to_string)
@@ -182,7 +177,7 @@ impl ProviderDriver for AcpProviderDriver {
                         checked_at,
                         detail: Some(probe_detail(self.profile, &error)),
                         version_admission: refusal.map(|(admission, _)| admission),
-                        agent_minimum_version: agent_minimum,
+                        agent_minimum_version: None,
                         update_command,
                         usage_limits: None,
                     })
@@ -375,7 +370,6 @@ impl ProviderDriver for AcpProviderDriver {
             let normalizer = Arc::clone(&live.normalizer);
             let sink = Arc::clone(&live.sink);
             let delivered_instructions = Arc::clone(&live.delivered_instructions);
-            let terminal_callbacks = live.terminal_callbacks.clone();
             let lifecycle = live.lifecycle.clone();
             let kill = live.connection.kill_handle();
             let prompt_context = DriverOperationContext {
@@ -392,9 +386,6 @@ impl ProviderDriver for AcpProviderDriver {
                     )
                     .await;
                 let events = match response {
-                    // A folder change trips the guard, whose signal ends the turn and the
-                    // session in the router.
-                    Ok(_) if terminal_callbacks.verify_direct_writes().is_err() => Ok(Vec::new()),
                     Ok(response) => {
                         // The agent answered the prompt, so its context holds the instructions
                         // whatever the stop reason.
@@ -624,11 +615,7 @@ impl ProviderDriver for AcpProviderDriver {
             let provider_name = self.profile.family.display_name;
             let live = self.live_mut(&request.session_id)?;
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
-            if !matches!(
-                &pending.kind,
-                PendingAcpRequestKind::UserInput { .. }
-                    | PendingAcpRequestKind::XaiUserInput { .. }
-            ) {
+            if !matches!(&pending.kind, PendingAcpRequestKind::UserInput { .. }) {
                 restore_pending(&live.pending, request.provider_request_id.clone(), pending);
                 return Err(ChatError::new(
                     ChatErrorCode::Conflict,

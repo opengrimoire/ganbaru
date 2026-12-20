@@ -223,7 +223,6 @@ export const agentsSettings = {
     },
     preferenceReset: (name: string) => `Use the provider default for ${name}`,
     fileNotes: {
-      cursorUserRules: "Cursor keeps User Rules in your Cursor account under Cursor Settings > Rules, and agents also load each project's AGENTS.md, CLAUDE.md, and .cursor/rules.",
       grokPrivateHome: (paths: string) => `This instance keeps its own xAI folder, so the instructions, rules, and config.toml in ${paths} don't apply to it.`,
       grokRules: (paths: string) => `xAI also loads the Markdown files in ${paths}.`,
       grokOtherHomeInstructions: (paths: string) => `xAI also loads ${paths}, and agents receive them as text.`,
@@ -259,10 +258,6 @@ export const agentsSettings = {
       disableErrorReporting: "Turn off error reporting",
       disableNonessentialTraffic: "Turn off nonessential traffic",
       disableFeedbackSurvey: "Turn off feedback surveys",
-      maxMode: "Max mode",
-      http1: "Use HTTP/1.1",
-      cursorCommitAttribution: "Credit Cursor in commits",
-      cursorPullRequestAttribution: "Credit Cursor in pull requests",
       codexReasoningSummary: "Reasoning summaries",
       codexVerbosity: "Answer length",
       codexWebSearch: "Web search",

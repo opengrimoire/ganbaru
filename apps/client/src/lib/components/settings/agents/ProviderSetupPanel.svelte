@@ -441,7 +441,7 @@
         ? t("settings.agents.setup.validation.secret")
         : t("settings.agents.setup.validation.environmentValue");
     }
-    if (field === "providerConfig.endpoint" || field === "providerConfig.serverUrl") {
+    if (field === "providerConfig.serverUrl") {
       return t("settings.agents.setup.validation.endpoint");
     }
     if (field === "providerConfig.allowInsecureExternalHttp") {
@@ -574,18 +574,6 @@
                     value={providerConfigValue("shadowHomePath")}
                     oninput={(event) => setProviderConfigValue("shadowHomePath", event.currentTarget.value)}
                   />
-                </div>
-              </div>
-            {:else if draft.familyId === "cursor"}
-              <div class="form-row">
-                <label for="cursor-endpoint">{t("settings.agents.setup.endpoint")}</label>
-                <div class="field-control">
-                  <input
-                    id="cursor-endpoint"
-                    value={providerConfigValue("endpoint")}
-                    oninput={(event) => setProviderConfigValue("endpoint", event.currentTarget.value)}
-                  />
-                  {#if fieldError("providerConfig.endpoint")}<small>{fieldError("providerConfig.endpoint")}</small>{/if}
                 </div>
               </div>
             {:else if draft.familyId === "opencode"}

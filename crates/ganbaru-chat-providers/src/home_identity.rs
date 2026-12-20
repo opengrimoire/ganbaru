@@ -95,6 +95,6 @@ mod tests {
             provider_home_identity(&configuration("codex", None)),
         );
         assert!(provider_home_identity(&configuration("codex", None)).is_some());
-        assert_eq!(provider_home_identity(&configuration("cursor", None)), None);
+        assert_eq!(provider_home_identity(&configuration("acp", None)), None);
     }
 }

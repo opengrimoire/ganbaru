@@ -84,7 +84,7 @@ export const configuration = {
       addExisting: "Add folder",
       pickerTitle: "Choose a project working folder",
       trustTitle: "Trust this folder's repository settings?",
-      trustMessage: "This folder defines Git hooks, programs, or AI provider settings that can run code on this device. Trust it only if you trust where it came from. Without trust, Git skips the folder's hooks and programs, and Anthropic skips its project settings, hooks, skills, commands, agents, MCP servers, and CLAUDE.md. OpenCode, Cursor, and xAI cannot skip their project settings, so they will not run in this folder without trust. You can change this later in Project settings.",
+      trustMessage: "This folder defines Git hooks, programs, or AI provider settings that can run code on this device. Trust it only if you trust where it came from. Without trust, Git skips the folder's hooks and programs, and Anthropic skips its project settings, hooks, skills, commands, agents, MCP servers, and CLAUDE.md. OpenCode and xAI cannot skip their project settings, so they will not run in this folder without trust. You can change this later in Project settings.",
       trustAccept: "Trust",
       trustDecline: "Don't trust",
       trustCancel: "Cancel",

@@ -2,9 +2,8 @@
 //!
 //! A confined command writes the working folder, and the Git directory inside it, because Git
 //! itself must update refs, objects, and the index. A command could also plant a hook or a
-//! command-bearing configuration key that a later unconfined Git process would run, and a
-//! agent that writes files could plant a Cursor MCP server, hook, or command allowlist that a
-//! later unconfined Cursor run would start. The guard records a digest of that command-bearing
+//! command-bearing configuration key that a later unconfined Git process would run, or an MCP
+//! server, hook, or command allowlist in `.cursor` that a later unconfined agent would start. The guard records a digest of that command-bearing
 //! metadata when the session starts and compares it after every confined command and file
 //! write. A change is detected, never reverted: the
 //! session ends with an error and the folder runs no further confined commands in it.
@@ -18,10 +17,11 @@ use tokio::sync::Notify;
 
 /// Name of the Git directory or gitfile at the root of a working folder.
 const GIT_METADATA_NAME: &str = ".git";
-/// Name of the Cursor project configuration folder at the root of a working folder.
+/// Name of the project configuration folder that the Grok CLI and Cursor read, at the root of a
+/// working folder.
 const CURSOR_METADATA_NAME: &str = ".cursor";
-/// Cursor project configuration entries that can name a command: MCP servers, hooks, the
-/// command allowlist, and rules that steer an unconfined Cursor run.
+/// Entries of that folder that can name a command: MCP servers, hooks, the
+/// command allowlist, and rules that steer an unconfined run.
 const CURSOR_COMMAND_BEARING: &[&str] = &["cli.json", "hooks.json", "mcp.json", "rules"];
 /// Git directory files whose content can name a command or redirect Git to other metadata.
 const COMMAND_BEARING_FILES: &[&str] = &["config", "config.worktree", "commondir", "gitdir"];
@@ -113,7 +113,7 @@ pub(crate) fn changed_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Permission,
         "acp_git_metadata_changed: a confined agent changed the Git hooks or configuration, \
-         or the Cursor configuration, of this folder, so Ganbaru stopped the session and runs \
+         or the agent configuration, of this folder, so Ganbaru stopped the session and runs \
          no more commands in it",
         false,
     )

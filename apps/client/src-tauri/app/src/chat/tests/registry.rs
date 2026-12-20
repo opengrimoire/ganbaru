@@ -63,61 +63,28 @@ fn configuration(family_id: &str) -> ProviderInstanceConfig {
 }
 
 #[test]
-fn registry_lists_six_known_families_in_stable_order() {
+fn registry_lists_every_known_family_as_available_in_stable_order() {
     let metadata = ProviderDriverRegistry.list_metadata();
     let family_ids = metadata
         .iter()
         .map(|entry| entry.family_id.as_str())
         .collect::<Vec<_>>();
 
-    assert_eq!(
-        family_ids,
-        ["codex", "claude", "cursor", "grok", "opencode", "acp"]
-    );
+    assert_eq!(family_ids, ["codex", "claude", "grok", "opencode", "acp"]);
     assert_eq!(
         metadata
             .iter()
             .map(|entry| entry.display_name.as_str())
             .collect::<Vec<_>>(),
-        [
-            "OpenAI",
-            "Anthropic",
-            "Cursor",
-            "xAI",
-            "OpenCode",
-            "ACP agent"
-        ]
+        ["OpenAI", "Anthropic", "xAI", "OpenCode", "ACP agent"]
     );
-    assert_eq!(
-        metadata[0].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[0].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[1].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[1].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[2].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[2].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[3].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[3].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[4].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[4].unavailable_reason.is_none());
-    assert_eq!(
-        metadata[5].implementation_status,
-        ProviderImplementationStatus::Available
-    );
-    assert!(metadata[5].unavailable_reason.is_none());
+    for entry in &metadata {
+        assert_eq!(
+            entry.implementation_status,
+            ProviderImplementationStatus::Available
+        );
+        assert!(entry.unavailable_reason.is_none());
+    }
 }
 
 #[test]
@@ -161,28 +128,6 @@ fn opencode_driver_is_available_with_a_version_floor() {
         driver
             .capabilities()
             .supports(ganbaru_chat_contracts::models::ProviderCapability::NativePlan)
-    );
-    assert!(
-        driver
-            .capabilities()
-            .entries
-            .iter()
-            .all(|entry| entry.supported)
-    );
-}
-
-#[test]
-fn cursor_driver_is_available_with_an_acp_version_floor() {
-    let mut configuration = configuration("cursor");
-    configuration.provider_config = ganbaru_chat_contracts::models::VersionedJson {
-        schema_version: 1,
-        value: json!({}),
-    };
-    let driver = ProviderDriverRegistry.create_driver(configuration).unwrap();
-
-    assert_eq!(
-        driver.metadata().minimum_tested_cli_version.as_deref(),
-        Some("2026.04.08")
     );
     assert!(
         driver
@@ -254,11 +199,6 @@ fn only_verified_providers_enforce_a_restricted_project_configuration() {
         (
             "opencode",
             json!({ "mode": "local" }),
-            ProjectConfigurationRestriction::Unavailable,
-        ),
-        (
-            "cursor",
-            json!({}),
             ProjectConfigurationRestriction::Unavailable,
         ),
         (

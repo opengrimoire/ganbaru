@@ -22,8 +22,6 @@ use std::sync::{
 const MAX_PROVIDER_FILE_BYTES: u64 = 1024 * 1024;
 /// Extensions OpenCode accepts for a configuration file named by `OPENCODE_CONFIG`.
 const OPENCODE_CONFIG_EXTENSIONS: &[&str] = &["json", "jsonc"];
-/// Name of the Cursor CLI configuration file.
-const CURSOR_CLI_CONFIGURATION_NAME: &str = "cli-config.json";
 static PROVIDER_FILE_WRITE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -268,11 +266,6 @@ fn provider_file_specs(
             ProviderFileFormat::Json,
             "CLAUDE.md",
         ),
-        "cursor" => vec![configuration_spec(
-            "configuration",
-            home.join(CURSOR_CLI_CONFIGURATION_NAME),
-            ProviderFileFormat::Json,
-        )],
         "grok" => standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md"),
         "opencode" => opencode_specs(configuration, &home)?,
         _ => {
@@ -385,26 +378,6 @@ fn opencode_global_folder(configuration: &ProviderInstanceConfig) -> PathBuf {
         .join("opencode")
 }
 
-/// The folder of the Cursor CLI configuration the CLI reads: `CURSOR_CONFIG_DIR`, then `cursor`
-/// under the XDG configuration home when the file exists there, then `~/.cursor`.
-fn cursor_configuration_folder(configuration: &ProviderInstanceConfig) -> PathBuf {
-    let variable = |name| {
-        configured_environment(configuration, name)
-            .or_else(|| process_environment(name))
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    if let Some(folder) = variable("CURSOR_CONFIG_DIR") {
-        return folder;
-    }
-    if let Some(folder) = variable("XDG_CONFIG_HOME").map(|home| home.join("cursor"))
-        && folder.join(CURSOR_CLI_CONFIGURATION_NAME).is_file()
-    {
-        return folder;
-    }
-    user_home().join(".cursor")
-}
-
 /// Resolves an `OPENCODE_CONFIG` value, which must name a JSON or JSONC file.
 ///
 /// The value is user configuration that this device confirmed before the portal opens, so it may
@@ -454,7 +427,6 @@ pub(crate) fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResul
             .or_else(|| process_environment("CLAUDE_CONFIG_DIR"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".claude")),
-        "cursor" => cursor_configuration_folder(configuration),
         "grok" => configured
             .map(str::to_string)
             .or_else(|| configured_environment(configuration, "GROK_HOME"))
@@ -795,35 +767,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_exposes_the_cli_configuration_the_cli_reads() {
-        let root = TestDirectory::new("cursor");
-        let mut cursor = configuration("cursor", Path::new("/ignored"));
-        let xdg = root.path().join("config");
-        cursor.environment.insert(
-            "XDG_CONFIG_HOME".to_string(),
-            xdg.to_string_lossy().into_owned(),
-        );
-        cursor.environment.insert(
-            "CURSOR_CONFIG_DIR".to_string(),
-            root.path().join("chosen").to_string_lossy().into_owned(),
-        );
-        let specs = provider_file_specs(&cursor, None).unwrap();
-        assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].file_id, "configuration");
-        assert_eq!(
-            specs[0].path,
-            root.path().join("chosen").join("cli-config.json")
-        );
-        assert!(specs[0].preferences.is_some());
-
-        cursor.environment.remove("CURSOR_CONFIG_DIR");
-        fs::create_dir_all(xdg.join("cursor")).unwrap();
-        fs::write(xdg.join("cursor").join("cli-config.json"), "{}").unwrap();
-        let specs = provider_file_specs(&cursor, None).unwrap();
-        assert_eq!(specs[0].path, xdg.join("cursor").join("cli-config.json"));
-    }
-
-    #[test]
     fn a_save_applies_preference_edits_on_top_of_the_edited_text() {
         let catalog = preferences::file_preferences("claude", ProviderFileFormat::Json);
         let target = || SaveTarget {
@@ -917,7 +860,7 @@ mod tests {
     #[test]
     fn configuration_files_carry_preferences_and_instructions_do_not() {
         let root = PathBuf::from("/provider-home");
-        for family in ["claude", "cursor", "codex", "grok", "opencode"] {
+        for family in ["claude", "codex", "grok", "opencode"] {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
             for spec in &specs {
                 assert_eq!(
@@ -1180,16 +1123,8 @@ mod tests {
     }
 
     #[test]
-    fn cursor_always_notes_account_rules_and_claude_notes_an_existing_rules_folder() {
+    fn claude_notes_an_existing_rules_folder() {
         let root = TestDirectory::new("vendor-notes");
-        let mut cursor = configuration("cursor", root.path());
-        cursor.environment.insert(
-            "CURSOR_CONFIG_DIR".to_string(),
-            root.path().to_string_lossy().into_owned(),
-        );
-        let read = read_provider_files(&cursor, None, root.path()).unwrap();
-        assert_eq!(note_kinds(&read), [ProviderFileNoteKind::CursorUserRules]);
-
         let claude = configuration("claude", root.path());
         assert!(
             read_provider_files(&claude, None, root.path())

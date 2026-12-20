@@ -309,16 +309,16 @@ describe("Project working folder settings", () => {
 
   it("shows every provider family and each configured instance while preventing unconfigured preferences", async () => {
     chat.settings.providerInstances.push(provider("second", "codex", "Second account"));
-    chat.settings.providerFamilies.push(family("cursor", "Cursor"), family("grok", "Grok"), family("opencode", "OpenCode"));
+    chat.settings.providerFamilies.push(family("grok", "Grok"), family("opencode", "OpenCode"));
     await render();
     target.querySelector<HTMLButtonElement>('[aria-label="AI provider for external"]')!.click();
     await vi.waitFor(() => expect(target.querySelector('[role="listbox"]')).not.toBeNull());
     const menu = target.querySelector<HTMLElement>('[role="listbox"]')!;
     const options = [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options).toHaveLength(7);
+    expect(options).toHaveLength(6);
     expect(options.map((option) => option.textContent?.trim())).toEqual([
       "Automatic", "Local provider", "Second account", "Anthropic Not configured",
-      "Cursor Not configured", "Grok Not configured", "OpenCode Not configured",
+      "Grok Not configured", "OpenCode Not configured",
     ]);
     for (const option of options.slice(3)) {
       expect(option.disabled).toBe(true);

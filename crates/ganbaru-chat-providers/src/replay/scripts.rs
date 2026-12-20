@@ -141,7 +141,6 @@ pub(crate) fn script(provider: ReplayProvider, scenario: &str) -> Option<ReplayS
     match provider {
         ReplayProvider::Claude => claude::script(scenario),
         ReplayProvider::Codex => codex::script(scenario),
-        ReplayProvider::Cursor => cursor::script(scenario),
         ReplayProvider::Grok => grok::script(scenario),
         ReplayProvider::Acp => acp::script(scenario),
         ReplayProvider::OpenCode => opencode::script(scenario),
@@ -171,6 +170,5 @@ macro_rules! replay_scenarios {
 mod acp;
 mod claude;
 mod codex;
-mod cursor;
 mod grok;
 mod opencode;

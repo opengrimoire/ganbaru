@@ -1,11 +1,11 @@
 //! Folder access of confined ACP agents and what their client callbacks may do with it.
 //!
 //! An organizational launch derives its folder access from the assignment's scope. The process
-//! policy of each confined agent lives with its family: [`super::families::grok::confinement`]
-//! and [`super::families::cursor::confinement`].
+//! policy of each confined agent lives with its family:
+//! [`super::families::grok::confinement`].
 
 use super::families::grok::confinement::sandbox_unavailable_error;
-use super::profile::{AcpProfile, AcpWriteChannel};
+use super::profile::AcpProfile;
 use crate::confinement::{GitMetadataGuard, TerminalSandbox, sandbox_helper, scope_refusal};
 use crate::models::*;
 use ganbaru_sandbox::SandboxHelper;
@@ -88,8 +88,6 @@ pub(super) struct AcpCallbackConfinement {
     access: AcpFolderAccess,
     /// Confines terminal commands; present only when the agent runs them through the client.
     terminals: Option<TerminalSandbox>,
-    /// Watches the folder metadata of an edit session whose process writes the folder itself.
-    writes: Option<GitMetadataGuard>,
 }
 
 impl AcpCallbackConfinement {
@@ -120,25 +118,11 @@ impl AcpCallbackConfinement {
         let Some(helper) = (confinement.helper)(Some(access), helper)? else {
             return Ok(None);
         };
-        let (terminals, writes) = match confinement.writes {
-            AcpWriteChannel::ClientCallbacks if access.runs_commands() => (
-                Some(TerminalSandbox::prepare(
-                    helper,
-                    workspace,
-                    confinement.provider,
-                )?),
-                None,
-            ),
-            AcpWriteChannel::Direct if access.writes_files() => {
-                (None, Some(GitMetadataGuard::watch(workspace)?))
-            }
-            AcpWriteChannel::ClientCallbacks | AcpWriteChannel::Direct => (None, None),
-        };
-        Ok(Some(Self {
-            access,
-            terminals,
-            writes,
-        }))
+        let terminals = access
+            .runs_commands()
+            .then(|| TerminalSandbox::prepare(helper, workspace, confinement.provider))
+            .transpose()?;
+        Ok(Some(Self { access, terminals }))
     }
 
     /// Whether the session offers `terminal/create` to the agent.
@@ -181,16 +165,7 @@ impl AcpCallbackConfinement {
         self.guard().map(GitMetadataGuard::tripped)
     }
 
-    /// Whether the agent writes the folder itself, so its tool results are followed by a
-    /// metadata check.
-    pub(super) fn watches_direct_writes(&self) -> bool {
-        self.writes.is_some()
-    }
-
     fn guard(&self) -> Option<&GitMetadataGuard> {
-        self.terminals
-            .as_ref()
-            .map(TerminalSandbox::guard)
-            .or(self.writes.as_ref())
+        self.terminals.as_ref().map(TerminalSandbox::guard)
     }
 }

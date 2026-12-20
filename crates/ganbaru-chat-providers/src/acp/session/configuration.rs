@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(test)]
-use crate::acp::families::cursor::{CURSOR_AUTH_METHOD, CURSOR_PROFILE};
 use crate::family::ProviderFamily;
 
 #[derive(Clone, Copy)]
@@ -39,8 +37,8 @@ pub async fn initialize_session(
     context: &DriverOperationContext,
 ) -> ChatResult<AcpStartedSession> {
     initialize_provider_session(AcpSessionInitialization {
-        profile: &CURSOR_PROFILE,
-        auth: AcpAuthPreference::Account(CURSOR_AUTH_METHOD),
+        profile: &crate::acp::GROK_PROFILE,
+        auth: AcpAuthPreference::Account("cached_token"),
         connection,
         inbound,
         workspace,
@@ -81,7 +79,7 @@ pub async fn initialize_provider_session(
             .await
             .map_err(|error| authentication_error(error, "authentication"))?;
     }
-    let accepts_http_mcp = initialize.agent_capabilities.accepts_http_mcp(profile);
+    let accepts_http_mcp = initialize.agent_capabilities.accepts_http_mcp();
     let host_tools_omitted = internal_mcp.is_some() && !accepts_http_mcp;
     let mcp_servers = acp_mcp_servers(provider_name, accepts_http_mcp, internal_mcp)?;
     let (mut setup, session_id) = if let Some(session_id) = resume_session_id {
@@ -121,23 +119,15 @@ pub async fn initialize_provider_session(
         context,
     )
     .await?;
-    let models = match profile.session.models {
-        AcpModels::Extension { method, parse } => parse(
-            client
-                .request(method, json!({}), context)
-                .await
-                .map_err(|error| error.to_chat_error("model discovery"))?,
-        )?,
-        AcpModels::Session { optional: true }
-            if setup
-                .models
-                .as_ref()
-                .is_none_or(|models| models.available_models.is_empty())
-                && !offers_model_choice(&setup.config_options) =>
-        {
-            Vec::new()
-        }
-        AcpModels::Session { .. } => parse_acp_models(&setup)?,
+    let offers_models = setup
+        .models
+        .as_ref()
+        .is_some_and(|models| !models.available_models.is_empty())
+        || offers_model_choice(&setup.config_options);
+    let models = if profile.session.models_optional && !offers_models {
+        Vec::new()
+    } else {
+        parse_acp_models(&setup)?
     };
     Ok(AcpStartedSession {
         initialize,
@@ -161,15 +151,6 @@ pub async fn negotiate_initialize(
 ) -> ChatResult<AcpInitializeResponse> {
     let provider_name = profile.family.display_name;
     let capabilities = profile.session.callbacks.capabilities(terminal);
-    // The parameterized model picker belongs to the agents that list models by extension.
-    let capabilities = if matches!(profile.session.models, AcpModels::Extension { .. }) {
-        capabilities.meta(serde_json::Map::from_iter([(
-            "parameterizedModelPicker".to_string(),
-            Value::Bool(true),
-        )]))
-    } else {
-        capabilities
-    };
     let initialize_request = InitializeRequest::new(ProtocolVersion::V1)
         .client_capabilities(capabilities)
         .client_info(Implementation::new("ganbaru", env!("CARGO_PKG_VERSION")));

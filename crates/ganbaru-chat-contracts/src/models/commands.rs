@@ -73,8 +73,8 @@ pub enum ProviderConfigurationPath {
     Codex,
     /// `.opencode`, which holds OpenCode plugins and the packages they load.
     OpenCode,
-    /// `.cursor`, which holds Cursor CLI permissions, hooks, MCP servers,
-    /// rules, commands, and skills.
+    /// `.cursor`, which holds Cursor permissions, hooks, MCP servers, rules,
+    /// commands, and skills, which Grok also reads.
     Cursor,
     /// `.grok`, which holds Grok configuration with MCP servers, plugins, and
     /// permissions, and Grok hooks, skills, and plugins.

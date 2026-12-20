@@ -2,7 +2,7 @@
 
 use super::driver::AcpProviderDriver;
 use super::executable::*;
-use super::families::{cursor::*, generic::GENERIC_PROFILE, grok::*};
+use super::families::{generic::GENERIC_PROFILE, grok::*};
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::protocol::*;
@@ -26,7 +26,7 @@ pub(super) mod support;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CompatibilityMatrix {
-    minimum_cursor_version: String,
+    minimum_xai_version: String,
     installed_local_version_supported: bool,
     protocol_version: u32,
     transport: String,
@@ -50,7 +50,7 @@ struct CompatibilityCases {
 fn compatibility_matrix_pins_the_native_acp_boundary() {
     let matrix: CompatibilityMatrix =
         serde_json::from_str(include_str!("fixtures/compatibility-matrix.json")).unwrap();
-    assert_eq!(matrix.minimum_cursor_version, MINIMUM_CURSOR_VERSION);
+    assert_eq!(matrix.minimum_xai_version, GROK_COMPATIBILITY.minimum);
     assert_eq!(matrix.protocol_version, ACP_PROTOCOL_VERSION);
     assert_eq!(matrix.transport, "native_rust_acp_stdio");
     assert!(!matrix.installed_local_version_supported);
@@ -63,14 +63,14 @@ fn compatibility_matrix_pins_the_native_acp_boundary() {
     assert!(matrix.required_cases.cancellation);
     assert!(matrix.required_cases.unknown_blocks);
 
-    let metadata = CURSOR_PROFILE.family.metadata();
+    let metadata = GROK_PROFILE.family.metadata();
     assert_eq!(
         metadata.implementation_status,
         ProviderImplementationStatus::Available
     );
     assert_eq!(
         metadata.minimum_tested_cli_version.as_deref(),
-        Some(MINIMUM_CURSOR_VERSION)
+        Some(matrix.minimum_xai_version.as_str())
     );
 }
 
@@ -93,41 +93,6 @@ fn available_command_updates_are_typed_bounded_and_deduplicated() {
         ]
     });
     assert!(parse_available_commands_update(duplicate.as_object().unwrap()).is_err());
-}
-
-#[test]
-fn executable_probe_parses_versions_accounts_and_protected_arguments() {
-    let parsed = parse_about(
-        br#"{"cliVersion":"2026.04.08","userEmail":"fixture@example.test"}"#,
-        b"",
-        true,
-    )
-    .unwrap();
-    assert_eq!(
-        parsed.version,
-        parse_version(MINIMUM_CURSOR_VERSION).unwrap()
-    );
-    assert_eq!(
-        parsed.account_label.as_deref(),
-        Some("fixture@example.test")
-    );
-    assert_eq!(parsed.authenticated, Some(true));
-    assert_eq!(
-        ensure_supported_version(parse_version("2026.04.07").unwrap())
-            .unwrap_err()
-            .code,
-        ChatErrorCode::UnsupportedVersion
-    );
-
-    let settings = AcpProviderSettings {
-        api_endpoint: Some("https://cursor.example.test/api".to_string()),
-        auth_method: None,
-    };
-    assert_eq!(
-        launch_arguments(&["--verbose".to_string()], &settings).unwrap(),
-        ["--verbose", "-e", "https://cursor.example.test/api", "acp"]
-    );
-    assert!(launch_arguments(&["--api-key=secret".to_string()], &settings).is_err());
 }
 
 #[test]
@@ -226,7 +191,7 @@ fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
     let result = resolve_question_result(
         &PendingAcpRequest {
             rpc_id: json!(9),
-            kind: PendingAcpRequestKind::XaiUserInput { questions },
+            kind: PendingAcpRequestKind::UserInput { questions },
         },
         &[UserInputAnswer {
             question_id: "strategy".to_string(),
@@ -282,51 +247,9 @@ fn grok_prompt_usage_separates_cached_input_and_reports_the_context_fill() {
 }
 
 #[test]
-fn endpoint_and_continuation_validation_bind_server_home_and_account() {
-    let home = TestDirectory::new("identity");
-    assert!(
-        AcpProviderSettings::parse_for(
-            &configuration(home.path(), Some("http://localhost:3000")),
-            &CURSOR_PROFILE
-        )
-        .is_ok()
-    );
-    assert!(
-        AcpProviderSettings::parse_for(
-            &configuration(home.path(), Some("http://localhost.evil.test")),
-            &CURSOR_PROFILE
-        )
-        .is_err()
-    );
-    assert!(
-        AcpProviderSettings::parse_for(
-            &configuration(home.path(), Some("https://user:secret@cursor.example.test")),
-            &CURSOR_PROFILE
-        )
-        .is_err()
-    );
-
-    let default = AcpProviderSettings::default();
-    let first = continuation_group(
-        &configuration(home.path(), None),
-        &default,
-        Some("first@example.test"),
-    )
-    .unwrap();
-    let second = continuation_group(
-        &configuration(home.path(), None),
-        &default,
-        Some("second@example.test"),
-    )
-    .unwrap();
-    assert_ne!(first, second);
-}
-
-#[test]
 fn grok_process_environment_uses_the_configured_provider_home() {
     let home = TestDirectory::new("grok-home");
-    let mut provider = configuration(home.path(), None);
-    provider.family_id = ProviderFamilyId::new("grok").unwrap();
+    let provider = configuration(home.path());
     let environment = process_environment_for(&provider, &GROK_PROFILE).unwrap();
     assert_eq!(
         environment.get("GROK_HOME").map(String::as_str),
@@ -340,8 +263,7 @@ fn grok_process_environment_uses_the_configured_provider_home() {
 fn a_private_grok_home_replaces_the_configured_home() {
     let home = TestDirectory::new("grok-configured-home");
     let private = TestDirectory::new("grok-private-home");
-    let mut provider = configuration(home.path(), None);
-    provider.family_id = ProviderFamilyId::new("grok").unwrap();
+    let mut provider = configuration(home.path());
     let settings = AcpProviderSettings::default();
     let configured_group = grok_continuation_group(&provider, &settings, None).unwrap();
     provider.private_home = Some(private.path().to_string_lossy().into_owned());
@@ -363,8 +285,7 @@ fn a_private_grok_home_replaces_the_configured_home() {
 #[test]
 fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     let home = TestDirectory::new("grok-api-key");
-    let mut provider = configuration(home.path(), None);
-    provider.family_id = ProviderFamilyId::new("grok").unwrap();
+    let provider = configuration(home.path());
 
     let login = AcpProviderDriver::new(&GROK_PROFILE, provider.clone()).unwrap();
     assert!(!login.uses_api_key());
@@ -403,13 +324,13 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
         AcpAuthPreference::ApiKey("xai.api_key")
     );
 
-    let mut cursor = configuration(home.path(), None);
-    cursor
+    let mut generic = generic_configuration(home.path(), None);
+    generic
         .environment
         .insert("XAI_API_KEY".to_string(), "xai-fixture-key".to_string());
-    let cursor = AcpProviderDriver::new(&CURSOR_PROFILE, cursor).unwrap();
-    assert!(!cursor.uses_api_key());
-    assert_eq!(cursor.auth_source(), None);
+    let generic = AcpProviderDriver::new(&GENERIC_PROFILE, generic).unwrap();
+    assert!(!generic.uses_api_key());
+    assert_eq!(generic.auth_source(), None);
 }
 
 #[test]
@@ -431,12 +352,12 @@ fn grok_api_key_detection_needs_the_exact_variable_with_a_value() {
 fn negotiated_capabilities_and_model_traits_are_truthful() {
     let initialize = parse_initialize(initialize_response(false)).unwrap();
     let setup = parse_session_setup(
-        session_setup(Some("cursor-session-fixture"), config_options()),
+        session_setup(Some("fixture-session"), config_options()),
         true,
     )
     .unwrap();
     let capabilities = negotiated_capabilities_for(
-        &CURSOR_PROFILE,
+        &GROK_PROFILE,
         &initialize,
         Some(&setup),
         ObservedAcpCapabilities::default(),
@@ -449,7 +370,7 @@ fn negotiated_capabilities_and_model_traits_are_truthful() {
     ] {
         assert!(capabilities.supports(capability));
     }
-    let models = parse_available_models(models_response()).unwrap();
+    let models = parse_acp_models(&setup).unwrap();
     let keys = models[0]
         .options
         .iter()
@@ -465,7 +386,7 @@ fn negotiated_capabilities_and_model_traits_are_truthful() {
     assert_eq!(keys, ["reasoning", "contextWindow", "fastMode", "thinking"]);
 
     let disabled = negotiated_capabilities_for(
-        &CURSOR_PROFILE,
+        &GROK_PROFILE,
         &parse_initialize(json!({
             "protocolVersion": 1,
             "agentCapabilities": {
@@ -507,48 +428,47 @@ fn minimal_initialize(agent_capabilities: Value) -> AcpInitializeResponse {
 fn every_acp_capability_has_a_source() {
     let initialize = minimal_initialize(json!({}));
     let setup = parse_session_setup(json!({ "sessionId": "minimal" }), true).unwrap();
-    for profile in [&CURSOR_PROFILE, &GROK_PROFILE] {
-        let capabilities = negotiated_capabilities_for(
-            profile,
-            &initialize,
-            Some(&setup),
-            ObservedAcpCapabilities::default(),
-        );
-        for capability in [
-            ProviderCapability::Approvals,
-            ProviderCapability::FileReferences,
-            ProviderCapability::StructuredQuestions,
-            ProviderCapability::StructuredPlans,
-            ProviderCapability::ProviderDiffs,
-            ProviderCapability::ReasoningSummaries,
-        ] {
-            assert!(
-                capabilities.supports(capability),
-                "{} {capability:?}",
-                profile.family.display_name
-            );
-        }
-        for capability in [
-            ProviderCapability::NativeResume,
-            ProviderCapability::NativePlan,
-            ProviderCapability::Images,
-            ProviderCapability::DynamicModelChange,
-            ProviderCapability::SlashCommands,
-        ] {
-            assert!(
-                !capabilities.supports(capability),
-                "{} {capability:?}",
-                profile.family.display_name
-            );
-        }
+    let profile = &GROK_PROFILE;
+    let capabilities = negotiated_capabilities_for(
+        profile,
+        &initialize,
+        Some(&setup),
+        ObservedAcpCapabilities::default(),
+    );
+    for capability in [
+        ProviderCapability::Approvals,
+        ProviderCapability::FileReferences,
+        ProviderCapability::StructuredQuestions,
+        ProviderCapability::StructuredPlans,
+        ProviderCapability::ProviderDiffs,
+        ProviderCapability::ReasoningSummaries,
+    ] {
         assert!(
-            capabilities
-                .entries
-                .iter()
-                .filter(|entry| !entry.supported)
-                .all(|entry| entry.explanation.is_some())
+            capabilities.supports(capability),
+            "{} {capability:?}",
+            profile.family.display_name
         );
     }
+    for capability in [
+        ProviderCapability::NativeResume,
+        ProviderCapability::NativePlan,
+        ProviderCapability::Images,
+        ProviderCapability::DynamicModelChange,
+        ProviderCapability::SlashCommands,
+    ] {
+        assert!(
+            !capabilities.supports(capability),
+            "{} {capability:?}",
+            profile.family.display_name
+        );
+    }
+    assert!(
+        capabilities
+            .entries
+            .iter()
+            .filter(|entry| !entry.supported)
+            .all(|entry| entry.explanation.is_some())
+    );
 }
 
 #[test]
@@ -563,18 +483,18 @@ fn observed_capabilities_turn_on_at_the_next_session_start() {
     observed.merge(ObservedAcpCapabilities::default());
     assert!(observed.slash_commands);
     let capabilities =
-        negotiated_capabilities_for(&CURSOR_PROFILE, &initialize, Some(&setup), observed);
+        negotiated_capabilities_for(&GROK_PROFILE, &initialize, Some(&setup), observed);
     assert!(capabilities.supports(ProviderCapability::SlashCommands));
 }
 
 #[test]
 fn route_state_records_commands_and_reasoning_the_agent_sends() {
     let normalizer = AcpEventNormalizer::new_for_provider(
-        ProviderInstanceId::new("cursor-instance").unwrap(),
+        ProviderInstanceId::new("fixture-instance").unwrap(),
         ChatThreadId::new("thread").unwrap(),
         ProviderSessionId::new("session").unwrap(),
-        "cursor",
-        "Cursor",
+        "grok",
+        "xAI",
     );
     let mut state = AcpRouteState::new(
         "provider-thread".to_string(),
@@ -732,11 +652,11 @@ fn usage_updates_map_context_and_keep_only_valid_costs() {
 
 fn test_normalizer() -> AcpEventNormalizer {
     AcpEventNormalizer::new_for_provider(
-        ProviderInstanceId::new("cursor-instance").unwrap(),
+        ProviderInstanceId::new("fixture-instance").unwrap(),
         ChatThreadId::new("thread").unwrap(),
         ProviderSessionId::new("session").unwrap(),
-        "cursor",
-        "Cursor",
+        "grok",
+        "xAI",
     )
 }
 
@@ -786,22 +706,17 @@ fn mcp_capabilities_parse_tolerantly() {
 }
 
 #[test]
-fn only_a_profile_that_assumes_http_mcp_accepts_it_unadvertised() {
+fn http_mcp_needs_an_advertisement() {
     let silent = minimal_initialize(json!({}));
-    assert!(silent.agent_capabilities.accepts_http_mcp(&CURSOR_PROFILE));
-    assert!(!silent.agent_capabilities.accepts_http_mcp(&GROK_PROFILE));
+    assert!(!silent.agent_capabilities.accepts_http_mcp());
     let advertised = minimal_initialize(json!({ "mcpCapabilities": { "http": true } }));
-    assert!(
-        advertised
-            .agent_capabilities
-            .accepts_http_mcp(&GROK_PROFILE)
-    );
+    assert!(advertised.agent_capabilities.accepts_http_mcp());
 }
 
 #[test]
 fn configuration_validation_rejects_partial_unintended_values() {
     let setup = parse_session_setup(
-        session_setup(Some("cursor-session-fixture"), config_options()),
+        session_setup(Some("fixture-session"), config_options()),
         true,
     )
     .unwrap();
@@ -820,12 +735,12 @@ fn configuration_validation_rejects_partial_unintended_values() {
     )
     .unwrap();
     assert_eq!(valid.len(), 2);
-    let model = resolve_model_update(&setup.config_options, "cursor-large")
+    let model = resolve_model_update(&setup.config_options, "fixture-large")
         .unwrap()
         .unwrap();
-    assert_eq!(model.value, json!("cursor-large"));
+    assert_eq!(model.value, json!("fixture-large"));
     assert_eq!(
-        resolve_model_update(&setup.config_options, "cursor-small"),
+        resolve_model_update(&setup.config_options, "fixture-small"),
         Some(None)
     );
     assert_eq!(
@@ -864,7 +779,7 @@ fn ask_permissions_accept_only_verified_workspace_edits() {
     std::fs::write(&source, "fn main() {}\n").unwrap();
     let permission = |kind: &str, path: &str| {
         json!({
-            "sessionId": "cursor-session-fixture",
+            "sessionId": "fixture-session",
             "toolCall": {
                 "toolCallId": format!("tool-{kind}"),
                 "kind": kind,
@@ -914,7 +829,7 @@ fn ask_permissions_accept_only_verified_workspace_edits() {
         "a command request still reaches the person"
     );
     let external = parse_permission(
-        &permission("edit", "/tmp/cursor-external-file"),
+        &permission("edit", "/tmp/fixture-external-file"),
         workspace.path(),
     )
     .unwrap();
@@ -959,70 +874,23 @@ fn auto_edit_rejects_a_symlink_escape() {
 }
 
 #[test]
-fn structured_questions_are_separate_and_validate_provider_choices() {
-    let parsed = parse_question(&json!({
-        "toolCallId": "question-tool",
-        "title": "Choose strategy",
-        "questions": [{
-            "id": "strategy",
-            "prompt": "Which strategy?",
-            "options": [
-                { "id": "focused", "label": "Focused" },
-                { "id": "broad", "label": "Broad" }
-            ],
-            "allowMultiple": false
-        }]
-    }))
-    .unwrap();
-    let pending = PendingAcpRequest {
-        rpc_id: json!(7),
-        kind: PendingAcpRequestKind::UserInput {
-            questions: parsed.questions,
-        },
-    };
-    let result = resolve_question_result(
-        &pending,
-        &[UserInputAnswer {
-            question_id: "strategy".to_string(),
-            selected_option_ids: vec!["focused".to_string()],
-            free_form_text: None,
-            attachment_ids: Vec::new(),
-        }],
-    )
-    .unwrap();
-    assert_eq!(result["answers"]["strategy"], "focused");
-    assert!(
-        resolve_question_result(
-            &pending,
-            &[UserInputAnswer {
-                question_id: "strategy".to_string(),
-                selected_option_ids: vec!["invented".to_string()],
-                free_form_text: None,
-                attachment_ids: Vec::new(),
-            }]
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn compatibility_fixture_normalizes_core_and_cursor_extensions() {
+fn compatibility_fixture_normalizes_every_core_update() {
     let workspace = TestDirectory::new("normalizer");
     std::fs::create_dir_all(workspace.path().join("src")).unwrap();
     let normalizer = AcpEventNormalizer::new_for_provider(
-        ProviderInstanceId::new("cursor-instance-1".to_string()).unwrap(),
+        ProviderInstanceId::new("xai-instance-1".to_string()).unwrap(),
         ChatThreadId::new("thread-1".to_string()).unwrap(),
         ProviderSessionId::new("session-1".to_string()).unwrap(),
-        "cursor",
-        "Cursor",
+        "grok",
+        "xAI",
     );
     let setup = parse_session_setup(
-        session_setup(Some("cursor-session-fixture"), config_options()),
+        session_setup(Some("fixture-session"), config_options()),
         true,
     )
     .unwrap();
     let mut state = AcpRouteState::new(
-        "cursor-session-fixture".to_string(),
+        "fixture-session".to_string(),
         modes(SafetyMode::AskForApproval, InteractionMode::Build),
         None,
         setup.config_options,
@@ -1036,11 +904,6 @@ fn compatibility_fixture_normalizes_core_and_cursor_extensions() {
             "session/update" => events.extend(
                 normalizer
                     .normalize_session_update(&mut state, value["params"].clone())
-                    .unwrap(),
-            ),
-            "cursor/update_todos" => events.push(
-                normalizer
-                    .normalize_todos(&state, &value["params"])
                     .unwrap(),
             ),
             method => panic!("unexpected fixture method {method}"),
@@ -1063,7 +926,7 @@ fn compatibility_fixture_normalizes_core_and_cursor_extensions() {
         assert!(event_kind_present(&events, expected), "missing {expected}");
     }
     assert!(events.iter().all(|event| {
-        event.provider_instance_id.as_str() == "cursor-instance-1"
+        event.provider_instance_id.as_str() == "xai-instance-1"
             && event.thread_id.as_str() == "thread-1"
     }));
     assert!(
@@ -1099,8 +962,8 @@ fn an_agent_that_cannot_load_sessions_reports_the_earlier_session_as_not_found()
         }))
         .unwrap()
     };
-    assert!(require_session_loading(&initialize(true), "Cursor").is_ok());
-    let error = require_session_loading(&initialize(false), "Cursor").unwrap_err();
+    assert!(require_session_loading(&initialize(true), "xAI").is_ok());
+    let error = require_session_loading(&initialize(false), "xAI").unwrap_err();
     assert_eq!(
         error.code,
         ChatErrorCode::ResumeNotFound,
@@ -1120,7 +983,7 @@ fn session_start_auth_resume_and_configuration_rollback_are_bounded() {
             "/fixture/workspace",
             None,
             modes(SafetyMode::AskForApproval, InteractionMode::Plan),
-            Some(&ModelId::new("cursor-large".to_string()).unwrap()),
+            Some(&ModelId::new("fixture-large".to_string()).unwrap()),
             &[ModelOptionSelection {
                 key: "reasoning".to_string(),
                 value: ModelOptionValue::Choice("high".to_string()),
@@ -1129,13 +992,12 @@ fn session_start_auth_resume_and_configuration_rollback_are_bounded() {
         )
         .await
         .unwrap();
-        assert_eq!(started.session_id, "cursor-session-fixture");
+        assert_eq!(started.session_id, "fixture-session");
         assert_eq!(started.models.len(), 2);
         let healthy_received = healthy_state.received();
         let methods = request_methods(&healthy_received);
         assert_eq!(methods[0..3], ["initialize", "authenticate", "session/new"]);
         assert!(methods.contains(&"session/set_config_option"));
-        assert_eq!(methods.last(), Some(&"cursor/list_available_models"));
         healthy
             .stop(Duration::from_millis(20), Duration::from_millis(20))
             .await
@@ -1196,7 +1058,7 @@ fn session_start_auth_resume_and_configuration_rollback_are_bounded() {
             "/fixture/workspace",
             None,
             modes(SafetyMode::AskForApproval, InteractionMode::Build),
-            Some(&ModelId::new("cursor-large".to_string()).unwrap()),
+            Some(&ModelId::new("fixture-large".to_string()).unwrap()),
             &[ModelOptionSelection {
                 key: "fastMode".to_string(),
                 value: ModelOptionValue::Boolean(true),
@@ -1215,7 +1077,7 @@ fn session_start_auth_resume_and_configuration_rollback_are_bounded() {
             })
             .map(|message| message["params"]["value"].as_str().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(model_values, ["cursor-large", "cursor-small"]);
+        assert_eq!(model_values, ["fixture-large", "fixture-small"]);
         assert!(!request_methods(&received).contains(&"session/prompt"));
         rollback
             .stop(Duration::ZERO, Duration::from_millis(20))
@@ -1227,14 +1089,14 @@ fn session_start_auth_resume_and_configuration_rollback_are_bounded() {
 #[test]
 fn turn_end_closes_open_tool_items_so_none_reach_the_next_turn() {
     let normalizer = AcpEventNormalizer::new_for_provider(
-        ProviderInstanceId::new("cursor-instance-1".to_string()).unwrap(),
+        ProviderInstanceId::new("xai-instance-1".to_string()).unwrap(),
         ChatThreadId::new("thread-1".to_string()).unwrap(),
         ProviderSessionId::new("session-1".to_string()).unwrap(),
-        "cursor",
-        "Cursor",
+        "grok",
+        "xAI",
     );
     let mut state = AcpRouteState::new(
-        "cursor-session-fixture".to_string(),
+        "fixture-session".to_string(),
         modes(SafetyMode::AskForApproval, InteractionMode::Build),
         None,
         Vec::new(),
@@ -1242,7 +1104,7 @@ fn turn_end_closes_open_tool_items_so_none_reach_the_next_turn() {
     );
     let tool_call = |id: &str| {
         json!({
-            "sessionId": "cursor-session-fixture",
+            "sessionId": "fixture-session",
             "update": {
                 "sessionUpdate": "tool_call",
                 "toolCallId": id,
@@ -1304,7 +1166,7 @@ fn session_load_drains_replayed_history_and_keeps_live_updates() {
             &connection,
             &mut inbound,
             "/fixture/workspace",
-            Some("cursor-session-fixture"),
+            Some("fixture-session"),
             modes(SafetyMode::AskForApproval, InteractionMode::Build),
             None,
             &[],
@@ -1312,7 +1174,7 @@ fn session_load_drains_replayed_history_and_keeps_live_updates() {
         )
         .await
         .unwrap();
-        assert_eq!(started.session_id, "cursor-session-fixture");
+        assert_eq!(started.session_id, "fixture-session");
         let received = state.received();
         let permission_reply = received
             .iter()
@@ -1328,7 +1190,7 @@ fn session_load_drains_replayed_history_and_keeps_live_updates() {
             client
                 .request(
                     "session/prompt",
-                    json!({ "sessionId": "cursor-session-fixture", "prompt": [] }),
+                    json!({ "sessionId": "fixture-session", "prompt": [] }),
                     &context("live-prompt"),
                 )
                 .await
@@ -1458,52 +1320,30 @@ fn auto_edit_asks_for_repository_metadata_at_any_depth() {
 /// digest bounds would run under a trust decision that never saw its content, and nothing it
 /// never reads, so an oversized tree of another provider leaves it running.
 #[test]
-fn cursor_and_grok_read_their_verified_configuration_paths() {
+fn grok_reads_its_verified_configuration_paths() {
     use crate::ProviderDriver;
     use ProviderConfigurationPath as Covered;
 
     let home = TestDirectory::new("configuration-paths");
-    let cursor = AcpProviderDriver::new(&CURSOR_PROFILE, configuration(home.path(), None)).unwrap();
-    let mut grok_configuration = configuration(home.path(), None);
-    grok_configuration.family_id = ProviderFamilyId::new("grok").unwrap();
-    let grok = AcpProviderDriver::new(&GROK_PROFILE, grok_configuration).unwrap();
+    let grok = AcpProviderDriver::new(&GROK_PROFILE, configuration(home.path())).unwrap();
 
-    for (driver, loaded, never_read) in [
-        (
-            &cursor,
-            &[
-                Covered::Cursor,
-                Covered::CursorRules,
-                Covered::ClaudeSettings,
-                Covered::ClaudeLocalSettings,
-                Covered::ClaudeSkills,
-                Covered::Codex,
-            ][..],
-            &[
-                Covered::OpenCodeJson,
-                Covered::OpenCodeJsonc,
-                Covered::OpenCode,
-                Covered::Grok,
-            ][..],
-        ),
-        (
-            &grok,
-            &[
-                Covered::Grok,
-                Covered::ProjectMcp,
-                Covered::ClaudeSettings,
-                Covered::ClaudeSkills,
-                Covered::ClaudeAgents,
-                Covered::Cursor,
-            ][..],
-            &[
-                Covered::OpenCodeJson,
-                Covered::OpenCodeJsonc,
-                Covered::OpenCode,
-                Covered::Codex,
-            ][..],
-        ),
-    ] {
+    for (driver, loaded, never_read) in [(
+        &grok,
+        &[
+            Covered::Grok,
+            Covered::ProjectMcp,
+            Covered::ClaudeSettings,
+            Covered::ClaudeSkills,
+            Covered::ClaudeAgents,
+            Covered::Cursor,
+        ][..],
+        &[
+            Covered::OpenCodeJson,
+            Covered::OpenCodeJsonc,
+            Covered::OpenCode,
+            Covered::Codex,
+        ][..],
+    )] {
         let reads = driver.project_configuration_paths();
         let name = driver.metadata().display_name;
         for path in loaded {
@@ -1515,22 +1355,18 @@ fn cursor_and_grok_read_their_verified_configuration_paths() {
     }
 }
 
-/// Cursor writes files and, under a permissive project allowlist, runs the shell without asking
-/// the client, so Cursor and generic agents claim no folder boundary. Grok claims them only when
-/// the sandbox confines its process on this device.
+/// Generic agents claim no folder boundary. Grok claims one only when the sandbox confines its
+/// process on this device.
 #[test]
 fn acp_profiles_hold_conversation_boundaries_unless_grok_is_confined() {
     use crate::ProviderDriver;
 
     let home = TestDirectory::new("authority-support");
-    let cursor = AcpProviderDriver::new(&CURSOR_PROFILE, configuration(home.path(), None)).unwrap();
-    let mut grok_configuration = configuration(home.path(), None);
-    grok_configuration.family_id = ProviderFamilyId::new("grok").unwrap();
-    let grok = AcpProviderDriver::new(&GROK_PROFILE, grok_configuration).unwrap();
+    let grok = AcpProviderDriver::new(&GROK_PROFILE, configuration(home.path())).unwrap();
     let generic =
         AcpProviderDriver::new(&GENERIC_PROFILE, generic_configuration(home.path(), None)).unwrap();
 
-    for driver in [&cursor, &generic] {
+    for driver in [&generic] {
         let name = driver.metadata().display_name;
         let support = driver.authority_support();
         assert!(support.isolated_conversation, "{name}");
@@ -1553,32 +1389,6 @@ fn acp_profiles_hold_conversation_boundaries_unless_grok_is_confined() {
             crate::confinement::sandbox_helper().is_some()
         )
     );
-}
-
-#[test]
-fn cursor_versions_admit_against_the_tested_range() {
-    use crate::registry::{admits_sessions, refused_version};
-    for (version, admission) in [
-        ("2026.04.07", ProviderVersionAdmission::BelowMinimum),
-        (MINIMUM_CURSOR_VERSION, ProviderVersionAdmission::Supported),
-        ("2026.04.08-abc1234", ProviderVersionAdmission::Supported),
-        ("2026.05.01", ProviderVersionAdmission::Supported),
-        ("2026.11.11", ProviderVersionAdmission::Supported),
-        ("2026.11.12", ProviderVersionAdmission::UntestedNewer),
-        ("2031.01.01", ProviderVersionAdmission::UntestedNewer),
-    ] {
-        let parsed = parse_version(version).unwrap();
-        let result = ensure_supported_version(parsed);
-        assert_eq!(result.is_ok(), admits_sessions(admission), "{version}");
-        match result {
-            Ok(admitted) => assert_eq!(admitted, admission, "{version}"),
-            Err(error) => assert_eq!(
-                refused_version(&error),
-                Some((admission, parsed.to_string())),
-                "{version}"
-            ),
-        }
-    }
 }
 
 #[test]
@@ -1644,40 +1454,17 @@ fn a_grok_version_below_the_minimum_names_the_command_of_its_own_line() {
 }
 
 #[test]
-fn cursor_agents_need_the_confined_build_only_where_the_helper_confines_them() {
-    assert_eq!(
-        cursor_agent_minimum_version("2026.11.10", true).as_deref(),
-        Some("2026.11.11")
-    );
-    assert_eq!(cursor_agent_minimum_version("2026.11.11", true), None);
-    assert_eq!(cursor_agent_minimum_version("2026.11.10", false), None);
-    assert_eq!(cursor_agent_minimum_version("unreadable", true), None);
-}
-
-#[test]
 fn auth_selection_follows_advertised_methods() {
     let select = |preference, initialize: &AcpInitializeResponse| {
         select_auth_method(&GROK_PROFILE, preference, initialize)
     };
-    let cursor_preference = auth_preference(&CURSOR_PROFILE, false, None);
     let grok_cached = auth_preference(&GROK_PROFILE, false, None);
     let grok_api_key = auth_preference(&GROK_PROFILE, true, None);
 
     let none = minimal_initialize(json!({}));
-    assert_eq!(select(cursor_preference, &none).unwrap(), None);
     assert_eq!(
         select(AcpAuthPreference::Configured(None), &none).unwrap(),
         None
-    );
-
-    let cursor = parse_initialize(initialize_response(true)).unwrap();
-    assert_eq!(
-        select(cursor_preference, &cursor).unwrap().as_deref(),
-        Some(CURSOR_AUTH_METHOD)
-    );
-    assert_eq!(
-        select(grok_api_key, &cursor).unwrap_err().code,
-        ChatErrorCode::AuthenticationRequired
     );
 
     let grok = parse_initialize(json!({
@@ -1766,7 +1553,7 @@ fn generic_auth_uses_only_the_configured_method() {
 fn probe_capabilities_keep_session_dependent_entries_potential() {
     let initialize = minimal_initialize(json!({}));
     let capabilities = negotiated_capabilities_for(
-        &CURSOR_PROFILE,
+        &GROK_PROFILE,
         &initialize,
         None,
         ObservedAcpCapabilities::default(),
@@ -1787,7 +1574,7 @@ fn generic_capability_table_omits_vendor_extensions() {
     ] {
         assert!(!generic.contains(&vendor_only), "{vendor_only:?}");
         assert!(
-            acp_capability_kinds(&CURSOR_PROFILE).contains(&vendor_only),
+            acp_capability_kinds(&GROK_PROFILE).contains(&vendor_only),
             "{vendor_only:?}"
         );
     }

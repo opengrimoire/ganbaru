@@ -1,7 +1,7 @@
 //! Typed reads and edits of the preferences in a provider configuration file.
 //!
-//! Each provider family with a catalog shows those entries as typed controls: the Claude and
-//! Cursor agent allowlists in [`ganbaru_chat_providers::agent_preferences`], and the
+//! Each provider family with a catalog shows those entries as typed controls: the Claude
+//! agent allowlist in [`ganbaru_chat_providers::agent_preferences`], and the
 //! [`catalogs`] of providers whose agents read the user's configuration themselves. A read
 //! reports the value the provider keeps, and an edit changes only that entry of the user's
 //! document and keeps every other key and its order. TOML and JSON with comments also keep their
@@ -344,18 +344,13 @@ fn preference_type(value_type: PreferenceType) -> ProviderPreferenceType {
 mod tests {
     use super::*;
     use crate::chat::provider_files::ProviderFileFormat;
-    use ganbaru_chat_providers::agent_preferences::{CLAUDE_PREFERENCES, CURSOR_PREFERENCES};
+    use ganbaru_chat_providers::agent_preferences::CLAUDE_PREFERENCES;
     use serde_json::json;
 
     const CLAUDE: PreferenceCatalog = PreferenceCatalog {
         syntax: DocumentSyntax::Json,
         preferences: CLAUDE_PREFERENCES,
     };
-    const CURSOR: PreferenceCatalog = PreferenceCatalog {
-        syntax: DocumentSyntax::Json,
-        preferences: CURSOR_PREFERENCES,
-    };
-
     fn catalog(family: &str, format: ProviderFileFormat) -> PreferenceCatalog {
         file_preferences(family, format).unwrap()
     }
@@ -400,11 +395,11 @@ mod tests {
 
     #[test]
     fn unparsable_documents_are_shown_but_not_editable() {
-        let read = read_preferences("{ \"maxMode\": true,", CURSOR);
+        let read = read_preferences("{ \"language\": \"Spanish\",", CLAUDE);
         assert!(!read.editable);
         assert!(read.entries.iter().all(|entry| entry.value.is_null()));
-        assert!(apply_preference("[]", CURSOR, "maxMode", &json!(true)).is_err());
-        assert!(read_preferences("", CURSOR).editable);
+        assert!(apply_preference("[]", CLAUDE, "alwaysThinkingEnabled", &json!(true)).is_err());
+        assert!(read_preferences("", CLAUDE).editable);
         let codex = catalog("codex", ProviderFileFormat::Toml);
         assert!(!read_preferences("web_search = ", codex).editable);
         assert!(apply_preference("web_search = ", codex, "web_search", &json!("live")).is_err());
@@ -439,15 +434,15 @@ mod tests {
     #[test]
     fn turning_switches_off_and_clearing_values_remove_entries_and_empty_parents() {
         let contents = json!({
-            "maxMode": true,
-            "network": { "useHttp1ForAgent": true },
+            "language": "Spanish",
+            "attribution": { "commit": "" },
         })
         .to_string();
         let edited =
-            apply_preference(&contents, CURSOR, "network.useHttp1ForAgent", &Value::Null).unwrap();
+            apply_preference(&contents, CLAUDE, "attribution.commit", &Value::Null).unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&edited).unwrap(),
-            json!({ "maxMode": true })
+            json!({ "language": "Spanish" })
         );
         let contents = json!({ "env": { "DISABLE_TELEMETRY": "1" } }).to_string();
         let edited =

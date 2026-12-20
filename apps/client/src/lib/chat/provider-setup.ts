@@ -257,12 +257,6 @@ function validateProviderSpecificFields(
     fields.providerConfig = "Provider connection settings must be an object.";
     return;
   }
-  if (draft.familyId === "cursor") {
-    const endpoint = config.endpoint;
-    if (endpoint !== undefined && endpoint !== null && (typeof endpoint !== "string" || !isSafeHttpEndpoint(endpoint))) {
-      fields["providerConfig.endpoint"] = "Enter an HTTPS endpoint or a loopback HTTP endpoint.";
-    }
-  }
   if (draft.familyId === "opencode") {
     const mode = config.mode;
     if (mode !== "local" && mode !== "external") {
@@ -281,11 +275,6 @@ function validateProviderSpecificFields(
       }
     }
   }
-}
-
-function isSafeHttpEndpoint(value: string): boolean {
-  const origin = parseHttpOrigin(value);
-  return origin !== null && (origin.secure || origin.loopback);
 }
 
 function parseHttpOrigin(value: string): { secure: boolean; loopback: boolean } | null {

@@ -71,7 +71,6 @@ mod tests {
 
     #[test]
     fn families_without_a_published_changelog_have_no_link() {
-        assert_eq!(changelog_url("cursor", "2026.11.11"), None);
         assert_eq!(changelog_url("acp", "1.0.0"), None);
         assert_eq!(changelog_url("unknown", "1.0.0"), None);
     }

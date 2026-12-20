@@ -239,7 +239,13 @@ fn read_workspace_command_entries(
 ) -> Vec<ChatPromptCatalogEntry> {
     let relative_roots: &[(&str, bool)] = match family {
         "claude" => &[(".claude/commands", true)],
-        "cursor" => &[(".cursor/commands", false)],
+        // Grok reads these folders in this order and not the folders inside them.
+        "grok" => &[
+            (".grok/commands", false),
+            (".agents/commands", false),
+            (".claude/commands", false),
+            (".cursor/commands", false),
+        ],
         "opencode" => &[(".opencode/commands", false), (".opencode/command", false)],
         _ => &[],
     };
@@ -502,7 +508,7 @@ mod tests {
         std::os::unix::fs::symlink("../shared-commands", workspace.join(".opencode/commands"))
             .unwrap();
 
-        assert!(read_workspace_command_entries(&workspace, "cursor", false).is_empty());
+        assert!(read_workspace_command_entries(&workspace, "grok", false).is_empty());
         let linked_inside = read_workspace_command_entries(&workspace, "opencode", false);
         assert_eq!(linked_inside.len(), 1);
         assert_eq!(linked_inside[0].value, "/shared");

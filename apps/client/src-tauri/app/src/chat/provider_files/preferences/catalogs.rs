@@ -2,8 +2,8 @@
 //! agents read that configuration themselves.
 //!
 //! Codex, Grok, and OpenCode agents load the user's file natively, so these catalogs only
-//! make common entries editable without raw TOML or JSON. Like the Claude and Cursor
-//! allowlists, they hold entries that shape answers, limits, history, sharing, or what the CLI
+//! make common entries editable without raw TOML or JSON. Like the Claude
+//! allowlist, they hold entries that shape answers, limits, history, sharing, or what the CLI
 //! reports, and leave out models and effort, which Ganbaru picks per agent, and approvals,
 //! sandboxes, permissions, tools, servers, providers, hooks, and credentials.
 
@@ -91,7 +91,7 @@ pub(in crate::chat::provider_files) fn file_preferences(
     format: ProviderFileFormat,
 ) -> Option<PreferenceCatalog> {
     let (syntax, preferences) = match (family_id, format) {
-        ("claude" | "cursor", ProviderFileFormat::Json) => {
+        ("claude", ProviderFileFormat::Json) => {
             (DocumentSyntax::Json, agent_preferences(family_id))
         }
         ("codex", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, CODEX_PREFERENCES),

@@ -1,9 +1,8 @@
 //! Provider preferences that agent launches keep although they skip the user's own
 //! provider configuration.
 //!
-//! Claude agents load no settings files and confined Cursor agents read a configuration
-//! Ganbaru writes, so each of those providers has an allowlist of preferences copied from the
-//! user's file. An entry only shapes answers, thinking, limits, transport, or what the CLI
+//! Claude agents load no settings files, so Claude has an allowlist of preferences copied from
+//! the user's file. An entry only shapes answers, thinking, limits, transport, or what the CLI
 //! reports, and never widens tools, folders, servers, hooks, credentials, or where requests go.
 //! The same catalog drives the launch and the typed controls of the Agent files settings page.
 
@@ -137,27 +136,11 @@ pub const CLAUDE_PREFERENCES: &[AgentPreference] = &[
     ),
 ];
 
-/// Cursor CLI configuration keys a confined launch copies. They change model tier, transport,
-/// or commit trailers only, never permissions, approval, the sandbox, or what runs.
-pub const CURSOR_PREFERENCES: &[AgentPreference] = &[
-    setting(&["maxMode"], PreferenceType::Boolean),
-    setting(&["network", "useHttp1ForAgent"], PreferenceType::Boolean),
-    setting(
-        &["attribution", "attributeCommitsToAgent"],
-        PreferenceType::Boolean,
-    ),
-    setting(
-        &["attribution", "attributePRsToAgent"],
-        PreferenceType::Boolean,
-    ),
-];
-
 /// The allowlist of a provider family; empty for families whose agents read the user's
 /// configuration natively.
 pub fn agent_preferences(family_id: &str) -> &'static [AgentPreference] {
     match family_id {
         "claude" => CLAUDE_PREFERENCES,
-        "cursor" => CURSOR_PREFERENCES,
         _ => &[],
     }
 }
@@ -314,13 +297,14 @@ mod tests {
 
     #[test]
     fn identifiers_are_dotted_paths_or_variable_names_and_unique() {
-        for catalog in [CLAUDE_PREFERENCES, CURSOR_PREFERENCES] {
-            let mut ids = catalog.iter().map(AgentPreference::id).collect::<Vec<_>>();
-            let count = ids.len();
-            ids.sort();
-            ids.dedup();
-            assert_eq!(ids.len(), count);
-        }
+        let mut ids = CLAUDE_PREFERENCES
+            .iter()
+            .map(AgentPreference::id)
+            .collect::<Vec<_>>();
+        let count = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
         assert_eq!(CLAUDE_PREFERENCES[3].id(), "attribution.commit");
         assert!(agent_preferences("codex").is_empty());
     }
@@ -422,14 +406,14 @@ mod tests {
     #[test]
     fn allowlisted_settings_skip_other_keys_and_wrong_types() {
         let document = json!({
-            "maxMode": true,
-            "network": { "useHttp1ForAgent": "yes", "proxy": "http://example.invalid" },
-            "attribution": { "attributePRsToAgent": false },
-            "permissions": { "allow": ["Shell(*)"] },
+            "alwaysThinkingEnabled": true,
+            "showThinkingSummaries": "yes",
+            "attribution": { "commit": "", "other": "x" },
+            "permissions": { "allow": ["Bash(*)"] },
         });
         assert_eq!(
-            Value::Object(allowlisted_settings(&document, CURSOR_PREFERENCES)),
-            json!({ "maxMode": true, "attribution": { "attributePRsToAgent": false } })
+            Value::Object(allowlisted_settings(&document, CLAUDE_PREFERENCES)),
+            json!({ "alwaysThinkingEnabled": true, "attribution": { "commit": "" } })
         );
     }
 }

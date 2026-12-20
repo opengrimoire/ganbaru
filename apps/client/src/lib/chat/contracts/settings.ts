@@ -139,7 +139,6 @@ export interface ProviderFileSave {
 }
 
 export const PROVIDER_FILE_NOTE_KINDS = [
-  "cursor_user_rules",
   "grok_private_home",
   "grok_rules",
   "grok_other_home_instructions",

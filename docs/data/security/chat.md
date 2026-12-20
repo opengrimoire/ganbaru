@@ -68,7 +68,7 @@ The provider digest of the trust record covers these paths. A path counts for ev
 | --- | --- |
 | Claude | `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, and the `.claude/skills`, `.claude/agents`, and `.claude/commands` trees |
 | Codex | The `.codex` tree |
-| Cursor and Grok | `.cursorrules` and the `.cursor` and `.grok` trees; both also load Claude hooks, Cursor loads `.claude/skills` and `.codex/skills`, and Grok loads `.mcp.json` |
+| Grok | `.cursorrules` and the `.cursor` and `.grok` trees; Grok also loads Claude hooks, `.claude/skills`, and `.mcp.json` |
 | OpenCode | `opencode.json`, `opencode.jsonc`, the `.opencode` tree, and `.claude/skills` |
 
 **Claude, direct runs.** When no decision covers the current configuration of the folder, a start asks once and retries. An unattended assignment turn starts restricted instead. A restricted launch loads only user settings. It drops project settings, hooks, MCP servers, skills, commands, agents, and `CLAUDE.md`, and keeps the user's own settings, hooks, and MCP servers. A `--setting-sources` launch argument that the user confirmed on this device overrides this.
@@ -104,7 +104,7 @@ Organizational Codex runs follow these rules:
 - On Linux, where the Codex sandbox cannot start, Codex holds conversations only and refuses folder and scratch sessions.
 - Notifications and telemetry exporters are off and verified, because they would send turn content outside the sandbox. Project configuration cannot choose providers or endpoints.
 
-**Cursor and Grok.** Unconfined, neither holds a folder boundary. Cursor writes files without asking the client, and a project shell allowlist runs commands unasked in every mode. Grok subagents and workflows write files directly, its tool switches are ignored over stdio, and a trusted folder starts project hooks and MCP servers. So both hold folder authority only under the Linux command sandbox, and Cursor never runs agent commands (see [Grok agents](#grok-agents) and [Cursor agents](#cursor-agents)). Without the sandbox, a conversation agent starts in a neutral directory, which does not bound its file tools.
+**Grok.** Unconfined, Grok holds no folder boundary. Its subagents and workflows write files directly, tool switches are ignored over stdio, and a trusted folder starts project hooks and MCP servers. So it holds folder authority only under the Linux command sandbox (see [Grok agents](#grok-agents)). Without the sandbox, a conversation agent starts in a neutral directory, which does not bound its file tools.
 
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
@@ -193,7 +193,7 @@ On Linux, the `ganbaru-sandbox` helper confines an agent process for a provider 
 
 The helper refuses to run anything when the kernel cannot enforce the whole policy, when a writable path contains the helper, or when the process inherits an extra descriptor that could carry access past the policy.
 
-A probe run checks enforcement on the device. An agent that needs the sandbox is refused folder and command access where the helper is missing (including the AppImage) or the probe fails. Grok and Cursor agents launch through the helper. Claude and OpenCode agents run each command through it (see [Confined shell commands](#confined-shell-commands)).
+A probe run checks enforcement on the device. An agent that needs the sandbox is refused folder and command access where the helper is missing (including the AppImage) or the probe fails. Grok agents launch through the helper. Claude and OpenCode agents run each command through it (see [Confined shell commands](#confined-shell-commands)).
 
 Abstract Unix sockets and other connectable local sockets are unreachable in every mode. Known limits:
 
@@ -244,19 +244,6 @@ Known limits:
 - The version check and the helper probe run unconfined.
 
 The boundaries are enforced in source and covered by tests against a live helper. A real Grok turn has not yet confirmed file reads and writes through the callbacks, a confined command, the blocked network from commands, `.git` detection end to end, or whether Ask mode prompts twice for one command.
-
-### Cursor agents
-
-A Cursor agent holds read and edit authority only when its process runs under the Linux command sandbox. It never runs agent commands, so execute, publish, and scratch targets are refused on every device. Without an enforcing helper, it holds conversations only.
-
-Under the sandbox, Ganbaru starts Cursor's bundled runtime directly. It refuses a Cursor build older than the verified one, any other installation layout, and a custom endpoint that the network boundary would not reach. The boundaries:
-
-- Shell denied: the process may execute only the bundled runtime, its search tool, and the dynamic loader. Every shell, hook, and MCP server fails in the kernel.
-- Shell deny configuration: each launch rewrites a Ganbaru-owned configuration folder that denies every shell command. Only a few boolean switches of the user's Cursor configuration are copied into it.
-- Folder access: the process reads the system trees, the Cursor installation and sign-in folder, and the working folder. It writes the working folder only for an edit grant, plus a private home and temporary directory per launch.
-- Network boundary: TCP to port 443 and the session's internal MCP port.
-
-Cursor writes files itself, so an edit session watches the Git metadata and `.cursor` configuration with the guard described in [Grok agents](#grok-agents). A real Cursor turn under this policy has written the folder and been refused a shell command. The app path end to end is not yet confirmed.
 
 ### Confined shell commands
 

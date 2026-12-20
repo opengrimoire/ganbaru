@@ -6,12 +6,9 @@ pub(super) use config::{
     confirmed_session_not_found, find_mode, model_option_definitions, offers_model_choice,
     resolve_configuration_updates, resolve_model_update, validate_config_options,
 };
-use config::{
-    derive_modes_from_config, ensure_select_value, model_config_choices, model_config_option,
-    validate_modes,
-};
+use config::{derive_modes_from_config, ensure_select_value, model_config_choices, validate_modes};
 
-use super::profile::{AcpModels, AcpProfile, AcpSignIn};
+use super::profile::{AcpProfile, AcpSignIn};
 use crate::models::*;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -31,7 +28,6 @@ const MAX_AGENT_INFO_BYTES: usize = 256;
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AcpProviderSettings {
-    pub api_endpoint: Option<String>,
     /// The `authMethods` id a generic ACP agent authenticates with. Ganbaru never picks one
     /// itself, because a method can open a browser or write credentials.
     pub auth_method: Option<String>,
@@ -56,20 +52,6 @@ impl AcpProviderSettings {
                     format!("{provider_name} provider config is invalid"),
                 )
             })?;
-        settings.api_endpoint = settings
-            .api_endpoint
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        if profile.program.accepts_api_endpoint {
-            if let Some(endpoint) = settings.api_endpoint.as_deref() {
-                validate_endpoint(endpoint)?;
-            }
-        } else if settings.api_endpoint.is_some() {
-            return Err(ChatError::validation(
-                "providerConfig.apiEndpoint",
-                format!("{provider_name} does not support a custom API endpoint"),
-            ));
-        }
         settings.auth_method = settings
             .auth_method
             .map(|value| value.trim().to_string())
@@ -114,9 +96,9 @@ pub struct AcpAgentCapabilities {
 }
 
 impl AcpAgentCapabilities {
-    /// Whether the agent takes Ganbaru's internal HTTP MCP server, by advertisement or by profile.
-    pub fn accepts_http_mcp(&self, profile: &AcpProfile) -> bool {
-        self.mcp_capabilities.http || profile.session.assumes_http_mcp
+    /// Whether the agent takes Ganbaru's internal HTTP MCP server.
+    pub fn accepts_http_mcp(&self) -> bool {
+        self.mcp_capabilities.http
     }
 }
 
@@ -608,15 +590,12 @@ pub fn negotiated_capabilities_for(
     observed: ObservedAcpCapabilities,
 ) -> ProviderCapabilities {
     let provider_name = profile.family.display_name;
-    let models_are_dynamic = setup.is_none_or(|setup| match profile.session.models {
-        AcpModels::Extension { .. } => model_config_option(&setup.config_options).is_some(),
-        AcpModels::Session { .. } => {
-            setup
-                .models
-                .as_ref()
-                .is_some_and(|models| !models.available_models.is_empty())
-                || offers_model_choice(&setup.config_options)
-        }
+    let models_are_dynamic = setup.is_none_or(|setup| {
+        setup
+            .models
+            .as_ref()
+            .is_some_and(|models| !models.available_models.is_empty())
+            || offers_model_choice(&setup.config_options)
     });
     let supports_plan = setup.is_none_or(|setup| {
         setup
@@ -688,30 +667,6 @@ pub fn negotiated_capabilities_for(
         })
         .collect();
     ProviderCapabilities { entries }
-}
-
-fn validate_endpoint(value: &str) -> ChatResult<()> {
-    let parsed = reqwest::Url::parse(value).ok();
-    let valid = parsed.as_ref().is_some_and(|endpoint| {
-        let loopback_http = endpoint.scheme() == "http"
-            && endpoint.host_str().is_some_and(|host| {
-                host.eq_ignore_ascii_case("localhost")
-                    || host
-                        .parse::<std::net::IpAddr>()
-                        .is_ok_and(|address| address.is_loopback())
-            });
-        (endpoint.scheme() == "https" || loopback_http)
-            && endpoint.username().is_empty()
-            && endpoint.password().is_none()
-            && endpoint.fragment().is_none()
-    });
-    if value.len() > 2_048 || value.chars().any(char::is_control) || !valid {
-        return Err(ChatError::validation(
-            "providerConfig.apiEndpoint",
-            "Cursor API endpoint must use HTTPS or loopback HTTP",
-        ));
-    }
-    Ok(())
 }
 
 pub fn is_valid_identifier(value: &str, max_bytes: usize) -> bool {

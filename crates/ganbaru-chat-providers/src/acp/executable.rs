@@ -140,7 +140,7 @@ fn is_executable(path: &Path) -> bool {
 pub(super) fn executable_missing_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::ExecutableMissing,
-        "Cursor executable is unavailable",
+        "ACP provider executable is unavailable",
         true,
     )
 }

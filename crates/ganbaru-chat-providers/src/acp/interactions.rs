@@ -9,7 +9,7 @@ use crate::events::*;
 use crate::models::*;
 use ganbaru_chat_contracts::protected_paths::path_is_protected;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
@@ -23,21 +23,11 @@ pub struct AcpPermissionOption {
 }
 
 #[derive(Clone, Debug)]
-pub struct AcpQuestion {
-    pub id: String,
-    pub option_ids: Vec<String>,
-    pub multiple: bool,
-}
-
-#[derive(Clone, Debug)]
 pub enum PendingAcpRequestKind {
     Approval {
         options: Vec<AcpPermissionOption>,
     },
     UserInput {
-        questions: Vec<AcpQuestion>,
-    },
-    XaiUserInput {
         questions: Vec<XaiQuestion>,
     },
     /// A confined terminal command Ganbaru holds until the person decides; it starts only on
@@ -109,7 +99,6 @@ pub struct ParsedPermission {
 pub struct ParsedQuestion {
     pub provider_request_id: ProviderRequestId,
     pub request: UserInputRequestedEvent,
-    pub questions: Vec<AcpQuestion>,
 }
 
 pub fn parse_permission(params: &Value, workspace: &Path) -> ChatResult<ParsedPermission> {
@@ -166,102 +155,6 @@ pub fn parse_permission(params: &Value, workspace: &Path) -> ChatResult<ParsedPe
         safely_in_workspace_edit: tool_kind == "edit"
             && tool_paths_are_in_workspace(tool, workspace),
         options,
-    })
-}
-
-pub fn parse_question(params: &Value) -> ChatResult<ParsedQuestion> {
-    let object = object(params)?;
-    let tool_call_id = text(object, "toolCallId")
-        .filter(|value| is_valid_identifier(value, 512))
-        .ok_or_else(|| protocol_error("Cursor question tool call ID"))?;
-    let provider_request_id = ProviderRequestId::new(tool_call_id.to_string())
-        .map_err(|_| protocol_error("Cursor question request ID"))?;
-    let raw_questions = object
-        .get("questions")
-        .and_then(Value::as_array)
-        .ok_or_else(|| protocol_error("Cursor questions"))?;
-    if raw_questions.is_empty() || raw_questions.len() > 16 {
-        return Err(protocol_error("Cursor questions"));
-    }
-    let mut questions = Vec::new();
-    let mut pending = Vec::new();
-    let mut question_ids = BTreeSet::new();
-    for raw in raw_questions {
-        let raw = raw
-            .as_object()
-            .ok_or_else(|| protocol_error("Cursor question"))?;
-        let id = text(raw, "id")
-            .filter(|value| is_valid_identifier(value, 256))
-            .ok_or_else(|| protocol_error("Cursor question ID"))?
-            .to_string();
-        if !question_ids.insert(id.clone()) {
-            return Err(protocol_error("duplicate Cursor question ID"));
-        }
-        let prompt = text(raw, "prompt")
-            .filter(|value| is_valid_display_text(value, MAX_PROTOCOL_TEXT_BYTES))
-            .ok_or_else(|| protocol_error("Cursor question prompt"))?;
-        let raw_options = raw
-            .get("options")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if raw_options.len() > 64 {
-            return Err(protocol_error("Cursor question options"));
-        }
-        let mut option_ids = Vec::new();
-        let mut seen_option_ids = BTreeSet::new();
-        let options = raw_options
-            .iter()
-            .map(|option| {
-                let option = option
-                    .as_object()
-                    .ok_or_else(|| protocol_error("Cursor question option"))?;
-                let option_id = text(option, "id")
-                    .filter(|value| is_valid_identifier(value, 256))
-                    .ok_or_else(|| protocol_error("Cursor question option ID"))?;
-                if !seen_option_ids.insert(option_id.to_string()) {
-                    return Err(protocol_error("duplicate Cursor question option ID"));
-                }
-                let label = text(option, "label")
-                    .filter(|value| is_valid_display_text(value, 512))
-                    .ok_or_else(|| protocol_error("Cursor question option label"))?;
-                option_ids.push(option_id.to_string());
-                Ok(UserInputOption {
-                    id: option_id.to_string(),
-                    label: bounded_text(label, 512),
-                    description: None,
-                })
-            })
-            .collect::<ChatResult<Vec<_>>>()?;
-        let multiple = raw
-            .get("allowMultiple")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        questions.push(UserInputQuestion {
-            id: id.clone(),
-            header: object
-                .get("title")
-                .and_then(Value::as_str)
-                .map(|value| bounded_text(value, 128)),
-            question: bounded_text(prompt, MAX_PROTOCOL_TEXT_BYTES),
-            options,
-            multiple,
-            free_form_allowed: true,
-            required: true,
-        });
-        pending.push(AcpQuestion {
-            id,
-            option_ids,
-            multiple,
-        });
-    }
-    Ok(ParsedQuestion {
-        provider_request_id: provider_request_id.clone(),
-        request: UserInputRequestedEvent {
-            request_id: provider_request_id,
-            questions,
-        },
-        questions: pending,
     })
 }
 
@@ -348,74 +241,18 @@ pub fn resolve_question_result(
     pending: &PendingAcpRequest,
     answers: &[UserInputAnswer],
 ) -> ChatResult<Value> {
-    let questions = match &pending.kind {
-        PendingAcpRequestKind::UserInput { questions } => questions,
-        PendingAcpRequestKind::XaiUserInput { questions } => {
-            return resolve_xai_question_result(questions, answers);
+    match &pending.kind {
+        PendingAcpRequestKind::UserInput { questions } => {
+            resolve_xai_question_result(questions, answers)
         }
         PendingAcpRequestKind::Approval { .. } | PendingAcpRequestKind::Terminal { .. } => {
-            return Err(ChatError::new(
+            Err(ChatError::new(
                 ChatErrorCode::Conflict,
                 "ACP request is not structured input",
                 false,
-            ));
-        }
-    };
-    let mut by_id = BTreeMap::new();
-    for answer in answers {
-        if by_id.insert(answer.question_id.as_str(), answer).is_some() {
-            return Err(ChatError::validation(
-                "answers",
-                "Cursor question answers must have unique question IDs",
-            ));
+            ))
         }
     }
-    let mut result = Map::new();
-    for question in questions {
-        let answer = by_id.get(question.id.as_str()).ok_or_else(|| {
-            ChatError::validation("answers", "Cursor requires an answer for every question")
-        })?;
-        if !question.multiple && answer.selected_option_ids.len() > 1 {
-            return Err(ChatError::validation(
-                "answers",
-                "Cursor question allows only one option",
-            ));
-        }
-        if answer
-            .selected_option_ids
-            .iter()
-            .any(|id| !question.option_ids.contains(id))
-        {
-            return Err(ChatError::validation(
-                "answers",
-                "Cursor answer contains an option the provider did not offer",
-            ));
-        }
-        let value =
-            if let Some(text) = answer
-                .free_form_text
-                .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-            {
-                Value::String(bounded_text(text, MAX_PROTOCOL_TEXT_BYTES))
-            } else if question.multiple {
-                Value::Array(
-                    answer
-                        .selected_option_ids
-                        .iter()
-                        .cloned()
-                        .map(Value::String)
-                        .collect(),
-                )
-            } else {
-                Value::String(answer.selected_option_ids.first().cloned().ok_or_else(|| {
-                    ChatError::validation("answers", "Cursor answer cannot be empty")
-                })?)
-            };
-        result.insert(question.id.clone(), value);
-    }
-    Ok(json!({ "answers": result }))
 }
 
 fn parse_permission_options(value: Option<&Value>) -> ChatResult<Vec<AcpPermissionOption>> {

@@ -33,6 +33,7 @@ function family(familyId: string): ProviderFamilyMetadataRead {
     defaultExecutableCandidates: [familyId],
     home: null,
     filtersPreferences: false,
+    automaticSetup: true,
     implementationStatus: "available",
     maturity: "stable",
     protocolName: familyId,

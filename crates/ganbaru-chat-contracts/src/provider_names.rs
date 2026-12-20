@@ -13,8 +13,12 @@ pub const CLAUDE_DISPLAY_NAME: &str = "Anthropic";
 pub const GOOGLE_DISPLAY_NAME: &str = "Google";
 /// Display name of the `grok` family.
 pub const GROK_DISPLAY_NAME: &str = "xAI";
+/// Display name of the `github` family.
+pub const GITHUB_DISPLAY_NAME: &str = "GitHub";
 /// Display name of the `opencode` family.
 pub const OPENCODE_DISPLAY_NAME: &str = "OpenCode";
+/// Display name of the `kiro` family.
+pub const KIRO_DISPLAY_NAME: &str = "Kiro";
 /// Display name of the generic `acp` family.
 pub const ACP_DISPLAY_NAME: &str = "ACP agent";
 
@@ -26,7 +30,9 @@ pub fn provider_family_display_name(family_id: &str) -> Option<&'static str> {
         "claude" => Some(CLAUDE_DISPLAY_NAME),
         "google" => Some(GOOGLE_DISPLAY_NAME),
         "grok" => Some(GROK_DISPLAY_NAME),
+        "github" => Some(GITHUB_DISPLAY_NAME),
         "opencode" => Some(OPENCODE_DISPLAY_NAME),
+        "kiro" => Some(KIRO_DISPLAY_NAME),
         "acp" => Some(ACP_DISPLAY_NAME),
         _ => None,
     }

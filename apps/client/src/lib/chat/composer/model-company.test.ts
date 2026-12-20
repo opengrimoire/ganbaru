@@ -26,6 +26,8 @@ describe("Chat model companies", () => {
     expect(integrationCompany("codex").name).toBe("OpenAI");
     expect(integrationCompany("claude").name).toBe("Anthropic");
     expect(integrationCompany("google").name).toBe("Google");
+    expect(integrationCompany("github").name).toBe("GitHub");
+    expect(integrationCompany("kiro").name).toBe("Kiro");
     expect(integrationCompany("grok").name).toBe("xAI");
     expect(integrationCompany("opencode").name).toBe("OpenCode");
   });
@@ -39,6 +41,8 @@ describe("Chat model companies", () => {
 
   it("infers companies from stored model identities without a catalog row", () => {
     expect(modelCompanyForIdentity("opencode", "google/gemini-3-pro").id).toBe("google");
+    expect(modelCompanyForIdentity("github", "claude-sonnet-4.5").id).toBe("anthropic");
+    expect(modelCompanyForIdentity("kiro", "auto").id).toBe("kiro");
     expect(modelCompanyForIdentity("opencode", "anthropic/claude-opus-5").id).toBe("anthropic");
   });
 

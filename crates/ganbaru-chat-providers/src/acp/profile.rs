@@ -26,6 +26,8 @@ pub struct AcpProfile {
     pub session: AcpSessionTraits,
     /// Covered project paths the agent loads, from its vendor's documentation.
     pub project_paths: &'static [ProviderConfigurationPath],
+    /// Whether the launch can keep the configuration of a folder out of the session.
+    pub project_restriction: ProjectConfigurationRestriction,
 }
 
 /// How a family's program is checked and started.
@@ -46,12 +48,19 @@ pub type AcpProbe = for<'a> fn(&'a Path, &'a Path, BTreeMap<String, String>) -> 
 pub type AcpEnvironmentPreparation =
     fn(&ProviderInstanceConfig, &mut BTreeMap<String, String>) -> ChatResult<()>;
 pub type AcpSpawn =
-    fn(&ProviderInstanceConfig, &AcpProviderSettings, &Path) -> ChatResult<ProviderProcessHandle>;
+    fn(&ProviderInstanceConfig, AcpLaunchFolder<'_>) -> ChatResult<ProviderProcessHandle>;
 pub type AcpContinuationGroup = fn(
     &ProviderInstanceConfig,
     &AcpProviderSettings,
     Option<&str>,
 ) -> ChatResult<ContinuationGroupId>;
+
+/// The folder an agent starts in, and whether it may load the configuration it finds there.
+#[derive(Clone, Copy, Debug)]
+pub struct AcpLaunchFolder<'a> {
+    pub path: &'a Path,
+    pub project_configuration: ProjectConfigurationAccess,
+}
 
 /// How a session signs in, and which advertised `authMethods` entry it sends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,8 +90,8 @@ pub enum AcpAccountSignIn {
 pub struct AcpCredential {
     /// Every variable the agent needs for it.
     pub variables: &'static [&'static str],
-    /// The authentication method that uses it.
-    pub method: &'static str,
+    /// The authentication method that uses it, or `None` for an agent that uses it by itself.
+    pub method: Option<&'static str>,
     pub source: ProviderAuthSource,
 }
 
@@ -125,14 +134,52 @@ pub struct AcpSessionTraits {
     /// Whether the agent asks questions, sends plans, and reports edits through vendor
     /// extensions.
     pub structured_extensions: bool,
-    /// Whether the agent takes another `session/prompt` while one runs, as a message for the
-    /// running turn. ACP declares no such capability, so each family states it.
-    pub steering: bool,
+    pub steering: AcpSteering,
+    /// The config option that turns approvals off, for an agent that has one.
+    pub approvals: Option<AcpApprovalOption>,
+    /// The agent mode that holds an organizational conversation. A session that does not offer
+    /// it is refused.
+    pub conversation_mode: Option<&'static str>,
+    /// The client capability metadata that tells the agent a person drives the session, for an
+    /// agent that takes every other client for automation.
+    pub person_driven_metadata: Option<fn() -> serde_json::Value>,
+    /// Whether a session is looked up in `session/list` before it loads, because the agent
+    /// answers `session/load` for an unknown session with an empty one.
+    pub lists_before_load: bool,
     pub mentions: AcpMentions,
     /// The prefix the agent puts before the tools of the MCP server of this name, for an agent
     /// whose calls the router checks in an organizational conversation.
     pub host_tool_prefix: Option<fn(&str) -> String>,
     pub requests: &'static [(&'static str, AcpRequestExtension)],
+}
+
+/// How an agent takes a message for the running turn. ACP declares no such capability, so each
+/// family states it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AcpSteering {
+    None,
+    /// As another `session/prompt`, which takes over the running turn.
+    NextPrompt,
+    /// Through this vendor request, which leaves the running prompt in place.
+    Request(&'static str),
+}
+
+impl AcpSteering {
+    pub fn is_supported(self) -> bool {
+        self != Self::None
+    }
+}
+
+/// A select config option that decides whether the agent asks before it acts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AcpApprovalOption {
+    pub id: &'static str,
+    /// The value that makes the agent ask.
+    pub ask: &'static str,
+    /// The value that lets the agent act alone, which only full access sends.
+    pub allow_all: &'static str,
+    /// Whether an agent without the option asks. Otherwise a session that has to ask is refused.
+    pub missing_asks: bool,
 }
 
 /// The file and terminal callbacks a family's agents are offered in `initialize`.

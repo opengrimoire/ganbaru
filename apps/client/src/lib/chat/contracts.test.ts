@@ -59,6 +59,7 @@ function metadataFixture(): Record<string, unknown> {
     defaultExecutableCandidates: ["codex"],
     home: { variable: "CODEX_HOME", reserved: true },
     filtersPreferences: false,
+    automaticSetup: true,
     implementationStatus: "metadata_only",
     maturity: "experimental",
     protocolName: "unavailable",

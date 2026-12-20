@@ -98,11 +98,30 @@ pub fn configuration(home: &Path) -> ProviderInstanceConfig {
 
 /// A Google instance that uses the account signed in to the CLI.
 pub fn google_configuration(home: &Path) -> ProviderInstanceConfig {
+    vendor_configuration(home, "google", "Google", "agy")
+}
+
+/// A GitHub instance that uses the account signed in to the CLI.
+pub fn github_configuration(home: &Path) -> ProviderInstanceConfig {
+    vendor_configuration(home, "github", "GitHub", "copilot")
+}
+
+/// A Kiro instance that uses the account signed in to the CLI.
+pub fn kiro_configuration(home: &Path) -> ProviderInstanceConfig {
+    vendor_configuration(home, "kiro", "Kiro", "kiro-cli")
+}
+
+fn vendor_configuration(
+    home: &Path,
+    family: &str,
+    label: &str,
+    executable: &str,
+) -> ProviderInstanceConfig {
     let mut config = configuration(home);
-    config.family_id = serde_json::from_value(json!("google")).unwrap();
-    config.instance_id = serde_json::from_value(json!("google-instance-1")).unwrap();
-    config.label = "Google".to_string();
-    config.executable = "agy".to_string();
+    config.family_id = serde_json::from_value(json!(family)).unwrap();
+    config.instance_id = serde_json::from_value(json!(format!("{family}-instance-1"))).unwrap();
+    config.label = label.to_string();
+    config.executable = executable.to_string();
     config.provider_home = None;
     config
 }

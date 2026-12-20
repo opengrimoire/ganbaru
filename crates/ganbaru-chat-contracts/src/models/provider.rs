@@ -177,6 +177,9 @@ pub struct ProviderFamilyMetadataRead {
     /// Whether agent runs keep only the listed preferences of the CLI's configuration file.
     #[serde(default)]
     pub filters_preferences: bool,
+    /// Whether an installed CLI gets a configuration without the person asking for one.
+    #[serde(default)]
+    pub automatic_setup: bool,
     pub implementation_status: ProviderImplementationStatus,
     pub maturity: ProviderMaturity,
     pub protocol_name: String,

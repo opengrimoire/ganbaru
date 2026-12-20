@@ -21,7 +21,9 @@ mod tests;
 
 pub(crate) use families::acp_profile;
 pub(crate) use families::generic::GENERIC_PROFILE;
+pub(crate) use families::github::GITHUB_PROFILE;
 pub(crate) use families::google::GOOGLE_PROFILE;
 pub(crate) use families::grok::GROK_PROFILE;
+pub(crate) use families::kiro::KIRO_PROFILE;
 #[cfg(test)]
 pub(crate) use profile::AcpProfile;

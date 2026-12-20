@@ -1,4 +1,6 @@
+use super::super::vendor_cli::ensure_supported_version;
 use super::*;
+use crate::acp::executable::AcpProviderAbout;
 use serde_json::json;
 
 fn configuration(environment: &[(&str, &str)]) -> ProviderInstanceConfig {
@@ -29,12 +31,12 @@ fn versions_below_the_login_status_command_are_refused() {
         ("2.0.0", false),
     ] {
         assert_eq!(
-            ensure_supported_google_version(version).is_ok(),
+            ensure_supported_version(&GOOGLE_PROFILE.family, version).is_ok(),
             accepted,
             "{version}"
         );
     }
-    let error = ensure_supported_google_version("1.5.27").unwrap_err();
+    let error = ensure_supported_version(&GOOGLE_PROFILE.family, "1.5.27").unwrap_err();
     assert!(error.message.contains("agy update"), "{}", error.message);
 }
 

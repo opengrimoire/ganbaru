@@ -280,6 +280,19 @@ fn provider_file_specs(
             instructions_spec(home.join("AGENTS.md")),
         ],
         "grok" => standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md"),
+        // The CLI strips comments from its settings.
+        "github" => standard_pair(
+            &home,
+            "settings.json",
+            ProviderFileFormat::Jsonc,
+            "copilot-instructions.md",
+        ),
+        "kiro" => standard_pair(
+            &home,
+            "settings/cli.json",
+            ProviderFileFormat::Json,
+            "steering/AGENTS.md",
+        ),
         "opencode" => opencode_specs(configuration, &home)?,
         _ => {
             return Err(ChatError::unsupported(
@@ -447,6 +460,16 @@ pub(crate) fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResul
             .or_else(|| configured_environment(configuration, "GROK_HOME"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".grok")),
+        "github" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "COPILOT_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".copilot")),
+        "kiro" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "KIRO_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".kiro")),
         "opencode" => configured
             .map(PathBuf::from)
             .or_else(|| {
@@ -762,6 +785,8 @@ mod tests {
             ("codex", "config.toml", Some("AGENTS.md")),
             ("claude", "settings.json", Some("CLAUDE.md")),
             ("grok", "config.toml", Some("AGENTS.md")),
+            ("github", "settings.json", Some("copilot-instructions.md")),
+            ("kiro", "settings/cli.json", Some("steering/AGENTS.md")),
         ];
         for (family, config_name, instruction_name) in cases {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
@@ -896,7 +921,9 @@ mod tests {
     #[test]
     fn configuration_files_carry_preferences_and_instructions_do_not() {
         let root = PathBuf::from("/provider-home");
-        for family in ["claude", "codex", "google", "grok", "opencode"] {
+        for family in [
+            "claude", "codex", "google", "grok", "github", "opencode", "kiro",
+        ] {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
             for spec in &specs {
                 assert_eq!(

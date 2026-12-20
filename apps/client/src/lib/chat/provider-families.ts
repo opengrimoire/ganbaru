@@ -57,10 +57,29 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
     signInNote: "cursorAccounts",
     defaultConfiguration: {},
   },
+  github: {
+    company: "github",
+    docLinks: [
+      { kind: "settings", url: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference" },
+      {
+        kind: "instructions",
+        url: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions",
+      },
+    ],
+    defaultConfiguration: {},
+  },
   opencode: {
     company: "opencode",
     docLinks: [{ kind: "settings", url: "https://opencode.ai/docs/config" }],
     defaultConfiguration: { mode: "local" },
+  },
+  kiro: {
+    company: "kiro",
+    docLinks: [
+      { kind: "settings", url: "https://kiro.dev/docs/reference/settings/" },
+      { kind: "instructions", url: "https://kiro.dev/docs/steering/" },
+    ],
+    defaultConfiguration: {},
   },
   acp: {
     company: "acp",

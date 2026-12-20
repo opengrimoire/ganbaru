@@ -14,6 +14,7 @@ const family: ProviderFamilyMetadataRead = {
   defaultExecutableCandidates: ["claude"],
   home: null,
   filtersPreferences: false,
+  automaticSetup: true,
   implementationStatus: "available",
   maturity: "stable",
   protocolName: "claude-stream-json",

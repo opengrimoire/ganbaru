@@ -1,6 +1,6 @@
 # AI provider runtimes
 
-Status: Implemented on desktop for Anthropic, OpenAI, Google, xAI, and OpenCode.
+Status: Implemented on desktop for Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, and Kiro.
 
 Each provider adapter turns provider-native events into stable Ganbaru contracts. It keeps enough native detail for inspection and recovery. [Chat security](../../data/security/chat.md) owns the security side of each provider: launch confirmation, project configuration, and confinement.
 
@@ -37,6 +37,8 @@ Each report names what its counts cover: one model request (OpenCode), the runni
 Users may set any launch arguments, environment variables, and provider settings their CLI accepts. Values outside a small per-family allowlist apply only after one native confirmation on this device. Arguments that duplicate options Ganbaru manages, such as output format or session selection, are always rejected. [Chat security](../../data/security/chat.md#provider-configuration-and-secrets) owns these rules. Claude agent runs accept no launch arguments, so a Claude instance with launch arguments cannot run agents.
 
 Default commands and Settings discovery search `PATH` and the usual user install folders. They skip any program that every local account can write, so a planted copy never silently becomes a provider. xAI discovery looks for `grok` first. It accepts a program named `agent` or `cursor-agent` only when that program reports a supported Grok version, and links to one program count once.
+
+Discovery sets up an installed Anthropic, OpenAI, Google, xAI, or OpenCode program by itself. It shows any other installed program as found, and the person sets it up. Reason: a short default list stays readable.
 
 A family can have several configurations, but each must launch something different on this device. Settings rejects a configuration that matches another in what it runs and how it connects; labels and model lists do not count. Settings marks a synced duplicate and never removes it automatically.
 
@@ -76,7 +78,9 @@ The vendors' own pages are the authority, and they change:
 - OpenAI: [Codex app-server](https://learn.chatgpt.com/docs/app-server).
 - Google: [Antigravity CLI over ACP](https://antigravity.google/docs/cli/acp/) and [questions about other interfaces](https://antigravity.google/docs/faq/).
 - xAI: [headless scripting and ACP](https://docs.grok.com/build/cli/headless-scripting#acp).
+- GitHub: [Copilot CLI ACP server](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server).
 - OpenCode: [server](https://opencode.ai/docs/build/api).
+- Kiro: [CLI over ACP](https://kiro.dev/docs/cli/acp/) and [headless mode](https://kiro.dev/docs/cli/headless/).
 
 ## Discovery and model catalogs
 
@@ -104,7 +108,7 @@ Model pickers, the Settings provider list, and the choice of provider for a new 
 
 1. The account plan the probe read: a paid plan or an API key, then a provider that does not say, then a plan the provider names as free.
 2. The most recent use.
-3. The company order OpenAI, Anthropic, Google, xAI, OpenCode, and other ACP agents.
+3. The company order OpenAI, Anthropic, Google, xAI, GitHub, OpenCode, Kiro, and other ACP agents.
 
 The plan comes before recent use, so a trial turn on a free plan does not outrank a paid one.
 
@@ -130,7 +134,7 @@ A Claude request stays rate limited until every limit type that rejected it rese
 
 ## ACP agents
 
-Google, Grok, and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. Google and Grok keep their own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
+Google, Grok, GitHub, Kiro, and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. The named families keep their own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
 
 An ACP agent in a channel holds conversations only, because no ACP agent proves a folder boundary ([Chat security](../../data/security/chat.md#conversation-only-agents)). Direct threads are not affected.
 
@@ -147,6 +151,26 @@ Google runs through the person's own Antigravity CLI and its ACP server, `agy ac
 - A direct thread offers full access or custom permissions only. Reason: the CLI edits files without asking, so Ganbaru cannot promise to ask before an edit.
 - A message can steer the running turn. While the CLI waits for an answer to a permission request, it refuses another message, so that message goes out with the next turn.
 
+### GitHub
+
+GitHub runs through the person's own Copilot CLI and its ACP server, `copilot --acp --stdio`. GitHub offers that server as a public preview. No real turn with a GitHub account has confirmed it yet.
+
+- The account signs in with `copilot login`. The CLI has no command that reports the account state, so a status check cannot tell whether an account is signed in. A model refresh or the first turn reports it.
+- A configuration with `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN` uses that token. Ganbaru passes on the last two only when the person sets them on this configuration. Reason: they also serve other Git tools, and Copilot would silently sign in with them.
+- `COPILOT_PROVIDER_BASE_URL` and its companions select the person's own model provider.
+- The thread decides about approvals, so Ganbaru refuses the variable `COPILOT_ALLOW_ALL` and the arguments that widen permissions.
+- A message can steer the running turn.
+
+### Kiro
+
+Kiro runs through the person's own Kiro CLI and its ACP server, `kiro-cli acp`. No real turn with a Kiro account has confirmed it yet.
+
+- The account signs in with `kiro-cli login`. Ganbaru asks the CLI for the account state with `kiro-cli whoami` and uses only its exit code.
+- A configuration can hold a `KIRO_API_KEY`. The CLI prefers a saved sign-in over the key, and Ganbaru cannot change that.
+- A session of the CLI runs every tool without asking unless told otherwise. Ganbaru turns that off before the first message, except in a direct thread with full access. A session without that switch does not start.
+- Only a person starts Kiro's work. A scheduled message or another agent cannot, because Kiro's terms do not permit third-party automation.
+- The CLI opens an empty session for an unknown session identity. So Ganbaru asks for the list of sessions before it resumes one.
+
 ## OpenCode
 
 OpenCode runs as a local server. Ganbaru reconciles streamed and fetched history, and keeps subagent sessions out of the thread. When the user allows a request for the session, Ganbaru keeps that grant itself and never writes it into OpenCode configuration.
@@ -162,6 +186,8 @@ Each provider has a minimum version, a newest tested version, and optionally a c
 - Codex accepts 0.156.0 and later, is tested through 0.167.1, and stops at 1.0.0.
 - Google accepts Antigravity CLI 1.5.28 and later, is tested through 1.6.1, and stops at 2.0.0. The minimum is the first version that reports the account state without side effects.
 - xAI accepts Grok CLI 2.0.21 and later and stops at 3.0.0. Below the minimum, the notice names the command that reaches the unified line: `grok update --channel unified` for 1.x, and `cursor-agent update --channel grok` for a dated build of the legacy agent CLI.
+- GitHub accepts Copilot CLI 1.0.127 and later, is tested through 1.0.129, and stops at 2.0.0. The minimum is the first version that asks before read-only shell commands.
+- Kiro accepts Kiro CLI 3.12.0 and later, is tested through 3.13.0, and stops at 4.0.0. The minimum is the first version that loads no MCP server of a folder without trust.
 - Claude and OpenCode keep their ranges beside their protocol code.
 
 Agent runs can need a newer version than direct threads:
@@ -169,7 +195,7 @@ Agent runs can need a newer version than direct threads:
 - Claude agents need 2.1.314, or 2.1.325 where the sandbox helper confines their commands.
 - OpenCode agents need 1.19.5.
 
-The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, or `opencode upgrade`.
+The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, `copilot update`, `opencode upgrade`, or `kiro-cli update`.
 
 ### CLI updates
 
@@ -178,15 +204,15 @@ Where automatic update notifications are on, the app checks each enabled provide
 | Provider | Update check |
 | --- | --- |
 | Claude | Reads its release channel (`autoUpdatesChannel`) from `downloads.claude.ai`. |
-| Codex, OpenCode | Read their npm package's latest version. |
-| Google | None, because Google publishes no list of versions. |
+| Codex, GitHub, OpenCode | Read their npm package's latest version. |
+| Google, Kiro | None, because the vendor publishes no list of versions. |
 | Grok | Runs `grok update --check --json`. |
 
 Ganbaru never offers a release at or past the family ceiling. Settings > Agents > Providers names the new version with the update command. An Update button runs that command, unless a package manager owns the install. After an update, open conversations keep their running work and restart onto the new program once they are idle for a minute.
 
 While the app or a configured provider CLI has an update, the desktop title bar shows an updates indicator. Its panel lists this app first, then each of the person's devices on an older version, then each CLI update, with release notes links where the provider publishes them.
 
-The app names each provider by its company: Anthropic, OpenAI, Google, xAI, and OpenCode. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
+The app names each provider by its company: Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, and Kiro. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
 
 ### Setup steps
 
@@ -195,7 +221,7 @@ Setup steps show when a provider has no configuration, its probe cannot find the
 1. Open a terminal or PowerShell.
 2. When discovery cannot find a tool the installer needs, install it and reopen the terminal. On Windows this is Node.js through `winget`, for OpenCode's npm package.
 3. When the program is missing, run the provider's own documented installer for the platform. Then close and reopen the terminal, because a running terminal never sees the `PATH` that an installer changes.
-4. Run the provider's sign-in command: `claude auth login`, `codex login`, `agy login`, `grok login`, or `opencode auth login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
-5. Refresh, which adds a program it finds for a family without a configuration.
+4. Run the provider's sign-in command: `claude auth login`, `codex login`, `agy login`, `grok login`, `copilot login`, `opencode auth login`, or `kiro-cli login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
+5. Refresh, which adds a program it finds for a family with automatic setup. For the other families, use Set up instead.
 
-A link to the provider's install page follows. Ganbaru never runs an installer or a sign-in itself. Manual setup stays available as an advanced action. It is the only path for a family whose configuration the user removed to turn off automatic setup.
+A link to the provider's install page follows. Ganbaru never runs an installer or a sign-in itself. Manual setup stays available as an advanced action. It is the only path for a family without automatic setup, and for one whose configuration the user removed to turn it off.

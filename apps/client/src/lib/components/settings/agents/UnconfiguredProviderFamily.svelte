@@ -44,8 +44,9 @@
   );
 
   const situation = $derived(unconfiguredFamilySituation(installedExecutables));
-  /** Refresh adds a found CLI unless the device does not search for it or the person removed it before. */
-  const automatic = $derived(situation.kind !== "unknown"
+  /** Refresh adds a found CLI where the family allows it, unless the device does not search for it or the person removed it before. */
+  const automatic = $derived(family.automaticSetup
+    && situation.kind !== "unknown"
     && !(chat.settings?.configuration.automaticProviderSetupDisabled.includes(family.familyId) ?? false));
 
   /** Refreshes every provider and reports whether the family it started for got a configuration. */

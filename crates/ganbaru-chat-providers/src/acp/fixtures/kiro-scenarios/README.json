@@ -1,0 +1,16 @@
+{
+  "absent": [
+    {
+      "scenario": "simple",
+      "reason": "No Kiro account was signed in while recording, and the CLI answers prompts only with one."
+    },
+    {
+      "scenario": "approval_request",
+      "reason": "It needs a turn, and so an account."
+    },
+    {
+      "scenario": "turn_interrupt",
+      "reason": "It needs a turn, and so an account."
+    }
+  ]
+}

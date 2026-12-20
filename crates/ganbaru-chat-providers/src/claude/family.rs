@@ -53,6 +53,7 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
         reserved: true,
         folder: &[".claude"],
     }),
+    automatic_setup: true,
     unattended_starts: true,
     runtime_allowlist: RuntimeAllowlist {
         silent_environment: &[

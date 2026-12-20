@@ -115,6 +115,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
             reserved: false,
             folder: &[".grok"],
         }),
+        automatic_setup: true,
         unattended_starts: true,
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["GROK_API_KEY", "XAI_API_KEY"],
@@ -146,7 +147,11 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         prompt_usage: Some(grok_prompt_usage),
         streams_reasoning: true,
         structured_extensions: true,
-        steering: false,
+        steering: AcpSteering::None,
+        approvals: None,
+        conversation_mode: None,
+        person_driven_metadata: None,
+        lists_before_load: false,
         mentions: AcpMentions::PathsInText,
         host_tool_prefix: None,
         // Grok ends Plan mode with `_x.ai/exit_plan_mode` and sends the plan again as
@@ -158,13 +163,14 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         ],
     },
     project_paths: GROK_PROJECT_PATHS,
+    project_restriction: ProjectConfigurationRestriction::Unavailable,
 };
 
 /// The xAI API key. Grok advertises the method only for a key it can use, and an account signed
 /// in to its home wins over the key, so a key needs a home without a sign-in.
 pub const GROK_API_KEY: AcpCredential = AcpCredential {
     variables: &["XAI_API_KEY"],
-    method: "xai.api_key",
+    method: Some("xai.api_key"),
     source: ProviderAuthSource::ApiKey,
 };
 
@@ -377,8 +383,7 @@ pub fn ensure_supported_grok_version(version: &str) -> ChatResult<ProviderVersio
 /// conversation.
 pub fn spawn_grok_connection_process(
     configuration: &ProviderInstanceConfig,
-    _settings: &AcpProviderSettings,
-    working_directory: &Path,
+    folder: AcpLaunchFolder<'_>,
 ) -> ChatResult<crate::process::ProviderProcessHandle> {
     let conversation =
         organizational_conversation(&GROK_PROFILE, configuration.internal_mcp.as_ref())?;
@@ -404,7 +409,7 @@ pub fn spawn_grok_connection_process(
     spawn_provider_process(ProviderProcessConfig {
         executable,
         arguments: grok_launch_arguments(&configuration.launch_arguments, conversation)?,
-        working_directory: working_directory.to_path_buf(),
+        working_directory: folder.path.to_path_buf(),
         environment,
         stderr_limit_bytes: ACP_STDERR_LIMIT_BYTES,
         purpose: crate::process::ProviderProcessPurpose::Session,

@@ -1,7 +1,7 @@
 //! Preferences the Agent files page edits in the configuration files of providers whose
 //! agents read that configuration themselves.
 //!
-//! Codex, Google, Grok, and OpenCode agents load the user's file natively, so these catalogs only
+//! Codex, Google, Grok, GitHub, OpenCode, and Kiro agents load the user's file natively, so these catalogs only
 //! make common entries editable without raw TOML or JSON. Like the Claude
 //! allowlist, they hold entries that shape answers, limits, history, sharing, or what the CLI
 //! reports, and leave out models and effort, which Ganbaru picks per agent, and approvals,
@@ -76,6 +76,31 @@ const GROK_PREFERENCES: &[AgentPreference] = &[
     setting(&["ui", "show_thinking_blocks"], PreferenceType::Boolean),
 ];
 
+/// Copilot CLI `settings.json` entries, as its configuration directory reference documents them.
+const GITHUB_PREFERENCES: &[AgentPreference] = &[
+    setting(
+        &["reasoningSummary"],
+        PreferenceType::Choice(&["auto", "concise", "detailed", "none"]),
+    ),
+    setting(&["showReasoning"], PreferenceType::Boolean),
+    setting(&["respectGitignore"], PreferenceType::Boolean),
+    setting(&["includeCoAuthoredBy"], PreferenceType::Boolean),
+    setting(&["autoUpdate"], PreferenceType::Boolean),
+];
+
+/// Kiro `cli.json` entries, as `kiro-cli settings list` describes them. The CLI keeps each dotted
+/// name as one flat key.
+const KIRO_PREFERENCES: &[AgentPreference] = &[
+    setting(&["chat.disableAutoCompaction"], PreferenceType::Boolean),
+    setting(
+        &["compaction.autoCompactionThreshold"],
+        PreferenceType::Percentage,
+    ),
+    setting(&["cleanup.periodDays"], PreferenceType::Count),
+    setting(&["telemetry.enabled"], PreferenceType::Boolean),
+    setting(&["app.disableAutoupdates"], PreferenceType::Boolean),
+];
+
 /// OpenCode `opencode.json` and `opencode.jsonc` entries, as the OpenCode configuration schema
 /// documents them.
 const OPENCODE_PREFERENCES: &[AgentPreference] = &[
@@ -107,6 +132,8 @@ pub(in crate::chat::provider_files) fn file_preferences(
         ("codex", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, CODEX_PREFERENCES),
         ("google", ProviderFileFormat::Json) => (DocumentSyntax::Json, GOOGLE_PREFERENCES),
         ("grok", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, GROK_PREFERENCES),
+        ("github", ProviderFileFormat::Jsonc) => (DocumentSyntax::Jsonc, GITHUB_PREFERENCES),
+        ("kiro", ProviderFileFormat::Json) => (DocumentSyntax::Json, KIRO_PREFERENCES),
         // OpenCode reads both files as JSON with comments.
         ("opencode", ProviderFileFormat::Json | ProviderFileFormat::Jsonc) => {
             (DocumentSyntax::Jsonc, OPENCODE_PREFERENCES)
@@ -129,7 +156,9 @@ mod tests {
             CODEX_PREFERENCES,
             GOOGLE_PREFERENCES,
             GROK_PREFERENCES,
+            GITHUB_PREFERENCES,
             OPENCODE_PREFERENCES,
+            KIRO_PREFERENCES,
         ] {
             let mut ids = catalog.iter().map(AgentPreference::id).collect::<Vec<_>>();
             let count = ids.len();
@@ -162,6 +191,14 @@ mod tests {
         assert_eq!(
             syntax("grok", ProviderFileFormat::Toml),
             Some(DocumentSyntax::Toml)
+        );
+        assert_eq!(
+            syntax("github", ProviderFileFormat::Jsonc),
+            Some(DocumentSyntax::Jsonc)
+        );
+        assert_eq!(
+            syntax("kiro", ProviderFileFormat::Json),
+            Some(DocumentSyntax::Json)
         );
         assert_eq!(
             syntax("opencode", ProviderFileFormat::Json),

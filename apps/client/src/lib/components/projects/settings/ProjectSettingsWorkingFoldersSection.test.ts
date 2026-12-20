@@ -128,6 +128,7 @@ function family(familyId: string, displayName: string): ProviderFamilyMetadataRe
     minimumTestedCliVersion: null, maximumTestedCliVersion: null, updateCommand: null, installGuide: null, defaultExecutableCandidates: [],
     home: null,
     filtersPreferences: false,
+    automaticSetup: true,
     implementationStatus: "available", maturity: "experimental", protocolName: "test",
     potentialCapabilities: [], unavailableReason: null,
   };

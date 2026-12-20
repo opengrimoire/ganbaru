@@ -72,7 +72,9 @@ fn registry_lists_every_known_family_as_available_in_stable_order() {
 
     assert_eq!(
         family_ids,
-        ["codex", "claude", "google", "grok", "opencode", "acp"]
+        [
+            "codex", "claude", "google", "grok", "github", "opencode", "kiro", "acp"
+        ]
     );
     assert_eq!(
         metadata
@@ -84,7 +86,9 @@ fn registry_lists_every_known_family_as_available_in_stable_order() {
             "Anthropic",
             "Google",
             "xAI",
+            "GitHub",
             "OpenCode",
+            "Kiro",
             "ACP agent"
         ]
     );
@@ -221,6 +225,12 @@ fn only_verified_providers_enforce_a_restricted_project_configuration() {
             json!({}),
             ProjectConfigurationRestriction::Unavailable,
         ),
+        (
+            "github",
+            json!({}),
+            ProjectConfigurationRestriction::Unavailable,
+        ),
+        ("kiro", json!({}), ProjectConfigurationRestriction::Enforced),
     ] {
         let mut configuration = configuration(family_id);
         configuration.provider_config = ganbaru_chat_contracts::models::VersionedJson {

@@ -1,0 +1,130 @@
+{
+  "calls": [
+    {
+      "call": "start_session",
+      "result": "ok"
+    },
+    {
+      "call": "send_turn",
+      "result": "ok"
+    },
+    {
+      "call": "steer_turn",
+      "result": "ok"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_started",
+      "state": "ready"
+    },
+    {
+      "type": "session_configured"
+    },
+    {
+      "type": "turn_started",
+      "turn": "turn-1",
+      "state": "active"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "command_execution",
+      "status": "pending"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "command_execution",
+      "status": "completed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": "<command with shellId: 0 moved to background for a new user message. It is still running. You will be automatically notified when it completes. Read the new message and act on it; use read_bash with shellId 0 if you need this command's output.>"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "Finished wai"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "ting."
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "pending"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "completed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": "finished\n<shellId: 0 completed with exit code 0>"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "Second."
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "turn_completed",
+      "turn": "turn-1",
+      "state": "completed",
+      "stopReason": "end_turn"
+    }
+  ]
+}

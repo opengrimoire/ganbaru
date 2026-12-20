@@ -53,6 +53,11 @@ export const PROVIDER_PREFERENCE_NAMES = {
   "memory.enabled": "grokMemory",
   "cli.auto_update": "grokAutoUpdate",
   "ui.show_thinking_blocks": "grokThinkingBlocks",
+  reasoningSummary: "githubReasoningSummary",
+  showReasoning: "githubReasoning",
+  respectGitignore: "githubRespectGitignore",
+  includeCoAuthoredBy: "githubCoAuthor",
+  autoUpdate: "githubAutoUpdate",
   share: "opencodeShare",
   update: "opencodeUpdate",
   snapshots: "opencodeSnapshots",
@@ -60,6 +65,11 @@ export const PROVIDER_PREFERENCE_NAMES = {
   "compaction.keep.tokens": "opencodeCompactionKeepTokens",
   "tool_output.max_lines": "opencodeToolOutputLines",
   "tool_output.max_bytes": "opencodeToolOutputBytes",
+  "chat.disableAutoCompaction": "kiroNoAutoCompact",
+  "compaction.autoCompactionThreshold": "kiroAutoCompactPercentage",
+  "cleanup.periodDays": "kiroCleanupDays",
+  "telemetry.enabled": "kiroTelemetry",
+  "app.disableAutoupdates": "kiroNoAutoUpdate",
 } as const;
 
 export type ProviderPreferenceName = (typeof PROVIDER_PREFERENCE_NAMES)[keyof typeof PROVIDER_PREFERENCE_NAMES];

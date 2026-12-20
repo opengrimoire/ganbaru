@@ -12,7 +12,6 @@ use crate::runtime_review::RuntimeAllowlist;
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::ACP_DISPLAY_NAME;
 use sha2::{Digest, Sha256};
-use std::path::Path;
 
 /// An agent the person points at, with no vendor extension, default executable, or version
 /// range. It may load any known configuration and documents none, so every path is covered.
@@ -31,6 +30,7 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         updates: None,
         changelog: None,
         default_home: None,
+        automatic_setup: false,
         unattended_starts: true,
         runtime_allowlist: RuntimeAllowlist::EMPTY,
         create_driver: |configuration| {
@@ -53,19 +53,23 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         prompt_usage: None,
         streams_reasoning: false,
         structured_extensions: false,
-        steering: false,
+        steering: AcpSteering::None,
+        approvals: None,
+        conversation_mode: None,
+        person_driven_metadata: None,
+        lists_before_load: false,
         mentions: AcpMentions::ResourceLinks,
         host_tool_prefix: None,
         requests: &[],
     },
     project_paths: ProviderConfigurationPath::ALL,
+    project_restriction: ProjectConfigurationRestriction::Unavailable,
 };
 
 /// Starts the agent as configured, unconfined: a generic agent holds no folder boundary.
 fn spawn_generic_connection_process(
     configuration: &ProviderInstanceConfig,
-    _settings: &AcpProviderSettings,
-    working_directory: &Path,
+    folder: AcpLaunchFolder<'_>,
 ) -> ChatResult<ProviderProcessHandle> {
     let environment = process_environment_for(configuration, &GENERIC_PROFILE)?;
     let executable = resolve_executable(&configuration.executable, &environment)?;
@@ -73,7 +77,7 @@ fn spawn_generic_connection_process(
     spawn_provider_process(ProviderProcessConfig {
         executable,
         arguments,
-        working_directory: working_directory.to_path_buf(),
+        working_directory: folder.path.to_path_buf(),
         environment,
         stderr_limit_bytes: ACP_STDERR_LIMIT_BYTES,
         purpose: crate::process::ProviderProcessPurpose::Session,

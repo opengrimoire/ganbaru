@@ -44,6 +44,9 @@ pub(crate) struct ProviderFamily {
     pub default_home: Option<DefaultHome>,
     /// Portable runtime values that apply without a confirmation on this device.
     pub runtime_allowlist: RuntimeAllowlist,
+    /// Whether discovery configures an installed CLI by itself. A `false` family is shown as
+    /// installed, and the person sets it up.
+    pub automatic_setup: bool,
     /// Whether work may start while the person does not prompt it: from a scheduled message or a
     /// delegation. A family is `false` when its vendor's terms do not clearly allow that.
     pub unattended_starts: bool,
@@ -96,6 +99,7 @@ impl ProviderFamily {
                 reserved: home.reserved,
             }),
             filters_preferences: !agent_preferences(self.id).is_empty(),
+            automatic_setup: self.automatic_setup,
             implementation_status: ProviderImplementationStatus::Available,
             maturity: self.maturity,
             protocol_name: self.protocol_name.to_string(),
@@ -110,12 +114,14 @@ impl ProviderFamily {
 }
 
 /// Every family this build runs, in the order the interface lists them.
-pub(crate) static PROVIDER_FAMILIES: [&ProviderFamily; 6] = [
+pub(crate) static PROVIDER_FAMILIES: [&ProviderFamily; 8] = [
     &crate::codex::CODEX_FAMILY,
     &crate::claude::CLAUDE_FAMILY,
     &crate::acp::GOOGLE_PROFILE.family,
     &crate::acp::GROK_PROFILE.family,
+    &crate::acp::GITHUB_PROFILE.family,
     &crate::opencode::OPENCODE_FAMILY,
+    &crate::acp::KIRO_PROFILE.family,
     &crate::acp::GENERIC_PROFILE.family,
 ];
 

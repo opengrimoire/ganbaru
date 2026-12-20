@@ -50,7 +50,7 @@ use callbacks::{
 };
 use callbacks::{callback_permission_error, require_acp_session};
 pub use configuration::{
-    AcpAuthPreference, AcpRequestedConfiguration, AcpSessionInitialization,
+    AcpAuthPreference, AcpRequestedConfiguration, AcpSessionInitialization, AcpSessionPurpose,
     apply_provider_configuration, auth_preference, initialize_provider_session,
     negotiate_initialize, select_auth_method, signed_out_message,
 };

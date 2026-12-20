@@ -105,6 +105,23 @@ fn is_mode_option(option: &AcpConfigOption) -> bool {
     option.category.as_deref() == Some("mode") || option.id.eq_ignore_ascii_case("mode")
 }
 
+/// The agent mode the session's `mode` config option names now.
+pub(in crate::acp) fn current_mode_choice(options: &[AcpConfigOption]) -> Option<&str> {
+    options
+        .iter()
+        .find(|option| is_mode_option(option))?
+        .current_value
+        .as_str()
+}
+
+/// Whether the agent mode of this id only plans. An id can be a URL that ends in the name.
+pub(in crate::acp) fn is_plan_mode(mode_id: &str) -> bool {
+    let name = mode_id.rsplit(['#', '/']).next().unwrap_or(mode_id);
+    ["plan", "architect"]
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
+}
+
 pub(in crate::acp) fn find_mode(
     modes: &AcpModeState,
     interaction: InteractionMode,
@@ -338,7 +355,7 @@ fn choice(value: &str, name: &str, description: Option<&Value>) -> ModelChoiceOp
     }
 }
 
-pub(super) fn ensure_select_value(option: &AcpConfigOption, value: &str) -> ChatResult<()> {
+pub(in crate::acp) fn ensure_select_value(option: &AcpConfigOption, value: &str) -> ChatResult<()> {
     if flattened_select_options(option)
         .iter()
         .any(|candidate| candidate.value == value)

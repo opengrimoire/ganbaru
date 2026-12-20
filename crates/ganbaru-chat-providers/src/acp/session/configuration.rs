@@ -1,8 +1,23 @@
 use super::*;
 use crate::family::ProviderFamily;
 
+/// The most pages of `session/list` read to find one session.
+const MAX_SESSION_LIST_PAGES: usize = 200;
+
+/// What a session is opened for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AcpSessionPurpose {
+    /// Reads what the agent offers; no prompt follows.
+    Probe,
+    /// A thread a person drives.
+    Direct,
+    /// An organizational conversation, which a schedule or another agent can also start.
+    Conversation,
+}
+
 #[derive(Clone, Copy)]
 pub struct AcpRequestedConfiguration<'a> {
+    pub purpose: AcpSessionPurpose,
     pub modes: TurnModeSnapshot,
     pub model_id: Option<&'a ModelId>,
     pub model_options: &'a [ModelOptionSelection],
@@ -43,6 +58,7 @@ pub async fn initialize_session(
         workspace,
         resume_session_id,
         requested: AcpRequestedConfiguration {
+            purpose: AcpSessionPurpose::Direct,
             modes,
             model_id,
             model_options,
@@ -71,7 +87,8 @@ pub async fn initialize_provider_session(
     } = initialization;
     let client = connection.client();
     let provider_name = profile.family.display_name;
-    let initialize = negotiate_initialize(profile, &client, callbacks, context).await?;
+    let initialize =
+        negotiate_initialize(profile, &client, callbacks, requested.purpose, context).await?;
     if let Some(method) = select_auth_method(profile, auth, &initialize)? {
         client
             .request("authenticate", json!({ "methodId": method }), context)
@@ -83,6 +100,9 @@ pub async fn initialize_provider_session(
     let mcp_servers = acp_mcp_servers(provider_name, accepts_http_mcp, internal_mcp)?;
     let (mut setup, session_id) = if let Some(session_id) = resume_session_id {
         require_session_loading(&initialize, provider_name)?;
+        if profile.session.lists_before_load {
+            require_listed_session(&client, session_id, workspace, context).await?;
+        }
         let result = inbound
             .load_session(
                 &client,
@@ -149,11 +169,17 @@ pub async fn negotiate_initialize(
     profile: &AcpProfile,
     client: &AcpRpcClient,
     callbacks: AcpClientCallbacks,
+    purpose: AcpSessionPurpose,
     context: &DriverOperationContext,
 ) -> ChatResult<AcpInitializeResponse> {
     let provider_name = profile.family.display_name;
+    let metadata = profile
+        .session
+        .person_driven_metadata
+        .filter(|_| purpose == AcpSessionPurpose::Direct)
+        .and_then(|metadata| metadata().as_object().cloned());
     let initialize_request = InitializeRequest::new(ProtocolVersion::V1)
-        .client_capabilities(callbacks.capabilities())
+        .client_capabilities(callbacks.capabilities().meta(metadata))
         .client_info(Implementation::new("ganbaru", env!("CARGO_PKG_VERSION")));
     let initialize_request = serde_json::to_value(initialize_request)
         .map_err(|_| protocol_error("ACP initialization request"))?;
@@ -186,7 +212,8 @@ pub enum AcpAuthPreference<'a> {
     SavedAccount,
     /// The method that uses a credential the launched environment carries.
     Credential {
-        method: &'static str,
+        /// `None` for an agent that uses the credential by itself.
+        method: Option<&'static str>,
         source: ProviderAuthSource,
     },
     /// The method the user configured for a generic agent, if any.
@@ -234,11 +261,12 @@ pub fn select_auth_method(
     initialize: &AcpInitializeResponse,
 ) -> ChatResult<Option<String>> {
     let preferred = match preference {
-        AcpAuthPreference::SavedAccount => return Ok(None),
-        _ if initialize.auth_methods.is_empty() => return Ok(None),
-        AcpAuthPreference::Account(method) | AcpAuthPreference::Credential { method, .. } => {
-            Some(method)
+        AcpAuthPreference::SavedAccount | AcpAuthPreference::Credential { method: None, .. } => {
+            return Ok(None);
         }
+        _ if initialize.auth_methods.is_empty() => return Ok(None),
+        AcpAuthPreference::Account(method) => Some(method),
+        AcpAuthPreference::Credential { method, .. } => method,
         AcpAuthPreference::Configured(method) => method,
     };
     if let Some(method) = preferred.filter(|method| {
@@ -358,23 +386,7 @@ pub async fn apply_provider_configuration(
                 return Err(error);
             }
         };
-    let requested_mode = setup
-        .modes
-        .as_ref()
-        .and_then(|available| find_mode(available, requested.modes.interaction_mode))
-        .map(|mode| mode.id.clone());
-    if requested_mode.is_none() {
-        if requested.modes.interaction_mode == InteractionMode::Plan {
-            return Err(ChatError::unsupported(format!(
-                "{provider_name} did not advertise a native Plan mode"
-            )));
-        }
-        if setup.modes.is_some() {
-            return Err(ChatError::unsupported(format!(
-                "{provider_name} did not advertise a compatible Build mode"
-            )));
-        }
-    }
+    let requested_mode = resolve_session_mode(profile, setup.modes.as_ref(), requested)?;
     for update in &updates {
         let result = client
             .request(
@@ -430,12 +442,11 @@ pub async fn apply_provider_configuration(
                         format!("{provider_name} rejected the requested mode: {error}"),
                     )),
                 };
+                applied.push(mode_update);
                 match options {
                     Ok(options) => setup.config_options = options,
                     Err(error) => {
-                        let mut rollback = applied.clone();
-                        rollback.push(mode_update);
-                        rollback_configuration(client, session_id, &rollback, context).await;
+                        rollback_configuration(client, session_id, &applied, context).await;
                         return Err(error);
                     }
                 }
@@ -456,7 +467,122 @@ pub async fn apply_provider_configuration(
             mode_state.current_mode_id = mode_id;
         }
     }
+    // The approvals follow the mode, because a mode can turn them off.
+    let approvals = match resolve_approval_update(profile, &setup.config_options, requested) {
+        Ok(approvals) => approvals,
+        Err(error) => {
+            rollback_configuration(client, session_id, &applied, context).await;
+            return Err(error);
+        }
+    };
+    if let Some(update) = approvals {
+        let result = client
+            .request(
+                "session/set_config_option",
+                config_request(session_id, &update.config_id, &update.value),
+                context,
+            )
+            .await;
+        let options = match result {
+            Ok(result) => parse_config_update_response(result, &update.config_id, &update.value),
+            Err(error) => Err(ChatError::validation(
+                "safetyMode",
+                format!("{provider_name} rejected the requested permissions: {error}"),
+            )),
+        };
+        match options {
+            Ok(options) => setup.config_options = options,
+            Err(error) => {
+                rollback_configuration(client, session_id, &applied, context).await;
+                return Err(error);
+            }
+        }
+    }
     Ok(())
+}
+
+/// The agent mode the session has to be in, or `None` for an agent without modes.
+///
+/// A conversation runs in the family's conversation mode, whatever mode was asked for, because
+/// that mode is what keeps the agent's own tools out.
+fn resolve_session_mode(
+    profile: &AcpProfile,
+    modes: Option<&AcpModeState>,
+    requested: AcpRequestedConfiguration<'_>,
+) -> ChatResult<Option<String>> {
+    let provider_name = profile.family.display_name;
+    if let Some(conversation) = profile
+        .session
+        .conversation_mode
+        .filter(|_| requested.purpose == AcpSessionPurpose::Conversation)
+    {
+        return modes
+            .into_iter()
+            .flat_map(|modes| &modes.available_modes)
+            .find(|mode| mode.id == conversation)
+            .map(|mode| Some(mode.id.clone()))
+            .ok_or_else(|| {
+                ChatError::new(
+                    ChatErrorCode::Permission,
+                    format!("{provider_name} did not load the limits of the conversation"),
+                    true,
+                )
+            });
+    }
+    let interaction = requested.modes.interaction_mode;
+    let mode = modes.and_then(|available| find_mode(available, interaction));
+    if mode.is_none() {
+        if interaction == InteractionMode::Plan {
+            return Err(ChatError::unsupported(format!(
+                "{provider_name} did not advertise a native Plan mode"
+            )));
+        }
+        if modes.is_some() {
+            return Err(ChatError::unsupported(format!(
+                "{provider_name} did not advertise a compatible Build mode"
+            )));
+        }
+    }
+    Ok(mode.map(|mode| mode.id.clone()))
+}
+
+/// The change that makes the agent ask, or act alone in a direct thread with full access.
+fn resolve_approval_update(
+    profile: &AcpProfile,
+    options: &[AcpConfigOption],
+    requested: AcpRequestedConfiguration<'_>,
+) -> ChatResult<Option<ResolvedConfigUpdate>> {
+    let Some(approvals) = profile.session.approvals else {
+        return Ok(None);
+    };
+    let acts_alone = requested.modes.safety_mode == SafetyMode::FullAccess
+        && requested.purpose == AcpSessionPurpose::Direct;
+    let value = if acts_alone {
+        approvals.allow_all
+    } else {
+        approvals.ask
+    };
+    let offered = options
+        .iter()
+        .find(|option| option.id == approvals.id)
+        .filter(|option| ensure_select_value(option, value).is_ok());
+    let Some(option) = offered else {
+        // Ganbaru answers the requests of an agent that still asks in full access.
+        if acts_alone || approvals.missing_asks && !options.iter().any(|o| o.id == approvals.id) {
+            return Ok(None);
+        }
+        return Err(ChatError::unsupported(format!(
+            "{} did not offer to ask before it acts",
+            profile.family.display_name
+        )));
+    };
+    Ok(
+        (option.current_value.as_str() != Some(value)).then(|| ResolvedConfigUpdate {
+            config_id: option.id.clone(),
+            value: Value::String(value.to_string()),
+            previous_value: option.current_value.clone(),
+        }),
+    )
 }
 
 /// Switches the session to `model_id` when it differs from the current model: through
@@ -588,14 +714,54 @@ pub fn require_session_loading(
     ))
 }
 
+/// Refuses to load a session the agent does not list for `workspace`.
+async fn require_listed_session(
+    client: &AcpRpcClient,
+    session_id: &str,
+    workspace: &str,
+    context: &DriverOperationContext,
+) -> ChatResult<()> {
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_SESSION_LIST_PAGES {
+        let mut params = json!({ "cwd": workspace });
+        if let Some(cursor) = &cursor {
+            params["cursor"] = json!(cursor);
+        }
+        let page = client
+            .request("session/list", params, context)
+            .await
+            .map_err(|error| error.to_chat_error("session list"))?;
+        let sessions = page
+            .get("sessions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| protocol_error("session list"))?;
+        if sessions
+            .iter()
+            .any(|session| session.get("sessionId").and_then(Value::as_str) == Some(session_id))
+        {
+            return Ok(());
+        }
+        let next = page.get("nextCursor").and_then(Value::as_str);
+        if next.is_none() || next == cursor.as_deref() {
+            return Err(session_not_found(session_id));
+        }
+        cursor = next.map(str::to_string);
+    }
+    Err(protocol_error("session list length"))
+}
+
+fn session_not_found(session_id: &str) -> ChatError {
+    ChatError::new(
+        ChatErrorCode::ResumeNotFound,
+        format!("ACP provider session {session_id} was not found"),
+        true,
+    )
+}
+
 fn session_load_error(error: AcpRpcFailure, session_id: &str) -> ChatError {
     if let AcpRpcFailure::Remote { code, message } = &error {
         if confirmed_session_not_found(*code, message) {
-            return ChatError::new(
-                ChatErrorCode::ResumeNotFound,
-                format!("ACP provider session {session_id} was not found"),
-                true,
-            );
+            return session_not_found(session_id);
         }
     }
     error.to_chat_error("session load")

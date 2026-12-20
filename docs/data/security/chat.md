@@ -70,7 +70,9 @@ The provider digest of the trust record covers these paths. A path counts for ev
 | Codex | The `.codex` tree |
 | Google | The `.agents`, `_agents`, `.agent`, `_agent`, and `.gemini` trees |
 | Grok | `.cursorrules` and the `.cursor` and `.grok` trees; Grok also loads Claude hooks, `.claude/skills`, and `.mcp.json` |
+| GitHub | `.github/mcp.json`, `.github/lsp.json`, and the `.github/copilot`, `.github/agents`, `.github/skills`, `.github/hooks`, `.copilot`, and `.agents` trees; Copilot also loads `.mcp.json` and the covered paths of Claude |
 | OpenCode | `opencode.json`, `opencode.jsonc`, the `.opencode` tree, and `.claude/skills` |
+| Kiro | The `.kiro` and `.agents` trees |
 
 **Claude, direct runs.** When no decision covers the current configuration of the folder, a start asks once and retries. An unattended assignment turn starts restricted instead. A restricted launch loads only user settings. It drops project settings, hooks, MCP servers, skills, commands, agents, and `CLAUDE.md`, and keeps the user's own settings, hooks, and MCP servers. A `--setting-sources` launch argument that the user confirmed on this device overrides this.
 
@@ -105,7 +107,9 @@ Organizational Codex runs follow these rules:
 - On Linux, where the Codex sandbox cannot start, Codex holds conversations only and refuses folder and scratch sessions.
 - Notifications and telemetry exporters are off and verified, because they would send turn content outside the sandbox. Project configuration cannot choose providers or endpoints.
 
-**Google and Grok.** Neither CLI has a restricted launch, so a direct run in a folder with a covered entry needs trust. Their agents hold conversations only (see [conversation-only agents](#conversation-only-agents)).
+**Google, Grok, and GitHub.** These CLIs have no restricted launch, so a direct run in a folder with a covered entry needs trust. Their agents hold conversations only (see [conversation-only agents](#conversation-only-agents)).
+
+**Kiro.** Every launch names the trust of the folder, because the CLI otherwise trusts it. A folder without trust starts restricted: it loads none of its hooks, agents, settings, or MCP servers. Kiro's agents hold conversations only.
 
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
@@ -204,7 +208,7 @@ Abstract Unix sockets and other connectable local sockets are unreachable in eve
 
 ### Conversation-only agents
 
-Google and xAI agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
+Google, xAI, GitHub, and Kiro agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
 
 #### Google
 
@@ -241,6 +245,22 @@ Known limits:
 An instance with an `XAI_API_KEY` launches with a private Grok home under the app config directory, one per vault and instance. Reason: Grok prefers a saved sign-in over a key. The key reaches the process only through the environment.
 
 In a direct thread, the permission rules that the person saved for Grok still apply. This includes the rules and the default mode Grok reads from `~/.claude/settings.json`. So an action they allow runs without a request to Ganbaru.
+
+#### GitHub
+
+The Copilot CLI runs its tools itself. A conversation launch leaves the model only the host tools of Ganbaru (`--available-tools`) and turns off the MCP servers that the CLI brings. Only the host tools that Ganbaru pre-approves run without a request.
+
+The session holds one switch that allows everything. Ganbaru sets it off for every conversation and for every direct turn without full access. It also refuses the variable and the arguments that set it at launch.
+
+Known limit: the process runs unconfined with the person's own Copilot home. The MCP servers and hooks configured there still load, and the model cannot see those tools.
+
+#### Kiro
+
+A Kiro agent states its own tools. So Ganbaru writes one into the neutral directory of a conversation. It holds the host tools, denies every built-in tool, and loads no other MCP server. The session must then run as that agent. When the CLI does not list it, the session does not start.
+
+The neutral directory counts as trusted, because an agent of a folder loads only there. It holds nothing else.
+
+Known limit: the process runs unconfined with the person's own Kiro home, and the hooks configured there can run.
 
 ### Confined shell commands
 

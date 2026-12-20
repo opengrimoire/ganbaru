@@ -1,6 +1,6 @@
 //! ACP provider driver and live-session ownership.
 
-use super::conversation::{ConversationGuard, session_callbacks};
+use super::conversation::{ConversationGuard, organizational_conversation, session_callbacks};
 use super::executable::*;
 use super::interactions::PendingAcpRequests;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
@@ -187,11 +187,11 @@ impl AcpProviderDriver {
 
     pub(super) async fn open_connection(
         &self,
-        workspace: &Path,
+        folder: AcpLaunchFolder<'_>,
     ) -> ChatResult<(AcpRpcConnection, AcpProviderAbout)> {
         #[cfg(test)]
         if let Some(factory) = self.connection_factory.as_ref() {
-            return factory(workspace);
+            return factory(folder.path);
         }
         let environment = process_environment_for(&self.configuration, self.profile)?;
         let executable = resolve_executable(&self.configuration.executable, &environment)?;
@@ -204,7 +204,7 @@ impl AcpProviderDriver {
                 .is_some()
                 .then(crate::probe_directory::ProbeDirectory::create)
                 .transpose()?;
-            let probe_directory = neutral.as_deref().unwrap_or(workspace);
+            let probe_directory = neutral.as_deref().unwrap_or(folder.path);
             probe(&executable, probe_directory, environment).await?
         } else {
             AcpProviderAbout {
@@ -220,7 +220,7 @@ impl AcpProviderDriver {
                 true,
             ));
         }
-        let process = (self.profile.program.spawn)(&self.configuration, &self.settings, workspace)?;
+        let process = (self.profile.program.spawn)(&self.configuration, folder)?;
         Ok((AcpRpcConnection::from_process(process)?, about))
     }
 
@@ -229,7 +229,7 @@ impl AcpProviderDriver {
         context: &DriverOperationContext,
     ) -> ChatResult<(AcpStartedSession, AcpProviderAbout)> {
         let workspace = crate::probe_directory::ProbeDirectory::create()?;
-        let (mut connection, about) = self.open_connection(&workspace).await?;
+        let (mut connection, about) = self.open_connection(probe_folder(&workspace)).await?;
         let mut inbound = match connection.take_inbound() {
             Ok(receiver) => AcpInboundQueue::new(receiver),
             Err(error) => {
@@ -247,6 +247,7 @@ impl AcpProviderDriver {
             workspace: workspace.to_string_lossy().as_ref(),
             resume_session_id: None,
             requested: AcpRequestedConfiguration {
+                purpose: AcpSessionPurpose::Probe,
                 modes: TurnModeSnapshot {
                     safety_mode: SafetyMode::AskForApproval,
                     interaction_mode: InteractionMode::Build,
@@ -280,7 +281,7 @@ impl AcpProviderDriver {
         context: &DriverOperationContext,
     ) -> ChatResult<(AcpInitializeResponse, AcpProviderAbout)> {
         let workspace = crate::probe_directory::ProbeDirectory::create()?;
-        let (mut connection, mut about) = self.open_connection(&workspace).await?;
+        let (mut connection, mut about) = self.open_connection(probe_folder(&workspace)).await?;
         // The receiver stays alive until the stop so agent notifications never fail a write.
         let (inbound, result) = match connection.take_inbound() {
             Ok(receiver) => (
@@ -289,6 +290,7 @@ impl AcpProviderDriver {
                     self.profile,
                     &connection.client(),
                     self.profile.session.callbacks,
+                    AcpSessionPurpose::Probe,
                     context,
                 )
                 .await,
@@ -340,7 +342,12 @@ impl AcpProviderDriver {
         let workspace = canonical_verified_workspace(input.workspace())?;
         let cursor = input.resume_cursor()?;
         let callbacks = session_callbacks(self.profile, self.configuration.internal_mcp.as_ref())?;
-        let (mut connection, about) = self.open_connection(&workspace).await?;
+        let (mut connection, about) = self
+            .open_connection(AcpLaunchFolder {
+                path: &workspace,
+                project_configuration: input.workspace().project_configuration,
+            })
+            .await?;
         let group = (self.profile.program.continuation_group)(
             &self.configuration,
             &self.settings,
@@ -379,6 +386,7 @@ impl AcpProviderDriver {
             workspace: workspace.to_string_lossy().as_ref(),
             resume_session_id: cursor.as_ref().map(|cursor| cursor.session_id.as_str()),
             requested: AcpRequestedConfiguration {
+                purpose: self.session_purpose()?,
                 modes: input.modes(),
                 model_id: input.model_id(),
                 model_options: input.model_options(),
@@ -538,6 +546,19 @@ impl AcpProviderDriver {
         })
     }
 
+    /// What the sessions of this instance are for, except the ones that only read.
+    pub(super) fn session_purpose(&self) -> ChatResult<AcpSessionPurpose> {
+        Ok(
+            match organizational_conversation(
+                self.profile,
+                self.configuration.internal_mcp.as_ref(),
+            )? {
+                Some(_) => AcpSessionPurpose::Conversation,
+                None => AcpSessionPurpose::Direct,
+            },
+        )
+    }
+
     /// How this instance picks an advertised authentication method.
     pub(super) fn auth_preference(&self) -> AcpAuthPreference<'_> {
         auth_preference(
@@ -584,6 +605,14 @@ impl AcpProviderDriver {
             return Err(error);
         }
         Ok(live)
+    }
+}
+
+/// The launch folder of a probe, whose configuration nobody reviewed.
+fn probe_folder(path: &Path) -> AcpLaunchFolder<'_> {
+    AcpLaunchFolder {
+        path,
+        project_configuration: ProjectConfigurationAccess::Restricted,
     }
 }
 

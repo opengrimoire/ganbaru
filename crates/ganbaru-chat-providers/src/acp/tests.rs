@@ -2,7 +2,10 @@
 
 use super::driver::AcpProviderDriver;
 use super::executable::*;
-use super::families::{generic::GENERIC_PROFILE, google::GOOGLE_PROFILE, grok::*};
+use super::families::{
+    generic::GENERIC_PROFILE, github::GITHUB_PROFILE, google::GOOGLE_PROFILE, grok::*,
+    kiro::KIRO_PROFILE,
+};
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::protocol::*;
@@ -22,6 +25,7 @@ use support::*;
 
 mod integration;
 pub(super) mod support;
+mod vendor_sessions;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -356,7 +360,7 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     assert_eq!(
         keyed.auth_preference(),
         AcpAuthPreference::Credential {
-            method: "xai.api_key",
+            method: Some("xai.api_key"),
             source: ProviderAuthSource::ApiKey,
         }
     );
@@ -1365,6 +1369,9 @@ fn each_family_reads_its_verified_configuration_paths() {
     let grok = AcpProviderDriver::new(&GROK_PROFILE, configuration(home.path())).unwrap();
     let google =
         AcpProviderDriver::new(&GOOGLE_PROFILE, google_configuration(home.path())).unwrap();
+    let github =
+        AcpProviderDriver::new(&GITHUB_PROFILE, github_configuration(home.path())).unwrap();
+    let kiro = AcpProviderDriver::new(&KIRO_PROFILE, kiro_configuration(home.path())).unwrap();
 
     for (driver, loaded, never_read) in [
         (
@@ -1401,6 +1408,39 @@ fn each_family_reads_its_verified_configuration_paths() {
                 Covered::Codex,
             ][..],
         ),
+        (
+            &github,
+            &[
+                Covered::GithubMcp,
+                Covered::GithubLsp,
+                Covered::GithubCopilot,
+                Covered::GithubAgents,
+                Covered::GithubSkills,
+                Covered::GithubHooks,
+                Covered::Copilot,
+                Covered::ProjectMcp,
+                Covered::ClaudeSettings,
+                Covered::ClaudeLocalSettings,
+                Covered::Agents,
+            ][..],
+            &[
+                Covered::Grok,
+                Covered::Kiro,
+                Covered::Gemini,
+                Covered::OpenCode,
+                Covered::Codex,
+            ][..],
+        ),
+        (
+            &kiro,
+            &[Covered::Kiro, Covered::Agents][..],
+            &[
+                Covered::Copilot,
+                Covered::ProjectMcp,
+                Covered::ClaudeSettings,
+                Covered::Codex,
+            ][..],
+        ),
     ] {
         let reads = driver.project_configuration_paths();
         let name = driver.metadata().display_name;
@@ -1426,7 +1466,11 @@ fn acp_profiles_hold_only_conversation_boundaries() {
     let google =
         AcpProviderDriver::new(&GOOGLE_PROFILE, google_configuration(home.path())).unwrap();
 
-    for driver in [&grok, &google, &generic] {
+    let github =
+        AcpProviderDriver::new(&GITHUB_PROFILE, github_configuration(home.path())).unwrap();
+    let kiro = AcpProviderDriver::new(&KIRO_PROFILE, kiro_configuration(home.path())).unwrap();
+
+    for driver in [&grok, &google, &github, &kiro, &generic] {
         let name = driver.metadata().display_name;
         let support = driver.authority_support();
         assert!(support.isolated_conversation, "{name}");

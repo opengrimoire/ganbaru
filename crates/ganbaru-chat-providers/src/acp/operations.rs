@@ -8,6 +8,7 @@ use super::profile::*;
 use super::prompts::{PromptRun, spawn_prompt};
 use super::protocol::*;
 use super::session::*;
+use super::transport::AcpRpcClient;
 use crate::events::*;
 use crate::models::*;
 use crate::registry::refused_version;
@@ -30,6 +31,34 @@ const MAX_TEXT_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
 /// neither has queued the prompt.
 const STEER_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Sends a message for the running turn through the vendor request `method`.
+///
+/// The agent answers `injected` when the turn takes the message. Any other outcome means that
+/// no turn runs, and the request never starts one.
+async fn steer_by_request(
+    provider_name: &str,
+    client: &AcpRpcClient,
+    method: &str,
+    params: Value,
+    command_id: &str,
+    context: &DriverOperationContext,
+) -> ChatResult<DriverOperationReceipt> {
+    let result = client
+        .request(method, params, context)
+        .await
+        .map_err(|error| error.to_chat_error("steering"))?;
+    match result.get("outcome").and_then(Value::as_str) {
+        Some("injected") => Ok(operation_receipt(
+            command_id,
+            &format!("{provider_name} steering message accepted"),
+        )),
+        Some(_) => Err(ChatError::invalid_transition(format!(
+            "{provider_name} has no active turn to steer"
+        ))),
+        None => Err(protocol_error("steering response")),
+    }
+}
+
 impl ProviderDriver for AcpProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
         self.profile.family.metadata()
@@ -37,6 +66,10 @@ impl ProviderDriver for AcpProviderDriver {
 
     fn project_configuration_paths(&self) -> &'static [ProviderConfigurationPath] {
         self.profile.project_paths
+    }
+
+    fn project_configuration_restriction(&self) -> ProjectConfigurationRestriction {
+        self.profile.project_restriction
     }
 
     fn instance_configuration(&self) -> &ProviderInstanceConfig {
@@ -269,6 +302,7 @@ impl ProviderDriver for AcpProviderDriver {
                 content: prompt,
                 instructions: sent_instructions,
             } = build_prompt(&request, profile, &workspace, delivered).await?;
+            let purpose = self.session_purpose()?;
             let live = self.live_mut(&request.session_id)?;
             live.prompt_tasks.retain(|task| !task.is_finished());
             if !live.prompt_tasks.is_empty() {
@@ -289,18 +323,23 @@ impl ProviderDriver for AcpProviderDriver {
                 )));
             }
             let mut setup = live.setup.lock().map_err(|_| driver_state_error())?.clone();
-            let provider_thread_id = live
-                .route
-                .lock()
-                .map_err(|_| driver_state_error())?
-                .provider_thread_id
-                .clone();
+            let provider_thread_id = {
+                let state = live.route.lock().map_err(|_| driver_state_error())?;
+                // The agent can change its own mode and options during a turn, for example
+                // through one of its commands.
+                setup.config_options = state.config_options.clone();
+                if let (Some(modes), Some(mode)) = (&mut setup.modes, &state.current_mode_id) {
+                    modes.current_mode_id.clone_from(mode);
+                }
+                state.provider_thread_id.clone()
+            };
             apply_provider_configuration(
                 profile,
                 &live.connection.client(),
                 &provider_thread_id,
                 &mut setup,
                 AcpRequestedConfiguration {
+                    purpose,
                     modes: request.modes,
                     model_id: request.model_id.as_ref(),
                     model_options: &request.model_options,
@@ -328,6 +367,7 @@ impl ProviderDriver for AcpProviderDriver {
                 state.modes = request.modes;
                 state.model_id = request.model_id.clone();
                 state.config_options = setup.config_options;
+                state.current_mode_id = setup.modes.map(|modes| modes.current_mode_id);
                 let number = state.prompts.open();
                 let event = live.normalizer.external_event(
                     &state,
@@ -366,8 +406,9 @@ impl ProviderDriver for AcpProviderDriver {
         })
     }
 
-    /// Sends another prompt while the turn runs. The agent answers the earlier prompt when it
-    /// takes the new one, which then owns the turn.
+    /// Adds a message to the running turn, through the family's own request or as another
+    /// prompt. The agent answers the earlier prompt when it takes the new one, which then owns
+    /// the turn.
     fn steer_turn<'a>(
         &'a mut self,
         request: SteerTurnRequest,
@@ -376,7 +417,8 @@ impl ProviderDriver for AcpProviderDriver {
         Box::pin(async move {
             let profile = self.profile;
             let provider_name = profile.family.display_name;
-            if !profile.session.steering {
+            let steering = profile.session.steering;
+            if !steering.is_supported() {
                 return Err(ChatError::unsupported(format!(
                     "{provider_name} steering is not declared"
                 )));
@@ -404,14 +446,38 @@ impl ProviderDriver for AcpProviderDriver {
                     true,
                 ));
             }
-            let number = {
+            let steered = {
                 let mut state = live.route.lock().map_err(|_| driver_state_error())?;
                 if state.active_turn_id.as_ref() != Some(&request.turn_id) {
                     return Err(ChatError::invalid_transition(format!(
                         "{provider_name} has no active turn to steer"
                     )));
                 }
-                state.prompts.open()
+                match steering {
+                    AcpSteering::Request(method) => Err((
+                        method,
+                        json!({
+                            "sessionId": state.provider_thread_id,
+                            "prompt": [{ "type": "text", "text": request.prompt }],
+                        }),
+                    )),
+                    AcpSteering::NextPrompt | AcpSteering::None => Ok(state.prompts.open()),
+                }
+            };
+            let number = match steered {
+                Ok(number) => number,
+                Err((method, params)) => {
+                    let client = live.connection.client();
+                    return steer_by_request(
+                        provider_name,
+                        &client,
+                        method,
+                        params,
+                        request.command.client_command_id.as_str(),
+                        context,
+                    )
+                    .await;
+                }
             };
             let (refused, mut refusal) = tokio::sync::oneshot::channel();
             let task = spawn_prompt(

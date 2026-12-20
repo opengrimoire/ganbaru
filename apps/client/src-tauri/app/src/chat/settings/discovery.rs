@@ -38,9 +38,11 @@ pub(crate) fn provider_family_is_discoverable(metadata: &ProviderFamilyMetadataR
 
 pub(crate) fn should_discover_default_provider(
     config: &ChatDeviceConfig,
-    family_id: &ProviderFamilyId,
+    metadata: &ProviderFamilyMetadataRead,
 ) -> bool {
-    !config.automatic_provider_setup_disabled.contains(family_id)
+    let family_id = &metadata.family_id;
+    metadata.automatic_setup
+        && !config.automatic_provider_setup_disabled.contains(family_id)
         && !config
             .providers
             .iter()
@@ -442,7 +444,7 @@ pub(crate) async fn discover_default_providers(
     let search_directories = executable_search_directories();
 
     for family in metadata {
-        if !should_discover_default_provider(&current, &family.family_id) {
+        if !should_discover_default_provider(&current, &family) {
             continue;
         }
         let Some((configuration, probe, model_catalog)) =
@@ -454,7 +456,7 @@ pub(crate) async fn discover_default_providers(
         let portable = portable_configuration(&configuration);
         let mut inserted = false;
         mutate_chat_config(app, state, |config| {
-            if !should_discover_default_provider(config, &family.family_id)
+            if !should_discover_default_provider(config, &family)
                 || config
                     .providers
                     .iter()

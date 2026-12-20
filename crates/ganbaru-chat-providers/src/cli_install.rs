@@ -165,7 +165,9 @@ mod tests {
 
     #[test]
     fn every_available_family_names_an_https_installer_and_page() {
-        for family in ["claude", "codex", "google", "grok", "opencode"] {
+        for family in [
+            "claude", "codex", "google", "grok", "github", "opencode", "kiro",
+        ] {
             for windows in [false, true] {
                 let guide = install_guide_for(family, windows).expect(family);
                 assert!(guide.docs_url.starts_with("https://"), "{family}");
@@ -250,7 +252,7 @@ mod tests {
             install_guide_for("opencode", false).unwrap().requirement,
             None
         );
-        for family in ["claude", "codex", "google", "grok"] {
+        for family in ["claude", "codex", "google", "grok", "github", "kiro"] {
             for windows in [false, true] {
                 assert_eq!(
                     install_guide_for(family, windows).unwrap().requirement,
@@ -283,7 +285,13 @@ mod tests {
     fn installer_folders_cover_every_family_on_every_platform() {
         for (family_id, definition) in installers() {
             assert!(!definition.unix_directories.is_empty(), "{}", family_id);
-            assert!(!definition.windows_directories.is_empty(), "{}", family_id);
+            // Kiro documents no folder for its Windows package, so only the search path finds it.
+            assert_eq!(
+                definition.windows_directories.is_empty(),
+                family_id == "kiro",
+                "{}",
+                family_id
+            );
         }
     }
 

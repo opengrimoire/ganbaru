@@ -126,6 +126,8 @@ export interface ProviderFamilyMetadataRead {
   home: ProviderHomeSetting | null;
   /** Whether agent runs keep only the listed preferences of the CLI's configuration file, so a value that fails its check is skipped. */
   filtersPreferences: boolean;
+  /** Whether an installed CLI gets a configuration without the person asking for one. */
+  automaticSetup: boolean;
   implementationStatus: ProviderImplementationStatus;
   maturity: ProviderMaturity;
   protocolName: string;

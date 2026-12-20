@@ -624,7 +624,7 @@ fn mentions_with_control_characters_are_rejected_before_send() {
 }
 
 #[test]
-fn generic_acp_agents_accept_only_ask_and_full_access() {
+fn agents_without_editable_permissions_accept_only_ask_and_full_access() {
     for (family, mode, supported) in [
         ("acp", SafetyMode::AskForApproval, true),
         ("acp", SafetyMode::FullAccess, true),
@@ -632,6 +632,14 @@ fn generic_acp_agents_accept_only_ask_and_full_access() {
         ("acp", SafetyMode::Custom, false),
         ("grok", SafetyMode::Custom, true),
         ("codex", SafetyMode::ApproveForMe, true),
+        ("github", SafetyMode::AskForApproval, true),
+        ("github", SafetyMode::FullAccess, true),
+        ("github", SafetyMode::ApproveForMe, false),
+        ("github", SafetyMode::Custom, false),
+        ("kiro", SafetyMode::AskForApproval, true),
+        ("kiro", SafetyMode::FullAccess, true),
+        ("kiro", SafetyMode::ApproveForMe, false),
+        ("kiro", SafetyMode::Custom, false),
     ] {
         for direct in [true, false] {
             assert_eq!(

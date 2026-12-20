@@ -59,10 +59,14 @@ mod tests {
             changelog_url("opencode", "1.19.5").as_deref(),
             Some("https://github.com/anomalyco/opencode/releases/tag/v1.19.5")
         );
+        assert_eq!(
+            changelog_url("github", "1.0.129").as_deref(),
+            Some("https://github.com/github/copilot-cli/releases/tag/v1.0.129")
+        );
     }
 
     #[test]
-    fn grok_and_google_link_their_changelog_page_for_every_release() {
+    fn families_without_release_pages_link_their_changelog_page_for_every_release() {
         assert_eq!(
             changelog_url("google", "1.6.1").as_deref(),
             Some("https://antigravity.google/docs/changelog/")
@@ -70,6 +74,10 @@ mod tests {
         assert_eq!(
             changelog_url("grok", "2.0.25").as_deref(),
             Some("https://grok.com/product/build/changelog")
+        );
+        assert_eq!(
+            changelog_url("kiro", "3.13.0").as_deref(),
+            Some("https://kiro.dev/changelog/cli/")
         );
     }
 

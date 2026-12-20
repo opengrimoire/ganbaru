@@ -65,6 +65,10 @@ pub enum ProviderConfigurationPath {
     OpenCodeJsonc,
     /// `.cursorrules`.
     CursorRules,
+    /// `.github/mcp.json`.
+    GithubMcp,
+    /// `.github/lsp.json`, whose servers Copilot starts.
+    GithubLsp,
     /// `.claude/skills`.
     ClaudeSkills,
     /// `.claude/agents`.
@@ -91,6 +95,18 @@ pub enum ProviderConfigurationPath {
     AgentUnderscore,
     /// `.gemini`, which holds Antigravity project configuration.
     Gemini,
+    /// `.github/copilot`, which holds Copilot settings with hooks and plugins.
+    GithubCopilot,
+    /// `.github/agents`.
+    GithubAgents,
+    /// `.github/skills`.
+    GithubSkills,
+    /// `.github/hooks`.
+    GithubHooks,
+    /// `.copilot`, which Copilot reads like the configuration in the home directory.
+    Copilot,
+    /// `.kiro`, which holds Kiro settings, MCP servers, agents, hooks, skills, and steering.
+    Kiro,
 }
 
 impl ProviderConfigurationPath {
@@ -102,6 +118,8 @@ impl ProviderConfigurationPath {
         Self::OpenCodeJson,
         Self::OpenCodeJsonc,
         Self::CursorRules,
+        Self::GithubMcp,
+        Self::GithubLsp,
         Self::ClaudeSkills,
         Self::ClaudeAgents,
         Self::ClaudeCommands,
@@ -114,6 +132,12 @@ impl ProviderConfigurationPath {
         Self::Agent,
         Self::AgentUnderscore,
         Self::Gemini,
+        Self::GithubCopilot,
+        Self::GithubAgents,
+        Self::GithubSkills,
+        Self::GithubHooks,
+        Self::Copilot,
+        Self::Kiro,
     ];
 
     /// Path relative to the folder root, with `/` separators.
@@ -125,6 +149,8 @@ impl ProviderConfigurationPath {
             Self::OpenCodeJson => "opencode.json",
             Self::OpenCodeJsonc => "opencode.jsonc",
             Self::CursorRules => ".cursorrules",
+            Self::GithubMcp => ".github/mcp.json",
+            Self::GithubLsp => ".github/lsp.json",
             Self::ClaudeSkills => ".claude/skills",
             Self::ClaudeAgents => ".claude/agents",
             Self::ClaudeCommands => ".claude/commands",
@@ -137,6 +163,12 @@ impl ProviderConfigurationPath {
             Self::Agent => ".agent",
             Self::AgentUnderscore => "_agent",
             Self::Gemini => ".gemini",
+            Self::GithubCopilot => ".github/copilot",
+            Self::GithubAgents => ".github/agents",
+            Self::GithubSkills => ".github/skills",
+            Self::GithubHooks => ".github/hooks",
+            Self::Copilot => ".copilot",
+            Self::Kiro => ".kiro",
         }
     }
 
@@ -156,6 +188,12 @@ impl ProviderConfigurationPath {
                 | Self::Agent
                 | Self::AgentUnderscore
                 | Self::Gemini
+                | Self::GithubCopilot
+                | Self::GithubAgents
+                | Self::GithubSkills
+                | Self::GithubHooks
+                | Self::Copilot
+                | Self::Kiro
         )
     }
 }

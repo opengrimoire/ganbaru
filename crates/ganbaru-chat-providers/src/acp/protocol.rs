@@ -3,11 +3,11 @@
 mod config;
 
 pub(super) use config::{
-    confirmed_session_not_found, current_model_choice, find_mode, model_option_definitions,
-    offers_model_choice, resolve_configuration_updates, resolve_model_update,
-    validate_config_options,
+    confirmed_session_not_found, current_mode_choice, current_model_choice, ensure_select_value,
+    find_mode, is_plan_mode, model_option_definitions, offers_model_choice,
+    resolve_configuration_updates, resolve_model_update, validate_config_options,
 };
-use config::{derive_modes_from_config, ensure_select_value, model_config_choices, validate_modes};
+use config::{derive_modes_from_config, model_config_choices, validate_modes};
 
 use super::profile::{AcpProfile, AcpSignIn};
 use crate::models::*;
@@ -543,6 +543,7 @@ pub fn acp_capability_kinds(profile: &AcpProfile) -> Vec<ProviderCapability> {
         profile
             .session
             .steering
+            .is_supported()
             .then_some(ProviderCapability::Steering),
         extensions.then_some(ProviderCapability::StructuredQuestions),
         Some(ProviderCapability::ReasoningSummaries),
@@ -628,7 +629,7 @@ pub fn negotiated_capabilities_for(
                 ProviderCapability::ReasoningSummaries => {
                     profile.session.streams_reasoning || observed.reasoning
                 }
-                ProviderCapability::Steering => profile.session.steering,
+                ProviderCapability::Steering => profile.session.steering.is_supported(),
                 ProviderCapability::SlashCommands => observed.slash_commands,
                 ProviderCapability::ContextUsage => observed.usage,
                 ProviderCapability::CostReporting => observed.cost,

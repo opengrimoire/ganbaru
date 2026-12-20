@@ -733,10 +733,7 @@ mod tests {
             .into_iter()
             .find(|metadata| metadata.family_id.as_str() == "claude")
             .unwrap();
-        assert!(should_discover_default_provider(
-            &config,
-            &metadata.family_id
-        ));
+        assert!(should_discover_default_provider(&config, &metadata));
 
         config.providers.push(portable_configuration(
             &default_provider_configuration(
@@ -747,23 +744,34 @@ mod tests {
             .unwrap(),
         ));
 
-        assert!(!should_discover_default_provider(
-            &config,
-            &metadata.family_id
-        ));
+        assert!(!should_discover_default_provider(&config, &metadata));
+    }
+
+    #[test]
+    fn an_installed_cli_is_set_up_by_itself_only_for_some_families() {
+        let config = ganbaru_chat_contracts::config::ChatDeviceConfig::default();
+        let automatic = ProviderDriverRegistry
+            .list_metadata()
+            .into_iter()
+            .filter(|metadata| should_discover_default_provider(&config, metadata))
+            .map(|metadata| metadata.family_id.as_str().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(automatic, ["codex", "claude", "google", "grok", "opencode"]);
     }
 
     #[test]
     fn removing_the_default_family_can_disable_automatic_replacement() {
         let mut config = ganbaru_chat_contracts::config::ChatDeviceConfig::default();
+        let metadata = ProviderDriverRegistry
+            .list_metadata()
+            .into_iter()
+            .find(|metadata| metadata.family_id.as_str() == "claude")
+            .unwrap();
         config
             .automatic_provider_setup_disabled
             .insert(ProviderFamilyId::new("claude").unwrap());
 
-        assert!(!should_discover_default_provider(
-            &config,
-            &ProviderFamilyId::new("claude").unwrap()
-        ));
+        assert!(!should_discover_default_provider(&config, &metadata));
     }
 
     #[test]

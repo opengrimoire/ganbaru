@@ -116,7 +116,7 @@ fn a_failed_update_keeps_the_last_lines_of_its_explanation() {
 
 #[test]
 fn every_checked_family_has_a_supported_range() {
-    for family in ["claude", "codex", "opencode", "grok"] {
+    for family in ["claude", "codex", "opencode", "grok", "github"] {
         assert!(release_source(family).is_some(), "{family}");
         assert!(compatibility(family).is_some(), "{family}");
     }
@@ -140,6 +140,10 @@ fn updates_pin_the_checked_release_where_the_cli_takes_one() {
     assert_eq!(
         pinned_update_command("claude", "claude update", "2.1.330"),
         "claude update"
+    );
+    assert_eq!(
+        pinned_update_command("github", "copilot update", "1.0.129"),
+        "copilot update"
     );
 }
 

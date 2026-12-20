@@ -7,8 +7,9 @@ pub(super) use tools::tool_detail;
 use super::prompts::OpenPrompts;
 use super::protocol::{
     AcpAvailableCommand, AcpConfigOption, MAX_PROTOCOL_TEXT_BYTES, ObservedAcpCapabilities,
-    bounded_text, is_valid_identifier, object, parse_available_commands_update,
-    parse_config_options_update, protocol_error, safe_shape, tool_call_identifier,
+    bounded_text, current_mode_choice, is_plan_mode, is_valid_identifier, object,
+    parse_available_commands_update, parse_config_options_update, protocol_error, safe_shape,
+    tool_call_identifier,
 };
 use crate::events::*;
 use crate::models::*;
@@ -40,6 +41,8 @@ pub struct AcpRouteState {
     pub modes: TurnModeSnapshot,
     pub model_id: Option<ModelId>,
     pub config_options: Vec<AcpConfigOption>,
+    /// The agent mode the agent reported last, once it or a turn named one.
+    pub current_mode_id: Option<String>,
     pub available_commands: Vec<AcpAvailableCommand>,
     pub workspace: PathBuf,
     /// Capabilities the agent showed during this session.
@@ -66,6 +69,7 @@ impl AcpRouteState {
             modes,
             model_id,
             config_options,
+            current_mode_id: None,
             available_commands: Vec::new(),
             workspace,
             observed: ObservedAcpCapabilities::default(),
@@ -504,10 +508,8 @@ impl AcpEventNormalizer {
             .or_else(|| text(update, "modeId"))
             .filter(|value| is_valid_identifier(value, 256))
             .ok_or_else(|| protocol_error("current mode update"))?;
-        state.modes.interaction_mode = if ["plan", "architect"]
-            .iter()
-            .any(|candidate| mode.eq_ignore_ascii_case(candidate))
-        {
+        state.current_mode_id = Some(mode.to_string());
+        state.modes.interaction_mode = if is_plan_mode(mode) {
             InteractionMode::Plan
         } else {
             InteractionMode::Build
@@ -535,7 +537,12 @@ impl AcpEventNormalizer {
             .get("configOptions")
             .cloned()
             .ok_or_else(|| protocol_error("config options update"))?;
-        state.config_options = parse_config_options_update(options)?;
+        let options = parse_config_options_update(options)?;
+        let mode = current_mode_choice(&options);
+        if mode.is_some() && mode != current_mode_choice(&state.config_options) {
+            state.current_mode_id = mode.map(str::to_string);
+        }
+        state.config_options = options;
         Ok(Vec::new())
     }
 

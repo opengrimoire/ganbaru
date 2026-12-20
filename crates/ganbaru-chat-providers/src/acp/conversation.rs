@@ -195,7 +195,7 @@ impl ConversationGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::{GENERIC_PROFILE, GOOGLE_PROFILE, GROK_PROFILE};
+    use crate::acp::{GENERIC_PROFILE, GOOGLE_PROFILE, GROK_PROFILE, families::ACP_PROFILES};
     use serde_json::json;
 
     fn server(
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn organizational_runs_hold_only_conversations() {
-        for profile in [&GOOGLE_PROFILE, &GROK_PROFILE, &GENERIC_PROFILE] {
+        for profile in ACP_PROFILES {
             let conversation = server(true, Some(ProviderOrganizationalScope::Conversation));
             assert!(
                 organizational_conversation(profile, Some(&conversation))

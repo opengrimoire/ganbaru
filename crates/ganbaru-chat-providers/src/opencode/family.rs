@@ -58,6 +58,7 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
         reserved: false,
         folder: &[".config", "opencode"],
     }),
+    automatic_setup: true,
     unattended_starts: true,
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &[

@@ -33,6 +33,7 @@ function family(familyId: string, displayName: string): ProviderFamilyMetadataRe
     defaultExecutableCandidates: [familyId],
     home: null,
     filtersPreferences: false,
+    automaticSetup: true,
     implementationStatus: "available",
     maturity: "stable",
     protocolName: familyId,
@@ -105,6 +106,24 @@ describe("Unconfigured provider family", () => {
     await settle();
 
     expect(target.textContent).not.toContain("could not add");
+  });
+
+  it("leaves an installed CLI without automatic setup to the Set up action", () => {
+    const onSetUp = vi.fn();
+    component = mount(UnconfiguredProviderFamily, {
+      target,
+      props: {
+        family: { ...family("kiro", "Kiro"), automaticSetup: false },
+        installedExecutables: ["/usr/bin/kiro"],
+        onSetUp,
+      },
+    });
+    flushSync();
+
+    const buttons = [...target.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.some((button) => button.textContent?.trim() === "Refresh")).toBe(false);
+    buttons.find((button) => button.textContent?.trim() === "Set up Kiro")?.click();
+    expect(onSetUp).toHaveBeenCalledOnce();
   });
 
   it("does not carry a settled outcome over to the next family selected", async () => {

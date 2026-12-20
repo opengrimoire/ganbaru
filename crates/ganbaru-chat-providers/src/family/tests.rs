@@ -6,9 +6,10 @@ use std::collections::HashSet;
 
 /// The family whose program the person names, so it has no setup of its own.
 const PERSON_NAMED_PROGRAM: &str = "acp";
-/// The family whose vendor publishes no version list and whose program has no setting that moves
-/// its home.
-const NO_RELEASE_LIST_OR_HOME: &str = "google";
+/// The families whose vendor publishes no list of versions.
+const NO_RELEASE_LIST: [&str; 2] = ["google", "kiro"];
+/// The family whose program has no setting that moves its home.
+const NO_HOME_SETTING: &str = "google";
 
 fn configuration(family_id: &str) -> ProviderInstanceConfig {
     let value = if family_id == "opencode" {
@@ -75,10 +76,13 @@ fn every_family_with_its_own_program_has_setup_versions_and_updates() {
         let updates = family.updates.expect(id);
         let program = updates.command.split_whitespace().next();
         assert_eq!(program, family.executable_candidates.first().copied());
-        let published = id != NO_RELEASE_LIST_OR_HOME;
-        assert_eq!(updates.releases.is_some(), published, "{id}");
+        assert_eq!(
+            updates.releases.is_some(),
+            !NO_RELEASE_LIST.contains(&id),
+            "{id}"
+        );
         assert!(family.changelog.is_some(), "{id}");
-        assert_eq!(family.default_home.is_some(), published, "{id}");
+        assert_eq!(family.default_home.is_some(), id != NO_HOME_SETTING, "{id}");
     }
 }
 

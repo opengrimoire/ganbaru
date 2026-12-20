@@ -74,6 +74,7 @@ pub static GOOGLE_PROFILE: AcpProfile = AcpProfile {
         default_home: None,
         automatic_setup: true,
         unattended_starts: true,
+        acp_registry_ids: &["antigravity-acp", "gemini"],
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["GEMINI_API_KEY"],
             ..RuntimeAllowlist::EMPTY

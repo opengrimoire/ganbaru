@@ -33,6 +33,7 @@ export const updates = {
     update: "Actualizar",
     updating: "Actualizando",
     managed: "Actualízalo con el gestor de paquetes que lo instaló.",
+    registry: "El registro de ACP muestra esta versión, así que actualiza el agente como lo instalaste.",
     updateFailed: "La actualización no terminó, así que ejecuta el comando en una terminal para ver por qué.",
     copyCommand: "Copiar el comando de actualización",
     changelog: "Abrir el registro de cambios",

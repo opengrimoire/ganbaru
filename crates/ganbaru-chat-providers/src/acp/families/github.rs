@@ -73,6 +73,7 @@ pub static GITHUB_PROFILE: AcpProfile = AcpProfile {
         }),
         automatic_setup: false,
         unattended_starts: true,
+        acp_registry_ids: &["github-copilot-cli"],
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["COPILOT_GITHUB_TOKEN"],
             ..RuntimeAllowlist::EMPTY

@@ -60,6 +60,7 @@ pub static META_PROFILE: AcpProfile = AcpProfile {
         default_home: None,
         automatic_setup: false,
         unattended_starts: true,
+        acp_registry_ids: &["muse-code"],
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["META_API_KEY"],
             ..RuntimeAllowlist::EMPTY

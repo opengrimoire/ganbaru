@@ -18,7 +18,7 @@ pub const MAX_RUNTIME_REVIEW_LABEL_CHARS: usize = 240;
 const SHARED_SILENT_ENVIRONMENT: &[&str] = &["LANG", "LC_ALL", "NO_COLOR", "TZ"];
 
 /// Provider configuration keys that never change what a session can reach.
-const COSMETIC_PROVIDER_CONFIG_KEYS: &[&str] = &["refreshMcpBeforeTurn"];
+const COSMETIC_PROVIDER_CONFIG_KEYS: &[&str] = &["refreshMcpBeforeTurn", "registryAgentId"];
 
 /// Variable names and prefixes that load code, redirect traffic, or move provider state.
 const PERMISSION_WIDENING_ENVIRONMENT: &[&str] = &[

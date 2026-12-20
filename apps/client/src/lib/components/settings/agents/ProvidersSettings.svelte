@@ -20,11 +20,12 @@
     ProviderUpdateRead,
   } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
-  import { providerCliName, providerCliSummary, providerFamilyCliName, providerFamilyDisplayName } from "$lib/chat/provider-setup";
+  import { GENERIC_ACP_FAMILY_ID, providerCliName, providerCliSummary, providerFamilyCliName, providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import { providerVersionNotice, type ProviderVersionNotice } from "$lib/chat/provider-version";
   import { formatModelDisplayName, modelCompany } from "$lib/chat/composer/model-company";
   import { familiesInPickerOrder, providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
+  import AcpRegistryDialog from "./AcpRegistryDialog.svelte";
   import CustomAgentDialog from "./CustomAgentDialog.svelte";
   import ProviderHeading, { type ProviderDisplayState } from "./ProviderHeading.svelte";
   import ProviderInstallSteps from "./ProviderInstallSteps.svelte";
@@ -65,6 +66,7 @@
   let refreshResult = $state<ProviderRefreshResult | null>(null);
   let refreshedOnOpen = $state(false);
   let customAgentOpen = $state(false);
+  let registryOpen = $state(false);
   let operationError = $state<string | null>(null);
   let updateFailure = $state<{ instanceId: string; output: string | null } | null>(null);
   let removeId = $state<string | null>(null);
@@ -179,6 +181,11 @@
 
   function openProviderSetup(familyId: string): void {
     onOpenProviderSetup({ mode: "create", familyId });
+  }
+
+  /** The name of a family a person can set up here, or null when this build does not offer it. */
+  function availableFamilyName(familyId: string): string | null {
+    return families.find((family) => family.familyId === familyId && family.implementationStatus === "available")?.displayName ?? null;
   }
 
   function setBusy(instanceId: string, busy: boolean): void {
@@ -555,8 +562,10 @@
                         role="status"
                         message={update.runsInApp
                           ? t("settings.agents.providers.updateAvailable", update.latestVersion)
-                          : t("settings.agents.providers.updateAvailableManaged", update.latestVersion)}
-                        copy={update.runsInApp ? update.updateCommand : false}
+                          : t(update.updateCommand === null
+                            ? "settings.agents.providers.updateAvailableRegistry"
+                            : "settings.agents.providers.updateAvailableManaged", update.latestVersion)}
+                        copy={update.runsInApp ? update.updateCommand ?? false : false}
                       />
                     </div>
                   {/if}
@@ -684,6 +693,7 @@
                   family={selectedFamily}
                   installedExecutables={chat.settings?.installedExecutables[selectedFamily.familyId]}
                   onSetUp={() => openProviderSetup(selectedFamily.familyId)}
+                  onBrowse={canCreateAgents && selectedFamily.familyId === GENERIC_ACP_FAMILY_ID ? () => { registryOpen = true; } : undefined}
                 />
               {:else}
                 <section class="empty-configuration">
@@ -700,6 +710,11 @@
             <button type="button" class="add-configuration-text" onclick={() => openProviderSetup(familyId)}>
               {t("settings.agents.providers.addAnother")}
             </button>
+            {#if canCreateAgents && familyId === GENERIC_ACP_FAMILY_ID}
+              <button type="button" class="add-configuration-text" onclick={() => { registryOpen = true; }}>
+                {t("settings.agents.providers.registry.browse")}
+              </button>
+            {/if}
           {/if}
           {#if hasArchivedAgents}
             {@const archivedLabel = showArchived
@@ -775,6 +790,18 @@
     cancelLabel={t("chat.cancel")}
     onConfirm={() => void confirmRemove()}
     onCancel={() => { removeId = null; }}
+  />
+{/if}
+
+{#if registryOpen}
+  <AcpRegistryDialog
+    familyName={availableFamilyName}
+    onPick={(agent) => {
+      registryOpen = false;
+      onOpenProviderSetup({ mode: "create", familyId: GENERIC_ACP_FAMILY_ID, registryAgent: agent });
+    }}
+    onOpenFamily={(familyId) => { registryOpen = false; selectFamily(familyId); }}
+    onClose={() => { registryOpen = false; }}
   />
 {/if}
 

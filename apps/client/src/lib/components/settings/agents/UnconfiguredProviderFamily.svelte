@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ProviderFamilyId, ProviderFamilyMetadataRead } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
+  import { SETTINGS_PRIMARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
   import Notice from "$lib/components/ui/Notice.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getChat } from "$lib/stores/chat.svelte";
@@ -17,12 +18,15 @@
     family,
     installedExecutables,
     onSetUp,
+    onBrowse,
   }: {
     /** The family, with its display name already localized. */
     family: ProviderFamilyMetadataRead;
     /** The programs the settings read found for the family, or `undefined` when the device does not search for it. */
     installedExecutables: readonly string[] | undefined;
     onSetUp: () => void;
+    /** Opens the public list of agents, for the family of other ACP agents. */
+    onBrowse?: () => void;
   } = $props();
 
   /**
@@ -88,6 +92,9 @@
       copy={false}
       message={t("settings.agents.providers.install.notAdded", family.displayName)}
     />
+  {/if}
+  {#if onBrowse}
+    <button type="button" class={SETTINGS_PRIMARY_BUTTON_CLASS} onclick={onBrowse}>{t("settings.agents.providers.registry.browse")}</button>
   {/if}
   <button
     type="button"

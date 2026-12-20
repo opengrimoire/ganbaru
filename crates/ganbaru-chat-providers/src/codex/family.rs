@@ -55,6 +55,7 @@ pub static CODEX_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: true,
     unattended_starts: true,
+    acp_registry_ids: &["codex-acp"],
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &["CODEX_API_KEY", "OPENAI_API_KEY"],
         flags: &["--strict-config"],

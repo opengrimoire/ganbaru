@@ -50,6 +50,9 @@ pub(crate) struct ProviderFamily {
     /// Whether work may start while the person does not prompt it: from a scheduled message or a
     /// delegation. A family is `false` when its vendor's terms do not clearly allow that.
     pub unattended_starts: bool,
+    /// The ids under which the public ACP registry lists agents of this family, which the picker
+    /// of other ACP agents leads here.
+    pub acp_registry_ids: &'static [&'static str],
     pub create_driver: fn(ProviderInstanceConfig) -> ChatResult<Box<dyn ProviderDriver>>,
 }
 
@@ -144,6 +147,14 @@ pub fn executable_aliases(family_id: &str) -> &'static [&'static str] {
 /// does not know may not.
 pub fn allows_unattended_starts(family_id: &str) -> bool {
     provider_family(family_id).is_some_and(|family| family.unattended_starts)
+}
+
+/// The family that runs the agent the public ACP registry lists as `agent_id`, when it has one.
+pub(crate) fn family_of_registry_agent(agent_id: &str) -> Option<&'static str> {
+    PROVIDER_FAMILIES
+        .into_iter()
+        .find(|family| family.acp_registry_ids.contains(&agent_id))
+        .map(|family| family.id)
 }
 
 #[cfg(test)]

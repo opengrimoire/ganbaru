@@ -87,8 +87,8 @@ export interface ProviderUpdateRead {
   instanceId: ProviderInstanceId;
   currentVersion: string;
   latestVersion: string;
-  /** The provider's own update command, as the person would type it. */
-  updateCommand: string;
+  /** The provider's own update command, as the person would type it; null for an agent whose newer release only the ACP registry names. */
+  updateCommand: string | null;
   /** Whether Ganbaru can run the update; `false` when a package manager or the system owns the install. */
   runsInApp: boolean;
   /** The provider's notes for the new release, or its changelog page; null when it publishes no changelog for the CLI. */

@@ -173,6 +173,17 @@ Kiro runs through the person's own Kiro CLI and its ACP server, `kiro-cli acp`. 
 - Only a person starts Kiro's work. A scheduled message or another agent cannot, because Kiro's terms do not permit third-party automation.
 - The CLI opens an empty session for an unknown session identity. So Ganbaru asks for the list of sessions before it resumes one.
 
+### ACP registry picker
+
+Settings > Agents > Providers lists the agents of the [public ACP registry](https://agentclientprotocol.com/registry), so a person can add one without typing its command. The picker shows only where local agents can run.
+
+- The list shows agents that have a build or a package for this platform, and searches by name. An agent with a provider family of its own appears only in a search, and leads to that family.
+- Picking an agent fills in an ordinary ACP configuration. The person reviews, tests, and saves it. Its command, arguments, and environment need the same [native confirmation](#launch-configuration) as typed ones. Reason: a public list is not proof that a program is safe.
+- When the program is already on this device, the configuration points at it. Otherwise, the picker shows the install command with the exact version, and without install scripts for npm packages. For an agent that ships only as a download, it links to the agent's page.
+- Ganbaru never downloads, unpacks, or installs an agent, and never starts one through `npx` or `uvx`. Reason: those commands can fetch new code at every start.
+- The app reads the registry only when the person opens the picker, and at most once a day. Without a connection, the picker shows the last list with its date, or an error with a retry.
+- The registry is untrusted data. The app drops an entry with a malformed field and keeps the rest. [Network and privacy](../../data/security/network-and-privacy.md#current-network-surfaces) owns the request rules.
+
 ### Meta
 
 Meta runs through the person's own Muse Code CLI and its ACP server, `muse acp`. A recorded session with a local stand-in for the model confirms the protocol. No real turn with a Meta account has confirmed it yet.
@@ -236,6 +247,7 @@ Where automatic update notifications are on, the app checks each enabled provide
 | Google, Kiro | None, because the vendor publishes no list of versions. |
 | Meta | None, because the CLI updates itself. |
 | Grok | Runs `grok update --check --json`. |
+| An agent from the ACP registry | Compares its version with the saved registry list while that list is under a day old. The check sends no request and shows no Update button. |
 
 Ganbaru never offers a release at or past the family ceiling. Settings > Agents > Providers names the new version with the update command. An Update button runs that command, unless a package manager owns the install. After an update, open conversations keep their running work and restart onto the new program once they are idle for a minute.
 

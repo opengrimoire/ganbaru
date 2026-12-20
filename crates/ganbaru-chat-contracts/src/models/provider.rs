@@ -296,8 +296,9 @@ pub struct ProviderUpdateRead {
     pub instance_id: ProviderInstanceId,
     pub current_version: String,
     pub latest_version: String,
-    /// The provider's own update command, as the person would type it.
-    pub update_command: String,
+    /// The provider's own update command, as the person would type it; `None` for an agent whose
+    /// newer release only the ACP registry names.
+    pub update_command: Option<String>,
     /// Whether Ganbaru can run the update command; `false` when a package manager or the
     /// system owns the install and updates it instead.
     pub runs_in_app: bool,

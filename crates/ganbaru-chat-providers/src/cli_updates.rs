@@ -181,7 +181,11 @@ impl UpdateCheck {
             instance_id: self.instance_id,
             current_version: self.current_version,
             latest_version: latest.clone(),
-            update_command: pinned_update_command(&self.family_id, &self.update_command, &latest),
+            update_command: Some(pinned_update_command(
+                &self.family_id,
+                &self.update_command,
+                &latest,
+            )),
             runs_in_app: self.runs_in_app,
             changelog_url: crate::cli_changelog::changelog_url(&self.family_id, &latest),
         }))

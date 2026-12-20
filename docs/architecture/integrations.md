@@ -45,6 +45,7 @@ Normal productivity features work without network access. Each network use is fe
 - An explicitly requested remote Notes import.
 - YouTube playback.
 - Update checks for the app and for configured provider CLIs.
+- The list of ACP agents, when the person opens its picker.
 - A configured provider.
 
 Automatic update notifications are a device preference, so an enrolled device cannot turn them off for another device.

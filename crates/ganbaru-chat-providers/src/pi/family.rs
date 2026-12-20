@@ -56,6 +56,7 @@ pub static PI_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: false,
     unattended_starts: true,
+    acp_registry_ids: &["pi-acp"],
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &[
             "ANTHROPIC_API_KEY",

@@ -10,6 +10,7 @@ mod probe_directory;
 pub mod process;
 
 mod acp;
+pub mod acp_registry;
 pub mod agent_preferences;
 mod claude;
 mod cli_changelog;

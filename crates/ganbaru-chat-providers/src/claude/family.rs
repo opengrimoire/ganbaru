@@ -55,6 +55,7 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: true,
     unattended_starts: true,
+    acp_registry_ids: &["claude-acp"],
     runtime_allowlist: RuntimeAllowlist {
         silent_environment: &[
             "API_TIMEOUT_MS",

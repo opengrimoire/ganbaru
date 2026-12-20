@@ -83,7 +83,7 @@ describe("updates control", () => {
     const providers = [
       provider("claude-main", "claude"),
       provider("codex-main", "codex", "2026-11-17T10:00:00Z"),
-      provider("cursor-main", "cursor"),
+      provider("google-main", "google"),
     ];
     const entries = cliUpdateEntries([update("claude-main"), update("removed"), update("codex-main")], providers, NOW_MS);
     expect(entries.map((entry) => entry.provider.configuration.instanceId)).toEqual(["codex-main", "claude-main"]);

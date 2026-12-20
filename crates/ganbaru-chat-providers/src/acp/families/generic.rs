@@ -32,6 +32,7 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         default_home: None,
         automatic_setup: false,
         unattended_starts: true,
+        acp_registry_ids: &[],
         runtime_allowlist: RuntimeAllowlist::EMPTY,
         create_driver: |configuration| {
             AcpProviderDriver::new(&GENERIC_PROFILE, configuration)

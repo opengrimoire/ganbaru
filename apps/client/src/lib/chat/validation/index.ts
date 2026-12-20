@@ -1,3 +1,4 @@
+export * from "./acp-registry";
 export * from "./config";
 export * from "./channels";
 export * from "./channel-notes";

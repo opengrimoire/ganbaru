@@ -750,6 +750,8 @@ describe("Chat provider contracts", () => {
     expect(parseProviderUpdates([update])).toEqual([update]);
     expect(() => parseProviderUpdates([{ ...update, runsInApp: "yes" }])).toThrow("runsInApp must be a boolean");
     expect(parseProviderUpdates([{ ...update, changelogUrl: null }])).toEqual([{ ...update, changelogUrl: null }]);
+    const fromRegistry = { ...update, instanceId: "registry-agent", updateCommand: null, changelogUrl: null };
+    expect(parseProviderUpdates([fromRegistry])).toEqual([fromRegistry]);
     expect(() => parseProviderUpdates([{ ...update, changelogUrl: "http://example.com/notes" }])).toThrow("changelogUrl must use https");
     expect(() => parseProviderUpdates({})).toThrow();
     expect(parseProviderUpdateRunRead({ successful: false, output: "denied" })).toEqual({ successful: false, output: "denied" });

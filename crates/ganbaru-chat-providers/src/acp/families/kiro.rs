@@ -75,6 +75,7 @@ pub static KIRO_PROFILE: AcpProfile = AcpProfile {
         automatic_setup: false,
         // Kiro's terms do not permit third-party automation harnesses.
         unattended_starts: false,
+        acp_registry_ids: &["kiro"],
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["KIRO_API_KEY"],
             ..RuntimeAllowlist::EMPTY

@@ -117,6 +117,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         }),
         automatic_setup: true,
         unattended_starts: true,
+        acp_registry_ids: &["grok-build"],
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["GROK_API_KEY", "XAI_API_KEY"],
             ..RuntimeAllowlist::EMPTY

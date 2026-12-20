@@ -196,7 +196,7 @@ export function parseProviderUpdateRead(value: unknown, label = "provider update
     instanceId: readIdentifier(record.instanceId, `${label}.instanceId`),
     currentVersion: readString(record.currentVersion, `${label}.currentVersion`),
     latestVersion: readString(record.latestVersion, `${label}.latestVersion`),
-    updateCommand: readString(record.updateCommand, `${label}.updateCommand`),
+    updateCommand: readNullable(record.updateCommand, `${label}.updateCommand`, readString),
     runsInApp: readBoolean(record.runsInApp, `${label}.runsInApp`),
     changelogUrl: readNullable(record.changelogUrl, `${label}.changelogUrl`, readHttpsUrl),
   };

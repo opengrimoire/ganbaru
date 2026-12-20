@@ -26,6 +26,7 @@
   } from "$lib/chat/provider-setup";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getChat } from "$lib/stores/chat.svelte";
+  import { acpRegistryAgentSetup } from "$lib/chat/acp-registry";
   import type { ChatProviderSetupTarget } from "$lib/settings/types";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -163,6 +164,10 @@
             providerFamilyDisplayName(providerFamily, t("chat.providers.acp.name")),
             providerFamily.defaultExecutableCandidates[0] ?? "",
           );
+          if (target.registryAgent) {
+            const setup = acpRegistryAgentSetup(target.registryAgent);
+            draft = { ...draft, ...setup, instanceId: uniqueInstanceId(setup.label) };
+          }
         } else {
           operationError = t("settings.agents.setup.integrationUnavailable");
         }

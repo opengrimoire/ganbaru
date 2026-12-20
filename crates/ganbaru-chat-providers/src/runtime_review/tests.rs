@@ -248,3 +248,26 @@ fn only_bare_family_defaults_count_as_default_executables() {
     assert!(!is_default_executable("claude", "/tmp/claude"));
     assert!(!is_default_executable("unknown", "claude"));
 }
+
+#[test]
+fn an_agent_picked_from_the_registry_is_confirmed_like_one_typed_by_hand() {
+    let picked = json!({ "registryAgentId": "some-agent" });
+    let items = portable_runtime_review_items(&configuration_with(
+        "acp",
+        &["acp", "--profile"],
+        &[("SOME_AGENT_MODE", "fast")],
+        picked,
+    ));
+    let typed = portable_runtime_review_items(&configuration(
+        "acp",
+        &["acp", "--profile"],
+        &[("SOME_AGENT_MODE", "fast")],
+    ));
+    assert!(!items.is_empty());
+    assert_eq!(items, typed);
+    assert!(
+        items
+            .iter()
+            .any(|item| item.label.contains("SOME_AGENT_MODE"))
+    );
+}

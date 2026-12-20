@@ -60,6 +60,7 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: true,
     unattended_starts: true,
+    acp_registry_ids: &["opencode", "opencode-v2"],
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &[
             "ANTHROPIC_API_KEY",

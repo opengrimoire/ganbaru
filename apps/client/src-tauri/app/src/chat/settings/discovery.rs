@@ -138,6 +138,17 @@ pub(crate) fn installed_provider_executables(
     )
 }
 
+/// The first safe program named `name` in `search_directories`.
+pub(crate) fn installed_program(name: &str, search_directories: &[PathBuf]) -> Option<String> {
+    installed_programs(
+        std::iter::once(name),
+        search_directories,
+        &mut BTreeSet::new(),
+    )
+    .into_iter()
+    .next()
+}
+
 /// The safe programs named `names` in `search_directories`, in that order, without the files
 /// `found` already holds.
 fn installed_programs<'a>(

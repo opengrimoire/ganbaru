@@ -141,6 +141,8 @@ commands.allow = [
   "chat_probe_provider",
   "chat_promote_scratch_file",
   "chat_provide_secret",
+  "chat_read_acp_registry",
+  "chat_read_acp_registry_icons",
   "chat_read_attachments",
   "chat_read_channel",
   "chat_read_channel_page",

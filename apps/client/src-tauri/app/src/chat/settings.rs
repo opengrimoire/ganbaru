@@ -21,7 +21,8 @@ pub(crate) use activity::{
 pub(crate) use credentials::invalidate_provider_state_for_credential;
 pub(crate) use discovery::{
     ProbedProgram, discover_default_providers, discover_default_providers_once,
-    executable_search_directories, mark_discovery_finished, replacement_provider_configurations,
+    executable_search_directories, installed_program, mark_discovery_finished,
+    replacement_provider_configurations,
 };
 #[cfg(test)]
 pub(crate) use discovery::{

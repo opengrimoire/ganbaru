@@ -1407,6 +1407,8 @@
   .channel-row-group .channel-row { flex: 1; }
   .explorer-touch .section-heading > button { min-width: var(--explorer-row-height); min-height: var(--explorer-row-height); }
   .explorer-touch .section-heading > .section-toggle { min-width: 0; }
+  /* A phone heading only folds its section, so pressing it shows no highlight. */
+  .explorer-touch .section-heading > .section-toggle:is(:hover, :active) { background: transparent; color: inherit; }
   /* Touch headings keep the row action end inset, so their actions line up with the channel rows below. */
   .explorer-touch .channel-section > .section-heading > .explorer-row-action { margin-inline-end: var(--explorer-row-action-end-inset); }
   .channel-loading { padding-right: 0.55rem; opacity: 0.72; }

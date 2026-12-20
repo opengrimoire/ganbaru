@@ -8,7 +8,7 @@ body {
   min-height: 100vh;
   margin: 0;
   padding: 24px;
-  background: var(--background);
+  background: var(--view);
   color: var(--foreground);
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   font-size: 15px;

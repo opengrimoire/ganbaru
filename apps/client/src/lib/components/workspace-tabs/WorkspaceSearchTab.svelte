@@ -16,7 +16,7 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import type { SearchClientPlace, SearchResult } from "$lib/api/navigation-search";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { MOBILE_CHROME_AVATAR_SIZE, MOBILE_CHROME_ICON_SIZE } from "$lib/icon-sizing";
+  import { COMPACT_IDENTITY_AVATAR_SIZE, MOBILE_CHROME_AVATAR_SIZE, MOBILE_CHROME_ICON_SIZE } from "$lib/icon-sizing";
   import { LocalizedError, technicalErrorDetail, userErrorMessage } from "$lib/i18n/user-errors";
   import { availableAppViews, isView } from "$lib/navigation";
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
@@ -45,7 +45,7 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { cn } from "$lib/utils";
   import { activeVaultIdentity } from "$lib/vault/active-vault";
-  import { workspaceTabFullLabel, workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabFullLabel, workspaceTabIconProjectId, workspaceTabKindIcon, workspaceTabKindLabel } from "$lib/workspace-tabs/presentation";
   import WorkspaceTabIcon from "$lib/components/workspace-tabs/WorkspaceTabIcon.svelte";
 
   let {
@@ -219,6 +219,12 @@
     overflowing = input !== undefined && input.scrollWidth > input.clientWidth;
   }
 
+  function rowProject(row: SearchTabRow) {
+    const tab = row.type === "tab" ? tabs.tabs.find((candidate) => candidate.id === row.tabId) : undefined;
+    const projectId = row.type === "place" ? row.result.projectId : tab ? workspaceTabIconProjectId(tab) : null;
+    return projectId === null ? undefined : projects.projectById(projectId);
+  }
+
   function clearQuery(): void {
     controller.setQuery("");
     input?.focus();
@@ -376,6 +382,18 @@
   {#each segments as segment, part (part)}{#if segment.match}<span class={matchClass}>{segment.text}</span>{:else}{segment.text}{/if}{/each}
 {/snippet}
 
+<!-- The picture of the project a row is inside, else the icon of its kind, in a box that lines both up. -->
+{#snippet rowPicture(row: SearchTabRow, avatarSize: number, iconSize: number)}
+  {@const project = rowProject(row)}
+  <span class="grid shrink-0 place-items-center" style:width={`${avatarSize}px`}>
+    {#if project}
+      <ProjectAvatar place={project} size={avatarSize} />
+    {:else}
+      {@render rowIcon(row, iconSize)}
+    {/if}
+  </span>
+{/snippet}
+
 {#snippet rowState(row: SearchTabRow)}
   {#if opening.type === "opening" && opening.key === row.key}
     <Loading layout="inline" label={t("common.loading")} />
@@ -386,7 +404,7 @@
 {/snippet}
 
 {#snippet desktopRow(row: SearchTabRow)}
-  {@render rowIcon(row, ICON_SIZE)}
+  {@render rowPicture(row, COMPACT_IDENTITY_AVATAR_SIZE, ICON_SIZE)}
   {#if row.type === "place"}
     {@const route = searchRouteSegments(row.result)}
     <span class="max-w-3/5 shrink-0 truncate font-medium">{@render marked(highlightSegments(row.result.title, row.result.highlights), "font-bold")}</span>
@@ -403,18 +421,11 @@
 <!-- The place's name over its route, beside its project's picture, as a phone browser shows a page and its address. -->
 {#snippet phoneRow(row: SearchTabRow)}
   {@const place = row.type === "place" ? row.result : null}
-  {@const project = place?.projectId ? projects.projectById(place.projectId) : null}
-  <span class="grid shrink-0 place-items-center" style:width={`${MOBILE_CHROME_AVATAR_SIZE}px`}>
-    {#if project}
-      <ProjectAvatar place={project} size={MOBILE_CHROME_AVATAR_SIZE} />
-    {:else}
-      {@render rowIcon(row, MOBILE_CHROME_ICON_SIZE)}
-    {/if}
-  </span>
+  {@render rowPicture(row, MOBILE_CHROME_AVATAR_SIZE, MOBILE_CHROME_ICON_SIZE)}
   <span class="flex min-w-0 flex-1 flex-col">
     {#if place}
       {@const route = searchRouteSegments(place)}
-      <span class="truncate">{place.kind === "channel" ? "#" : ""}{@render marked(highlightSegments(place.title, place.highlights), "font-semibold")}</span>
+      <span class="truncate">{@render marked(highlightSegments(place.title, place.highlights), "font-semibold")}</span>
       {#if route.length > 0}
         <span class="truncate text-panel-detail text-muted-foreground">{@render marked(route, "font-semibold")}</span>
       {/if}

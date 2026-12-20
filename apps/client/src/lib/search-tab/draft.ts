@@ -155,16 +155,20 @@ function startsLike(title: string, prefix: string): boolean {
   return title.slice(0, prefix.length).localeCompare(prefix, undefined, { sensitivity: "base" }) === 0;
 }
 
+/** Marks before the first letter or digit of a title, such as the one before a channel's name. */
+const LEADING_MARKS = /^[^\p{L}\p{N}]+(?=[\p{L}\p{N}])/u;
+
 /**
  * The text that completes the query inline: the rest of the top pick's title when the title starts with what was
- * typed. There is none while a search is pending, after a deletion, or once the highlight moved off the top pick.
+ * typed, with or without the marks before its first word. There is none while a search is pending, after a deletion, or once the highlight moved off the top pick.
  */
 export function draftCompletion(state: SearchDraftState): string {
   if (!state.completes || state.pending || state.highlight !== 0 || state.query.trim() === "") return "";
   const row = state.rows[0];
   if (row?.type !== "place") return "";
   const { title } = row.result;
-  return title.length > state.query.length && startsLike(title, state.query) ? title.slice(state.query.length) : "";
+  const name = [title, title.replace(LEADING_MARKS, "")].find((candidate) => startsLike(candidate, state.query));
+  return name?.slice(state.query.length) ?? "";
 }
 
 /** Take the inline completion into the query, keeping the top pick highlighted while the search runs again. */

@@ -74,6 +74,14 @@ impl FoldedText {
         &self.chars
     }
 
+    /// Where the first word starts, past marks such as the `#` of a channel name; the start of a text without words.
+    pub fn name_start(&self) -> usize {
+        self.chars
+            .iter()
+            .position(|value| value.is_alphanumeric())
+            .unwrap_or(0)
+    }
+
     /// Whether the folded character at `index` begins a word.
     pub fn is_word_start(&self, index: usize) -> bool {
         self.word_starts.get(index).copied().unwrap_or(false)

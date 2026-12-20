@@ -135,6 +135,13 @@ describe("inline completion", () => {
     expect(completeDraftQuery(state).request).toBeUndefined();
   });
 
+  it("completes a channel name typed with or without its mark", () => {
+    const channel = result("channel", "c1", "#planning");
+    expect(draftCompletion(answer(setDraftQuery(answered([]), "pl"), [channel]))).toBe("anning");
+    expect(draftCompletion(answer(setDraftQuery(answered([]), "#pl"), [channel]))).toBe("anning");
+    expect(draftCompletion(answer(setDraftQuery(answered([]), "#"), [channel]))).toBe("planning");
+  });
+
   it("offers no completion after a deletion, while a search is pending, or off the top pick", () => {
     const rows = [result("page", "n1", "Planning"), result("page", "n2", "Plant care")];
     const typed = setDraftQuery(answered([]), "plan");

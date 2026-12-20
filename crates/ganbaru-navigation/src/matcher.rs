@@ -6,7 +6,7 @@
 
 use crate::fold::FoldedText;
 
-/// Score of a token that starts the text.
+/// Score of a token that starts the text, with or without the marks before its first word.
 const TEXT_PREFIX_SCORE: f64 = 1.0;
 /// Score of a token that starts a later word.
 const WORD_PREFIX_SCORE: f64 = 0.85;
@@ -36,12 +36,13 @@ pub fn match_token(token: &[char], text: &FoldedText) -> Option<TokenMatch> {
     if token.is_empty() || token.len() > haystack.len() {
         return None;
     }
+    let name_start = text.name_start();
     let mut inner: Option<usize> = None;
     for start in 0..=haystack.len() - token.len() {
         if haystack[start..start + token.len()] != *token {
             continue;
         }
-        if start == 0 {
+        if start == 0 || start == name_start {
             return Some(contiguous(start, token.len(), TEXT_PREFIX_SCORE));
         }
         if text.is_word_start(start) {
@@ -149,6 +150,14 @@ mod tests {
         let inner = score("plan", "Replanning").unwrap();
         let subsequence = score("pln", "Planning").unwrap();
         assert!(prefix > word && word > inner && inner > subsequence);
+    }
+
+    #[test]
+    fn marks_before_the_first_word_are_optional() {
+        assert_eq!(score("plan", "#planning"), score("plan", "Planning"));
+        assert_eq!(positions("#plan", "#planning"), Some(vec![0, 1, 2, 3, 4]));
+        assert_eq!(positions("#", "#planning"), Some(vec![0]));
+        assert!(score("#plan", "Planning").is_none());
     }
 
     #[test]

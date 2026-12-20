@@ -40,7 +40,8 @@ F6 opens the address field on the current tab. The field works like a browser ad
 
 - Before anything is typed, it lists the places last opened from the search, newest first. The open tabs follow when the strip cannot show them all. No row is highlighted, so Enter does nothing until the user picks one.
 - Typing searches every concrete place: Calendar, project views, Notes pages and databases, and Chat channels at any depth.
-- Words match in any order, and accents are ignored. Notes without a title match the name the app shows for them, such as "Untitled". Places used often and recently rank first.
+- Words match in any order, and accents are ignored. Notes without a title match the name the app shows for them, such as "Untitled". Channels match with or without the "#" before their name, and "#" alone lists them. Places used often and recently rank first.
+- Each result starts with its project's picture. A place outside a project, such as Calendar, shows its icon.
 - Each result shows the place's name, then its route from the group down to the place itself, such as "Work / Launch / Notes / Interview plan". A route that does not fit ends with an ellipsis. Results never land on a bare project.
 - The top result completes the typed text inline.
 - When nothing matches, no row is highlighted, so Enter after a typo does nothing.
@@ -80,7 +81,7 @@ On phones, the tabs live in the Projects page of the [bottom bar](../platforms/a
 
 One top bar holds the open view's project switcher, an address pill with the same search as desktop, and the open tab count.
 
-While the user edits the address, the results fill a solid page that hides the view. Each result takes two lines beside its project's picture: the name, then the route. A button in the pill clears the typed text.
+While the user edits the address, the results fill a solid page that hides the view. Each result takes two lines beside its picture: the name, then the route. A button in the pill clears the typed text.
 
 The tab count, or a swipe to the left, opens the tab switcher: a drawer with a grid of tab cards. It switches, closes, and filters tabs, shows a Groups view, and selects several tabs to group or close. Android Back leaves the switcher.
 

@@ -393,9 +393,10 @@ impl NavigationIndex {
             };
             let mut rank = relevance * RELEVANCE_WEIGHT;
             let title = place.folded.chars();
-            if title == phrase.as_slice() {
+            let name = &title[place.folded.name_start()..];
+            if title == phrase.as_slice() || name == phrase.as_slice() {
                 rank += EXACT_TITLE_BONUS;
-            } else if title.starts_with(&phrase) {
+            } else if title.starts_with(&phrase) || name.starts_with(&phrase) {
                 rank += PHRASE_PREFIX_BONUS;
             }
             rank += FRECENCY_WEIGHT * place.frecency.ln_1p();

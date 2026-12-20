@@ -67,7 +67,7 @@ fn sample() -> (Vec<ClientPlace>, NotesPlaces) {
         view("v-chat", "Chat", "p1", Some(ContentView::Chat)),
         client(PlaceKind::Project, "p2", "Garden", None),
         view("v-board", "Kanban", "p2", None),
-        client(PlaceKind::Channel, "c1", "planning", Some("view:v-chat")),
+        client(PlaceKind::Channel, "c1", "#planning", Some("view:v-chat")),
     ];
     let notes = NotesPlaces {
         folders: vec![
@@ -180,6 +180,17 @@ fn route_words_the_query_matched_are_highlighted() {
             .filter(|segment| segment.key != "project:p1")
             .all(|segment| segment.highlights.is_empty())
     );
+}
+
+#[test]
+fn a_channel_is_found_with_or_without_its_mark() {
+    let index = index(&[]);
+    assert_eq!(keys(&index, "#"), vec!["channel:c1"]);
+    assert_eq!(keys(&index, "#plan"), vec!["channel:c1"]);
+    assert_eq!(keys(&index, "planning")[0], "channel:c1");
+    let found = find(&index, "#plan");
+    assert_eq!(found.title, "#planning");
+    assert_eq!(found.highlights, vec![[0, 5]]);
 }
 
 #[test]

@@ -114,7 +114,7 @@ impl ProviderFamily {
 }
 
 /// Every family this build runs, in the order the interface lists them.
-pub(crate) static PROVIDER_FAMILIES: [&ProviderFamily; 8] = [
+pub(crate) static PROVIDER_FAMILIES: [&ProviderFamily; 9] = [
     &crate::codex::CODEX_FAMILY,
     &crate::claude::CLAUDE_FAMILY,
     &crate::acp::GOOGLE_PROFILE.family,
@@ -122,6 +122,7 @@ pub(crate) static PROVIDER_FAMILIES: [&ProviderFamily; 8] = [
     &crate::acp::GITHUB_PROFILE.family,
     &crate::opencode::OPENCODE_FAMILY,
     &crate::acp::KIRO_PROFILE.family,
+    &crate::pi::PI_FAMILY,
     &crate::acp::GENERIC_PROFILE.family,
 ];
 

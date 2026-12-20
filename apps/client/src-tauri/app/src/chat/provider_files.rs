@@ -293,6 +293,12 @@ fn provider_file_specs(
             ProviderFileFormat::Json,
             "steering/AGENTS.md",
         ),
+        "pi" => standard_pair(
+            &home,
+            "settings.json",
+            ProviderFileFormat::Json,
+            "AGENTS.md",
+        ),
         "opencode" => opencode_specs(configuration, &home)?,
         _ => {
             return Err(ChatError::unsupported(
@@ -470,6 +476,11 @@ pub(crate) fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResul
             .or_else(|| configured_environment(configuration, "KIRO_HOME"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".kiro")),
+        "pi" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "PI_CODING_AGENT_DIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".pi").join("agent")),
         "opencode" => configured
             .map(PathBuf::from)
             .or_else(|| {
@@ -787,6 +798,7 @@ mod tests {
             ("grok", "config.toml", Some("AGENTS.md")),
             ("github", "settings.json", Some("copilot-instructions.md")),
             ("kiro", "settings/cli.json", Some("steering/AGENTS.md")),
+            ("pi", "settings.json", Some("AGENTS.md")),
         ];
         for (family, config_name, instruction_name) in cases {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
@@ -922,7 +934,7 @@ mod tests {
     fn configuration_files_carry_preferences_and_instructions_do_not() {
         let root = PathBuf::from("/provider-home");
         for family in [
-            "claude", "codex", "google", "grok", "github", "opencode", "kiro",
+            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "pi",
         ] {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
             for spec in &specs {

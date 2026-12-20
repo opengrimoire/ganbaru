@@ -63,6 +63,7 @@ const SECRET_NAME_SEGMENTS: ReadonlySet<string> = new Set([
  * `ganbaru_chat_contracts::secret_names::VENDOR_SIGN_IN_TOKEN_VARIABLES`.
  */
 const VENDOR_SIGN_IN_TOKEN_VARIABLES: ReadonlySet<string> = new Set([
+  "ANTHROPIC_OAUTH_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN",
   "CURSOR_AUTH_TOKEN",
   "GROK_AUTH",

@@ -1,7 +1,7 @@
 //! Preferences the Agent files page edits in the configuration files of providers whose
 //! agents read that configuration themselves.
 //!
-//! Codex, Google, Grok, GitHub, OpenCode, and Kiro agents load the user's file natively, so these catalogs only
+//! Codex, Google, Grok, GitHub, OpenCode, Kiro, and Pi agents load the user's file natively, so these catalogs only
 //! make common entries editable without raw TOML or JSON. Like the Claude
 //! allowlist, they hold entries that shape answers, limits, history, sharing, or what the CLI
 //! reports, and leave out models and effort, which Ganbaru picks per agent, and approvals,
@@ -101,6 +101,21 @@ const KIRO_PREFERENCES: &[AgentPreference] = &[
     setting(&["app.disableAutoupdates"], PreferenceType::Boolean),
 ];
 
+/// Pi `settings.json` entries, as its settings reference documents them.
+const PI_PREFERENCES: &[AgentPreference] = &[
+    setting(&["compaction", "enabled"], PreferenceType::Boolean),
+    setting(&["compaction", "reserveTokens"], PreferenceType::Count),
+    setting(&["compaction", "keepRecentTokens"], PreferenceType::Count),
+    setting(
+        &["cacheWarming"],
+        PreferenceType::Choice(&["off", "streaming", "idle"]),
+    ),
+    setting(&["images", "autoResize"], PreferenceType::Boolean),
+    setting(&["images", "blockImages"], PreferenceType::Boolean),
+    setting(&["retry", "enabled"], PreferenceType::Boolean),
+    setting(&["retry", "maxRetries"], PreferenceType::Count),
+];
+
 /// OpenCode `opencode.json` and `opencode.jsonc` entries, as the OpenCode configuration schema
 /// documents them.
 const OPENCODE_PREFERENCES: &[AgentPreference] = &[
@@ -134,6 +149,7 @@ pub(in crate::chat::provider_files) fn file_preferences(
         ("grok", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, GROK_PREFERENCES),
         ("github", ProviderFileFormat::Jsonc) => (DocumentSyntax::Jsonc, GITHUB_PREFERENCES),
         ("kiro", ProviderFileFormat::Json) => (DocumentSyntax::Json, KIRO_PREFERENCES),
+        ("pi", ProviderFileFormat::Json) => (DocumentSyntax::Json, PI_PREFERENCES),
         // OpenCode reads both files as JSON with comments.
         ("opencode", ProviderFileFormat::Json | ProviderFileFormat::Jsonc) => {
             (DocumentSyntax::Jsonc, OPENCODE_PREFERENCES)
@@ -159,6 +175,7 @@ mod tests {
             GITHUB_PREFERENCES,
             OPENCODE_PREFERENCES,
             KIRO_PREFERENCES,
+            PI_PREFERENCES,
         ] {
             let mut ids = catalog.iter().map(AgentPreference::id).collect::<Vec<_>>();
             let count = ids.len();

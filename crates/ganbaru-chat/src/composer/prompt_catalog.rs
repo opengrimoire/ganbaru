@@ -147,6 +147,13 @@ fn provider_skill_home(configuration: &ProviderInstanceConfig) -> Option<PathBuf
                 return Some(home.join("opencode"));
             }
         }
+        "pi" => {
+            if let Some(home) =
+                std::env::var_os("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty())
+            {
+                return Some(PathBuf::from(home));
+            }
+        }
         _ => return None,
     }
     #[cfg(windows)]
@@ -161,6 +168,7 @@ fn provider_skill_home(configuration: &ProviderInstanceConfig) -> Option<PathBuf
             "codex" => home.join(".codex"),
             "claude" => home.join(".claude"),
             "opencode" => home.join(".config").join("opencode"),
+            "pi" => home.join(".pi").join("agent"),
             _ => home,
         })
 }
@@ -247,6 +255,7 @@ fn read_workspace_command_entries(
             (".cursor/commands", false),
         ],
         "opencode" => &[(".opencode/commands", false), (".opencode/command", false)],
+        "pi" => &[(".pi/prompts", false)],
         _ => &[],
     };
     let mut entries = Vec::new();
@@ -278,6 +287,7 @@ fn read_user_command_entries(
     let roots: &[(&str, bool)] = match family {
         "claude" => &[("commands", true)],
         "opencode" => &[("commands", false), ("command", false)],
+        "pi" => &[("prompts", false)],
         _ => &[],
     };
     let mut entries = Vec::new();

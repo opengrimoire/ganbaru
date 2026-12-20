@@ -1,8 +1,7 @@
 //! GitHub through the Copilot CLI: launch, usage, and continuation identity.
 
-use super::vendor_cli::{CliProbe, ReservedArguments, home_setting, insert_home, spawn_session};
+use super::vendor_cli::{CliProbe, spawn_session};
 use crate::ProviderDriver;
-use crate::acp::conversation::{organizational_conversation, pre_approved_tool_names};
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::process_environment_for;
 use crate::acp::profile::*;
@@ -13,10 +12,12 @@ use crate::cli_updates::{CliUpdates, ReleaseSource, VersionPin};
 use crate::events::*;
 use crate::family::{ProviderFamily, SupportedVersions};
 use crate::home_identity::DefaultHome;
+use crate::host_conversation::{organizational_conversation, pre_approved_tool_names};
 use crate::models::*;
 use crate::process::ProviderProcessHandle;
 use crate::registry::{CoreVersion, ProviderCompatibilityRange};
 use crate::runtime_review::RuntimeAllowlist;
+use crate::vendor_cli::{ReservedArguments, home_setting, insert_home};
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::GITHUB_DISPLAY_NAME;
 use serde_json::{Value, json};
@@ -265,7 +266,7 @@ fn github_launch_arguments(
     if let Some(server) = conversation {
         arguments.push(format!("--available-tools={}", server.name));
         arguments.push("--disable-builtin-mcps".to_string());
-        for tool in pre_approved_tool_names(&GITHUB_PROFILE, server)? {
+        for tool in pre_approved_tool_names(GITHUB_PROFILE.family.display_name, server)? {
             arguments.push(format!("--allow-tool={}({tool})", server.name));
         }
     }
@@ -276,8 +277,10 @@ fn spawn_github(
     configuration: &ProviderInstanceConfig,
     folder: AcpLaunchFolder<'_>,
 ) -> ChatResult<ProviderProcessHandle> {
-    let conversation =
-        organizational_conversation(&GITHUB_PROFILE, configuration.internal_mcp.as_ref())?;
+    let conversation = organizational_conversation(
+        GITHUB_PROFILE.family.display_name,
+        configuration.internal_mcp.as_ref(),
+    )?;
     let arguments = github_launch_arguments(&configuration.launch_arguments, conversation)?;
     let environment = process_environment_for(configuration, &GITHUB_PROFILE)?;
     spawn_session(

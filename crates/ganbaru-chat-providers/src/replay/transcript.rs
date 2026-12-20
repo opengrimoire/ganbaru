@@ -692,6 +692,13 @@ pub const ACP_MASK: ReplayMask = ReplayMask {
     ],
 };
 
+/// Pi commands are compared in full. The driver numbers them in order and names the ones that
+/// start a turn after it.
+pub const PI_MASK: ReplayMask = ReplayMask {
+    request_id: "/id",
+    presence_only: &[],
+};
+
 /// OpenCode HTTP requests compared by presence only. A request carries no id of its own, so
 /// `<ref:label>` stands for the requested path.
 pub const OPENCODE_MASK: ReplayMask = ReplayMask {
@@ -706,6 +713,7 @@ pub fn mask_for_provider(provider: &str) -> Option<ReplayMask> {
         "codex" => Some(CODEX_MASK),
         "grok" | "google" | "github" | "kiro" | "acp" => Some(ACP_MASK),
         "opencode" => Some(OPENCODE_MASK),
+        "pi" => Some(PI_MASK),
         _ => None,
     }
 }

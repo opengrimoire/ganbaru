@@ -1,6 +1,6 @@
-use super::super::vendor_cli::ensure_supported_version;
 use super::*;
 use crate::acp::executable::AcpProviderAbout;
+use crate::vendor_cli::ensure_supported_version;
 use serde_json::json;
 
 fn configuration(environment: &[(&str, &str)]) -> ProviderInstanceConfig {

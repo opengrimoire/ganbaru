@@ -73,6 +73,7 @@ The provider digest of the trust record covers these paths. A path counts for ev
 | GitHub | `.github/mcp.json`, `.github/lsp.json`, and the `.github/copilot`, `.github/agents`, `.github/skills`, `.github/hooks`, `.copilot`, and `.agents` trees; Copilot also loads `.mcp.json` and the covered paths of Claude |
 | OpenCode | `opencode.json`, `opencode.jsonc`, the `.opencode` tree, and `.claude/skills` |
 | Kiro | The `.kiro` and `.agents` trees |
+| Pi | The `.pi` and `.agents` trees |
 
 **Claude, direct runs.** When no decision covers the current configuration of the folder, a start asks once and retries. An unattended assignment turn starts restricted instead. A restricted launch loads only user settings. It drops project settings, hooks, MCP servers, skills, commands, agents, and `CLAUDE.md`, and keeps the user's own settings, hooks, and MCP servers. A `--setting-sources` launch argument that the user confirmed on this device overrides this.
 
@@ -110,6 +111,8 @@ Organizational Codex runs follow these rules:
 **Google, Grok, and GitHub.** These CLIs have no restricted launch, so a direct run in a folder with a covered entry needs trust. Their agents hold conversations only (see [conversation-only agents](#conversation-only-agents)).
 
 **Kiro.** Every launch names the trust of the folder, because the CLI otherwise trusts it. A folder without trust starts restricted: it loads none of its hooks, agents, settings, or MCP servers. Kiro's agents hold conversations only.
+
+**Pi.** A folder without trust starts restricted with `--no-approve`: Pi loads none of the project's settings, extensions, skills, prompts, or MCP servers. A trusted folder follows the decision that the person saved in Pi. Pi's agents hold conversations only.
 
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
@@ -208,7 +211,7 @@ Abstract Unix sockets and other connectable local sockets are unreachable in eve
 
 ### Conversation-only agents
 
-Google, xAI, GitHub, and Kiro agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
+Google, xAI, GitHub, Kiro, and Pi agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
 
 #### Google
 
@@ -261,6 +264,14 @@ A Kiro agent states its own tools. So Ganbaru writes one into the neutral direct
 The neutral directory counts as trusted, because an agent of a folder loads only there. It holds nothing else.
 
 Known limit: the process runs unconfined with the person's own Kiro home, and the hooks configured there can run.
+
+#### Pi
+
+A conversation launch turns off Pi's built-in tools, MCP servers, extensions, skills, prompt templates, and instruction files with documented options. Only the extension of Ganbaru loads. It registers the host tools and asks Ganbaru before every tool call. A call to any other tool ends the session.
+
+The token of the host tools reaches the extension through the environment. The extension removes it before any tool runs.
+
+Known limit: the process runs unconfined with the person's own Pi home.
 
 ### Confined shell commands
 

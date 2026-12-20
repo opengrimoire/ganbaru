@@ -2,11 +2,11 @@
 //! for each answer.
 
 use super::driver::{AcpLiveSession, SESSION_FORCE_STOP};
-use super::operations::InstructionsDigest;
 use super::profile::AcpProfile;
 use super::session::driver_state_error;
 use super::transport::AcpRpcFailure;
 use crate::models::{ChatError, ChatResult};
+use crate::turn_prompt::InstructionsDigest;
 use crate::{DriverCancellation, DriverOperationContext};
 use serde_json::{Value, json};
 use std::sync::Arc;

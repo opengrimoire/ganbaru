@@ -96,7 +96,7 @@ pub(super) async fn validate_approval_decision(
 /// Whether the driver of `family` has a native mapping for `mode`.
 ///
 /// Custom permissions leave the decision to the permissions in a provider's own documented files. A
-/// generic ACP agent has none, and the sessions of GitHub and Kiro always name their own answer.
+/// generic ACP agent has none, and the sessions of GitHub, Kiro, and Pi always name their own answer.
 /// Google's CLI edits files without asking, so it has no mode that asks in a `direct` thread; an
 /// agent run has no file tools there, so it may ask for the rest.
 pub(super) fn family_supports_safety_mode(family: &str, mode: SafetyMode, direct: bool) -> bool {

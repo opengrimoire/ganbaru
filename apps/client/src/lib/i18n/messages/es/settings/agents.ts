@@ -224,6 +224,8 @@ export const agentsSettings = {
       saveAll: "Guardar todo",
       manual: "Manual",
       notify: "Solo avisar",
+      duringReplies: "Durante las respuestas",
+      betweenReplies: "También entre respuestas",
     },
     preferenceReset: (name: string) => `Usar el valor del proveedor para ${name}`,
     fileNotes: {
@@ -305,6 +307,14 @@ export const agentsSettings = {
       kiroCleanupDays: "Días que se guardan las conversaciones antiguas",
       kiroTelemetry: "Datos de uso enviados a Kiro",
       kiroNoAutoUpdate: "Desactivar las actualizaciones automáticas",
+      piAutoCompact: "Compactación automática",
+      piCompactionReserve: "Tokens libres que inician la compactación",
+      piCompactionKeepTokens: "Tokens conservados al compactar",
+      piCacheWarming: "Mantener activa la caché de prompts",
+      piImageResize: "Reducir imágenes grandes",
+      piNoImages: "No enviar imágenes",
+      piRetry: "Reintentar tras fallos temporales",
+      piRetryCount: "Máximo de reintentos",
     },
   },
   setup: {

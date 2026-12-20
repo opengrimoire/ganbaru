@@ -640,6 +640,10 @@ fn agents_without_editable_permissions_accept_only_ask_and_full_access() {
         ("kiro", SafetyMode::FullAccess, true),
         ("kiro", SafetyMode::ApproveForMe, false),
         ("kiro", SafetyMode::Custom, false),
+        ("pi", SafetyMode::AskForApproval, true),
+        ("pi", SafetyMode::FullAccess, true),
+        ("pi", SafetyMode::ApproveForMe, false),
+        ("pi", SafetyMode::Custom, false),
     ] {
         for direct in [true, false] {
             assert_eq!(

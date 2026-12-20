@@ -1,6 +1,6 @@
 //! ACP session startup, configuration, and inbound request routing.
 
-use super::conversation::{ConversationGuard, HostTool};
+use super::conversation::ConversationGuard;
 use super::families::grok::*;
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
@@ -8,6 +8,7 @@ use super::profile::*;
 use super::protocol::*;
 use super::transport::{AcpInboundMessage, AcpRpcClient, AcpRpcConnection, AcpRpcFailure};
 use crate::events::*;
+use crate::host_conversation::HostTool;
 use crate::live_session::{ConnectionKill, LiveSessionLifecycle};
 use crate::models::*;
 use crate::process::systemd_scope::{memory_limit_warning, reached_memory_limit};

@@ -70,6 +70,14 @@ export const PROVIDER_PREFERENCE_NAMES = {
   "cleanup.periodDays": "kiroCleanupDays",
   "telemetry.enabled": "kiroTelemetry",
   "app.disableAutoupdates": "kiroNoAutoUpdate",
+  "compaction.enabled": "piAutoCompact",
+  "compaction.reserveTokens": "piCompactionReserve",
+  "compaction.keepRecentTokens": "piCompactionKeepTokens",
+  cacheWarming: "piCacheWarming",
+  "images.autoResize": "piImageResize",
+  "images.blockImages": "piNoImages",
+  "retry.enabled": "piRetry",
+  "retry.maxRetries": "piRetryCount",
 } as const;
 
 export type ProviderPreferenceName = (typeof PROVIDER_PREFERENCE_NAMES)[keyof typeof PROVIDER_PREFERENCE_NAMES];
@@ -96,6 +104,7 @@ export const PROVIDER_PREFERENCE_OPTION_NAMES = {
   low: "low",
   medium: "medium",
   high: "high",
+  off: "off",
   disabled: "off",
   disable: "off",
   cached: "cached",
@@ -104,6 +113,8 @@ export const PROVIDER_PREFERENCE_OPTION_NAMES = {
   "save-all": "saveAll",
   manual: "manual",
   notify: "notify",
+  streaming: "duringReplies",
+  idle: "betweenReplies",
 } as const;
 
 export type ProviderPreferenceOptionName =

@@ -1,7 +1,6 @@
 //! Grok Build: version probe, launch, private home, questions, plans, and continuation identity.
 
 use crate::ProviderDriver;
-use crate::acp::conversation::{organizational_conversation, pre_approved_tool_names};
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{
     ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
@@ -19,6 +18,7 @@ use crate::cli_updates::{CliUpdates, ReleaseSource, VersionPin};
 use crate::events::*;
 use crate::family::{ProviderFamily, SupportedVersions};
 use crate::home_identity::DefaultHome;
+use crate::host_conversation::{organizational_conversation, pre_approved_tool_names};
 use crate::models::*;
 use crate::process::{
     BoundedCommand, BoundedCommandFailure, ProviderProcessConfig, run_bounded_command,
@@ -385,8 +385,10 @@ pub fn spawn_grok_connection_process(
     configuration: &ProviderInstanceConfig,
     folder: AcpLaunchFolder<'_>,
 ) -> ChatResult<crate::process::ProviderProcessHandle> {
-    let conversation =
-        organizational_conversation(&GROK_PROFILE, configuration.internal_mcp.as_ref())?;
+    let conversation = organizational_conversation(
+        GROK_PROFILE.family.display_name,
+        configuration.internal_mcp.as_ref(),
+    )?;
     let mut environment = process_environment_for(configuration, &GROK_PROFILE)?;
     environment.insert("GROK_OAUTH2_REFERRER".to_string(), "ganbaru".to_string());
     if conversation.is_some() {
@@ -457,7 +459,7 @@ fn grok_conversation_switches(server: &ProviderInternalMcpConfig) -> ChatResult<
     for tool in GROK_CONVERSATION_DENIED_TOOLS {
         switches.extend(["--deny".to_string(), tool.to_string()]);
     }
-    for name in pre_approved_tool_names(&GROK_PROFILE, server)? {
+    for name in pre_approved_tool_names(GROK_PROFILE.family.display_name, server)? {
         switches.extend([
             "--allow".to_string(),
             format!("MCPTool({}__{name})", server.name),

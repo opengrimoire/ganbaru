@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn every_available_family_names_an_https_installer_and_page() {
         for family in [
-            "claude", "codex", "google", "grok", "github", "opencode", "kiro",
+            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "pi",
         ] {
             for windows in [false, true] {
                 let guide = install_guide_for(family, windows).expect(family);
@@ -204,16 +204,17 @@ mod tests {
     #[test]
     fn every_sign_in_after_install_runs_the_family_program_with_the_same_arguments() {
         for (family_id, definition) in installers() {
-            let (_, arguments) = definition.sign_in.split_once(' ').expect(family_id);
-            let program = definition.sign_in.split_whitespace().next().unwrap();
+            // Pi signs in inside its own interface, so its command takes no arguments.
+            let (program, arguments) = match definition.sign_in.split_once(' ') {
+                Some((program, arguments)) => (program, format!(" {arguments}")),
+                None => (definition.sign_in, String::new()),
+            };
+            assert_eq!(arguments.is_empty(), family_id == "pi", "{family_id}");
             for command in [
                 definition.unix_sign_in_after_install,
                 definition.windows_sign_in_after_install,
             ] {
-                let (invocation, rest) = command
-                    .rsplit_once(&format!(" {arguments}"))
-                    .expect(command);
-                assert!(rest.is_empty(), "{command}");
+                let invocation = command.strip_suffix(&arguments).expect(command);
                 let name = invocation
                     .trim_start_matches("& ")
                     .trim_matches('"')
@@ -252,7 +253,7 @@ mod tests {
             install_guide_for("opencode", false).unwrap().requirement,
             None
         );
-        for family in ["claude", "codex", "google", "grok", "github", "kiro"] {
+        for family in ["claude", "codex", "google", "grok", "github", "kiro", "pi"] {
             for windows in [false, true] {
                 assert_eq!(
                     install_guide_for(family, windows).unwrap().requirement,
@@ -306,7 +307,7 @@ mod tests {
         let directories = installer_executable_directories_for(&roots, false);
         assert_eq!(
             directories,
-            [".local/bin", ".grok/bin", ".opencode/bin"]
+            [".local/bin", ".grok/bin", ".opencode/bin", ".pi/agent/bin"]
                 .map(|relative| home.join(relative))
                 .to_vec()
         );

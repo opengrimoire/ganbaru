@@ -5,46 +5,12 @@
 //! authorized for a folder or a scratch directory is refused before the agent starts.
 
 use super::profile::{AcpClientCallbacks, AcpProfile};
+use crate::host_conversation::{
+    HostTool, conversation_violation, organizational_conversation, pre_approved_tool_names,
+};
 use crate::models::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
-
-/// What every ACP agent holds in an organizational run.
-pub(super) const CONVERSATION_AUTHORITY: ProviderAuthoritySupport = ProviderAuthoritySupport {
-    isolated_conversation: true,
-    internal_host_tools: true,
-    deny_shell: false,
-    read_only_root: false,
-    writable_root: false,
-    confined_commands: false,
-    network_boundary: false,
-    classified_publish: false,
-    person_approved_commands: false,
-};
-
-/// The internal server of an organizational conversation, or `None` for a direct thread.
-///
-/// Refuses an organizational run whose scope is missing or wider than a conversation.
-pub(super) fn organizational_conversation<'a>(
-    profile: &AcpProfile,
-    internal_mcp: Option<&'a ProviderInternalMcpConfig>,
-) -> ChatResult<Option<&'a ProviderInternalMcpConfig>> {
-    let Some(server) = internal_mcp.filter(|server| server.organizational_authority) else {
-        return Ok(None);
-    };
-    match server.organizational_scope {
-        Some(ProviderOrganizationalScope::Conversation) => Ok(Some(server)),
-        Some(ProviderOrganizationalScope::Folder { .. } | ProviderOrganizationalScope::Scratch)
-        | None => Err(ChatError::new(
-            ChatErrorCode::Permission,
-            format!(
-                "{} could not prove the required organizational authority boundary",
-                profile.family.display_name
-            ),
-            false,
-        )),
-    }
-}
 
 /// The client callbacks a session offers: those of its family, without writes and terminals in
 /// an organizational conversation.
@@ -53,55 +19,16 @@ pub(super) fn session_callbacks(
     internal_mcp: Option<&ProviderInternalMcpConfig>,
 ) -> ChatResult<AcpClientCallbacks> {
     let offered = profile.session.callbacks;
-    Ok(match organizational_conversation(profile, internal_mcp)? {
-        Some(_) => AcpClientCallbacks {
-            write_files: false,
-            terminals: false,
-            ..offered
+    Ok(
+        match organizational_conversation(profile.family.display_name, internal_mcp)? {
+            Some(_) => AcpClientCallbacks {
+                write_files: false,
+                terminals: false,
+                ..offered
+            },
+            None => offered,
         },
-        None => offered,
-    })
-}
-
-/// The own names of the host tools a conversation holds without an approval, without the
-/// `mcp__<server>__` prefix of their grants. Refuses a grant that names another server.
-pub(super) fn pre_approved_tool_names<'a>(
-    profile: &AcpProfile,
-    server: &'a ProviderInternalMcpConfig,
-) -> ChatResult<Vec<&'a str>> {
-    let prefix = format!("mcp__{}__", server.name);
-    server
-        .pre_approved_tools
-        .iter()
-        .map(|tool| {
-            tool.strip_prefix(&prefix)
-                .filter(|name| {
-                    !name.is_empty()
-                        && name
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-                })
-                .ok_or_else(|| {
-                    ChatError::new(
-                        ChatErrorCode::Permission,
-                        format!(
-                            "{} cannot pre-approve a tool of another server",
-                            profile.family.display_name
-                        ),
-                        false,
-                    )
-                })
-        })
-        .collect()
-}
-
-/// A tool of Ganbaru's own server that a conversation asks to run.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HostTool {
-    /// The assignment already allows it.
-    PreApproved,
-    /// A person decides.
-    NeedsApproval,
+    )
 }
 
 /// Checks that an organizational conversation runs the tools of Ganbaru's server and no other.
@@ -123,14 +50,15 @@ impl ConversationGuard {
         profile: &AcpProfile,
         internal_mcp: Option<&ProviderInternalMcpConfig>,
     ) -> ChatResult<Option<Self>> {
-        let Some(server) = organizational_conversation(profile, internal_mcp)? else {
+        let Some(server) = organizational_conversation(profile.family.display_name, internal_mcp)?
+        else {
             return Ok(None);
         };
         let Some(prefix) = profile.session.host_tool_prefix else {
             return Ok(None);
         };
         let prefix = prefix(&server.name);
-        let pre_approved = pre_approved_tool_names(profile, server)?
+        let pre_approved = pre_approved_tool_names(profile.family.display_name, server)?
             .into_iter()
             .map(|name| format!("{prefix}{name}"))
             .collect();
@@ -181,14 +109,7 @@ impl ConversationGuard {
     }
 
     fn violation(&self) -> ChatError {
-        ChatError::new(
-            ChatErrorCode::Permission,
-            format!(
-                "{} used a tool that this conversation does not allow",
-                self.provider_name
-            ),
-            false,
-        )
+        conversation_violation(self.provider_name)
     }
 }
 
@@ -217,7 +138,7 @@ mod tests {
         for profile in ACP_PROFILES {
             let conversation = server(true, Some(ProviderOrganizationalScope::Conversation));
             assert!(
-                organizational_conversation(profile, Some(&conversation))
+                organizational_conversation(profile.family.display_name, Some(&conversation))
                     .unwrap()
                     .is_some()
             );
@@ -231,8 +152,11 @@ mod tests {
                     capability: ProviderFolderCapability::Publish,
                 }),
             ] {
-                let refused =
-                    organizational_conversation(profile, Some(&server(true, scope))).unwrap_err();
+                let refused = organizational_conversation(
+                    profile.family.display_name,
+                    Some(&server(true, scope)),
+                )
+                .unwrap_err();
                 assert_eq!(refused.code, ChatErrorCode::Permission);
                 assert!(refused.message.starts_with(profile.family.display_name));
                 assert!(session_callbacks(profile, Some(&server(true, scope))).is_err());

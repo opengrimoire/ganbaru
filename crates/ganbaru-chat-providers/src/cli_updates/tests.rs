@@ -116,7 +116,7 @@ fn a_failed_update_keeps_the_last_lines_of_its_explanation() {
 
 #[test]
 fn every_checked_family_has_a_supported_range() {
-    for family in ["claude", "codex", "opencode", "grok", "github"] {
+    for family in ["claude", "codex", "opencode", "grok", "github", "pi"] {
         assert!(release_source(family).is_some(), "{family}");
         assert!(compatibility(family).is_some(), "{family}");
     }

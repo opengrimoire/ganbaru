@@ -1,17 +1,18 @@
 //! ACP provider driver and live-session ownership.
 
-use super::conversation::{ConversationGuard, organizational_conversation, session_callbacks};
+use super::conversation::{ConversationGuard, session_callbacks};
 use super::executable::*;
 use super::interactions::PendingAcpRequests;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
-use super::operations::InstructionsDigest;
 use super::profile::*;
 use super::protocol::*;
 use super::session::*;
 use super::transport::AcpRpcConnection;
 use crate::events::*;
+use crate::host_conversation::organizational_conversation;
 use crate::live_session::LiveSessionLifecycle;
 use crate::models::*;
+use crate::turn_prompt::InstructionsDigest;
 use crate::{DriverOperationContext, ProviderEventSink};
 use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use std::collections::HashMap;
@@ -550,7 +551,7 @@ impl AcpProviderDriver {
     pub(super) fn session_purpose(&self) -> ChatResult<AcpSessionPurpose> {
         Ok(
             match organizational_conversation(
-                self.profile,
+                self.profile.family.display_name,
                 self.configuration.internal_mcp.as_ref(),
             )? {
                 Some(_) => AcpSessionPurpose::Conversation,

@@ -7,6 +7,7 @@ use super::session::{PendingClaudeRequestKind, route_control_request};
 use super::support::diagnostic_confirms_resume_not_found;
 use crate::events::{CanonicalEvent, CanonicalRuntimeEvent};
 use crate::models::*;
+use crate::package_cli::PackageExecutable;
 use crate::{DriverCancellation, DriverFuture, DriverOperationContext, ProviderEventSink};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1247,7 +1248,7 @@ fn version_cache_reuses_probe_until_metadata_changes() {
             .map(|text| text.lines().count())
             .unwrap_or(0)
     };
-    let resolved = ResolvedClaudeExecutable {
+    let resolved = PackageExecutable {
         executable: executable.clone(),
         prefix_arguments: Vec::new(),
     };

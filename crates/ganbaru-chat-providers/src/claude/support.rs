@@ -4,11 +4,11 @@ use super::driver::{
     CLAUDE_STDERR_LIMIT_BYTES, NEXT_SESSION_ID, NEXT_UUID, SESSION_FORCE_STOP,
     SESSION_GRACEFUL_STOP, VERSION_OUTPUT_LIMIT_BYTES,
 };
-use super::home::*;
 use super::protocol::*;
 use super::transport::ClaudeJsonlConnection;
 use crate::DriverOperationContext;
 use crate::models::*;
+use crate::package_cli::PackageExecutable;
 use crate::process::{ProviderProcessConfig, spawn_provider_process};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -165,7 +165,7 @@ struct VersionCacheKey {
 
 impl VersionCacheKey {
     /// Builds the key, or none when a file's metadata cannot be read, which bypasses the cache.
-    fn read(executable: &ResolvedClaudeExecutable) -> Option<Self> {
+    fn read(executable: &PackageExecutable) -> Option<Self> {
         let mut stamps = vec![FileStamp::read(&executable.executable)?];
         for argument in &executable.prefix_arguments {
             let path = Path::new(argument);
@@ -218,7 +218,7 @@ fn version_cache() -> std::sync::MutexGuard<'static, VersionCache> {
 /// The result is reused until the size or modification time of the executable or of a
 /// launched script changes. A metadata failure probes without caching.
 pub(super) async fn cached_probe_version(
-    executable: &ResolvedClaudeExecutable,
+    executable: &PackageExecutable,
     working_directory: &Path,
     environment: std::collections::BTreeMap<String, String>,
 ) -> ChatResult<ClaudeVersion> {
@@ -234,7 +234,7 @@ pub(super) async fn cached_probe_version(
 }
 
 pub(super) async fn probe_version(
-    executable: &ResolvedClaudeExecutable,
+    executable: &PackageExecutable,
     working_directory: &Path,
     environment: std::collections::BTreeMap<String, String>,
 ) -> ChatResult<ClaudeVersion> {

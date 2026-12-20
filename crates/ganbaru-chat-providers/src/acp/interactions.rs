@@ -6,10 +6,10 @@ use super::protocol::{
 };
 use crate::events::*;
 use crate::models::*;
-use ganbaru_chat_contracts::protected_paths::path_is_protected;
+use crate::workspace_paths::path_is_in_workspace;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap};
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 pub type PendingAcpRequests = Arc<Mutex<HashMap<ProviderRequestId, PendingAcpRequest>>>;
@@ -248,58 +248,6 @@ fn tool_paths_are_in_workspace(tool: &Map<String, Value>, workspace: &Path) -> b
         && paths
             .into_iter()
             .all(|path| path_is_in_workspace(path, workspace))
-}
-
-/// Reports whether a requested path resolves inside the workspace and names
-/// neither repository metadata nor credentials, so an edit to it may be
-/// approved without asking.
-fn path_is_in_workspace(value: &str, workspace: &Path) -> bool {
-    let path = Path::new(value);
-    if path.components().any(|component| {
-        matches!(
-            component,
-            Component::ParentDir | Component::Prefix(_) | Component::RootDir
-        )
-    }) && !path.is_absolute()
-    {
-        return false;
-    }
-    let candidate = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        workspace.join(path)
-    };
-    let mut existing = candidate.as_path();
-    while !existing.exists() {
-        let Some(parent) = existing.parent() else {
-            return false;
-        };
-        existing = parent;
-    }
-    let Ok(canonical) = std::fs::canonicalize(existing) else {
-        return false;
-    };
-    let (Ok(resolved), Ok(missing)) = (
-        canonical.strip_prefix(workspace),
-        candidate.strip_prefix(existing),
-    ) else {
-        return false;
-    };
-    !path_is_protected(&slash_path(&resolved.join(missing)))
-        && candidate
-            .strip_prefix(workspace)
-            .map_or(true, |requested| !path_is_protected(&slash_path(requested)))
-}
-
-/// Joins normal path components with `/` for the protected-path predicate.
-fn slash_path(path: &Path) -> String {
-    path.components()
-        .filter_map(|component| match component {
-            Component::Normal(name) => Some(name.to_string_lossy()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 fn request_kind(kind: &str) -> CanonicalRequestKind {

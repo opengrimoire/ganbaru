@@ -178,7 +178,10 @@ pub async fn chat_fork_thread(
     let organizational = source_has_organizational_origin(&pool, &request.source_thread_id).await?;
     let (provider_thread_id, resume_cursor) = match source.provider_thread_id.clone() {
         Some(provider_thread_id)
-            if matches!(source.provider_family_id.as_str(), "codex" | "opencode") =>
+            if matches!(
+                source.provider_family_id.as_str(),
+                "codex" | "opencode" | "pi"
+            ) =>
         {
             let authorized = authorize_working_folder(
                 &app,
@@ -270,7 +273,7 @@ fn provider_resume_cursor(
 ) -> ChatResult<ganbaru_chat_contracts::models::VersionedJson> {
     let value = match provider_family_id {
         "codex" => json!({ "threadId": provider_thread_id.as_str() }),
-        "opencode" => json!({ "sessionId": provider_thread_id.as_str() }),
+        "opencode" | "pi" => json!({ "sessionId": provider_thread_id.as_str() }),
         _ => {
             return Err(ChatError::unsupported(
                 "Provider does not expose a resumable native fork",

@@ -117,6 +117,15 @@
           "url": "https://kiro.dev/changelog/cli/"
         },
         {
+          "url": "https://docs.pi.dev/latest/quickstart"
+        },
+        {
+          "url": "https://docs.pi.dev/latest/settings"
+        },
+        {
+          "url": "https://github.com/earendil-works/pi/releases/tag/v*"
+        },
+        {
           "url": "https://docs.grok.com/build/settings/reference"
         },
         {

@@ -1,9 +1,8 @@
 //! Google through the Antigravity CLI: version and sign-in probe, launch, usage, and
 //! continuation identity.
 
-use super::vendor_cli::{CliProbe, ReservedArguments, spawn_session};
+use super::vendor_cli::{CliProbe, spawn_session};
 use crate::ProviderDriver;
-use crate::acp::conversation::organizational_conversation;
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::process_environment_for;
 use crate::acp::profile::*;
@@ -13,10 +12,12 @@ use crate::cli_install::{Installer, WindowsRoot};
 use crate::cli_updates::{CliUpdates, VersionPin};
 use crate::events::*;
 use crate::family::{ProviderFamily, SupportedVersions};
+use crate::host_conversation::organizational_conversation;
 use crate::models::*;
 use crate::process::ProviderProcessHandle;
 use crate::registry::{CoreVersion, ProviderCompatibilityRange};
 use crate::runtime_review::RuntimeAllowlist;
+use crate::vendor_cli::ReservedArguments;
 use conversation::{CONVERSATION_AGENT, write_conversation_boundary};
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::GOOGLE_DISPLAY_NAME;
@@ -188,8 +189,10 @@ fn spawn_google_connection_process(
     configuration: &ProviderInstanceConfig,
     folder: AcpLaunchFolder<'_>,
 ) -> ChatResult<ProviderProcessHandle> {
-    let conversation =
-        organizational_conversation(&GOOGLE_PROFILE, configuration.internal_mcp.as_ref())?;
+    let conversation = organizational_conversation(
+        GOOGLE_PROFILE.family.display_name,
+        configuration.internal_mcp.as_ref(),
+    )?;
     let arguments =
         google_launch_arguments(&configuration.launch_arguments, conversation.is_some())?;
     let environment = process_environment_for(configuration, &GOOGLE_PROFILE)?;

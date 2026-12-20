@@ -2,11 +2,12 @@
 
 use super::permissions::{OpenCodeOrganizationalPolicy, OpenCodeSessionRule, OpenCodeSessionRules};
 use super::protocol::{MAX_EVENT_DATA_BYTES, protocol_error, validate_identifier};
+use crate::event_values::{bounded_text, now_utc, safe_shape, text};
 use crate::events::*;
 use crate::models::*;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod parts;
@@ -14,8 +15,6 @@ mod projections;
 mod requests;
 mod session;
 mod value;
-
-use value::*;
 
 const MAX_DEDUPLICATION_EVENTS: usize = 4_096;
 const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;

@@ -107,6 +107,8 @@ pub enum ProviderConfigurationPath {
     Copilot,
     /// `.kiro`, which holds Kiro settings, MCP servers, agents, hooks, skills, and steering.
     Kiro,
+    /// `.pi`, which holds Pi settings, MCP servers, extensions, skills, prompts, and themes.
+    Pi,
 }
 
 impl ProviderConfigurationPath {
@@ -138,6 +140,7 @@ impl ProviderConfigurationPath {
         Self::GithubHooks,
         Self::Copilot,
         Self::Kiro,
+        Self::Pi,
     ];
 
     /// Path relative to the folder root, with `/` separators.
@@ -169,6 +172,7 @@ impl ProviderConfigurationPath {
             Self::GithubHooks => ".github/hooks",
             Self::Copilot => ".copilot",
             Self::Kiro => ".kiro",
+            Self::Pi => ".pi",
         }
     }
 
@@ -194,6 +198,7 @@ impl ProviderConfigurationPath {
                 | Self::GithubHooks
                 | Self::Copilot
                 | Self::Kiro
+                | Self::Pi
         )
     }
 }

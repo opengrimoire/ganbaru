@@ -1,6 +1,6 @@
 # AI provider runtimes
 
-Status: Implemented on desktop for Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, and Kiro.
+Status: Implemented on desktop for Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, and Pi.
 
 Each provider adapter turns provider-native events into stable Ganbaru contracts. It keeps enough native detail for inspection and recovery. [Chat security](../../data/security/chat.md) owns the security side of each provider: launch confirmation, project configuration, and confinement.
 
@@ -81,6 +81,7 @@ The vendors' own pages are the authority, and they change:
 - GitHub: [Copilot CLI ACP server](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server).
 - OpenCode: [server](https://opencode.ai/docs/build/api).
 - Kiro: [CLI over ACP](https://kiro.dev/docs/cli/acp/) and [headless mode](https://kiro.dev/docs/cli/headless/).
+- Pi: [RPC mode](https://docs.pi.dev/latest/rpc) and [extensions](https://docs.pi.dev/latest/extensions).
 
 ## Discovery and model catalogs
 
@@ -108,7 +109,7 @@ Model pickers, the Settings provider list, and the choice of provider for a new 
 
 1. The account plan the probe read: a paid plan or an API key, then a provider that does not say, then a plan the provider names as free.
 2. The most recent use.
-3. The company order OpenAI, Anthropic, Google, xAI, GitHub, OpenCode, Kiro, and other ACP agents.
+3. The company order OpenAI, Anthropic, Google, xAI, GitHub, OpenCode, Kiro, Pi, and other ACP agents.
 
 The plan comes before recent use, so a trial turn on a free plan does not outrank a paid one.
 
@@ -175,6 +176,19 @@ Kiro runs through the person's own Kiro CLI and its ACP server, `kiro-cli acp`. 
 
 OpenCode runs as a local server. Ganbaru reconciles streamed and fetched history, and keeps subagent sessions out of the thread. When the user allows a request for the session, Ganbaru keeps that grant itself and never writes it into OpenCode configuration.
 
+## Pi
+
+Pi runs through the person's own install in its RPC mode, `pi --mode rpc`. It uses the models, sign-ins, extensions, and skills of that install. A recorded session with a local model confirms the protocol. No real turn with a vendor account has confirmed it yet.
+
+- The person signs in inside Pi with `/login`, or with `pi auth login`. Each model names its own vendor, and that vendor's terms apply to it.
+- Pi has no approvals of its own. So Ganbaru loads a small extension into each session with the documented `--extension` option, and never writes it into the Pi home. The extension asks Ganbaru before every tool call. Ganbaru sends no message before the extension reports that it is in place.
+- Ganbaru decides each call. Files of the working folder need no approval. Commands, other paths, and the tools of extensions ask, except with full access.
+- A folder without trust starts with `--no-approve`, so Pi ignores the project files that need its own trust. In a trusted folder, the decision that the person saved in Pi applies. Ganbaru never answers Pi's question.
+- Questions from an extension appear as questions in the thread.
+- A message can steer the running turn. Resume and fork use Pi's own session files.
+
+Known limit: an extension of the person runs inside Pi. It can change the input of a call after the approval, or act without a tool call.
+
 ## Compatibility
 
 Recorded replay transcripts and focused tests define the supported protocol surface. An incompatible provider protocol change updates the adapter and its fixtures without weakening the shared authorization boundary. [Chat dependency decisions](../../architecture/decisions/chat-dependencies.md) records dependency choices and rejected alternatives.
@@ -188,6 +202,7 @@ Each provider has a minimum version, a newest tested version, and optionally a c
 - xAI accepts Grok CLI 2.0.21 and later and stops at 3.0.0. Below the minimum, the notice names the command that reaches the unified line: `grok update --channel unified` for 1.x, and `cursor-agent update --channel grok` for a dated build of the legacy agent CLI.
 - GitHub accepts Copilot CLI 1.0.127 and later, is tested through 1.0.129, and stops at 2.0.0. The minimum is the first version that asks before read-only shell commands.
 - Kiro accepts Kiro CLI 3.12.0 and later, is tested through 3.13.0, and stops at 4.0.0. The minimum is the first version that loads no MCP server of a folder without trust.
+- Pi accepts 1.1.0 and later, is tested through 1.10.0, and stops at 2.0.0. The minimum is the first version that says whether a turn was cancelled.
 - Claude and OpenCode keep their ranges beside their protocol code.
 
 Agent runs can need a newer version than direct threads:
@@ -195,7 +210,7 @@ Agent runs can need a newer version than direct threads:
 - Claude agents need 2.1.314, or 2.1.325 where the sandbox helper confines their commands.
 - OpenCode agents need 1.19.5.
 
-The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, `copilot update`, `opencode upgrade`, or `kiro-cli update`.
+The status probe reports that minimum, so a run does not fail later. Settings > Agents > Providers names the needed version with the provider's own update command: `claude update`, `codex update`, `agy update`, `grok update`, `copilot update`, `opencode upgrade`, `kiro-cli update`, or `pi update self`.
 
 ### CLI updates
 
@@ -204,7 +219,7 @@ Where automatic update notifications are on, the app checks each enabled provide
 | Provider | Update check |
 | --- | --- |
 | Claude | Reads its release channel (`autoUpdatesChannel`) from `downloads.claude.ai`. |
-| Codex, GitHub, OpenCode | Read their npm package's latest version. |
+| Codex, GitHub, OpenCode, Pi | Read their npm package's latest version. |
 | Google, Kiro | None, because the vendor publishes no list of versions. |
 | Grok | Runs `grok update --check --json`. |
 
@@ -212,7 +227,7 @@ Ganbaru never offers a release at or past the family ceiling. Settings > Agents 
 
 While the app or a configured provider CLI has an update, the desktop title bar shows an updates indicator. Its panel lists this app first, then each of the person's devices on an older version, then each CLI update, with release notes links where the provider publishes them.
 
-The app names each provider by its company: Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, and Kiro. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
+The app names each provider by its company: Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, and Pi. A program that the person configures is an ACP agent. Interface text does not use the name of the CLI product, such as Claude Code. Commands, paths, and model names keep their real names.
 
 ### Setup steps
 
@@ -221,7 +236,7 @@ Setup steps show when a provider has no configuration, its probe cannot find the
 1. Open a terminal or PowerShell.
 2. When discovery cannot find a tool the installer needs, install it and reopen the terminal. On Windows this is Node.js through `winget`, for OpenCode's npm package.
 3. When the program is missing, run the provider's own documented installer for the platform. Then close and reopen the terminal, because a running terminal never sees the `PATH` that an installer changes.
-4. Run the provider's sign-in command: `claude auth login`, `codex login`, `agy login`, `grok login`, `copilot login`, `opencode auth login`, or `kiro-cli login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
+4. Run the provider's sign-in command: `claude auth login`, `codex login`, `agy login`, `grok login`, `copilot login`, `opencode auth login`, or `kiro-cli login`. Pi signs in inside its own program with `/login`. Right after an install, the step names the program by its folder when the installer leaves that folder off `PATH`.
 5. Refresh, which adds a program it finds for a family with automatic setup. For the other families, use Set up instead.
 
 A link to the provider's install page follows. Ganbaru never runs an installer or a sign-in itself. Manual setup stays available as an advanced action. It is the only path for a family without automatic setup, and for one whose configuration the user removed to turn it off.

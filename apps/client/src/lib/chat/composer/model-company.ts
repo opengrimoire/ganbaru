@@ -16,6 +16,7 @@ export type ModelCompanyId =
   | "github"
   | "opencode"
   | "kiro"
+  | "pi"
   | "acp";
 
 export interface ModelCompanyIdentity {
@@ -39,7 +40,8 @@ const COMPANIES: Record<ModelCompanyId, ModelCompanyIdentity> = {
   github: { id: "github", name: "GitHub", iconFamilyId: "github", order: 10 },
   opencode: { id: "opencode", name: "OpenCode", iconFamilyId: "opencode", order: 11 },
   kiro: { id: "kiro", name: "Kiro", iconFamilyId: "kiro", order: 12 },
-  acp: { id: "acp", name: "ACP", iconFamilyId: "acp", order: 13 },
+  pi: { id: "pi", name: "Pi", iconFamilyId: "pi", order: 13 },
+  acp: { id: "acp", name: "ACP", iconFamilyId: "acp", order: 14 },
 };
 
 const MODEL_MATCHERS: readonly [ModelCompanyId, RegExp][] = [

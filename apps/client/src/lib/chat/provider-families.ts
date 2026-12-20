@@ -81,6 +81,11 @@ export const PROVIDER_FAMILIES: Readonly<Record<KnownProviderFamily, ProviderFam
     ],
     defaultConfiguration: {},
   },
+  pi: {
+    company: "pi",
+    docLinks: [{ kind: "settings", url: "https://docs.pi.dev/latest/settings" }],
+    defaultConfiguration: {},
+  },
   acp: {
     company: "acp",
     docLinks: [],

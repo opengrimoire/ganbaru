@@ -24,7 +24,7 @@ use std::time::Duration;
 use support::*;
 
 mod integration;
-pub(super) mod support;
+pub(crate) mod support;
 mod vendor_sessions;
 
 #[derive(Deserialize)]

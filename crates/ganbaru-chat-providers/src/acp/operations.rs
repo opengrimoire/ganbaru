@@ -12,21 +12,21 @@ use super::transport::AcpRpcClient;
 use crate::events::*;
 use crate::models::*;
 use crate::registry::refused_version;
+use crate::turn_prompt::{
+    InstructionsDigest, append_instructions, append_mentions, attached_text, checked_prompt,
+    image_content,
+};
 use crate::{
     DriverFuture, DriverOperationContext, ProviderAuthoritySupport, ProviderDriver,
     ProviderEventSink,
 };
-use base64::{Engine as _, engine::general_purpose};
 use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 const MAX_PROMPT_BYTES: usize = 4 * 1024 * 1024;
-const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
-const MAX_TEXT_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
 /// How long a steering prompt waits for the agent to take or refuse it. An agent that says
 /// neither has queued the prompt.
 const STEER_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -105,7 +105,7 @@ impl ProviderDriver for AcpProviderDriver {
     /// Boundaries any ACP agent can hold; a probe narrows `internal_host_tools` to the agent's
     /// HTTP MCP support.
     fn authority_support(&self) -> ProviderAuthoritySupport {
-        super::conversation::CONVERSATION_AUTHORITY
+        crate::host_conversation::CONVERSATION_AUTHORITY
     }
 
     fn cached_model_catalog(&self) -> Option<ProviderModelCatalog> {
@@ -785,30 +785,6 @@ impl ProviderDriver for AcpProviderDriver {
     }
 }
 
-/// SHA-256 of normalized developer instructions, naming what a live session already received.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct InstructionsDigest([u8; 32]);
-
-impl InstructionsDigest {
-    fn of(normalized: &str) -> Self {
-        Self(Sha256::digest(normalized.as_bytes()).into())
-    }
-
-    /// Digest of `instructions` as `build_prompt` would send them, or `None` when they
-    /// normalize to nothing.
-    pub(super) fn of_instructions(instructions: &str) -> Option<Self> {
-        normalized_instructions(instructions).map(|normalized| Self::of(&normalized))
-    }
-}
-
-/// Developer instructions with line endings unified and outer whitespace removed, or `None`
-/// when nothing is left.
-fn normalized_instructions(instructions: &str) -> Option<String> {
-    let normalized = instructions.replace("\r\n", "\n");
-    let trimmed = normalized.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
 /// One `session/prompt` content list and the instructions it delivers.
 pub(super) struct AcpPrompt {
     pub content: Vec<Value>,
@@ -833,13 +809,7 @@ pub(super) async fn build_prompt(
     delivered: Option<InstructionsDigest>,
 ) -> ChatResult<AcpPrompt> {
     let provider_name = profile.family.display_name;
-    if request.prompt.len() > MAX_PROMPT_BYTES || request.prompt.contains('\0') {
-        return Err(ChatError::validation(
-            "prompt",
-            format!("{provider_name} prompt exceeds the supported limit"),
-        ));
-    }
-    let mut text = request.prompt.clone();
+    let mut text = checked_prompt(request, provider_name)?;
     let resource_links = if profile.session.mentions == AcpMentions::ResourceLinks {
         request
             .mentions
@@ -850,33 +820,9 @@ pub(super) async fn build_prompt(
         Vec::new()
     };
     if !request.mentions.is_empty() && profile.session.mentions == AcpMentions::PathsInText {
-        text.push_str("\n\nReferenced workspace paths:\n");
-        text.push_str(
-            &request
-                .mentions
-                .iter()
-                .map(|mention| format!("@{}", mention.relative_path))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+        append_mentions(&mut text, &request.mentions);
     }
-    let mut sent_instructions = None;
-    if let Some(instructions) = request.developer_instructions.as_deref() {
-        if instructions.len() > MAX_TEXT_ATTACHMENT_BYTES || instructions.contains('\0') {
-            return Err(ChatError::validation(
-                "developerInstructions",
-                format!("{provider_name} developer instructions exceed the supported limit"),
-            ));
-        }
-        if let Some(normalized) = normalized_instructions(instructions) {
-            let digest = InstructionsDigest::of(&normalized);
-            if delivered != Some(digest) {
-                text.push_str("\n\nAdditional Ganbaru instructions:\n");
-                text.push_str(&normalized);
-                sent_instructions = Some(digest);
-            }
-        }
-    }
+    let instructions = append_instructions(&mut text, request, delivered, provider_name)?;
     let mut content = Vec::new();
     if !text.trim().is_empty() {
         content.push(json!({ "type": "text", "text": text }));
@@ -884,21 +830,12 @@ pub(super) async fn build_prompt(
     content.extend(resource_links);
     for attachment in &request.attachments {
         match attachment.kind.as_str() {
-            "image" => content.push(image_content(attachment, profile).await?),
+            "image" => content.push(image_content(attachment, provider_name).await?),
             "text_snippet" => {
-                let text = attachment.text_content.as_deref().ok_or_else(|| {
-                    ChatError::validation(
-                        "attachments",
-                        format!("{provider_name} text context is unavailable"),
-                    )
-                })?;
-                if text.len() > MAX_TEXT_ATTACHMENT_BYTES || text.contains('\0') {
-                    return Err(ChatError::validation(
-                        "attachments",
-                        format!("{provider_name} text context exceeds the supported limit"),
-                    ));
-                }
-                content.push(json!({ "type": "text", "text": text }));
+                content.push(json!({
+                    "type": "text",
+                    "text": attached_text(attachment, provider_name)?,
+                }));
             }
             _ => {
                 return Err(ChatError::unsupported(format!(
@@ -915,7 +852,7 @@ pub(super) async fn build_prompt(
     }
     Ok(AcpPrompt {
         content,
-        instructions: sent_instructions,
+        instructions,
     })
 }
 
@@ -949,58 +886,6 @@ pub(super) fn resource_link(
         "uri": uri.as_str(),
         "name": name,
         "title": relative_path,
-    }))
-}
-
-async fn image_content(
-    attachment: &PromptAttachmentReference,
-    profile: &AcpProfile,
-) -> ChatResult<Value> {
-    let provider_name = profile.family.display_name;
-    let path = attachment.local_path.as_deref().ok_or_else(|| {
-        ChatError::validation(
-            "attachments",
-            format!("{provider_name} image attachment is unavailable"),
-        )
-    })?;
-    let path = Path::new(path);
-    let metadata = tokio::fs::metadata(path).await.map_err(|_| {
-        ChatError::validation(
-            "attachments",
-            format!("{provider_name} image attachment is unavailable"),
-        )
-    })?;
-    if !path.is_absolute() || !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
-        return Err(ChatError::validation(
-            "attachments",
-            format!("{provider_name} image attachment is invalid or oversized"),
-        ));
-    }
-    let mime = attachment
-        .mime_type
-        .as_deref()
-        .filter(|value| {
-            matches!(
-                *value,
-                "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-            )
-        })
-        .ok_or_else(|| {
-            ChatError::validation(
-                "attachments",
-                format!("{provider_name} image type is unsupported"),
-            )
-        })?;
-    let bytes = tokio::fs::read(path).await.map_err(|_| {
-        ChatError::validation(
-            "attachments",
-            format!("{provider_name} image attachment could not be read"),
-        )
-    })?;
-    Ok(json!({
-        "type": "image",
-        "data": general_purpose::STANDARD.encode(bytes),
-        "mimeType": mime,
     }))
 }
 

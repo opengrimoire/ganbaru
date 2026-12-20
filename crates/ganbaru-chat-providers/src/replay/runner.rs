@@ -124,10 +124,11 @@ pub(crate) enum ReplayProvider {
     /// A generic ACP agent with no vendor extension.
     Acp,
     OpenCode,
+    Pi,
 }
 
 /// Every provider the harness drives, in scenario directory order.
-const REPLAY_PROVIDERS: [ReplayProvider; 8] = [
+const REPLAY_PROVIDERS: [ReplayProvider; 9] = [
     ReplayProvider::Claude,
     ReplayProvider::Codex,
     ReplayProvider::Grok,
@@ -136,6 +137,7 @@ const REPLAY_PROVIDERS: [ReplayProvider; 8] = [
     ReplayProvider::Kiro,
     ReplayProvider::Acp,
     ReplayProvider::OpenCode,
+    ReplayProvider::Pi,
 ];
 
 impl ReplayProvider {
@@ -150,6 +152,7 @@ impl ReplayProvider {
             Self::Kiro => "kiro",
             Self::Acp => "acp",
             Self::OpenCode => "opencode",
+            Self::Pi => "pi",
         }
     }
 
@@ -207,6 +210,7 @@ impl ReplayProvider {
             (_, Some(profile)) => crate::acp::replay::replay_driver(profile, setup, connection),
             (Self::Claude, _) => crate::claude::replay::replay_driver(setup, connection),
             (Self::Codex, _) => crate::codex::replay::replay_driver(setup, connection),
+            (Self::Pi, _) => crate::pi::replay::replay_driver(setup, connection),
             _ => Err(unsupported_transport(self)),
         }
     }
@@ -218,6 +222,7 @@ impl ReplayProvider {
             Self::Codex => "app-server",
             Self::Grok | Self::Google | Self::Github | Self::Kiro | Self::Acp => "acp",
             Self::OpenCode => "http",
+            Self::Pi => "rpc",
         }
     }
 
@@ -245,6 +250,7 @@ impl ReplayProvider {
             (Self::Codex, _) => {
                 crate::codex::replay::recording_driver(setup, executable, environment)
             }
+            (Self::Pi, _) => crate::pi::replay::recording_driver(setup, executable, environment),
             _ => Err(unsupported_transport(self)),
         }
     }
@@ -753,6 +759,10 @@ pub(super) async fn run_script(
                                 .questions
                                 .into_iter()
                                 .map(|question| UserInputAnswer {
+                                    free_form_text: question
+                                        .options
+                                        .is_empty()
+                                        .then(|| (*option).to_string()),
                                     selected_option_ids: question
                                         .options
                                         .into_iter()
@@ -760,7 +770,6 @@ pub(super) async fn run_script(
                                         .map(|choice| choice.id)
                                         .collect(),
                                     question_id: question.id,
-                                    free_form_text: None,
                                     attachment_ids: Vec::new(),
                                 })
                                 .collect(),

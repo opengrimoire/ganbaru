@@ -66,7 +66,7 @@ These statuses describe the current repository head. The latest published releas
 | **Projects** | SQLite-backed tasks, planning views, dependencies, tags, custom fields, templates, scheduling, and history | Partial |
 | **Notes** | SQLite-backed pages, blocks, databases, templates, links, comments, assets, history, and transfer workflows | Partial |
 | **Quick notes** | Lightweight rich-text capture with search, colors, and synchronized windows | Implemented |
-| **Chat** | Durable project channels with optional local Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, and Kiro agent sessions, workspace tools, terminals, checkpoints, and review | Partial |
+| **Chat** | Durable project channels with optional local Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, and Pi agent sessions, workspace tools, terminals, checkpoints, and review | Partial |
 | **Distraction blocker** | Chromium website blocking through a registered local host, desktop application blocking, and consent-based selected-application enforcement on Android | Partial |
 | **Music** | Local libraries and playlists, desktop and Android playback, platform media controls, assignments, and YouTube integration | Partial |
 | **Themes and localization** | Custom themes plus typed English and Spanish interface catalogs | Partial |

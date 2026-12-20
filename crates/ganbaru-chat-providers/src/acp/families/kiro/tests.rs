@@ -1,6 +1,6 @@
-use super::super::vendor_cli::ensure_supported_version;
 use super::*;
 use crate::acp::tests::support::kiro_configuration;
+use crate::vendor_cli::ensure_supported_version;
 
 fn configuration(environment: &[(&str, &str)]) -> ProviderInstanceConfig {
     let mut configuration = kiro_configuration(Path::new("/unused"));

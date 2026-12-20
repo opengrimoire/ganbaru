@@ -30,7 +30,8 @@ pub(crate) enum ReplayStep {
     Rollback { provider_turn: &'static str },
     /// Answers the most recently opened request.
     Resolve { decision: ApprovalDecisionKind },
-    /// Answers every open question with its option labelled `option`.
+    /// Answers every open question with its option labelled `option`, or with that text when the
+    /// question offers no options.
     Answer { option: &'static str },
     /// Waits until the driver emitted `count` events of `kind` in total.
     AwaitEvent { kind: &'static str, count: usize },
@@ -147,6 +148,7 @@ pub(crate) fn script(provider: ReplayProvider, scenario: &str) -> Option<ReplayS
         ReplayProvider::Kiro => kiro::script(scenario),
         ReplayProvider::Acp => acp::script(scenario),
         ReplayProvider::OpenCode => opencode::script(scenario),
+        ReplayProvider::Pi => pi::script(scenario),
     }
 }
 
@@ -178,3 +180,4 @@ mod google;
 mod grok;
 mod kiro;
 mod opencode;
+mod pi;

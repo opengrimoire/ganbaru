@@ -18,17 +18,25 @@ pub mod cli_updates;
 mod codex;
 mod confinement;
 mod driver;
+mod event_values;
 mod family;
 mod home_identity;
+mod host_conversation;
 mod host_path;
+mod jsonl;
 mod live_session;
 mod opencode;
+mod package_cli;
+mod pi;
 mod registry;
 #[cfg(test)]
 mod replay;
 mod response_map;
 pub mod runtime_review;
+mod turn_prompt;
 mod unsupported;
+mod vendor_cli;
+mod workspace_paths;
 
 pub use cli_install::{InstallRoots, installer_executable_directories};
 pub use driver::*;

@@ -2,6 +2,7 @@
 
 use super::profile::AcpProfile;
 use crate::models::*;
+use crate::vendor_cli::base_environment;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -22,30 +23,7 @@ pub fn process_environment_for(
     configuration: &ProviderInstanceConfig,
     profile: &AcpProfile,
 ) -> ChatResult<BTreeMap<String, String>> {
-    let mut environment = BTreeMap::new();
-    for name in crate::host_path::BASE_VARIABLE_NAMES {
-        if let Some(value) = crate::host_path::host_variable(name) {
-            if !value.contains('\0') {
-                environment.insert((*name).to_string(), value);
-            }
-        }
-    }
-    for (name, value) in &configuration.environment {
-        if name.is_empty()
-            || name.contains(['=', '\0'])
-            || value.contains('\0')
-            || matches!(name.to_ascii_uppercase().as_str(), "HOME" | "USERPROFILE")
-        {
-            return Err(ChatError::validation(
-                "environment",
-                format!(
-                    "{} environment contains a prohibited entry",
-                    profile.family.display_name
-                ),
-            ));
-        }
-        environment.insert(name.clone(), value.clone());
-    }
+    let mut environment = base_environment(configuration, profile.family.display_name)?;
     if let Some(prepare) = profile.program.prepare_environment {
         prepare(configuration, &mut environment)?;
     }

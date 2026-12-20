@@ -17,7 +17,7 @@ mod transport;
 pub(crate) mod replay;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use families::acp_profile;
 pub(crate) use families::generic::GENERIC_PROFILE;

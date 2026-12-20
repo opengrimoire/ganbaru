@@ -1,8 +1,7 @@
 //! Kiro: launch, workspace trust, sign-in probe, and continuation identity.
 
-use super::vendor_cli::{CliProbe, ReservedArguments, home_setting, insert_home, spawn_session};
+use super::vendor_cli::{CliProbe, spawn_session};
 use crate::ProviderDriver;
-use crate::acp::conversation::{organizational_conversation, pre_approved_tool_names};
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::process_environment_for;
 use crate::acp::profile::*;
@@ -12,10 +11,12 @@ use crate::cli_install::Installer;
 use crate::cli_updates::{CliUpdates, VersionPin};
 use crate::family::{ProviderFamily, SupportedVersions};
 use crate::home_identity::DefaultHome;
+use crate::host_conversation::{organizational_conversation, pre_approved_tool_names};
 use crate::models::*;
 use crate::process::ProviderProcessHandle;
 use crate::registry::{CoreVersion, ProviderCompatibilityRange};
 use crate::runtime_review::RuntimeAllowlist;
+use crate::vendor_cli::{ReservedArguments, home_setting, insert_home};
 use conversation::{CONVERSATION_AGENT, write_conversation_agent};
 use ganbaru_chat_contracts::model_recommendation::NativeCompany;
 use ganbaru_chat_contracts::provider_names::KIRO_DISPLAY_NAME;
@@ -208,8 +209,10 @@ fn spawn_kiro(
     configuration: &ProviderInstanceConfig,
     folder: AcpLaunchFolder<'_>,
 ) -> ChatResult<ProviderProcessHandle> {
-    let conversation =
-        organizational_conversation(&KIRO_PROFILE, configuration.internal_mcp.as_ref())?;
+    let conversation = organizational_conversation(
+        KIRO_PROFILE.family.display_name,
+        configuration.internal_mcp.as_ref(),
+    )?;
     // The neutral folder of a conversation holds only the agent written here, which an untrusted
     // folder would not load.
     let trusted = conversation.is_some()
@@ -217,7 +220,7 @@ fn spawn_kiro(
     let arguments = kiro_launch_arguments(&configuration.launch_arguments, trusted)?;
     let environment = process_environment_for(configuration, &KIRO_PROFILE)?;
     if let Some(server) = conversation {
-        let pre_approved = pre_approved_tool_names(&KIRO_PROFILE, server)?;
+        let pre_approved = pre_approved_tool_names(KIRO_PROFILE.family.display_name, server)?;
         write_conversation_agent(folder.path, &server.name, &pre_approved)?;
     }
     spawn_session(

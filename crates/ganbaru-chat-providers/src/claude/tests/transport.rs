@@ -11,8 +11,8 @@ use crate::claude::session::{
 use crate::claude::transport::{
     ClaudeInboundMessage, ClaudeJsonlConnection, ClaudeTransportFailure,
 };
-use crate::claude::transport::{read_bounded_line, write_messages};
 use crate::events::{CanonicalEvent, SessionPermissionGrant};
+use crate::jsonl::{read_bounded_line, write_messages};
 use crate::models::*;
 use crate::{DriverCancellation, DriverOperationContext, ProviderDriver};
 use serde_json::{Value, json};
@@ -208,6 +208,7 @@ fn writer_exits_on_shutdown_without_polling() {
                 outbound_receiver,
                 shutdown_receiver,
                 crate::response_map::ResponseMap::new(),
+                ClaudeTransportFailure::Closed,
             ));
             let counted = Arc::clone(&polls);
             let task = tokio::spawn(std::future::poll_fn(move |cx| {

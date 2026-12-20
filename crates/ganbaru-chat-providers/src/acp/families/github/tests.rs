@@ -1,6 +1,6 @@
-use super::super::vendor_cli::ensure_supported_version;
 use super::*;
 use crate::acp::tests::support::{TestDirectory, github_configuration};
+use crate::vendor_cli::ensure_supported_version;
 
 fn configuration(environment: &[(&str, &str)]) -> ProviderInstanceConfig {
     let mut configuration = github_configuration(Path::new("/unused"));

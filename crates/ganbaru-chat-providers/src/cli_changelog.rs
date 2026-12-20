@@ -63,6 +63,10 @@ mod tests {
             changelog_url("github", "1.0.129").as_deref(),
             Some("https://github.com/github/copilot-cli/releases/tag/v1.0.129")
         );
+        assert_eq!(
+            changelog_url("pi", "1.10.0").as_deref(),
+            Some("https://github.com/earendil-works/pi/releases/tag/v1.10.0")
+        );
     }
 
     #[test]

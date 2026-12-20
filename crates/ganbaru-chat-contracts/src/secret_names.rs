@@ -24,8 +24,12 @@ pub const SECRET_NAME_SEGMENTS: &[&str] = &[
 ///
 /// Vendors do not let other programs collect or store these tokens, so Ganbaru accepts them only as
 /// inherited entries that name the person's own environment.
-pub const VENDOR_SIGN_IN_TOKEN_VARIABLES: &[&str] =
-    &["CLAUDE_CODE_OAUTH_TOKEN", "CURSOR_AUTH_TOKEN", "GROK_AUTH"];
+pub const VENDOR_SIGN_IN_TOKEN_VARIABLES: &[&str] = &[
+    "ANTHROPIC_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CURSOR_AUTH_TOKEN",
+    "GROK_AUTH",
+];
 
 /// Whether a variable carries a vendor account's sign-in token.
 ///

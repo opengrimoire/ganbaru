@@ -10,13 +10,17 @@
   import SquareX from "@lucide/svelte/icons/square-x";
   import Ungroup from "@lucide/svelte/icons/ungroup";
   import X from "@lucide/svelte/icons/x";
+  import { filterNames } from "$lib/api/navigation-search";
   import type { EventColor } from "$lib/calendar/types";
   import { getEventColor } from "$lib/calendar/utils";
   import WorkspaceTabIcon from "$lib/components/workspace-tabs/WorkspaceTabIcon.svelte";
   import BottomSheet from "$lib/components/ui/BottomSheet.svelte";
+  import Notice from "$lib/components/ui/Notice.svelte";
   import SearchField from "$lib/components/ui/SearchField.svelte";
   import { formatNumber } from "$lib/i18n/formatters";
   import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { technicalErrorDetail } from "$lib/i18n/user-errors";
+  import { tabFilterItems, type TabFilter } from "$lib/mobile/tab-filter";
   import { TabGridDrag } from "$lib/mobile/tab-grid-drag.svelte";
   import { tabGridCanGroup, tabGridCards, tabGridDropPlan, type TabGridCard, type TabGridDrop } from "$lib/mobile/tab-grid";
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
@@ -26,16 +30,16 @@
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
   import { touchHoldScrollGuard } from "$lib/utils/touch-hold";
   import type { WorkspaceTab, WorkspaceTabGroup } from "$lib/workspace-tabs/model";
-  import { workspaceTabFullLabel } from "$lib/workspace-tabs/presentation";
+  import { workspaceTabAddressLabel, workspaceTabProject } from "$lib/workspace-tabs/presentation";
   import MobileTabGroupDialog from "./MobileTabGroupDialog.svelte";
   import MobileTabPage from "./MobileTabPage.svelte";
 
   /**
    * Every open tab on the phone as a grid of cards, as a phone browser's tab switcher shows them. Tapping a card opens
    * its tab. Holding one lifts it: dropped beside a card it moves there, and dropped onto a card it groups with it.
-   * Groups show as one card that opens the group's own grid. A filter narrows the tabs by name, a segment lists the
-   * groups, and select mode groups or closes several tabs at once. It fills the shell's end side drawer, which owns its
-   * place on screen and Back.
+   * Groups show as one card that opens the group's own grid. A filter finds tabs as the main search finds places, a
+   * segment lists the groups, and select mode groups or closes several tabs at once. It fills the shell's end
+   * side drawer, which owns its place on screen and Back.
    */
   let {
     tabs,
@@ -63,6 +67,9 @@
 
   let segment = $state<"tabs" | "groups">("tabs");
   let query = $state("");
+  let filter = $state.raw<TabFilter>({ type: "off" });
+  /** Counts the retries of a failed filter, so each one asks again. */
+  let filterRetries = $state(0);
   /** Whether cards are being picked: the open group's while one is open, else the whole grid's. */
   let selecting = $state(false);
   let selected = $state<string[]>([]);
@@ -76,10 +83,16 @@
   const groupsById = $derived(new Map(tabs.groups.map((group) => [group.id, group])));
   const cards = $derived(tabGridCards(tabs.tabs, tabs.groups));
   const filtering = $derived(query.trim().length > 0);
-  const filtered = $derived(tabs.tabs.filter((tab) => matchesQuery(workspaceTabFullLabel(tab, t))));
-  const filteredGroups = $derived(tabs.groups.filter((group) => (
-    matchesQuery(groupTitle(group)) || groupTabs(group.id).some((tab) => matchesQuery(workspaceTabFullLabel(tab, t)))
-  )));
+  const filtered = $derived.by(() => {
+    if (filter.type !== "matched") return [];
+    const tabsById = new Map(tabs.tabs.map((tab) => [tab.id, tab]));
+    return filter.ids.flatMap((id) => tabsById.get(id) ?? []);
+  });
+  const filteredGroups = $derived.by(() => {
+    if (filter.type !== "matched") return tabs.groups;
+    const groupIds = new Set(filtered.map((tab) => tab.groupId));
+    return tabs.groups.filter((group) => groupIds.has(group.id));
+  });
   const openGroup = $derived(openGroupId ? groupsById.get(openGroupId) ?? null : null);
   const openGroupCards = $derived(openGroup ? tabGridCards(groupTabs(openGroup.id), []) : []);
   const actionsGroup = $derived(groupActionsId ? groupsById.get(groupActionsId) ?? null : null);
@@ -96,6 +109,19 @@
     onDrop: (id, drop) => applyDrop(openGroupCards, id, drop),
   });
 
+  $effect(() => {
+    void filterRetries;
+    if (!filtering) {
+      filter = { type: "off" };
+      return;
+    }
+    let current = true;
+    filterNames(tabFilterItems(tabs.tabs, tabs.groups, t), query).then(
+      (ids) => { if (current) filter = { type: "matched", ids }; },
+      (error: unknown) => { if (current) filter = { type: "failed", error }; },
+    );
+    return () => { current = false; };
+  });
   $effect(() => {
     if (!selecting) return;
     return mobileBackStack.activate({ handle: stopSelecting });
@@ -139,10 +165,6 @@
   /** Asks for the name and color of a group just made, which stays a group however the dialog closes. */
   function nameNewGroup(groupId: string | null): void {
     if (groupId) dialog = { groupId, purpose: "new" };
-  }
-
-  function matchesQuery(label: string): boolean {
-    return label.toLocaleLowerCase(localization.locale).includes(query.trim().toLocaleLowerCase(localization.locale));
   }
 
   function groupTabs(groupId: string): WorkspaceTab[] {
@@ -321,9 +343,19 @@
   <span class="size-3.5 shrink-0 rounded-full" style:background-color={groupColor(color)} aria-hidden="true"></span>
 {/snippet}
 
+{#snippet filterFailure(error: unknown)}
+  <Notice
+    message={t("titleBar.search.searchFailed")}
+    copy={technicalErrorDetail(error) ?? undefined}
+    onRetry={() => { filterRetries += 1; }}
+  />
+{/snippet}
+
 {#snippet tabCard(tab: WorkspaceTab, drag: TabGridDrag | null)}
   {@const active = tab.id === tabs.activeTabId && !selecting}
-  {@const label = workspaceTabFullLabel(tab, t)}
+  {@const label = workspaceTabAddressLabel(tab, t)}
+  {@const project = workspaceTabProject(tab)}
+  {@const fullLabel = project ? t("titleBar.tab.withProject", label, project) : label}
   <li
     class={cn("relative", dragClass(drag, tab.id))}
     style={dragStyle(drag, tab.id)}
@@ -354,7 +386,7 @@
     <button
       type="button"
       class={cn("absolute inset-x-0 bottom-0 rounded-2xl", selecting ? "top-0" : "top-9")}
-      aria-label={selecting ? t("mobile.tabs.selectTab", label) : label}
+      aria-label={selecting ? t("mobile.tabs.selectTab", fullLabel) : fullLabel}
       aria-current={tab.id === tabs.activeTabId ? "page" : undefined}
       aria-pressed={selecting ? selected.includes(tab.id) : undefined}
       onpointerdown={(event) => drag?.pointerDown(event, tab.id)}
@@ -546,7 +578,9 @@
       {@attach touchHoldScrollGuard}
       {@attach gridDrag.scroller}
     >
-      {#if filtering}
+      {#if filter.type === "failed"}
+        {@render filterFailure(filter.error)}
+      {:else if filter.type === "matched"}
         {#if filtered.length === 0}
           <p class="py-10 text-center text-sm text-muted-foreground">{t("mobile.tabs.noMatches")}</p>
         {:else}
@@ -576,6 +610,8 @@
           <p class="text-base font-medium">{t("mobile.tabs.groupsEmptyTitle")}</p>
           <p class="text-sm text-muted-foreground">{t("mobile.tabs.groupsEmptyBody")}</p>
         </div>
+      {:else if filter.type === "failed"}
+        {@render filterFailure(filter.error)}
       {:else if filteredGroups.length === 0}
         <p class="py-10 text-center text-sm text-muted-foreground">{t("mobile.tabs.noGroupMatches")}</p>
       {:else}

@@ -84,7 +84,9 @@ One top bar holds the open view's project switcher, an address pill with the sam
 
 While the user edits the address, the results fill a solid page that hides the view. Each result takes two lines beside its picture: the name, then the route. A button in the pill clears the typed text.
 
-The tab count, or a swipe to the left, opens the tab switcher: a drawer with a grid of tab cards. It switches, closes, and filters tabs, shows a Groups view, and selects several tabs to group or close. Android Back leaves the switcher.
+The tab count, or a swipe to the left, opens the tab switcher: a drawer with a grid of tab cards. It switches and closes tabs, shows a Groups view, and selects several tabs to group or close. Android Back leaves the switcher.
+
+A card shows its project's avatar and the tab's name, with a channel as "#name". The switcher's filter follows the matching rules of the search. It also finds a tab by its project, its tab group, or Notes and Chat.
 
 A card previews its tab's page as it was last on screen. Preview images stay on this device until the tab closes or a week passes without a new copy. A tab without a preview shows its icon.
 

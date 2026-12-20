@@ -474,7 +474,7 @@
   <WelcomePhoneTabs
     {elapsed}
     headerHeight={TOP_BAR_H}
-    channel={channelName}
+    channel={`#${channelName}`}
     note={noteName}
     channelPage={workspace}
     pageWidth={canvasW}

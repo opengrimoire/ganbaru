@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMissingSearchSession, parseSearchResults, searchPlaceKey } from "./navigation-search";
+import { isMissingSearchSession, parseNameMatches, parseSearchResults, searchPlaceKey } from "./navigation-search";
 
 const result = {
   key: "page:n1",
@@ -36,5 +36,13 @@ describe("navigation search client", () => {
     expect(searchPlaceKey("project", "p1")).toBe("project:p1");
     expect(isMissingSearchSession("navigation search session not found")).toBe(true);
     expect(isMissingSearchSession(new Error("invalid navigation search request: query too long"))).toBe(false);
+  });
+});
+
+describe("name matches", () => {
+  it("accepts a list of ids and refuses anything else", () => {
+    expect(parseNameMatches(["b", "a"])).toEqual(["b", "a"]);
+    expect(() => parseNameMatches(["a", 1])).toThrow();
+    expect(() => parseNameMatches({ results: [] })).toThrow();
   });
 });

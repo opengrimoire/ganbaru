@@ -91,6 +91,19 @@ export async function querySearchSession(sessionId: string, request: SearchQuery
   return parseSearchResults(await invoke<unknown>("navigation_search_query", { sessionId, request }));
 }
 
+/** Something with a name to filter by, such as an open tab. */
+export interface NamedItem {
+  id: string;
+  title: string;
+  /** Names of what holds it, outermost first. A word found only here ranks below one found in the title. */
+  route: readonly string[];
+}
+
+/** The ids of the items `query` finds with the rules of the place search, best first. */
+export async function filterNames(items: readonly NamedItem[], query: string): Promise<string[]> {
+  return parseNameMatches(await invoke<unknown>("navigation_filter_names", { items, query }));
+}
+
 /** Close a session; closing one that is gone does nothing. */
 export async function closeSearchSession(sessionId: string): Promise<void> {
   await invoke("navigation_search_close", { sessionId });
@@ -142,6 +155,12 @@ function parseResult(value: unknown): SearchResult {
   return {
     key, kind, id, title, route: route.map(parseSegment), projectId, highlights: parseHighlights(highlights), dimmed,
   };
+}
+
+/** Validate the name filter command's response. */
+export function parseNameMatches(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((id) => typeof id === "string")) throw new Error("Invalid name matches");
+  return value;
 }
 
 /** Validate the search command's response. */

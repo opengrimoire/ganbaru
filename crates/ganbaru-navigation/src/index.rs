@@ -342,10 +342,7 @@ impl NavigationIndex {
                 .filter(|entry| entry.weight.is_finite() && entry.weight > 0.0)
                 .map(|entry| (entry.key.as_str(), entry.weight))
                 .collect();
-            let (tokens, title_scores): (Vec<QueryToken>, Vec<_>) = tokens
-                .into_iter()
-                .map(|token| self.score_titles(token))
-                .unzip();
+            let (tokens, title_scores) = self.score_tokens(tokens);
             self.matches(&tokens, &title_scores, &boosts, limit)
                 .into_iter()
                 .map(|position| {
@@ -355,6 +352,28 @@ impl NavigationIndex {
                 .collect()
         };
         SearchResults { results }
+    }
+
+    /// The ids of every destination the query finds, best first. A query without words keeps them all in order.
+    pub(crate) fn matching_ids(&self, query: &str) -> Vec<String> {
+        let tokens = fold_tokens(query, MAX_QUERY_CHARS, MAX_QUERY_TOKENS);
+        let found: Vec<usize> = if tokens.is_empty() {
+            self.destinations().map(|(position, _)| position).collect()
+        } else {
+            let (tokens, title_scores) = self.score_tokens(tokens);
+            self.matches(&tokens, &title_scores, &HashMap::new(), self.places.len())
+        };
+        found
+            .into_iter()
+            .map(|position| self.places[position].id.clone())
+            .collect()
+    }
+
+    fn score_tokens(&self, tokens: Vec<Vec<char>>) -> (Vec<QueryToken>, Vec<Vec<Option<f64>>>) {
+        tokens
+            .into_iter()
+            .map(|token| self.score_titles(token))
+            .unzip()
     }
 
     fn destinations(&self) -> impl Iterator<Item = (usize, &IndexedPlace)> {

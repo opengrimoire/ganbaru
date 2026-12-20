@@ -11,9 +11,9 @@ pub const MAX_SESSIONS: usize = 8;
 pub const MAX_CLIENT_PLACES: usize = 50_000;
 pub const MAX_WEIGHTS: usize = 5_000;
 const MAX_SESSION_ID_BYTES: usize = 128;
-const MAX_ID_BYTES: usize = 1_024;
-const MAX_TITLE_BYTES: usize = 4_096;
-const MAX_QUERY_BYTES: usize = 1_024;
+pub(crate) const MAX_ID_BYTES: usize = 1_024;
+pub(crate) const MAX_TITLE_BYTES: usize = 4_096;
+pub(crate) const MAX_QUERY_BYTES: usize = 1_024;
 
 /// Why a session operation was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]

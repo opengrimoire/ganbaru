@@ -69,6 +69,15 @@ export function workspaceTabLabel(tab: Pick<WorkspaceTab, "location" | "title">,
   return tab.title ?? workspaceTabKindLabel(tab.location.kind, t);
 }
 
+/** Whether a tab shows a place of Notes or Chat, on its own or inside a project's view, or null when it shows neither. */
+export function workspaceTabPlaceKind(tab: Pick<WorkspaceTab, "location">): "notes" | "chat" | null {
+  const item = tab.location?.item;
+  const place = item?.type === "project-view" ? item.place : item;
+  if (place) return place.type === "notes-page" ? "notes" : "chat";
+  const kind = tab.location?.kind;
+  return kind === "notes" || kind === "chat" ? kind : null;
+}
+
 /** Whether a tab shows a Chat channel, on its own or inside a project's Chat view. */
 function workspaceTabShowsChannel(tab: Pick<WorkspaceTab, "location">): boolean {
   const item = tab.location?.item;
@@ -77,7 +86,7 @@ function workspaceTabShowsChannel(tab: Pick<WorkspaceTab, "location">): boolean 
   return item.type === "chat-channel";
 }
 
-/** Label of the phone address field: the tab's label, with a channel written as `#name` the way Chat names it. */
+/** Label of a tab in the phone's address field and tab cards, with a channel written as `#name` the way Chat names it. */
 export function workspaceTabAddressLabel(tab: Pick<WorkspaceTab, "location" | "title">, t: Translate): string {
   const label = workspaceTabLabel(tab, t);
   return tab.title !== null && workspaceTabShowsChannel(tab) ? `#${label}` : label;

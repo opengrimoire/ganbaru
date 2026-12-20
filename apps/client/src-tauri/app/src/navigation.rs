@@ -5,8 +5,8 @@
 //! without loading Notes in the webview. Index builds and searches run on the blocking pool so a large vault never stalls the async runtime.
 
 use ganbaru_navigation::{
-    ClientPlace, NavigationSessions, NotesDatabasePlace, NotesFolderPlace, NotesPagePlace,
-    NotesPlaces, PlaceWeight, SearchRequest, SearchResults,
+    ClientPlace, NamedItem, NavigationSessions, NotesDatabasePlace, NotesFolderPlace,
+    NotesPagePlace, NotesPlaces, PlaceWeight, SearchRequest, SearchResults,
 };
 use ganbaru_notes::workspace_shell::{NotesNavigationRows, load_navigation_rows};
 use tauri::{AppHandle, Manager, Runtime};
@@ -60,6 +60,16 @@ pub async fn navigation_search_query<R: Runtime>(
 #[tauri::command]
 pub fn navigation_search_close<R: Runtime>(app: AppHandle<R>, session_id: String) {
     app.state::<NavigationSessions>().close(&session_id);
+}
+
+/// Filters a short list of names, such as the open tabs, with the rules of the place search and returns the ids of the
+/// matches, best first.
+#[tauri::command(async)]
+pub fn navigation_filter_names(
+    items: Vec<NamedItem>,
+    query: String,
+) -> Result<Vec<String>, String> {
+    ganbaru_navigation::filter_names(&items, &query).map_err(|error| error.to_string())
 }
 
 async fn run_blocking<R: Runtime, T: Send + 'static>(

@@ -148,6 +148,7 @@ fn mobile_runtime_registers_portable_core_commands() {
         "navigation::navigation_search_update",
         "navigation::navigation_search_query",
         "navigation::navigation_search_close",
+        "navigation::navigation_filter_names",
         "chat::channels::chat_list_navigation_channels",
         "chat::channels::chat_search_reference_items",
         "chat::conflicts::chat_conflicts",

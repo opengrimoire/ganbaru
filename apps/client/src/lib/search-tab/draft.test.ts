@@ -158,7 +158,13 @@ describe("inline completion", () => {
     expect(draftCompletion(answer(setDraftQuery(answered([]), "#"), [channel]))).toBe("planning");
   });
 
-  it("offers no completion after a deletion, while a search is pending, or off the top pick", () => {
+  it("keeps completing from the top pick shown while the next search is pending, as long as it still fits", () => {
+    const shown = answer(setDraftQuery(answered([]), "pl"), [result("page", "n1", "Planning")]);
+    expect(draftCompletion(setDraftQuery(shown, "pla").state)).toBe("nning");
+    expect(draftCompletion(setDraftQuery(shown, "plu").state)).toBe("");
+  });
+
+  it("offers no completion before a search answers, after a deletion, or off the top pick", () => {
     const rows = [result("page", "n1", "Planning"), result("page", "n2", "Plant care")];
     const typed = setDraftQuery(answered([]), "plan");
     expect(draftCompletion(typed.state)).toBe("");

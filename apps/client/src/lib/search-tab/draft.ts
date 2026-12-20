@@ -168,10 +168,12 @@ const LEADING_MARKS = /^[^\p{L}\p{N}]+(?=[\p{L}\p{N}])/u;
 
 /**
  * The text that completes the query inline: the rest of the top pick's title when the title starts with what was
- * typed, with or without the marks before its first word. There is none while a search is pending, after a deletion, or once the highlight moved off the top pick.
+ * typed, with or without the marks before its first word. While a search is pending, the top pick shown still completes
+ * text it starts with, so typing along a name never blinks. There is none after a deletion, or once the highlight moved
+ * off the top pick.
  */
 export function draftCompletion(state: SearchDraftState): string {
-  if (!state.completes || state.pending || state.highlight !== 0 || state.query.trim() === "") return "";
+  if (!state.completes || state.highlight !== 0 || state.query.trim() === "") return "";
   const row = state.rows[0];
   if (row?.type !== "place") return "";
   const { title } = row.result;

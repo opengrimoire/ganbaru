@@ -8,6 +8,7 @@ pub(super) use config::{
 };
 use config::{derive_modes_from_config, ensure_select_value, model_config_option, validate_modes};
 
+use super::profile::{AcpModels, AcpProfile, AcpSignIn};
 use crate::models::*;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -33,8 +34,9 @@ pub struct AcpProviderSettings {
 impl AcpProviderSettings {
     pub fn parse_for(
         configuration: &ProviderInstanceConfig,
-        provider_name: &str,
+        profile: &AcpProfile,
     ) -> ChatResult<Self> {
+        let provider_name = profile.display_name;
         if configuration.provider_config.schema_version != 1 {
             return Err(ChatError::validation(
                 "providerConfig.schemaVersion",
@@ -52,7 +54,7 @@ impl AcpProviderSettings {
             .api_endpoint
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
-        if provider_name == "Cursor" {
+        if profile.program.accepts_api_endpoint {
             if let Some(endpoint) = settings.api_endpoint.as_deref() {
                 validate_endpoint(endpoint)?;
             }
@@ -67,9 +69,7 @@ impl AcpProviderSettings {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
         if let Some(method) = settings.auth_method.as_deref() {
-            if configuration.family_id.as_str()
-                != super::driver::AcpProviderFlavor::Generic.family_id()
-            {
+            if profile.sign_in != AcpSignIn::Configured {
                 return Err(ChatError::validation(
                     "providerConfig.authMethod",
                     format!("{provider_name} chooses its own authentication method"),
@@ -108,9 +108,9 @@ pub struct AcpAgentCapabilities {
 }
 
 impl AcpAgentCapabilities {
-    /// Whether the agent takes Ganbaru's internal HTTP MCP server, by advertisement or flavor.
-    pub fn accepts_http_mcp(&self, flavor: super::driver::AcpProviderFlavor) -> bool {
-        self.mcp_capabilities.http || flavor.accepts_http_mcp_by_flavor()
+    /// Whether the agent takes Ganbaru's internal HTTP MCP server, by advertisement or by profile.
+    pub fn accepts_http_mcp(&self, profile: &AcpProfile) -> bool {
+        self.mcp_capabilities.http || profile.session.assumes_http_mcp
     }
 }
 
@@ -481,10 +481,10 @@ pub fn resume_cursor(session_id: &str) -> VersionedJson {
     }
 }
 
-/// Capabilities an agent of `flavor` can hold; vendor extensions only for flavors that serve
+/// Capabilities an agent of `profile` can hold; vendor extensions only for families that serve
 /// them.
-pub fn acp_capability_kinds(flavor: super::driver::AcpProviderFlavor) -> Vec<ProviderCapability> {
-    let extensions = flavor.offers_structured_extensions();
+pub fn acp_capability_kinds(profile: &AcpProfile) -> Vec<ProviderCapability> {
+    let extensions = profile.session.structured_extensions;
     [
         Some(ProviderCapability::NativeResume),
         Some(ProviderCapability::NativePlan),
@@ -533,21 +533,19 @@ impl ObservedAcpCapabilities {
 
 /// Builds the capability set from what the agent negotiated and showed.
 ///
-/// No entry is true without a source: `initialize`, the session setup, the flavor's known
+/// No entry is true without a source: `initialize`, the session setup, the profile's known
 /// extensions, or an observed update. Without a session setup, as in an `initialize`-only
 /// probe, Plan mode and dynamic models stay potential until a session confirms them.
 pub fn negotiated_capabilities_for(
-    flavor: super::driver::AcpProviderFlavor,
+    profile: &AcpProfile,
     initialize: &AcpInitializeResponse,
     setup: Option<&AcpSessionSetup>,
     observed: ObservedAcpCapabilities,
 ) -> ProviderCapabilities {
-    let provider_name = flavor.display_name();
-    let models_are_dynamic = setup.is_none_or(|setup| match flavor {
-        super::driver::AcpProviderFlavor::Cursor => {
-            model_config_option(&setup.config_options).is_some()
-        }
-        super::driver::AcpProviderFlavor::Grok | super::driver::AcpProviderFlavor::Generic => setup
+    let provider_name = profile.display_name;
+    let models_are_dynamic = setup.is_none_or(|setup| match profile.session.models {
+        AcpModels::Extension { .. } => model_config_option(&setup.config_options).is_some(),
+        AcpModels::Session { .. } => setup
             .models
             .as_ref()
             .is_some_and(|models| !models.available_models.is_empty()),
@@ -558,8 +556,8 @@ pub fn negotiated_capabilities_for(
             .as_ref()
             .is_some_and(|modes| find_mode(modes, InteractionMode::Plan).is_some())
     });
-    let extensions = flavor.offers_structured_extensions();
-    let entries = acp_capability_kinds(flavor)
+    let extensions = profile.session.structured_extensions;
+    let entries = acp_capability_kinds(profile)
         .into_iter()
         .map(|capability| {
             let supported = match capability {
@@ -576,7 +574,7 @@ pub fn negotiated_capabilities_for(
                 | ProviderCapability::StructuredPlans
                 | ProviderCapability::ProviderDiffs => extensions,
                 ProviderCapability::ReasoningSummaries => {
-                    flavor.streams_reasoning() || observed.reasoning
+                    profile.session.streams_reasoning || observed.reasoning
                 }
                 ProviderCapability::SlashCommands => observed.slash_commands,
                 ProviderCapability::ContextUsage => observed.usage,

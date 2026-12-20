@@ -1,17 +1,15 @@
 //! Operations of the ACP provider driver.
 
 use super::driver::*;
-use super::executable::acp_continuation_group;
-use super::families::cursor::{CURSOR_COMPATIBILITY, CursorVersion, cursor_agent_minimum_version};
-use super::families::grok::GROK_COMPATIBILITY;
 use super::interactions::{
     PendingAcpRequestKind, resolve_approval_result, resolve_question_result, terminal_approval_runs,
 };
+use super::profile::*;
 use super::protocol::*;
 use super::session::*;
 use crate::events::*;
 use crate::models::*;
-use crate::registry::{CoreVersion, admit_version, refused_version};
+use crate::registry::refused_version;
 use crate::{
     DriverCancellation, DriverFuture, DriverOperationContext, ProviderAuthoritySupport,
     ProviderDriver, ProviderEventSink,
@@ -31,58 +29,11 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl ProviderDriver for AcpProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        match self.flavor {
-            AcpProviderFlavor::Cursor => Self::metadata_read(),
-            AcpProviderFlavor::Grok => Self::grok_metadata_read(),
-            AcpProviderFlavor::Generic => Self::generic_metadata_read(),
-        }
+        Self::metadata_for(self.profile)
     }
 
-    /// Covered paths each flavor loads, from the providers' documentation.
-    ///
-    /// Cursor (cursor.com/docs: `cli/reference/configuration`, `agent/hooks`,
-    /// `reference/third-party-hooks`, `context/mcp`, `context/skills`, `context/rules`) loads
-    /// `.cursor/cli.json`, `hooks.json`, `mcp.json`, rules, commands, and skills, legacy
-    /// `.cursorrules`, Claude Code hooks from `.claude/settings.json` and
-    /// `.claude/settings.local.json` through the third-party import that is on by default, and
-    /// skills from `.claude/skills` and `.codex/skills`. That import also names plugins and other
-    /// configuration without listing their files, so every Claude path and `.mcp.json` stay
-    /// listed.
-    ///
-    /// Grok (docs.x.ai/build: `settings`, `features/hooks`, `features/mcp-servers`,
-    /// `features/skills-plugins-marketplaces`) loads `.grok/config.toml`, `.grok/hooks`,
-    /// `.grok/skills`, and `.grok/plugins`, project `.mcp.json`, Claude Code hooks from
-    /// `.claude/settings.json`, Cursor hooks from `.cursor/hooks.json`, and Claude Code skills,
-    /// agents, and other assets. Claude compatibility is documented without a file list, so
-    /// every Claude path stays listed, and `.cursorrules` stays with the rest of Cursor's files.
-    ///
-    /// A generic agent may load any of them and documents none, so every known path is listed.
     fn project_configuration_paths(&self) -> &'static [ProviderConfigurationPath] {
-        match self.flavor {
-            AcpProviderFlavor::Cursor => &[
-                ProviderConfigurationPath::ClaudeSettings,
-                ProviderConfigurationPath::ClaudeLocalSettings,
-                ProviderConfigurationPath::ProjectMcp,
-                ProviderConfigurationPath::CursorRules,
-                ProviderConfigurationPath::ClaudeSkills,
-                ProviderConfigurationPath::ClaudeAgents,
-                ProviderConfigurationPath::ClaudeCommands,
-                ProviderConfigurationPath::Codex,
-                ProviderConfigurationPath::Cursor,
-            ],
-            AcpProviderFlavor::Grok => &[
-                ProviderConfigurationPath::ClaudeSettings,
-                ProviderConfigurationPath::ClaudeLocalSettings,
-                ProviderConfigurationPath::ProjectMcp,
-                ProviderConfigurationPath::CursorRules,
-                ProviderConfigurationPath::ClaudeSkills,
-                ProviderConfigurationPath::ClaudeAgents,
-                ProviderConfigurationPath::ClaudeCommands,
-                ProviderConfigurationPath::Cursor,
-                ProviderConfigurationPath::Grok,
-            ],
-            AcpProviderFlavor::Generic => ProviderConfigurationPath::ALL,
-        }
+        self.profile.project_paths
     }
 
     fn instance_configuration(&self) -> &ProviderInstanceConfig {
@@ -90,15 +41,13 @@ impl ProviderDriver for AcpProviderDriver {
     }
 
     fn cli_command(&self, arguments: &[&str]) -> ChatResult<crate::ProviderCliCommand> {
-        if self.flavor == AcpProviderFlavor::Generic {
+        if self.profile.program.update_command.is_none() {
             return Err(ChatError::unsupported(
                 "Generic ACP agents run no maintenance commands",
             ));
         }
-        let environment = super::executable::process_environment_for(
-            &self.configuration,
-            self.flavor.display_name(),
-        )?;
+        let environment =
+            super::executable::process_environment_for(&self.configuration, self.profile)?;
         let executable =
             super::executable::resolve_executable(&self.configuration.executable, &environment)?;
         Ok(crate::ProviderCliCommand::new(
@@ -110,30 +59,21 @@ impl ProviderDriver for AcpProviderDriver {
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        potential_capabilities_for(self.flavor)
+        potential_capabilities_for(self.profile)
     }
 
     fn session_process_id(&self) -> Option<u32> {
         self.live.as_ref()?.connection.process_id()
     }
 
-    /// Boundaries any ACP agent of this flavor can hold; a probe narrows `internal_host_tools` to
-    /// the agent's HTTP MCP support.
+    /// Boundaries any agent of this family can hold; a probe narrows `internal_host_tools` to the
+    /// agent's HTTP MCP support.
     ///
-    /// Generic agents hold no folder boundary, because they document nothing. Grok and Cursor
-    /// hold folder boundaries exactly when the sandbox helper confines their process on this
-    /// device; see [`super::families::grok::confinement::grok_authority_support`] and
-    /// [`super::families::cursor::confinement::cursor_authority_support`].
+    /// A family without a confinement holds no folder boundary. The others hold folder
+    /// boundaries exactly when the sandbox helper confines their process on this device.
     fn authority_support(&self) -> ProviderAuthoritySupport {
-        let confined = crate::confinement::sandbox_helper().is_some();
-        match self.flavor {
-            AcpProviderFlavor::Grok => {
-                return super::families::grok::confinement::grok_authority_support(confined);
-            }
-            AcpProviderFlavor::Cursor => {
-                return super::families::cursor::confinement::cursor_authority_support(confined);
-            }
-            AcpProviderFlavor::Generic => {}
+        if let Some(confinement) = self.profile.confinement.as_ref() {
+            return (confinement.authority_support)(crate::confinement::sandbox_helper().is_some());
         }
         ProviderAuthoritySupport {
             isolated_conversation: true,
@@ -183,7 +123,7 @@ impl ProviderDriver for AcpProviderDriver {
                 .await
                 .and_then(|(initialize, about)| {
                     select_auth_method(
-                        self.flavor.display_name(),
+                        self.profile.display_name,
                         self.auth_preference(),
                         &initialize,
                     )?;
@@ -191,25 +131,14 @@ impl ProviderDriver for AcpProviderDriver {
                 });
             match outcome {
                 Ok((initialize, about)) => {
-                    let version_admission = match self.flavor {
-                        AcpProviderFlavor::Cursor => Some(admit_version::<CursorVersion>(
-                            &CURSOR_COMPATIBILITY,
-                            &about.version,
-                        )?),
-                        AcpProviderFlavor::Grok => Some(admit_version::<CoreVersion>(
-                            &GROK_COMPATIBILITY,
-                            &about.version,
-                        )?),
-                        // Generic agents have unrelated version schemes, so they have no range.
-                        AcpProviderFlavor::Generic => None,
-                    };
-                    let agent_minimum_version = agent_minimum_version(self.flavor, &about.version);
+                    let version_admission = self.profile.admit_version(&about.version)?;
+                    let agent_minimum_version = self.profile.agent_minimum_version(&about.version);
                     let capabilities =
-                        negotiated_capabilities_for(self.flavor, &initialize, None, self.observed);
+                        negotiated_capabilities_for(self.profile, &initialize, None, self.observed);
                     // Publication is classified only by the push request host tool, which needs
                     // the internal MCP endpoint.
                     let accepts_http_mcp =
-                        initialize.agent_capabilities.accepts_http_mcp(self.flavor);
+                        initialize.agent_capabilities.accepts_http_mcp(self.profile);
                     let base = self.authority_support();
                     let authority_support = ProviderAuthoritySupport {
                         internal_host_tools: accepts_http_mcp,
@@ -238,7 +167,7 @@ impl ProviderDriver for AcpProviderDriver {
                     let refusal = refused_version(&error);
                     let agent_minimum = refusal
                         .as_ref()
-                        .and_then(|(_, version)| agent_minimum_version(self.flavor, version));
+                        .and_then(|(_, version)| self.profile.agent_minimum_version(version));
                     Ok(ProviderProbeResult {
                         instance_id: self.configuration.instance_id.clone(),
                         state: probe_state(error.code),
@@ -247,10 +176,10 @@ impl ProviderDriver for AcpProviderDriver {
                         account_label: None,
                         auth_source: self.auth_source(),
                         account_plan: None,
-                        capabilities: potential_capabilities_for(self.flavor),
+                        capabilities: potential_capabilities_for(self.profile),
                         authority_support: self.authority_support(),
                         checked_at,
-                        detail: Some(probe_detail(self.flavor, &error)),
+                        detail: Some(probe_detail(self.profile, &error)),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: agent_minimum,
                         usage_limits: None,
@@ -269,7 +198,7 @@ impl ProviderDriver for AcpProviderDriver {
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
                 recommended_model_id: recommended_model_id(
-                    self.flavor.native_company(),
+                    self.profile.native_company,
                     &started.models,
                 ),
                 models: started.models,
@@ -293,15 +222,14 @@ impl ProviderDriver for AcpProviderDriver {
                     ChatErrorCode::Conflict,
                     format!(
                         "{} provider instance does not match continuation request",
-                        self.flavor.display_name()
+                        self.profile.display_name
                     ),
                     false,
                 ));
             }
-            acp_continuation_group(
+            (self.profile.program.continuation_group)(
                 &self.configuration,
                 &self.settings,
-                self.flavor,
                 request.account_identity.as_deref(),
             )
         })
@@ -337,8 +265,8 @@ impl ProviderDriver for AcpProviderDriver {
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
         Box::pin(async move {
-            let flavor = self.flavor;
-            let provider_name = flavor.display_name();
+            let profile = self.profile;
+            let provider_name = profile.display_name;
             let (delivered, workspace) = {
                 let live = self.live_mut(&request.session_id)?;
                 let delivered = *live
@@ -356,7 +284,7 @@ impl ProviderDriver for AcpProviderDriver {
             let AcpPrompt {
                 content: prompt,
                 instructions: sent_instructions,
-            } = build_prompt(&request, flavor, &workspace, delivered).await?;
+            } = build_prompt(&request, profile, &workspace, delivered).await?;
             let live = self.live_mut(&request.session_id)?;
             if live
                 .prompt_task
@@ -390,7 +318,7 @@ impl ProviderDriver for AcpProviderDriver {
                 .provider_thread_id
                 .clone();
             apply_provider_configuration(
-                flavor,
+                profile,
                 &live.connection.client(),
                 &provider_thread_id,
                 &mut setup,
@@ -405,7 +333,7 @@ impl ProviderDriver for AcpProviderDriver {
             *live.setup.lock().map_err(|_| driver_state_error())? = setup.clone();
             let provider_turn_id = ProviderTurnId::new(format!(
                 "{}-{}",
-                flavor.turn_prefix(),
+                profile.family_id,
                 request.turn_id.as_str()
             ))
             .map_err(|_| protocol_error("turn ID"))?;
@@ -453,7 +381,7 @@ impl ProviderDriver for AcpProviderDriver {
             let prompt_provider_turn_id = provider_turn_id.clone();
             live.prompt_task = Some(tokio::spawn(async move {
                 let prompt_id = prompt_provider_turn_id.as_str().to_string();
-                let response = if flavor == AcpProviderFlavor::Grok {
+                let response = if profile.session.reports_prompt_completion {
                     let (sender, receiver) = tokio::sync::oneshot::channel();
                     let inserted = prompt_completions
                         .lock()
@@ -565,7 +493,7 @@ impl ProviderDriver for AcpProviderDriver {
         _request: SteerTurnRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
-        let provider_name = self.flavor.display_name();
+        let provider_name = self.profile.display_name;
         Box::pin(async move {
             Err(ChatError::unsupported(format!(
                 "{provider_name} steering is not declared"
@@ -579,7 +507,7 @@ impl ProviderDriver for AcpProviderDriver {
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.flavor.display_name();
+            let provider_name = self.profile.display_name;
             let live = self.live_mut(&request.session_id)?;
             let provider_thread_id = {
                 let state = live.route.lock().map_err(|_| driver_state_error())?;
@@ -619,7 +547,7 @@ impl ProviderDriver for AcpProviderDriver {
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.flavor.display_name();
+            let provider_name = self.profile.display_name;
             let live = self.live_mut(&request.session_id)?;
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
             if let PendingAcpRequestKind::Terminal { request: terminal } = &pending.kind {
@@ -719,7 +647,7 @@ impl ProviderDriver for AcpProviderDriver {
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.flavor.display_name();
+            let provider_name = self.profile.display_name;
             let live = self.live_mut(&request.session_id)?;
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
             if !matches!(
@@ -776,7 +704,7 @@ impl ProviderDriver for AcpProviderDriver {
         _request: RollbackRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
-        let provider_name = self.flavor.display_name();
+        let provider_name = self.profile.display_name;
         Box::pin(async move {
             Err(ChatError::unsupported(format!(
                 "{provider_name} rollback is not supported"
@@ -789,7 +717,7 @@ impl ProviderDriver for AcpProviderDriver {
         _request: ReadHistoryRequest,
         _context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, ProviderHistoryPage> {
-        let provider_name = self.flavor.display_name();
+        let provider_name = self.profile.display_name;
         Box::pin(async move {
             Err(ChatError::unsupported(format!(
                 "{provider_name} ACP replays history only during session loading"
@@ -803,7 +731,7 @@ impl ProviderDriver for AcpProviderDriver {
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, DriverOperationReceipt> {
         Box::pin(async move {
-            let provider_name = self.flavor.display_name();
+            let provider_name = self.profile.display_name;
             let Some(mut live) = self.live.take() else {
                 return Ok(operation_receipt(
                     &context.operation_id,
@@ -917,15 +845,15 @@ pub(super) struct AcpPrompt {
 /// session loaded for resume starts with `delivered` set when the caller reports that the
 /// native session already received the same instructions.
 ///
-/// Cursor and Grok read `@path` mentions in the text. A generic agent gets each mention as a
-/// `resource_link` block under `workspace`, which every ACP agent must accept.
+/// Mentions reach the agent as its profile says: `@path` lines in the text, or a `resource_link`
+/// block under `workspace` for each.
 pub(super) async fn build_prompt(
     request: &SendTurnRequest,
-    flavor: AcpProviderFlavor,
+    profile: &AcpProfile,
     workspace: &Path,
     delivered: Option<InstructionsDigest>,
 ) -> ChatResult<AcpPrompt> {
-    let provider_name = flavor.display_name();
+    let provider_name = profile.display_name;
     if request.prompt.len() > MAX_PROMPT_BYTES || request.prompt.contains('\0') {
         return Err(ChatError::validation(
             "prompt",
@@ -933,7 +861,7 @@ pub(super) async fn build_prompt(
         ));
     }
     let mut text = request.prompt.clone();
-    let resource_links = if flavor == AcpProviderFlavor::Generic {
+    let resource_links = if profile.session.mentions == AcpMentions::ResourceLinks {
         request
             .mentions
             .iter()
@@ -942,7 +870,7 @@ pub(super) async fn build_prompt(
     } else {
         Vec::new()
     };
-    if !request.mentions.is_empty() && flavor != AcpProviderFlavor::Generic {
+    if !request.mentions.is_empty() && profile.session.mentions == AcpMentions::PathsInText {
         text.push_str("\n\nReferenced workspace paths:\n");
         text.push_str(
             &request
@@ -977,7 +905,7 @@ pub(super) async fn build_prompt(
     content.extend(resource_links);
     for attachment in &request.attachments {
         match attachment.kind.as_str() {
-            "image" => content.push(image_content(attachment, flavor).await?),
+            "image" => content.push(image_content(attachment, profile).await?),
             "text_snippet" => {
                 let text = attachment.text_content.as_deref().ok_or_else(|| {
                     ChatError::validation(
@@ -1047,9 +975,9 @@ pub(super) fn resource_link(
 
 async fn image_content(
     attachment: &PromptAttachmentReference,
-    flavor: AcpProviderFlavor,
+    profile: &AcpProfile,
 ) -> ChatResult<Value> {
-    let provider_name = flavor.display_name();
+    let provider_name = profile.display_name;
     let path = attachment.local_path.as_deref().ok_or_else(|| {
         ChatError::validation(
             "attachments",
@@ -1160,17 +1088,6 @@ fn operation_receipt(operation_id: &str, detail: &str) -> DriverOperationReceipt
     }
 }
 
-/// The oldest CLI version this device's agent runs of `flavor` accept, when `version` is
-/// older.
-fn agent_minimum_version(flavor: AcpProviderFlavor, version: &str) -> Option<String> {
-    match flavor {
-        AcpProviderFlavor::Cursor => {
-            cursor_agent_minimum_version(version, crate::confinement::sandbox_helper().is_some())
-        }
-        AcpProviderFlavor::Grok | AcpProviderFlavor::Generic => None,
-    }
-}
-
 fn probe_state(code: ChatErrorCode) -> ProbeState {
     match code {
         ChatErrorCode::ExecutableMissing => ProbeState::ExecutableMissing,
@@ -1183,12 +1100,12 @@ fn probe_state(code: ChatErrorCode) -> ProbeState {
     }
 }
 
-/// The probe detail of a failure; a generic agent's authentication refusal keeps the advertised
-/// method names so the user can configure one.
-fn probe_detail(flavor: AcpProviderFlavor, error: &ChatError) -> String {
-    let provider_name = flavor.display_name();
+/// The probe detail of a failure; the authentication refusal of an agent whose method the person
+/// configures keeps the advertised method names.
+fn probe_detail(profile: &AcpProfile, error: &ChatError) -> String {
+    let provider_name = profile.display_name;
     match error.code {
-        ChatErrorCode::AuthenticationRequired if flavor == AcpProviderFlavor::Generic => {
+        ChatErrorCode::AuthenticationRequired if profile.sign_in == AcpSignIn::Configured => {
             error.message.clone()
         }
         ChatErrorCode::ExecutableMissing => {

@@ -7,9 +7,10 @@ use crate::acp::executable::{
     process_environment_for, resolve_executable,
 };
 use crate::acp::interactions::{ParsedQuestion, is_valid_display_text, text};
+use crate::acp::profile::*;
 use crate::acp::protocol::{
-    AcpModelInfo, AcpModelState, AcpSessionSetup, MAX_PROTOCOL_TEXT_BYTES, bounded_text,
-    is_valid_identifier, object, protocol_error,
+    AcpModelInfo, AcpModelState, AcpProviderSettings, AcpSessionSetup, MAX_PROTOCOL_TEXT_BYTES,
+    bounded_text, is_valid_identifier, object, protocol_error,
 };
 use crate::events::*;
 use crate::models::*;
@@ -18,6 +19,8 @@ use crate::process::{
     spawn_provider_process,
 };
 use crate::registry::{CoreVersion, admit_version, admits_sessions, version_refusal};
+use ganbaru_chat_contracts::model_recommendation::NativeCompany;
+use ganbaru_chat_contracts::provider_names::GROK_DISPLAY_NAME;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +35,102 @@ pub const GROK_COMPATIBILITY: crate::registry::ProviderCompatibilityRange =
         maximum_tested: "1.0.77",
         ceiling_exclusive: Some("2.0.0"),
     };
+
+/// Grok Build, through ACP with Grok's question and prompt completion extensions.
+pub static GROK_PROFILE: AcpProfile = AcpProfile {
+    family_id: "grok",
+    display_name: GROK_DISPLAY_NAME,
+    native_company: NativeCompany::Xai,
+    program: AcpProgram {
+        executable_candidates: &["grok"],
+        versions: Some(AcpVersions {
+            range: GROK_COMPATIBILITY,
+            admit: admit_version::<CoreVersion>,
+        }),
+        probe: Some(probe_supported_about),
+        update_command: Some("grok update"),
+        prepare_environment: Some(insert_grok_home),
+        accepts_api_endpoint: false,
+        spawn: spawn_grok_connection_process,
+        continuation_group: grok_continuation_group,
+    },
+    sign_in: AcpSignIn::Vendor {
+        account_method: "cached_token",
+        api_key: Some(GROK_API_KEY),
+    },
+    session: AcpSessionTraits {
+        models: AcpModels::Session { optional: false },
+        complete_setup: Some(ensure_grok_model_state),
+        // No recorded `initialize` shows whether Grok advertises the HTTP servers it accepts.
+        assumes_http_mcp: true,
+        streams_reasoning: true,
+        structured_extensions: true,
+        reports_prompt_completion: true,
+        mentions: AcpMentions::PathsInText,
+        notifications: &[
+            (
+                "x.ai/session/prompt_complete",
+                AcpNotificationExtension::PromptComplete,
+            ),
+            (
+                "_x.ai/session/prompt_complete",
+                AcpNotificationExtension::PromptComplete,
+            ),
+            ("cursor/update_todos", AcpNotificationExtension::Todos),
+        ],
+        requests: &[
+            ("x.ai/ask_user_question", AcpRequestExtension::QuestionForm),
+            ("_x.ai/ask_user_question", AcpRequestExtension::QuestionForm),
+            ("cursor/ask_question", AcpRequestExtension::Question),
+            ("cursor/create_plan", AcpRequestExtension::Plan),
+        ],
+    },
+    project_paths: GROK_PROJECT_PATHS,
+    confinement: Some(AcpConfinement {
+        provider: confinement::PROVIDER,
+        helper: confinement::grok_confinement,
+        authority_support: confinement::grok_authority_support,
+        writes: AcpWriteChannel::ClientCallbacks,
+        minimum_version: None,
+    }),
+};
+
+/// The xAI API key Grok reads ahead of the account login in its home.
+pub const GROK_API_KEY: AcpApiKey = AcpApiKey {
+    variable: "XAI_API_KEY",
+    method: "xai.api_key",
+};
+
+/// Grok (docs.x.ai/build: `settings`, `features/hooks`, `features/mcp-servers`,
+/// `features/skills-plugins-marketplaces`) loads `.grok/config.toml`, `.grok/hooks`,
+/// `.grok/skills`, and `.grok/plugins`, project `.mcp.json`, Claude Code hooks from
+/// `.claude/settings.json`, Cursor hooks from `.cursor/hooks.json`, and Claude Code skills,
+/// agents, and other assets. Claude compatibility is documented without a file list, so every
+/// Claude path stays listed, and `.cursorrules` stays with the rest of Cursor's files.
+const GROK_PROJECT_PATHS: &[ProviderConfigurationPath] = &[
+    ProviderConfigurationPath::ClaudeSettings,
+    ProviderConfigurationPath::ClaudeLocalSettings,
+    ProviderConfigurationPath::ProjectMcp,
+    ProviderConfigurationPath::CursorRules,
+    ProviderConfigurationPath::ClaudeSkills,
+    ProviderConfigurationPath::ClaudeAgents,
+    ProviderConfigurationPath::ClaudeCommands,
+    ProviderConfigurationPath::Cursor,
+    ProviderConfigurationPath::Grok,
+];
+
+/// Reads the version and refuses one the driver does not support.
+fn probe_supported_about<'a>(
+    executable: &'a Path,
+    working_directory: &'a Path,
+    environment: BTreeMap<String, String>,
+) -> AcpProbeFuture<'a> {
+    Box::pin(async move {
+        let about = probe_grok_about(executable, working_directory, environment).await?;
+        ensure_supported_grok_version(&about.version)?;
+        Ok(about)
+    })
+}
 
 pub fn ensure_grok_model_state(setup: &mut AcpSessionSetup) {
     let models = setup.models.get_or_insert_with(AcpModelState::default);
@@ -77,6 +176,7 @@ pub fn insert_grok_home(
 /// Names the Grok account and home whose native sessions an instance can resume.
 pub fn grok_continuation_group(
     configuration: &ProviderInstanceConfig,
+    _settings: &AcpProviderSettings,
     account_identity: Option<&str>,
 ) -> ChatResult<ContinuationGroupId> {
     let mut digest = Sha256::new();
@@ -179,6 +279,7 @@ pub fn ensure_supported_grok_version(version: &str) -> ChatResult<ProviderVersio
 /// has one; see [`confinement`].
 pub fn spawn_grok_connection_process(
     configuration: &ProviderInstanceConfig,
+    _settings: &AcpProviderSettings,
     working_directory: &Path,
 ) -> ChatResult<crate::process::ProviderProcessHandle> {
     use crate::acp::confinement::AcpFolderAccess;
@@ -187,7 +288,7 @@ pub fn spawn_grok_connection_process(
 
     let access = AcpFolderAccess::for_launch(configuration.internal_mcp.as_ref())?;
     let helper = grok_confinement(access, sandbox_helper())?;
-    let mut environment = process_environment_for(configuration, "xAI")?;
+    let mut environment = process_environment_for(configuration, &GROK_PROFILE)?;
     environment.insert("GROK_OAUTH2_REFERRER".to_string(), "ganbaru".to_string());
     let private_home = configuration
         .private_home

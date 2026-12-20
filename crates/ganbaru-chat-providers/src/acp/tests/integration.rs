@@ -2,6 +2,8 @@
 
 use super::support::*;
 use crate::acp::driver::AcpProviderDriver;
+use crate::acp::families::cursor::CURSOR_PROFILE;
+use crate::acp::families::generic::GENERIC_PROFILE;
 use crate::acp::session::AcpInboundQueue;
 use crate::acp::transport::{AcpInboundMessage, AcpRpcConnection, AcpRpcFailure};
 use crate::events::CanonicalEvent;
@@ -173,7 +175,8 @@ fn driver_fixture_covers_prompt_plan_cancel_and_cleanup() {
         let workspace = TestDirectory::new("driver");
         let state = Arc::new(AcpFixtureState::default());
         let factory_state = Arc::clone(&state);
-        let mut driver = AcpProviderDriver::new(configuration(workspace.path(), None)).unwrap();
+        let mut driver =
+            AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
         driver.set_connection_factory(Arc::new(move |_workspace| {
             Ok((
                 fixture_connection(FixtureScenario::Healthy, Arc::clone(&factory_state)),
@@ -256,7 +259,8 @@ fn probe_sends_only_initialize_and_stops_the_agent() {
         let workspace = TestDirectory::new("probe");
         let state = Arc::new(AcpFixtureState::default());
         let factory_state = Arc::clone(&state);
-        let mut driver = AcpProviderDriver::new(configuration(workspace.path(), None)).unwrap();
+        let mut driver =
+            AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
         driver.set_connection_factory(Arc::new(move |_workspace| {
             Ok((
                 fixture_connection(FixtureScenario::Healthy, Arc::clone(&factory_state)),
@@ -472,7 +476,8 @@ fn instructions_reach_each_live_session_once_and_usage_reports_cost() {
         let workspace = TestDirectory::new("instructions");
         let state = Arc::new(AcpFixtureState::default());
         let factory_state = Arc::clone(&state);
-        let mut driver = AcpProviderDriver::new(configuration(workspace.path(), None)).unwrap();
+        let mut driver =
+            AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
         driver.set_connection_factory(Arc::new(move |_workspace| {
             Ok((
                 fixture_connection(FixtureScenario::CompletePrompts, Arc::clone(&factory_state)),
@@ -629,8 +634,11 @@ fn generic_driver(
 ) -> (AcpProviderDriver, Arc<AcpFixtureState>) {
     let state = Arc::new(AcpFixtureState::default());
     let factory_state = Arc::clone(&state);
-    let mut driver =
-        AcpProviderDriver::new_generic(generic_configuration(workspace, auth_method)).unwrap();
+    let mut driver = AcpProviderDriver::new(
+        &GENERIC_PROFILE,
+        generic_configuration(workspace, auth_method),
+    )
+    .unwrap();
     driver.set_connection_factory(Arc::new(move |_workspace| {
         Ok((
             fixture_connection(scenario, Arc::clone(&factory_state)),
@@ -919,7 +927,9 @@ fn assert_instructions_follow_the_native_session(generic: bool) {
         } else {
             let state = Arc::new(AcpFixtureState::default());
             let factory_state = Arc::clone(&state);
-            let mut driver = AcpProviderDriver::new(configuration(workspace.path(), None)).unwrap();
+            let mut driver =
+                AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None))
+                    .unwrap();
             driver.set_connection_factory(Arc::new(move |_workspace| {
                 Ok((
                     fixture_connection(
@@ -1103,7 +1113,8 @@ async fn started_fixture_session(
     ProviderSessionSnapshot,
 ) {
     let factory_state = Arc::clone(state);
-    let mut driver = AcpProviderDriver::new(configuration(workspace.path(), None)).unwrap();
+    let mut driver =
+        AcpProviderDriver::new(&CURSOR_PROFILE, configuration(workspace.path(), None)).unwrap();
     driver.set_connection_factory(Arc::new(move |_workspace| {
         Ok((
             fixture_connection(scenario, Arc::clone(&factory_state)),

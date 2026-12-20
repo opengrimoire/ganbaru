@@ -2,10 +2,10 @@
 
 use super::confinement::AcpCallbackConfinement;
 use super::executable::*;
-use super::families::{cursor::*, grok::*};
 use super::interactions::PendingAcpRequests;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::operations::InstructionsDigest;
+use super::profile::*;
 use super::protocol::*;
 use super::session::*;
 use super::transport::AcpRpcConnection;
@@ -13,7 +13,7 @@ use crate::events::*;
 use crate::live_session::LiveSessionLifecycle;
 use crate::models::*;
 use crate::{DriverOperationContext, ProviderEventSink};
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -27,97 +27,10 @@ pub const SESSION_GRACEFUL_STOP: Duration = Duration::from_millis(500);
 pub const SESSION_FORCE_STOP: Duration = Duration::from_secs(2);
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
-/// The ACP agent a driver speaks to: one with a dedicated integration, or any other agent
-/// through the base protocol alone.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AcpProviderFlavor {
-    Cursor,
-    Grok,
-    /// An agent the user points at, with no vendor extension, default executable, or version
-    /// range.
-    Generic,
-}
-
-impl AcpProviderFlavor {
-    pub fn family_id(self) -> &'static str {
-        match self {
-            Self::Cursor => "cursor",
-            Self::Grok => "grok",
-            Self::Generic => "acp",
-        }
-    }
-
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Cursor => "Cursor",
-            Self::Grok => "xAI",
-            Self::Generic => "ACP agent",
-        }
-    }
-
-    /// The company whose models this agent runs natively, which its recommended model prefers.
-    pub fn native_company(self) -> NativeCompany {
-        match self {
-            Self::Grok => NativeCompany::Xai,
-            Self::Cursor | Self::Generic => NativeCompany::None,
-        }
-    }
-
-    /// The family's display name, as in [`crate::registry`].
-    pub fn metadata_display_name(self) -> &'static str {
-        match self {
-            Self::Cursor => crate::registry::CURSOR_DISPLAY_NAME,
-            Self::Grok => crate::registry::GROK_DISPLAY_NAME,
-            Self::Generic => "ACP agent",
-        }
-    }
-
-    /// The CLI versions this agent supports, or `None` for an agent with no known scheme.
-    pub fn compatibility(self) -> Option<crate::registry::ProviderCompatibilityRange> {
-        match self {
-            Self::Cursor => Some(CURSOR_COMPATIBILITY),
-            Self::Grok => Some(GROK_COMPATIBILITY),
-            Self::Generic => None,
-        }
-    }
-
-    /// The command that updates this agent's CLI, or `None` when the user names the program.
-    pub fn update_command(self) -> Option<&'static str> {
-        match self {
-            Self::Cursor => Some("cursor-agent update"),
-            Self::Grok => Some("grok update"),
-            Self::Generic => None,
-        }
-    }
-
-    pub fn turn_prefix(self) -> &'static str {
-        self.family_id()
-    }
-
-    /// Whether the agent serves Ganbaru's structured extensions: question and plan requests,
-    /// todo updates, and edit diffs on tool calls.
-    pub fn offers_structured_extensions(self) -> bool {
-        matches!(self, Self::Cursor | Self::Grok)
-    }
-
-    /// Whether the agent streams reasoning as `agent_thought_chunk` from its first turn.
-    pub fn streams_reasoning(self) -> bool {
-        matches!(self, Self::Cursor | Self::Grok)
-    }
-
-    /// Whether the agent takes HTTP MCP servers without advertising `mcpCapabilities.http`.
-    ///
-    /// Cursor and Grok accept the internal HTTP server and no recorded `initialize` shows whether
-    /// they advertise it, so both keep it by flavor; any other agent needs the advertisement.
-    pub fn accepts_http_mcp_by_flavor(self) -> bool {
-        matches!(self, Self::Cursor | Self::Grok)
-    }
-}
-
 pub struct AcpProviderDriver {
     pub(super) configuration: ProviderInstanceConfig,
     pub(super) settings: AcpProviderSettings,
-    pub(super) flavor: AcpProviderFlavor,
+    pub(super) profile: &'static AcpProfile,
     pub(super) live: Option<AcpLiveSession>,
     pub(super) cached_models: Option<ProviderModelCatalog>,
     /// Capabilities earlier sessions of this driver showed, reported when the next one starts.
@@ -242,38 +155,25 @@ impl AcpSessionInput {
 }
 
 impl AcpProviderDriver {
-    pub fn new(configuration: ProviderInstanceConfig) -> ChatResult<Self> {
-        Self::new_for(configuration, AcpProviderFlavor::Cursor)
-    }
-
-    pub fn new_grok(configuration: ProviderInstanceConfig) -> ChatResult<Self> {
-        Self::new_for(configuration, AcpProviderFlavor::Grok)
-    }
-
-    /// A driver for any ACP agent, launched from the instance's executable and arguments.
-    pub fn new_generic(configuration: ProviderInstanceConfig) -> ChatResult<Self> {
-        Self::new_for(configuration, AcpProviderFlavor::Generic)
-    }
-
-    fn new_for(
+    /// A driver for the agent `profile` describes, launched as `configuration` says.
+    pub fn new(
+        profile: &'static AcpProfile,
         configuration: ProviderInstanceConfig,
-        flavor: AcpProviderFlavor,
     ) -> ChatResult<Self> {
-        if configuration.family_id.as_str() != flavor.family_id() {
+        if configuration.family_id.as_str() != profile.family_id {
             return Err(ChatError::validation(
                 "familyId",
                 format!(
                     "{} driver requires the {} provider family",
-                    flavor.display_name(),
-                    flavor.display_name()
+                    profile.display_name, profile.display_name
                 ),
             ));
         }
-        let settings = AcpProviderSettings::parse_for(&configuration, flavor.display_name())?;
+        let settings = AcpProviderSettings::parse_for(&configuration, profile)?;
         Ok(Self {
             configuration,
             settings,
-            flavor,
+            profile,
             live: None,
             cached_models: None,
             observed: ObservedAcpCapabilities::default(),
@@ -287,49 +187,33 @@ impl AcpProviderDriver {
         self.connection_factory = Some(factory);
     }
 
-    pub fn metadata_read() -> ProviderFamilyMetadataRead {
-        Self::metadata_for(AcpProviderFlavor::Cursor)
-    }
-
-    pub fn grok_metadata_read() -> ProviderFamilyMetadataRead {
-        Self::metadata_for(AcpProviderFlavor::Grok)
-    }
-
-    pub fn generic_metadata_read() -> ProviderFamilyMetadataRead {
-        Self::metadata_for(AcpProviderFlavor::Generic)
-    }
-
-    fn metadata_for(flavor: AcpProviderFlavor) -> ProviderFamilyMetadataRead {
+    pub fn metadata_for(profile: &AcpProfile) -> ProviderFamilyMetadataRead {
+        let versions = profile.program.versions.as_ref();
         ProviderFamilyMetadataRead {
-            family_id: ProviderFamilyId::new(flavor.family_id())
+            family_id: ProviderFamilyId::new(profile.family_id)
                 .expect("static ACP provider family ID must be valid"),
-            display_name: flavor.metadata_display_name().to_string(),
+            display_name: profile.display_name.to_string(),
             configuration_schema_version: 1,
             supported_platforms: vec![
                 "linux".to_string(),
                 "windows".to_string(),
                 "macos".to_string(),
             ],
-            minimum_tested_cli_version: flavor
-                .compatibility()
-                .map(|range| range.minimum.to_string()),
-            maximum_tested_cli_version: flavor
-                .compatibility()
-                .map(|range| range.maximum_tested.to_string()),
-            update_command: flavor.update_command().map(str::to_string),
-            install_guide: crate::cli_install::install_guide(flavor.family_id()),
-            default_executable_candidates: match flavor {
-                AcpProviderFlavor::Cursor => {
-                    vec!["cursor-agent".to_string(), "agent".to_string()]
-                }
-                AcpProviderFlavor::Grok => vec!["grok".to_string()],
-                // The user names the agent's program; no command is assumed.
-                AcpProviderFlavor::Generic => Vec::new(),
-            },
+            minimum_tested_cli_version: versions.map(|versions| versions.range.minimum.to_string()),
+            maximum_tested_cli_version: versions
+                .map(|versions| versions.range.maximum_tested.to_string()),
+            update_command: profile.program.update_command.map(str::to_string),
+            install_guide: crate::cli_install::install_guide(profile.family_id),
+            default_executable_candidates: profile
+                .program
+                .executable_candidates
+                .iter()
+                .map(|candidate| (*candidate).to_string())
+                .collect(),
             implementation_status: ProviderImplementationStatus::Available,
             maturity: ProviderMaturity::Beta,
             protocol_name: "acp".to_string(),
-            potential_capabilities: acp_capability_kinds(flavor),
+            potential_capabilities: acp_capability_kinds(profile),
             unavailable_reason: None,
         }
     }
@@ -342,43 +226,27 @@ impl AcpProviderDriver {
         if let Some(factory) = self.connection_factory.as_ref() {
             return factory(workspace);
         }
-        let environment = process_environment_for(&self.configuration, self.flavor.display_name())?;
+        let environment = process_environment_for(&self.configuration, self.profile)?;
         let executable = resolve_executable(&self.configuration.executable, &environment)?;
         // An organizational launch never runs its agent unconfined in its folder, so the
         // version probe runs in a neutral directory.
-        let neutral = if self.flavor != AcpProviderFlavor::Generic
-            && self.configuration.internal_mcp.is_some()
-        {
-            Some(crate::probe_directory::ProbeDirectory::create()?)
+        let about = if let Some(probe) = self.profile.program.probe {
+            let neutral = self
+                .configuration
+                .internal_mcp
+                .is_some()
+                .then(crate::probe_directory::ProbeDirectory::create)
+                .transpose()?;
+            let probe_directory = neutral.as_deref().unwrap_or(workspace);
+            probe(&executable, probe_directory, environment).await?
         } else {
-            None
-        };
-        let probe_directory = neutral.as_deref().unwrap_or(workspace);
-        let about = match self.flavor {
-            AcpProviderFlavor::Cursor => {
-                let about = probe_about(&executable, probe_directory, environment).await?;
-                ensure_supported_version(about.version)?;
-                AcpProviderAbout::from(about)
-            }
-            AcpProviderFlavor::Grok => {
-                let about = probe_grok_about(&executable, probe_directory, environment).await?;
-                ensure_supported_grok_version(&about.version)?;
-                about
-            }
-            // An arbitrary agent has no known version flag, so its version comes from the
-            // `agentInfo` it sends in `initialize`.
-            AcpProviderFlavor::Generic => AcpProviderAbout {
+            AcpProviderAbout {
                 version: String::new(),
                 account_label: None,
                 authenticated: None,
-            },
+            }
         };
-        let process = spawn_acp_connection_process(
-            &self.configuration,
-            &self.settings,
-            self.flavor,
-            workspace,
-        )?;
+        let process = (self.profile.program.spawn)(&self.configuration, &self.settings, workspace)?;
         Ok((AcpRpcConnection::from_process(process)?, about))
     }
 
@@ -398,7 +266,7 @@ impl AcpProviderDriver {
             }
         };
         let result = initialize_provider_session(AcpSessionInitialization {
-            flavor: self.flavor,
+            profile: self.profile,
             auth: self.auth_preference(),
             connection: &connection,
             inbound: &mut inbound,
@@ -443,7 +311,7 @@ impl AcpProviderDriver {
         let (inbound, result) = match connection.take_inbound() {
             Ok(receiver) => (
                 Some(receiver),
-                negotiate_initialize(self.flavor, &connection.client(), true, context).await,
+                negotiate_initialize(self.profile, &connection.client(), true, context).await,
             ),
             Err(error) => (None, Err(error)),
         };
@@ -453,7 +321,7 @@ impl AcpProviderDriver {
         drop(inbound);
         let initialize = result?;
         stop?;
-        if self.flavor == AcpProviderFlavor::Generic {
+        if self.profile.program.probe.is_none() {
             about.version = initialize
                 .agent_info
                 .as_ref()
@@ -472,7 +340,7 @@ impl AcpProviderDriver {
         if self.live.is_some() {
             return Err(ChatError::new(
                 ChatErrorCode::Conflict,
-                format!("{} session is already running", self.flavor.display_name()),
+                format!("{} session is already running", self.profile.display_name),
                 true,
             ));
         }
@@ -481,7 +349,7 @@ impl AcpProviderDriver {
                 ChatErrorCode::Conflict,
                 format!(
                     "{} provider instance does not match the session request",
-                    self.flavor.display_name()
+                    self.profile.display_name
                 ),
                 false,
             ));
@@ -489,7 +357,7 @@ impl AcpProviderDriver {
         let workspace = canonical_verified_workspace(input.workspace())?;
         let cursor = input.resume_cursor()?;
         let confinement = AcpCallbackConfinement::for_session(
-            self.flavor,
+            self.profile,
             self.configuration.internal_mcp.as_ref(),
             &workspace,
         )?;
@@ -497,10 +365,9 @@ impl AcpProviderDriver {
             .as_ref()
             .is_none_or(AcpCallbackConfinement::offers_terminal);
         let (mut connection, about) = self.open_connection(&workspace).await?;
-        let group = acp_continuation_group(
+        let group = (self.profile.program.continuation_group)(
             &self.configuration,
             &self.settings,
-            self.flavor,
             about.account_label.as_deref(),
         )?;
         if input
@@ -514,7 +381,7 @@ impl AcpProviderDriver {
                 ChatErrorCode::Conflict,
                 format!(
                     "{} account context change requires a thread fork",
-                    self.flavor.display_name()
+                    self.profile.display_name
                 ),
                 true,
             ));
@@ -529,7 +396,7 @@ impl AcpProviderDriver {
             }
         };
         let started = match initialize_provider_session(AcpSessionInitialization {
-            flavor: self.flavor,
+            profile: self.profile,
             auth: self.auth_preference(),
             connection: &connection,
             inbound: &mut inbound,
@@ -554,11 +421,11 @@ impl AcpProviderDriver {
                 return Err(error);
             }
         };
-        let local_session_id = new_session_id_for(self.flavor, &self.configuration.instance_id)?;
+        let local_session_id = new_session_id_for(self.profile, &self.configuration.instance_id)?;
         let provider_thread_id = ProviderThreadId::new(started.session_id.clone())
             .map_err(|_| protocol_error("session ID"))?;
         let capabilities = negotiated_capabilities_for(
-            self.flavor,
+            self.profile,
             &started.initialize,
             Some(&started.setup),
             self.observed,
@@ -584,8 +451,8 @@ impl AcpProviderDriver {
             self.configuration.instance_id.clone(),
             input.thread_id().clone(),
             local_session_id.clone(),
-            self.flavor.family_id(),
-            self.flavor.display_name(),
+            self.profile.family_id,
+            self.profile.display_name,
         ));
         let lifecycle = LiveSessionLifecycle::default();
         let terminal_callbacks =
@@ -600,7 +467,7 @@ impl AcpProviderDriver {
             sink: Arc::clone(&sink),
             lifecycle: lifecycle.clone(),
             kill: connection.kill_handle(),
-            flavor: self.flavor,
+            profile: self.profile,
             prompt_completions: Arc::clone(&prompt_completions),
             terminal_callbacks: terminal_callbacks.clone(),
             memory_limit: connection.memory_limit_watch(),
@@ -646,7 +513,7 @@ impl AcpProviderDriver {
                     code: "acp_host_tools_unavailable".to_string(),
                     title: format!(
                         "{} runs without Ganbaru host tools",
-                        self.flavor.display_name()
+                        self.profile.display_name
                     ),
                     detail: Some("The agent did not advertise HTTP MCP servers".to_string()),
                 }),
@@ -656,7 +523,7 @@ impl AcpProviderDriver {
         self.cached_models = Some(ProviderModelCatalog {
             instance_id: self.configuration.instance_id.clone(),
             recommended_model_id: recommended_model_id(
-                self.flavor.native_company(),
+                self.profile.native_company,
                 &started.models,
             ),
             models: started.models,
@@ -696,49 +563,35 @@ impl AcpProviderDriver {
     /// How this instance picks an advertised authentication method.
     pub(super) fn auth_preference(&self) -> AcpAuthPreference<'_> {
         auth_preference(
-            self.flavor,
-            self.grok_uses_api_key(),
+            self.profile,
+            self.uses_api_key(),
             self.settings.auth_method.as_deref(),
         )
     }
 
-    /// Whether this Grok instance authenticates with the xAI API key its configured
-    /// environment supplies, which a credential reference or an inherited entry resolves into
-    /// before the driver starts.
-    pub(super) fn grok_uses_api_key(&self) -> bool {
-        self.flavor == AcpProviderFlavor::Grok
-            && grok_api_key_configured(&self.configuration.environment)
+    /// Whether this instance authenticates with the API key its configured environment
+    /// supplies, which a credential reference or an inherited entry resolves into before the
+    /// driver starts.
+    pub(super) fn uses_api_key(&self) -> bool {
+        self.auth_source() == Some(ProviderAuthSource::ApiKey)
     }
 
-    /// How this instance's sessions authenticate, for the flavors whose source is known.
+    /// How this instance's sessions authenticate, for the families whose source is known.
     pub(super) fn auth_source(&self) -> Option<ProviderAuthSource> {
-        match self.flavor {
-            AcpProviderFlavor::Grok => Some(Self::grok_auth_source(&self.configuration)),
-            AcpProviderFlavor::Cursor | AcpProviderFlavor::Generic => None,
-        }
+        self.profile.auth_source(&self.configuration)
     }
 
     /// The account's plan, known only when sessions bill an API key; the CLIs do not name a
     /// login's plan.
     pub(super) fn account_plan(&self) -> Option<ProviderAccountPlan> {
-        (self.auth_source() == Some(ProviderAuthSource::ApiKey))
-            .then_some(ProviderAccountPlan::ApiKey)
-    }
-
-    /// How a Grok instance authenticates once its configuration is resolved for launch.
-    pub fn grok_auth_source(configuration: &ProviderInstanceConfig) -> ProviderAuthSource {
-        if grok_api_key_configured(&configuration.environment) {
-            ProviderAuthSource::ApiKey
-        } else {
-            ProviderAuthSource::AccountLogin
-        }
+        self.uses_api_key().then_some(ProviderAccountPlan::ApiKey)
     }
 
     pub(super) fn live_mut(
         &mut self,
         session_id: &ProviderSessionId,
     ) -> ChatResult<&mut AcpLiveSession> {
-        let provider_name = self.flavor.display_name();
+        let provider_name = self.profile.display_name;
         let live = self.live.as_mut().ok_or_else(|| {
             ChatError::driver_unavailable(format!("{provider_name} session is not running"))
         })?;
@@ -772,9 +625,9 @@ fn canonical_verified_workspace(input: &VerifiedWorkspaceContext) -> ChatResult<
     })
 }
 
-pub(super) fn potential_capabilities_for(flavor: AcpProviderFlavor) -> ProviderCapabilities {
+pub(super) fn potential_capabilities_for(profile: &AcpProfile) -> ProviderCapabilities {
     ProviderCapabilities {
-        entries: acp_capability_kinds(flavor)
+        entries: acp_capability_kinds(profile)
             .into_iter()
             .map(|capability| ProviderCapabilitySupport {
                 capability,
@@ -786,7 +639,7 @@ pub(super) fn potential_capabilities_for(flavor: AcpProviderFlavor) -> ProviderC
 }
 
 pub(super) fn new_session_id_for(
-    flavor: AcpProviderFlavor,
+    profile: &AcpProfile,
     instance: &ProviderInstanceId,
 ) -> ChatResult<ProviderSessionId> {
     let created = std::time::SystemTime::now()
@@ -795,7 +648,7 @@ pub(super) fn new_session_id_for(
         .as_nanos();
     ProviderSessionId::new(format!(
         "{}-{}-{}-{created}-{}",
-        flavor.family_id(),
+        profile.family_id,
         instance.as_str(),
         std::process::id(),
         NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed)

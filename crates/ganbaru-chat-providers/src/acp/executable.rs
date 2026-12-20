@@ -1,11 +1,7 @@
-//! Executable resolution, environment, launch, and continuation identity of ACP agents.
+//! Executable resolution and process environment of ACP agents.
 
-use super::driver::AcpProviderFlavor;
-use super::families::{cursor, grok};
-use super::protocol::{AcpProviderSettings, protocol_error};
+use super::profile::AcpProfile;
 use crate::models::*;
-use crate::process::{ProviderProcessConfig, spawn_provider_process};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -24,7 +20,7 @@ pub struct AcpProviderAbout {
 
 pub fn process_environment_for(
     configuration: &ProviderInstanceConfig,
-    provider_name: &str,
+    profile: &AcpProfile,
 ) -> ChatResult<BTreeMap<String, String>> {
     let mut environment = BTreeMap::new();
     for name in crate::host_path::BASE_VARIABLE_NAMES {
@@ -42,13 +38,16 @@ pub fn process_environment_for(
         {
             return Err(ChatError::validation(
                 "environment",
-                format!("{provider_name} environment contains a prohibited entry"),
+                format!(
+                    "{} environment contains a prohibited entry",
+                    profile.display_name
+                ),
             ));
         }
         environment.insert(name.clone(), value.clone());
     }
-    if configuration.family_id.as_str() == "grok" {
-        grok::insert_grok_home(configuration, &mut environment)?;
+    if let Some(prepare) = profile.program.prepare_environment {
+        prepare(configuration, &mut environment)?;
     }
     Ok(environment)
 }
@@ -89,83 +88,6 @@ pub fn resolve_executable(
         ));
     }
     Ok(resolved)
-}
-
-pub fn spawn_acp_connection_process(
-    configuration: &ProviderInstanceConfig,
-    settings: &AcpProviderSettings,
-    flavor: AcpProviderFlavor,
-    working_directory: &Path,
-) -> ChatResult<crate::process::ProviderProcessHandle> {
-    match flavor {
-        AcpProviderFlavor::Cursor => {
-            cursor::spawn_connection_process(configuration, settings, working_directory)
-        }
-        AcpProviderFlavor::Grok => {
-            grok::spawn_grok_connection_process(configuration, working_directory)
-        }
-        AcpProviderFlavor::Generic => {
-            let environment = process_environment_for(configuration, flavor.display_name())?;
-            let executable = resolve_executable(&configuration.executable, &environment)?;
-            let arguments = generic_launch_arguments(&configuration.launch_arguments)?;
-            spawn_provider_process(ProviderProcessConfig {
-                executable,
-                arguments,
-                working_directory: working_directory.to_path_buf(),
-                environment,
-                stderr_limit_bytes: ACP_STDERR_LIMIT_BYTES,
-                purpose: crate::process::ProviderProcessPurpose::Session,
-                provider_instance_label: Some(configuration.label.clone()),
-            })
-        }
-    }
-}
-
-/// Passes the configured arguments of a generic ACP agent through unchanged.
-///
-/// The agent speaks ACP on standard input and output as launched, so Ganbaru adds no argument;
-/// only arguments that cannot reach a process are refused.
-pub fn generic_launch_arguments(configured: &[String]) -> ChatResult<Vec<String>> {
-    if configured.iter().any(|argument| argument.contains('\0')) {
-        return Err(ChatError::validation(
-            "launchArguments",
-            "ACP agent launch arguments cannot contain NUL characters",
-        ));
-    }
-    Ok(configured.to_vec())
-}
-
-pub fn acp_continuation_group(
-    configuration: &ProviderInstanceConfig,
-    settings: &AcpProviderSettings,
-    flavor: AcpProviderFlavor,
-    account_identity: Option<&str>,
-) -> ChatResult<ContinuationGroupId> {
-    match flavor {
-        AcpProviderFlavor::Cursor => {
-            cursor::continuation_group(configuration, settings, account_identity)
-        }
-        AcpProviderFlavor::Grok => grok::grok_continuation_group(configuration, account_identity),
-        AcpProviderFlavor::Generic => generic_continuation_group(configuration),
-    }
-}
-
-/// Names the native session store of a generic ACP agent.
-///
-/// A generic agent reports no account, so its sessions are grouped by the configured executable
-/// and launch arguments: another agent, or the same one launched differently, cannot resume them.
-fn generic_continuation_group(
-    configuration: &ProviderInstanceConfig,
-) -> ChatResult<ContinuationGroupId> {
-    let mut digest = Sha256::new();
-    digest.update(b"ganbaru-chat-acp-agent-v1\0");
-    digest.update(configuration.executable.trim().as_bytes());
-    for argument in &configuration.launch_arguments {
-        digest.update(b"\0");
-        digest.update(argument.as_bytes());
-    }
-    ContinuationGroupId::new(format!("acp-agent-{:x}", digest.finalize()))
-        .map_err(|_| protocol_error("continuation identity"))
 }
 
 fn path_has_separator(value: &str) -> bool {

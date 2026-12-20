@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+use crate::acp::families::cursor::{CURSOR_AUTH_METHOD, CURSOR_PROFILE};
 
 #[derive(Clone, Copy)]
 pub struct AcpRequestedConfiguration<'a> {
@@ -8,7 +10,7 @@ pub struct AcpRequestedConfiguration<'a> {
 }
 
 pub struct AcpSessionInitialization<'a> {
-    pub flavor: AcpProviderFlavor,
+    pub profile: &'static AcpProfile,
     pub auth: AcpAuthPreference<'a>,
     pub connection: &'a AcpRpcConnection,
     /// Inbound messages of `connection`, which drain the replay of a loaded session.
@@ -36,8 +38,8 @@ pub async fn initialize_session(
     context: &DriverOperationContext,
 ) -> ChatResult<AcpStartedSession> {
     initialize_provider_session(AcpSessionInitialization {
-        flavor: AcpProviderFlavor::Cursor,
-        auth: AcpAuthPreference::Flavor(CURSOR_AUTH_METHOD),
+        profile: &CURSOR_PROFILE,
+        auth: AcpAuthPreference::Vendor(CURSOR_AUTH_METHOD),
         connection,
         inbound,
         workspace,
@@ -58,7 +60,7 @@ pub async fn initialize_provider_session(
     initialization: AcpSessionInitialization<'_>,
 ) -> ChatResult<AcpStartedSession> {
     let AcpSessionInitialization {
-        flavor,
+        profile,
         auth,
         connection,
         inbound,
@@ -70,15 +72,15 @@ pub async fn initialize_provider_session(
         context,
     } = initialization;
     let client = connection.client();
-    let provider_name = flavor.display_name();
-    let initialize = negotiate_initialize(flavor, &client, offers_terminal, context).await?;
+    let provider_name = profile.display_name;
+    let initialize = negotiate_initialize(profile, &client, offers_terminal, context).await?;
     if let Some(method) = select_auth_method(provider_name, auth, &initialize)? {
         client
             .request("authenticate", json!({ "methodId": method }), context)
             .await
             .map_err(|error| authentication_error(error, "authentication"))?;
     }
-    let accepts_http_mcp = initialize.agent_capabilities.accepts_http_mcp(flavor);
+    let accepts_http_mcp = initialize.agent_capabilities.accepts_http_mcp(profile);
     let host_tools_omitted = internal_mcp.is_some() && !accepts_http_mcp;
     let mcp_servers = acp_mcp_servers(provider_name, accepts_http_mcp, internal_mcp)?;
     let (mut setup, session_id) = if let Some(session_id) = resume_session_id {
@@ -109,21 +111,26 @@ pub async fn initialize_provider_session(
             .ok_or_else(|| protocol_error("new session ID"))?;
         (setup, session_id)
     };
-    if flavor == AcpProviderFlavor::Grok {
-        ensure_grok_model_state(&mut setup);
+    if let Some(complete_setup) = profile.session.complete_setup {
+        complete_setup(&mut setup);
     }
-    apply_provider_configuration(flavor, &client, &session_id, &mut setup, requested, context)
-        .await?;
-    let models = match flavor {
-        AcpProviderFlavor::Cursor => parse_available_models(
+    apply_provider_configuration(
+        profile,
+        &client,
+        &session_id,
+        &mut setup,
+        requested,
+        context,
+    )
+    .await?;
+    let models = match profile.session.models {
+        AcpModels::Extension { method, parse } => parse(
             client
-                .request("cursor/list_available_models", json!({}), context)
+                .request(method, json!({}), context)
                 .await
                 .map_err(|error| error.to_chat_error("model discovery"))?,
         )?,
-        AcpProviderFlavor::Grok => parse_acp_models(&setup)?,
-        // A generic agent may offer no model catalog at all.
-        AcpProviderFlavor::Generic
+        AcpModels::Session { optional: true }
             if setup
                 .models
                 .as_ref()
@@ -131,7 +138,7 @@ pub async fn initialize_provider_session(
         {
             Vec::new()
         }
-        AcpProviderFlavor::Generic => parse_acp_models(&setup)?,
+        AcpModels::Session { .. } => parse_acp_models(&setup)?,
     };
     Ok(AcpStartedSession {
         initialize,
@@ -148,19 +155,19 @@ pub async fn initialize_provider_session(
 /// This is the whole exchange an `initialize`-only probe makes: no authentication, session, or
 /// extension request follows it.
 pub async fn negotiate_initialize(
-    flavor: AcpProviderFlavor,
+    profile: &AcpProfile,
     client: &AcpRpcClient,
     terminal: bool,
     context: &DriverOperationContext,
 ) -> ChatResult<AcpInitializeResponse> {
-    let provider_name = flavor.display_name();
+    let provider_name = profile.display_name;
     let filesystem = FileSystemCapabilities::new()
         .read_text_file(true)
         .write_text_file(true);
     let capabilities = ClientCapabilities::new().fs(filesystem).terminal(terminal);
     // The parameterized model picker is a vendor extension; a generic agent gets the base
     // capabilities only.
-    let capabilities = if flavor.offers_structured_extensions() {
+    let capabilities = if profile.session.structured_extensions {
         capabilities.meta(serde_json::Map::from_iter([(
             "parameterizedModelPicker".to_string(),
             Value::Bool(true),
@@ -196,42 +203,25 @@ pub async fn negotiate_initialize(
 /// How Ganbaru picks one of the agent's `authMethods`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AcpAuthPreference<'a> {
-    /// The method a dedicated flavor always uses.
-    Flavor(&'static str),
+    /// The method a dedicated family always uses.
+    Vendor(&'static str),
     /// The method the user configured for a generic agent, if any.
     Configured(Option<&'a str>),
 }
 
-/// The variable Grok reads its xAI API key from, ahead of the account login in its home.
-pub const GROK_API_KEY_VARIABLE: &str = "XAI_API_KEY";
-
-/// Whether the environment a Grok process starts with carries a non-blank xAI API key.
-///
-/// Only the launched environment counts: the app's own environment reaches the process only
-/// through a configured entry, so a key that is not configured never selects key
-/// authentication. Names match case-insensitively only where the platform does.
-pub fn grok_api_key_configured(environment: &std::collections::BTreeMap<String, String>) -> bool {
-    environment.iter().any(|(name, value)| {
-        let matches = if cfg!(windows) {
-            name.eq_ignore_ascii_case(GROK_API_KEY_VARIABLE)
-        } else {
-            name == GROK_API_KEY_VARIABLE
-        };
-        matches && !value.trim().is_empty()
-    })
-}
-
-/// The authentication preference of a flavor and its instance settings.
-pub fn auth_preference(
-    flavor: AcpProviderFlavor,
-    grok_uses_api_key: bool,
-    configured: Option<&str>,
-) -> AcpAuthPreference<'_> {
-    match flavor {
-        AcpProviderFlavor::Cursor => AcpAuthPreference::Flavor(CURSOR_AUTH_METHOD),
-        AcpProviderFlavor::Grok if grok_uses_api_key => AcpAuthPreference::Flavor("xai.api_key"),
-        AcpProviderFlavor::Grok => AcpAuthPreference::Flavor("cached_token"),
-        AcpProviderFlavor::Generic => AcpAuthPreference::Configured(configured),
+/// The authentication preference of a family and its instance settings.
+pub fn auth_preference<'a>(
+    profile: &AcpProfile,
+    uses_api_key: bool,
+    configured: Option<&'a str>,
+) -> AcpAuthPreference<'a> {
+    match profile.sign_in {
+        AcpSignIn::Configured => AcpAuthPreference::Configured(configured),
+        AcpSignIn::Vendor {
+            api_key: Some(api_key),
+            ..
+        } if uses_api_key => AcpAuthPreference::Vendor(api_key.method),
+        AcpSignIn::Vendor { account_method, .. } => AcpAuthPreference::Vendor(account_method),
     }
 }
 
@@ -248,7 +238,7 @@ pub fn select_auth_method(
         return Ok(None);
     }
     let preferred = match preference {
-        AcpAuthPreference::Flavor(method) => Some(method),
+        AcpAuthPreference::Vendor(method) => Some(method),
         AcpAuthPreference::Configured(method) => method,
     };
     if let Some(method) = preferred.filter(|method| {
@@ -260,7 +250,7 @@ pub fn select_auth_method(
         return Ok(Some(method.to_string()));
     }
     Err(match preference {
-        AcpAuthPreference::Flavor(_) => unsupported_authentication(provider_name),
+        AcpAuthPreference::Vendor(_) => unsupported_authentication(provider_name),
         AcpAuthPreference::Configured(_) => ChatError::new(
             ChatErrorCode::AuthenticationRequired,
             format!(
@@ -314,15 +304,15 @@ pub(super) fn acp_mcp_servers(
 }
 
 pub async fn apply_provider_configuration(
-    flavor: AcpProviderFlavor,
+    profile: &AcpProfile,
     client: &AcpRpcClient,
     session_id: &str,
     setup: &mut AcpSessionSetup,
     requested: AcpRequestedConfiguration<'_>,
     context: &DriverOperationContext,
 ) -> ChatResult<()> {
-    let provider_name = flavor.display_name();
-    if matches!(flavor, AcpProviderFlavor::Grok | AcpProviderFlavor::Generic) {
+    let provider_name = profile.display_name;
+    if let AcpModels::Session { .. } = profile.session.models {
         if !requested.model_options.is_empty() {
             return Err(ChatError::validation(
                 "modelOptions",
@@ -339,14 +329,13 @@ pub async fn apply_provider_configuration(
         )
         .await?;
     }
-    let updates = if flavor == AcpProviderFlavor::Cursor {
-        resolve_configuration_updates(
+    let updates = match profile.session.models {
+        AcpModels::Extension { .. } => resolve_configuration_updates(
             &setup.config_options,
             requested.model_id,
             requested.model_options,
-        )?
-    } else {
-        Vec::new()
+        )?,
+        AcpModels::Session { .. } => Vec::new(),
     };
     let requested_mode = setup
         .modes

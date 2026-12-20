@@ -8,7 +8,7 @@ use super::transcript::{
     ReplayAction, ReplayBindings, ReplayCursor, ReplayMask, Transcript, load_transcript,
     mask_for_provider,
 };
-use crate::acp::AcpProviderFlavor;
+use crate::acp::{AcpProfile, acp_profile};
 use crate::events::CanonicalRuntimeEvent;
 use crate::models::*;
 use crate::{
@@ -147,14 +147,9 @@ impl ReplayProvider {
         }
     }
 
-    /// The ACP driver flavor of an ACP provider.
-    fn acp_flavor(self) -> Option<AcpProviderFlavor> {
-        match self {
-            Self::Cursor => Some(AcpProviderFlavor::Cursor),
-            Self::Grok => Some(AcpProviderFlavor::Grok),
-            Self::Acp => Some(AcpProviderFlavor::Generic),
-            Self::Claude | Self::Codex | Self::OpenCode => None,
-        }
+    /// The profile of an ACP provider.
+    fn acp_profile(self) -> Option<&'static AcpProfile> {
+        acp_profile(self.name())
     }
 
     /// Whether the transcript is served over HTTP and server-sent events instead of stdio.
@@ -202,8 +197,8 @@ impl ReplayProvider {
         setup: &ReplaySetup<'_>,
         connection: ReplayConnection,
     ) -> ChatResult<Box<dyn ProviderDriver>> {
-        match (self, self.acp_flavor()) {
-            (_, Some(flavor)) => crate::acp::replay::replay_driver(flavor, setup, connection),
+        match (self, self.acp_profile()) {
+            (_, Some(profile)) => crate::acp::replay::replay_driver(profile, setup, connection),
             (Self::Claude, _) => crate::claude::replay::replay_driver(setup, connection),
             (Self::Codex, _) => crate::codex::replay::replay_driver(setup, connection),
             _ => Err(unsupported_transport(self)),
@@ -234,9 +229,9 @@ impl ReplayProvider {
         executable: &Path,
         environment: std::collections::BTreeMap<String, String>,
     ) -> ChatResult<Box<dyn ProviderDriver>> {
-        match (self, self.acp_flavor()) {
-            (_, Some(flavor)) => {
-                crate::acp::replay::recording_driver(flavor, setup, executable, environment)
+        match (self, self.acp_profile()) {
+            (_, Some(profile)) => {
+                crate::acp::replay::recording_driver(profile, setup, executable, environment)
             }
             (Self::Claude, _) => {
                 crate::claude::replay::recording_driver(setup, executable, environment)

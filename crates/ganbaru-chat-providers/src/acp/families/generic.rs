@@ -1,0 +1,97 @@
+//! Any other ACP agent, through the base protocol alone.
+
+use crate::acp::executable::{ACP_STDERR_LIMIT_BYTES, process_environment_for, resolve_executable};
+use crate::acp::profile::*;
+use crate::acp::protocol::{AcpProviderSettings, protocol_error};
+use crate::models::*;
+use crate::process::{ProviderProcessConfig, ProviderProcessHandle, spawn_provider_process};
+use ganbaru_chat_contracts::model_recommendation::NativeCompany;
+use ganbaru_chat_contracts::provider_names::ACP_DISPLAY_NAME;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+/// An agent the person points at, with no vendor extension, default executable, or version
+/// range. It may load any known configuration and documents none, so every path is covered.
+pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
+    family_id: "acp",
+    display_name: ACP_DISPLAY_NAME,
+    native_company: NativeCompany::None,
+    program: AcpProgram {
+        executable_candidates: &[],
+        versions: None,
+        probe: None,
+        update_command: None,
+        prepare_environment: None,
+        accepts_api_endpoint: false,
+        spawn: spawn_generic_connection_process,
+        continuation_group: generic_continuation_group,
+    },
+    sign_in: AcpSignIn::Configured,
+    session: AcpSessionTraits {
+        models: AcpModels::Session { optional: true },
+        complete_setup: None,
+        assumes_http_mcp: false,
+        streams_reasoning: false,
+        structured_extensions: false,
+        reports_prompt_completion: false,
+        mentions: AcpMentions::ResourceLinks,
+        notifications: &[],
+        requests: &[],
+    },
+    project_paths: ProviderConfigurationPath::ALL,
+    confinement: None,
+};
+
+/// Starts the agent as configured, unconfined: a generic agent holds no folder boundary.
+fn spawn_generic_connection_process(
+    configuration: &ProviderInstanceConfig,
+    _settings: &AcpProviderSettings,
+    working_directory: &Path,
+) -> ChatResult<ProviderProcessHandle> {
+    let environment = process_environment_for(configuration, &GENERIC_PROFILE)?;
+    let executable = resolve_executable(&configuration.executable, &environment)?;
+    let arguments = generic_launch_arguments(&configuration.launch_arguments)?;
+    spawn_provider_process(ProviderProcessConfig {
+        executable,
+        arguments,
+        working_directory: working_directory.to_path_buf(),
+        environment,
+        stderr_limit_bytes: ACP_STDERR_LIMIT_BYTES,
+        purpose: crate::process::ProviderProcessPurpose::Session,
+        provider_instance_label: Some(configuration.label.clone()),
+    })
+}
+
+/// Passes the configured arguments of a generic ACP agent through unchanged.
+///
+/// The agent speaks ACP on standard input and output as launched, so Ganbaru adds no argument;
+/// only arguments that cannot reach a process are refused.
+pub fn generic_launch_arguments(configured: &[String]) -> ChatResult<Vec<String>> {
+    if configured.iter().any(|argument| argument.contains('\0')) {
+        return Err(ChatError::validation(
+            "launchArguments",
+            "ACP agent launch arguments cannot contain NUL characters",
+        ));
+    }
+    Ok(configured.to_vec())
+}
+
+/// Names the native session store of a generic ACP agent.
+///
+/// A generic agent reports no account, so its sessions are grouped by the configured executable
+/// and launch arguments: another agent, or the same one launched differently, cannot resume them.
+fn generic_continuation_group(
+    configuration: &ProviderInstanceConfig,
+    _settings: &AcpProviderSettings,
+    _account_identity: Option<&str>,
+) -> ChatResult<ContinuationGroupId> {
+    let mut digest = Sha256::new();
+    digest.update(b"ganbaru-chat-acp-agent-v1\0");
+    digest.update(configuration.executable.trim().as_bytes());
+    for argument in &configuration.launch_arguments {
+        digest.update(b"\0");
+        digest.update(argument.as_bytes());
+    }
+    ContinuationGroupId::new(format!("acp-agent-{:x}", digest.finalize()))
+        .map_err(|_| protocol_error("continuation identity"))
+}

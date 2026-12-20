@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 mod tests;
 
 /// Agent provider named in confinement refusals.
-const PROVIDER: &str = "Cursor";
+pub(in crate::acp) const PROVIDER: &str = "Cursor";
 /// Oldest Cursor build whose confined launch was verified: its runtime layout, environment,
 /// and configuration folder match what this module grants.
 pub(in crate::acp) const MINIMUM_CONFINED_CURSOR_VERSION: CursorVersion =

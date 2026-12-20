@@ -4,8 +4,11 @@ use crate::models::{
     ProviderMaturity, ProviderVersionAdmission,
 };
 use crate::{
-    ProviderDriver, ProviderDriverFactory, UnsupportedProviderDriver, acp::AcpProviderDriver,
-    claude::ClaudeProviderDriver, codex::CodexProviderDriver, opencode::OpenCodeProviderDriver,
+    ProviderDriver, ProviderDriverFactory, UnsupportedProviderDriver,
+    acp::{AcpProviderDriver, acp_profile},
+    claude::ClaudeProviderDriver,
+    codex::CodexProviderDriver,
+    opencode::OpenCodeProviderDriver,
 };
 use serde_json::json;
 
@@ -231,11 +234,10 @@ impl ProviderDriverRegistry {
             .map(|metadata| match metadata.family_id {
                 "codex" => CodexProviderDriver::metadata_read(),
                 "claude" => ClaudeProviderDriver::metadata_read(),
-                "cursor" => AcpProviderDriver::metadata_read(),
-                "grok" => AcpProviderDriver::grok_metadata_read(),
-                "acp" => AcpProviderDriver::generic_metadata_read(),
                 "opencode" => OpenCodeProviderDriver::metadata_read(),
-                _ => metadata.to_read(),
+                family_id => acp_profile(family_id)
+                    .map(AcpProviderDriver::metadata_for)
+                    .unwrap_or_else(|| metadata.to_read()),
             })
             .collect()
     }
@@ -248,11 +250,10 @@ impl ProviderDriverRegistry {
             .map(|metadata| match metadata.family_id {
                 "codex" => CodexProviderDriver::metadata_read(),
                 "claude" => ClaudeProviderDriver::metadata_read(),
-                "cursor" => AcpProviderDriver::metadata_read(),
-                "grok" => AcpProviderDriver::grok_metadata_read(),
-                "acp" => AcpProviderDriver::generic_metadata_read(),
                 "opencode" => OpenCodeProviderDriver::metadata_read(),
-                _ => metadata.to_read(),
+                family_id => acp_profile(family_id)
+                    .map(AcpProviderDriver::metadata_for)
+                    .unwrap_or_else(|| metadata.to_read()),
             })
             .unwrap_or_else(|| unsupported_metadata(family_id))
     }
@@ -260,8 +261,7 @@ impl ProviderDriverRegistry {
     /// How sessions of a configuration resolved for launch authenticate, for the families
     /// whose source the driver can tell; `None` for the others.
     pub fn auth_source(self, configuration: &ProviderInstanceConfig) -> Option<ProviderAuthSource> {
-        (configuration.family_id.as_str() == "grok")
-            .then(|| AcpProviderDriver::grok_auth_source(configuration))
+        acp_profile(configuration.family_id.as_str())?.auth_source(configuration)
     }
 }
 
@@ -278,16 +278,8 @@ impl ProviderDriverFactory for ProviderDriverRegistry {
             return ClaudeProviderDriver::new(configuration)
                 .map(|driver| Box::new(driver) as Box<dyn ProviderDriver>);
         }
-        if configuration.family_id.as_str() == "cursor" {
-            return AcpProviderDriver::new(configuration)
-                .map(|driver| Box::new(driver) as Box<dyn ProviderDriver>);
-        }
-        if configuration.family_id.as_str() == "grok" {
-            return AcpProviderDriver::new_grok(configuration)
-                .map(|driver| Box::new(driver) as Box<dyn ProviderDriver>);
-        }
-        if configuration.family_id.as_str() == "acp" {
-            return AcpProviderDriver::new_generic(configuration)
+        if let Some(profile) = acp_profile(configuration.family_id.as_str()) {
+            return AcpProviderDriver::new(profile, configuration)
                 .map(|driver| Box::new(driver) as Box<dyn ProviderDriver>);
         }
         if configuration.family_id.as_str() == "opencode" {

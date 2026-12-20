@@ -1,4 +1,7 @@
-use super::super::driver::AcpProviderFlavor;
+use super::super::families::cursor::CURSOR_PROFILE;
+use super::super::families::generic::GENERIC_PROFILE;
+use super::super::families::grok::GROK_PROFILE;
+use super::super::profile::AcpProfile;
 use super::*;
 use std::sync::OnceLock;
 
@@ -73,12 +76,12 @@ fn direct_threads_hold_no_folder_access_and_unscoped_authority_is_refused() {
 }
 
 fn session(
-    flavor: AcpProviderFlavor,
+    profile: &AcpProfile,
     scope: Option<ProviderOrganizationalScope>,
     workspace: &Path,
     helper: Option<&'static SandboxHelper>,
 ) -> ChatResult<Option<AcpCallbackConfinement>> {
-    AcpCallbackConfinement::with_helper(flavor, Some(&internal_mcp(scope)), workspace, helper)
+    AcpCallbackConfinement::with_helper(profile, Some(&internal_mcp(scope)), workspace, helper)
 }
 
 fn refusal_code(error: ChatError) -> String {
@@ -96,18 +99,13 @@ fn unconfined_sessions_keep_the_plain_workspace_boundary() {
     let workspace = crate::probe_directory::ProbeDirectory::create().unwrap();
     let commands = Some(folder(ProviderFolderCapability::Execute));
     assert!(
-        session(
-            AcpProviderFlavor::Generic,
-            commands,
-            &workspace,
-            Some(helper())
-        )
-        .unwrap()
-        .is_none()
+        session(&GENERIC_PROFILE, commands, &workspace, Some(helper()))
+            .unwrap()
+            .is_none()
     );
     assert!(
         session(
-            AcpProviderFlavor::Cursor,
+            &CURSOR_PROFILE,
             Some(ProviderOrganizationalScope::Conversation),
             &workspace,
             None
@@ -116,18 +114,13 @@ fn unconfined_sessions_keep_the_plain_workspace_boundary() {
         .is_none()
     );
     assert!(
-        AcpCallbackConfinement::with_helper(
-            AcpProviderFlavor::Grok,
-            None,
-            &workspace,
-            Some(helper())
-        )
-        .unwrap()
-        .is_none()
+        AcpCallbackConfinement::with_helper(&GROK_PROFILE, None, &workspace, Some(helper()))
+            .unwrap()
+            .is_none()
     );
     assert!(
         session(
-            AcpProviderFlavor::Grok,
+            &GROK_PROFILE,
             Some(ProviderOrganizationalScope::Conversation),
             &workspace,
             None
@@ -135,7 +128,7 @@ fn unconfined_sessions_keep_the_plain_workspace_boundary() {
         .unwrap()
         .is_none()
     );
-    let Err(error) = session(AcpProviderFlavor::Grok, commands, &workspace, None) else {
+    let Err(error) = session(&GROK_PROFILE, commands, &workspace, None) else {
         panic!("a folder session started without the sandbox");
     };
     assert_eq!(error.code, ChatErrorCode::Permission);
@@ -145,7 +138,7 @@ fn unconfined_sessions_keep_the_plain_workspace_boundary() {
 fn read_and_edit_sessions_never_offer_or_run_commands() {
     let workspace = crate::probe_directory::ProbeDirectory::create().unwrap();
     let conversation = session(
-        AcpProviderFlavor::Grok,
+        &GROK_PROFILE,
         Some(ProviderOrganizationalScope::Conversation),
         &workspace,
         Some(helper()),
@@ -153,7 +146,7 @@ fn read_and_edit_sessions_never_offer_or_run_commands() {
     .unwrap()
     .unwrap();
     let read = session(
-        AcpProviderFlavor::Grok,
+        &GROK_PROFILE,
         Some(folder(ProviderFolderCapability::Read)),
         &workspace,
         Some(helper()),
@@ -161,7 +154,7 @@ fn read_and_edit_sessions_never_offer_or_run_commands() {
     .unwrap()
     .unwrap();
     let edit = session(
-        AcpProviderFlavor::Grok,
+        &GROK_PROFILE,
         Some(folder(ProviderFolderCapability::Edit)),
         &workspace,
         Some(helper()),
@@ -191,7 +184,7 @@ async fn a_changed_git_folder_ends_the_session_and_refuses_later_commands() {
     std::fs::create_dir_all(workspace.join(".git/hooks")).unwrap();
     std::fs::write(workspace.join(".git/config"), "[core]\n").unwrap();
     let confinement = session(
-        AcpProviderFlavor::Grok,
+        &GROK_PROFILE,
         Some(folder(ProviderFolderCapability::Execute)),
         &workspace,
         Some(helper()),
@@ -229,7 +222,7 @@ fn cursor_sessions_never_run_commands_and_need_the_helper_for_a_folder() {
     let workspace = crate::probe_directory::ProbeDirectory::create().unwrap();
     for helper in [None, Some(helper())] {
         let Err(error) = session(
-            AcpProviderFlavor::Cursor,
+            &CURSOR_PROFILE,
             Some(folder(ProviderFolderCapability::Execute)),
             &workspace,
             helper,
@@ -242,12 +235,8 @@ fn cursor_sessions_never_run_commands_and_need_the_helper_for_a_folder() {
         ProviderFolderCapability::Read,
         ProviderFolderCapability::Edit,
     ] {
-        let Err(error) = session(
-            AcpProviderFlavor::Cursor,
-            Some(folder(capability)),
-            &workspace,
-            None,
-        ) else {
+        let Err(error) = session(&CURSOR_PROFILE, Some(folder(capability)), &workspace, None)
+        else {
             panic!("a Cursor folder session started without the sandbox");
         };
         assert_eq!(error.code, ChatErrorCode::Permission);
@@ -260,7 +249,7 @@ async fn a_cursor_edit_session_watches_its_direct_writes_to_folder_configuration
     std::fs::create_dir_all(workspace.join(".git/hooks")).unwrap();
     std::fs::create_dir_all(workspace.join(".cursor")).unwrap();
     let read = session(
-        AcpProviderFlavor::Cursor,
+        &CURSOR_PROFILE,
         Some(folder(ProviderFolderCapability::Read)),
         &workspace,
         Some(helper()),
@@ -270,7 +259,7 @@ async fn a_cursor_edit_session_watches_its_direct_writes_to_folder_configuration
     assert!(!read.watches_direct_writes());
     assert!(!read.offers_terminal());
     let edit = session(
-        AcpProviderFlavor::Cursor,
+        &CURSOR_PROFILE,
         Some(folder(ProviderFolderCapability::Edit)),
         &workspace,
         Some(helper()),

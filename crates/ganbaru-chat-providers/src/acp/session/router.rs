@@ -59,7 +59,7 @@ async fn route_inbound(mut resources: AcpRouterResources) {
             });
         leading.extend(warning);
     }
-    let provider_name = resources.flavor.display_name();
+    let provider_name = resources.profile.display_name;
     fail_session(
         &resources,
         ChatError::new(
@@ -162,12 +162,8 @@ async fn handle_notification(
     method: &str,
     params: Value,
 ) -> ChatResult<()> {
-    if resources.flavor == AcpProviderFlavor::Grok
-        && matches!(
-            method,
-            "x.ai/session/prompt_complete" | "_x.ai/session/prompt_complete"
-        )
-    {
+    let extension = resources.profile.notification(method);
+    if extension == Some(AcpNotificationExtension::PromptComplete) {
         return handle_grok_prompt_completion(resources, params);
     }
     if method == "session/update" && finishes_tool_call(&params) {
@@ -176,11 +172,11 @@ async fn handle_notification(
     }
     let events = {
         let mut state = resources.route.lock().map_err(|_| driver_state_error())?;
-        match method {
-            "session/update" => resources
+        match (method, extension) {
+            ("session/update", _) => resources
                 .normalizer
                 .normalize_session_update(&mut state, params)?,
-            "cursor/update_todos" if resources.flavor.offers_structured_extensions() => {
+            (_, Some(AcpNotificationExtension::Todos)) => {
                 vec![resources.normalizer.normalize_todos(&state, &params)?]
             }
             _ => vec![resources.normalizer.external_event(
@@ -191,7 +187,7 @@ async fn handle_notification(
                     source_type: format!("acp/notification/{method}"),
                     summary: format!(
                         "{} emitted an unsupported ACP notification",
-                        resources.flavor.display_name()
+                        resources.profile.display_name
                     ),
                     safe_payload: Some(safe_shape(&params)),
                 }),
@@ -286,53 +282,65 @@ async fn handle_request(
         "terminal/wait_for_exit" => handle_terminal_wait(resources, rpc_id, params).await,
         "terminal/kill" => handle_terminal_kill(resources, rpc_id, params).await,
         "terminal/release" => handle_terminal_release(resources, rpc_id, params).await,
-        "cursor/ask_question" if resources.flavor.offers_structured_extensions() => {
-            handle_question(resources, rpc_id, params).await
-        }
-        "x.ai/ask_user_question" | "_x.ai/ask_user_question"
-            if resources.flavor == AcpProviderFlavor::Grok =>
-        {
-            handle_xai_question(resources, rpc_id, params).await
-        }
-        "cursor/create_plan" if resources.flavor.offers_structured_extensions() => {
-            let event = {
-                let state = resources.route.lock().map_err(|_| driver_state_error())?;
-                resources
-                    .normalizer
-                    .normalize_create_plan(&state, &params)?
-            };
-            resources.sink.emit(event).await?;
-            resources
-                .client
-                .respond(rpc_id, json!({ "accepted": true }))
-                .await
-                .map_err(|error| error.to_chat_error("plan response"))
-        }
-        _ => {
-            let event = {
-                let state = resources.route.lock().map_err(|_| driver_state_error())?;
-                resources.normalizer.external_event(
-                    &state,
-                    method,
-                    None,
-                    CanonicalEvent::Unknown(UnknownEvent {
-                        source_type: format!("acp/request/{method}"),
-                        summary: format!(
-                            "{} requested an unsupported ACP extension",
-                            resources.flavor.display_name()
-                        ),
-                        safe_payload: Some(safe_shape(&params)),
-                    }),
-                )?
-            };
-            resources.sink.emit(event).await?;
-            resources
-                .client
-                .respond_error(rpc_id, -32601, "Method not supported by Ganbaru")
-                .await
-                .map_err(|error| error.to_chat_error("extension rejection"))
-        }
+        _ => match resources.profile.request(method) {
+            Some(AcpRequestExtension::Question) => handle_question(resources, rpc_id, params).await,
+            Some(AcpRequestExtension::QuestionForm) => {
+                handle_xai_question(resources, rpc_id, params).await
+            }
+            Some(AcpRequestExtension::Plan) => handle_plan(resources, rpc_id, params).await,
+            None => reject_request(resources, rpc_id, method, params).await,
+        },
     }
+}
+
+async fn handle_plan(
+    resources: &AcpRouterResources,
+    rpc_id: Value,
+    params: Value,
+) -> ChatResult<()> {
+    let event = {
+        let state = resources.route.lock().map_err(|_| driver_state_error())?;
+        resources
+            .normalizer
+            .normalize_create_plan(&state, &params)?
+    };
+    resources.sink.emit(event).await?;
+    resources
+        .client
+        .respond(rpc_id, json!({ "accepted": true }))
+        .await
+        .map_err(|error| error.to_chat_error("plan response"))
+}
+
+/// Answers a request of an extension the profile does not name.
+async fn reject_request(
+    resources: &AcpRouterResources,
+    rpc_id: Value,
+    method: &str,
+    params: Value,
+) -> ChatResult<()> {
+    let event = {
+        let state = resources.route.lock().map_err(|_| driver_state_error())?;
+        resources.normalizer.external_event(
+            &state,
+            method,
+            None,
+            CanonicalEvent::Unknown(UnknownEvent {
+                source_type: format!("acp/request/{method}"),
+                summary: format!(
+                    "{} requested an unsupported ACP extension",
+                    resources.profile.display_name
+                ),
+                safe_payload: Some(safe_shape(&params)),
+            }),
+        )?
+    };
+    resources.sink.emit(event).await?;
+    resources
+        .client
+        .respond_error(rpc_id, -32601, "Method not supported by Ganbaru")
+        .await
+        .map_err(|error| error.to_chat_error("extension rejection"))
 }
 
 async fn handle_xai_question(

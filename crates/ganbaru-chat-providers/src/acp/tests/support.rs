@@ -229,7 +229,7 @@ pub enum FixtureScenario {
     /// Every `session/prompt` reports usage with a cost and ends its turn at once.
     CompletePrompts,
     /// A plain ACP agent: no vendor metadata or models, and a prompt that also sends Cursor
-    /// extension calls the generic flavor must refuse.
+    /// extension calls the generic profile must refuse.
     GenericAgent,
     /// A plain ACP agent that advertises the `GENERIC_AUTH_METHODS` for `authenticate`.
     /// A plain ACP agent whose sessions advertise the `GENERIC_MODELS` catalog.

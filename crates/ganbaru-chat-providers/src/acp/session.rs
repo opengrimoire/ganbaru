@@ -1,11 +1,10 @@
 //! ACP session startup, configuration, and inbound request routing.
 
 use super::confinement::AcpCallbackConfinement;
-use super::driver::AcpProviderFlavor;
-use super::families::cursor::*;
 use super::families::grok::*;
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
+use super::profile::*;
 use super::protocol::*;
 use super::transport::{AcpInboundMessage, AcpRpcClient, AcpRpcConnection, AcpRpcFailure};
 use crate::events::*;
@@ -53,8 +52,8 @@ use callbacks::{
 use callbacks::{callback_permission_error, require_acp_session};
 pub use configuration::{
     AcpAuthPreference, AcpRequestedConfiguration, AcpSessionInitialization,
-    apply_provider_configuration, auth_preference, grok_api_key_configured,
-    initialize_provider_session, negotiate_initialize, select_auth_method,
+    apply_provider_configuration, auth_preference, initialize_provider_session,
+    negotiate_initialize, select_auth_method,
 };
 #[cfg(test)]
 pub use configuration::{initialize_session, require_session_loading};
@@ -101,7 +100,7 @@ pub struct AcpRouterResources {
     pub lifecycle: LiveSessionLifecycle,
     /// Stops the provider process when the session fails.
     pub kill: ConnectionKill,
-    pub flavor: AcpProviderFlavor,
+    pub profile: &'static AcpProfile,
     pub prompt_completions: PendingPromptCompletions,
     pub terminal_callbacks: AcpTerminalCallbacks,
     /// Tells whether the resource scope's memory ceiling stopped the provider; `None` when unscoped.
@@ -113,7 +112,7 @@ pub struct AcpTerminalCallbacks {
     workspace: PathBuf,
     session_id: String,
     terminals: Arc<Mutex<HashMap<String, AcpTerminal>>>,
-    /// Folder access, terminal sandbox, and metadata guard of a confined Grok or Cursor session;
+    /// Folder access, terminal sandbox, and metadata guard of a confined session;
     /// `None` keeps the plain workspace boundary.
     confinement: Option<Arc<AcpCallbackConfinement>>,
 }
@@ -156,7 +155,7 @@ impl AcpTerminalCallbacks {
         }
     }
 
-    /// Applies the folder access and confinement of a confined Grok or Cursor session.
+    /// Applies the folder access and confinement of a confined session.
     pub(super) fn with_confinement(mut self, confinement: Option<AcpCallbackConfinement>) -> Self {
         self.confinement = confinement.map(Arc::new);
         self

@@ -1,8 +1,8 @@
 //! ACP provider tests.
 
-use super::driver::{AcpProviderDriver, AcpProviderFlavor};
+use super::driver::AcpProviderDriver;
 use super::executable::*;
-use super::families::{cursor::*, grok::*};
+use super::families::{cursor::*, generic::GENERIC_PROFILE, grok::*};
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::protocol::*;
@@ -63,7 +63,7 @@ fn compatibility_matrix_pins_the_native_acp_boundary() {
     assert!(matrix.required_cases.cancellation);
     assert!(matrix.required_cases.unknown_blocks);
 
-    let metadata = AcpProviderDriver::metadata_read();
+    let metadata = AcpProviderDriver::metadata_for(&CURSOR_PROFILE);
     assert_eq!(
         metadata.implementation_status,
         ProviderImplementationStatus::Available
@@ -207,21 +207,21 @@ fn endpoint_and_continuation_validation_bind_server_home_and_account() {
     assert!(
         AcpProviderSettings::parse_for(
             &configuration(home.path(), Some("http://localhost:3000")),
-            "Cursor"
+            &CURSOR_PROFILE
         )
         .is_ok()
     );
     assert!(
         AcpProviderSettings::parse_for(
             &configuration(home.path(), Some("http://localhost.evil.test")),
-            "Cursor"
+            &CURSOR_PROFILE
         )
         .is_err()
     );
     assert!(
         AcpProviderSettings::parse_for(
             &configuration(home.path(), Some("https://user:secret@cursor.example.test")),
-            "Cursor"
+            &CURSOR_PROFILE
         )
         .is_err()
     );
@@ -247,7 +247,7 @@ fn grok_process_environment_uses_the_configured_provider_home() {
     let home = TestDirectory::new("grok-home");
     let mut provider = configuration(home.path(), None);
     provider.family_id = ProviderFamilyId::new("grok").unwrap();
-    let environment = process_environment_for(&provider, "Grok").unwrap();
+    let environment = process_environment_for(&provider, &GROK_PROFILE).unwrap();
     assert_eq!(
         environment.get("GROK_HOME").map(String::as_str),
         Some(home.path().to_string_lossy().as_ref())
@@ -263,30 +263,18 @@ fn a_private_grok_home_replaces_the_configured_home() {
     let mut provider = configuration(home.path(), None);
     provider.family_id = ProviderFamilyId::new("grok").unwrap();
     let settings = AcpProviderSettings::default();
-    let configured_group = acp_continuation_group(
-        &provider,
-        &settings,
-        super::driver::AcpProviderFlavor::Grok,
-        None,
-    )
-    .unwrap();
+    let configured_group = grok_continuation_group(&provider, &settings, None).unwrap();
     provider.private_home = Some(private.path().to_string_lossy().into_owned());
-    let environment = process_environment_for(&provider, "Grok").unwrap();
+    let environment = process_environment_for(&provider, &GROK_PROFILE).unwrap();
     assert_eq!(
         environment.get("GROK_HOME").map(String::as_str),
         Some(private.path().to_string_lossy().as_ref())
     );
-    let private_group = acp_continuation_group(
-        &provider,
-        &settings,
-        super::driver::AcpProviderFlavor::Grok,
-        None,
-    )
-    .unwrap();
+    let private_group = grok_continuation_group(&provider, &settings, None).unwrap();
     assert_ne!(configured_group, private_group);
 
     provider.private_home = Some("relative/home".to_string());
-    assert!(process_environment_for(&provider, "Grok").is_err());
+    assert!(process_environment_for(&provider, &GROK_PROFILE).is_err());
 }
 
 /// A configured xAI key, resolved from a credential reference before launch, reaches the
@@ -298,15 +286,15 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     let mut provider = configuration(home.path(), None);
     provider.family_id = ProviderFamilyId::new("grok").unwrap();
 
-    let login = AcpProviderDriver::new_grok(provider.clone()).unwrap();
-    assert!(!login.grok_uses_api_key());
+    let login = AcpProviderDriver::new(&GROK_PROFILE, provider.clone()).unwrap();
+    assert!(!login.uses_api_key());
     assert_eq!(login.auth_source(), Some(ProviderAuthSource::AccountLogin));
     assert_eq!(
         login.auth_preference(),
-        AcpAuthPreference::Flavor("cached_token")
+        AcpAuthPreference::Vendor("cached_token")
     );
     assert!(
-        !process_environment_for(&provider, "Grok")
+        !process_environment_for(&provider, &GROK_PROFILE)
             .unwrap()
             .contains_key("XAI_API_KEY")
     );
@@ -315,32 +303,32 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     blank
         .environment
         .insert("XAI_API_KEY".to_string(), "  ".to_string());
-    let blank = AcpProviderDriver::new_grok(blank).unwrap();
+    let blank = AcpProviderDriver::new(&GROK_PROFILE, blank).unwrap();
     assert_eq!(blank.auth_source(), Some(ProviderAuthSource::AccountLogin));
 
     let mut keyed = provider;
     keyed
         .environment
         .insert("XAI_API_KEY".to_string(), "xai-fixture-key".to_string());
-    let environment = process_environment_for(&keyed, "Grok").unwrap();
+    let environment = process_environment_for(&keyed, &GROK_PROFILE).unwrap();
     assert_eq!(
         environment.get("XAI_API_KEY").map(String::as_str),
         Some("xai-fixture-key")
     );
-    let keyed = AcpProviderDriver::new_grok(keyed).unwrap();
-    assert!(keyed.grok_uses_api_key());
+    let keyed = AcpProviderDriver::new(&GROK_PROFILE, keyed).unwrap();
+    assert!(keyed.uses_api_key());
     assert_eq!(keyed.auth_source(), Some(ProviderAuthSource::ApiKey));
     assert_eq!(
         keyed.auth_preference(),
-        AcpAuthPreference::Flavor("xai.api_key")
+        AcpAuthPreference::Vendor("xai.api_key")
     );
 
     let mut cursor = configuration(home.path(), None);
     cursor
         .environment
         .insert("XAI_API_KEY".to_string(), "xai-fixture-key".to_string());
-    let cursor = AcpProviderDriver::new(cursor).unwrap();
-    assert!(!cursor.grok_uses_api_key());
+    let cursor = AcpProviderDriver::new(&CURSOR_PROFILE, cursor).unwrap();
+    assert!(!cursor.uses_api_key());
     assert_eq!(cursor.auth_source(), None);
 }
 
@@ -349,21 +337,12 @@ fn grok_api_key_detection_needs_the_exact_variable_with_a_value() {
     use std::collections::BTreeMap;
     let environment =
         |name: &str, value: &str| BTreeMap::from([(name.to_string(), value.to_string())]);
-    assert!(super::session::grok_api_key_configured(&environment(
-        "XAI_API_KEY",
-        "key"
-    )));
-    assert!(!super::session::grok_api_key_configured(&environment(
-        "XAI_API_KEY",
-        " \t"
-    )));
-    assert!(!super::session::grok_api_key_configured(&environment(
-        "GROK_API_KEY",
-        "key"
-    )));
-    assert!(!super::session::grok_api_key_configured(&BTreeMap::new()));
+    assert!(GROK_API_KEY.is_configured(&environment("XAI_API_KEY", "key")));
+    assert!(!GROK_API_KEY.is_configured(&environment("XAI_API_KEY", " \t")));
+    assert!(!GROK_API_KEY.is_configured(&environment("GROK_API_KEY", "key")));
+    assert!(!GROK_API_KEY.is_configured(&BTreeMap::new()));
     assert_eq!(
-        super::session::grok_api_key_configured(&environment("xai_api_key", "key")),
+        GROK_API_KEY.is_configured(&environment("xai_api_key", "key")),
         cfg!(windows)
     );
 }
@@ -377,7 +356,7 @@ fn negotiated_capabilities_and_model_traits_are_truthful() {
     )
     .unwrap();
     let capabilities = negotiated_capabilities_for(
-        AcpProviderFlavor::Cursor,
+        &CURSOR_PROFILE,
         &initialize,
         Some(&setup),
         ObservedAcpCapabilities::default(),
@@ -406,7 +385,7 @@ fn negotiated_capabilities_and_model_traits_are_truthful() {
     assert_eq!(keys, ["reasoning", "contextWindow", "fastMode", "thinking"]);
 
     let disabled = negotiated_capabilities_for(
-        AcpProviderFlavor::Cursor,
+        &CURSOR_PROFILE,
         &parse_initialize(json!({
             "protocolVersion": 1,
             "agentCapabilities": {
@@ -448,9 +427,9 @@ fn minimal_initialize(agent_capabilities: Value) -> AcpInitializeResponse {
 fn every_acp_capability_has_a_source() {
     let initialize = minimal_initialize(json!({}));
     let setup = parse_session_setup(json!({ "sessionId": "minimal" }), true).unwrap();
-    for flavor in [AcpProviderFlavor::Cursor, AcpProviderFlavor::Grok] {
+    for profile in [&CURSOR_PROFILE, &GROK_PROFILE] {
         let capabilities = negotiated_capabilities_for(
-            flavor,
+            profile,
             &initialize,
             Some(&setup),
             ObservedAcpCapabilities::default(),
@@ -465,7 +444,8 @@ fn every_acp_capability_has_a_source() {
         ] {
             assert!(
                 capabilities.supports(capability),
-                "{flavor:?} {capability:?}"
+                "{} {capability:?}",
+                profile.display_name
             );
         }
         for capability in [
@@ -477,7 +457,8 @@ fn every_acp_capability_has_a_source() {
         ] {
             assert!(
                 !capabilities.supports(capability),
-                "{flavor:?} {capability:?}"
+                "{} {capability:?}",
+                profile.display_name
             );
         }
         assert!(
@@ -501,12 +482,8 @@ fn observed_capabilities_turn_on_at_the_next_session_start() {
     });
     observed.merge(ObservedAcpCapabilities::default());
     assert!(observed.slash_commands);
-    let capabilities = negotiated_capabilities_for(
-        AcpProviderFlavor::Cursor,
-        &initialize,
-        Some(&setup),
-        observed,
-    );
+    let capabilities =
+        negotiated_capabilities_for(&CURSOR_PROFILE, &initialize, Some(&setup), observed);
     assert!(capabilities.supports(ProviderCapability::SlashCommands));
 }
 
@@ -729,10 +706,10 @@ fn mcp_capabilities_parse_tolerantly() {
 }
 
 #[test]
-fn cursor_and_grok_keep_http_mcp_by_flavor() {
+fn cursor_and_grok_keep_http_mcp_by_profile() {
     let silent = minimal_initialize(json!({}));
-    for flavor in [AcpProviderFlavor::Cursor, AcpProviderFlavor::Grok] {
-        assert!(silent.agent_capabilities.accepts_http_mcp(flavor));
+    for profile in [&CURSOR_PROFILE, &GROK_PROFILE] {
+        assert!(silent.agent_capabilities.accepts_http_mcp(profile));
     }
 }
 
@@ -1385,10 +1362,10 @@ fn cursor_and_grok_read_their_verified_configuration_paths() {
     use ProviderConfigurationPath as Covered;
 
     let home = TestDirectory::new("configuration-paths");
-    let cursor = AcpProviderDriver::new(configuration(home.path(), None)).unwrap();
+    let cursor = AcpProviderDriver::new(&CURSOR_PROFILE, configuration(home.path(), None)).unwrap();
     let mut grok_configuration = configuration(home.path(), None);
     grok_configuration.family_id = ProviderFamilyId::new("grok").unwrap();
-    let grok = AcpProviderDriver::new_grok(grok_configuration).unwrap();
+    let grok = AcpProviderDriver::new(&GROK_PROFILE, grok_configuration).unwrap();
 
     for (driver, loaded, never_read) in [
         (
@@ -1441,15 +1418,16 @@ fn cursor_and_grok_read_their_verified_configuration_paths() {
 /// the client, so Cursor and generic agents claim no folder boundary. Grok claims them only when
 /// the sandbox confines its process on this device.
 #[test]
-fn acp_flavors_hold_conversation_boundaries_unless_grok_is_confined() {
+fn acp_profiles_hold_conversation_boundaries_unless_grok_is_confined() {
     use crate::ProviderDriver;
 
     let home = TestDirectory::new("authority-support");
-    let cursor = AcpProviderDriver::new(configuration(home.path(), None)).unwrap();
+    let cursor = AcpProviderDriver::new(&CURSOR_PROFILE, configuration(home.path(), None)).unwrap();
     let mut grok_configuration = configuration(home.path(), None);
     grok_configuration.family_id = ProviderFamilyId::new("grok").unwrap();
-    let grok = AcpProviderDriver::new_grok(grok_configuration).unwrap();
-    let generic = AcpProviderDriver::new_generic(generic_configuration(home.path(), None)).unwrap();
+    let grok = AcpProviderDriver::new(&GROK_PROFILE, grok_configuration).unwrap();
+    let generic =
+        AcpProviderDriver::new(&GENERIC_PROFILE, generic_configuration(home.path(), None)).unwrap();
 
     for driver in [&cursor, &generic] {
         let name = driver.metadata().display_name;
@@ -1542,9 +1520,9 @@ fn auth_selection_follows_advertised_methods() {
     let select = |preference, initialize: &AcpInitializeResponse| {
         select_auth_method("Agent", preference, initialize)
     };
-    let cursor_preference = auth_preference(AcpProviderFlavor::Cursor, false, None);
-    let grok_cached = auth_preference(AcpProviderFlavor::Grok, false, None);
-    let grok_api_key = auth_preference(AcpProviderFlavor::Grok, true, None);
+    let cursor_preference = auth_preference(&CURSOR_PROFILE, false, None);
+    let grok_cached = auth_preference(&GROK_PROFILE, false, None);
+    let grok_api_key = auth_preference(&GROK_PROFILE, true, None);
 
     let none = minimal_initialize(json!({}));
     assert_eq!(select(cursor_preference, &none).unwrap(), None);
@@ -1590,7 +1568,7 @@ fn generic_auth_uses_only_the_configured_method() {
     assert_eq!(
         select_auth_method(
             "ACP agent",
-            auth_preference(AcpProviderFlavor::Generic, false, Some("api-key")),
+            auth_preference(&GENERIC_PROFILE, false, Some("api-key")),
             &generic
         )
         .unwrap()
@@ -1600,7 +1578,7 @@ fn generic_auth_uses_only_the_configured_method() {
     for configured in [None, Some("password")] {
         let error = select_auth_method(
             "ACP agent",
-            auth_preference(AcpProviderFlavor::Generic, false, configured),
+            auth_preference(&GENERIC_PROFILE, false, configured),
             &generic,
         )
         .unwrap_err();
@@ -1617,7 +1595,7 @@ fn generic_auth_uses_only_the_configured_method() {
 fn probe_capabilities_keep_session_dependent_entries_potential() {
     let initialize = minimal_initialize(json!({}));
     let capabilities = negotiated_capabilities_for(
-        AcpProviderFlavor::Cursor,
+        &CURSOR_PROFILE,
         &initialize,
         None,
         ObservedAcpCapabilities::default(),
@@ -1630,7 +1608,7 @@ fn probe_capabilities_keep_session_dependent_entries_potential() {
 
 #[test]
 fn generic_capability_table_omits_vendor_extensions() {
-    let generic = acp_capability_kinds(AcpProviderFlavor::Generic);
+    let generic = acp_capability_kinds(&GENERIC_PROFILE);
     for vendor_only in [
         ProviderCapability::StructuredQuestions,
         ProviderCapability::StructuredPlans,
@@ -1638,7 +1616,7 @@ fn generic_capability_table_omits_vendor_extensions() {
     ] {
         assert!(!generic.contains(&vendor_only), "{vendor_only:?}");
         assert!(
-            acp_capability_kinds(AcpProviderFlavor::Cursor).contains(&vendor_only),
+            acp_capability_kinds(&CURSOR_PROFILE).contains(&vendor_only),
             "{vendor_only:?}"
         );
     }

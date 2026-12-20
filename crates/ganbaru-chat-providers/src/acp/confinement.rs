@@ -4,8 +4,8 @@
 //! policy of each confined agent lives with its family: [`super::families::grok::confinement`]
 //! and [`super::families::cursor::confinement`].
 
-use super::families::cursor::confinement::cursor_confinement;
-use super::families::grok::confinement::{PROVIDER, grok_confinement, sandbox_unavailable_error};
+use super::families::grok::confinement::sandbox_unavailable_error;
+use super::profile::{AcpProfile, AcpWriteChannel};
 use crate::confinement::{GitMetadataGuard, TerminalSandbox, sandbox_helper, scope_refusal};
 use crate::models::*;
 use ganbaru_sandbox::SandboxHelper;
@@ -83,13 +83,12 @@ fn organizational_permission_error() -> ChatError {
     )
 }
 
-/// What the client callbacks of one confined Grok or Cursor session may do.
+/// What the client callbacks of one confined session may do.
 pub(super) struct AcpCallbackConfinement {
     access: AcpFolderAccess,
-    /// Confines terminal commands; present only when a Grok access runs commands.
+    /// Confines terminal commands; present only when the agent runs them through the client.
     terminals: Option<TerminalSandbox>,
-    /// Watches the folder metadata of a Cursor edit session, whose process writes the folder
-    /// itself.
+    /// Watches the folder metadata of an edit session whose process writes the folder itself.
     writes: Option<GitMetadataGuard>,
 }
 
@@ -98,42 +97,42 @@ impl AcpCallbackConfinement {
     /// boundary: generic agents, direct personal threads, and conversations whose process runs
     /// unconfined because the device has no enforcing helper.
     pub(super) fn for_session(
-        flavor: super::driver::AcpProviderFlavor,
+        profile: &AcpProfile,
         internal_mcp: Option<&ProviderInternalMcpConfig>,
         workspace: &Path,
     ) -> ChatResult<Option<Self>> {
-        Self::with_helper(flavor, internal_mcp, workspace, sandbox_helper())
+        Self::with_helper(profile, internal_mcp, workspace, sandbox_helper())
     }
 
     /// [`Self::for_session`] with an explicit helper in place of the one this device found.
     pub(super) fn with_helper(
-        flavor: super::driver::AcpProviderFlavor,
+        profile: &AcpProfile,
         internal_mcp: Option<&ProviderInternalMcpConfig>,
         workspace: &Path,
         helper: Option<&'static SandboxHelper>,
     ) -> ChatResult<Option<Self>> {
-        use super::driver::AcpProviderFlavor;
-
         let Some(access) = AcpFolderAccess::for_launch(internal_mcp)? else {
             return Ok(None);
         };
-        let confining = match flavor {
-            AcpProviderFlavor::Grok => grok_confinement(Some(access), helper)?,
-            AcpProviderFlavor::Cursor => cursor_confinement(Some(access), helper)?,
-            AcpProviderFlavor::Generic => None,
-        };
-        let Some(helper) = confining else {
+        let Some(confinement) = profile.confinement.as_ref() else {
             return Ok(None);
         };
-        let terminals = if flavor == AcpProviderFlavor::Grok && access.runs_commands() {
-            Some(TerminalSandbox::prepare(helper, workspace, PROVIDER)?)
-        } else {
-            None
+        let Some(helper) = (confinement.helper)(Some(access), helper)? else {
+            return Ok(None);
         };
-        let writes = if flavor == AcpProviderFlavor::Cursor && access.writes_files() {
-            Some(GitMetadataGuard::watch(workspace)?)
-        } else {
-            None
+        let (terminals, writes) = match confinement.writes {
+            AcpWriteChannel::ClientCallbacks if access.runs_commands() => (
+                Some(TerminalSandbox::prepare(
+                    helper,
+                    workspace,
+                    confinement.provider,
+                )?),
+                None,
+            ),
+            AcpWriteChannel::Direct if access.writes_files() => {
+                (None, Some(GitMetadataGuard::watch(workspace)?))
+            }
+            AcpWriteChannel::ClientCallbacks | AcpWriteChannel::Direct => (None, None),
         };
         Ok(Some(Self {
             access,

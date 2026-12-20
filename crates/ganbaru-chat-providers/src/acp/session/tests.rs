@@ -593,7 +593,7 @@ fn grok_folder_callbacks(
         }),
     };
     let confinement = super::super::confinement::AcpCallbackConfinement::with_helper(
-        super::super::driver::AcpProviderFlavor::Grok,
+        &super::super::families::grok::GROK_PROFILE,
         Some(&internal_mcp),
         &workspace.0,
         Some(helper),

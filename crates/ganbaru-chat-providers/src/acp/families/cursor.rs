@@ -6,6 +6,7 @@ use crate::acp::executable::{
     ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
     executable_missing_error, process_environment_for, resolve_executable,
 };
+use crate::acp::profile::*;
 use crate::acp::protocol::{
     AcpConfigOption, AcpProviderSettings, MAX_MODELS, is_valid_identifier,
     model_option_definitions, protocol_error, validate_config_options,
@@ -16,6 +17,8 @@ use crate::process::{
     spawn_provider_process,
 };
 use crate::registry::{VersionOrder, admit_version, version_refusal};
+use ganbaru_chat_contracts::model_recommendation::NativeCompany;
+use ganbaru_chat_contracts::provider_names::CURSOR_DISPLAY_NAME;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -129,7 +132,89 @@ impl From<CursorAbout> for AcpProviderAbout {
 pub fn process_environment(
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<BTreeMap<String, String>> {
-    process_environment_for(configuration, "Cursor")
+    process_environment_for(configuration, &CURSOR_PROFILE)
+}
+
+/// Cursor Agent, through ACP with Cursor's question, plan, todo, and model list extensions.
+pub static CURSOR_PROFILE: AcpProfile = AcpProfile {
+    family_id: "cursor",
+    display_name: CURSOR_DISPLAY_NAME,
+    native_company: NativeCompany::None,
+    program: AcpProgram {
+        executable_candidates: &["cursor-agent", "agent"],
+        versions: Some(AcpVersions {
+            range: CURSOR_COMPATIBILITY,
+            admit: admit_version::<CursorVersion>,
+        }),
+        probe: Some(probe_supported_about),
+        update_command: Some("cursor-agent update"),
+        prepare_environment: None,
+        accepts_api_endpoint: true,
+        spawn: spawn_connection_process,
+        continuation_group,
+    },
+    sign_in: AcpSignIn::Vendor {
+        account_method: CURSOR_AUTH_METHOD,
+        api_key: None,
+    },
+    session: AcpSessionTraits {
+        models: AcpModels::Extension {
+            method: "cursor/list_available_models",
+            parse: parse_available_models,
+        },
+        complete_setup: None,
+        // No recorded `initialize` shows whether Cursor advertises the HTTP servers it accepts.
+        assumes_http_mcp: true,
+        streams_reasoning: true,
+        structured_extensions: true,
+        reports_prompt_completion: false,
+        mentions: AcpMentions::PathsInText,
+        notifications: &[("cursor/update_todos", AcpNotificationExtension::Todos)],
+        requests: &[
+            ("cursor/ask_question", AcpRequestExtension::Question),
+            ("cursor/create_plan", AcpRequestExtension::Plan),
+        ],
+    },
+    project_paths: CURSOR_PROJECT_PATHS,
+    confinement: Some(AcpConfinement {
+        provider: confinement::PROVIDER,
+        helper: confinement::cursor_confinement,
+        authority_support: confinement::cursor_authority_support,
+        writes: AcpWriteChannel::Direct,
+        minimum_version: Some(cursor_agent_minimum_version),
+    }),
+};
+
+/// Cursor (cursor.com/docs: `cli/reference/configuration`, `agent/hooks`,
+/// `reference/third-party-hooks`, `context/mcp`, `context/skills`, `context/rules`) loads
+/// `.cursor/cli.json`, `hooks.json`, `mcp.json`, rules, commands, and skills, legacy
+/// `.cursorrules`, Claude Code hooks from `.claude/settings.json` and
+/// `.claude/settings.local.json` through the third-party import that is on by default, and
+/// skills from `.claude/skills` and `.codex/skills`. That import also names plugins and other
+/// configuration without listing their files, so every Claude path and `.mcp.json` stay listed.
+const CURSOR_PROJECT_PATHS: &[ProviderConfigurationPath] = &[
+    ProviderConfigurationPath::ClaudeSettings,
+    ProviderConfigurationPath::ClaudeLocalSettings,
+    ProviderConfigurationPath::ProjectMcp,
+    ProviderConfigurationPath::CursorRules,
+    ProviderConfigurationPath::ClaudeSkills,
+    ProviderConfigurationPath::ClaudeAgents,
+    ProviderConfigurationPath::ClaudeCommands,
+    ProviderConfigurationPath::Codex,
+    ProviderConfigurationPath::Cursor,
+];
+
+/// Reads the build and refuses one the driver does not support.
+fn probe_supported_about<'a>(
+    executable: &'a Path,
+    working_directory: &'a Path,
+    environment: BTreeMap<String, String>,
+) -> AcpProbeFuture<'a> {
+    Box::pin(async move {
+        let about = probe_about(executable, working_directory, environment).await?;
+        ensure_supported_version(about.version)?;
+        Ok(AcpProviderAbout::from(about))
+    })
 }
 
 pub async fn probe_about(

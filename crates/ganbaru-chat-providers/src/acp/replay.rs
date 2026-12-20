@@ -1,7 +1,8 @@
 //! Replay hooks for the ACP driver: a driver over a replay connection and the reader check.
 
-use super::driver::{AcpProviderDriver, AcpProviderFlavor};
+use super::driver::AcpProviderDriver;
 use super::executable::AcpProviderAbout;
+use super::profile::AcpProfile;
 use super::transport::{AcpRpcConnection, read_bounded_line};
 use crate::ProviderDriver;
 use crate::models::*;
@@ -12,14 +13,14 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::io::BufReader;
 
-/// An ACP driver of `flavor` whose next session runs over `connection`, reporting the
+/// An ACP driver of `profile` whose next session runs over `connection`, reporting the
 /// transcript's CLI version as the probed one.
 pub(crate) fn replay_driver(
-    flavor: AcpProviderFlavor,
+    profile: &'static AcpProfile,
     setup: &ReplaySetup<'_>,
     connection: ReplayConnection,
 ) -> ChatResult<Box<dyn ProviderDriver>> {
-    let mut driver = new_driver(flavor, replay_configuration(flavor, setup))?;
+    let mut driver = AcpProviderDriver::new(profile, replay_configuration(profile, setup))?;
     let version = setup.cli_version.to_string();
     let take = one_shot(AcpRpcConnection::from_test_io(
         connection.reader,
@@ -38,40 +39,29 @@ pub(crate) fn replay_driver(
     Ok(Box::new(driver))
 }
 
-/// An ACP driver of `flavor` that spawns `executable` with `environment`, for recording a real
+/// An ACP driver of `profile` that spawns `executable` with `environment`, for recording a real
 /// CLI through the fake CLI's record mode.
 pub(crate) fn recording_driver(
-    flavor: AcpProviderFlavor,
+    profile: &'static AcpProfile,
     setup: &ReplaySetup<'_>,
     executable: &Path,
     environment: BTreeMap<String, String>,
 ) -> ChatResult<Box<dyn ProviderDriver>> {
-    let mut configuration = replay_configuration(flavor, setup);
+    let mut configuration = replay_configuration(profile, setup);
     configuration.executable = executable.to_string_lossy().into_owned();
     configuration.environment.extend(environment);
-    Ok(Box::new(new_driver(flavor, configuration)?))
+    Ok(Box::new(AcpProviderDriver::new(profile, configuration)?))
 }
 
-fn new_driver(
-    flavor: AcpProviderFlavor,
-    configuration: ProviderInstanceConfig,
-) -> ChatResult<AcpProviderDriver> {
-    match flavor {
-        AcpProviderFlavor::Cursor => AcpProviderDriver::new(configuration),
-        AcpProviderFlavor::Grok => AcpProviderDriver::new_grok(configuration),
-        AcpProviderFlavor::Generic => AcpProviderDriver::new_generic(configuration),
-    }
-}
-
-/// The instance a replay of `flavor` runs: Grok signs in with its cached token rather than an
+/// The instance a replay of `profile` runs: Grok signs in with its cached token rather than an
 /// API key from the test process, and a generic agent offers no authentication method.
 fn replay_configuration(
-    flavor: AcpProviderFlavor,
+    profile: &'static AcpProfile,
     setup: &ReplaySetup<'_>,
 ) -> ProviderInstanceConfig {
-    let mut configuration = match flavor {
-        AcpProviderFlavor::Cursor => super::tests::support::configuration(setup.home, None),
-        AcpProviderFlavor::Grok => {
+    let mut configuration = match profile.family_id {
+        "cursor" => super::tests::support::configuration(setup.home, None),
+        "grok" => {
             let mut configuration = super::tests::support::configuration(setup.home, None);
             configuration.family_id =
                 ProviderFamilyId::new("grok".to_string()).expect("the grok family id is valid");
@@ -85,9 +75,7 @@ fn replay_configuration(
             configuration.provider_config.value = json!({});
             configuration
         }
-        AcpProviderFlavor::Generic => {
-            super::tests::support::generic_configuration(setup.home, None)
-        }
+        _ => super::tests::support::generic_configuration(setup.home, None),
     };
     if setup.organizational {
         configuration.internal_mcp = Some(organizational_mcp());

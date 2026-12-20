@@ -29,7 +29,7 @@
     recoverLoadFailure,
     type LoadFailure,
   } from "$lib/module-load-recovery";
-  import { revealFocusedTextEntry } from "$lib/mobile/keyboard";
+  import { isTextEntryElement, revealFocusedTextEntry } from "$lib/mobile/keyboard";
   import { provideSideDrawers } from "$lib/mobile/side-drawers.svelte";
   import { watchPageActivity } from "$lib/mobile/page-activity";
   import { getMobileTabPreviews, showsUncovered, viewSnapshotRegion } from "$lib/mobile/tab-previews.svelte";
@@ -348,8 +348,12 @@
   /** Whether a tab's page is what the phone shows, as far as the shell knows. */
   const tabPagePresented = $derived(section === "projects" && surfaceShown && !blankTab && !searchShown && !projectSetupShown && !sectionCovered);
   const firstTabActive = $derived(workspaceTabs.activeTabId === workspaceTabs.tabs[0]?.id);
-  /** The keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
-  const bottomNavigationVisible = $derived(!viewport.bottomChromeCovered);
+  /** Whether the keyboard that the search field opened is still leaving after the search closed. */
+  let searchKeyboardLeaving = $state(false);
+  /** The search field's keyboard lies over the shell, which keeps its size and its bar until that keyboard is gone. */
+  const keyboardOverShell = $derived(searchShown || searchKeyboardLeaving);
+  /** Any other keyboard hides the bar once it reaches it, and the pages then reach down to the keyboard. */
+  const bottomNavigationVisible = $derived(keyboardOverShell || !viewport.bottomChromeCovered);
   const barDestination = $derived<MobileBarDestination>(page ?? section);
   /** A page's frame: the visible area between the status bar and the bottom bar. */
   const PAGE_FRAME_STYLE = "background-color: var(--cal-bg); left: var(--visual-viewport-offset-left); top: calc(var(--visual-viewport-offset-top) + var(--safe-area-top)); width: var(--visual-viewport-width); height: calc(var(--visual-viewport-height) - var(--safe-area-top) - var(--safe-area-bottom) - var(--mobile-bottom-chrome-h)); padding: 0 var(--safe-area-right) 0 var(--safe-area-left);";
@@ -1035,6 +1039,20 @@
     }
   }
 
+  $effect(() => {
+    if (!viewport.keyboardOpen) searchKeyboardLeaving = false;
+  });
+
+  function setSearchShown(shown: boolean): void {
+    searchShown = shown;
+    searchKeyboardLeaving = !shown && viewport.keyboardOpen;
+  }
+
+  /** A field that takes over the search field's keyboard makes the page follow it. */
+  function handleFocusIn(event: FocusEvent): void {
+    if (event.target instanceof Element && isTextEntryElement(event.target)) searchKeyboardLeaving = false;
+  }
+
   // The surface holding the caret shrinks on every frame of the keyboard slide, so the caret is kept above the
   // keyboard on the same frame.
   $effect(() => {
@@ -1160,10 +1178,10 @@
     return () => setKeyboardBottomChrome(0);
   });
 
-  // Pages, toasts, and panels end above the bar while it shows.
+  // Pages, toasts, and panels end above the bar, or above a keyboard that covers it.
   $effect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--mobile-bottom-chrome-h", bottomNavigationVisible ? "var(--mobile-bottom-nav-h)" : "0px");
+    root.style.setProperty("--mobile-bottom-chrome-h", !viewport.bottomChromeCovered ? "var(--mobile-bottom-nav-h)" : "0px");
     return () => root.style.removeProperty("--mobile-bottom-chrome-h");
   });
 
@@ -1277,12 +1295,13 @@
   {/if}
 {/snippet}
 
-<!-- The search results reach down behind the keyboard, so the shell keeps its size while they show. -->
+<svelte:document onfocusin={handleFocusIn} />
+
 <div
   bind:this={shellElement}
   class="mobile-app-shell mobile-viewport-height flex w-screen flex-col overflow-hidden text-foreground"
   data-size-class={viewport.sizeClass}
-  style:--page-keyboard-inset={searchShown ? "0px" : undefined}
+  style:--page-keyboard-inset={keyboardOverShell ? "0px" : undefined}
   style="background-color: var(--cal-bg); width: calc(100vw * var(--mobile-interface-scale-inverse, 1)); height: calc((100vh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); height: calc((100dvh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
 >
   {#if !backendReady && !loadError}
@@ -1309,7 +1328,7 @@
       {SearchFieldSurface}
       {searchFieldFailure}
       onRetrySearchField={loadSearchField}
-      onSearchShown={(shown) => { searchShown = shown; }}
+      onSearchShown={setSearchShown}
       onOpenTabs={() => void openTabs()}
     />
     {/if}

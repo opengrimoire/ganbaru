@@ -581,11 +581,11 @@
 
 <style>
   /*
-   * The soft keyboard lies over the results page, which keeps its size and its bottom fade behind it. The list only
-   * gains the room to scroll its last results above the keyboard.
+   * The soft keyboard lies over the results page and the bottom bar below it, which keep their place behind it. The
+   * list only gains the room to scroll its last results above the keyboard.
    */
   .phone-results {
-    --results-keyboard-room: calc(var(--keyboard-inset) * var(--mobile-interface-scale-inverse, 1));
+    --results-keyboard-room: max(0px, var(--keyboard-inset) * var(--mobile-interface-scale-inverse, 1) - var(--mobile-bottom-nav-h));
     padding-bottom: var(--results-keyboard-room);
     scroll-padding-bottom: var(--results-keyboard-room);
   }

@@ -101,7 +101,7 @@ Layout follows the system-bar and display-cutout insets and keeps controls insid
 The app draws edge to edge. Only the surface that holds the focused field follows the keyboard:
 
 - A field on the page moves the page, so bottom-anchored controls such as the Chat composer sit directly above the keyboard.
-- The search field in the top bar moves nothing. The keyboard covers the lower part of its results page, and the last results scroll above the keyboard.
+- The search field in the top bar moves nothing. The keyboard covers the bottom bar and the lower part of its results page, and the last results scroll above the keyboard.
 - A field in a modal dialog moves the innermost dialog. The page and dialogs behind it keep their size.
 - A full-screen dialog, such as a sheet, ends above the keyboard while one of its fields has focus.
 - A centered dialog or popover moves up only as far as needed to stay above the keyboard.

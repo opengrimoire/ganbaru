@@ -45,7 +45,6 @@
   import { WELCOME_PLACE_COLORS } from "$lib/vault/welcome-places";
   import WelcomeTitleIcon from "$lib/components/vault/welcome/WelcomeTitleIcon.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
-  import { TAB_AVATAR_SIZE } from "$lib/icon-sizing";
   import { cn } from "$lib/utils";
 
   /**
@@ -126,7 +125,7 @@
             {#if tab.place === null}
               <Calendar class="shrink-0" size={ICON_SIZE} strokeWidth={ICON_STROKE_WIDTH} />
             {:else}
-              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={TAB_AVATAR_SIZE} />
+              <ProjectAvatar place={{ name: t("vaultSetup.projects.project"), color: WELCOME_PLACE_COLORS.novel }} size={ICON_SIZE} />
             {/if}
             <span class="title-tab-label min-w-0 flex-1 truncate text-start">
               {tab.place ?? t("titleBar.tab.calendar")}

@@ -11,11 +11,14 @@
   let {
     tab,
     size,
+    avatarSize = size,
     strokeWidth,
     class: className = "",
   }: {
     tab: Pick<WorkspaceTab, "location">;
     size: number;
+    /** Size of a project's picture, when a filled square needs more room than a line icon. */
+    avatarSize?: number;
     strokeWidth: number;
     class?: string;
   } = $props();
@@ -29,7 +32,7 @@
 </script>
 
 {#if project}
-  <ProjectAvatar place={project} {size} class={className} />
+  <ProjectAvatar place={project} size={avatarSize} class={className} />
 {:else}
   <KindIcon class={className} {size} {strokeWidth} aria-hidden="true" />
 {/if}

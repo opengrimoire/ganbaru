@@ -225,7 +225,7 @@ export const agentsSettings = {
     fileNotes: {
       grokPrivateHome: (paths: string) => `This instance keeps its own xAI folder, so the instructions, rules, and config.toml in ${paths} don't apply to it.`,
       grokRules: (paths: string) => `xAI also loads the Markdown files in ${paths}.`,
-      grokOtherHomeInstructions: (paths: string) => `xAI also loads ${paths}, and agents receive them as text.`,
+      grokOtherHomeInstructions: (paths: string) => `xAI also loads ${paths}.`,
       codexOverride: (paths: string) => `OpenAI uses ${paths} instead of AGENTS.md while that file has content.`,
       opencodeClaudeFallback: (paths: string) => `Until this AGENTS.md exists, OpenCode uses ${paths} instead.`,
       opencodeInstructions: (paths: string) => `OpenCode also loads the files listed under instructions in ${paths}.`,

@@ -34,7 +34,7 @@ pub enum ProviderFileNoteKind {
     GrokPrivateHome,
     /// Grok loads the Markdown files of the rules folder in its home.
     GrokRules,
-    /// Grok also loads Claude and Cursor home instructions, which agents receive as text.
+    /// Grok also loads Claude and Cursor home instructions.
     GrokOtherHomeInstructions,
     /// Codex uses a non-empty `AGENTS.override.md` instead of `AGENTS.md`.
     CodexOverride,
@@ -113,7 +113,7 @@ fn grok_notes(folders: &NoteFolders<'_>, notes: &mut Vec<ProviderFileNote>) {
             vec![display_path(&rules)],
         ));
     }
-    let skipped: Vec<String> = [".claude", ".cursor"]
+    let other_homes: Vec<String> = [".claude", ".cursor"]
         .iter()
         .flat_map(|vendor| {
             let root = folders.user_home.join(vendor);
@@ -126,10 +126,10 @@ fn grok_notes(folders: &NoteFolders<'_>, notes: &mut Vec<ProviderFileNote>) {
         })
         .map(|path| display_path(&path))
         .collect();
-    if !skipped.is_empty() {
+    if !other_homes.is_empty() {
         notes.push(note(
             ProviderFileNoteKind::GrokOtherHomeInstructions,
-            skipped,
+            other_homes,
         ));
     }
 }

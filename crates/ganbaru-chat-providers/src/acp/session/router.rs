@@ -9,17 +9,7 @@ pub fn spawn_acp_router(resources: AcpRouterResources) -> JoinHandle<()> {
 }
 
 async fn route_inbound(mut resources: AcpRouterResources) {
-    let git_metadata_tripped = resources.terminal_callbacks.git_metadata_tripped();
-    loop {
-        let message = tokio::select! {
-            message = resources.inbound.recv() => message,
-            () = wait_for_trip(git_metadata_tripped.as_deref()) => {
-                resources.terminal_callbacks.shutdown();
-                end_after_git_metadata_change(&resources).await;
-                return;
-            }
-        };
-        let Some(message) = message else { break };
+    while let Some(message) = resources.inbound.recv().await {
         let result = match message {
             AcpInboundMessage::Notification { method, params } => {
                 handle_notification(&resources, &method, params).await
@@ -116,47 +106,6 @@ async fn emit_events(
     sink.flush().await
 }
 
-/// Waits until a confined command changes the Git metadata of the folder; never returns for a
-/// session without the guard.
-async fn wait_for_trip(tripped: Option<&Notify>) {
-    match tripped {
-        Some(tripped) => tripped.notified().await,
-        None => std::future::pending().await,
-    }
-}
-
-/// Ends the session after a confined command changed Git metadata: a warning records the
-/// change, the turn is interrupted with the reason, and later operations fail with the same
-/// error.
-async fn end_after_git_metadata_change(resources: &AcpRouterResources) {
-    let error = crate::confinement::git_metadata_changed_error();
-    let warning = resources
-        .route
-        .lock()
-        .map_err(|_| driver_state_error())
-        .and_then(|state| {
-            resources.normalizer.external_event(
-                &state,
-                "session/git_metadata_changed",
-                None,
-                CanonicalEvent::RuntimeWarning(NotificationEvent {
-                    code: crate::confinement::GIT_METADATA_CHANGED_CODE.to_string(),
-                    title: "An agent changed this folder's Git or agent configuration".to_string(),
-                    detail: Some(error.message.clone()),
-                }),
-            )
-        });
-    let reason = error.message.clone();
-    fail_session(
-        resources,
-        error,
-        "session/git_metadata_changed",
-        &reason,
-        warning.into_iter().collect(),
-    )
-    .await;
-}
-
 /// ACP reserves method names with this prefix for vendor extensions, which a client may ignore.
 const VENDOR_METHOD_PREFIX: char = '_';
 
@@ -201,16 +150,13 @@ async fn handle_request(
     method: &str,
     params: Value,
 ) -> ChatResult<()> {
-    if !resources.profile.session.callbacks.allows(method) {
+    if !resources.callbacks.allows(method) {
         return reject_request(resources, rpc_id, method, params).await;
     }
     match method {
         "session/request_permission" => handle_permission(resources, rpc_id, params).await,
         "fs/read_text_file" => handle_read_text_file(resources, rpc_id, params).await,
         "fs/write_text_file" => handle_write_text_file(resources, rpc_id, params).await,
-        "terminal/create" if holds_terminals_for_the_person(resources)? => {
-            hold_terminal_create(resources, rpc_id, params).await
-        }
         "terminal/create" => handle_terminal_create(resources, rpc_id, params).await,
         "terminal/output" => handle_terminal_output(resources, rpc_id, params).await,
         "terminal/wait_for_exit" => handle_terminal_wait(resources, rpc_id, params).await,
@@ -393,87 +339,6 @@ async fn handle_permission(
             rpc_id,
             kind: PendingAcpRequestKind::Approval {
                 options: parsed.options,
-            },
-        },
-    )
-}
-
-/// Whether a confined terminal command waits for the person: under AskForApproval and
-/// Custom, so the approval does not depend on the agent asking first. ApproveForMe, which the
-/// Work on their own access level runs, and FullAccess run confined commands without asking.
-fn holds_terminals_for_the_person(resources: &AcpRouterResources) -> ChatResult<bool> {
-    if resources.terminal_callbacks.confinement.is_none() {
-        return Ok(false);
-    }
-    let safety_mode = resources
-        .route
-        .lock()
-        .map_err(|_| driver_state_error())?
-        .modes
-        .safety_mode;
-    Ok(!matches!(
-        safety_mode,
-        SafetyMode::ApproveForMe | SafetyMode::FullAccess
-    ))
-}
-
-/// Opens an approval for a confined terminal command and holds the request until the person
-/// decides; a command the session may not run is refused without asking.
-async fn hold_terminal_create(
-    resources: &AcpRouterResources,
-    rpc_id: Value,
-    params: Value,
-) -> ChatResult<()> {
-    let safe_payload = safe_shape(&params);
-    let request: CreateTerminalRequest = match serde_json::from_value(params) {
-        Ok(request) => request,
-        Err(_) => {
-            return reject_callback(resources, rpc_id, "Invalid terminal create request").await;
-        }
-    };
-    let admitted = resources
-        .terminal_callbacks
-        .verify_session(&request.session_id.to_string())
-        .and_then(|()| validate_terminal_command(&request))
-        .and_then(|()| resources.terminal_callbacks.verify_runs_commands());
-    if let Err(error) = admitted {
-        return reject_callback(resources, rpc_id, &error.message).await;
-    }
-    let request_id = ProviderRequestId::new(format!(
-        "ganbaru-terminal-{}",
-        NEXT_ACP_TERMINAL_APPROVAL.fetch_add(1, Ordering::Relaxed)
-    ))
-    .map_err(|_| protocol_error("terminal approval request ID"))?;
-    let command_line = std::iter::once(request.command.as_str())
-        .chain(request.args.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let opened = {
-        let state = resources.route.lock().map_err(|_| driver_state_error())?;
-        resources.normalizer.external_event(
-            &state,
-            "terminal/create",
-            Some(request_id.clone()),
-            CanonicalEvent::RequestOpened(RequestOpenedEvent {
-                request_id: request_id.clone(),
-                kind: CanonicalRequestKind::CommandExecution,
-                title: "Run a command in the working folder".to_string(),
-                detail: Some(bounded_text(&command_line, MAX_PROTOCOL_TEXT_BYTES)),
-                allowed_decisions: terminal_approval_decisions(),
-                safe_payload,
-                subject: None,
-                session_grants: Vec::new(),
-            }),
-        )?
-    };
-    resources.sink.emit(opened).await?;
-    insert_pending(
-        &resources.pending,
-        request_id,
-        PendingAcpRequest {
-            rpc_id,
-            kind: PendingAcpRequestKind::Terminal {
-                request: Box::new(request),
             },
         },
     )

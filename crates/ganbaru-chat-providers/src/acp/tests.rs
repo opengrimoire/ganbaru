@@ -96,9 +96,43 @@ fn available_command_updates_are_typed_bounded_and_deduplicated() {
 }
 
 #[test]
+fn grok_conversations_deny_every_tool_of_its_own() {
+    let server = |tools: &[&str]| ProviderInternalMcpConfig {
+        name: "ganbaru-chat".to_string(),
+        url: "http://127.0.0.1:41234/mcp".to_string(),
+        bearer_token: "token".to_string(),
+        organizational_authority: true,
+        pre_approved_tools: tools.iter().map(|tool| (*tool).to_string()).collect(),
+        organizational_scope: Some(ProviderOrganizationalScope::Conversation),
+    };
+    let arguments = grok_launch_arguments(
+        &["--verbose".to_string()],
+        Some(&server(&["mcp__ganbaru-chat__read_messages"])),
+    )
+    .unwrap();
+    assert_eq!(
+        arguments.join(" "),
+        "--verbose --no-auto-update --permission-mode default --disable-web-search --deny Bash \
+         --deny Edit --deny Write --deny Read --deny Grep --deny WebFetch --deny WebSearch \
+         --allow MCPTool(ganbaru-chat__read_messages) agent stdio"
+    );
+    for foreign in [
+        "Bash",
+        "mcp__other__tool",
+        "mcp__ganbaru-chat__",
+        "mcp__ganbaru-chat__*",
+    ] {
+        assert!(
+            grok_launch_arguments(&[], Some(&server(&[foreign]))).is_err(),
+            "{foreign}"
+        );
+    }
+}
+
+#[test]
 fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
     assert_eq!(
-        grok_launch_arguments(&["--verbose".to_string()]).unwrap(),
+        grok_launch_arguments(&["--verbose".to_string()], None).unwrap(),
         [
             "--verbose",
             "--no-auto-update",
@@ -119,7 +153,7 @@ fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
         "--leader",
     ] {
         assert!(
-            grok_launch_arguments(&[refused.to_string()]).is_err(),
+            grok_launch_arguments(&[refused.to_string()], None).is_err(),
             "{refused}"
         );
     }
@@ -1358,7 +1392,7 @@ fn grok_reads_its_verified_configuration_paths() {
 /// Generic agents claim no folder boundary. Grok claims one only when the sandbox confines its
 /// process on this device.
 #[test]
-fn acp_profiles_hold_conversation_boundaries_unless_grok_is_confined() {
+fn acp_profiles_hold_only_conversation_boundaries() {
     use crate::ProviderDriver;
 
     let home = TestDirectory::new("authority-support");
@@ -1366,7 +1400,7 @@ fn acp_profiles_hold_conversation_boundaries_unless_grok_is_confined() {
     let generic =
         AcpProviderDriver::new(&GENERIC_PROFILE, generic_configuration(home.path(), None)).unwrap();
 
-    for driver in [&generic] {
+    for driver in [&grok, &generic] {
         let name = driver.metadata().display_name;
         let support = driver.authority_support();
         assert!(support.isolated_conversation, "{name}");
@@ -1383,12 +1417,6 @@ fn acp_profiles_hold_conversation_boundaries_unless_grok_is_confined() {
             assert!(!held, "{name} must not claim {flag}");
         }
     }
-    assert_eq!(
-        grok.authority_support(),
-        super::families::grok::confinement::grok_authority_support(
-            crate::confinement::sandbox_helper().is_some()
-        )
-    );
 }
 
 #[test]

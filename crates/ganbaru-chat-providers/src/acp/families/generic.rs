@@ -55,7 +55,6 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         requests: &[],
     },
     project_paths: ProviderConfigurationPath::ALL,
-    confinement: None,
 };
 
 /// Starts the agent as configured, unconfined: a generic agent holds no folder boundary.

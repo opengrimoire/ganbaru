@@ -71,6 +71,8 @@ Under Ask before commands and Work on their own, editing files inside the projec
 
 Work on their own is available only on a device that can confine commands, through the provider's own sandbox or Ganbaru's sandbox. Elsewhere the option shows as disabled with the reason, and a channel that inherits it works as Ask before commands.
 
+xAI agents work as Talk only at every level, because nothing can confine them to a folder ([Chat security](../../data/security/chat.md#xai-agents)).
+
 ### Web access
 
 Agent commands have no network access under confinement.
@@ -78,7 +80,7 @@ Agent commands have no network access under confinement.
 - Claude and Codex agents, and OpenCode agents where OpenCode offers web search, search the web at every level, Talk only included, without asking. A search runs on the provider service and only returns results.
 - Claude and OpenCode agents can also open a web page. The fetch runs from this device and can reach its local network, so each fetch asks a person, Work on their own included.
 - Codex searches use OpenAI's cached index and never open a live page.
-- Grok agents use the web behavior of their own CLI.
+- xAI agents do not search the web or open pages.
 
 ### Remembered approvals
 

@@ -1,6 +1,6 @@
 //! Chat providers that speak Agent Client Protocol version 1 on standard input and output.
 
-mod confinement;
+mod conversation;
 mod driver;
 mod executable;
 mod families;

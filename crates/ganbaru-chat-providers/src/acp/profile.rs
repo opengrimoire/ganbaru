@@ -3,7 +3,6 @@
 //! The shared runtime reads a family's facts from its [`AcpProfile`] and never compares family
 //! ids. Behavior that data cannot express is a typed function field.
 
-use super::confinement::AcpFolderAccess;
 use super::executable::AcpProviderAbout;
 use super::protocol::AcpProviderSettings;
 use crate::events::ThreadUsageUpdatedEvent;
@@ -11,7 +10,6 @@ use crate::family::ProviderFamily;
 use crate::models::*;
 use crate::process::ProviderProcessHandle;
 use agent_client_protocol::schema::v1::{ClientCapabilities, FileSystemCapabilities};
-use ganbaru_sandbox::SandboxHelper;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
@@ -25,8 +23,6 @@ pub struct AcpProfile {
     pub session: AcpSessionTraits,
     /// Covered project paths the agent loads, from its vendor's documentation.
     pub project_paths: &'static [ProviderConfigurationPath],
-    /// How agent runs are confined; `None` for a family whose agents only hold conversations.
-    pub confinement: Option<AcpConfinement>,
 }
 
 /// How a family's program is checked and started.
@@ -135,15 +131,12 @@ impl AcpClientCallbacks {
         terminals: false,
     };
 
-    /// The offer as ACP capabilities. A session whose folder access runs no commands passes
-    /// false for `runs_commands`, which leaves terminals out.
-    pub fn capabilities(self, runs_commands: bool) -> ClientCapabilities {
+    /// The offer as ACP capabilities.
+    pub fn capabilities(self) -> ClientCapabilities {
         let files = FileSystemCapabilities::new()
             .read_text_file(self.read_files)
             .write_text_file(self.write_files);
-        ClientCapabilities::new()
-            .fs(files)
-            .terminal(self.terminals && runs_commands)
+        ClientCapabilities::new().fs(files).terminal(self.terminals)
     }
 
     /// Whether the agent may send `method`. Only file and terminal callbacks are offers.
@@ -173,19 +166,6 @@ pub enum AcpRequestExtension {
     Plan,
     /// Refused without a note in the conversation, because the agent then asks another way.
     Declined,
-}
-
-/// The kernel confinement of a family's agent runs.
-pub struct AcpConfinement {
-    /// Agent provider named in confinement refusals.
-    pub provider: &'static str,
-    /// The helper a launch with the given access runs under, or a refusal.
-    pub(super) helper: fn(
-        Option<AcpFolderAccess>,
-        Option<&'static SandboxHelper>,
-    ) -> ChatResult<Option<&'static SandboxHelper>>,
-    /// Boundaries an agent holds, given whether the sandbox confines its process.
-    pub authority_support: fn(bool) -> ProviderAuthoritySupport,
 }
 
 impl AcpProfile {

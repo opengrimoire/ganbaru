@@ -1,8 +1,7 @@
 //! Grok Build: version probe, launch, private home, questions, plans, and continuation identity.
 
-pub(in crate::acp) mod confinement;
-
 use crate::ProviderDriver;
+use crate::acp::conversation::organizational_conversation;
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{
     ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
@@ -155,11 +154,6 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         ],
     },
     project_paths: GROK_PROJECT_PATHS,
-    confinement: Some(AcpConfinement {
-        provider: confinement::PROVIDER,
-        helper: confinement::grok_confinement,
-        authority_support: confinement::grok_authority_support,
-    }),
 };
 
 /// The xAI API key. Grok advertises the method only for a key it can use, and an account signed
@@ -374,75 +368,43 @@ pub fn ensure_supported_grok_version(version: &str) -> ChatResult<ProviderVersio
     Err(version_refusal(admission, version, message, true))
 }
 
-/// Starts Grok over ACP, under the sandbox helper for an organizational launch when the device
-/// has one; see [`confinement`].
+/// Starts Grok over ACP, without its file, command, and web tools in an organizational
+/// conversation.
 pub fn spawn_grok_connection_process(
     configuration: &ProviderInstanceConfig,
     _settings: &AcpProviderSettings,
     working_directory: &Path,
 ) -> ChatResult<crate::process::ProviderProcessHandle> {
-    use crate::acp::confinement::AcpFolderAccess;
-    use crate::confinement::sandbox_helper;
-    use confinement::*;
-
-    let access = AcpFolderAccess::for_launch(configuration.internal_mcp.as_ref())?;
-    let helper = grok_confinement(access, sandbox_helper())?;
+    let conversation =
+        organizational_conversation(&GROK_PROFILE, configuration.internal_mcp.as_ref())?;
     let mut environment = process_environment_for(configuration, &GROK_PROFILE)?;
     environment.insert("GROK_OAUTH2_REFERRER".to_string(), "ganbaru".to_string());
-    let private_home = configuration
+    if conversation.is_some() {
+        environment.extend(
+            GROK_CONVERSATION_ENVIRONMENT
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), (*value).to_string())),
+        );
+    }
+    if let Some(home) = configuration
         .private_home
         .as_deref()
         .map(str::trim)
-        .filter(|home| !home.is_empty());
-    if let Some(home) = private_home {
+        .filter(|home| !home.is_empty())
+    {
         create_private_home(Path::new(home))?;
     }
     let executable = resolve_executable(&configuration.executable, &environment)
         .map_err(|_| grok_executable_missing_error())?;
-    let process = |executable, arguments, environment| {
-        spawn_provider_process(ProviderProcessConfig {
-            executable,
-            arguments,
-            working_directory: working_directory.to_path_buf(),
-            environment,
-            stderr_limit_bytes: ACP_STDERR_LIMIT_BYTES,
-            purpose: crate::process::ProviderProcessPurpose::Session,
-            provider_instance_label: Some(configuration.label.clone()),
-        })
-    };
-    let Some(helper) = helper else {
-        let arguments = grok_launch_arguments(&configuration.launch_arguments)?;
-        return process(executable, arguments, environment);
-    };
-    let home = grok_home(&environment)?;
-    let workspace = fs::canonicalize(working_directory).map_err(|_| sandbox_unavailable_error())?;
-    let launch = prepare_grok_launch(
-        &GrokPolicyPaths {
-            home: &home,
-            executable: &executable,
-            workspace: &workspace,
-            private_home: private_home.is_some(),
-        },
-        configuration.internal_mcp.as_ref(),
-    )?;
-    let mut arguments = grok_launch_arguments(&configuration.launch_arguments)?;
-    // Global switches precede the command, and this one follows the configured arguments so
-    // none of them can turn web search back on.
-    arguments.insert(
-        arguments.len() - GROK_COMMAND_ARGUMENTS.len(),
-        GROK_DISABLE_WEB_SEARCH.to_string(),
-    );
-    for (name, value) in GROK_CONFINED_ENVIRONMENT {
-        environment.insert((*name).to_string(), (*value).to_string());
-    }
-    environment.insert(
-        "TMPDIR".to_string(),
-        launch.temporary.to_string_lossy().into_owned(),
-    );
-    let arguments = helper_arguments(helper, &launch.policy, &executable, &arguments)?;
-    let mut handle = process(helper.path().to_path_buf(), arguments, environment)?;
-    handle.retain_directory(launch.temporary);
-    Ok(handle)
+    spawn_provider_process(ProviderProcessConfig {
+        executable,
+        arguments: grok_launch_arguments(&configuration.launch_arguments, conversation)?,
+        working_directory: working_directory.to_path_buf(),
+        environment,
+        stderr_limit_bytes: ACP_STDERR_LIMIT_BYTES,
+        purpose: crate::process::ProviderProcessPurpose::Session,
+        provider_instance_label: Some(configuration.label.clone()),
+    })
 }
 
 /// The Grok command that serves ACP on standard input and output, after any global switch.
@@ -451,6 +413,64 @@ const GROK_COMMAND_ARGUMENTS: [&str; 2] = ["agent", "stdio"];
 /// Switches every launch sets: no update may replace the program during a session, and the
 /// permission mode of the person's own settings never answers for them.
 const GROK_LAUNCH_SWITCHES: [&str; 3] = ["--no-auto-update", "--permission-mode", "default"];
+
+/// Tools an organizational conversation may not use. A deny rule wins over every allow rule and
+/// permission mode, and `Edit` also covers deletion.
+const GROK_CONVERSATION_DENIED_TOOLS: [&str; 7] = [
+    "Bash",
+    "Edit",
+    "Write",
+    "Read",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+];
+
+/// Environment of an organizational conversation: no page fetches or telemetry, none of the
+/// subagents and workflows that run tools of their own, and none of the hooks and MCP servers
+/// Grok imports from other agents' homes.
+const GROK_CONVERSATION_ENVIRONMENT: &[(&str, &str)] = &[
+    ("GROK_WEB_FETCH", "0"),
+    ("GROK_TELEMETRY_ENABLED", "0"),
+    ("GROK_SUBAGENTS", "0"),
+    ("GROK_WORKFLOWS", "0"),
+    ("GROK_CLAUDE_HOOKS_ENABLED", "0"),
+    ("GROK_CLAUDE_MCPS_ENABLED", "0"),
+    ("GROK_CURSOR_HOOKS_ENABLED", "0"),
+    ("GROK_CURSOR_MCPS_ENABLED", "0"),
+];
+
+/// The switches of an organizational conversation: deny rules for Grok's own tools, and allow
+/// rules for the host tools Ganbaru pre-approves, which may only name tools of its own server.
+fn grok_conversation_switches(server: &ProviderInternalMcpConfig) -> ChatResult<Vec<String>> {
+    let mut switches = vec!["--disable-web-search".to_string()];
+    for tool in GROK_CONVERSATION_DENIED_TOOLS {
+        switches.extend(["--deny".to_string(), tool.to_string()]);
+    }
+    let prefix = format!("mcp__{}__", server.name);
+    for tool in &server.pre_approved_tools {
+        let name = tool
+            .strip_prefix(&prefix)
+            .filter(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            })
+            .ok_or_else(|| {
+                ChatError::new(
+                    ChatErrorCode::Permission,
+                    "xAI cannot pre-approve a tool of another server",
+                    false,
+                )
+            })?;
+        switches.extend([
+            "--allow".to_string(),
+            format!("MCPTool({}__{name})", server.name),
+        ]);
+    }
+    Ok(switches)
+}
 
 /// Arguments Ganbaru sets itself or that would change who the agent talks to.
 const GROK_RESERVED_ARGUMENTS: &[&str] = &[
@@ -480,8 +500,12 @@ const GROK_RESERVED_ARGUMENTS: &[&str] = &[
     "--no-auto-update",
 ];
 
-/// The configured arguments, the switches every launch sets, and the command.
-pub fn grok_launch_arguments(configured: &[String]) -> ChatResult<Vec<String>> {
+/// The configured arguments, the switches every launch sets, those of an organizational
+/// `conversation`, and the command, which global switches must precede.
+pub fn grok_launch_arguments(
+    configured: &[String],
+    conversation: Option<&ProviderInternalMcpConfig>,
+) -> ChatResult<Vec<String>> {
     if configured.iter().any(|argument| {
         let normalized = argument.trim().to_ascii_lowercase();
         let name = normalized.split('=').next().unwrap_or_default();
@@ -494,6 +518,9 @@ pub fn grok_launch_arguments(configured: &[String]) -> ChatResult<Vec<String>> {
     }
     let mut arguments = configured.to_vec();
     arguments.extend(GROK_LAUNCH_SWITCHES.map(str::to_string));
+    if let Some(server) = conversation {
+        arguments.extend(grok_conversation_switches(server)?);
+    }
     arguments.extend(GROK_COMMAND_ARGUMENTS.map(str::to_string));
     Ok(arguments)
 }

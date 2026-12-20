@@ -1,13 +1,12 @@
 //! Instruction files an agent run receives as text.
 //!
-//! Agent runs keep provider configuration out of the native process, and Claude, Grok, and
-//! OpenCode then skip some of the instruction files a direct run loads: Claude's restricted mode
-//! drops every `CLAUDE.md` and rule, OpenCode's disabled project configuration drops the project
-//! `AGENTS.md`, and Grok loads project files at startup only in folders the user trusted in
-//! Grok and cannot read the Claude and Cursor homes under the sandbox. Dispatch reads those
-//! files itself, bounded and without leaving the working folder or those homes, and
-//! appends them to the run's instructions, so the continuation key changes whenever a file
-//! does. Codex loads the same files natively in agent runs and gets nothing here.
+//! Agent runs keep provider configuration out of the native process, and Claude and OpenCode
+//! then skip some of the instruction files a direct run loads: Claude's restricted mode drops
+//! every `CLAUDE.md` and rule, and OpenCode's disabled project configuration drops the project
+//! `AGENTS.md`. Dispatch reads those files itself, bounded and without leaving the working
+//! folder or Claude's home, and appends them to the run's instructions, so the continuation key
+//! changes whenever a file does. Codex loads the same files natively in agent runs, ACP agents
+//! hold conversations without a folder, and neither gets anything here.
 
 use super::common::truncate_utf8;
 use ganbaru_atomic_files::{FinalSymlink, read_regular_file_capped, require_directories_within};
@@ -36,16 +35,6 @@ const MAX_RULES_DIRECTORY_ENTRIES: usize = 256;
 /// Deepest rules subfolder read where the provider reads rules recursively.
 const MAX_RULES_DEPTH: usize = 4;
 
-/// Instruction filenames Grok loads from a project or home folder, in its order.
-const GROK_INSTRUCTION_NAMES: &[&str] = &[
-    "Agents.md",
-    "Claude.md",
-    "CLAUDE.md",
-    "CLAUDE.local.md",
-    "AGENT.md",
-    "AGENTS.md",
-];
-
 /// Room kept for the note that counts the files left out.
 const OMISSION_NOTE_RESERVE_BYTES: usize = 128;
 
@@ -63,17 +52,15 @@ const TRUNCATED_MARKER: &str = "\n\n[Cut to fit the instruction limit.]";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InstructionFileFamily {
     Claude,
-    Grok,
     OpenCode,
 }
 
 impl InstructionFileFamily {
     /// The family whose instruction files dispatch reads, or `None` for providers that load
-    /// them natively in agent runs (Codex) or document no files (generic ACP).
+    /// them natively in agent runs (Codex) or run no agent in a folder (ACP).
     pub(super) fn from_family_id(family_id: &str) -> Option<Self> {
         match family_id {
             "claude" => Some(Self::Claude),
-            "grok" => Some(Self::Grok),
             "opencode" => Some(Self::OpenCode),
             _ => None,
         }
@@ -124,10 +111,6 @@ pub(super) async fn with_instruction_files(
         InstructionFileFamily::Claude => {
             crate::chat::provider_files::provider_home(&provider.configuration).ok()
         }
-        // Grok loads its own home natively, and the Claude and Cursor homes it also reads only
-        // where the sandbox does not hide them.
-        InstructionFileFamily::Grok => ganbaru_chat_providers::agents_run_confined()
-            .then(crate::chat::provider_files::user_home),
         InstructionFileFamily::OpenCode => None,
     };
     let working_folder = match working_folder_id {
@@ -174,8 +157,7 @@ async fn execution_folder(
 /// Reads the instruction files `family` skips in agent runs, in the order the provider
 /// loads them: user files from `user_folder`, then project files from `working_folder`.
 ///
-/// `user_folder` is Claude's provider home, or for Grok the user's home folder, whose
-/// `.claude` and `.cursor` instruction files and top-level rules Grok also loads.
+/// `user_folder` is Claude's provider home.
 ///
 /// Project files must resolve inside the working folder through real directories; a symlinked
 /// file may point at another file in the folder, such as `CLAUDE.md` at `AGENTS.md`. Files
@@ -191,9 +173,8 @@ pub(super) fn collect_instruction_files(
         match family {
             InstructionFileFamily::Claude => {
                 collector.read_user(home, Path::new("CLAUDE.md"));
-                collector.read_rules(&RulesLocation::user(home), Path::new("rules"), true, 0);
+                collector.read_rules(&RulesLocation::user(home), Path::new("rules"), 0);
             }
-            InstructionFileFamily::Grok => collector.read_grok_vendor_homes(home),
             InstructionFileFamily::OpenCode => {}
         }
     }
@@ -202,7 +183,6 @@ pub(super) fn collect_instruction_files(
     };
     match family {
         InstructionFileFamily::Claude => collector.read_claude_project(&root),
-        InstructionFileFamily::Grok => collector.read_grok_project(&root),
         InstructionFileFamily::OpenCode => collector.read_opencode_project(&root),
     }
     collector.files
@@ -295,44 +275,7 @@ impl Collector {
         if !any_named {
             self.read_project(root, Path::new("AGENTS.md"));
         }
-        self.read_rules(
-            &RulesLocation::project(root),
-            Path::new(".claude/rules"),
-            true,
-            0,
-        );
-    }
-
-    /// Project files Grok loads from the working folder in a trusted folder: every supported
-    /// name in its order, Claude's project memory files, and the top level of each rules folder.
-    fn read_grok_project(&mut self, root: &Path) {
-        for name in GROK_INSTRUCTION_NAMES
-            .iter()
-            .copied()
-            .chain([".claude/CLAUDE.md", ".claude/CLAUDE.local.md"])
-        {
-            self.read_project(root, Path::new(name));
-        }
-        for rules in [".grok/rules", ".claude/rules", ".cursor/rules"] {
-            self.read_rules(&RulesLocation::project(root), Path::new(rules), false, 0);
-        }
-    }
-
-    /// The Claude and Cursor home files Grok loads besides its own home: every supported
-    /// name, then the top level of the rules folder, in `.claude` before `.cursor`.
-    fn read_grok_vendor_homes(&mut self, user_home: &Path) {
-        for vendor in [".claude", ".cursor"] {
-            let folder = Path::new(vendor);
-            for name in GROK_INSTRUCTION_NAMES {
-                self.read_user(user_home, &folder.join(name));
-            }
-            self.read_rules(
-                &RulesLocation::user(user_home),
-                &folder.join("rules"),
-                false,
-                0,
-            );
-        }
+        self.read_rules(&RulesLocation::project(root), Path::new(".claude/rules"), 0);
     }
 
     /// The project file OpenCode loads: the first of `AGENTS.md`, `CLAUDE.md`, and
@@ -374,15 +317,9 @@ impl Collector {
         self.push(InstructionScope::Project, relative, &bytes, false);
     }
 
-    /// Reads the Markdown files of a rules folder in name order, descending into subfolders
-    /// when `recursive`. A rule that names `paths` is left out.
-    fn read_rules(
-        &mut self,
-        location: &RulesLocation<'_>,
-        relative: &Path,
-        recursive: bool,
-        depth: usize,
-    ) {
+    /// Reads the Markdown files of a rules folder in name order, descending into its
+    /// subfolders. A rule that names `paths` is left out.
+    fn read_rules(&mut self, location: &RulesLocation<'_>, relative: &Path, depth: usize) {
         let directory = location.base.join(relative);
         if location.scope == InstructionScope::Project
             && require_directories_within(location.base, &directory).is_err()
@@ -414,8 +351,8 @@ impl Collector {
                 continue;
             };
             if metadata.is_dir() {
-                if recursive && depth + 1 < MAX_RULES_DEPTH {
-                    self.read_rules(location, &child, recursive, depth + 1);
+                if depth + 1 < MAX_RULES_DEPTH {
+                    self.read_rules(location, &child, depth + 1);
                 }
                 continue;
             }

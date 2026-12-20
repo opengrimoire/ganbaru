@@ -18,9 +18,8 @@ pub struct AcpSessionInitialization<'a> {
     pub resume_session_id: Option<&'a str>,
     pub requested: AcpRequestedConfiguration<'a>,
     pub internal_mcp: Option<&'a ProviderInternalMcpConfig>,
-    /// Whether the client offers `terminal/create`; a session whose folder access runs no
-    /// commands leaves it out.
-    pub offers_terminal: bool,
+    /// The client callbacks this session offers.
+    pub callbacks: AcpClientCallbacks,
     pub context: &'a DriverOperationContext,
 }
 
@@ -49,7 +48,7 @@ pub async fn initialize_session(
             model_options,
         },
         internal_mcp: None,
-        offers_terminal: true,
+        callbacks: crate::acp::GROK_PROFILE.session.callbacks,
         context,
     })
     .await
@@ -67,12 +66,12 @@ pub async fn initialize_provider_session(
         resume_session_id,
         requested,
         internal_mcp,
-        offers_terminal,
+        callbacks,
         context,
     } = initialization;
     let client = connection.client();
     let provider_name = profile.family.display_name;
-    let initialize = negotiate_initialize(profile, &client, offers_terminal, context).await?;
+    let initialize = negotiate_initialize(profile, &client, callbacks, context).await?;
     if let Some(method) = select_auth_method(profile, auth, &initialize)? {
         client
             .request("authenticate", json!({ "methodId": method }), context)
@@ -146,13 +145,12 @@ pub async fn initialize_provider_session(
 pub async fn negotiate_initialize(
     profile: &AcpProfile,
     client: &AcpRpcClient,
-    terminal: bool,
+    callbacks: AcpClientCallbacks,
     context: &DriverOperationContext,
 ) -> ChatResult<AcpInitializeResponse> {
     let provider_name = profile.family.display_name;
-    let capabilities = profile.session.callbacks.capabilities(terminal);
     let initialize_request = InitializeRequest::new(ProtocolVersion::V1)
-        .client_capabilities(capabilities)
+        .client_capabilities(callbacks.capabilities())
         .client_info(Implementation::new("ganbaru", env!("CARGO_PKG_VERSION")));
     let initialize_request = serde_json::to_value(initialize_request)
         .map_err(|_| protocol_error("ACP initialization request"))?;

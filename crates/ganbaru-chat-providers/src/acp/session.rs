@@ -1,6 +1,5 @@
 //! ACP session startup, configuration, and inbound request routing.
 
-use super::confinement::AcpCallbackConfinement;
 use super::families::grok::*;
 use super::interactions::*;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
@@ -77,7 +76,6 @@ const TERMINAL_NONINTERACTIVE_ENVIRONMENT: &[(&str, &str)] =
 const POSIX_SHELL: &str = "/bin/sh";
 static NEXT_ACP_FILE_WRITE: AtomicU64 = AtomicU64::new(1);
 static NEXT_ACP_TERMINAL: AtomicU64 = AtomicU64::new(1);
-static NEXT_ACP_TERMINAL_APPROVAL: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
 pub struct AcpStartedSession {
@@ -100,6 +98,8 @@ pub struct AcpRouterResources {
     /// Stops the provider process when the session fails.
     pub kill: ConnectionKill,
     pub profile: &'static AcpProfile,
+    /// The client callbacks this session offered; any other is refused.
+    pub callbacks: AcpClientCallbacks,
     pub terminal_callbacks: AcpTerminalCallbacks,
     /// Tells whether the resource scope's memory ceiling stopped the provider; `None` when unscoped.
     pub memory_limit: Option<crate::process::systemd_scope::MemoryLimitWatch>,
@@ -110,9 +110,6 @@ pub struct AcpTerminalCallbacks {
     workspace: PathBuf,
     session_id: String,
     terminals: Arc<Mutex<HashMap<String, AcpTerminal>>>,
-    /// Folder access, terminal sandbox, and metadata guard of a confined session;
-    /// `None` keeps the plain workspace boundary.
-    confinement: Option<Arc<AcpCallbackConfinement>>,
 }
 
 #[derive(Clone)]
@@ -149,52 +146,6 @@ impl AcpTerminalCallbacks {
             workspace,
             session_id,
             terminals: Arc::new(Mutex::new(HashMap::new())),
-            confinement: None,
-        }
-    }
-
-    /// Applies the folder access and confinement of a confined session.
-    pub(super) fn with_confinement(mut self, confinement: Option<AcpCallbackConfinement>) -> Self {
-        self.confinement = confinement.map(Arc::new);
-        self
-    }
-
-    /// Signaled when a confined command changed the Git metadata of the folder.
-    fn git_metadata_tripped(&self) -> Option<Arc<Notify>> {
-        self.confinement
-            .as_deref()
-            .and_then(AcpCallbackConfinement::git_metadata_tripped)
-    }
-
-    /// Refuses a terminal command the session may not run, before the person is asked.
-    fn verify_runs_commands(&self) -> ChatResult<()> {
-        self.confinement.as_deref().map_or(Ok(()), |confinement| {
-            confinement.terminal_sandbox().map(|_| ())
-        })
-    }
-
-    /// Starts a terminal command the person approved.
-    pub(super) async fn create_approved(
-        &self,
-        request: CreateTerminalRequest,
-    ) -> ChatResult<Value> {
-        let terminal_id = callbacks::create_acp_terminal(self, request).await?;
-        serde_json::to_value(CreateTerminalResponse::new(terminal_id))
-            .map_err(|_| protocol_error("ACP terminal create response"))
-    }
-
-    /// Stops and forgets a terminal whose start the agent never learned of.
-    pub(super) fn discard(&self, response: &Value) {
-        let Some(id) = response.get("terminalId").and_then(Value::as_str) else {
-            return;
-        };
-        if let Some(terminal) = self
-            .terminals
-            .lock()
-            .ok()
-            .and_then(|mut terminals| terminals.remove(id))
-        {
-            terminal.terminate();
         }
     }
 

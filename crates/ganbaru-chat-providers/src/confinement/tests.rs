@@ -4,30 +4,40 @@ use super::*;
 use ganbaru_sandbox::NetworkAccess;
 
 /// Agent provider named in refusals by these tests.
-const PROVIDER: &str = "Grok";
+const PROVIDER: &str = "Claude";
 
-#[test]
-fn the_internal_mcp_port_must_be_a_loopback_port() {
-    assert_eq!(
-        internal_mcp_port("http://127.0.0.1:41234/mcp", PROVIDER).unwrap(),
-        41234
-    );
-    assert_eq!(
-        internal_mcp_port("http://localhost:8123/mcp", PROVIDER).unwrap(),
-        8123
-    );
-    assert_eq!(
-        internal_mcp_port("http://[::1]:9000/mcp", PROVIDER).unwrap(),
-        9000
-    );
-    for refused in [
-        "http://192.168.1.10:41234/mcp",
-        "http://example.com:41234/mcp",
-        "http://127.0.0.1:0/mcp",
-        "not a url",
-    ] {
-        assert!(internal_mcp_port(refused, PROVIDER).is_err(), "{refused}");
+/// Runs `script` in `workspace` the way a provider runs a command through the confined shell.
+/// `None` when the helper is not built, the kernel does not enforce it, or the test runner
+/// leaked a descriptor, which makes the helper refuse to start.
+#[cfg(target_os = "linux")]
+async fn run_confined(workspace: &Path, script: &str) -> Option<std::process::Output> {
+    // Cargo puts this test in the `deps` folder beside the binaries of the same profile.
+    let test = std::env::current_exe().unwrap();
+    let built = test.ancestors().nth(2).unwrap().join("ganbaru-sandbox");
+    let Ok(built) = std::fs::canonicalize(built) else {
+        eprintln!("skipped: the sandbox helper is not built");
+        return None;
+    };
+    let helper: &'static SandboxHelper = Box::leak(Box::new(SandboxHelper::at(built)));
+    if ganbaru_sandbox::probe(helper).is_err() {
+        eprintln!("skipped: the kernel does not enforce the sandbox");
+        return None;
     }
+    let sandbox = ShellSandbox::prepare(helper, workspace, &[], PROVIDER).unwrap();
+    let (name, policy) = sandbox.policy_variable(PROVIDER).unwrap();
+    let output = tokio::process::Command::new(sandbox.shell())
+        .args(["-c", script])
+        .env(name, policy)
+        .current_dir(workspace)
+        .output()
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("inherited descriptors") {
+        eprintln!("skipped: the test runner leaked a descriptor: {stderr}");
+        return None;
+    }
+    Some(output)
 }
 
 #[test]
@@ -150,56 +160,29 @@ fn confined_environments_are_set_by_env_before_the_program() {
     assert!(confined_env_arguments("true", &[], [("", "value")]).is_err());
 }
 
-/// Runs a real command under the helper Cargo built for this workspace, when it is present and
-/// the kernel enforces it.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn confined_terminal_commands_write_the_folder_and_cannot_read_the_home() {
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ganbaru-sandbox");
-    let Ok(built) = std::fs::canonicalize(built) else {
-        eprintln!("skipped: the sandbox helper is not built");
-        return;
-    };
-    let helper: &'static SandboxHelper = Box::leak(Box::new(SandboxHelper::at(built)));
-    if ganbaru_sandbox::probe(helper).is_err() {
-        eprintln!("skipped: the kernel does not enforce the sandbox");
-        return;
-    }
+async fn confined_commands_write_the_folder_and_cannot_read_the_home() {
     let workspace = crate::probe_directory::ProbeDirectory::create().unwrap();
     let outside = crate::probe_directory::ProbeDirectory::create().unwrap();
     std::fs::write(outside.join("secret"), "secret").unwrap();
-    let sandbox = TerminalSandbox::prepare(helper, &workspace, PROVIDER).unwrap();
     let script = format!(
-        "echo \"$REQUESTED\" > made && ! cat {outside}/secret 2>/dev/null",
+        "echo made > made && ! cat {outside}/secret 2>/dev/null",
         outside = outside.display()
     );
-    let output = sandbox
-        .command(
-            POSIX_SHELL_FOR_TESTS,
-            &["-c".to_string(), script],
-            [("REQUESTED", "made")],
-        )
-        .unwrap()
-        .current_dir(&*workspace)
-        .output()
-        .await
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    // A test runner that leaks a descriptor into this process makes the helper refuse to start,
-    // which is the helper working as intended rather than a policy failure.
-    if stderr.contains("inherited descriptors") {
-        eprintln!("skipped: the test runner leaked a descriptor: {stderr}");
+    let Some(output) = run_confined(&workspace, &script).await else {
         return;
-    }
-    assert!(output.status.success(), "{stderr}");
+    };
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(
         std::fs::read_to_string(workspace.join("made")).unwrap(),
         "made\n"
     );
 }
-
-#[cfg(target_os = "linux")]
-const POSIX_SHELL_FOR_TESTS: &str = "/bin/sh";
 
 /// A file system view for toolchain grants: each entry is a path, the path it resolves to, and
 /// whether it is a file.
@@ -353,16 +336,6 @@ fn toolchain_homes_that_open_user_files_are_left_out() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn confined_commands_build_offline_with_the_real_toolchain() {
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ganbaru-sandbox");
-    let Ok(built) = std::fs::canonicalize(built) else {
-        eprintln!("skipped: the sandbox helper is not built");
-        return;
-    };
-    let helper: &'static SandboxHelper = Box::leak(Box::new(SandboxHelper::at(built)));
-    if ganbaru_sandbox::probe(helper).is_err() {
-        eprintln!("skipped: the kernel does not enforce the sandbox");
-        return;
-    }
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         eprintln!("skipped: no home directory");
         return;
@@ -377,32 +350,23 @@ async fn confined_commands_build_offline_with_the_real_toolchain() {
     )
     .unwrap();
     std::fs::write(workspace.join("src/main.rs"), "fn main() {}\n").unwrap();
-    let sandbox = TerminalSandbox::prepare(helper, &workspace, PROVIDER).unwrap();
     let script = format!(
         "command -v cargo >/dev/null || exit 77; \
-         ! ls \"$REAL_HOME/.ssh\" 2>/dev/null && ! cat {vault}/ganbaru.sqlite 2>/dev/null \
+         ! ls {home}/.ssh 2>/dev/null && ! cat {vault}/ganbaru.sqlite 2>/dev/null \
          && cargo build --offline --quiet && test -f target/debug/tiny",
+        home = home.display(),
         vault = vault.display()
     );
-    let output = sandbox
-        .command(
-            POSIX_SHELL_FOR_TESTS,
-            &["-c".to_string(), script],
-            [("REAL_HOME", home.to_str().unwrap())],
-        )
-        .unwrap()
-        .current_dir(&*workspace)
-        .output()
-        .await
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("inherited descriptors") {
-        eprintln!("skipped: the test runner leaked a descriptor: {stderr}");
+    let Some(output) = run_confined(&workspace, &script).await else {
         return;
-    }
+    };
     if output.status.code() == Some(77) {
         eprintln!("skipped: Cargo is not on PATH");
         return;
     }
-    assert!(output.status.success(), "{stderr}");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

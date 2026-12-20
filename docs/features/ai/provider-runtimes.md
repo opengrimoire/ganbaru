@@ -8,7 +8,7 @@ Each provider adapter turns provider-native events into stable Ganbaru contracts
 
 Each adapter supports exactly the capabilities its metadata advertises. Anything else stays absent or disabled. Ganbaru never simulates approval, continuation, cancellation, interactive input, model selection, or reasoning controls that the provider cannot truthfully perform. Agent threads offer no provider direct actions. There, commands only insert text into the message ([slash commands](../chat/conversations.md#slash-commands)).
 
-Agent runs follow the same user and project instruction files (`AGENTS.md`, `CLAUDE.md`, and rules) as a direct run in that folder. Codex loads them natively. Ganbaru sends them as text to Claude, Grok, and OpenCode, and these skip some files under agent restrictions ([Chat security](../../data/security/chat.md#project-provider-configuration)).
+Agent runs follow the same user and project instruction files (`AGENTS.md`, `CLAUDE.md`, and rules) as a direct run in that folder. Codex loads them natively. Ganbaru sends them as text to Claude and OpenCode, which skip some files under agent restrictions ([Chat security](../../data/security/chat.md#project-provider-configuration)).
 
 A provider that silently starts a fresh session in place of a continued one counts as a lost session ([runs and provider threads](../chat/execution-and-workspace.md#runs-and-provider-threads)).
 
@@ -130,6 +130,8 @@ A Claude request stays rate limited until every limit type that rejected it rese
 ## ACP agents
 
 Grok and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. Grok keeps its own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
+
+An ACP agent in a channel holds conversations only, because no ACP agent proves a folder boundary ([Chat security](../../data/security/chat.md#xai-agents)). Direct threads are not affected.
 
 - Capabilities such as native resume and image input come from the agent's own declaration.
 - Host tools reach a generic agent only when it supports HTTP MCP servers. Otherwise its sessions run without them.

@@ -1,6 +1,6 @@
 //! ACP provider driver and live-session ownership.
 
-use super::confinement::AcpCallbackConfinement;
+use super::conversation::session_callbacks;
 use super::executable::*;
 use super::interactions::PendingAcpRequests;
 use super::normalizer::{AcpEventNormalizer, AcpRouteState};
@@ -55,7 +55,6 @@ pub(super) struct AcpLiveSession {
     pub sink: Arc<dyn ProviderEventSink>,
     pub lifecycle: LiveSessionLifecycle,
     /// Starts the terminal commands the person approves after the router held them.
-    pub terminal_callbacks: AcpTerminalCallbacks,
     pub session_id: ProviderSessionId,
     /// Instructions this native session holds: accepted in a prompt of this live session, or
     /// reported as delivered when it was loaded for resume. A later turn with the same
@@ -249,7 +248,7 @@ impl AcpProviderDriver {
                 model_options: &[],
             },
             internal_mcp: None,
-            offers_terminal: true,
+            callbacks: self.profile.session.callbacks,
             context,
         })
         .await;
@@ -279,7 +278,13 @@ impl AcpProviderDriver {
         let (inbound, result) = match connection.take_inbound() {
             Ok(receiver) => (
                 Some(receiver),
-                negotiate_initialize(self.profile, &connection.client(), true, context).await,
+                negotiate_initialize(
+                    self.profile,
+                    &connection.client(),
+                    self.profile.session.callbacks,
+                    context,
+                )
+                .await,
             ),
             Err(error) => (None, Err(error)),
         };
@@ -327,14 +332,7 @@ impl AcpProviderDriver {
         }
         let workspace = canonical_verified_workspace(input.workspace())?;
         let cursor = input.resume_cursor()?;
-        let confinement = AcpCallbackConfinement::for_session(
-            self.profile,
-            self.configuration.internal_mcp.as_ref(),
-            &workspace,
-        )?;
-        let offers_terminal = confinement
-            .as_ref()
-            .is_none_or(AcpCallbackConfinement::offers_terminal);
+        let callbacks = session_callbacks(self.profile, self.configuration.internal_mcp.as_ref())?;
         let (mut connection, about) = self.open_connection(&workspace).await?;
         let group = (self.profile.program.continuation_group)(
             &self.configuration,
@@ -379,7 +377,7 @@ impl AcpProviderDriver {
                 model_options: input.model_options(),
             },
             internal_mcp: self.configuration.internal_mcp.as_ref(),
-            offers_terminal,
+            callbacks,
             context,
         })
         .await
@@ -426,9 +424,9 @@ impl AcpProviderDriver {
         ));
         let lifecycle = LiveSessionLifecycle::default();
         let terminal_callbacks =
-            AcpTerminalCallbacks::new(workspace.clone(), started.session_id.clone())
-                .with_confinement(confinement);
+            AcpTerminalCallbacks::new(workspace.clone(), started.session_id.clone());
         let router_task = spawn_acp_router(AcpRouterResources {
+            terminal_callbacks,
             client: connection.client(),
             inbound,
             normalizer: Arc::clone(&normalizer),
@@ -438,7 +436,7 @@ impl AcpProviderDriver {
             lifecycle: lifecycle.clone(),
             kill: connection.kill_handle(),
             profile: self.profile,
-            terminal_callbacks: terminal_callbacks.clone(),
+            callbacks,
             memory_limit: connection.memory_limit_watch(),
         });
         let state = route.lock().map_err(|_| driver_state_error())?.clone();
@@ -512,7 +510,6 @@ impl AcpProviderDriver {
             capabilities: capabilities.clone(),
             sink,
             lifecycle,
-            terminal_callbacks,
             session_id: local_session_id.clone(),
             delivered_instructions: Arc::new(Mutex::new(input.held_instructions())),
         });

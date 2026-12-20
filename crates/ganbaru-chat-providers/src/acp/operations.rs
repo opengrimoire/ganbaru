@@ -2,7 +2,7 @@
 
 use super::driver::*;
 use super::interactions::{
-    PendingAcpRequestKind, resolve_approval_result, resolve_question_result, terminal_approval_runs,
+    PendingAcpRequestKind, resolve_approval_result, resolve_question_result,
 };
 use super::profile::*;
 use super::protocol::*;
@@ -66,26 +66,10 @@ impl ProviderDriver for AcpProviderDriver {
         self.live.as_ref()?.connection.process_id()
     }
 
-    /// Boundaries any agent of this family can hold; a probe narrows `internal_host_tools` to the
-    /// agent's HTTP MCP support.
-    ///
-    /// A family without a confinement holds no folder boundary. The others hold folder
-    /// boundaries exactly when the sandbox helper confines their process on this device.
+    /// Boundaries any ACP agent can hold; a probe narrows `internal_host_tools` to the agent's
+    /// HTTP MCP support.
     fn authority_support(&self) -> ProviderAuthoritySupport {
-        if let Some(confinement) = self.profile.confinement.as_ref() {
-            return (confinement.authority_support)(crate::confinement::sandbox_helper().is_some());
-        }
-        ProviderAuthoritySupport {
-            isolated_conversation: true,
-            internal_host_tools: true,
-            deny_shell: false,
-            read_only_root: false,
-            writable_root: false,
-            confined_commands: false,
-            network_boundary: false,
-            classified_publish: false,
-            person_approved_commands: false,
-        }
+        super::conversation::CONVERSATION_AUTHORITY
     }
 
     fn cached_model_catalog(&self) -> Option<ProviderModelCatalog> {
@@ -515,39 +499,6 @@ impl ProviderDriver for AcpProviderDriver {
             let provider_name = self.profile.family.display_name;
             let live = self.live_mut(&request.session_id)?;
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
-            if let PendingAcpRequestKind::Terminal { request: terminal } = &pending.kind {
-                let runs = match terminal_approval_runs(&request.decision) {
-                    Ok(runs) => runs,
-                    Err(error) => {
-                        restore_pending(
-                            &live.pending,
-                            request.provider_request_id.clone(),
-                            pending,
-                        );
-                        return Err(error);
-                    }
-                };
-                answer_held_terminal(live, pending.rpc_id.clone(), (**terminal).clone(), runs)
-                    .await?;
-                let event = {
-                    let state = live.route.lock().map_err(|_| driver_state_error())?;
-                    live.normalizer.external_event(
-                        &state,
-                        "terminal/create/resolved",
-                        Some(request.provider_request_id.clone()),
-                        CanonicalEvent::RequestResolved(RequestResolvedEvent {
-                            request_id: request.provider_request_id.clone(),
-                            state: RequestResolutionState::Resolved,
-                            decision: Some(request.decision.clone()),
-                        }),
-                    )?
-                };
-                live.sink.emit(event).await?;
-                return Ok(operation_receipt(
-                    request.command.client_command_id.as_str(),
-                    &format!("{provider_name} command approval accepted"),
-                ));
-            }
             if !matches!(&pending.kind, PendingAcpRequestKind::Approval { .. }) {
                 restore_pending(&live.pending, request.provider_request_id.clone(), pending);
                 return Err(ChatError::new(
@@ -984,41 +935,6 @@ async fn image_content(
         "data": general_purpose::STANDARD.encode(bytes),
         "mimeType": mime,
     }))
-}
-
-/// Answers a held `terminal/create`: starts the command on an allow and reports its terminal,
-/// or refuses it when the person declined or the command could not start. A terminal whose
-/// answer never reached the agent is stopped.
-async fn answer_held_terminal(
-    live: &AcpLiveSession,
-    rpc_id: Value,
-    terminal: agent_client_protocol::schema::v1::CreateTerminalRequest,
-    runs: bool,
-) -> ChatResult<()> {
-    let client = live.connection.client();
-    if !runs {
-        return client
-            .respond_error(
-                rpc_id,
-                -32602,
-                "acp_command_declined: the person declined this command",
-            )
-            .await
-            .map_err(|error| error.to_chat_error("terminal decline response"));
-    }
-    match live.terminal_callbacks.create_approved(terminal).await {
-        Ok(response) => {
-            if let Err(error) = client.respond(rpc_id, response.clone()).await {
-                live.terminal_callbacks.discard(&response);
-                return Err(error.to_chat_error("terminal create response"));
-            }
-            Ok(())
-        }
-        Err(error) => client
-            .respond_error(rpc_id, -32602, &error.message)
-            .await
-            .map_err(|error| error.to_chat_error("terminal create rejection")),
-    }
 }
 
 async fn cancel_pending(live: &AcpLiveSession) {

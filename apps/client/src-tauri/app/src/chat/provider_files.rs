@@ -1050,7 +1050,7 @@ mod tests {
     }
 
     #[test]
-    fn grok_notes_name_the_replaced_home_its_rules_and_skipped_vendor_homes() {
+    fn grok_notes_name_the_replaced_home_its_rules_and_other_vendor_homes() {
         let root = TestDirectory::new("grok-notes");
         let own_home = root.path().join("grok");
         let private = root.path().join("private");

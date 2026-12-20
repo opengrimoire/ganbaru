@@ -576,98 +576,6 @@ fn file_writes_never_reach_git_metadata() {
     }
 }
 
-fn grok_folder_callbacks(
-    workspace: &TestDirectory,
-    capability: crate::models::ProviderFolderCapability,
-) -> AcpTerminalCallbacks {
-    let helper: &'static ganbaru_sandbox::SandboxHelper = Box::leak(Box::new(
-        ganbaru_sandbox::SandboxHelper::at("/usr/lib/ganbaru/ganbaru-sandbox"),
-    ));
-    let internal_mcp = crate::models::ProviderInternalMcpConfig {
-        name: "ganbaru".to_string(),
-        url: "http://127.0.0.1:41234/mcp".to_string(),
-        bearer_token: "token".to_string(),
-        organizational_authority: true,
-        pre_approved_tools: Vec::new(),
-        organizational_scope: Some(crate::models::ProviderOrganizationalScope::Folder {
-            capability,
-        }),
-    };
-    let confinement = super::super::confinement::AcpCallbackConfinement::with_helper(
-        &super::super::families::grok::GROK_PROFILE,
-        Some(&internal_mcp),
-        &workspace.0,
-        Some(helper),
-    )
-    .unwrap();
-    assert!(confinement.is_some());
-    AcpTerminalCallbacks::new(workspace.0.clone(), "session-a".into()).with_confinement(confinement)
-}
-
-#[test]
-fn agents_without_command_access_never_start_or_hold_terminals() {
-    crate::test_block_on(async {
-        let workspace = TestDirectory::new();
-        for capability in [
-            crate::models::ProviderFolderCapability::Read,
-            crate::models::ProviderFolderCapability::Edit,
-        ] {
-            let callbacks = grok_folder_callbacks(&workspace, capability);
-            let refused = callbacks.verify_runs_commands().unwrap_err();
-            assert!(refused.message.starts_with("acp_command_outside_scope"));
-            let refused = create_acp_terminal(&callbacks, terminal_request("true", &[], &[]))
-                .await
-                .unwrap_err();
-            assert!(refused.message.starts_with("acp_command_outside_scope"));
-            assert!(callbacks.terminals.lock().unwrap().is_empty());
-        }
-    });
-}
-
-#[test]
-fn held_terminal_commands_run_only_on_a_single_allow() {
-    use super::super::interactions::{
-        TERMINAL_DECLINE_OPTION, TERMINAL_RUN_OPTION, terminal_approval_decisions,
-        terminal_approval_runs,
-    };
-    use crate::models::{ApprovalDecision, ApprovalDecisionKind};
-    let decision = |kind, option: Option<&str>| ApprovalDecision {
-        kind,
-        provider_option_id: option.map(str::to_string),
-        updated_tool_input: None,
-    };
-    assert!(
-        terminal_approval_decisions()
-            .iter()
-            .all(|option| option.decision_kind != ApprovalDecisionKind::AllowSession)
-    );
-    assert!(terminal_approval_runs(&decision(ApprovalDecisionKind::AllowOnce, None)).unwrap());
-    assert!(
-        terminal_approval_runs(&decision(
-            ApprovalDecisionKind::AllowOnce,
-            Some(TERMINAL_RUN_OPTION)
-        ))
-        .unwrap()
-    );
-    for declined in [
-        decision(ApprovalDecisionKind::Deny, None),
-        decision(ApprovalDecisionKind::Deny, Some(TERMINAL_DECLINE_OPTION)),
-        decision(ApprovalDecisionKind::Cancel, None),
-    ] {
-        assert!(!terminal_approval_runs(&declined).unwrap());
-    }
-    for refused in [
-        decision(ApprovalDecisionKind::AllowSession, None),
-        decision(
-            ApprovalDecisionKind::AllowOnce,
-            Some(TERMINAL_DECLINE_OPTION),
-        ),
-        decision(ApprovalDecisionKind::Deny, Some(TERMINAL_RUN_OPTION)),
-    ] {
-        assert!(terminal_approval_runs(&refused).is_err());
-    }
-}
-
 #[test]
 fn withheld_client_callbacks_are_neither_advertised_nor_answered() {
     let withheld = AcpClientCallbacks {
@@ -675,7 +583,7 @@ fn withheld_client_callbacks_are_neither_advertised_nor_answered() {
         write_files: false,
         terminals: false,
     };
-    let advertised = withheld.capabilities(true);
+    let advertised = withheld.capabilities();
     assert!(advertised.fs.read_text_file);
     assert!(!advertised.fs.write_text_file);
     assert!(!advertised.terminal);
@@ -692,12 +600,6 @@ fn withheld_client_callbacks_are_neither_advertised_nor_answered() {
         assert!(AcpClientCallbacks::ALL.allows(method), "{method}");
     }
     assert!(withheld.allows("session/request_permission"));
-}
-
-#[test]
-fn terminals_need_both_the_family_and_the_folder_access() {
-    assert!(AcpClientCallbacks::ALL.capabilities(true).terminal);
-    assert!(!AcpClientCallbacks::ALL.capabilities(false).terminal);
 }
 
 /// Asks a Grok session for `model` and returns the frame it sent, if any, with the outcome.

@@ -55,6 +55,5 @@ Approval prompts show what the tool acts on, such as the command and its folder,
 - Claude, Codex, and OpenCode: "Allow for session" lists what it grants for the rest of the session (rules, folders, or accepting edits). Ganbaru withholds the option when it cannot show that grant in full.
 - OpenCode: Ganbaru keeps the session grant itself and answers each later matching request once.
 - Grok and generic ACP agents: the prompt offers only the options the agent sends, under the agent's own labels.
-- Confined Grok agent: under Ask before commands, a command waits for Ganbaru's own "Run once" or "Decline". Under Work on their own, it runs without asking.
 
 All conversation, navigation, composer, request, file, review, and terminal controls are keyboard reachable. Responsive layouts render the same canonical conversation; there is no separate mobile copy.

@@ -39,14 +39,6 @@ pub use host_path::{host_variable, search_path};
 pub use registry::ProviderDriverRegistry;
 pub use unsupported::*;
 
-/// Whether agent processes on this device run under an enforcing sandbox helper, which
-/// keeps them from reading the user's home folders outside their provider home.
-///
-/// Without one, the agents that run at all run unconfined and read those folders natively.
-pub fn agents_run_confined() -> bool {
-    confinement::sandbox_helper().is_some()
-}
-
 #[cfg(test)]
 pub(crate) fn test_block_on<F>(future: F) -> F::Output
 where

@@ -50,6 +50,32 @@ Settings > Agents > Preferences lists each provider instance beside the user fil
 
 Files follow the folders the CLI reads, such as `CURSOR_CONFIG_DIR` for Cursor and the private home of a Grok instance with an API key. Sources that the page cannot show, or that agents skip, get a short notice with the path and a documentation link. Examples are Cursor User Rules kept in the Cursor account, and Claude's home rules folder.
 
+## Vendor rules
+
+Every provider adapter keeps these rules, the generic ACP agent included. Reason: people use their own subscriptions through Ganbaru, and the vendors' terms allow that only with the vendor's own program, sign-in, and documented interface. A feature that needs an exception is left out.
+
+- **Program:** run the vendor's own CLI as the person installed it. Never change, repackage, bundle, or download it. Ganbaru shows the install command and does not run it.
+- **Interface:** use only an interface that the vendor documents for other programs. Never use a CLI as a proxy that gives raw model access to something else.
+- **Sign-in:** the person signs in through the vendor's own command or page. Ganbaru shows that command, and never runs, replaces, or hides a sign-in method.
+- **Tokens:** never read, copy, store, log, or forward an account sign-in token. To learn the account state, ask the CLI and do not look at its files.
+- **Service endpoints:** never call a vendor's private endpoint. Plan limits and account facts come only from the CLI.
+- **Identity:** use the name Ganbaru wherever the protocol has a client name. Never claim to be the vendor's own client.
+- **Accounts:** never pool accounts, rotate them, or switch to another one when a limit is reached.
+- **Owner:** a subscription serves the person who owns it, so only that person starts work on it.
+- **Background traffic:** no polling, no turns that keep a session alive, and no turns that check a status.
+- **API keys:** a key that the person gives to Ganbaru stays a supported choice. It lives in the credential store.
+
+An environment entry can pass on a sign-in token variable, such as `CLAUDE_CODE_OAUTH_TOKEN`, only by inheriting it from the person's own environment. Ganbaru refuses the same variable as a typed value or a stored secret.
+
+Kernel confinement of agents limits the process from outside and changes nothing in the program, so it keeps the first rule. When a CLI cannot sign in or run inside it, that family gets fewer permissions and no workaround.
+
+The vendors' own pages are the authority, and they change:
+
+- Anthropic: [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
+- OpenAI: [Codex app-server](https://learn.chatgpt.com/docs/app-server).
+- xAI: [headless scripting and ACP](https://docs.grok.com/build/cli/headless-scripting#acp).
+- OpenCode: [server](https://opencode.ai/docs/build/api).
+
 ## Discovery and model catalogs
 
 Native discovery owns provider readiness, model identities, and capability options, including cached catalogs. The frontend validates the catalog and never infers capabilities from model IDs or labels.

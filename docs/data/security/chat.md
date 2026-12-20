@@ -45,6 +45,8 @@ Some portable runtime values can run code, widen permissions, or redirect traffi
 
 Plaintext environment values stay valid. A value with a secret-like name shows a warning with a one-click move to the credential store, and confirmations hide it. Name matching never rejects, because it cannot tell credentials from settings like `MAX_THINKING_TOKENS`.
 
+Account sign-in tokens are the exception. Ganbaru accepts a known token variable only as an entry inherited from the person's environment, and refuses it as text or as a stored secret. Rust checks this at save, at storage, and before each launch. Reason: vendors do not let other programs collect or store these tokens. See [vendor rules](../../features/ai/provider-runtimes.md#vendor-rules).
+
 Rust derives each provider credential reference from the instance ID and the variable name, and rejects any other reference before it reads the store. So an edited or imported configuration cannot read the secret of another instance. Source-control tokens use a separate credential-store service.
 
 Rust reads secrets from the operating-system credential store immediately before the operation that needs them. Diagnostics and DTOs never hold provider environments. Replacing or removing a credential invalidates the affected caches. Errors never expose secret values.

@@ -1,0 +1,456 @@
+//! Grok Build: version probe, launch, private home, questions, and continuation identity.
+
+pub(in crate::acp) mod confinement;
+
+use crate::acp::executable::{
+    ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
+    process_environment_for, resolve_executable,
+};
+use crate::acp::interactions::{ParsedQuestion, is_valid_display_text, text};
+use crate::acp::protocol::{
+    AcpModelInfo, AcpModelState, AcpSessionSetup, MAX_PROTOCOL_TEXT_BYTES, bounded_text,
+    is_valid_identifier, object, protocol_error,
+};
+use crate::events::*;
+use crate::models::*;
+use crate::process::{
+    BoundedCommand, BoundedCommandFailure, ProviderProcessConfig, run_bounded_command,
+    spawn_provider_process,
+};
+use crate::registry::{CoreVersion, admit_version, admits_sessions, version_refusal};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Component, Path};
+
+/// Grok CLI versions whose ACP surface, `GROK_WEB_FETCH` switch, and permission modes the Grok
+/// driver relies on, up to the version its focused checks cover, below the next major line.
+pub const GROK_COMPATIBILITY: crate::registry::ProviderCompatibilityRange =
+    crate::registry::ProviderCompatibilityRange {
+        minimum: "1.0.77",
+        maximum_tested: "1.0.77",
+        ceiling_exclusive: Some("2.0.0"),
+    };
+
+pub fn ensure_grok_model_state(setup: &mut AcpSessionSetup) {
+    let models = setup.models.get_or_insert_with(AcpModelState::default);
+    if models.available_models.is_empty() {
+        models.available_models.push(AcpModelInfo {
+            model_id: "grok-build".to_string(),
+            name: "Grok Build".to_string(),
+        });
+        models.current_model_id = "grok-build".to_string();
+    }
+}
+
+/// The Grok home a launch names: the private home Ganbaru owns when one is set, otherwise the
+/// configured provider home.
+pub fn grok_home_setting(configuration: &ProviderInstanceConfig) -> Option<&str> {
+    configuration
+        .private_home
+        .as_deref()
+        .or(configuration.provider_home.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// Points the launch environment at the Grok home the configuration names, if any.
+pub fn insert_grok_home(
+    configuration: &ProviderInstanceConfig,
+    environment: &mut BTreeMap<String, String>,
+) -> ChatResult<()> {
+    let Some(home) = grok_home_setting(configuration) else {
+        return Ok(());
+    };
+    let path = Path::new(home);
+    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        return Err(ChatError::validation(
+            "providerHome",
+            "xAI home must be an absolute path",
+        ));
+    }
+    environment.insert("GROK_HOME".to_string(), home.to_string());
+    Ok(())
+}
+
+/// Names the Grok account and home whose native sessions an instance can resume.
+pub fn grok_continuation_group(
+    configuration: &ProviderInstanceConfig,
+    account_identity: Option<&str>,
+) -> ChatResult<ContinuationGroupId> {
+    let mut digest = Sha256::new();
+    digest.update(b"ganbaru-chat-grok-account-v1\0");
+    if let Some(home) = grok_home_setting(configuration) {
+        digest.update(home.as_bytes());
+    }
+    digest.update(b"\0");
+    digest.update(account_identity.unwrap_or("default").as_bytes());
+    ContinuationGroupId::new(format!("grok-account-{:x}", digest.finalize()))
+        .map_err(|_| protocol_error("continuation identity"))
+}
+
+/// Creates the private Grok home of an API key launch, readable only by this user, since Grok
+/// keeps its sessions there.
+fn create_private_home(home: &Path) -> ChatResult<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(home).map_err(|error| {
+        ChatError::new(
+            ChatErrorCode::ConfigurationInvalid,
+            format!("xAI private home could not be created: {}", error.kind()),
+            true,
+        )
+    })
+}
+
+pub async fn probe_grok_about(
+    executable: &Path,
+    working_directory: &Path,
+    environment: BTreeMap<String, String>,
+) -> ChatResult<AcpProviderAbout> {
+    let output = run_bounded_command(BoundedCommand {
+        executable,
+        arguments: &["--version"],
+        working_directory,
+        environment: &environment,
+        output_limit_bytes: VERSION_OUTPUT_LIMIT_BYTES,
+        timeout: ABOUT_TIMEOUT,
+    })
+    .await
+    .map_err(|failure| match failure {
+        BoundedCommandFailure::Unavailable => grok_executable_missing_error(),
+        BoundedCommandFailure::TimedOut => {
+            ChatError::new(ChatErrorCode::Timeout, "xAI version probe timed out", true)
+        }
+        BoundedCommandFailure::Oversized => protocol_error("xAI version output"),
+    })?;
+    if !output.successful {
+        return Err(ChatError::new(
+            ChatErrorCode::UnsupportedVersion,
+            "xAI did not report a supported version",
+            true,
+        ));
+    }
+    let combined = format!(
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let version = combined
+        .split_whitespace()
+        .find(|part| part.chars().any(|character| character.is_ascii_digit()))
+        .map(|part| {
+            part.trim_matches(|character: char| {
+                !character.is_ascii_alphanumeric() && character != '.' && character != '-'
+            })
+        })
+        .filter(|part| !part.is_empty() && part.len() <= 128)
+        .ok_or_else(|| protocol_error("xAI version"))?;
+    Ok(AcpProviderAbout {
+        version: version.to_string(),
+        account_label: None,
+        authenticated: None,
+    })
+}
+
+/// Where the Grok `version` falls in `GROK_COMPATIBILITY`, refusing one below the minimum or at
+/// or above the ceiling, since an older build may ignore the switches that keep it offline.
+pub fn ensure_supported_grok_version(version: &str) -> ChatResult<ProviderVersionAdmission> {
+    let admission = admit_version::<CoreVersion>(&GROK_COMPATIBILITY, version)?;
+    if admits_sessions(admission) {
+        return Ok(admission);
+    }
+    Err(version_refusal(
+        admission,
+        version,
+        format!(
+            "xAI {version} is unsupported; Ganbaru supports versions from {} and below {}",
+            GROK_COMPATIBILITY.minimum,
+            GROK_COMPATIBILITY.ceiling_exclusive.unwrap_or_default()
+        ),
+        true,
+    ))
+}
+
+/// Starts Grok over ACP, under the sandbox helper for an organizational launch when the device
+/// has one; see [`confinement`].
+pub fn spawn_grok_connection_process(
+    configuration: &ProviderInstanceConfig,
+    working_directory: &Path,
+) -> ChatResult<crate::process::ProviderProcessHandle> {
+    use crate::acp::confinement::AcpFolderAccess;
+    use crate::confinement::sandbox_helper;
+    use confinement::*;
+
+    let access = AcpFolderAccess::for_launch(configuration.internal_mcp.as_ref())?;
+    let helper = grok_confinement(access, sandbox_helper())?;
+    let mut environment = process_environment_for(configuration, "xAI")?;
+    environment.insert("GROK_OAUTH2_REFERRER".to_string(), "ganbaru".to_string());
+    let private_home = configuration
+        .private_home
+        .as_deref()
+        .map(str::trim)
+        .filter(|home| !home.is_empty());
+    if let Some(home) = private_home {
+        create_private_home(Path::new(home))?;
+    }
+    let executable = resolve_executable(&configuration.executable, &environment)
+        .map_err(|_| grok_executable_missing_error())?;
+    let process = |executable, arguments, environment| {
+        spawn_provider_process(ProviderProcessConfig {
+            executable,
+            arguments,
+            working_directory: working_directory.to_path_buf(),
+            environment,
+            stderr_limit_bytes: ACP_STDERR_LIMIT_BYTES,
+            purpose: crate::process::ProviderProcessPurpose::Session,
+            provider_instance_label: Some(configuration.label.clone()),
+        })
+    };
+    let Some(helper) = helper else {
+        let arguments = grok_launch_arguments(&configuration.launch_arguments)?;
+        return process(executable, arguments, environment);
+    };
+    let home = grok_home(&environment)?;
+    let workspace = fs::canonicalize(working_directory).map_err(|_| sandbox_unavailable_error())?;
+    let launch = prepare_grok_launch(
+        &GrokPolicyPaths {
+            home: &home,
+            executable: &executable,
+            workspace: &workspace,
+            private_home: private_home.is_some(),
+        },
+        configuration.internal_mcp.as_ref(),
+    )?;
+    let mut arguments = grok_launch_arguments(&configuration.launch_arguments)?;
+    // Global switches precede the command, and this one follows the configured arguments so
+    // none of them can turn web search back on.
+    arguments.insert(
+        arguments.len() - GROK_COMMAND_ARGUMENTS.len(),
+        GROK_DISABLE_WEB_SEARCH.to_string(),
+    );
+    for (name, value) in GROK_CONFINED_ENVIRONMENT {
+        environment.insert((*name).to_string(), (*value).to_string());
+    }
+    environment.insert(
+        "TMPDIR".to_string(),
+        launch.temporary.to_string_lossy().into_owned(),
+    );
+    let arguments = helper_arguments(helper, &launch.policy, &executable, &arguments)?;
+    let mut handle = process(helper.path().to_path_buf(), arguments, environment)?;
+    handle.retain_directory(launch.temporary);
+    Ok(handle)
+}
+
+/// The Grok command that serves ACP on standard input and output, after any global switch.
+const GROK_COMMAND_ARGUMENTS: [&str; 2] = ["agent", "stdio"];
+
+pub fn grok_launch_arguments(configured: &[String]) -> ChatResult<Vec<String>> {
+    if configured.iter().any(|argument| {
+        let normalized = argument.trim().to_ascii_lowercase();
+        argument.contains('\0')
+            || matches!(normalized.as_str(), "agent" | "stdio" | "--api-key")
+            || normalized.starts_with("--api-key=")
+    }) {
+        return Err(ChatError::validation(
+            "launchArguments",
+            "xAI launch arguments cannot override the ACP transport or credentials",
+        ));
+    }
+    let mut arguments = configured.to_vec();
+    arguments.extend(GROK_COMMAND_ARGUMENTS.map(str::to_string));
+    Ok(arguments)
+}
+
+fn grok_executable_missing_error() -> ChatError {
+    ChatError::new(
+        ChatErrorCode::ExecutableMissing,
+        "xAI executable is unavailable",
+        true,
+    )
+}
+
+#[derive(Clone, Debug)]
+pub struct XaiQuestion {
+    pub id: String,
+    pub question: String,
+    pub options: Vec<(String, String)>,
+    pub multiple: bool,
+}
+
+pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<XaiQuestion>)> {
+    let object = object(params)?;
+    let object = if object.get("method").and_then(Value::as_str).is_some() {
+        object
+            .get("params")
+            .and_then(Value::as_object)
+            .ok_or_else(|| protocol_error("xAI question parameters"))?
+    } else {
+        object
+    };
+    let tool_call_id = text(object, "toolCallId")
+        .filter(|value| is_valid_identifier(value, 512))
+        .ok_or_else(|| protocol_error("xAI question tool call ID"))?;
+    text(object, "sessionId")
+        .filter(|value| is_valid_identifier(value, 512))
+        .ok_or_else(|| protocol_error("xAI question session ID"))?;
+    text(object, "mode")
+        .filter(|value| matches!(*value, "default" | "plan"))
+        .ok_or_else(|| protocol_error("xAI question mode"))?;
+    let provider_request_id = ProviderRequestId::new(tool_call_id.to_string())
+        .map_err(|_| protocol_error("xAI question request ID"))?;
+    let raw_questions = object
+        .get("questions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| protocol_error("xAI questions"))?;
+    if raw_questions.is_empty() || raw_questions.len() > 16 {
+        return Err(protocol_error("xAI questions"));
+    }
+    let mut canonical = Vec::new();
+    let mut pending = Vec::new();
+    let mut question_ids = BTreeSet::new();
+    for raw in raw_questions {
+        let raw = raw
+            .as_object()
+            .ok_or_else(|| protocol_error("xAI question"))?;
+        let question = text(raw, "question")
+            .filter(|value| is_valid_display_text(value, MAX_PROTOCOL_TEXT_BYTES))
+            .ok_or_else(|| protocol_error("xAI question text"))?;
+        let id = text(raw, "id")
+            .filter(|value| is_valid_identifier(value, 256))
+            .unwrap_or(question)
+            .to_string();
+        if !question_ids.insert(id.clone()) {
+            return Err(protocol_error("duplicate xAI question ID"));
+        }
+        let raw_options = raw
+            .get("options")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if raw_options.len() > 64 {
+            return Err(protocol_error("xAI question options"));
+        }
+        let mut options = Vec::new();
+        let mut canonical_options = Vec::new();
+        let mut option_ids = BTreeSet::new();
+        for option in raw_options {
+            let option = option
+                .as_object()
+                .ok_or_else(|| protocol_error("xAI question option"))?;
+            let label = text(option, "label")
+                .filter(|value| is_valid_display_text(value, 512))
+                .ok_or_else(|| protocol_error("xAI question option label"))?;
+            let option_id = text(option, "id")
+                .filter(|value| is_valid_identifier(value, 256))
+                .unwrap_or(label)
+                .to_string();
+            if !option_ids.insert(option_id.clone()) {
+                return Err(protocol_error("duplicate xAI question option ID"));
+            }
+            options.push((option_id.clone(), label.to_string()));
+            canonical_options.push(UserInputOption {
+                id: option_id,
+                label: bounded_text(label, 512),
+                description: text(option, "description").map(|value| bounded_text(value, 512)),
+            });
+        }
+        let multiple = raw
+            .get("multiSelect")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        canonical.push(UserInputQuestion {
+            id: id.clone(),
+            header: Some("Question".to_string()),
+            question: bounded_text(question, MAX_PROTOCOL_TEXT_BYTES),
+            options: canonical_options,
+            multiple,
+            free_form_allowed: true,
+            required: true,
+        });
+        pending.push(XaiQuestion {
+            id,
+            question: question.to_string(),
+            options,
+            multiple,
+        });
+    }
+    Ok((
+        ParsedQuestion {
+            provider_request_id: provider_request_id.clone(),
+            request: UserInputRequestedEvent {
+                request_id: provider_request_id,
+                questions: canonical,
+            },
+            questions: Vec::new(),
+        },
+        pending,
+    ))
+}
+
+pub fn resolve_xai_question_result(
+    questions: &[XaiQuestion],
+    answers: &[UserInputAnswer],
+) -> ChatResult<Value> {
+    let mut by_id = BTreeMap::new();
+    for answer in answers {
+        if by_id.insert(answer.question_id.as_str(), answer).is_some() {
+            return Err(ChatError::validation(
+                "answers",
+                "xAI question answers must have unique question IDs",
+            ));
+        }
+    }
+    let mut result = Map::new();
+    for question in questions {
+        let answer = by_id.get(question.id.as_str()).ok_or_else(|| {
+            ChatError::validation("answers", "xAI requires an answer for every question")
+        })?;
+        if !question.multiple && answer.selected_option_ids.len() > 1 {
+            return Err(ChatError::validation(
+                "answers",
+                "xAI question allows only one option",
+            ));
+        }
+        let labels = answer
+            .selected_option_ids
+            .iter()
+            .map(|id| {
+                question
+                    .options
+                    .iter()
+                    .find(|(option_id, _)| option_id == id)
+                    .map(|(_, label)| label.clone())
+                    .ok_or_else(|| {
+                        ChatError::validation(
+                            "answers",
+                            "xAI answer contains an option the provider did not offer",
+                        )
+                    })
+            })
+            .collect::<ChatResult<Vec<_>>>()?;
+        let mut values = labels;
+        if let Some(text) = answer
+            .free_form_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            values.push(bounded_text(text, MAX_PROTOCOL_TEXT_BYTES));
+        }
+        if values.is_empty() {
+            return Err(ChatError::validation(
+                "answers",
+                "xAI answer cannot be empty",
+            ));
+        }
+        result.insert(
+            question.question.clone(),
+            Value::Array(values.into_iter().map(Value::String).collect()),
+        );
+    }
+    Ok(json!({ "outcome": "accepted", "answers": result }))
+}

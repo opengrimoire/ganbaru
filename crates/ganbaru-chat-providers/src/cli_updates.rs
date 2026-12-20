@@ -58,7 +58,7 @@ fn compatibility(family_id: &str) -> Option<&'static ProviderCompatibilityRange>
         "claude" => Some(&crate::claude::CLAUDE_COMPATIBILITY),
         "codex" => Some(&crate::codex::CODEX_COMPATIBILITY),
         "opencode" => Some(&crate::opencode::OPENCODE_COMPATIBILITY),
-        "grok" => Some(&crate::cursor::GROK_COMPATIBILITY),
+        "grok" => Some(&crate::acp::GROK_COMPATIBILITY),
         _ => None,
     }
 }

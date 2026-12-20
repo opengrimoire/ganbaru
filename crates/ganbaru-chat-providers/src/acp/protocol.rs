@@ -1,12 +1,12 @@
-//! Validated ACP version 1 and Cursor extension protocol models.
+//! Validated ACP version 1 protocol models.
 
 mod config;
 
-pub(super) use config::{confirmed_session_not_found, find_mode, resolve_configuration_updates};
-use config::{
-    derive_modes_from_config, ensure_select_value, model_config_option, model_option_definitions,
-    validate_config_options, validate_modes,
+pub(super) use config::{
+    confirmed_session_not_found, find_mode, model_option_definitions,
+    resolve_configuration_updates, validate_config_options,
 };
+use config::{derive_modes_from_config, ensure_select_value, model_config_option, validate_modes};
 
 use crate::models::*;
 use serde::Deserialize;
@@ -14,26 +14,8 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 pub const ACP_PROTOCOL_VERSION: u32 = 1;
-pub const MINIMUM_CURSOR_VERSION: &str = "2026.04.08";
-/// Cursor Agent builds with the ACP surface the Cursor driver needs, up to the build the Cursor
-/// replay scenarios record. Date versions have no major line, so there is no ceiling.
-pub const CURSOR_COMPATIBILITY: crate::registry::ProviderCompatibilityRange =
-    crate::registry::ProviderCompatibilityRange {
-        minimum: MINIMUM_CURSOR_VERSION,
-        maximum_tested: "2026.11.11",
-        ceiling_exclusive: None,
-    };
-/// Grok CLI versions whose ACP surface, `GROK_WEB_FETCH` switch, and permission modes the Grok
-/// driver relies on, up to the version its focused checks cover, below the next major line.
-pub const GROK_COMPATIBILITY: crate::registry::ProviderCompatibilityRange =
-    crate::registry::ProviderCompatibilityRange {
-        minimum: "1.0.77",
-        maximum_tested: "1.0.77",
-        ceiling_exclusive: Some("2.0.0"),
-    };
-pub const CURSOR_AUTH_METHOD: &str = "cursor_login";
 pub const MAX_PROTOCOL_TEXT_BYTES: usize = 64 * 1024;
-const MAX_MODELS: usize = 256;
+pub(super) const MAX_MODELS: usize = 256;
 /// Longest authentication method id an agent advertises or an instance configures.
 const MAX_AUTH_METHOD_ID_BYTES: usize = 128;
 /// Longest `agentInfo` name, title, or version Ganbaru keeps.
@@ -41,14 +23,14 @@ const MAX_AGENT_INFO_BYTES: usize = 256;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
-pub struct CursorProviderSettings {
+pub struct AcpProviderSettings {
     pub api_endpoint: Option<String>,
     /// The `authMethods` id a generic ACP agent authenticates with. Ganbaru never picks one
     /// itself, because a method can open a browser or write credentials.
     pub auth_method: Option<String>,
 }
 
-impl CursorProviderSettings {
+impl AcpProviderSettings {
     pub fn parse_for(
         configuration: &ProviderInstanceConfig,
         provider_name: &str,
@@ -301,20 +283,6 @@ pub fn parse_available_commands_update(
         .collect()
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct CursorAvailableModelsResponse {
-    pub models: Vec<CursorAvailableModel>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct CursorAvailableModel {
-    pub value: String,
-    pub name: String,
-    pub config_options: Vec<AcpConfigOption>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AcpResumeCursor {
     pub session_id: String,
@@ -382,17 +350,6 @@ pub fn parse_session_setup(value: Value, fresh: bool) -> ChatResult<AcpSessionSe
         validate_acp_models(models)?;
     }
     Ok(response)
-}
-
-pub fn ensure_grok_model_state(setup: &mut AcpSessionSetup) {
-    let models = setup.models.get_or_insert_with(AcpModelState::default);
-    if models.available_models.is_empty() {
-        models.available_models.push(AcpModelInfo {
-            model_id: "grok-build".to_string(),
-            name: "Grok Build".to_string(),
-        });
-        models.current_model_id = "grok-build".to_string();
-    }
 }
 
 fn validate_acp_models(models: &AcpModelState) -> ChatResult<()> {
@@ -470,43 +427,6 @@ pub fn resolve_mode_configuration_update(
             }
         }),
     )
-}
-
-pub fn parse_available_models(value: Value) -> ChatResult<Vec<ProviderModel>> {
-    let response: CursorAvailableModelsResponse =
-        serde_json::from_value(value).map_err(|_| protocol_error("Cursor model response"))?;
-    if response.models.is_empty() || response.models.len() > MAX_MODELS {
-        return Err(protocol_error("Cursor model catalog"));
-    }
-    let mut seen = BTreeSet::new();
-    response
-        .models
-        .into_iter()
-        .map(|model| {
-            let id = model.value.trim();
-            let name = model.name.trim();
-            if !is_valid_identifier(id, 256)
-                || name.is_empty()
-                || name.len() > 256
-                || !seen.insert(id.to_string())
-            {
-                return Err(protocol_error("Cursor model"));
-            }
-            validate_config_options(&model.config_options)?;
-            Ok(ProviderModel {
-                id: ModelId::new(id.to_string()).map_err(|_| protocol_error("model ID"))?,
-                display_name: name.to_string(),
-                description: None,
-                context_limit: None,
-                availability: ModelAvailability::Available,
-                capabilities: vec![
-                    ProviderCapability::FileReferences,
-                    ProviderCapability::DynamicModelChange,
-                ],
-                options: model_option_definitions(&model.config_options),
-            })
-        })
-        .collect()
 }
 
 pub fn parse_config_options_update(value: Value) -> ChatResult<Vec<AcpConfigOption>> {

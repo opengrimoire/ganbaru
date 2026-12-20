@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn handle_read_text_file(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -50,7 +50,7 @@ pub(super) async fn handle_read_text_file(
 }
 
 pub(super) async fn handle_write_text_file(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -91,7 +91,7 @@ pub(super) async fn handle_write_text_file(
 }
 
 pub(super) async fn handle_terminal_create(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -117,7 +117,7 @@ pub(super) async fn handle_terminal_create(
 }
 
 pub(super) async fn handle_terminal_output(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -147,7 +147,7 @@ pub(super) async fn handle_terminal_output(
 }
 
 pub(super) async fn handle_terminal_wait(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -187,7 +187,7 @@ pub(super) async fn handle_terminal_wait(
 }
 
 pub(super) async fn handle_terminal_kill(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -217,7 +217,7 @@ pub(super) async fn handle_terminal_kill(
 }
 
 pub(super) async fn handle_terminal_release(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -746,13 +746,13 @@ pub(super) fn verified_directory(workspace: &Path, requested: &Path) -> ChatResu
     Ok(canonical)
 }
 
-pub(super) fn route_workspace(resources: &CursorRouterResources) -> ChatResult<(PathBuf, String)> {
+pub(super) fn route_workspace(resources: &AcpRouterResources) -> ChatResult<(PathBuf, String)> {
     let route = resources.route.lock().map_err(|_| driver_state_error())?;
     Ok((route.workspace.clone(), route.provider_thread_id.clone()))
 }
 
 /// Refuses agent file writes while the turn runs in Plan mode, the read-only interaction mode.
-pub(super) fn refuse_write_in_plan(resources: &CursorRouterResources) -> ChatResult<()> {
+pub(super) fn refuse_write_in_plan(resources: &AcpRouterResources) -> ChatResult<()> {
     let route = resources.route.lock().map_err(|_| driver_state_error())?;
     plan_write_refusal(route.modes.interaction_mode)
 }
@@ -880,7 +880,7 @@ pub(super) fn atomic_write_text(path: &Path, content: &[u8]) -> ChatResult<()> {
 }
 
 pub(super) async fn reject_callback(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     message: &str,
 ) -> ChatResult<()> {

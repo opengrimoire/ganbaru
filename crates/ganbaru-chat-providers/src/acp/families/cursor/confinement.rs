@@ -13,14 +13,14 @@
 //! Cursor writes files itself rather than through `fs/write_text_file`, so an edit session
 //! watches the folder's Git and Cursor configuration with the metadata guard.
 
-use super::AcpFolderAccess;
+use super::{CursorVersion, parse_version};
+use crate::acp::confinement::AcpFolderAccess;
 use crate::agent_preferences::{
     CURSOR_PREFERENCES, PreferenceLocation, checked_setting, insert_at, value_at,
 };
 use crate::confinement::{
     DEVICE_WRITE, PROVIDER_API_PORT, existing_paths, resolver_configuration, scope_refusal,
 };
-use crate::cursor::executable::{CursorVersion, parse_version};
 use crate::models::*;
 use ganbaru_sandbox::{NetworkAccess, SandboxHelper, SandboxPolicy};
 use sha2::{Digest, Sha256};
@@ -34,7 +34,7 @@ mod tests;
 const PROVIDER: &str = "Cursor";
 /// Oldest Cursor build whose confined launch was verified: its runtime layout, environment,
 /// and configuration folder match what this module grants.
-pub(in crate::cursor) const MINIMUM_CONFINED_CURSOR_VERSION: CursorVersion =
+pub(in crate::acp) const MINIMUM_CONFINED_CURSOR_VERSION: CursorVersion =
     CursorVersion { date: 20261111 };
 /// File name of the launcher script inside a Cursor version folder.
 const CURSOR_LAUNCHER: &str = "cursor-agent";
@@ -96,7 +96,7 @@ const RESERVED_ENVIRONMENT: &[&str] = &[
 /// but Cursor's own fail in the kernel, and the network is limited to the provider API and the
 /// internal MCP endpoint. Cursor runs no confined commands, so commands and publishing stay
 /// unclaimed.
-pub(in crate::cursor) fn cursor_authority_support(confined: bool) -> ProviderAuthoritySupport {
+pub(in crate::acp) fn cursor_authority_support(confined: bool) -> ProviderAuthoritySupport {
     ProviderAuthoritySupport {
         isolated_conversation: true,
         internal_host_tools: true,
@@ -115,7 +115,7 @@ pub(in crate::cursor) fn cursor_authority_support(confined: bool) -> ProviderAut
 /// A direct personal thread runs unconfined, and so does a conversation when the device has no
 /// enforcing helper. A read or edit launch without one is refused, and a launch that would run
 /// commands is always refused.
-pub(in crate::cursor) fn cursor_confinement(
+pub(in crate::acp) fn cursor_confinement(
     access: Option<AcpFolderAccess>,
     helper: Option<&'static SandboxHelper>,
 ) -> ChatResult<Option<&'static SandboxHelper>> {
@@ -132,7 +132,7 @@ pub(in crate::cursor) fn cursor_confinement(
 
 /// The files of one Cursor installation, found from its launcher script.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::cursor) struct CursorInstallation {
+pub(in crate::acp) struct CursorInstallation {
     /// The version folder.
     pub directory: PathBuf,
     pub runtime: PathBuf,
@@ -146,7 +146,7 @@ pub(in crate::cursor) struct CursorInstallation {
 /// The launcher must be `cursor-agent` in a version folder named for a build no older than
 /// [`MINIMUM_CONFINED_CURSOR_VERSION`] that holds the bundled runtime and entry script; any
 /// other layout is refused, because the policy names those files.
-pub(in crate::cursor) fn cursor_installation(
+pub(in crate::acp) fn cursor_installation(
     executable: &Path,
     is_file: impl Fn(&Path) -> bool,
 ) -> ChatResult<CursorInstallation> {
@@ -188,7 +188,7 @@ pub(in crate::cursor) fn cursor_installation(
 }
 
 /// Refuses a custom Cursor endpoint the network boundary would not reach.
-pub(in crate::cursor) fn ensure_confined_endpoint(endpoint: Option<&str>) -> ChatResult<()> {
+pub(in crate::acp) fn ensure_confined_endpoint(endpoint: Option<&str>) -> ChatResult<()> {
     let Some(endpoint) = endpoint else {
         return Ok(());
     };
@@ -207,7 +207,7 @@ pub(in crate::cursor) fn ensure_confined_endpoint(endpoint: Option<&str>) -> Cha
 }
 
 /// Paths a confined Cursor process needs beyond the system.
-pub(in crate::cursor) struct CursorPolicyPaths<'a> {
+pub(in crate::acp) struct CursorPolicyPaths<'a> {
     pub installation: &'a CursorInstallation,
     /// Canonical working folder, or the neutral directory of a conversation.
     pub workspace: &'a Path,
@@ -230,7 +230,7 @@ pub(in crate::cursor) struct CursorPolicyPaths<'a> {
 /// `exists` decides which optional system paths are named, so tests can supply a fixed file
 /// system view. A write path that holds or lies inside another granted folder is refused,
 /// because it would widen the folder or let the process replace a program it executes.
-pub(in crate::cursor) fn cursor_process_policy(
+pub(in crate::acp) fn cursor_process_policy(
     paths: &CursorPolicyPaths<'_>,
     internal_mcp_port: Option<u16>,
     exists: impl Fn(&Path) -> bool,
@@ -286,7 +286,7 @@ pub(in crate::cursor) fn cursor_process_policy(
 }
 
 /// A Cursor process ready to start under the helper.
-pub(in crate::cursor) struct ConfinedCursorLaunch {
+pub(in crate::acp) struct ConfinedCursorLaunch {
     pub policy: SandboxPolicy,
     /// The bundled runtime and its arguments, before the configured launch arguments.
     pub program: PathBuf,
@@ -301,7 +301,7 @@ pub(in crate::cursor) struct ConfinedCursorLaunch {
 ///
 /// `environment` is the launch environment before confinement, `configured` the variables the
 /// provider configuration adds to it, and `workspace` is canonical.
-pub(in crate::cursor) fn prepare_cursor_launch(
+pub(in crate::acp) fn prepare_cursor_launch(
     executable: &Path,
     workspace: &Path,
     access: AcpFolderAccess,
@@ -351,7 +351,7 @@ pub(in crate::cursor) fn prepare_cursor_launch(
     )?;
     prepare_running_marker(&installation.directory)?;
     let directory = crate::probe_directory::ProbeDirectory::create_with_prefix(
-        super::CONFINED_TEMPORARY_PREFIX,
+        crate::confinement::CONFINED_TEMPORARY_PREFIX,
     )?;
     let [home, data, temporary] = ["home", "data", "tmp"].map(|name| directory.join(name));
     for path in [&home, &data, &temporary] {
@@ -562,7 +562,7 @@ fn installation_error() -> ChatError {
     )
 }
 
-pub(in crate::cursor) fn sandbox_unavailable_error() -> ChatError {
+pub(in crate::acp) fn sandbox_unavailable_error() -> ChatError {
     crate::confinement::sandbox_unavailable_error(PROVIDER)
 }
 
@@ -571,7 +571,7 @@ fn sandbox_policy_error() -> ChatError {
 }
 
 /// Whether a Cursor launch with `internal_mcp` runs under the helper on this device.
-pub(in crate::cursor) fn cursor_launch_is_confined(
+pub(in crate::acp) fn cursor_launch_is_confined(
     internal_mcp: Option<&ProviderInternalMcpConfig>,
     helper: Option<&'static SandboxHelper>,
 ) -> bool {

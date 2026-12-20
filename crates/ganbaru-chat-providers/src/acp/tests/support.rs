@@ -1,7 +1,7 @@
-//! Shared Cursor ACP fixture support.
+//! Shared ACP fixture support.
 
-use crate::cursor::executable::{CursorAbout, parse_version};
-use crate::cursor::transport::AcpRpcConnection;
+use crate::acp::families::cursor::{CursorAbout, parse_version};
+use crate::acp::transport::AcpRpcConnection;
 use crate::events::CanonicalRuntimeEvent;
 use crate::models::*;
 use crate::{DriverCancellation, DriverFuture, DriverOperationContext, ProviderEventSink};

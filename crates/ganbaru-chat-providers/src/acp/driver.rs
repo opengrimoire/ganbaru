@@ -1,9 +1,10 @@
-//! Cursor provider driver and live-session ownership.
+//! ACP provider driver and live-session ownership.
 
 use super::confinement::AcpCallbackConfinement;
 use super::executable::*;
-use super::interactions::PendingCursorRequests;
-use super::normalizer::{CursorEventNormalizer, CursorRouteState};
+use super::families::{cursor::*, grok::*};
+use super::interactions::PendingAcpRequests;
+use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::operations::InstructionsDigest;
 use super::protocol::*;
 use super::session::*;
@@ -113,11 +114,11 @@ impl AcpProviderFlavor {
     }
 }
 
-pub struct CursorProviderDriver {
+pub struct AcpProviderDriver {
     pub(super) configuration: ProviderInstanceConfig,
-    pub(super) settings: CursorProviderSettings,
+    pub(super) settings: AcpProviderSettings,
     pub(super) flavor: AcpProviderFlavor,
-    pub(super) live: Option<CursorLiveSession>,
+    pub(super) live: Option<AcpLiveSession>,
     pub(super) cached_models: Option<ProviderModelCatalog>,
     /// Capabilities earlier sessions of this driver showed, reported when the next one starts.
     pub(super) observed: ObservedAcpCapabilities,
@@ -129,15 +130,15 @@ pub struct CursorProviderDriver {
 type TestConnectionFactory =
     Arc<dyn Fn(&Path) -> ChatResult<(AcpRpcConnection, AcpProviderAbout)> + Send + Sync>;
 
-pub(super) struct CursorLiveSession {
+pub(super) struct AcpLiveSession {
     pub connection: AcpRpcConnection,
     pub router_task: JoinHandle<()>,
     pub prompt_task: Option<JoinHandle<()>>,
-    pub route: Arc<Mutex<CursorRouteState>>,
+    pub route: Arc<Mutex<AcpRouteState>>,
     pub setup: Arc<Mutex<AcpSessionSetup>>,
-    pub pending: PendingCursorRequests,
+    pub pending: PendingAcpRequests,
     pub prompt_completions: PendingPromptCompletions,
-    pub normalizer: Arc<CursorEventNormalizer>,
+    pub normalizer: Arc<AcpEventNormalizer>,
     pub capabilities: ProviderCapabilities,
     pub sink: Arc<dyn ProviderEventSink>,
     pub lifecycle: LiveSessionLifecycle,
@@ -150,7 +151,7 @@ pub(super) struct CursorLiveSession {
     pub delivered_instructions: Arc<Mutex<Option<InstructionsDigest>>>,
 }
 
-impl Drop for CursorLiveSession {
+impl Drop for AcpLiveSession {
     fn drop(&mut self) {
         self.lifecycle.begin_stop();
         self.router_task.abort();
@@ -160,12 +161,12 @@ impl Drop for CursorLiveSession {
     }
 }
 
-pub(super) enum CursorSessionInput {
+pub(super) enum AcpSessionInput {
     Fresh(StartSessionRequest),
     Resume(ResumeSessionRequest),
 }
 
-impl CursorSessionInput {
+impl AcpSessionInput {
     fn thread_id(&self) -> &ChatThreadId {
         match self {
             Self::Fresh(request) => &request.thread_id,
@@ -240,7 +241,7 @@ impl CursorSessionInput {
     }
 }
 
-impl CursorProviderDriver {
+impl AcpProviderDriver {
     pub fn new(configuration: ProviderInstanceConfig) -> ChatResult<Self> {
         Self::new_for(configuration, AcpProviderFlavor::Cursor)
     }
@@ -268,7 +269,7 @@ impl CursorProviderDriver {
                 ),
             ));
         }
-        let settings = CursorProviderSettings::parse_for(&configuration, flavor.display_name())?;
+        let settings = AcpProviderSettings::parse_for(&configuration, flavor.display_name())?;
         Ok(Self {
             configuration,
             settings,
@@ -464,7 +465,7 @@ impl CursorProviderDriver {
 
     pub(super) async fn open_session(
         &mut self,
-        input: CursorSessionInput,
+        input: AcpSessionInput,
         sink: Arc<dyn ProviderEventSink>,
         context: &DriverOperationContext,
     ) -> ChatResult<ProviderSessionSnapshot> {
@@ -569,7 +570,7 @@ impl CursorProviderDriver {
                 .as_ref()
                 .and_then(|models| ModelId::new(models.current_model_id.clone()).ok())
         });
-        let route = Arc::new(Mutex::new(CursorRouteState::new(
+        let route = Arc::new(Mutex::new(AcpRouteState::new(
             started.session_id.clone(),
             input.modes(),
             effective_model_id.clone(),
@@ -579,7 +580,7 @@ impl CursorProviderDriver {
         let setup = Arc::new(Mutex::new(started.setup));
         let pending = Arc::new(Mutex::new(HashMap::new()));
         let prompt_completions = Arc::new(Mutex::new(HashMap::new()));
-        let normalizer = Arc::new(CursorEventNormalizer::new_for_provider(
+        let normalizer = Arc::new(AcpEventNormalizer::new_for_provider(
             self.configuration.instance_id.clone(),
             input.thread_id().clone(),
             local_session_id.clone(),
@@ -590,7 +591,7 @@ impl CursorProviderDriver {
         let terminal_callbacks =
             AcpTerminalCallbacks::new(workspace.clone(), started.session_id.clone())
                 .with_confinement(confinement);
-        let router_task = spawn_cursor_router(CursorRouterResources {
+        let router_task = spawn_acp_router(AcpRouterResources {
             client: connection.client(),
             inbound,
             normalizer: Arc::clone(&normalizer),
@@ -664,7 +665,7 @@ impl CursorProviderDriver {
             stale: false,
         });
         let started_at = now_utc()?;
-        self.live = Some(CursorLiveSession {
+        self.live = Some(AcpLiveSession {
             connection,
             router_task,
             prompt_task: None,
@@ -736,7 +737,7 @@ impl CursorProviderDriver {
     pub(super) fn live_mut(
         &mut self,
         session_id: &ProviderSessionId,
-    ) -> ChatResult<&mut CursorLiveSession> {
+    ) -> ChatResult<&mut AcpLiveSession> {
         let provider_name = self.flavor.display_name();
         let live = self.live.as_mut().ok_or_else(|| {
             ChatError::driver_unavailable(format!("{provider_name} session is not running"))

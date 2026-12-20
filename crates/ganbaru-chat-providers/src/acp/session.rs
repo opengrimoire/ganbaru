@@ -1,9 +1,11 @@
-//! Cursor ACP session startup, configuration, and inbound request routing.
+//! ACP session startup, configuration, and inbound request routing.
 
 use super::confinement::AcpCallbackConfinement;
 use super::driver::AcpProviderFlavor;
+use super::families::cursor::*;
+use super::families::grok::*;
 use super::interactions::*;
-use super::normalizer::{CursorEventNormalizer, CursorRouteState};
+use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::protocol::*;
 use super::transport::{AcpInboundMessage, AcpRpcClient, AcpRpcConnection, AcpRpcFailure};
 use crate::events::*;
@@ -57,7 +59,7 @@ pub use configuration::{
 #[cfg(test)]
 pub use configuration::{initialize_session, require_session_loading};
 pub use load_replay::AcpInboundQueue;
-pub use router::{restore_pending, spawn_cursor_router, take_pending};
+pub use router::{restore_pending, spawn_acp_router, take_pending};
 
 const MAX_ACP_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ACP_FILE_LINES: u32 = 100_000;
@@ -89,12 +91,12 @@ pub struct AcpStartedSession {
     pub host_tools_omitted: bool,
 }
 
-pub struct CursorRouterResources {
+pub struct AcpRouterResources {
     pub client: AcpRpcClient,
     pub inbound: AcpInboundQueue,
-    pub normalizer: Arc<CursorEventNormalizer>,
-    pub route: Arc<Mutex<CursorRouteState>>,
-    pub pending: PendingCursorRequests,
+    pub normalizer: Arc<AcpEventNormalizer>,
+    pub route: Arc<Mutex<AcpRouteState>>,
+    pub pending: PendingAcpRequests,
     pub sink: Arc<dyn ProviderEventSink>,
     pub lifecycle: LiveSessionLifecycle,
     /// Stops the provider process when the session fails.

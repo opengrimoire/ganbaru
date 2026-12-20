@@ -1,14 +1,14 @@
 use super::callbacks::*;
 use super::*;
-use crate::cursor::driver::SESSION_FORCE_STOP;
+use crate::acp::driver::SESSION_FORCE_STOP;
 
-pub fn spawn_cursor_router(resources: CursorRouterResources) -> JoinHandle<()> {
+pub fn spawn_acp_router(resources: AcpRouterResources) -> JoinHandle<()> {
     tokio::spawn(async move {
         route_inbound(resources).await;
     })
 }
 
-async fn route_inbound(mut resources: CursorRouterResources) {
+async fn route_inbound(mut resources: AcpRouterResources) {
     let git_metadata_tripped = resources.terminal_callbacks.git_metadata_tripped();
     loop {
         let message = tokio::select! {
@@ -78,7 +78,7 @@ async fn route_inbound(mut resources: CursorRouterResources) {
 /// the session failed, and stops the provider process. A session that is stopping, or that
 /// another task already failed, is left alone.
 async fn fail_session(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     error: ChatError,
     source: &str,
     reason: &str,
@@ -128,7 +128,7 @@ async fn wait_for_trip(tripped: Option<&Notify>) {
 /// Ends the session after a confined command changed Git metadata: a warning records the
 /// change, the turn is interrupted with the reason, and later operations fail with the same
 /// error.
-async fn end_after_git_metadata_change(resources: &CursorRouterResources) {
+async fn end_after_git_metadata_change(resources: &AcpRouterResources) {
     let error = crate::confinement::git_metadata_changed_error();
     let warning = resources
         .route
@@ -158,7 +158,7 @@ async fn end_after_git_metadata_change(resources: &CursorRouterResources) {
 }
 
 async fn handle_notification(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     method: &str,
     params: Value,
 ) -> ChatResult<()> {
@@ -219,10 +219,7 @@ fn finishes_tool_call(params: &Value) -> bool {
     )
 }
 
-fn handle_grok_prompt_completion(
-    resources: &CursorRouterResources,
-    params: Value,
-) -> ChatResult<()> {
+fn handle_grok_prompt_completion(resources: &AcpRouterResources, params: Value) -> ChatResult<()> {
     let object = params
         .as_object()
         .ok_or_else(|| protocol_error("xAI prompt completion"))?;
@@ -272,7 +269,7 @@ fn handle_grok_prompt_completion(
 }
 
 async fn handle_request(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     method: &str,
     params: Value,
@@ -339,7 +336,7 @@ async fn handle_request(
 }
 
 async fn handle_xai_question(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -377,15 +374,15 @@ async fn handle_xai_question(
     insert_pending(
         &resources.pending,
         parsed.provider_request_id,
-        PendingCursorRequest {
+        PendingAcpRequest {
             rpc_id,
-            kind: PendingCursorRequestKind::XaiUserInput { questions },
+            kind: PendingAcpRequestKind::XaiUserInput { questions },
         },
     )
 }
 
 async fn handle_permission(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -445,9 +442,9 @@ async fn handle_permission(
     insert_pending(
         &resources.pending,
         parsed.provider_request_id,
-        PendingCursorRequest {
+        PendingAcpRequest {
             rpc_id,
-            kind: PendingCursorRequestKind::Approval {
+            kind: PendingAcpRequestKind::Approval {
                 options: parsed.options,
             },
         },
@@ -457,7 +454,7 @@ async fn handle_permission(
 /// Whether a confined terminal command waits for the person: under AskForApproval and
 /// Custom, so the approval does not depend on the agent asking first. ApproveForMe, which the
 /// Work on their own access level runs, and FullAccess run confined commands without asking.
-fn holds_terminals_for_the_person(resources: &CursorRouterResources) -> ChatResult<bool> {
+fn holds_terminals_for_the_person(resources: &AcpRouterResources) -> ChatResult<bool> {
     if resources.terminal_callbacks.confinement.is_none() {
         return Ok(false);
     }
@@ -476,7 +473,7 @@ fn holds_terminals_for_the_person(resources: &CursorRouterResources) -> ChatResu
 /// Opens an approval for a confined terminal command and holds the request until the person
 /// decides; a command the session may not run is refused without asking.
 async fn hold_terminal_create(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -526,9 +523,9 @@ async fn hold_terminal_create(
     insert_pending(
         &resources.pending,
         request_id,
-        PendingCursorRequest {
+        PendingAcpRequest {
             rpc_id,
-            kind: PendingCursorRequestKind::Terminal {
+            kind: PendingAcpRequestKind::Terminal {
                 request: Box::new(request),
             },
         },
@@ -536,7 +533,7 @@ async fn hold_terminal_create(
 }
 
 async fn handle_question(
-    resources: &CursorRouterResources,
+    resources: &AcpRouterResources,
     rpc_id: Value,
     params: Value,
 ) -> ChatResult<()> {
@@ -554,9 +551,9 @@ async fn handle_question(
     insert_pending(
         &resources.pending,
         parsed.provider_request_id,
-        PendingCursorRequest {
+        PendingAcpRequest {
             rpc_id,
-            kind: PendingCursorRequestKind::UserInput {
+            kind: PendingAcpRequestKind::UserInput {
                 questions: parsed.questions,
             },
         },
@@ -564,9 +561,9 @@ async fn handle_question(
 }
 
 pub fn take_pending(
-    pending: &PendingCursorRequests,
+    pending: &PendingAcpRequests,
     request_id: &ProviderRequestId,
-) -> ChatResult<PendingCursorRequest> {
+) -> ChatResult<PendingAcpRequest> {
     pending
         .lock()
         .map_err(|_| driver_state_error())?
@@ -581,9 +578,9 @@ pub fn take_pending(
 }
 
 pub fn restore_pending(
-    pending: &PendingCursorRequests,
+    pending: &PendingAcpRequests,
     request_id: ProviderRequestId,
-    request: PendingCursorRequest,
+    request: PendingAcpRequest,
 ) {
     if let Ok(mut pending) = pending.lock() {
         pending.insert(request_id, request);
@@ -591,9 +588,9 @@ pub fn restore_pending(
 }
 
 fn insert_pending(
-    pending: &PendingCursorRequests,
+    pending: &PendingAcpRequests,
     request_id: ProviderRequestId,
-    request: PendingCursorRequest,
+    request: PendingAcpRequest,
 ) -> ChatResult<()> {
     let mut pending = pending.lock().map_err(|_| driver_state_error())?;
     if pending.len() >= 64 || pending.contains_key(&request_id) {

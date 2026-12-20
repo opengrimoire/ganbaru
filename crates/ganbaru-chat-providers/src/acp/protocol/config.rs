@@ -7,7 +7,7 @@ const MAX_CONFIG_OPTIONS: usize = 128;
 const MAX_MODE_OPTIONS: usize = 32;
 const MAX_SELECT_CHOICES: usize = 128;
 
-pub(in crate::cursor) fn resolve_configuration_updates(
+pub(in crate::acp) fn resolve_configuration_updates(
     config_options: &[AcpConfigOption],
     model_id: Option<&ModelId>,
     selections: &[ModelOptionSelection],
@@ -71,7 +71,7 @@ pub(super) fn model_config_option(options: &[AcpConfigOption]) -> Option<&AcpCon
     })
 }
 
-pub(in crate::cursor) fn find_mode(
+pub(in crate::acp) fn find_mode(
     modes: &AcpModeState,
     interaction: InteractionMode,
 ) -> Option<&AcpMode> {
@@ -86,7 +86,7 @@ pub(in crate::cursor) fn find_mode(
     })
 }
 
-pub(in crate::cursor) fn confirmed_session_not_found(code: i64, message: &str) -> bool {
+pub(in crate::acp) fn confirmed_session_not_found(code: i64, message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     matches!(code, -32001 | -32004 | -32602)
         && (message.contains("session") || message.contains("conversation"))
@@ -95,7 +95,9 @@ pub(in crate::cursor) fn confirmed_session_not_found(code: i64, message: &str) -
             || message.contains("unknown"))
 }
 
-pub(super) fn model_option_definitions(options: &[AcpConfigOption]) -> Vec<ModelOptionDefinition> {
+pub(in crate::acp) fn model_option_definitions(
+    options: &[AcpConfigOption],
+) -> Vec<ModelOptionDefinition> {
     options
         .iter()
         .filter_map(|option| {
@@ -140,7 +142,7 @@ fn canonical_option_key(option: &AcpConfigOption) -> Option<&'static str> {
     }
 }
 
-pub(super) fn validate_config_options(options: &[AcpConfigOption]) -> ChatResult<()> {
+pub(in crate::acp) fn validate_config_options(options: &[AcpConfigOption]) -> ChatResult<()> {
     if options.len() > MAX_CONFIG_OPTIONS {
         return Err(protocol_error("session configuration options"));
     }

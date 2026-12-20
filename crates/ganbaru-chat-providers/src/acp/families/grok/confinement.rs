@@ -1,4 +1,4 @@
-//! Kernel confinement of Grok and Cursor agents and of the commands Grok asks Ganbaru to run.
+//! Kernel confinement of Grok agents.
 //!
 //! An organizational Grok launch runs the Grok process under the `ganbaru-sandbox` helper. The
 //! process reads the system, its own Grok home, and the working folder, writes only its session
@@ -8,32 +8,22 @@
 //! whole and reads the binary where it is installed. Its writes to the working folder go through
 //! `fs/write_text_file`, and its commands through `terminal/create`, which Ganbaru confines again
 //! with write access to the folder and no network. When the helper is missing or the kernel
-//! cannot enforce a policy, folder and scratch launches are refused. Cursor launches are confined
-//! as described in [`cursor_agent`].
+//! cannot enforce a policy, folder and scratch launches are refused.
 
+use crate::acp::confinement::AcpFolderAccess;
 use crate::confinement::{
-    DEVICE_WRITE, GitMetadataGuard, PROVIDER_API_PORT, TerminalSandbox, existing_paths,
-    resolver_configuration, scope_refusal,
+    CONFINED_TEMPORARY_PREFIX, DEVICE_WRITE, PROVIDER_API_PORT, existing_paths,
+    resolver_configuration,
 };
 use crate::models::*;
 use ganbaru_sandbox::{NetworkAccess, SandboxHelper, SandboxPolicy};
 use std::path::{Path, PathBuf};
 
-pub(super) use crate::confinement::{CONFINED_TEMPORARY_PREFIX, sandbox_helper};
-
-mod cursor_agent;
-pub(super) use cursor_agent::MINIMUM_CONFINED_CURSOR_VERSION;
 #[cfg(test)]
 mod tests;
 
-pub(super) use cursor_agent::{
-    cursor_authority_support, cursor_confinement, cursor_launch_is_confined,
-    ensure_confined_endpoint, prepare_cursor_launch,
-    sandbox_unavailable_error as cursor_sandbox_unavailable_error,
-};
-
 /// Agent provider named in confinement refusals.
-const PROVIDER: &str = "xAI";
+pub(in crate::acp) const PROVIDER: &str = "xAI";
 
 /// System trees a confined Grok process reads: programs, libraries, configuration such as TLS
 /// roots and name resolution, and the kernel views a runtime inspects.
@@ -46,76 +36,19 @@ const GROK_SYSTEM_READ: &[&str] = &[
     "/sys",
     "/dev/urandom",
 ];
+
 /// Grok home folders a confined Grok process writes: its session store and its logs.
 const GROK_HOME_WRITABLE_FOLDERS: &[&str] = &["sessions", "logs"];
+
 /// Grok home files a confined Grok process writes when they already exist.
 const GROK_HOME_WRITABLE_FILES: &[&str] = &["managed_config.lock"];
+
 /// Grok global switch that removes its web search tool; it must precede the `agent` command.
-pub(super) const GROK_DISABLE_WEB_SEARCH: &str = "--disable-web-search";
+pub(in crate::acp) const GROK_DISABLE_WEB_SEARCH: &str = "--disable-web-search";
+
 /// Grok environment that turns off fetching web pages and sending telemetry.
-pub(super) const GROK_CONFINED_ENVIRONMENT: &[(&str, &str)] =
+pub(in crate::acp) const GROK_CONFINED_ENVIRONMENT: &[(&str, &str)] =
     &[("GROK_WEB_FETCH", "0"), ("GROK_TELEMETRY_ENABLED", "0")];
-
-/// Folder access of one Grok launch, derived from its organizational scope.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum AcpFolderAccess {
-    /// A neutral directory with no project folder: reads only, no writes or commands.
-    Conversation,
-    /// Reads the working folder; no writes or commands.
-    Read,
-    /// Reads the working folder and writes it through `fs/write_text_file`.
-    Edit,
-    /// Edit access plus confined commands through `terminal/create`.
-    Commands,
-}
-
-impl AcpFolderAccess {
-    /// The access an organizational launch holds; `None` for a direct personal thread, which
-    /// runs unconfined.
-    pub(super) fn for_launch(
-        internal_mcp: Option<&ProviderInternalMcpConfig>,
-    ) -> ChatResult<Option<Self>> {
-        match internal_mcp {
-            Some(server) if server.organizational_authority => server
-                .organizational_scope
-                .map(|scope| Some(Self::for_scope(scope)))
-                .ok_or_else(organizational_permission_error),
-            _ => Ok(None),
-        }
-    }
-
-    pub(super) fn for_scope(scope: ProviderOrganizationalScope) -> Self {
-        match scope {
-            ProviderOrganizationalScope::Conversation => Self::Conversation,
-            ProviderOrganizationalScope::Folder {
-                capability: ProviderFolderCapability::Read,
-            } => Self::Read,
-            ProviderOrganizationalScope::Folder {
-                capability: ProviderFolderCapability::Edit,
-            } => Self::Edit,
-            ProviderOrganizationalScope::Folder {
-                capability: ProviderFolderCapability::Execute | ProviderFolderCapability::Publish,
-            }
-            | ProviderOrganizationalScope::Scratch => Self::Commands,
-        }
-    }
-
-    /// Whether the launch may write the working folder through `fs/write_text_file`.
-    pub(super) fn writes_files(self) -> bool {
-        matches!(self, Self::Edit | Self::Commands)
-    }
-
-    /// Whether the launch may run commands through `terminal/create`.
-    pub(super) fn runs_commands(self) -> bool {
-        self == Self::Commands
-    }
-
-    /// Whether the launch may run without the sandbox: only a conversation, whose boundary
-    /// does not depend on it.
-    fn runs_unconfined(self) -> bool {
-        self == Self::Conversation
-    }
-}
 
 /// Boundaries a Grok agent holds, given whether the sandbox confines its process.
 ///
@@ -127,7 +60,7 @@ impl AcpFolderAccess {
 /// the push request host tool, which a person confirms. The
 /// command boundary is the sandbox, so person approval is not claimed as one, although every
 /// safety mode but full access still holds each confined command until the person allows it.
-pub(super) fn grok_authority_support(confined: bool) -> ProviderAuthoritySupport {
+pub(in crate::acp) fn grok_authority_support(confined: bool) -> ProviderAuthoritySupport {
     ProviderAuthoritySupport {
         isolated_conversation: true,
         internal_host_tools: true,
@@ -145,7 +78,7 @@ pub(super) fn grok_authority_support(confined: bool) -> ProviderAuthoritySupport
 ///
 /// A direct personal thread runs unconfined, and so does a conversation when the device has no
 /// enforcing helper. A folder or scratch launch without one is refused.
-pub(super) fn grok_confinement(
+pub(in crate::acp) fn grok_confinement(
     access: Option<AcpFolderAccess>,
     helper: Option<&'static SandboxHelper>,
 ) -> ChatResult<Option<&'static SandboxHelper>> {
@@ -158,14 +91,14 @@ pub(super) fn grok_confinement(
 }
 
 /// A Grok process ready to start under the helper.
-pub(super) struct ConfinedGrokLaunch {
+pub(in crate::acp) struct ConfinedGrokLaunch {
     pub policy: SandboxPolicy,
     /// Private temporary directory of the process, removed when the launch is dropped.
     pub temporary: crate::probe_directory::ProbeDirectory,
 }
 
 /// Prepares the policy and private temporary directory of one confined Grok process.
-pub(super) fn prepare_grok_launch(
+pub(in crate::acp) fn prepare_grok_launch(
     paths: &GrokPolicyPaths<'_>,
     internal_mcp: Option<&ProviderInternalMcpConfig>,
 ) -> ChatResult<ConfinedGrokLaunch> {
@@ -182,7 +115,7 @@ pub(super) fn prepare_grok_launch(
 }
 
 /// Paths a confined Grok process needs beyond the system.
-pub(super) struct GrokPolicyPaths<'a> {
+pub(in crate::acp) struct GrokPolicyPaths<'a> {
     /// Canonical Grok home: `GROK_HOME`, or `.grok` in the home directory.
     pub home: &'a Path,
     /// Canonical Grok executable.
@@ -198,7 +131,7 @@ pub(super) struct GrokPolicyPaths<'a> {
 ///
 /// `exists` decides which optional system and Grok home paths are named, so tests can supply
 /// a fixed file system view.
-pub(super) fn grok_process_policy(
+pub(in crate::acp) fn grok_process_policy(
     paths: &GrokPolicyPaths<'_>,
     temporary: &Path,
     internal_mcp_port: Option<u16>,
@@ -254,7 +187,7 @@ fn prepare_grok_home(home: &Path) -> ChatResult<()> {
 ///
 /// The confined process reads the whole Grok home, so a home that is or contains the user's
 /// home directory is refused.
-pub(super) fn grok_home(
+pub(in crate::acp) fn grok_home(
     environment: &std::collections::BTreeMap<String, String>,
 ) -> ChatResult<PathBuf> {
     let user_home = environment.get("HOME").map(PathBuf::from);
@@ -273,12 +206,12 @@ pub(super) fn grok_home(
 }
 
 /// The loopback port of the internal MCP endpoint.
-pub(super) fn internal_mcp_port(url: &str) -> ChatResult<u16> {
+pub(in crate::acp) fn internal_mcp_port(url: &str) -> ChatResult<u16> {
     crate::confinement::internal_mcp_port(url, PROVIDER)
 }
 
 /// Helper arguments as provider process arguments; a path that is not valid Unicode is refused.
-pub(super) fn helper_arguments(
+pub(in crate::acp) fn helper_arguments(
     helper: &SandboxHelper,
     policy: &SandboxPolicy,
     program: &Path,
@@ -287,131 +220,10 @@ pub(super) fn helper_arguments(
     crate::confinement::helper_arguments(helper, policy, program, arguments, PROVIDER)
 }
 
-pub(super) fn sandbox_unavailable_error() -> ChatError {
+pub(in crate::acp) fn sandbox_unavailable_error() -> ChatError {
     crate::confinement::sandbox_unavailable_error(PROVIDER)
 }
 
 fn sandbox_policy_error() -> ChatError {
     crate::confinement::sandbox_policy_error(PROVIDER)
-}
-
-fn organizational_permission_error() -> ChatError {
-    ChatError::new(
-        ChatErrorCode::Permission,
-        "xAI could not prove the required organizational authority boundary",
-        false,
-    )
-}
-
-/// What the client callbacks of one confined Grok or Cursor session may do.
-pub(super) struct AcpCallbackConfinement {
-    access: AcpFolderAccess,
-    /// Confines terminal commands; present only when a Grok access runs commands.
-    terminals: Option<TerminalSandbox>,
-    /// Watches the folder metadata of a Cursor edit session, whose process writes the folder
-    /// itself.
-    writes: Option<GitMetadataGuard>,
-}
-
-impl AcpCallbackConfinement {
-    /// The confinement of a session, or `None` when its callbacks keep the plain workspace
-    /// boundary: generic agents, direct personal threads, and conversations whose process runs
-    /// unconfined because the device has no enforcing helper.
-    pub(super) fn for_session(
-        flavor: super::driver::AcpProviderFlavor,
-        internal_mcp: Option<&ProviderInternalMcpConfig>,
-        workspace: &Path,
-    ) -> ChatResult<Option<Self>> {
-        Self::with_helper(flavor, internal_mcp, workspace, sandbox_helper())
-    }
-
-    /// [`Self::for_session`] with an explicit helper in place of the one this device found.
-    pub(super) fn with_helper(
-        flavor: super::driver::AcpProviderFlavor,
-        internal_mcp: Option<&ProviderInternalMcpConfig>,
-        workspace: &Path,
-        helper: Option<&'static SandboxHelper>,
-    ) -> ChatResult<Option<Self>> {
-        use super::driver::AcpProviderFlavor;
-
-        let Some(access) = AcpFolderAccess::for_launch(internal_mcp)? else {
-            return Ok(None);
-        };
-        let confining = match flavor {
-            AcpProviderFlavor::Grok => grok_confinement(Some(access), helper)?,
-            AcpProviderFlavor::Cursor => cursor_confinement(Some(access), helper)?,
-            AcpProviderFlavor::Generic => None,
-        };
-        let Some(helper) = confining else {
-            return Ok(None);
-        };
-        let terminals = if flavor == AcpProviderFlavor::Grok && access.runs_commands() {
-            Some(TerminalSandbox::prepare(helper, workspace, PROVIDER)?)
-        } else {
-            None
-        };
-        let writes = if flavor == AcpProviderFlavor::Cursor && access.writes_files() {
-            Some(GitMetadataGuard::watch(workspace)?)
-        } else {
-            None
-        };
-        Ok(Some(Self {
-            access,
-            terminals,
-            writes,
-        }))
-    }
-
-    /// Whether the session offers `terminal/create` to the agent.
-    pub(super) fn offers_terminal(&self) -> bool {
-        self.terminals.is_some()
-    }
-
-    /// Refuses a file write the folder access does not allow.
-    pub(super) fn verify_write(&self) -> ChatResult<()> {
-        if !self.access.writes_files() {
-            return Err(scope_refusal(
-                "acp_write_outside_scope: this agent may not change files in this folder",
-            ));
-        }
-        self.guard().map_or(Ok(()), GitMetadataGuard::verify)
-    }
-
-    /// Checks the Git metadata after a write or command; a change trips the guard.
-    pub(super) fn verify_git_metadata(&self) -> ChatResult<()> {
-        self.guard().map_or(Ok(()), GitMetadataGuard::verify)
-    }
-
-    /// The sandbox for a terminal command, after checking the folder access and Git metadata.
-    pub(super) fn terminal_sandbox(&self) -> ChatResult<&TerminalSandbox> {
-        if !self.access.runs_commands() {
-            return Err(scope_refusal(
-                "acp_command_outside_scope: this agent may not run commands in this folder",
-            ));
-        }
-        let sandbox = self
-            .terminals
-            .as_ref()
-            .ok_or_else(sandbox_unavailable_error)?;
-        sandbox.guard().verify()?;
-        Ok(sandbox)
-    }
-
-    /// Signaled when a confined command changed Git metadata, so the session can end.
-    pub(super) fn git_metadata_tripped(&self) -> Option<std::sync::Arc<tokio::sync::Notify>> {
-        self.guard().map(GitMetadataGuard::tripped)
-    }
-
-    /// Whether the agent writes the folder itself, so its tool results are followed by a
-    /// metadata check.
-    pub(super) fn watches_direct_writes(&self) -> bool {
-        self.writes.is_some()
-    }
-
-    fn guard(&self) -> Option<&GitMetadataGuard> {
-        self.terminals
-            .as_ref()
-            .map(TerminalSandbox::guard)
-            .or(self.writes.as_ref())
-    }
 }

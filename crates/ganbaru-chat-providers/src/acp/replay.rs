@@ -1,6 +1,6 @@
 //! Replay hooks for the ACP driver: a driver over a replay connection and the reader check.
 
-use super::driver::{AcpProviderFlavor, CursorProviderDriver};
+use super::driver::{AcpProviderDriver, AcpProviderFlavor};
 use super::executable::AcpProviderAbout;
 use super::transport::{AcpRpcConnection, read_bounded_line};
 use crate::ProviderDriver;
@@ -55,11 +55,11 @@ pub(crate) fn recording_driver(
 fn new_driver(
     flavor: AcpProviderFlavor,
     configuration: ProviderInstanceConfig,
-) -> ChatResult<CursorProviderDriver> {
+) -> ChatResult<AcpProviderDriver> {
     match flavor {
-        AcpProviderFlavor::Cursor => CursorProviderDriver::new(configuration),
-        AcpProviderFlavor::Grok => CursorProviderDriver::new_grok(configuration),
-        AcpProviderFlavor::Generic => CursorProviderDriver::new_generic(configuration),
+        AcpProviderFlavor::Cursor => AcpProviderDriver::new(configuration),
+        AcpProviderFlavor::Grok => AcpProviderDriver::new_grok(configuration),
+        AcpProviderFlavor::Generic => AcpProviderDriver::new_generic(configuration),
     }
 }
 

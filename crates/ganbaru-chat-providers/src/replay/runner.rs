@@ -8,7 +8,7 @@ use super::transcript::{
     ReplayAction, ReplayBindings, ReplayCursor, ReplayMask, Transcript, load_transcript,
     mask_for_provider,
 };
-use crate::cursor::AcpProviderFlavor;
+use crate::acp::AcpProviderFlavor;
 use crate::events::CanonicalRuntimeEvent;
 use crate::models::*;
 use crate::{
@@ -180,8 +180,8 @@ impl ReplayProvider {
         })
     }
 
-    /// The directory holding this provider's scenario transcripts. The ACP agents other than
-    /// Cursor share the Cursor driver, so their scenarios live beside Cursor's.
+    /// The directory holding this provider's scenario transcripts. The ACP agents share one
+    /// driver, so their scenarios live side by side under it.
     pub(crate) fn scenario_directory(self) -> PathBuf {
         let fixtures = |module: &str| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -190,7 +190,9 @@ impl ReplayProvider {
                 .join("fixtures")
         };
         match self {
-            Self::Grok | Self::Acp => fixtures("cursor").join(format!("{}-scenarios", self.name())),
+            Self::Cursor | Self::Grok | Self::Acp => {
+                fixtures("acp").join(format!("{}-scenarios", self.name()))
+            }
             _ => fixtures(self.name()).join("scenarios"),
         }
     }
@@ -201,7 +203,7 @@ impl ReplayProvider {
         connection: ReplayConnection,
     ) -> ChatResult<Box<dyn ProviderDriver>> {
         match (self, self.acp_flavor()) {
-            (_, Some(flavor)) => crate::cursor::replay::replay_driver(flavor, setup, connection),
+            (_, Some(flavor)) => crate::acp::replay::replay_driver(flavor, setup, connection),
             (Self::Claude, _) => crate::claude::replay::replay_driver(setup, connection),
             (Self::Codex, _) => crate::codex::replay::replay_driver(setup, connection),
             _ => Err(unsupported_transport(self)),
@@ -234,7 +236,7 @@ impl ReplayProvider {
     ) -> ChatResult<Box<dyn ProviderDriver>> {
         match (self, self.acp_flavor()) {
             (_, Some(flavor)) => {
-                crate::cursor::replay::recording_driver(flavor, setup, executable, environment)
+                crate::acp::replay::recording_driver(flavor, setup, executable, environment)
             }
             (Self::Claude, _) => {
                 crate::claude::replay::recording_driver(setup, executable, environment)

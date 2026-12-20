@@ -1,10 +1,11 @@
-//! Cursor provider driver operations.
+//! Operations of the ACP provider driver.
 
 use super::driver::*;
-use super::executable::{CursorVersion, acp_continuation_group, cursor_agent_minimum_version};
+use super::executable::acp_continuation_group;
+use super::families::cursor::{CURSOR_COMPATIBILITY, CursorVersion, cursor_agent_minimum_version};
+use super::families::grok::GROK_COMPATIBILITY;
 use super::interactions::{
-    PendingCursorRequestKind, resolve_approval_result, resolve_question_result,
-    terminal_approval_runs,
+    PendingAcpRequestKind, resolve_approval_result, resolve_question_result, terminal_approval_runs,
 };
 use super::protocol::*;
 use super::session::*;
@@ -28,7 +29,7 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
-impl ProviderDriver for CursorProviderDriver {
+impl ProviderDriver for AcpProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
         match self.flavor {
             AcpProviderFlavor::Cursor => Self::metadata_read(),
@@ -121,14 +122,16 @@ impl ProviderDriver for CursorProviderDriver {
     ///
     /// Generic agents hold no folder boundary, because they document nothing. Grok and Cursor
     /// hold folder boundaries exactly when the sandbox helper confines their process on this
-    /// device; see [`super::confinement::grok_authority_support`] and
-    /// [`super::confinement::cursor_authority_support`].
+    /// device; see [`super::families::grok::confinement::grok_authority_support`] and
+    /// [`super::families::cursor::confinement::cursor_authority_support`].
     fn authority_support(&self) -> ProviderAuthoritySupport {
-        let confined = super::confinement::sandbox_helper().is_some();
+        let confined = crate::confinement::sandbox_helper().is_some();
         match self.flavor {
-            AcpProviderFlavor::Grok => return super::confinement::grok_authority_support(confined),
+            AcpProviderFlavor::Grok => {
+                return super::families::grok::confinement::grok_authority_support(confined);
+            }
             AcpProviderFlavor::Cursor => {
-                return super::confinement::cursor_authority_support(confined);
+                return super::families::cursor::confinement::cursor_authority_support(confined);
             }
             AcpProviderFlavor::Generic => {}
         }
@@ -311,7 +314,7 @@ impl ProviderDriver for CursorProviderDriver {
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, ProviderSessionSnapshot> {
         Box::pin(async move {
-            self.open_session(CursorSessionInput::Fresh(request), sink, context)
+            self.open_session(AcpSessionInput::Fresh(request), sink, context)
                 .await
         })
     }
@@ -323,7 +326,7 @@ impl ProviderDriver for CursorProviderDriver {
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, ProviderSessionSnapshot> {
         Box::pin(async move {
-            self.open_session(CursorSessionInput::Resume(request), sink, context)
+            self.open_session(AcpSessionInput::Resume(request), sink, context)
                 .await
         })
     }
@@ -619,7 +622,7 @@ impl ProviderDriver for CursorProviderDriver {
             let provider_name = self.flavor.display_name();
             let live = self.live_mut(&request.session_id)?;
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
-            if let PendingCursorRequestKind::Terminal { request: terminal } = &pending.kind {
+            if let PendingAcpRequestKind::Terminal { request: terminal } = &pending.kind {
                 let runs = match terminal_approval_runs(&request.decision) {
                     Ok(runs) => runs,
                     Err(error) => {
@@ -652,7 +655,7 @@ impl ProviderDriver for CursorProviderDriver {
                     &format!("{provider_name} command approval accepted"),
                 ));
             }
-            if !matches!(&pending.kind, PendingCursorRequestKind::Approval { .. }) {
+            if !matches!(&pending.kind, PendingAcpRequestKind::Approval { .. }) {
                 restore_pending(&live.pending, request.provider_request_id.clone(), pending);
                 return Err(ChatError::new(
                     ChatErrorCode::Conflict,
@@ -721,8 +724,8 @@ impl ProviderDriver for CursorProviderDriver {
             let pending = take_pending(&live.pending, &request.provider_request_id)?;
             if !matches!(
                 &pending.kind,
-                PendingCursorRequestKind::UserInput { .. }
-                    | PendingCursorRequestKind::XaiUserInput { .. }
+                PendingAcpRequestKind::UserInput { .. }
+                    | PendingAcpRequestKind::XaiUserInput { .. }
             ) {
                 restore_pending(&live.pending, request.provider_request_id.clone(), pending);
                 return Err(ChatError::new(
@@ -1098,7 +1101,7 @@ async fn image_content(
 /// or refuses it when the person declined or the command could not start. A terminal whose
 /// answer never reached the agent is stopped.
 async fn answer_held_terminal(
-    live: &CursorLiveSession,
+    live: &AcpLiveSession,
     rpc_id: Value,
     terminal: agent_client_protocol::schema::v1::CreateTerminalRequest,
     runs: bool,
@@ -1129,7 +1132,7 @@ async fn answer_held_terminal(
     }
 }
 
-async fn cancel_pending(live: &CursorLiveSession) {
+async fn cancel_pending(live: &AcpLiveSession) {
     let pending = live
         .pending
         .lock()
@@ -1162,7 +1165,7 @@ fn operation_receipt(operation_id: &str, detail: &str) -> DriverOperationReceipt
 fn agent_minimum_version(flavor: AcpProviderFlavor, version: &str) -> Option<String> {
     match flavor {
         AcpProviderFlavor::Cursor => {
-            cursor_agent_minimum_version(version, super::confinement::sandbox_helper().is_some())
+            cursor_agent_minimum_version(version, crate::confinement::sandbox_helper().is_some())
         }
         AcpProviderFlavor::Grok | AcpProviderFlavor::Generic => None,
     }

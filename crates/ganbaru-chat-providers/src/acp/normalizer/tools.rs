@@ -2,10 +2,10 @@
 
 use super::*;
 
-impl CursorEventNormalizer {
+impl AcpEventNormalizer {
     pub(super) fn tool_update(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         update: &Map<String, Value>,
         source_type: &str,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
@@ -72,7 +72,7 @@ impl CursorEventNormalizer {
     /// item outlives its turn.
     pub(super) fn interrupt_open_tools(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let mut open = state.tools.drain().collect::<Vec<_>>();
         open.sort_by(|(left, _), (right, _)| left.cmp(right));
@@ -95,7 +95,7 @@ impl CursorEventNormalizer {
 
     fn tool_content(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         item_id: &str,
         kind: CanonicalItemKind,
         content: &Value,

@@ -1,9 +1,10 @@
-//! Cursor ACP provider tests.
+//! ACP provider tests.
 
-use super::driver::{AcpProviderFlavor, CursorProviderDriver};
+use super::driver::{AcpProviderDriver, AcpProviderFlavor};
 use super::executable::*;
+use super::families::{cursor::*, grok::*};
 use super::interactions::*;
-use super::normalizer::{CursorEventNormalizer, CursorRouteState};
+use super::normalizer::{AcpEventNormalizer, AcpRouteState};
 use super::protocol::*;
 use super::session::{
     AcpAuthPreference, AcpInboundQueue, auth_preference, initialize_session,
@@ -62,7 +63,7 @@ fn compatibility_matrix_pins_the_native_acp_boundary() {
     assert!(matrix.required_cases.cancellation);
     assert!(matrix.required_cases.unknown_blocks);
 
-    let metadata = CursorProviderDriver::metadata_read();
+    let metadata = AcpProviderDriver::metadata_read();
     assert_eq!(
         metadata.implementation_status,
         ProviderImplementationStatus::Available
@@ -118,7 +119,7 @@ fn executable_probe_parses_versions_accounts_and_protected_arguments() {
         ChatErrorCode::UnsupportedVersion
     );
 
-    let settings = CursorProviderSettings {
+    let settings = AcpProviderSettings {
         api_endpoint: Some("https://cursor.example.test/api".to_string()),
         auth_method: None,
     };
@@ -184,9 +185,9 @@ fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
     .unwrap();
     assert_eq!(parsed.request.questions[0].options[0].label, "Focused");
     let result = resolve_question_result(
-        &PendingCursorRequest {
+        &PendingAcpRequest {
             rpc_id: json!(9),
-            kind: PendingCursorRequestKind::XaiUserInput { questions },
+            kind: PendingAcpRequestKind::XaiUserInput { questions },
         },
         &[UserInputAnswer {
             question_id: "strategy".to_string(),
@@ -204,28 +205,28 @@ fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
 fn endpoint_and_continuation_validation_bind_server_home_and_account() {
     let home = TestDirectory::new("identity");
     assert!(
-        CursorProviderSettings::parse_for(
+        AcpProviderSettings::parse_for(
             &configuration(home.path(), Some("http://localhost:3000")),
             "Cursor"
         )
         .is_ok()
     );
     assert!(
-        CursorProviderSettings::parse_for(
+        AcpProviderSettings::parse_for(
             &configuration(home.path(), Some("http://localhost.evil.test")),
             "Cursor"
         )
         .is_err()
     );
     assert!(
-        CursorProviderSettings::parse_for(
+        AcpProviderSettings::parse_for(
             &configuration(home.path(), Some("https://user:secret@cursor.example.test")),
             "Cursor"
         )
         .is_err()
     );
 
-    let default = CursorProviderSettings::default();
+    let default = AcpProviderSettings::default();
     let first = continuation_group(
         &configuration(home.path(), None),
         &default,
@@ -261,7 +262,7 @@ fn a_private_grok_home_replaces_the_configured_home() {
     let private = TestDirectory::new("grok-private-home");
     let mut provider = configuration(home.path(), None);
     provider.family_id = ProviderFamilyId::new("grok").unwrap();
-    let settings = CursorProviderSettings::default();
+    let settings = AcpProviderSettings::default();
     let configured_group = acp_continuation_group(
         &provider,
         &settings,
@@ -297,7 +298,7 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     let mut provider = configuration(home.path(), None);
     provider.family_id = ProviderFamilyId::new("grok").unwrap();
 
-    let login = CursorProviderDriver::new_grok(provider.clone()).unwrap();
+    let login = AcpProviderDriver::new_grok(provider.clone()).unwrap();
     assert!(!login.grok_uses_api_key());
     assert_eq!(login.auth_source(), Some(ProviderAuthSource::AccountLogin));
     assert_eq!(
@@ -314,7 +315,7 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     blank
         .environment
         .insert("XAI_API_KEY".to_string(), "  ".to_string());
-    let blank = CursorProviderDriver::new_grok(blank).unwrap();
+    let blank = AcpProviderDriver::new_grok(blank).unwrap();
     assert_eq!(blank.auth_source(), Some(ProviderAuthSource::AccountLogin));
 
     let mut keyed = provider;
@@ -326,7 +327,7 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
         environment.get("XAI_API_KEY").map(String::as_str),
         Some("xai-fixture-key")
     );
-    let keyed = CursorProviderDriver::new_grok(keyed).unwrap();
+    let keyed = AcpProviderDriver::new_grok(keyed).unwrap();
     assert!(keyed.grok_uses_api_key());
     assert_eq!(keyed.auth_source(), Some(ProviderAuthSource::ApiKey));
     assert_eq!(
@@ -338,7 +339,7 @@ fn grok_authenticates_with_the_configured_api_key_and_reports_its_source() {
     cursor
         .environment
         .insert("XAI_API_KEY".to_string(), "xai-fixture-key".to_string());
-    let cursor = CursorProviderDriver::new(cursor).unwrap();
+    let cursor = AcpProviderDriver::new(cursor).unwrap();
     assert!(!cursor.grok_uses_api_key());
     assert_eq!(cursor.auth_source(), None);
 }
@@ -511,14 +512,14 @@ fn observed_capabilities_turn_on_at_the_next_session_start() {
 
 #[test]
 fn route_state_records_commands_and_reasoning_the_agent_sends() {
-    let normalizer = CursorEventNormalizer::new_for_provider(
+    let normalizer = AcpEventNormalizer::new_for_provider(
         ProviderInstanceId::new("cursor-instance").unwrap(),
         ChatThreadId::new("thread").unwrap(),
         ProviderSessionId::new("session").unwrap(),
         "cursor",
         "Cursor",
     );
-    let mut state = CursorRouteState::new(
+    let mut state = AcpRouteState::new(
         "provider-thread".to_string(),
         TurnModeSnapshot {
             safety_mode: SafetyMode::AskForApproval,
@@ -603,7 +604,7 @@ fn config_option_updates_replace_the_route_options() {
 fn usage_updates_map_context_and_keep_only_valid_costs() {
     let normalizer = test_normalizer();
     let mut state = test_route_state();
-    let usage = |update: Value, state: &mut CursorRouteState| {
+    let usage = |update: Value, state: &mut AcpRouteState| {
         normalizer
             .normalize_session_update(
                 state,
@@ -672,8 +673,8 @@ fn usage_updates_map_context_and_keep_only_valid_costs() {
     }
 }
 
-fn test_normalizer() -> CursorEventNormalizer {
-    CursorEventNormalizer::new_for_provider(
+fn test_normalizer() -> AcpEventNormalizer {
+    AcpEventNormalizer::new_for_provider(
         ProviderInstanceId::new("cursor-instance").unwrap(),
         ChatThreadId::new("thread").unwrap(),
         ProviderSessionId::new("session").unwrap(),
@@ -682,8 +683,8 @@ fn test_normalizer() -> CursorEventNormalizer {
     )
 }
 
-fn test_route_state() -> CursorRouteState {
-    CursorRouteState::new(
+fn test_route_state() -> AcpRouteState {
+    AcpRouteState::new(
         "provider-thread".to_string(),
         TurnModeSnapshot {
             safety_mode: SafetyMode::AskForApproval,
@@ -847,9 +848,9 @@ fn ask_permissions_accept_only_verified_workspace_edits() {
     .unwrap();
     assert!(auto_permission_option(&external, SafetyMode::AskForApproval).is_none());
 
-    let pending = PendingCursorRequest {
+    let pending = PendingAcpRequest {
         rpc_id: json!(4),
-        kind: PendingCursorRequestKind::Approval {
+        kind: PendingAcpRequestKind::Approval {
             options: edit.options,
         },
     };
@@ -901,9 +902,9 @@ fn structured_questions_are_separate_and_validate_provider_choices() {
         }]
     }))
     .unwrap();
-    let pending = PendingCursorRequest {
+    let pending = PendingAcpRequest {
         rpc_id: json!(7),
-        kind: PendingCursorRequestKind::UserInput {
+        kind: PendingAcpRequestKind::UserInput {
             questions: parsed.questions,
         },
     };
@@ -936,7 +937,7 @@ fn structured_questions_are_separate_and_validate_provider_choices() {
 fn compatibility_fixture_normalizes_core_and_cursor_extensions() {
     let workspace = TestDirectory::new("normalizer");
     std::fs::create_dir_all(workspace.path().join("src")).unwrap();
-    let normalizer = CursorEventNormalizer::new_for_provider(
+    let normalizer = AcpEventNormalizer::new_for_provider(
         ProviderInstanceId::new("cursor-instance-1".to_string()).unwrap(),
         ChatThreadId::new("thread-1".to_string()).unwrap(),
         ProviderSessionId::new("session-1".to_string()).unwrap(),
@@ -948,7 +949,7 @@ fn compatibility_fixture_normalizes_core_and_cursor_extensions() {
         true,
     )
     .unwrap();
-    let mut state = CursorRouteState::new(
+    let mut state = AcpRouteState::new(
         "cursor-session-fixture".to_string(),
         modes(SafetyMode::AskForApproval, InteractionMode::Build),
         None,
@@ -1149,14 +1150,14 @@ fn session_start_auth_resume_and_configuration_rollback_are_bounded() {
 
 #[test]
 fn turn_end_closes_open_tool_items_so_none_reach_the_next_turn() {
-    let normalizer = CursorEventNormalizer::new_for_provider(
+    let normalizer = AcpEventNormalizer::new_for_provider(
         ProviderInstanceId::new("cursor-instance-1".to_string()).unwrap(),
         ChatThreadId::new("thread-1".to_string()).unwrap(),
         ProviderSessionId::new("session-1".to_string()).unwrap(),
         "cursor",
         "Cursor",
     );
-    let mut state = CursorRouteState::new(
+    let mut state = AcpRouteState::new(
         "cursor-session-fixture".to_string(),
         modes(SafetyMode::AskForApproval, InteractionMode::Build),
         None,
@@ -1384,10 +1385,10 @@ fn cursor_and_grok_read_their_verified_configuration_paths() {
     use ProviderConfigurationPath as Covered;
 
     let home = TestDirectory::new("configuration-paths");
-    let cursor = CursorProviderDriver::new(configuration(home.path(), None)).unwrap();
+    let cursor = AcpProviderDriver::new(configuration(home.path(), None)).unwrap();
     let mut grok_configuration = configuration(home.path(), None);
     grok_configuration.family_id = ProviderFamilyId::new("grok").unwrap();
-    let grok = CursorProviderDriver::new_grok(grok_configuration).unwrap();
+    let grok = AcpProviderDriver::new_grok(grok_configuration).unwrap();
 
     for (driver, loaded, never_read) in [
         (
@@ -1444,12 +1445,11 @@ fn acp_flavors_hold_conversation_boundaries_unless_grok_is_confined() {
     use crate::ProviderDriver;
 
     let home = TestDirectory::new("authority-support");
-    let cursor = CursorProviderDriver::new(configuration(home.path(), None)).unwrap();
+    let cursor = AcpProviderDriver::new(configuration(home.path(), None)).unwrap();
     let mut grok_configuration = configuration(home.path(), None);
     grok_configuration.family_id = ProviderFamilyId::new("grok").unwrap();
-    let grok = CursorProviderDriver::new_grok(grok_configuration).unwrap();
-    let generic =
-        CursorProviderDriver::new_generic(generic_configuration(home.path(), None)).unwrap();
+    let grok = AcpProviderDriver::new_grok(grok_configuration).unwrap();
+    let generic = AcpProviderDriver::new_generic(generic_configuration(home.path(), None)).unwrap();
 
     for driver in [&cursor, &generic] {
         let name = driver.metadata().display_name;
@@ -1470,7 +1470,9 @@ fn acp_flavors_hold_conversation_boundaries_unless_grok_is_confined() {
     }
     assert_eq!(
         grok.authority_support(),
-        super::confinement::grok_authority_support(super::confinement::sandbox_helper().is_some())
+        super::families::grok::confinement::grok_authority_support(
+            crate::confinement::sandbox_helper().is_some()
+        )
     );
 }
 

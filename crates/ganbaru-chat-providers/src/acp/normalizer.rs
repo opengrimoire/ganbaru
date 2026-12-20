@@ -29,7 +29,7 @@ struct NormalizedItemInput {
 }
 
 #[derive(Clone, Debug)]
-pub struct CursorRouteState {
+pub struct AcpRouteState {
     pub provider_thread_id: String,
     pub active_turn_id: Option<ChatTurnId>,
     pub modes: TurnModeSnapshot,
@@ -44,7 +44,7 @@ pub struct CursorRouteState {
     tools: HashMap<String, ToolState>,
 }
 
-impl CursorRouteState {
+impl AcpRouteState {
     pub fn new(
         provider_thread_id: String,
         modes: TurnModeSnapshot,
@@ -68,7 +68,7 @@ impl CursorRouteState {
     }
 }
 
-pub struct CursorEventNormalizer {
+pub struct AcpEventNormalizer {
     provider_instance_id: ProviderInstanceId,
     thread_id: ChatThreadId,
     session_id: ProviderSessionId,
@@ -78,7 +78,7 @@ pub struct CursorEventNormalizer {
     next_item_id: AtomicU64,
 }
 
-impl CursorEventNormalizer {
+impl AcpEventNormalizer {
     pub fn new_for_provider(
         provider_instance_id: ProviderInstanceId,
         thread_id: ChatThreadId,
@@ -99,7 +99,7 @@ impl CursorEventNormalizer {
 
     pub fn normalize_session_update(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         params: Value,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let params_object = object(&params)?;
@@ -152,7 +152,7 @@ impl CursorEventNormalizer {
 
     fn unsupported_update(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         update_type: &str,
         params: &Value,
     ) -> ChatResult<CanonicalRuntimeEvent> {
@@ -174,7 +174,7 @@ impl CursorEventNormalizer {
 
     pub fn normalize_create_plan(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         params: &Value,
     ) -> ChatResult<CanonicalRuntimeEvent> {
         let object = object(params)?;
@@ -201,7 +201,7 @@ impl CursorEventNormalizer {
 
     pub fn normalize_todos(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         params: &Value,
     ) -> ChatResult<CanonicalRuntimeEvent> {
         let object = object(params)?;
@@ -242,7 +242,7 @@ impl CursorEventNormalizer {
 
     pub fn finish_turn(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         stop_reason: &str,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let mut events = self.close_text_items(state)?;
@@ -280,7 +280,7 @@ impl CursorEventNormalizer {
 
     pub fn interrupted(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         reason: &str,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         if state.active_turn_id.is_none() {
@@ -307,7 +307,7 @@ impl CursorEventNormalizer {
     /// reported failed.
     pub fn failed(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         source: &str,
         reason: &str,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
@@ -333,7 +333,7 @@ impl CursorEventNormalizer {
 
     pub fn external_event(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         source: &str,
         request_id: Option<ProviderRequestId>,
         event: CanonicalEvent,
@@ -343,7 +343,7 @@ impl CursorEventNormalizer {
 
     fn content_chunk(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         update: &Map<String, Value>,
         reasoning: bool,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
@@ -397,7 +397,7 @@ impl CursorEventNormalizer {
 
     fn ensure_text_item(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         reasoning: bool,
     ) -> ChatResult<(String, Option<CanonicalRuntimeEvent>)> {
         let current = if reasoning {
@@ -430,7 +430,7 @@ impl CursorEventNormalizer {
 
     fn close_text_items(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let mut closed = Vec::new();
         if let Some(item_id) = state.assistant_item_id.take() {
@@ -464,7 +464,7 @@ impl CursorEventNormalizer {
 
     fn plan_update(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         update: &Map<String, Value>,
         source: &str,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
@@ -509,7 +509,7 @@ impl CursorEventNormalizer {
 
     fn mode_update(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         update: &Map<String, Value>,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let mode = text(update, "currentModeId")
@@ -540,7 +540,7 @@ impl CursorEventNormalizer {
 
     fn config_update(
         &self,
-        state: &mut CursorRouteState,
+        state: &mut AcpRouteState,
         update: &Map<String, Value>,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let options = update
@@ -553,7 +553,7 @@ impl CursorEventNormalizer {
 
     fn item_event(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         source: &str,
         input: NormalizedItemInput,
     ) -> ChatResult<CanonicalRuntimeEvent> {
@@ -587,7 +587,7 @@ impl CursorEventNormalizer {
 
     fn event(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         source: &str,
         provider_item_id: Option<ProviderItemId>,
         turn_id: Option<ChatTurnId>,
@@ -598,7 +598,7 @@ impl CursorEventNormalizer {
 
     fn event_with_request(
         &self,
-        state: &CursorRouteState,
+        state: &AcpRouteState,
         source: &str,
         provider_item_id: Option<ProviderItemId>,
         turn_id: Option<ChatTurnId>,

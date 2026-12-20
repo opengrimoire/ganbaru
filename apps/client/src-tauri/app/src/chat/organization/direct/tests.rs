@@ -483,6 +483,7 @@ fn a_scheduled_direct_message_posts_its_stored_attachments_once_and_is_removed()
             scheduled_message_id: &id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
 
         let PostOutcome::Posted(posted) =
@@ -548,6 +549,7 @@ fn a_scheduled_direct_request_for_another_conversation_fails_visibly() {
             scheduled_message_id: &id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
         let mut foreign = request.clone();
         foreign.conversation_id = ChatConversationId::new("conversation:other").unwrap();
@@ -624,6 +626,7 @@ fn a_scheduled_direct_message_mentions_a_reader_and_refuses_one_who_no_longer_re
             scheduled_message_id: &id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
         let Err(refused) = post_scheduled_direct_message(&pool, DEVICE, &stale, send).await else {
             panic!("a send mentioning someone who no longer reads posted");

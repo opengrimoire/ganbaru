@@ -40,6 +40,8 @@ pub(crate) enum DelegationRefusal {
     RequestConflict,
     /// The parent assignment is not working.
     ParentInactive,
+    /// The target's provider allows only work that a person starts.
+    UnattendedStart,
 }
 
 impl DelegationRefusal {
@@ -52,16 +54,18 @@ impl DelegationRefusal {
             Self::TargetUnavailable => "delegation_target_unavailable",
             Self::RequestConflict => "delegation_request_conflict",
             Self::ParentInactive => "delegation_parent_inactive",
+            Self::UnattendedStart => "delegation_unattended_start_refused",
         }
     }
 
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::DepthExceeded,
         Self::FanOutExceeded,
         Self::AuthorityExceeded,
         Self::TargetUnavailable,
         Self::RequestConflict,
         Self::ParentInactive,
+        Self::UnattendedStart,
     ];
 
     /// The refusal as the tool error the agent receives.

@@ -195,6 +195,16 @@ Rust owns provider processes and secrets ([Chat security](security/chat.md#provi
 
 Provider output, changed-file reports, terminal output, model labels, protocol events, URLs, and errors are untrusted. Persisting or displaying them grants nothing.
 
+### Unattended starts
+
+A scheduled message and a delegation start work that no person prompts at that moment. Each provider family states whether its vendor's terms clearly allow such a start, under the [vendor rules](../features/ai/provider-runtimes.md#vendor-rules). For a family that does not allow it:
+
+- Scheduling a message that would start the agent is refused. A message that is already scheduled fails at its delivery time and is not retried.
+- A delegation to the agent is refused before any assignment exists.
+- A person can still send the scheduled message by hand.
+
+This rule only refuses work. It never grants access that the agent does not have.
+
 ## Execution targets
 
 Planning and discussion may remain targetless. Native filesystem, terminal, Git, checkpoint, restore, preview, or process work requires exactly one execution target, resolved in this order:
@@ -281,6 +291,7 @@ Authorization tests must cover at least:
 - Narrowing at each scope during an active run, including inheriting channels and lapsing push and remembered approvals.
 - Concurrent access edits converging on the narrower level.
 - Targetless planning followed by denied native work.
+- A scheduled message and a delegation to a family with and without unattended starts.
 - Managed and external folder identity replacement.
 - Traversal, symlink, absolute-path, and Git common-directory escape.
 - Provider attempts to exceed application authority.

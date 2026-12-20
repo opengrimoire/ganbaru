@@ -12,6 +12,7 @@ import {
   chatErrorMessage,
   chatErrorReason,
   providerProbeMessage,
+  storedChatErrorMessage,
 } from "./error-presentation";
 
 function catalogText(catalog: unknown, key: string): unknown {
@@ -22,6 +23,15 @@ function catalogText(catalog: unknown, key: string): unknown {
   }
   return current;
 }
+
+describe("storedChatErrorMessage", () => {
+  it("translates a stored reason and leaves diagnostic text to the caller", () => {
+    expect(storedChatErrorMessage("channel_shared")).toBe(en.chatErrors.reasons.channelShared);
+    expect(storedChatErrorMessage("Restore the channel")).toBeNull();
+    expect(storedChatErrorMessage("toString")).toBeNull();
+    expect(storedChatErrorMessage(null)).toBeNull();
+  });
+});
 
 describe("chatErrorMessage", () => {
   it("has a message for every Chat error code in every catalog", () => {

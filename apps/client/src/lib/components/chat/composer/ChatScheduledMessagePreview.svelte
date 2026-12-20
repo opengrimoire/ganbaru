@@ -5,6 +5,7 @@
   import { untrack } from "svelte";
   import type { ChatScheduledMessageRead } from "$lib/chat/contracts";
   import { chatScheduledNextDelivery } from "$lib/chat/composer/scheduled-delivery";
+  import { storedChatErrorMessage, UNATTENDED_START_REFUSED_REASON } from "$lib/chat/error-presentation";
   import { chatRecurrenceSummary } from "$lib/chat/composer/recurrence-presentation";
   import { scheduledMessageActionTarget, type ChatMessageToolbarAction } from "$lib/chat/timeline/message-action-target";
   import { ORGANIZATIONAL_REFERENCE_SLOT_ATTRIBUTE, renderOrganizationalMarkdown } from "$lib/chat/timeline/organizational-markdown";
@@ -48,6 +49,8 @@
   let copy: HTMLDivElement | undefined = $state();
   const userDisplayName = $derived(preferences.profileDisplayName || t("chat.timeline.you"));
   const recurrence = $derived(message.recurrence);
+  const knownError = $derived(storedChatErrorMessage(message.lastError));
+  const needsPerson = $derived(message.state === "failed" && message.lastError === UNATTENDED_START_REFUSED_REASON);
   const busy = $derived(pending || message.state === "dispatching");
   const repeatSummary = $derived(recurrence
     ? chatRecurrenceSummary(recurrence, {
@@ -69,7 +72,7 @@
     ];
   });
   const toolbarActions = $derived.by((): ChatMessageToolbarAction[] => [
-    ...(message.state === "failed" || !onSendNow ? [] : [{
+    ...((message.state === "failed" && !needsPerson) || !onSendNow ? [] : [{
       id: "send-now",
       label: t("chat.organization.sendScheduledNow"),
       icon: Send,
@@ -148,10 +151,10 @@
       <Notice
         class="delivery-notice"
         title={message.lastError ? t("chat.organization.scheduledMessageFailed") : undefined}
-        message={message.lastError ?? t("chat.organization.scheduledMessageFailed")}
+        message={knownError ?? message.lastError ?? t("chat.organization.scheduledMessageFailed")}
         retryLabel={t("chat.organization.retryScheduledMessage")}
-        {onRetry}
-        copy={message.lastError ?? false}
+        onRetry={needsPerson ? undefined : onRetry}
+        copy={knownError ? false : message.lastError ?? false}
       />
     {:else}
       <p class="delivery-line" data-scheduled-delivery>
@@ -160,7 +163,7 @@
     {/if}
     {#if recurrence && recurrence.skippedOccurrences > 0}<p class="delivery-line">{t("chat.organization.repeat.skippedCount", recurrence.skippedOccurrences)}</p>{/if}
     {#if recurrence?.deferredUntil}<Notice class="delivery-notice" role="status" message={t("chat.organization.repeat.deferredUntil", formatInstant(recurrence.deferredUntil))} />{/if}
-    {#if message.lastError && message.state !== "failed"}<Notice class="delivery-notice" role="status" message={message.lastError} />{/if}
+    {#if message.lastError && message.state !== "failed"}<Notice class="delivery-notice" role="status" message={knownError ?? message.lastError} />{/if}
     <ChatMessageActionToolbar
       target={actionTarget}
       actions={toolbarActions}

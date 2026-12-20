@@ -82,6 +82,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
             reserved: false,
             folder: &[".grok"],
         }),
+        unattended_starts: true,
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["GROK_API_KEY", "XAI_API_KEY"],
             ..RuntimeAllowlist::EMPTY

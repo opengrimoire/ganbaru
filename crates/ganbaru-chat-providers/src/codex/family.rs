@@ -51,6 +51,7 @@ pub static CODEX_FAMILY: ProviderFamily = ProviderFamily {
         reserved: true,
         folder: &[".codex"],
     }),
+    unattended_starts: true,
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &["CODEX_API_KEY", "OPENAI_API_KEY"],
         flags: &["--strict-config"],

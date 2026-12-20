@@ -20,6 +20,7 @@ export const CHAT_ERROR_REASON_MESSAGES = {
   partner_left: "chatErrors.reasons.partnerLeft",
   channel_name_taken: "chat.channels.nameTaken",
   channel_shared: "chatErrors.reasons.channelShared",
+  unattended_start_refused: "chatErrors.reasons.unattendedStartRefused",
 } as const satisfies Record<string, TranslationKey>;
 
 export type ChatErrorReason = keyof typeof CHAT_ERROR_REASON_MESSAGES;
@@ -121,6 +122,19 @@ export function chatErrorDetailText(error: unknown, key: string): string | null 
     ?? stringValue(objectRecord(objectRecord(record.error)?.details)?.[key])
     ?? stringValue(objectRecord(objectRecord(record.cause)?.details)?.[key]);
 }
+
+/**
+ * The localized message of a stored failure that is one of the known reasons, such as the last
+ * error of a scheduled message, or null for a failure that is stored as diagnostic text.
+ *
+ * @param stored The stored failure text.
+ */
+export function storedChatErrorMessage(stored: string | null): string | null {
+  return stored !== null && isChatErrorReason(stored) ? translate(CHAT_ERROR_REASON_MESSAGES[stored]) : null;
+}
+
+/** Stored failure of a scheduled message whose agent a timer may not start, so only a person can send it. */
+export const UNATTENDED_START_REFUSED_REASON = "unattended_start_refused" satisfies ChatErrorReason;
 
 function objectRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)

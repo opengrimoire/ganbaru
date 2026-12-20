@@ -41,6 +41,9 @@ pub(crate) struct ProviderFamily {
     pub default_home: Option<DefaultHome>,
     /// Portable runtime values that apply without a confirmation on this device.
     pub runtime_allowlist: RuntimeAllowlist,
+    /// Whether work may start while the person does not prompt it: from a scheduled message or a
+    /// delegation. A family is `false` when its vendor's terms do not clearly allow that.
+    pub unattended_starts: bool,
     pub create_driver: fn(ProviderInstanceConfig) -> ChatResult<Box<dyn ProviderDriver>>,
 }
 
@@ -118,6 +121,12 @@ pub(crate) fn provider_family(family_id: &str) -> Option<&'static ProviderFamily
     PROVIDER_FAMILIES
         .into_iter()
         .find(|family| family.id == family_id)
+}
+
+/// Whether a scheduled message or a delegation may start work of `family_id`. A family this build
+/// does not know may not.
+pub fn allows_unattended_starts(family_id: &str) -> bool {
+    provider_family(family_id).is_some_and(|family| family.unattended_starts)
 }
 
 #[cfg(test)]

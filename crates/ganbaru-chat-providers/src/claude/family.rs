@@ -51,6 +51,7 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
         reserved: true,
         folder: &[".claude"],
     }),
+    unattended_starts: true,
     runtime_allowlist: RuntimeAllowlist {
         silent_environment: &[
             "API_TIMEOUT_MS",

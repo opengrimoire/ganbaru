@@ -22,6 +22,9 @@ use super::common::{
 use super::direct::{
     PostDirectMessageCommand, ScheduleDirectMessageCommand, post_scheduled_direct_message,
 };
+use super::unattended_starts::{
+    UnattendedStartRule, is_unattended_start_refusal, require_unattended_start,
+};
 use super::{
     PostOutcome, ScheduledSend, chat_pool, i64_value, identifier_error, now_timestamp,
     persistence_error, post_message, require_continuation_scope_is_unchanged, require_reply_thread,
@@ -31,6 +34,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::scheduling::{QuietPeriodState, RecurrenceSpec, validate_recurrence};
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_providers::allows_unattended_starts;
 use ganbaru_sync::domains::chat::{
     MAX_SCHEDULED_CONTENT_BYTES, MAX_SCHEDULED_REFERENCES, MAX_SCHEDULED_REQUEST_BYTES,
 };
@@ -184,7 +188,9 @@ impl StoredRequest {
     /// whose other person this vault blocks, and returns the conversation it posts to.
     async fn require_destination(&self, pool: &SqlitePool) -> ChatResult<ChatConversationId> {
         match self {
-            Self::Channel(request) => require_scheduled_destination(pool, request).await,
+            Self::Channel(request) => {
+                require_scheduled_destination(pool, request, allows_unattended_starts).await
+            }
             Self::Direct(request) => {
                 super::direct::read_direct_conversation(pool, &request.conversation_id).await?;
                 super::direct::require_direct_open(pool, request.conversation_id.as_str()).await?;
@@ -354,11 +360,12 @@ fn validate_schedule(
 }
 
 /// Refuses a scheduled `message` whose channel is archived, whose reply thread is not in the
-/// channel's conversation, or whose mentions would widen the scope of work it continues, and
-/// returns the channel's conversation.
-async fn require_scheduled_destination(
+/// channel's conversation, whose mentions would widen the scope of work it continues, or whose
+/// agent `rule` does not let a timer start, and returns the channel's conversation.
+pub(super) async fn require_scheduled_destination(
     pool: &SqlitePool,
     message: &PostChatMessageCommand,
+    rule: UnattendedStartRule,
 ) -> ChatResult<ChatConversationId> {
     let channel = super::super::channels::read_channel(pool, &message.channel_id).await?;
     if channel.archived_at.is_some() {
@@ -385,6 +392,10 @@ async fn require_scheduled_destination(
             .is_some(),
         &message.references,
     )?;
+    if let Some(invocation) = resolved_invocation.as_ref() {
+        let mut connection = pool.acquire().await.map_err(persistence_error)?;
+        require_unattended_start(&mut connection, &invocation.agent_id, rule).await?;
+    }
     Ok(channel.conversation_id)
 }
 
@@ -1113,6 +1124,7 @@ pub(super) async fn send_scheduled_message_now(
         scheduled_message_id: &scheduled_message_id,
         claim_token: &claim_token,
         occurrence: occurrence.as_ref().map(PendingOccurrence::as_send),
+        unattended: None,
     };
     let result = match parse_claimed_request(&pool, &scheduled_message_id, &request_data).await {
         Ok(request) => {
@@ -1421,8 +1433,9 @@ async fn record_send_failure(
 
 /// Records the failed attempt `attempt_count` of the send claimed under `claim_token`: it
 /// retries after [`SCHEDULE_RETRY_SECONDS`] until [`MAX_SCHEDULE_DISPATCH_ATTEMPTS`], then
-/// fails the message until it is retried.
-async fn record_failed_attempt(
+/// fails the message until it is retried. A refused unattended start fails at once, since the
+/// same send would be refused again.
+pub(super) async fn record_failed_attempt(
     pool: &SqlitePool,
     scheduled_message_id: &ChatScheduledMessageId,
     claim_token: &str,
@@ -1432,7 +1445,9 @@ async fn record_failed_attempt(
     let retry_at = (DateTime::<Utc>::from(SystemTime::now())
         + Duration::seconds(SCHEDULE_RETRY_SECONDS))
     .to_rfc3339_opts(SecondsFormat::Millis, true);
-    let retry_at = (attempt_count < MAX_SCHEDULE_DISPATCH_ATTEMPTS).then_some(retry_at);
+    let retries =
+        attempt_count < MAX_SCHEDULE_DISPATCH_ATTEMPTS && !is_unattended_start_refusal(error);
+    let retry_at = retries.then_some(retry_at);
     record_send_failure(
         pool,
         scheduled_message_id,
@@ -1581,6 +1596,7 @@ pub(super) async fn dispatch_due_scheduled_messages(
                     scheduled_message_id: &scheduled_message_id,
                     claim_token: &claim_token,
                     occurrence: occurrence.as_ref().map(PendingOccurrence::as_send),
+                    unattended: Some(allows_unattended_starts),
                 };
                 match post_stored_request(&app, &db_url, &pool, &device_id, &message, send).await {
                     Ok(PostOutcome::Posted(_)) => Ok(message),

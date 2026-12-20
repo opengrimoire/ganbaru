@@ -176,6 +176,7 @@ pub static CURSOR_PROFILE: AcpProfile = AcpProfile {
         // The CLI changelog address leads to another product's documentation.
         changelog: None,
         default_home: None,
+        unattended_starts: true,
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["CURSOR_API_KEY"],
             ..RuntimeAllowlist::EMPTY

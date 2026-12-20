@@ -40,6 +40,7 @@ export const chatErrors = {
     partnerBlocked: "Unblock this person to write to them again.",
     partnerLeft: "This person is no longer in the project, so the conversation is read only.",
     channelShared: "A channel shared on its own can only stay archived.",
+    unattendedStartRefused: "This agent only works on messages you send yourself, so it cannot answer a scheduled one.",
   },
   actions: {
     loadChat: "Chat could not be loaded.",

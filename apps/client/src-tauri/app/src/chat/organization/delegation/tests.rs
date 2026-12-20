@@ -106,6 +106,27 @@ async fn delegate_with(
     client_request_id: &str,
     objective: &str,
 ) -> Result<CreatedChild, DelegationRefusal> {
+    delegate_under(
+        pool,
+        caller,
+        agent,
+        folders,
+        client_request_id,
+        objective,
+        |_| true,
+    )
+    .await
+}
+
+async fn delegate_under(
+    pool: &SqlitePool,
+    caller: &Caller,
+    agent: &str,
+    folders: &[DelegatedFolder],
+    client_request_id: &str,
+    objective: &str,
+    rule: UnattendedStartRule,
+) -> Result<CreatedChild, DelegationRefusal> {
     let writers = crate::chat::organization::tests::chat_writers_of(&[DEVICE]);
     let conversation = conversation_id();
     let agent = ChatParticipantId::new(agent).unwrap();
@@ -123,6 +144,7 @@ async fn delegate_with(
             folders,
             client_request_id,
         },
+        rule,
     )
     .await
     .unwrap()
@@ -526,6 +548,41 @@ async fn delegation_refuses_the_caller_a_stranger_and_an_inactive_parent() {
             .unwrap_err(),
         DelegationRefusal::ParentInactive
     );
+}
+
+#[tokio::test]
+async fn delegation_to_a_family_without_unattended_starts_leaves_nothing_behind() {
+    let pool = pool_with_helper().await;
+    let caller = Caller::root();
+    let counts = || async {
+        let row: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM chat_work_assignments),
+                    (SELECT count(*) FROM chat_conversation_items)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        row
+    };
+    let before = counts().await;
+
+    let refused = delegate_under(
+        &pool,
+        &caller,
+        HELPER,
+        &parent_folders(),
+        "request",
+        "Check the build",
+        |family| family != "codex",
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(refused, DelegationRefusal::UnattendedStart);
+    assert_eq!(counts().await, before);
+    delegate(&pool, &caller, HELPER, &parent_folders(), "request")
+        .await
+        .expect("the same request starts once the family allows it");
 }
 
 #[tokio::test]

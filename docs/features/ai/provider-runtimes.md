@@ -62,6 +62,7 @@ Every provider adapter keeps these rules, the generic ACP agent included. Reason
 - **Identity:** use the name Ganbaru wherever the protocol has a client name. Never claim to be the vendor's own client.
 - **Accounts:** never pool accounts, rotate them, or switch to another one when a limit is reached.
 - **Owner:** a subscription serves the person who owns it, so only that person starts work on it.
+- **Unattended starts:** a timer or another agent starts work only where the vendor's terms clearly allow it ([unattended starts](../../data/access-control.md#unattended-starts)).
 - **Background traffic:** no polling, no turns that keep a session alive, and no turns that check a status.
 - **API keys:** a key that the person gives to Ganbaru stays a supported choice. It lives in the credential store.
 

@@ -116,7 +116,8 @@
       return;
     }
     let current = true;
-    filterNames(tabFilterItems(tabs.tabs, tabs.groups, t), query).then(
+    const shownGroups = tabs.groups.map((group) => ({ id: group.id, title: groupTitle(group) }));
+    filterNames(tabFilterItems(tabs.tabs, shownGroups, t), query).then(
       (ids) => { if (current) filter = { type: "matched", ids }; },
       (error: unknown) => { if (current) filter = { type: "failed", error }; },
     );

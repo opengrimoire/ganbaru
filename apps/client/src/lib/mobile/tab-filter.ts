@@ -16,7 +16,8 @@ export type TabFilter =
 
 /**
  * The names the tab switcher's filter matches: each tab's label, with its tab group, its project, and Notes or Chat as
- * its route, so a tab is found by what holds it as in the main search.
+ * its route, so a tab is found by what holds it as in the main search. `groups` carry the names the switcher shows, which
+ * an unnamed group has too.
  */
 export function tabFilterItems(
   tabs: readonly Pick<WorkspaceTab, "id" | "location" | "title" | "projectTitle" | "groupId">[],

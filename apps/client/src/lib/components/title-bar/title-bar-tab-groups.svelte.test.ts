@@ -163,6 +163,22 @@ describe("title bar tab groups", () => {
     expect(tabs.groupTabIds(groupId)).toEqual(ids.slice(1));
     expect(tabs.activeTabId).toBe(shown);
     expect(windows.reopen).not.toHaveBeenCalled();
+    expect(windows.announceGroupDragEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the other windows once that a drag dropped on its own bar ended", () => {
+    const { windows, label, ids, groupId } = mountStrip();
+    const types: string[] = [];
+    const onBar = { clientX: 0, clientY: 0 };
+    label.dispatchEvent(drag("dragstart", types));
+    document.body.dispatchEvent(drag("dragenter", types));
+    document.body.dispatchEvent(drag("dragover", types, onBar));
+    document.body.dispatchEvent(drag("drop", types, onBar));
+    label.dispatchEvent(drag("dragend", types, onBar));
+    flushSync();
+    expect(tabs.groupTabIds(groupId)).toEqual(ids.slice(1));
+    expect(windows.announceGroupDragEnd).toHaveBeenCalledTimes(1);
+    expect(windows.reopen).not.toHaveBeenCalled();
   });
 
   it("draws another window's group over the bar and keeps its slot from the drop until it arrives", () => {

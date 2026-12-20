@@ -286,7 +286,8 @@
   });
   /** The label of a dragged group, floating under the pointer once the group is off the bar. */
   const floatingGroup = $derived.by((): { group: WorkspaceTabGroup; style: string } | null => {
-    const visitor = visiting?.phase === "dragged" && visitingPlace === null ? visiting.drag : null;
+    // Only one drag runs at a time, so a tab drag means the group's window went away without ending its own.
+    const visitor = !live && visiting?.phase === "dragged" && visitingPlace === null ? visiting.drag : null;
     const grab = groupDrag ?? visitor;
     const group = groupDrag
       ? (groupDrag.stage.at === "offBar" ? groupsById.get(groupDrag.groupId) : undefined)
@@ -1017,6 +1018,7 @@
     }
     settle(tabStripLabelKey(drag.groupId));
     groupDrag = null;
+    tabs.endGroupDrag(drag.groupId);
     endDrag();
   }
 

@@ -2,6 +2,7 @@
 :root {
   color-scheme: light dark;
   --background: #f4f4f7;
+  --view: #ffffff;
   --card: #ffffff;
   --foreground: #17171f;
   --muted-foreground: #6f6f7a;
@@ -15,6 +16,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #27282a;
+    --view: #1f2023;
     --card: #2e2f31;
     --foreground: #ececf2;
     --muted-foreground: #9c9ca8;

@@ -377,9 +377,9 @@
   {/if}
 {/snippet}
 
-<!-- On one line, so no space lands between the parts of a word or around a separator. -->
-{#snippet marked(segments: readonly HighlightSegment[], matchClass: string)}
-  {#each segments as segment, part (part)}{#if segment.match}<span class={matchClass}>{segment.text}</span>{:else}{segment.text}{/if}{/each}
+<!-- What the query matched stands out by weight alone. On one line, so no space lands between the parts of a word or around a separator. -->
+{#snippet marked(segments: readonly HighlightSegment[])}
+  {#each segments as segment, part (part)}{#if segment.match}<span class="font-semibold">{segment.text}</span>{:else}{segment.text}{/if}{/each}
 {/snippet}
 
 <!-- The picture of the project a row is inside, else the icon of its kind, in a box that lines both up. -->
@@ -407,11 +407,11 @@
   {@render rowPicture(row, COMPACT_IDENTITY_AVATAR_SIZE, ICON_SIZE)}
   {#if row.type === "place"}
     {@const route = searchRouteSegments(row.result)}
-    <span class="max-w-3/5 shrink-0 truncate font-medium">{@render marked(highlightSegments(row.result.title, row.result.highlights), "font-bold")}</span>
+    <span class="max-w-3/5 shrink-0 truncate font-normal">{@render marked(highlightSegments(row.result.title, row.result.highlights))}</span>
     {#if route.length > 0}
       <span class="shrink-0" aria-hidden="true">-</span>
     {/if}
-    <span class="min-w-0 flex-1 truncate font-normal" title={searchRouteLabel(row.result) || undefined}>{@render marked(route, "font-semibold")}</span>
+    <span class="min-w-0 flex-1 truncate font-normal" title={searchRouteLabel(row.result) || undefined}>{@render marked(route)}</span>
   {:else}
     <span class="min-w-0 flex-1 truncate">{rowLabel(row)}</span>
   {/if}
@@ -425,9 +425,9 @@
   <span class="flex min-w-0 flex-1 flex-col">
     {#if place}
       {@const route = searchRouteSegments(place)}
-      <span class="truncate">{@render marked(highlightSegments(place.title, place.highlights), "font-semibold")}</span>
+      <span class="truncate">{@render marked(highlightSegments(place.title, place.highlights))}</span>
       {#if route.length > 0}
-        <span class="truncate text-panel-detail text-muted-foreground">{@render marked(route, "font-semibold")}</span>
+        <span class="truncate text-panel-detail text-muted-foreground">{@render marked(route)}</span>
       {/if}
     {:else}
       <span class="truncate">{rowLabel(row)}</span>

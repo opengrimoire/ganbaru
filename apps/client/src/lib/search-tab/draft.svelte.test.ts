@@ -44,7 +44,7 @@ describe("search draft controller", () => {
     const { host, searches } = fakeHost();
     const draft = new SearchDraftController(host);
     expect(searches).toHaveLength(0);
-    expect(draft.state).toMatchObject({ rows: [], answered: true, pending: null });
+    expect(draft.state).toMatchObject({ rows: [], answeredQuery: "", pending: null });
   });
 
   it("lists the recent places, then the open tabs, before anything is typed", async () => {

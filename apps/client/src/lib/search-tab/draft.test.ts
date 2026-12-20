@@ -4,6 +4,7 @@ import {
   answerDraftSearch,
   completeDraftQuery,
   draftCompletion,
+  draftFoundNothing,
   failDraftSearch,
   highlightSegments,
   moveDraftHighlight,
@@ -41,7 +42,7 @@ describe("search draft", () => {
     const { state, request } = openSearchDraft();
     expect(request).toEqual({ token: 1, query: "" });
     expect(state.pending).toEqual(request);
-    expect(state.answered).toBe(false);
+    expect(state.answeredQuery).toBeNull();
   });
 
   it("keeps the previous rows while a newer search is pending, and ignores older answers", () => {
@@ -55,6 +56,21 @@ describe("search draft", () => {
     expect(fresh.state.rows.map((row) => row.key)).toEqual(["page:ab"]);
     expect(fresh.state.pending).toBeNull();
     expect(fresh.state.highlight).toBe(0);
+  });
+
+  it("keeps saying nothing was found while the next search is pending, until it answers", () => {
+    const opened = answered([]);
+    expect(draftFoundNothing(opened)).toBe(false);
+    const typing = setDraftQuery(opened, "x");
+    expect(draftFoundNothing(typing.state)).toBe(false);
+    const none = answer(typing, []);
+    expect(draftFoundNothing(none)).toBe(true);
+    const more = setDraftQuery(none, "xq");
+    expect(draftFoundNothing(more.state)).toBe(true);
+    expect(draftFoundNothing(answer(more, [result("page", "xq")]))).toBe(false);
+    const cleared = setDraftQuery(none, "");
+    expect(draftFoundNothing(cleared.state)).toBe(true);
+    expect(draftFoundNothing(answer(cleared, []))).toBe(false);
   });
 
   it("does not search again for the same text", () => {

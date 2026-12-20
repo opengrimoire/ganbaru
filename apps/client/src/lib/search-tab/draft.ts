@@ -27,8 +27,8 @@ export interface SearchDraftState {
   completes: boolean;
   /** Rows of the latest answered search. */
   rows: readonly SearchTabRow[];
-  /** Whether any search has answered yet. */
-  answered: boolean;
+  /** The text whose answer `rows` holds, or null until a search answers. */
+  answeredQuery: string | null;
   /** The search still waiting for its answer; the rows stay those of the previous search until it answers. */
   pending: SearchDraftRequest | null;
   failure: SearchDraftFailure | null;
@@ -67,7 +67,7 @@ export function openSearchDraft(): SearchDraftStep {
     query: "",
     completes: false,
     rows: [],
-    answered: false,
+    answeredQuery: null,
     pending: null,
     failure: null,
     highlight: initialHighlight(""),
@@ -110,7 +110,7 @@ export function answerDraftSearch(
   const next: SearchDraftState = {
     ...state,
     rows,
-    answered: true,
+    answeredQuery: state.query,
     pending: null,
     failure: null,
     highlight: initialHighlight(state.query),
@@ -118,6 +118,14 @@ export function answerDraftSearch(
   };
   const pick = queued ? resolvePick(next, queued.index) : undefined;
   return pick === undefined ? { state: next } : { state: next, pick };
+}
+
+/**
+ * Whether the latest answer found nothing for typed text. It holds while the next search is pending, so the list keeps
+ * saying so until that search answers.
+ */
+export function draftFoundNothing(state: SearchDraftState): boolean {
+  return state.rows.length === 0 && state.answeredQuery !== null && state.answeredQuery.trim() !== "";
 }
 
 /** Record that a search failed. A failure of an older search is ignored. */

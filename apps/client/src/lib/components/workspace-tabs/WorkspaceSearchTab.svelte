@@ -22,7 +22,7 @@
   import { NOTES_PAGE_CHROME_EMOJI_SCALE } from "$lib/notes/pages/icon";
   import type { ProjectViewType } from "$lib/projects/types";
   import { SearchDraftController } from "$lib/search-tab/draft.svelte";
-  import { highlightSegments, type HighlightSegment, type SearchTabRow } from "$lib/search-tab/draft";
+  import { draftFoundNothing, highlightSegments, type HighlightSegment, type SearchTabRow } from "$lib/search-tab/draft";
   import { emptyFrecency, inputBoosts, placeWeights, recentPlaceKeys } from "$lib/search-tab/frecency";
   import { readFrecency, recordPlaceUse } from "$lib/search-tab/frecency-storage";
   import { resolveSearchPick } from "$lib/search-tab/pick";
@@ -167,9 +167,11 @@
   const opening = $derived(controller.opening);
   const completion = $derived(composing || overflowing ? "" : controller.completion);
   const browsing = $derived(draft.query.trim() === "");
+  const foundNothing = $derived(draftFoundNothing(draft));
   /** Nothing to list before typing, such as before the first pick, so no empty list hangs under the field. */
   const emptyList = $derived(
-    browsing && draft.answered && !draft.failure && draft.rows.length === 0 && opening.type === "idle",
+    browsing && draft.answeredQuery !== null && !foundNothing && !draft.failure && draft.rows.length === 0
+      && opening.type === "idle",
   );
   /** A load of the places that failed, so the list stops waiting for it and answers from what it has. */
   let projectsLoadFailed = $state(false);
@@ -179,11 +181,12 @@
   );
   /**
    * No rows to show yet, because the search or the places it searches are still coming, so the list waits instead of
-   * saying nothing matches just before the results land.
+   * saying nothing matches just before the results land. Once a search found nothing, the list keeps saying so until
+   * the next one answers.
    */
   const waiting = $derived(
     !draft.failure && draft.rows.length === 0
-      && (!draft.answered || draft.pending !== null || (!browsing && !placesSettled)),
+      && (draft.answeredQuery === null || (draft.pending !== null && !foundNothing) || (!browsing && !placesSettled)),
   );
   /** Whether a wait lasted long enough to show the list with its loader; a short one shows nothing. */
   let waitShown = $state(false);
@@ -463,12 +466,12 @@
     {:else if waiting}
       <!-- The wait itself delays the loader, so it shows at once. -->
       {#if waitShown}<Loading layout="rows" rows={3} delay={0} label={t("common.loading")} />{/if}
-    {:else if draft.rows.length === 0 && !browsing}
+    {:else if foundNothing}
       <p class={cn("text-panel-detail text-muted-foreground", phone ? "px-4 py-3" : "px-2 py-1.5")}>{t("titleBar.search.noResults")}</p>
     {/if}
-    {#if draft.answered && !draft.failure}
+    {#if draft.answeredQuery !== null && !draft.failure}
       {#each draft.rows as row, index (row.key)}
-        {#if browsing && index === firstTabRow}
+        {#if index === firstTabRow}
           {#if index > 0}<div role="separator" class="menu-separator"></div>{/if}
           <p class="menu-label">{t("titleBar.tab.openTabs")}</p>
         {/if}

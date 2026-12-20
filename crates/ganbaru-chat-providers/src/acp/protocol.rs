@@ -3,20 +3,26 @@
 mod config;
 
 pub(super) use config::{
-    confirmed_session_not_found, find_mode, model_option_definitions,
-    resolve_configuration_updates, validate_config_options,
+    confirmed_session_not_found, find_mode, model_option_definitions, offers_model_choice,
+    resolve_configuration_updates, resolve_model_update, validate_config_options,
 };
-use config::{derive_modes_from_config, ensure_select_value, model_config_option, validate_modes};
+use config::{
+    derive_modes_from_config, ensure_select_value, model_config_choices, model_config_option,
+    validate_modes,
+};
 
 use super::profile::{AcpModels, AcpProfile, AcpSignIn};
 use crate::models::*;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 pub const ACP_PROTOCOL_VERSION: u32 = 1;
 pub const MAX_PROTOCOL_TEXT_BYTES: usize = 64 * 1024;
 pub(super) const MAX_MODELS: usize = 256;
+/// Longest model description Ganbaru keeps.
+const MAX_MODEL_DESCRIPTION_BYTES: usize = 1_024;
 /// Longest authentication method id an agent advertises or an instance configures.
 const MAX_AUTH_METHOD_ID_BYTES: usize = 128;
 /// Longest `agentInfo` name, title, or version Ganbaru keeps.
@@ -177,18 +183,65 @@ pub struct AcpSessionSetup {
     pub metadata: Option<Value>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AcpModelState {
     pub current_model_id: String,
     pub available_models: Vec<AcpModelInfo>,
+    #[serde(rename = "_meta")]
+    pub metadata: Option<Value>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+impl AcpModelState {
+    /// Whether the agent itself decides about a model that its catalog leaves out, which Grok
+    /// says with `acceptsUnlistedModelIds`.
+    pub fn accepts_unlisted(&self) -> bool {
+        self.metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("acceptsUnlistedModelIds"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    fn lists(&self, model_id: &str) -> bool {
+        self.available_models
+            .iter()
+            .any(|model| model.model_id == model_id)
+    }
+
+    /// Whether a session may be asked to use `model_id`.
+    pub fn admits(&self, model_id: &str) -> bool {
+        self.accepts_unlisted() || self.lists(model_id)
+    }
+
+    /// The context window of the current model, when the agent names one.
+    pub fn current_context_limit(&self) -> Option<u64> {
+        self.available_models
+            .iter()
+            .find(|model| model.model_id == self.current_model_id)?
+            .context_limit()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AcpModelInfo {
     pub model_id: String,
     pub name: String,
+    pub description: Option<String>,
+    #[serde(rename = "_meta")]
+    pub metadata: Option<Value>,
+}
+
+impl AcpModelInfo {
+    /// The model's context window, which Grok names in `totalContextTokens`.
+    fn context_limit(&self) -> Option<u64> {
+        self.metadata
+            .as_ref()?
+            .get("totalContextTokens")?
+            .as_u64()
+            .filter(|limit| *limit > 0)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -372,37 +425,49 @@ fn validate_acp_models(models: &AcpModelState) -> ChatResult<()> {
             return Err(protocol_error("ACP model"));
         }
     }
-    if !models
-        .available_models
-        .iter()
-        .any(|model| model.model_id == models.current_model_id)
-    {
+    if !models.admits(&models.current_model_id) {
         return Err(protocol_error("current ACP model"));
     }
     Ok(())
 }
 
+/// The models of a session: its `models` state, or the choices of its `model` config option.
+///
+/// Every model carries the options the session advertises. They describe the current model, and
+/// ACP has no way to ask for another model's options before it is selected.
 pub fn parse_acp_models(setup: &AcpSessionSetup) -> ChatResult<Vec<ProviderModel>> {
-    let models = setup
+    let models = match setup
         .models
         .as_ref()
-        .ok_or_else(|| protocol_error("ACP model catalog"))?;
-    validate_acp_models(models)?;
+        .filter(|models| !models.available_models.is_empty())
+    {
+        Some(models) => {
+            validate_acp_models(models)?;
+            models.available_models.clone()
+        }
+        None => model_config_choices(&setup.config_options),
+    };
+    let options = model_option_definitions(&setup.config_options);
     models
-        .available_models
         .iter()
         .map(|model| {
             Ok(ProviderModel {
                 id: ModelId::new(model.model_id.clone()).map_err(|_| protocol_error("model ID"))?,
                 display_name: model.name.trim().to_string(),
-                description: None,
-                context_limit: None,
+                description: model
+                    .description
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|description| !description.is_empty())
+                    .filter(|description| !description.chars().any(char::is_control))
+                    .map(|description| bounded_text(description, MAX_MODEL_DESCRIPTION_BYTES)),
+                context_limit: model.context_limit(),
                 availability: ModelAvailability::Available,
                 capabilities: vec![
                     ProviderCapability::FileReferences,
                     ProviderCapability::DynamicModelChange,
                 ],
-                options: Vec::new(),
+                options: options.clone(),
             })
         })
         .collect()
@@ -460,7 +525,7 @@ pub fn parse_resume_cursor(value: &VersionedJson) -> ChatResult<AcpResumeCursor>
     if value.schema_version != 1 {
         return Err(ChatError::validation(
             "resumeCursor.schemaVersion",
-            "Cursor resume cursor schema is unsupported",
+            "ACP resume cursor schema is unsupported",
         ));
     }
     let session_id = value
@@ -468,7 +533,7 @@ pub fn parse_resume_cursor(value: &VersionedJson) -> ChatResult<AcpResumeCursor>
         .get("sessionId")
         .and_then(Value::as_str)
         .filter(|id| is_valid_identifier(id, 512))
-        .ok_or_else(|| ChatError::validation("resumeCursor", "Cursor session ID is invalid"))?;
+        .ok_or_else(|| ChatError::validation("resumeCursor", "ACP session ID is invalid"))?;
     Ok(AcpResumeCursor {
         session_id: session_id.to_string(),
     })
@@ -515,7 +580,7 @@ pub struct ObservedAcpCapabilities {
     pub slash_commands: bool,
     /// An `agent_thought_chunk` arrived.
     pub reasoning: bool,
-    /// A `usage_update` arrived.
+    /// A `usage_update` or the usage of a prompt arrived.
     pub usage: bool,
     /// A `usage_update` carried a session cost.
     pub cost: bool,
@@ -545,10 +610,13 @@ pub fn negotiated_capabilities_for(
     let provider_name = profile.family.display_name;
     let models_are_dynamic = setup.is_none_or(|setup| match profile.session.models {
         AcpModels::Extension { .. } => model_config_option(&setup.config_options).is_some(),
-        AcpModels::Session { .. } => setup
-            .models
-            .as_ref()
-            .is_some_and(|models| !models.available_models.is_empty()),
+        AcpModels::Session { .. } => {
+            setup
+                .models
+                .as_ref()
+                .is_some_and(|models| !models.available_models.is_empty())
+                || offers_model_choice(&setup.config_options)
+        }
     });
     let supports_plan = setup.is_none_or(|setup| {
         setup
@@ -648,6 +716,31 @@ fn validate_endpoint(value: &str) -> ChatResult<()> {
 
 pub fn is_valid_identifier(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
+}
+
+/// The Chat identifier of a tool call, or `None` for an ID that is blank or too long.
+///
+/// ACP leaves the ID opaque, and Grok joins two IDs with a newline. Control characters are
+/// percent-encoded, so every message about one call still names the same identifier. An ID that
+/// holds none is kept as sent. Replies go by JSON-RPC request ID, so nothing maps back.
+pub fn tool_call_identifier(value: &str) -> Option<String> {
+    const MAX_TOOL_CALL_ID_BYTES: usize = 512;
+
+    if !value.chars().any(char::is_control) {
+        return is_valid_identifier(value, MAX_TOOL_CALL_ID_BYTES).then(|| value.to_string());
+    }
+    let mut identifier = String::with_capacity(value.len() + 8);
+    for character in value.chars() {
+        if character.is_control() || character == '%' {
+            let mut bytes = [0_u8; 4];
+            for byte in character.encode_utf8(&mut bytes).bytes() {
+                let _ = write!(identifier, "%{byte:02X}");
+            }
+        } else {
+            identifier.push(character);
+        }
+    }
+    (!value.trim().is_empty() && identifier.len() <= MAX_TOOL_CALL_ID_BYTES).then_some(identifier)
 }
 
 pub fn bounded_text(value: &str, max_bytes: usize) -> String {

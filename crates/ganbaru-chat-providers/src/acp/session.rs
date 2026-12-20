@@ -35,7 +35,7 @@ use std::sync::{
 };
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 
 mod callbacks;
@@ -100,7 +100,6 @@ pub struct AcpRouterResources {
     /// Stops the provider process when the session fails.
     pub kill: ConnectionKill,
     pub profile: &'static AcpProfile,
-    pub prompt_completions: PendingPromptCompletions,
     pub terminal_callbacks: AcpTerminalCallbacks,
     /// Tells whether the resource scope's memory ceiling stopped the provider; `None` when unscoped.
     pub memory_limit: Option<crate::process::systemd_scope::MemoryLimitWatch>,
@@ -232,8 +231,6 @@ impl AcpTerminalCallbacks {
         }
     }
 }
-
-pub type PendingPromptCompletions = Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>;
 
 #[cfg(test)]
 mod tests;

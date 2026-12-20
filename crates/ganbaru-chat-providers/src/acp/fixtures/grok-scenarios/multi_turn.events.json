@@ -29,6 +29,18 @@
     {
       "type": "item_started",
       "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "The user greets."
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
       "kind": "assistant_message",
       "status": "active"
     },
@@ -45,6 +57,16 @@
       "status": "completed"
     },
     {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
       "type": "turn_completed",
       "turn": "turn-1",
       "state": "completed",
@@ -54,6 +76,18 @@
       "type": "turn_started",
       "turn": "turn-2",
       "state": "active"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-2",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-2",
+      "streamKind": "reasoning_summary",
+      "delta": "The user greets."
     },
     {
       "type": "item_started",
@@ -72,6 +106,16 @@
       "turn": "turn-2",
       "kind": "assistant_message",
       "status": "completed"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-2",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-2"
     },
     {
       "type": "turn_completed",

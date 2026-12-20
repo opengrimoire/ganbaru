@@ -49,11 +49,10 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
     session: AcpSessionTraits {
         callbacks: AcpClientCallbacks::ALL,
         models: AcpModels::Session { optional: true },
-        complete_setup: None,
+        prompt_usage: None,
         assumes_http_mcp: false,
         streams_reasoning: false,
         structured_extensions: false,
-        reports_prompt_completion: false,
         mentions: AcpMentions::ResourceLinks,
         notifications: &[],
         requests: &[],

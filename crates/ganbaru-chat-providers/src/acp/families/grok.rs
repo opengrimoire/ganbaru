@@ -11,8 +11,8 @@ use crate::acp::executable::{
 use crate::acp::interactions::{ParsedQuestion, is_valid_display_text, text};
 use crate::acp::profile::*;
 use crate::acp::protocol::{
-    AcpModelInfo, AcpModelState, AcpProviderSettings, AcpSessionSetup, MAX_PROTOCOL_TEXT_BYTES,
-    acp_capability_kinds, bounded_text, is_valid_identifier, object, protocol_error,
+    AcpProviderSettings, MAX_PROTOCOL_TEXT_BYTES, acp_capability_kinds, bounded_text,
+    is_valid_identifier, object, protocol_error, tool_call_identifier,
 };
 use crate::cli_changelog::Changelog;
 use crate::cli_install::{Installer, WindowsRoot};
@@ -138,30 +138,20 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         api_key: Some(GROK_API_KEY),
     },
     session: AcpSessionTraits {
-        callbacks: AcpClientCallbacks::ALL,
+        // Grok reads, edits, and runs commands with its own tools and calls none of these.
+        callbacks: AcpClientCallbacks::NONE,
         models: AcpModels::Session { optional: false },
-        complete_setup: Some(ensure_grok_model_state),
-        // No recorded `initialize` shows whether Grok advertises the HTTP servers it accepts.
-        assumes_http_mcp: true,
+        prompt_usage: Some(grok_prompt_usage),
+        assumes_http_mcp: false,
         streams_reasoning: true,
         structured_extensions: true,
-        reports_prompt_completion: true,
         mentions: AcpMentions::PathsInText,
-        notifications: &[
-            (
-                "x.ai/session/prompt_complete",
-                AcpNotificationExtension::PromptComplete,
-            ),
-            (
-                "_x.ai/session/prompt_complete",
-                AcpNotificationExtension::PromptComplete,
-            ),
-            ("cursor/update_todos", AcpNotificationExtension::Todos),
-        ],
+        notifications: &[],
+        // Grok ends Plan mode with `_x.ai/exit_plan_mode` and sends the plan again as
+        // `cursor/create_plan`, which also names its steps, once the first is refused.
         requests: &[
-            ("x.ai/ask_user_question", AcpRequestExtension::QuestionForm),
             ("_x.ai/ask_user_question", AcpRequestExtension::QuestionForm),
-            ("cursor/ask_question", AcpRequestExtension::Question),
+            ("_x.ai/exit_plan_mode", AcpRequestExtension::Declined),
             ("cursor/create_plan", AcpRequestExtension::Plan),
         ],
     },
@@ -212,15 +202,34 @@ fn probe_supported_about<'a>(
     })
 }
 
-pub fn ensure_grok_model_state(setup: &mut AcpSessionSetup) {
-    let models = setup.models.get_or_insert_with(AcpModelState::default);
-    if models.available_models.is_empty() {
-        models.available_models.push(AcpModelInfo {
-            model_id: "grok-build".to_string(),
-            name: "Grok Build".to_string(),
-        });
-        models.current_model_id = "grok-build".to_string();
-    }
+/// What a turn used, from the `_meta` of Grok's `session/prompt` result. A cancelled turn
+/// carries it too.
+///
+/// `inputTokens` counts cached reads and writes, which Ganbaru keeps apart. `totalTokens` is how
+/// much of the context window the session fills after the turn.
+pub fn grok_prompt_usage(
+    result: &Value,
+    context_limit: Option<u64>,
+) -> Option<ThreadUsageUpdatedEvent> {
+    let metadata = result.get("_meta")?;
+    let count = |name: &str| metadata.get(name).and_then(Value::as_u64);
+    let input = count("inputTokens")?;
+    let output = count("outputTokens")?;
+    let cached = count("cachedReadTokens").unwrap_or_default();
+    let written = metadata
+        .pointer("/usage/cacheCreationTokens")
+        .and_then(Value::as_u64)
+        .unwrap_or_default();
+    Some(ThreadUsageUpdatedEvent {
+        input_tokens: Some(input.saturating_sub(cached).saturating_sub(written)),
+        output_tokens: Some(output),
+        cached_input_tokens: Some(cached),
+        cache_write_input_tokens: Some(written),
+        context_tokens: count("totalTokens"),
+        context_limit,
+        cost: None,
+        count_scope: Some(UsageCountScope::Turn),
+    })
 }
 
 /// The Grok home a launch names: the private home Ganbaru owns when one is set, otherwise the
@@ -518,7 +527,7 @@ pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<Xai
         object
     };
     let tool_call_id = text(object, "toolCallId")
-        .filter(|value| is_valid_identifier(value, 512))
+        .and_then(tool_call_identifier)
         .ok_or_else(|| protocol_error("xAI question tool call ID"))?;
     text(object, "sessionId")
         .filter(|value| is_valid_identifier(value, 512))
@@ -526,7 +535,7 @@ pub fn parse_xai_question(params: &Value) -> ChatResult<(ParsedQuestion, Vec<Xai
     text(object, "mode")
         .filter(|value| matches!(*value, "default" | "plan"))
         .ok_or_else(|| protocol_error("xAI question mode"))?;
-    let provider_request_id = ProviderRequestId::new(tool_call_id.to_string())
+    let provider_request_id = ProviderRequestId::new(tool_call_id)
         .map_err(|_| protocol_error("xAI question request ID"))?;
     let raw_questions = object
         .get("questions")

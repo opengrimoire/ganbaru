@@ -699,3 +699,96 @@ fn terminals_need_both_the_family_and_the_folder_access() {
     assert!(AcpClientCallbacks::ALL.capabilities(true).terminal);
     assert!(!AcpClientCallbacks::ALL.capabilities(false).terminal);
 }
+
+/// Asks a Grok session for `model` and returns the frame it sent, if any, with the outcome.
+/// The agent answers with the reply Grok gives for `default`, or accepts the switch.
+async fn switch_grok_model(model: &str) -> (Option<serde_json::Value>, Result<(), String>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let (application, agent) = tokio::io::duplex(64 * 1024);
+    let (reader, writer) = tokio::io::split(application);
+    let connection = crate::acp::transport::AcpRpcConnection::from_test_io(reader, writer);
+    let client = connection.client();
+    let mut setup = crate::acp::protocol::parse_session_setup(
+        serde_json::json!({
+            "sessionId": "grok-session",
+            "models": {
+                "currentModelId": "grok-4.7",
+                "availableModels": [{ "modelId": "grok-4.7", "name": "Grok 4.7" }],
+                "_meta": { "acceptsUnlistedModelIds": true }
+            }
+        }),
+        true,
+    )
+    .unwrap();
+    let answer = tokio::spawn(async move {
+        let (reader, mut writer) = tokio::io::split(agent);
+        let mut line = String::new();
+        tokio::io::BufReader::new(reader)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        if line.is_empty() {
+            return None;
+        }
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let reply = if request["params"]["modelId"] == "default" {
+            serde_json::json!({ "error": {
+                "code": -32602,
+                "message": "Invalid params",
+                "data": "Cannot use this model: default. Available models: grok-4.7"
+            } })
+        } else {
+            serde_json::json!({ "result": {} })
+        };
+        let mut frame = reply.as_object().unwrap().clone();
+        frame.insert("jsonrpc".into(), "2.0".into());
+        frame.insert("id".into(), request["id"].clone());
+        let mut bytes = serde_json::to_vec(&frame).unwrap();
+        bytes.push(b'\n');
+        writer.write_all(&bytes).await.unwrap();
+        Some(request)
+    });
+    let model = crate::models::ModelId::new(model.to_string()).unwrap();
+    let outcome = super::configuration::apply_session_model(
+        &client,
+        "xAI",
+        "grok-session",
+        &mut setup,
+        Some(&model),
+        &crate::acp::tests::support::context("switch-model"),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| error.message);
+    drop(client);
+    drop(connection);
+    (answer.await.unwrap(), outcome)
+}
+
+#[test]
+fn a_model_switch_reaches_the_agent_only_when_the_model_changes() {
+    crate::test_block_on(async {
+        let (frame, outcome) = switch_grok_model("grok-4.7").await;
+        assert_eq!((frame, outcome), (None, Ok(())));
+
+        let (frame, outcome) = switch_grok_model("grok-code").await;
+        let frame = frame.unwrap();
+        assert_eq!(frame["method"], "session/set_model");
+        assert_eq!(frame["params"]["modelId"], "grok-code");
+        assert_eq!(outcome, Ok(()));
+    });
+}
+
+#[test]
+fn a_refused_model_switch_names_the_models_the_agent_offers() {
+    crate::test_block_on(async {
+        let (_, outcome) = switch_grok_model("default").await;
+        let message = outcome.unwrap_err();
+        assert!(
+            message.contains("xAI rejected the requested model"),
+            "{message}"
+        );
+        assert!(message.contains("Available models: grok-4.7"), "{message}");
+    });
+}

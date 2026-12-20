@@ -336,6 +336,10 @@ impl ProviderDriver for AcpProviderDriver {
                 context,
             )
             .await?;
+            let context_limit = setup
+                .models
+                .as_ref()
+                .and_then(AcpModelState::current_context_limit);
             *live.setup.lock().map_err(|_| driver_state_error())? = setup.clone();
             let provider_turn_id = ProviderTurnId::new(format!(
                 "{}-{}",
@@ -374,7 +378,6 @@ impl ProviderDriver for AcpProviderDriver {
             let route = Arc::clone(&live.route);
             let normalizer = Arc::clone(&live.normalizer);
             let sink = Arc::clone(&live.sink);
-            let prompt_completions = Arc::clone(&live.prompt_completions);
             let delivered_instructions = Arc::clone(&live.delivered_instructions);
             let terminal_callbacks = live.terminal_callbacks.clone();
             let lifecycle = live.lifecycle.clone();
@@ -384,51 +387,14 @@ impl ProviderDriver for AcpProviderDriver {
                 deadline: Instant::now() + PROMPT_TIMEOUT,
                 cancellation: DriverCancellation::default(),
             };
-            let prompt_provider_turn_id = provider_turn_id.clone();
             live.prompt_task = Some(tokio::spawn(async move {
-                let prompt_id = prompt_provider_turn_id.as_str().to_string();
-                let response = if profile.session.reports_prompt_completion {
-                    let (sender, receiver) = tokio::sync::oneshot::channel();
-                    let inserted = prompt_completions
-                        .lock()
-                        .map(|mut pending| {
-                            if pending.len() >= 64 || pending.contains_key(&prompt_id) {
-                                false
-                            } else {
-                                pending.insert(prompt_id.clone(), sender);
-                                true
-                            }
-                        })
-                        .unwrap_or(false);
-                    if !inserted {
-                        Err(super::transport::AcpRpcFailure::Unavailable)
-                    } else {
-                        let result = client
-                            .request_with_fallback(
-                                "session/prompt",
-                                json!({
-                                    "sessionId": provider_thread_id,
-                                    "prompt": prompt,
-                                    "_meta": { "promptId": prompt_id },
-                                }),
-                                receiver,
-                                &prompt_context,
-                            )
-                            .await;
-                        if let Ok(mut pending) = prompt_completions.lock() {
-                            pending.remove(&prompt_id);
-                        }
-                        result
-                    }
-                } else {
-                    client
-                        .request(
-                            "session/prompt",
-                            json!({ "sessionId": provider_thread_id, "prompt": prompt }),
-                            &prompt_context,
-                        )
-                        .await
-                };
+                let response = client
+                    .request(
+                        "session/prompt",
+                        json!({ "sessionId": provider_thread_id, "prompt": prompt }),
+                        &prompt_context,
+                    )
+                    .await;
                 let events = match response {
                     // A folder change trips the guard, whose signal ends the turn and the
                     // session in the router.
@@ -445,10 +411,16 @@ impl ProviderDriver for AcpProviderDriver {
                             .get("stopReason")
                             .and_then(Value::as_str)
                             .unwrap_or("unknown");
+                        let usage = profile
+                            .session
+                            .prompt_usage
+                            .and_then(|read| read(&response, context_limit));
                         route
                             .lock()
                             .map_err(|_| driver_state_error())
-                            .and_then(|mut state| normalizer.finish_turn(&mut state, stop_reason))
+                            .and_then(|mut state| {
+                                normalizer.finish_turn(&mut state, stop_reason, usage)
+                            })
                     }
                     // A lost transport fails the session, which the router owns: stopping the
                     // agent ends its output, so the router sees the close even when only the
@@ -688,7 +660,7 @@ impl ProviderDriver for AcpProviderDriver {
                 let state = live.route.lock().map_err(|_| driver_state_error())?;
                 live.normalizer.external_event(
                     &state,
-                    "cursor/ask_question/resolved",
+                    "acp/question/resolved",
                     Some(request.provider_request_id.clone()),
                     CanonicalEvent::UserInputResolved(UserInputResolvedEvent {
                         request_id: request.provider_request_id.clone(),

@@ -11,7 +11,7 @@ use super::session::{
     require_session_loading, select_auth_method,
 };
 use super::transport::AcpInboundMessage;
-use crate::events::{CanonicalEvent, CanonicalRuntimeEvent};
+use crate::events::{CanonicalEvent, CanonicalRuntimeEvent, UsageCountScope};
 use crate::models::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -159,31 +159,50 @@ fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
         );
     }
 
-    let mut fallback_setup =
-        parse_session_setup(json!({ "sessionId": "grok-fallback-session" }), true).unwrap();
-    ensure_grok_model_state(&mut fallback_setup);
-    let fallback_models = parse_acp_models(&fallback_setup).unwrap();
-    assert_eq!(fallback_models[0].id.as_str(), "grok-build");
-    assert_eq!(fallback_models[0].display_name, "Grok Build");
-
     let setup = parse_session_setup(
         json!({
             "sessionId": "grok-session",
             "models": {
-                "currentModelId": "grok-build",
-                "availableModels": [
-                    { "modelId": "grok-build", "name": "Grok Build" },
-                    { "modelId": "grok-4.5", "name": "Grok 4.5" }
+                "currentModelId": "grok-4.7",
+                "availableModels": [{
+                    "modelId": "grok-4.7",
+                    "name": "Grok 4.7",
+                    "description": "For complex work.",
+                    "_meta": { "totalContextTokens": 256_000 }
+                }],
+                "_meta": { "acceptsUnlistedModelIds": true }
+            },
+            "configOptions": [{
+                "id": "reasoning_effort",
+                "name": "Reasoning effort",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": "medium",
+                "options": [
+                    { "value": "low", "name": "Low" },
+                    { "value": "medium", "name": "Medium" }
                 ]
-            }
+            }]
         }),
         true,
     )
     .unwrap();
     let models = parse_acp_models(&setup).unwrap();
-    assert_eq!(models[0].id.as_str(), "grok-build");
-    assert_eq!(models[0].display_name, "Grok Build");
-    assert_eq!(models[1].id.as_str(), "grok-4.5");
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id.as_str(), "grok-4.7");
+    assert_eq!(models[0].display_name, "Grok 4.7");
+    assert_eq!(models[0].description.as_deref(), Some("For complex work."));
+    assert_eq!(models[0].context_limit, Some(256_000));
+    assert_eq!(models[0].options.len(), 1);
+    assert!(matches!(
+        &models[0].options[0],
+        ModelOptionDefinition::Choice { key, .. } if key == "reasoning"
+    ));
+    let state = setup.models.unwrap();
+    assert_eq!(state.current_context_limit(), Some(256_000));
+    assert!(state.admits("grok-4.7"));
+    // A model the account may use without seeing it listed; `default` is Grok's own "Auto".
+    assert!(state.admits("grok-code"));
 
     let (parsed, questions) = parse_xai_question(&json!({
         "method": "_x.ai/ask_user_question",
@@ -219,6 +238,47 @@ fn grok_acp_arguments_models_and_questions_preserve_provider_values() {
     .unwrap();
     assert_eq!(result["outcome"], "accepted");
     assert_eq!(result["answers"]["Which strategy?"][0], "Focused");
+}
+
+#[test]
+fn grok_tool_call_ids_with_control_characters_stay_distinct() {
+    assert_eq!(tool_call_identifier("call-1").as_deref(), Some("call-1"));
+    assert_eq!(
+        tool_call_identifier("call-1\nfc_1").as_deref(),
+        Some("call-1%0Afc_1")
+    );
+    assert_eq!(
+        tool_call_identifier("call%1\nfc_1").as_deref(),
+        Some("call%251%0Afc_1")
+    );
+    assert_eq!(tool_call_identifier(""), None);
+}
+
+#[test]
+fn grok_prompt_usage_separates_cached_input_and_reports_the_context_fill() {
+    let result = json!({
+        "stopReason": "end_turn",
+        "_meta": {
+            "totalTokens": 14_461,
+            "inputTokens": 42_876,
+            "outputTokens": 377,
+            "cachedReadTokens": 30_848,
+            "reasoningTokens": 299,
+            "usage": { "cacheCreationTokens": 28 }
+        }
+    });
+    let usage = grok_prompt_usage(&result, Some(256_000)).unwrap();
+    assert_eq!(usage.input_tokens, Some(12_000));
+    assert_eq!(usage.cached_input_tokens, Some(30_848));
+    assert_eq!(usage.cache_write_input_tokens, Some(28));
+    assert_eq!(usage.output_tokens, Some(377));
+    assert_eq!(usage.context_tokens, Some(14_461));
+    assert_eq!(usage.context_limit, Some(256_000));
+    assert_eq!(usage.count_scope, Some(UsageCountScope::Turn));
+    assert_eq!(
+        grok_prompt_usage(&json!({ "stopReason": "end_turn" }), None),
+        None
+    );
 }
 
 #[test]
@@ -726,11 +786,16 @@ fn mcp_capabilities_parse_tolerantly() {
 }
 
 #[test]
-fn cursor_and_grok_keep_http_mcp_by_profile() {
+fn only_a_profile_that_assumes_http_mcp_accepts_it_unadvertised() {
     let silent = minimal_initialize(json!({}));
-    for profile in [&CURSOR_PROFILE, &GROK_PROFILE] {
-        assert!(silent.agent_capabilities.accepts_http_mcp(profile));
-    }
+    assert!(silent.agent_capabilities.accepts_http_mcp(&CURSOR_PROFILE));
+    assert!(!silent.agent_capabilities.accepts_http_mcp(&GROK_PROFILE));
+    let advertised = minimal_initialize(json!({ "mcpCapabilities": { "http": true } }));
+    assert!(
+        advertised
+            .agent_capabilities
+            .accepts_http_mcp(&GROK_PROFILE)
+    );
 }
 
 #[test]
@@ -742,7 +807,6 @@ fn configuration_validation_rejects_partial_unintended_values() {
     .unwrap();
     let valid = resolve_configuration_updates(
         &setup.config_options,
-        Some(&ModelId::new("cursor-large".to_string()).unwrap()),
         &[
             ModelOptionSelection {
                 key: "reasoning".to_string(),
@@ -755,10 +819,21 @@ fn configuration_validation_rejects_partial_unintended_values() {
         ],
     )
     .unwrap();
-    assert_eq!(valid.len(), 3);
+    assert_eq!(valid.len(), 2);
+    let model = resolve_model_update(&setup.config_options, "cursor-large")
+        .unwrap()
+        .unwrap();
+    assert_eq!(model.value, json!("cursor-large"));
+    assert_eq!(
+        resolve_model_update(&setup.config_options, "cursor-small"),
+        Some(None)
+    );
+    assert_eq!(
+        resolve_model_update(&setup.config_options, "unknown-model"),
+        None
+    );
     let invalid = resolve_configuration_updates(
         &setup.config_options,
-        None,
         &[
             ModelOptionSelection {
                 key: "reasoning".to_string(),
@@ -971,7 +1046,11 @@ fn compatibility_fixture_normalizes_core_and_cursor_extensions() {
             method => panic!("unexpected fixture method {method}"),
         }
     }
-    events.extend(normalizer.finish_turn(&mut state, "end_turn").unwrap());
+    events.extend(
+        normalizer
+            .finish_turn(&mut state, "end_turn", None)
+            .unwrap(),
+    );
     for expected in [
         "content",
         "reasoning",
@@ -1194,7 +1273,9 @@ fn turn_end_closes_open_tool_items_so_none_reach_the_next_turn() {
     normalizer
         .normalize_session_update(&mut state, tool_call("tool-a"))
         .unwrap();
-    let completed = normalizer.finish_turn(&mut state, "end_turn").unwrap();
+    let completed = normalizer
+        .finish_turn(&mut state, "end_turn", None)
+        .unwrap();
     assert_eq!(interrupted_items(&completed), ["tool-a", "tool-b"]);
     assert!(matches!(
         completed.last().map(|event| &event.event),

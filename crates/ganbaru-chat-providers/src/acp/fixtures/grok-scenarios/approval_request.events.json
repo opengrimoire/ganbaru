@@ -11,6 +11,11 @@
     {
       "call": "resolve_approval",
       "result": "ok"
+    },
+    {
+      "call": "resolve_approval",
+      "result": "error",
+      "code": "conflict"
     }
   ],
   "events": [
@@ -27,17 +32,22 @@
       "state": "active"
     },
     {
-      "type": "request_opened",
+      "type": "item_started",
       "turn": "turn-1",
-      "kind": "command_execution",
-      "requestId": "request-1"
+      "kind": "reasoning",
+      "status": "active"
     },
     {
-      "type": "request_resolved",
+      "type": "content_delta",
       "turn": "turn-1",
-      "state": "resolved",
-      "requestId": "request-1",
-      "decision": "allow_once"
+      "streamKind": "reasoning_summary",
+      "delta": "The"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " user"
     },
     {
       "type": "item_started",
@@ -49,13 +59,187 @@
       "type": "content_delta",
       "turn": "turn-1",
       "streamKind": "assistant_text",
-      "delta": "Tests passed"
+      "delta": "I'll"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": " write"
     },
     {
       "type": "item_completed",
       "turn": "turn-1",
       "kind": "assistant_message",
       "status": "completed"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "pending"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "active"
+    },
+    {
+      "type": "diff_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "active"
+    },
+    {
+      "type": "diff_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "request_opened",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "requestId": "request-1"
+    },
+    {
+      "type": "request_resolved",
+      "turn": "turn-1",
+      "state": "resolved",
+      "requestId": "request-1",
+      "decision": "allow_once"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "file_change",
+      "status": "completed"
+    },
+    {
+      "type": "diff_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "Now"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " run cp c.txt d.txt"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "pending"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "command_execution",
+      "status": "active"
+    },
+    {
+      "type": "request_opened",
+      "turn": "turn-1",
+      "kind": "command_execution",
+      "requestId": "request-2"
+    },
+    {
+      "type": "request_resolved",
+      "turn": "turn-1",
+      "state": "resolved",
+      "requestId": "request-2",
+      "decision": "allow_once"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "command_execution",
+      "status": "completed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": ""
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "Done."
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " The user asked me to answer \"done\"."
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "Done"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "."
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
     },
     {
       "type": "turn_completed",

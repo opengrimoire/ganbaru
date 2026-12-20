@@ -1,11 +1,11 @@
-//! ACP core and Cursor extension normalization into canonical Chat events.
+//! ACP core and vendor extension normalization into canonical Chat events.
 
 mod tools;
 
 use super::protocol::{
     AcpAvailableCommand, AcpConfigOption, MAX_PROTOCOL_TEXT_BYTES, ObservedAcpCapabilities,
     bounded_text, is_valid_identifier, object, parse_available_commands_update,
-    parse_config_options_update, protocol_error, safe_shape,
+    parse_config_options_update, protocol_error, safe_shape, tool_call_identifier,
 };
 use crate::events::*;
 use crate::models::*;
@@ -179,21 +179,21 @@ impl AcpEventNormalizer {
     ) -> ChatResult<CanonicalRuntimeEvent> {
         let object = object(params)?;
         let tool_call_id = text(object, "toolCallId")
-            .filter(|value| is_valid_identifier(value, 512))
-            .ok_or_else(|| protocol_error("Cursor plan tool call ID"))?;
-        let markdown = text(object, "plan").ok_or_else(|| protocol_error("Cursor plan text"))?;
+            .and_then(tool_call_identifier)
+            .ok_or_else(|| protocol_error("proposed plan tool call ID"))?;
+        let markdown = text(object, "plan").ok_or_else(|| protocol_error("proposed plan text"))?;
         let todos = object
             .get("todos")
             .and_then(Value::as_array)
-            .ok_or_else(|| protocol_error("Cursor plan todos"))?;
+            .ok_or_else(|| protocol_error("proposed plan todos"))?;
         validate_todos(todos)?;
         self.event(
             state,
             "cursor/create_plan",
-            ProviderItemId::new(tool_call_id.to_string()).ok(),
+            ProviderItemId::new(tool_call_id.clone()).ok(),
             None,
             CanonicalEvent::ProposedPlanCompleted(ProposedPlanCompletedEvent {
-                plan_id: tool_call_id.to_string(),
+                plan_id: tool_call_id,
                 markdown: bounded_text(markdown, MAX_PROTOCOL_TEXT_BYTES),
             }),
         )
@@ -240,13 +240,25 @@ impl AcpEventNormalizer {
         )
     }
 
+    /// Ends the turn the agent answered. Its usage comes first, so a cancelled turn counts too.
     pub fn finish_turn(
         &self,
         state: &mut AcpRouteState,
         stop_reason: &str,
+        usage: Option<ThreadUsageUpdatedEvent>,
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let mut events = self.close_text_items(state)?;
         events.extend(self.interrupt_open_tools(state)?);
+        if let Some(usage) = usage.filter(|_| state.active_turn_id.is_some()) {
+            state.observed.usage = true;
+            events.push(self.event(
+                state,
+                "session/prompt/usage",
+                None,
+                None,
+                CanonicalEvent::ThreadUsageUpdated(usage),
+            )?);
+        }
         let turn_id = state.active_turn_id.take().ok_or_else(|| {
             ChatError::invalid_transition(format!(
                 "{} has no active turn",
@@ -493,7 +505,7 @@ impl AcpEventNormalizer {
             steps.push(PlanStep {
                 id: text(entry, "id")
                     .map(str::to_string)
-                    .unwrap_or_else(|| format!("cursor-plan-{index}")),
+                    .unwrap_or_else(|| format!("plan-step-{index}")),
                 text: bounded_text(content, MAX_PROTOCOL_TEXT_BYTES),
                 status: activity_status(text(entry, "status")),
             });

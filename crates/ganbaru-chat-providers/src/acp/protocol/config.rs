@@ -7,9 +7,41 @@ const MAX_CONFIG_OPTIONS: usize = 128;
 const MAX_MODE_OPTIONS: usize = 32;
 const MAX_SELECT_CHOICES: usize = 128;
 
+/// The config option change that selects `model_id`, or `None` when the session has no `model`
+/// option that offers it. The outer `Some` holds no update when the model is already selected.
+pub(in crate::acp) fn resolve_model_update(
+    config_options: &[AcpConfigOption],
+    model_id: &str,
+) -> Option<Option<ResolvedConfigUpdate>> {
+    let option = model_config_option(config_options)?;
+    ensure_select_value(option, model_id).ok()?;
+    let mut updates = Vec::new();
+    push_update(&mut updates, option, Value::String(model_id.to_string()));
+    Some(updates.pop())
+}
+
+/// Whether the session lists its models as a config option.
+pub(in crate::acp) fn offers_model_choice(options: &[AcpConfigOption]) -> bool {
+    model_config_option(options).is_some()
+}
+
+/// The choices of the session's `model` config option as models.
+pub(super) fn model_config_choices(options: &[AcpConfigOption]) -> Vec<AcpModelInfo> {
+    model_config_option(options)
+        .map(flattened_select_options)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|choice| AcpModelInfo {
+            model_id: choice.value,
+            name: choice.label,
+            description: choice.description,
+            metadata: None,
+        })
+        .collect()
+}
+
 pub(in crate::acp) fn resolve_configuration_updates(
     config_options: &[AcpConfigOption],
-    model_id: Option<&ModelId>,
     selections: &[ModelOptionSelection],
 ) -> ChatResult<Vec<ResolvedConfigUpdate>> {
     validate_config_options(config_options)?;
@@ -21,22 +53,11 @@ pub(in crate::acp) fn resolve_configuration_updates(
         {
             return Err(ChatError::validation(
                 "modelOptions",
-                "Cursor model option keys must be unique",
+                "Model option keys must be unique",
             ));
         }
     }
     let mut updates = Vec::new();
-    if let Some(model) = model_id {
-        let option = model_config_option(config_options).ok_or_else(|| {
-            ChatError::validation("modelId", "Cursor did not advertise model selection")
-        })?;
-        ensure_select_value(option, model.as_str())?;
-        push_update(
-            &mut updates,
-            option,
-            Value::String(model.as_str().to_string()),
-        );
-    }
     for (key, selection) in requested {
         let option = config_options
             .iter()
@@ -44,7 +65,7 @@ pub(in crate::acp) fn resolve_configuration_updates(
             .ok_or_else(|| {
                 ChatError::validation(
                     "modelOptions",
-                    format!("Cursor did not advertise the {key} model option"),
+                    format!("The agent did not advertise the {key} model option"),
                 )
             })?;
         let value = match (&selection.value, option.option_type.as_str()) {
@@ -56,7 +77,7 @@ pub(in crate::acp) fn resolve_configuration_updates(
             _ => {
                 return Err(ChatError::validation(
                     "modelOptions",
-                    format!("Cursor model option {key} has the wrong value type"),
+                    format!("Model option {key} has the wrong value type"),
                 ));
             }
         };
@@ -66,9 +87,17 @@ pub(in crate::acp) fn resolve_configuration_updates(
 }
 
 pub(super) fn model_config_option(options: &[AcpConfigOption]) -> Option<&AcpConfigOption> {
-    options.iter().find(|option| {
-        option.category.as_deref() == Some("model") || option.id.eq_ignore_ascii_case("model")
-    })
+    options
+        .iter()
+        .find(|option| is_model_option(option) && option.option_type == "select")
+}
+
+fn is_model_option(option: &AcpConfigOption) -> bool {
+    option.category.as_deref() == Some("model") || option.id.eq_ignore_ascii_case("model")
+}
+
+fn is_mode_option(option: &AcpConfigOption) -> bool {
+    option.category.as_deref() == Some("mode") || option.id.eq_ignore_ascii_case("mode")
 }
 
 pub(in crate::acp) fn find_mode(
@@ -98,10 +127,12 @@ pub(in crate::acp) fn confirmed_session_not_found(code: i64, message: &str) -> b
 pub(in crate::acp) fn model_option_definitions(
     options: &[AcpConfigOption],
 ) -> Vec<ModelOptionDefinition> {
+    let mut keys = BTreeSet::new();
     options
         .iter()
         .filter_map(|option| {
-            let key = canonical_option_key(option)?.to_string();
+            let key = canonical_option_key(option).filter(|key| keys.insert(*key))?;
+            let key = key.to_string();
             let label = option.name.trim().to_string();
             match option.option_type.as_str() {
                 "boolean" => Some(ModelOptionDefinition::Boolean {
@@ -123,10 +154,16 @@ pub(in crate::acp) fn model_option_definitions(
         .collect()
 }
 
+/// The model setting an option stands for; `None` for the model, the mode, and an option
+/// Ganbaru does not know.
 fn canonical_option_key(option: &AcpConfigOption) -> Option<&'static str> {
+    if is_model_option(option) || is_mode_option(option) {
+        return None;
+    }
     let id = option.id.to_ascii_lowercase();
     let name = option.name.to_ascii_lowercase();
-    if ["effort", "reasoning"].contains(&id.as_str())
+    if option.category.as_deref() == Some("thought_level")
+        || ["effort", "reasoning", "reasoning_effort"].contains(&id.as_str())
         || name.contains("effort")
         || name.contains("reasoning")
     {
@@ -204,9 +241,7 @@ pub(super) fn validate_modes(modes: &AcpModeState) -> ChatResult<()> {
 }
 
 pub(super) fn derive_modes_from_config(options: &[AcpConfigOption]) -> Option<AcpModeState> {
-    let option = options.iter().find(|option| {
-        option.id.eq_ignore_ascii_case("mode") || option.category.as_deref() == Some("mode")
-    })?;
+    let option = options.iter().find(|option| is_mode_option(option))?;
     let current_mode_id = option.current_value.as_str()?.to_string();
     let available_modes = flattened_select_options(option)
         .into_iter()
@@ -307,7 +342,7 @@ pub(super) fn ensure_select_value(option: &AcpConfigOption, value: &str) -> Chat
     } else {
         Err(ChatError::validation(
             "modelOptions",
-            format!("Cursor did not offer value {value} for {}", option.id),
+            format!("The agent did not offer value {value} for {}", option.id),
         ))
     }
 }

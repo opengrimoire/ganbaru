@@ -5,7 +5,8 @@
 
 use super::confinement::AcpFolderAccess;
 use super::executable::AcpProviderAbout;
-use super::protocol::{AcpProviderSettings, AcpSessionSetup};
+use super::protocol::AcpProviderSettings;
+use crate::events::ThreadUsageUpdatedEvent;
 use crate::family::ProviderFamily;
 use crate::models::*;
 use crate::process::ProviderProcessHandle;
@@ -92,13 +93,17 @@ impl AcpApiKey {
     }
 }
 
+/// Reads the usage of a turn from a `session/prompt` result and the model's context window.
+pub type AcpPromptUsage = fn(&serde_json::Value, Option<u64>) -> Option<ThreadUsageUpdatedEvent>;
+
 /// How a family's sessions differ from the base protocol.
 pub struct AcpSessionTraits {
     pub callbacks: AcpClientCallbacks,
     /// Where the model catalog comes from and how a model is chosen.
     pub models: AcpModels,
-    /// Completes the session setup the agent returned.
-    pub complete_setup: Option<fn(&mut AcpSessionSetup)>,
+    /// Reads what a turn used from the `session/prompt` result and the model's context window,
+    /// for an agent that reports usage there instead of in `usage_update`.
+    pub prompt_usage: Option<AcpPromptUsage>,
     /// Whether the agent takes HTTP MCP servers without advertising `mcpCapabilities.http`.
     pub assumes_http_mcp: bool,
     /// Whether the agent streams reasoning as `agent_thought_chunk` from its first turn.
@@ -106,9 +111,6 @@ pub struct AcpSessionTraits {
     /// Whether the agent asks questions, sends plans, and reports edits through vendor
     /// extensions, and takes the parameterized model picker.
     pub structured_extensions: bool,
-    /// Whether the end of a prompt may arrive as [`AcpNotificationExtension::PromptComplete`],
-    /// so each prompt names itself in `_meta.promptId`.
-    pub reports_prompt_completion: bool,
     pub mentions: AcpMentions,
     pub notifications: &'static [(&'static str, AcpNotificationExtension)],
     pub requests: &'static [(&'static str, AcpRequestExtension)],
@@ -129,6 +131,13 @@ impl AcpClientCallbacks {
         read_files: true,
         write_files: true,
         terminals: true,
+    };
+
+    /// For an agent that works with its own file and command tools.
+    pub const NONE: Self = Self {
+        read_files: false,
+        write_files: false,
+        terminals: false,
     };
 
     /// The offer as ACP capabilities. A session whose folder access runs no commands passes
@@ -180,7 +189,6 @@ pub enum AcpMentions {
 /// Vendor notifications the runtime understands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AcpNotificationExtension {
-    PromptComplete,
     Todos,
 }
 
@@ -190,6 +198,8 @@ pub enum AcpRequestExtension {
     Question,
     QuestionForm,
     Plan,
+    /// Refused without a note in the conversation, because the agent then asks another way.
+    Declined,
 }
 
 /// The kernel confinement of a family's agent runs.

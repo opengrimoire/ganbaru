@@ -3,6 +3,7 @@
 use super::families::grok::{XaiQuestion, resolve_xai_question_result};
 use super::protocol::{
     MAX_PROTOCOL_TEXT_BYTES, bounded_text, is_valid_identifier, object, protocol_error, safe_shape,
+    tool_call_identifier,
 };
 use crate::events::*;
 use crate::models::*;
@@ -118,9 +119,9 @@ pub fn parse_permission(params: &Value, workspace: &Path) -> ChatResult<ParsedPe
         .and_then(Value::as_object)
         .ok_or_else(|| protocol_error("permission tool call"))?;
     let tool_call_id = text(tool, "toolCallId")
-        .filter(|value| is_valid_identifier(value, 512))
+        .and_then(tool_call_identifier)
         .ok_or_else(|| protocol_error("permission tool call ID"))?;
-    let provider_request_id = ProviderRequestId::new(tool_call_id.to_string())
+    let provider_request_id = ProviderRequestId::new(tool_call_id)
         .map_err(|_| protocol_error("permission request ID"))?;
     let tool_kind = text(tool, "kind")
         .filter(|kind| is_valid_identifier(kind, 128))
@@ -147,6 +148,7 @@ pub fn parse_permission(params: &Value, workspace: &Path) -> ChatResult<ParsedPe
         .and_then(|input| {
             text(input, "command")
                 .or_else(|| text(input, "path"))
+                .or_else(|| text(input, "file_path"))
                 .map(|value| bounded_text(value, MAX_PROTOCOL_TEXT_BYTES))
         });
     Ok(ParsedPermission {
@@ -466,7 +468,7 @@ fn tool_paths_are_in_workspace(tool: &Map<String, Value>, workspace: &Path) -> b
     }
     if let Some(input) = tool.get("rawInput").and_then(Value::as_object) {
         paths.extend(
-            ["path", "file", "target", "destination"]
+            ["path", "file_path", "file", "target", "destination"]
                 .into_iter()
                 .filter_map(|key| input.get(key).and_then(Value::as_str)),
         );

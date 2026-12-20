@@ -726,6 +726,44 @@ pub(super) async fn run_script(
                     .await
                     .map(|_| ())
             }
+            ReplayStep::Answer { option } => {
+                let session_id = require_session(&session, index)?;
+                let requested = sink.latest_questions().ok_or_else(|| {
+                    ReplayFailure::new(
+                        None,
+                        None,
+                        format!("step {}: no question is open", index + 1),
+                    )
+                })?;
+                driver
+                    .resolve_user_input(
+                        ResolveUserInputRequest {
+                            command: command_context,
+                            session_id,
+                            request_id: ChatRequestId::new(format!("replay-request-{command}"))
+                                .expect("replay request id is valid"),
+                            provider_request_id: requested.request_id,
+                            answers: requested
+                                .questions
+                                .into_iter()
+                                .map(|question| UserInputAnswer {
+                                    selected_option_ids: question
+                                        .options
+                                        .into_iter()
+                                        .filter(|choice| choice.label == *option)
+                                        .map(|choice| choice.id)
+                                        .collect(),
+                                    question_id: question.id,
+                                    free_form_text: None,
+                                    attachment_ids: Vec::new(),
+                                })
+                                .collect(),
+                        },
+                        &context,
+                    )
+                    .await
+                    .map(|_| ())
+            }
             ReplayStep::AwaitEvent { kind, count } => {
                 if !sink.wait_for(kind, *count).await {
                     return Err(ReplayFailure::new(
@@ -982,6 +1020,20 @@ impl ReplaySink {
 
     pub(crate) fn events(&self) -> Vec<CanonicalRuntimeEvent> {
         self.events.lock().unwrap().clone()
+    }
+
+    fn latest_questions(&self) -> Option<crate::events::UserInputRequestedEvent> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|event| match &event.event {
+                crate::events::CanonicalEvent::UserInputRequested(requested) => {
+                    Some(requested.clone())
+                }
+                _ => None,
+            })
     }
 
     fn latest_request(&self) -> Option<ProviderRequestId> {

@@ -109,7 +109,7 @@ fn json_rpc_correlates_out_of_order_and_drains_malformed_frames() {
 }
 
 #[test]
-fn json_rpc_prompt_fallback_releases_the_original_response_slot() {
+fn a_late_response_to_a_cancelled_request_does_not_reach_the_next_one() {
     crate::test_block_on(async {
         let (application, agent) = tokio::io::duplex(64 * 1024);
         let (application_reader, application_writer) = tokio::io::split(application);
@@ -117,24 +117,22 @@ fn json_rpc_prompt_fallback_releases_the_original_response_slot() {
         let mut connection = AcpRpcConnection::from_test_io(application_reader, application_writer);
         let client = connection.client();
         let prompt_client = client.clone();
-        let (completion_sender, completion_receiver) = tokio::sync::oneshot::channel();
+        let prompt_context = context("grok-prompt");
+        let cancellation = prompt_context.cancellation.clone();
         let prompt = tokio::spawn(async move {
             prompt_client
-                .request_with_fallback(
+                .request(
                     "session/prompt",
                     json!({ "sessionId": "grok-session" }),
-                    completion_receiver,
-                    &context("grok-prompt"),
+                    &prompt_context,
                 )
                 .await
         });
         let mut reader = BufReader::new(agent_reader);
         let request = read_json_line(&mut reader).await;
         let abandoned_id = request["id"].clone();
-        completion_sender
-            .send(json!({ "stopReason": "end_turn" }))
-            .unwrap();
-        assert_eq!(prompt.await.unwrap().unwrap()["stopReason"], "end_turn");
+        cancellation.cancel();
+        assert_eq!(prompt.await.unwrap(), Err(AcpRpcFailure::Cancelled));
 
         write_json_line(
             &mut agent_writer,
@@ -454,11 +452,10 @@ fn pending_requests_wake_on_cancellation_and_deadline() {
 
         let mut expiring = context("expiring");
         expiring.deadline = std::time::Instant::now() + Duration::from_millis(20);
-        let (_fallback_sender, fallback) = tokio::sync::oneshot::channel();
         let started = std::time::Instant::now();
         let result = connection
             .client()
-            .request_with_fallback("never_answered", json!({}), fallback, &expiring)
+            .request("never_answered", json!({}), &expiring)
             .await;
         assert_eq!(result, Err(AcpRpcFailure::Timeout));
         assert!(started.elapsed() < Duration::from_millis(500));

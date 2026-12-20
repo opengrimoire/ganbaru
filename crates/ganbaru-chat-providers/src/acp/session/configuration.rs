@@ -111,9 +111,6 @@ pub async fn initialize_provider_session(
             .ok_or_else(|| protocol_error("new session ID"))?;
         (setup, session_id)
     };
-    if let Some(complete_setup) = profile.session.complete_setup {
-        complete_setup(&mut setup);
-    }
     apply_provider_configuration(
         profile,
         &client,
@@ -134,7 +131,8 @@ pub async fn initialize_provider_session(
             if setup
                 .models
                 .as_ref()
-                .is_none_or(|models| models.available_models.is_empty()) =>
+                .is_none_or(|models| models.available_models.is_empty())
+                && !offers_model_choice(&setup.config_options) =>
         {
             Vec::new()
         }
@@ -162,9 +160,8 @@ pub async fn negotiate_initialize(
 ) -> ChatResult<AcpInitializeResponse> {
     let provider_name = profile.family.display_name;
     let capabilities = profile.session.callbacks.capabilities(terminal);
-    // The parameterized model picker is a vendor extension; a generic agent gets the base
-    // capabilities only.
-    let capabilities = if profile.session.structured_extensions {
+    // The parameterized model picker belongs to the agents that list models by extension.
+    let capabilities = if matches!(profile.session.models, AcpModels::Extension { .. }) {
         capabilities.meta(serde_json::Map::from_iter([(
             "parameterizedModelPicker".to_string(),
             Value::Bool(true),
@@ -309,31 +306,27 @@ pub async fn apply_provider_configuration(
     context: &DriverOperationContext,
 ) -> ChatResult<()> {
     let provider_name = profile.family.display_name;
-    if let AcpModels::Session { .. } = profile.session.models {
-        if !requested.model_options.is_empty() {
-            return Err(ChatError::validation(
-                "modelOptions",
-                format!("{provider_name} does not advertise model options"),
-            ));
-        }
-        apply_session_model(
-            client,
-            provider_name,
-            session_id,
-            setup,
-            requested.model_id,
-            context,
-        )
-        .await?;
+    let mut applied = Vec::new();
+    if let Some(update) = apply_session_model(
+        client,
+        provider_name,
+        session_id,
+        setup,
+        requested.model_id,
+        context,
+    )
+    .await?
+    {
+        applied.push(update);
     }
-    let updates = match profile.session.models {
-        AcpModels::Extension { .. } => resolve_configuration_updates(
-            &setup.config_options,
-            requested.model_id,
-            requested.model_options,
-        )?,
-        AcpModels::Session { .. } => Vec::new(),
-    };
+    let updates =
+        match resolve_configuration_updates(&setup.config_options, requested.model_options) {
+            Ok(updates) => updates,
+            Err(error) => {
+                rollback_configuration(client, session_id, &applied, context).await;
+                return Err(error);
+            }
+        };
     let requested_mode = setup
         .modes
         .as_ref()
@@ -351,7 +344,6 @@ pub async fn apply_provider_configuration(
             )));
         }
     }
-    let mut applied = Vec::new();
     for update in &updates {
         let result = client
             .request(
@@ -436,40 +428,66 @@ pub async fn apply_provider_configuration(
     Ok(())
 }
 
-/// Switches the session to `model_id` through `session/set_model` when the agent advertised a
-/// model catalog and the requested model differs from the current one.
-async fn apply_session_model(
+/// Switches the session to `model_id` when it differs from the current model: through
+/// `session/set_model` when the agent advertised a model catalog, otherwise through its `model`
+/// config option. Returns the config option change, which a later failure rolls back.
+pub(super) async fn apply_session_model(
     client: &AcpRpcClient,
     provider_name: &str,
     session_id: &str,
     setup: &mut AcpSessionSetup,
     model_id: Option<&ModelId>,
     context: &DriverOperationContext,
-) -> ChatResult<()> {
+) -> ChatResult<Option<ResolvedConfigUpdate>> {
+    let Some(requested) = model_id.map(ModelId::as_str) else {
+        return Ok(None);
+    };
+    let unlisted = || {
+        ChatError::validation(
+            "modelId",
+            format!("{provider_name} model is not in the advertised catalog"),
+        )
+    };
+    let rejected = |error: AcpRpcFailure| {
+        ChatError::validation(
+            "modelId",
+            format!("{provider_name} rejected the requested model: {error}"),
+        )
+    };
     let Some(model_state) = setup
         .models
         .as_mut()
         .filter(|models| !models.available_models.is_empty())
     else {
-        if model_id.is_some() {
+        if !offers_model_choice(&setup.config_options) {
             return Err(ChatError::unsupported(format!(
                 "{provider_name} did not advertise dynamic models"
             )));
         }
-        return Ok(());
+        let Some(update) =
+            resolve_model_update(&setup.config_options, requested).ok_or_else(unlisted)?
+        else {
+            return Ok(None);
+        };
+        let result = client
+            .request(
+                "session/set_config_option",
+                config_request(session_id, &update.config_id, &update.value),
+                context,
+            )
+            .await
+            .map_err(rejected)?;
+        match parse_config_update_response(result, &update.config_id, &update.value) {
+            Ok(options) => setup.config_options = options,
+            Err(error) => {
+                rollback_configuration(client, session_id, &[update], context).await;
+                return Err(error);
+            }
+        }
+        return Ok(Some(update));
     };
-    let requested = model_id
-        .map(ModelId::as_str)
-        .unwrap_or(model_state.current_model_id.as_str());
-    if !model_state
-        .available_models
-        .iter()
-        .any(|model| model.model_id == requested)
-    {
-        return Err(ChatError::validation(
-            "modelId",
-            format!("{provider_name} model is not in the advertised catalog"),
-        ));
+    if !model_state.admits(requested) {
+        return Err(unlisted());
     }
     if model_state.current_model_id != requested {
         client
@@ -479,15 +497,10 @@ async fn apply_session_model(
                 context,
             )
             .await
-            .map_err(|error| {
-                ChatError::validation(
-                    "modelId",
-                    format!("{provider_name} rejected the requested model: {error}"),
-                )
-            })?;
+            .map_err(rejected)?;
         model_state.current_model_id = requested.to_string();
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn rollback_configuration(

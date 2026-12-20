@@ -30,6 +30,8 @@ pub(crate) enum ReplayStep {
     Rollback { provider_turn: &'static str },
     /// Answers the most recently opened request.
     Resolve { decision: ApprovalDecisionKind },
+    /// Answers every open question with its option labelled `option`.
+    Answer { option: &'static str },
     /// Waits until the driver emitted `count` events of `kind` in total.
     AwaitEvent { kind: &'static str, count: usize },
     /// Waits until the transcript has no entries left to play.
@@ -51,6 +53,7 @@ impl ReplayStep {
             Self::Interrupt { .. } => "interrupt_turn",
             Self::Rollback { .. } => "rollback",
             Self::Resolve { .. } => "resolve_approval",
+            Self::Answer { .. } => "resolve_user_input",
             Self::AwaitEvent { .. } => "await_event",
             Self::AwaitTranscript => "await_transcript",
             Self::Elapse { .. } => "elapse",

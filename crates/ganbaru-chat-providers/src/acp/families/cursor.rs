@@ -205,12 +205,11 @@ pub static CURSOR_PROFILE: AcpProfile = AcpProfile {
             method: "cursor/list_available_models",
             parse: parse_available_models,
         },
-        complete_setup: None,
+        prompt_usage: None,
         // No recorded `initialize` shows whether Cursor advertises the HTTP servers it accepts.
         assumes_http_mcp: true,
         streams_reasoning: true,
         structured_extensions: true,
-        reports_prompt_completion: false,
         mentions: AcpMentions::PathsInText,
         notifications: &[("cursor/update_todos", AcpNotificationExtension::Todos)],
         requests: &[

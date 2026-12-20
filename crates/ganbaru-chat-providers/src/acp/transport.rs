@@ -115,21 +115,7 @@ impl AcpRpcClient {
         context: &DriverOperationContext,
     ) -> Result<Value, AcpRpcFailure> {
         let (key, receiver) = self.send_request(method, params, context).await?;
-        self.await_response(&key, receiver, None, context).await
-    }
-
-    /// Sends a request that may also complete through `fallback`, such as a prompt whose
-    /// result arrives as a notification before its response.
-    pub async fn request_with_fallback(
-        &self,
-        method: &str,
-        params: Value,
-        fallback: oneshot::Receiver<Value>,
-        context: &DriverOperationContext,
-    ) -> Result<Value, AcpRpcFailure> {
-        let (key, receiver) = self.send_request(method, params, context).await?;
-        self.await_response(&key, receiver, Some(fallback), context)
-            .await
+        self.await_response(&key, receiver, context).await
     }
 
     /// Registers a pending response slot and writes the request.
@@ -169,23 +155,16 @@ impl AcpRpcClient {
         Ok((key, receiver))
     }
 
-    /// Waits for the response, the fallback completion, cancellation, or the deadline,
-    /// whichever comes first, and wakes at once on each.
+    /// Waits for the response, cancellation, or the deadline, whichever comes first, and wakes
+    /// at once on each.
     ///
     /// Cancellation and the deadline win over a response that is ready at the same time.
     async fn await_response(
         &self,
         key: &str,
         receiver: oneshot::Receiver<Result<Value, AcpRpcFailure>>,
-        fallback: Option<oneshot::Receiver<Value>>,
         context: &DriverOperationContext,
     ) -> Result<Value, AcpRpcFailure> {
-        let fallback = async move {
-            match fallback {
-                Some(fallback) => fallback.await.map_err(|_| AcpRpcFailure::Closed),
-                None => std::future::pending().await,
-            }
-        };
         let deadline = tokio::time::Instant::from_std(context.deadline);
         let outcome = tokio::select! {
             biased;
@@ -195,7 +174,6 @@ impl AcpRpcClient {
                 AcpRpcFailure::Cancelled
             }),
             () = tokio::time::sleep_until(deadline) => Err(AcpRpcFailure::Timeout),
-            completion = fallback => completion,
             response = receiver => return response.unwrap_or(Err(AcpRpcFailure::Closed)),
         };
         self.remove_pending(key);
@@ -507,9 +485,14 @@ fn parse_remote_error(value: &Value) -> Result<AcpRpcFailure, String> {
         .get("message")
         .and_then(Value::as_str)
         .ok_or_else(|| "response error message must be a string".to_string())?;
+    // The message of a standard code says only its name, and the reason is in `data`.
+    let message = match object.get("data").and_then(Value::as_str).map(str::trim) {
+        Some(reason) if !reason.is_empty() && reason != message => format!("{message}: {reason}"),
+        _ => message.to_string(),
+    };
     Ok(AcpRpcFailure::Remote {
         code,
-        message: bounded_text(message, MAX_ERROR_BYTES),
+        message: bounded_text(&message, MAX_ERROR_BYTES),
     })
 }
 

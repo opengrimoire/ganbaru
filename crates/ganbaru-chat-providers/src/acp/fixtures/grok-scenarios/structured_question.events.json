@@ -1,0 +1,241 @@
+{
+  "calls": [
+    {
+      "call": "start_session",
+      "result": "ok"
+    },
+    {
+      "call": "send_turn",
+      "result": "ok"
+    },
+    {
+      "call": "resolve_user_input",
+      "result": "ok"
+    }
+  ],
+  "events": [
+    {
+      "type": "session_started",
+      "state": "ready"
+    },
+    {
+      "type": "session_configured"
+    },
+    {
+      "type": "turn_started",
+      "turn": "turn-1",
+      "state": "active"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "The"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " user"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "\n\nI will write the todo"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " list first. Then I "
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "pending"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "I"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " need to write a todo list with two items first, then ask the question."
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "pending"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "plan_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "Now"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " I"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "pending"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "active"
+    },
+    {
+      "type": "user_input_requested",
+      "turn": "turn-1",
+      "requestId": "request-1"
+    },
+    {
+      "type": "user_input_resolved",
+      "turn": "turn-1",
+      "state": "resolved",
+      "requestId": "request-1"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "dynamic_tool_call",
+      "status": "completed"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "command_output",
+      "delta": "User has answered your questions: \"Red or blue?\"=\"Red\". You can now continue with the user's answers in mind."
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": "The"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "reasoning_summary",
+      "delta": " user"
+    },
+    {
+      "type": "item_started",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "active"
+    },
+    {
+      "type": "content_delta",
+      "turn": "turn-1",
+      "streamKind": "assistant_text",
+      "delta": "red"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "assistant_message",
+      "status": "completed"
+    },
+    {
+      "type": "item_completed",
+      "turn": "turn-1",
+      "kind": "reasoning",
+      "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
+    },
+    {
+      "type": "turn_completed",
+      "turn": "turn-1",
+      "state": "completed",
+      "stopReason": "end_turn"
+    }
+  ]
+}

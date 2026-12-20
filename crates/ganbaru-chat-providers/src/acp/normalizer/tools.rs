@@ -1,4 +1,4 @@
-//! Cursor ACP tool-call and diff normalization.
+//! ACP tool-call and diff normalization.
 
 use super::*;
 
@@ -11,9 +11,8 @@ impl AcpEventNormalizer {
     ) -> ChatResult<Vec<CanonicalRuntimeEvent>> {
         let mut events = self.close_text_items(state)?;
         let item_id = text(update, "toolCallId")
-            .filter(|value| is_valid_identifier(value, 512))
-            .ok_or_else(|| protocol_error("tool call ID"))?
-            .to_string();
+            .and_then(tool_call_identifier)
+            .ok_or_else(|| protocol_error("tool call ID"))?;
         let previous = state.tools.get(&item_id).cloned();
         let kind_name = text(update, "kind").or_else(|| {
             previous.as_ref().and_then(|previous| match previous.kind {
@@ -55,6 +54,7 @@ impl AcpEventNormalizer {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
+            .filter(|content| !repeats_description(update, content))
         {
             if let Some(event) = self.tool_content(state, &item_id, kind, content)? {
                 events.push(event);
@@ -201,7 +201,26 @@ fn tool_detail(update: &Map<String, Value>) -> Option<String> {
         .get("command")
         .and_then(Value::as_str)
         .or_else(|| input.get("path").and_then(Value::as_str))
+        .or_else(|| input.get("file_path").and_then(Value::as_str))
         .map(|value| bounded_text(value, MAX_PROTOCOL_TEXT_BYTES))
+}
+
+/// Whether `content` only restates the description in the tool's own input.
+///
+/// Grok sends it as content before the command runs, where it would read as command output.
+fn repeats_description(update: &Map<String, Value>, content: &Value) -> bool {
+    let description = update
+        .get("rawInput")
+        .and_then(|input| input.get("description"))
+        .and_then(Value::as_str);
+    description.is_some()
+        && leaves_tool_open(update)
+        && content.pointer("/content/text").and_then(Value::as_str) == description
+}
+
+/// Whether the update leaves its tool call running, so it carries no final output.
+fn leaves_tool_open(update: &Map<String, Value>) -> bool {
+    !matches!(text(update, "status"), Some("completed" | "failed"))
 }
 
 fn safe_locations(value: Option<&Value>, workspace: &Path) -> Vec<Value> {

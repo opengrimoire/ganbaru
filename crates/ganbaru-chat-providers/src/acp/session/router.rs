@@ -157,14 +157,17 @@ async fn end_after_git_metadata_change(resources: &AcpRouterResources) {
     .await;
 }
 
+/// ACP reserves method names with this prefix for vendor extensions, which a client may ignore.
+const VENDOR_METHOD_PREFIX: char = '_';
+
 async fn handle_notification(
     resources: &AcpRouterResources,
     method: &str,
     params: Value,
 ) -> ChatResult<()> {
     let extension = resources.profile.notification(method);
-    if extension == Some(AcpNotificationExtension::PromptComplete) {
-        return handle_grok_prompt_completion(resources, params);
+    if method.starts_with(VENDOR_METHOD_PREFIX) && extension.is_none() {
+        return Ok(());
     }
     if method == "session/update" && finishes_tool_call(&params) {
         // A change trips the guard, whose signal ends the session in `route_inbound`.
@@ -215,55 +218,6 @@ fn finishes_tool_call(params: &Value) -> bool {
     )
 }
 
-fn handle_grok_prompt_completion(resources: &AcpRouterResources, params: Value) -> ChatResult<()> {
-    let object = params
-        .as_object()
-        .ok_or_else(|| protocol_error("xAI prompt completion"))?;
-    let session_id = object
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .filter(|value| is_valid_identifier(value, 512))
-        .ok_or_else(|| protocol_error("xAI prompt completion session ID"))?;
-    let expected_session = resources
-        .route
-        .lock()
-        .map_err(|_| driver_state_error())?
-        .provider_thread_id
-        .clone();
-    if session_id != expected_session {
-        return Err(protocol_error("xAI prompt completion session ID"));
-    }
-    let prompt_id = object
-        .get("promptId")
-        .and_then(Value::as_str)
-        .filter(|value| is_valid_identifier(value, 512));
-    let stop_reason = object
-        .get("stopReason")
-        .and_then(Value::as_str)
-        .filter(|value| is_valid_identifier(value, 128))
-        .unwrap_or("unknown");
-    let sender = {
-        let mut pending = resources
-            .prompt_completions
-            .lock()
-            .map_err(|_| driver_state_error())?;
-        if let Some(prompt_id) = prompt_id {
-            pending.remove(prompt_id)
-        } else if pending.len() == 1 {
-            let only_id = pending.keys().next().cloned();
-            only_id.and_then(|id| pending.remove(&id))
-        } else if pending.is_empty() {
-            None
-        } else {
-            return Err(protocol_error("ambiguous xAI prompt completion"));
-        }
-    };
-    if let Some(sender) = sender {
-        let _ = sender.send(json!({ "stopReason": stop_reason }));
-    }
-    Ok(())
-}
-
 async fn handle_request(
     resources: &AcpRouterResources,
     rpc_id: Value,
@@ -291,6 +245,7 @@ async fn handle_request(
                 handle_xai_question(resources, rpc_id, params).await
             }
             Some(AcpRequestExtension::Plan) => handle_plan(resources, rpc_id, params).await,
+            Some(AcpRequestExtension::Declined) => decline_request(resources, rpc_id).await,
             None => reject_request(resources, rpc_id, method, params).await,
         },
     }
@@ -310,7 +265,7 @@ async fn handle_plan(
     resources.sink.emit(event).await?;
     resources
         .client
-        .respond(rpc_id, json!({ "accepted": true }))
+        .respond(rpc_id, json!({ "outcome": { "outcome": "accepted" } }))
         .await
         .map_err(|error| error.to_chat_error("plan response"))
 }
@@ -339,6 +294,11 @@ async fn reject_request(
         )?
     };
     resources.sink.emit(event).await?;
+    decline_request(resources, rpc_id).await
+}
+
+/// Tells the agent that Ganbaru does not answer the method.
+async fn decline_request(resources: &AcpRouterResources, rpc_id: Value) -> ChatResult<()> {
     resources
         .client
         .respond_error(rpc_id, -32601, "Method not supported by Ganbaru")

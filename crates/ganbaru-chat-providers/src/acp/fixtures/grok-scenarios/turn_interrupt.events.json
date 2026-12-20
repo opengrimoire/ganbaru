@@ -36,13 +36,17 @@
       "type": "content_delta",
       "turn": "turn-1",
       "streamKind": "assistant_text",
-      "delta": "One"
+      "delta": "1"
     },
     {
       "type": "item_completed",
       "turn": "turn-1",
       "kind": "assistant_message",
       "status": "completed"
+    },
+    {
+      "type": "thread_usage_updated",
+      "turn": "turn-1"
     },
     {
       "type": "turn_aborted",

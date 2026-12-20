@@ -50,7 +50,6 @@ pub(super) struct AcpLiveSession {
     pub route: Arc<Mutex<AcpRouteState>>,
     pub setup: Arc<Mutex<AcpSessionSetup>>,
     pub pending: PendingAcpRequests,
-    pub prompt_completions: PendingPromptCompletions,
     pub normalizer: Arc<AcpEventNormalizer>,
     pub capabilities: ProviderCapabilities,
     pub sink: Arc<dyn ProviderEventSink>,
@@ -418,7 +417,6 @@ impl AcpProviderDriver {
         )));
         let setup = Arc::new(Mutex::new(started.setup));
         let pending = Arc::new(Mutex::new(HashMap::new()));
-        let prompt_completions = Arc::new(Mutex::new(HashMap::new()));
         let normalizer = Arc::new(AcpEventNormalizer::new_for_provider(
             self.configuration.instance_id.clone(),
             input.thread_id().clone(),
@@ -440,7 +438,6 @@ impl AcpProviderDriver {
             lifecycle: lifecycle.clone(),
             kill: connection.kill_handle(),
             profile: self.profile,
-            prompt_completions: Arc::clone(&prompt_completions),
             terminal_callbacks: terminal_callbacks.clone(),
             memory_limit: connection.memory_limit_watch(),
         });
@@ -511,7 +508,6 @@ impl AcpProviderDriver {
             route,
             setup,
             pending,
-            prompt_completions,
             normalizer,
             capabilities: capabilities.clone(),
             sink,

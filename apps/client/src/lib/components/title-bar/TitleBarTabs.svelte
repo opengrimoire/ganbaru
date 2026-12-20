@@ -402,10 +402,14 @@
     if (anchor) editingGroup = { id: groupId, left: anchor.getBoundingClientRect().left };
   }
 
-  /** Run an action of the group editor, which closes it. */
-  function runGroupAction(action: () => void): void {
+  /**
+   * Close the group editor and run one of its actions. The action takes the group's id, because the markup reads the
+   * open editor lazily and finds none once it is closed.
+   */
+  function runGroupAction(action: (groupId: string) => void): void {
+    const groupId = editingGroup?.id;
     editingGroup = null;
-    action();
+    if (groupId !== undefined) action(groupId);
   }
 
   /** Collapse or expand a group, sliding the rest of the strip into place. */
@@ -1285,10 +1289,10 @@
     canMoveToNewWindow={tabs.canDetachGroup(groupId)}
     onRename={(title) => tabs.editGroup(groupId, { title })}
     onRecolor={(color) => tabs.editGroup(groupId, { color })}
-    onNewTab={() => runGroupAction(() => tabs.newTabInGroup(groupId))}
-    onMoveToNewWindow={() => runGroupAction(() => { void moveGroupToNewWindow(groupId); })}
-    onUngroup={() => runGroupAction(() => tabs.ungroup(groupId))}
-    onCloseGroup={() => runGroupAction(() => tabs.closeGroup(groupId))}
+    onNewTab={() => runGroupAction(tabs.newTabInGroup)}
+    onMoveToNewWindow={() => runGroupAction((id) => { void moveGroupToNewWindow(id); })}
+    onUngroup={() => runGroupAction(tabs.ungroup)}
+    onCloseGroup={() => runGroupAction(tabs.closeGroup)}
     onDismiss={() => { editingGroup = null; }}
   />
 {/if}

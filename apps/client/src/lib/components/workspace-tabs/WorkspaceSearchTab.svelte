@@ -442,7 +442,7 @@
 {#snippet results()}
   <div
     id={listId}
-    class={cn("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden", !phone && "surface-floating-body")}
+    class={cn("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden", phone ? "phone-results" : "surface-floating-body")}
     role="listbox"
     aria-label={t("titleBar.search.results")}
     use:scrollEdgeFadeAction
@@ -578,3 +578,15 @@
   {@render results()}
 </div>
 {/if}
+
+<style>
+  /*
+   * The soft keyboard lies over the results page, which keeps its size and its bottom fade behind it. The list only
+   * gains the room to scroll its last results above the keyboard.
+   */
+  .phone-results {
+    --results-keyboard-room: calc(var(--keyboard-inset) * var(--mobile-interface-scale-inverse, 1));
+    padding-bottom: var(--results-keyboard-room);
+    scroll-padding-bottom: var(--results-keyboard-room);
+  }
+</style>

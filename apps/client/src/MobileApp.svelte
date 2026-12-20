@@ -1277,10 +1277,12 @@
   {/if}
 {/snippet}
 
+<!-- The search results reach down behind the keyboard, so the shell keeps its size while they show. -->
 <div
   bind:this={shellElement}
   class="mobile-app-shell mobile-viewport-height flex w-screen flex-col overflow-hidden text-foreground"
   data-size-class={viewport.sizeClass}
+  style:--page-keyboard-inset={searchShown ? "0px" : undefined}
   style="background-color: var(--cal-bg); width: calc(100vw * var(--mobile-interface-scale-inverse, 1)); height: calc((100vh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); height: calc((100dvh - var(--page-keyboard-inset)) * var(--mobile-interface-scale-inverse, 1)); padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);"
 >
   {#if !backendReady && !loadError}

@@ -39,9 +39,9 @@ fn release_documents_yield_only_plain_versions() {
     assert_eq!(parse_npm_version(b"[]"), None);
     assert_eq!(
         parse_grok_check(
-            br#"{"currentVersion":"1.2.0","latestVersion":"1.3.1","updateAvailable":true}"#
+            br#"{"currentVersion":"2.0.21","installedVersion":"2.0.21","latestVersion":"2.0.25","updateAvailable":true}"#
         ),
-        Some("1.3.1".into())
+        Some("2.0.25".into())
     );
     assert_eq!(parse_grok_check(br#"{"latestVersion":null}"#), None);
 }

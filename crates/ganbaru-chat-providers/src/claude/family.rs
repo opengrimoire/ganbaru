@@ -48,6 +48,7 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
     }),
     default_home: Some(DefaultHome {
         variable: "CLAUDE_CONFIG_DIR",
+        reserved: true,
         folder: &[".claude"],
     }),
     runtime_allowlist: RuntimeAllowlist {

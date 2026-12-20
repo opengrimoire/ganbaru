@@ -102,6 +102,14 @@ export interface ProviderUpdateRunRead {
   output: string | null;
 }
 
+/** How a provider's CLI learns which folder keeps its sign-in. */
+export interface ProviderHomeSetting {
+  /** The environment variable the CLI reads the folder from. */
+  variable: string;
+  /** Whether a configuration may set the folder only through its home field, never as an environment variable. */
+  reserved: boolean;
+}
+
 export interface ProviderFamilyMetadataRead {
   familyId: ProviderFamilyId;
   displayName: string;
@@ -114,6 +122,10 @@ export interface ProviderFamilyMetadataRead {
   /** How to install the provider CLI on this platform, shown when its program is missing. */
   installGuide: ProviderInstallGuide | null;
   defaultExecutableCandidates: string[];
+  /** The folder the CLI keeps its sign-in in, which a configuration can replace. */
+  home: ProviderHomeSetting | null;
+  /** Whether agent runs keep only the listed preferences of the CLI's configuration file, so a value that fails its check is skipped. */
+  filtersPreferences: boolean;
   implementationStatus: ProviderImplementationStatus;
   maturity: ProviderMaturity;
   protocolName: string;

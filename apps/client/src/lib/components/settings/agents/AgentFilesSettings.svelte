@@ -16,13 +16,12 @@
     readChatProviderFiles,
     saveChatProviderFile,
   } from "$lib/api/chat";
+  import { providerDocLinks } from "$lib/chat/provider-families";
   import {
-    PROVIDER_DOC_LINKS,
     PROVIDER_FILE_NOTE_LINKS,
     PROVIDER_FILE_NOTE_NAMES,
     providerFileSaves,
     providerFilesFolder,
-    providerPreferencesAllowlisted,
     splitProviderFiles,
     type ProviderPreferenceDrafts,
   } from "$lib/chat/provider-files";
@@ -83,8 +82,10 @@
   const dirty = $derived(pendingSaves.length > 0);
   const groups = $derived(splitProviderFiles(files));
   const preferenceFile = $derived(groups.configuration.find((file) => file.preferences !== null) ?? null);
-  const preferencesAllowlisted = $derived(familyId ? providerPreferencesAllowlisted(familyId) : false);
-  const docLinks = $derived(familyId ? PROVIDER_DOC_LINKS[familyId] ?? [] : []);
+  const preferencesAllowlisted = $derived(
+    chat.settings?.providerFamilies.find((family) => family.familyId === familyId)?.filtersPreferences ?? false,
+  );
+  const docLinks = $derived(familyId ? providerDocLinks(familyId) : []);
   const showInstructions = $derived(groups.instructions.length > 0 || fileNotes.length > 0);
   const showPreferences = $derived(Boolean(preferenceFile?.preferences));
   const showConfiguration = $derived(groups.configuration.length > 0);

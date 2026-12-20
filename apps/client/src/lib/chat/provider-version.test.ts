@@ -12,6 +12,8 @@ const family: ProviderFamilyMetadataRead = {
   updateCommand: "claude update",
   installGuide: null,
   defaultExecutableCandidates: ["claude"],
+  home: null,
+  filtersPreferences: false,
   implementationStatus: "available",
   maturity: "stable",
   protocolName: "claude-stream-json",

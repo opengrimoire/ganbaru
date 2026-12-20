@@ -12,6 +12,7 @@
   import * as chatApi from "$lib/api/chat";
   import type { JsonValue, ProviderInstanceConfig, ProviderSetupTestRead } from "$lib/chat/contracts";
   import { chatErrorDetailText, chatErrorMessage, chatErrorReason, providerProbeMessage } from "$lib/chat/error-presentation";
+  import { defaultProviderConfiguration } from "$lib/chat/provider-families";
   import {
     createProviderSetupDraft,
     providerConfigurationFromDraft,
@@ -80,12 +81,12 @@
   const existingIds = $derived(
     new Set(chat.settings?.providerInstances.map((entry) => entry.configuration.instanceId) ?? []),
   );
-  const validation = $derived(validateProviderSetup(draft, existingIds, editingId));
-  /** The test result of the configuration the draft describes now; editing the draft after a test hides it. */
-  const shownTest = $derived(currentProviderTest(testState, JSON.stringify(configurationFromDraft())));
   const family = $derived(
     chat.settings?.providerFamilies.find((entry) => entry.familyId === draft.familyId) ?? null,
   );
+  const validation = $derived(validateProviderSetup(draft, existingIds, family?.home ?? null, editingId));
+  /** The test result of the configuration the draft describes now; editing the draft after a test hides it. */
+  const shownTest = $derived(currentProviderTest(testState, JSON.stringify(configurationFromDraft())));
   const openCodePassword = $derived(
     draft.environment.find((row) => row.name === "OPENCODE_SERVER_PASSWORD") ?? null,
   );
@@ -186,7 +187,7 @@
     draft.familyId = familyId;
     draft.executable = executable;
     draft.providerHome = "";
-    draft.providerConfig = defaultProviderConfig(familyId);
+    draft.providerConfig = defaultProviderConfiguration(familyId);
     draft.label = displayName;
     draft.instanceId = uniqueInstanceId(displayName);
     testState = transitionProviderTest(testState, { type: "reset" });
@@ -484,17 +485,6 @@
     };
   }
 
-  function defaultProviderConfig(familyId: string): ProviderSetupDraft["providerConfig"] {
-    if (familyId === "codex") {
-      return {
-        schemaVersion: 1,
-        value: { refreshMcpBeforeTurn: false },
-      };
-    }
-    if (familyId === "opencode") return { schemaVersion: 1, value: { mode: "local" } };
-    return { schemaVersion: 1, value: {} };
-  }
-
   function errorMessage(error: unknown): string {
     if (chatErrorReason(error) === "duplicate_provider") {
       const existing = chatErrorDetailText(error, "existingLabel");
@@ -561,7 +551,7 @@
               </div>
             </div>
 
-            {#if draft.familyId !== "cursor"}
+            {#if family.home}
               <div class="form-row">
                 <label for="provider-home">{t("settings.agents.setup.providerHome")}</label>
                 <div class="field-control">

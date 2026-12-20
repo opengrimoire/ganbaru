@@ -57,6 +57,8 @@ function metadataFixture(): Record<string, unknown> {
     updateCommand: null,
     installGuide: null,
     defaultExecutableCandidates: ["codex"],
+    home: { variable: "CODEX_HOME", reserved: true },
+    filtersPreferences: false,
     implementationStatus: "metadata_only",
     maturity: "experimental",
     protocolName: "unavailable",
@@ -730,6 +732,12 @@ describe("Chat provider contracts", () => {
       .toThrow("installGuide.command must be a string");
     expect(() => parseProviderFamilyMetadata({ ...metadataFixture(), installGuide: { ...installGuide, shell: "cmd" } }))
       .toThrow("installGuide.shell");
+  });
+
+  it("reads how a provider's CLI learns its sign-in folder", () => {
+    expect(parseProviderFamilyMetadata({ ...metadataFixture(), home: null }).home).toBeNull();
+    expect(() => parseProviderFamilyMetadata({ ...metadataFixture(), home: { variable: "CODEX_HOME" } }))
+      .toThrow("home.reserved must be a boolean");
   });
 
   it("reads provider updates and their run results", () => {

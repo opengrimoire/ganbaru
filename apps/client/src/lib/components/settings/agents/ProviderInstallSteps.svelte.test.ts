@@ -31,6 +31,8 @@ function family(familyId: string): ProviderFamilyMetadataRead {
     updateCommand: null,
     installGuide: installGuide(familyId),
     defaultExecutableCandidates: [familyId],
+    home: null,
+    filtersPreferences: false,
     implementationStatus: "available",
     maturity: "stable",
     protocolName: familyId,

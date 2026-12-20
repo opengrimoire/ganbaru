@@ -11,6 +11,8 @@ import {
   validateProviderSetup,
 } from "./provider-setup";
 
+const CODEX_HOME = { variable: "CODEX_HOME", reserved: true };
+
 describe("provider setup", () => {
   it("localizes only the generic ACP family label", () => {
     expect(providerFamilyDisplayName({ familyId: "acp", displayName: "ACP agent" }, "Agente ACP")).toBe("Agente ACP");
@@ -42,7 +44,7 @@ describe("provider setup", () => {
         { key: "two", name: "TOKEN", valueType: "secret", value: "", credentialReference: "" },
       ],
     });
-    const result = validateProviderSetup(draft, new Set(["work"]));
+    const result = validateProviderSetup(draft, new Set(["work"]), CODEX_HOME);
     expect(result.valid).toBe(false);
     expect(result.fields.instanceId).toContain("already");
     expect(result.fields["environment.one.name"]).toContain("dedicated home field");
@@ -64,10 +66,27 @@ describe("provider setup", () => {
           { key: "home", name, valueType: "inherit", value: "", credentialReference: "" },
         ],
       });
-      expect(validateProviderSetup(draft, new Set()).fields["environment.home.name"]).toContain(
+      expect(validateProviderSetup(draft, new Set(), { variable: name, reserved: true }).fields["environment.home.name"]).toContain(
         "dedicated home field",
       );
     }
+  });
+
+  it("accepts an unreserved home variable only while the home field is empty", () => {
+    const home = { variable: "GROK_HOME", reserved: false };
+    const draft = createProviderSetupDraft();
+    Object.assign(draft, {
+      familyId: "grok",
+      label: "Grok",
+      instanceId: "grok",
+      executable: "grok",
+      environment: [
+        { key: "home", name: "GROK_HOME", valueType: "inherit", value: "", credentialReference: "" },
+      ],
+    });
+    expect(validateProviderSetup(draft, new Set(), home).valid).toBe(true);
+    draft.providerHome = "/tmp/grok";
+    expect(validateProviderSetup(draft, new Set(), home).fields["environment.home.name"]).toContain("GROK_HOME");
   });
 
   it("skips blank environment rows and empty launch arguments until they are filled in", () => {
@@ -83,12 +102,12 @@ describe("provider setup", () => {
         { key: "partial", name: "", valueType: "text", value: "1", credentialReference: "" },
       ],
     });
-    const result = validateProviderSetup(draft, new Set());
+    const result = validateProviderSetup(draft, new Set(), null);
     expect(result.fields["environment.blank.name"]).toBeUndefined();
     expect(result.fields["environment.partial.name"]).toBeDefined();
 
     draft.environment = draft.environment.filter((row) => row.key === "blank");
-    expect(validateProviderSetup(draft, new Set()).valid).toBe(true);
+    expect(validateProviderSetup(draft, new Set(), null).valid).toBe(true);
     const configuration = providerConfigurationFromDraft(draft);
     expect(configuration.environment).toEqual({});
     expect(configuration.launchArguments).toEqual(["--verbose"]);
@@ -139,9 +158,9 @@ describe("provider setup", () => {
       executable: "opencode",
       providerConfig: { schemaVersion: 1, value: { mode: "external", serverUrl: "https://example.com" } },
     });
-    expect(validateProviderSetup(draft, new Set()).fields["providerConfig.confirmExternalWorkspaceAccess"]).toBeDefined();
+    expect(validateProviderSetup(draft, new Set(), null).fields["providerConfig.confirmExternalWorkspaceAccess"]).toBeDefined();
     draft.providerConfig = { schemaVersion: 1, value: { mode: "external", serverUrl: "https://example.com", confirmExternalWorkspaceAccess: true } };
-    expect(validateProviderSetup(draft, new Set()).valid).toBe(true);
+    expect(validateProviderSetup(draft, new Set(), null).valid).toBe(true);
   });
 
   it("requires an explicit override for non-loopback OpenCode HTTP", () => {
@@ -153,7 +172,7 @@ describe("provider setup", () => {
       executable: "opencode",
       providerConfig: { schemaVersion: 1, value: { mode: "external", serverUrl: "http://example.com", confirmExternalWorkspaceAccess: true } },
     });
-    expect(validateProviderSetup(draft, new Set()).fields["providerConfig.allowInsecureExternalHttp"]).toBeDefined();
+    expect(validateProviderSetup(draft, new Set(), null).fields["providerConfig.allowInsecureExternalHttp"]).toBeDefined();
     draft.providerConfig = {
       schemaVersion: 1,
       value: {
@@ -163,7 +182,7 @@ describe("provider setup", () => {
         allowInsecureExternalHttp: true,
       },
     };
-    expect(validateProviderSetup(draft, new Set()).valid).toBe(true);
+    expect(validateProviderSetup(draft, new Set(), null).valid).toBe(true);
   });
 
   it("accepts a loopback HTTP OpenCode server URL", () => {
@@ -175,7 +194,7 @@ describe("provider setup", () => {
       executable: "opencode",
       providerConfig: { schemaVersion: 1, value: { mode: "external", serverUrl: "http://127.0.0.1:4096", confirmExternalWorkspaceAccess: true } },
     });
-    expect(validateProviderSetup(draft, new Set()).valid).toBe(true);
+    expect(validateProviderSetup(draft, new Set(), null).valid).toBe(true);
   });
 
   it("rejects the predecessor OpenCode endpoint field", () => {
@@ -187,7 +206,7 @@ describe("provider setup", () => {
       executable: "opencode",
       providerConfig: { schemaVersion: 1, value: { mode: "external", endpoint: "http://127.0.0.1:4096", confirmExternalWorkspaceAccess: true } },
     });
-    expect(validateProviderSetup(draft, new Set()).fields["providerConfig.serverUrl"]).toBeDefined();
+    expect(validateProviderSetup(draft, new Set(), null).fields["providerConfig.serverUrl"]).toBeDefined();
   });
 
   it("requires an explicit OpenCode connection mode", () => {
@@ -199,7 +218,7 @@ describe("provider setup", () => {
       executable: "opencode",
       providerConfig: { schemaVersion: 1, value: { serverUrl: "https://example.com" } },
     });
-    expect(validateProviderSetup(draft, new Set()).fields["providerConfig.mode"]).toBeDefined();
+    expect(validateProviderSetup(draft, new Set(), null).fields["providerConfig.mode"]).toBeDefined();
   });
 });
 
@@ -221,7 +240,7 @@ describe("plaintext secret warning", () => {
     expect(storesPlaintextSecret({ ...row, name: "MAX_THINKING_TOKENS" })).toBe(false);
 
     const draft = { ...createProviderSetupDraft(), familyId: "cursor", label: "Cursor", instanceId: "cursor", executable: "cursor-agent", environment: [row] };
-    expect(validateProviderSetup(draft, new Set()).fields["environment.row-1.value"]).toBeUndefined();
+    expect(validateProviderSetup(draft, new Set(), null).fields["environment.row-1.value"]).toBeUndefined();
   });
 
   it("accepts a vendor sign-in token only from the inherited environment", () => {
@@ -229,6 +248,7 @@ describe("plaintext secret warning", () => {
     const errorFor = (environment: ProviderEnvironmentDraft): string | undefined => validateProviderSetup(
       { ...createProviderSetupDraft(), familyId: "claude", label: "Claude", instanceId: "claude", executable: "claude", environment: [environment] },
       new Set(),
+      null,
     ).fields["environment.row-1.value"];
     expect(storesPlaintextSecret(row)).toBe(false);
     expect(errorFor(row)).toBeDefined();

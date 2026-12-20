@@ -1,4 +1,6 @@
 import type { ProviderModel } from "$lib/chat/contracts";
+import { providerFamilyPresentation } from "$lib/chat/provider-families";
+import type { ProviderIconId } from "$lib/chat/provider-icons";
 
 export type ModelCompanyId =
   | "openai"
@@ -18,7 +20,7 @@ export type ModelCompanyId =
 export interface ModelCompanyIdentity {
   id: ModelCompanyId;
   name: string;
-  iconFamilyId: string;
+  iconFamilyId: ProviderIconId;
   order: number;
 }
 
@@ -36,15 +38,6 @@ const COMPANIES: Record<ModelCompanyId, ModelCompanyIdentity> = {
   cursor: { id: "cursor", name: "Cursor", iconFamilyId: "cursor", order: 10 },
   opencode: { id: "opencode", name: "OpenCode", iconFamilyId: "opencode", order: 11 },
   acp: { id: "acp", name: "ACP", iconFamilyId: "acp", order: 12 },
-};
-
-const FAMILY_DEFAULTS: Record<string, ModelCompanyId> = {
-  codex: "openai",
-  claude: "anthropic",
-  cursor: "cursor",
-  grok: "xai",
-  opencode: "opencode",
-  acp: "acp",
 };
 
 const MODEL_MATCHERS: readonly [ModelCompanyId, RegExp][] = [
@@ -71,7 +64,7 @@ export function modelCompany(familyId: string, model: ProviderModel | null): Mod
   if (model) {
     return modelCompanyForIdentity(familyId, `${model.id} ${model.displayName}`);
   }
-  return COMPANIES[FAMILY_DEFAULTS[familyId] ?? "opencode"];
+  return integrationCompany(familyId);
 }
 
 /** Resolves a model company from a stored model identity when no catalog row remains. */
@@ -84,7 +77,7 @@ export function modelCompanyForIdentity(
       if (matcher.test(identity)) return COMPANIES[companyId];
     }
   }
-  return COMPANIES[FAMILY_DEFAULTS[familyId] ?? "opencode"];
+  return integrationCompany(familyId);
 }
 
 /**
@@ -94,7 +87,7 @@ export function modelCompanyForIdentity(
  * @returns Default company identity for setup and provider-managed model states.
  */
 export function integrationCompany(familyId: string): ModelCompanyIdentity {
-  return COMPANIES[FAMILY_DEFAULTS[familyId] ?? "opencode"];
+  return COMPANIES[providerFamilyPresentation(familyId)?.company ?? "opencode"];
 }
 
 /**

@@ -31,6 +31,8 @@ function family(familyId: string, displayName: string): ProviderFamilyMetadataRe
       requirement: null,
     },
     defaultExecutableCandidates: [familyId],
+    home: null,
+    filtersPreferences: false,
     implementationStatus: "available",
     maturity: "stable",
     protocolName: familyId,

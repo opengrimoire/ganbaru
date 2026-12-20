@@ -1,5 +1,4 @@
 import type {
-  ProviderFamilyId,
   ProviderFileNoteKind,
   ProviderFileRead,
   ProviderFileSave,
@@ -65,40 +64,6 @@ export const PROVIDER_PREFERENCE_NAMES = {
 } as const;
 
 export type ProviderPreferenceName = (typeof PROVIDER_PREFERENCE_NAMES)[keyof typeof PROVIDER_PREFERENCE_NAMES];
-
-/** Kinds of provider documentation Settings links to. */
-export type ProviderDocKind = "settings" | "variables" | "instructions";
-
-export interface ProviderDocLink {
-  kind: ProviderDocKind;
-  url: string;
-}
-
-/**
- * Official documentation of each provider family's user configuration. Every URL must also be
- * listed in the desktop opener scope.
- */
-export const PROVIDER_DOC_LINKS: Readonly<Record<string, readonly ProviderDocLink[]>> = {
-  claude: [
-    { kind: "settings", url: "https://code.claude.com/docs/en/settings" },
-    { kind: "variables", url: "https://code.claude.com/docs/en/env-vars" },
-    { kind: "instructions", url: "https://code.claude.com/docs/en/memory" },
-  ],
-  codex: [{ kind: "settings", url: "https://developers.openai.com/codex/config-reference" }],
-  cursor: [{ kind: "settings", url: "https://cursor.com/docs/cli/reference/configuration" }],
-  grok: [{ kind: "settings", url: "https://docs.x.ai/build/settings/reference" }],
-  opencode: [{ kind: "settings", url: "https://opencode.ai/docs/config" }],
-};
-
-/**
- * Whether agent runs keep only the catalog preferences of a family's configuration file, so a
- * value that fails its check is skipped rather than passed to the provider.
- *
- * @param familyId Provider family of the selected instance.
- */
-export function providerPreferencesAllowlisted(familyId: ProviderFamilyId): boolean {
-  return familyId === "claude" || familyId === "cursor";
-}
 
 /**
  * The catalog name of a preference, or null for an ID this build has no description for.

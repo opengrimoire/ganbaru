@@ -136,3 +136,14 @@ fn every_supported_range_reads_with_the_parser_of_its_family() {
         }
     }
 }
+
+#[test]
+fn the_interface_lists_the_same_families_in_the_same_order() {
+    let contracts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/client/src/lib/chat/contracts/common.ts");
+    let contracts = std::fs::read_to_string(contracts).expect("frontend contracts");
+    let ids = PROVIDER_FAMILIES
+        .map(|family| format!("\"{}\"", family.id))
+        .join(", ");
+    assert!(contracts.contains(&format!("KNOWN_PROVIDER_FAMILIES = [{ids}] as const")));
+}

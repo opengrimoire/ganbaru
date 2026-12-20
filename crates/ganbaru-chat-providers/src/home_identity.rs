@@ -10,6 +10,8 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DefaultHome {
     pub variable: &'static str,
+    /// Whether the driver refuses the variable in a configuration's environment.
+    pub reserved: bool,
     pub folder: &'static [&'static str],
 }
 

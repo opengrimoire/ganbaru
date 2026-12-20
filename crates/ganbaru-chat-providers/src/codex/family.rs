@@ -48,6 +48,7 @@ pub static CODEX_FAMILY: ProviderFamily = ProviderFamily {
     }),
     default_home: Some(DefaultHome {
         variable: "CODEX_HOME",
+        reserved: true,
         folder: &[".codex"],
     }),
     runtime_allowlist: RuntimeAllowlist {

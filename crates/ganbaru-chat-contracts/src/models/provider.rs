@@ -170,11 +170,29 @@ pub struct ProviderFamilyMetadataRead {
     #[serde(default)]
     pub install_guide: Option<ProviderInstallGuide>,
     pub default_executable_candidates: Vec<String>,
+    /// The folder the CLI keeps its sign-in in, which a configuration can replace; `None` when
+    /// the program has no such setting.
+    #[serde(default)]
+    pub home: Option<ProviderHomeSetting>,
+    /// Whether agent runs keep only the listed preferences of the CLI's configuration file.
+    #[serde(default)]
+    pub filters_preferences: bool,
     pub implementation_status: ProviderImplementationStatus,
     pub maturity: ProviderMaturity,
     pub protocol_name: String,
     pub potential_capabilities: Vec<ProviderCapability>,
     pub unavailable_reason: Option<String>,
+}
+
+/// How a provider's CLI learns which folder keeps its sign-in.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderHomeSetting {
+    /// The environment variable the CLI reads the folder from.
+    pub variable: String,
+    /// Whether a configuration may set the folder only through its home field, never as an
+    /// environment variable.
+    pub reserved: bool,
 }
 
 /// The provider's own install instructions for its CLI.

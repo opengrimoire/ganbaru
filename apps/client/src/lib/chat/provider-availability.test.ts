@@ -13,6 +13,8 @@ function family(familyId: string, implementationStatus: ProviderFamilyMetadataRe
     updateCommand: null,
     installGuide: null,
     defaultExecutableCandidates: [familyId],
+    home: null,
+    filtersPreferences: false,
     implementationStatus,
     maturity: "stable",
     protocolName: familyId,

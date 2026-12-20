@@ -79,6 +79,7 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         }),
         default_home: Some(DefaultHome {
             variable: "GROK_HOME",
+            reserved: false,
             folder: &[".grok"],
         }),
         runtime_allowlist: RuntimeAllowlist {

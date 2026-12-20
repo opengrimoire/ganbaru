@@ -5,6 +5,7 @@
 //! and every surface has it.
 
 use crate::ProviderDriver;
+use crate::agent_preferences::agent_preferences;
 use crate::cli_changelog::Changelog;
 use crate::cli_install::Installer;
 use crate::cli_updates::CliUpdates;
@@ -84,6 +85,11 @@ impl ProviderFamily {
                 .iter()
                 .map(|candidate| (*candidate).to_string())
                 .collect(),
+            home: self.default_home.map(|home| ProviderHomeSetting {
+                variable: home.variable.to_string(),
+                reserved: home.reserved,
+            }),
+            filters_preferences: !agent_preferences(self.id).is_empty(),
             implementation_status: ProviderImplementationStatus::Available,
             maturity: self.maturity,
             protocol_name: self.protocol_name.to_string(),

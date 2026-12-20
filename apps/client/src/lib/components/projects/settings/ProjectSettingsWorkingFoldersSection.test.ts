@@ -126,6 +126,8 @@ function family(familyId: string, displayName: string): ProviderFamilyMetadataRe
   return {
     familyId, displayName, configurationSchemaVersion: 1, supportedPlatforms: ["linux"],
     minimumTestedCliVersion: null, maximumTestedCliVersion: null, updateCommand: null, installGuide: null, defaultExecutableCandidates: [],
+    home: null,
+    filtersPreferences: false,
     implementationStatus: "available", maturity: "experimental", protocolName: "test",
     potentialCapabilities: [], unavailableReason: null,
   };

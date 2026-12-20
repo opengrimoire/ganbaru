@@ -53,6 +53,7 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
     }),
     default_home: Some(DefaultHome {
         variable: "OPENCODE_CONFIG_DIR",
+        reserved: false,
         folder: &[".config", "opencode"],
     }),
     runtime_allowlist: RuntimeAllowlist {

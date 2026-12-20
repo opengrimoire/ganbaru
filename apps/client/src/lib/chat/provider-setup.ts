@@ -1,6 +1,7 @@
 import type {
   ProviderFamilyId,
   ProviderFamilyMetadataRead,
+  ProviderHomeSetting,
   ProviderInstanceConfig,
   ProviderInstanceId,
   ProviderInstanceRead,
@@ -37,12 +38,6 @@ export interface ProviderSetupValidation {
 const INSTANCE_ID_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_ARGUMENTS = 64;
-const DEDICATED_HOME_VARIABLES: Readonly<Record<string, string>> = {
-  codex: "CODEX_HOME",
-  claude: "CLAUDE_CONFIG_DIR",
-  grok: "GROK_HOME",
-  opencode: "OPENCODE_CONFIG_DIR",
-};
 
 /**
  * Name segments that mark an environment variable as secret-like; mirrors
@@ -167,9 +162,19 @@ export function providerInstanceIdFromLabel(label: string): string {
     .slice(0, 80);
 }
 
+/**
+ * Checks a provider form before it is saved.
+ *
+ * @param draft - The form's current values.
+ * @param existingInstanceIds - Instance IDs already in use.
+ * @param home - How the draft's family learns its sign-in folder, from its backend metadata.
+ * @param editingInstanceId - The instance the form edits, or null for a new one.
+ * @returns The error of each invalid field and whether the form can be saved.
+ */
 export function validateProviderSetup(
   draft: ProviderSetupDraft,
   existingInstanceIds: ReadonlySet<string>,
+  home: ProviderHomeSetting | null,
   editingInstanceId: string | null = null,
 ): ProviderSetupValidation {
   const fields: Record<string, string> = {};
@@ -189,7 +194,6 @@ export function validateProviderSetup(
   });
 
   const names = new Set<string>();
-  const dedicatedVariable = DEDICATED_HOME_VARIABLES[draft.familyId];
   for (const row of draft.environment) {
     if (isBlankEnvironmentRow(row)) continue;
     const field = `environment.${row.key}`;
@@ -200,11 +204,8 @@ export function validateProviderSetup(
     } else {
       names.add(row.name);
     }
-    if (
-      dedicatedVariable === row.name
-      && (draft.providerHome.trim() || draft.familyId === "codex" || draft.familyId === "claude")
-    ) {
-      fields[`${field}.name`] = `${dedicatedVariable} must be configured with the dedicated home field.`;
+    if (home !== null && home.variable === row.name && (home.reserved || draft.providerHome.trim())) {
+      fields[`${field}.name`] = `${home.variable} must be configured with the dedicated home field.`;
     }
     if (row.valueType === "text" && row.value.length === 0) {
       fields[`${field}.value`] = "Enter a value or remove this row.";

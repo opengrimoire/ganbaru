@@ -1178,16 +1178,16 @@
     }
   }
 
-  /* A faint line between two unhighlighted tabs, as browsers draw, so the strip reads as separate tabs. */
+  /* A faint line between two unhighlighted tabs, as browsers draw, so the strip reads as separate tabs.
+     A border, because it always paints at least one whole screen pixel, where a thin box can round away. */
   .titlebar-tab[data-bare] + .titlebar-tab[data-bare]::before {
     content: "";
     position: absolute;
     top: 50%;
-    left: -1.5px;
-    width: 1px;
+    left: -1.25px;
     height: 1rem;
     translate: 0 -50%;
-    background: color-mix(in oklab, var(--sidebar-foreground) 14%, transparent);
+    border-left: 0.5px solid color-mix(in oklab, var(--sidebar-foreground) 14%, transparent);
     pointer-events: none;
   }
 

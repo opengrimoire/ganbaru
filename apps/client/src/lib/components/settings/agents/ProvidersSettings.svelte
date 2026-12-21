@@ -25,7 +25,8 @@
   import { formatModelDisplayName, modelCompany } from "$lib/chat/composer/model-company";
   import { familiesInPickerOrder, providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
-  import AcpRegistryDialog from "./AcpRegistryDialog.svelte";
+  import type { Component, ComponentProps } from "svelte";
+  import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
   import CustomAgentDialog from "./CustomAgentDialog.svelte";
   import ProviderHeading, { type ProviderDisplayState } from "./ProviderHeading.svelte";
   import ProviderInstallSteps from "./ProviderInstallSteps.svelte";
@@ -67,6 +68,8 @@
   let refreshedOnOpen = $state(false);
   let customAgentOpen = $state(false);
   let registryOpen = $state(false);
+  /** The registry dialog loads on first use, because few people browse the registry. */
+  let AcpRegistryDialog = $state<Component<ComponentProps<typeof AcpRegistryDialogComponent>> | null>(null);
   let operationError = $state<string | null>(null);
   let updateFailure = $state<{ instanceId: string; output: string | null } | null>(null);
   let removeId = $state<string | null>(null);
@@ -371,6 +374,16 @@
       formatNumber(localization.locale, result.providersDiscovered),
       formatNumber(localization.locale, result.issues),
     );
+  }
+
+  async function openRegistry(): Promise<void> {
+    operationError = null;
+    try {
+      AcpRegistryDialog ??= (await import("./AcpRegistryDialog.svelte")).default;
+      registryOpen = true;
+    } catch (error: unknown) {
+      operationError = errorMessage(error);
+    }
   }
 
   function errorMessage(error: unknown): string {
@@ -693,7 +706,7 @@
                   family={selectedFamily}
                   installedExecutables={chat.settings?.installedExecutables[selectedFamily.familyId]}
                   onSetUp={() => openProviderSetup(selectedFamily.familyId)}
-                  onBrowse={canCreateAgents && selectedFamily.familyId === GENERIC_ACP_FAMILY_ID ? () => { registryOpen = true; } : undefined}
+                  onBrowse={canCreateAgents && selectedFamily.familyId === GENERIC_ACP_FAMILY_ID ? () => void openRegistry() : undefined}
                 />
               {:else}
                 <section class="empty-configuration">
@@ -711,7 +724,7 @@
               {t("settings.agents.providers.addAnother")}
             </button>
             {#if canCreateAgents && familyId === GENERIC_ACP_FAMILY_ID}
-              <button type="button" class="add-configuration-text" onclick={() => { registryOpen = true; }}>
+              <button type="button" class="add-configuration-text" onclick={() => void openRegistry()}>
                 {t("settings.agents.providers.registry.browse")}
               </button>
             {/if}
@@ -793,7 +806,7 @@
   />
 {/if}
 
-{#if registryOpen}
+{#if registryOpen && AcpRegistryDialog}
   <AcpRegistryDialog
     familyName={availableFamilyName}
     onPick={(agent) => {

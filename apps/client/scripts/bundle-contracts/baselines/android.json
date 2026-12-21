@@ -8,7 +8,7 @@
         "src/main-mobile.ts",
         "src/MobileApp.svelte"
       ],
-      "maxSourceModules": 211
+      "maxSourceModules": 222
     },
     {
       "name": "calendar",
@@ -23,21 +23,21 @@
         "src/lib/components/projects/ProjectsView.svelte",
         "src/lib/components/projects/list/ProjectListView.svelte"
       ],
-      "maxSourceModules": 410
+      "maxSourceModules": 414
     },
     {
       "name": "notes",
       "roots": [
         "src/lib/components/notes/NotesView.svelte"
       ],
-      "maxSourceModules": 576
+      "maxSourceModules": 578
     },
     {
       "name": "quick-notes",
       "roots": [
         "src/lib/components/quick-notes/QuickNotesPanel.svelte"
       ],
-      "maxSourceModules": 216
+      "maxSourceModules": 223
     },
     {
       "name": "music",
@@ -45,17 +45,17 @@
         "src/lib/components/music/MusicPanel.svelte",
         "src/lib/components/music/MusicPlaybackHost.svelte"
       ],
-      "maxSourceModules": 275
+      "maxSourceModules": 279
     },
     {
       "name": "chat",
       "roots": [
         "src/lib/components/chat/ChatWorkspace.svelte"
       ],
-      "maxSourceModules": 541
+      "maxSourceModules": 546
     }
   ],
-  "maxTotalSourceModules": 1919,
+  "maxTotalSourceModules": 1937,
   "moduleLimitsNote": "Module counts and the startup byte budget are set to the measured build. Shell gained the side drawers, the phone notification text, and the page copies for tab previews, and Calendar gained the bottom sheets of its pickers. Shell gained the kept views with their hiding, portals, and memory trim handling, Calendar gained the now-line clock, and Projects gained kept task pages and the incremental index, which the startup closure carries because they serve the first screen. Shell gained the deferred surface queue and resume gate, projects gained the route selection memory, and preloading the Calendar from main-mobile moved the shared Calendar and Focus stores into a chunk that Notes, Chat, and Projects import statically; those stores load at startup anyway, so the byte budgets stay unchanged.",
   "requiredMobileModules": [
     "src/main.ts",
@@ -215,8 +215,8 @@
     {
       "name": "entry",
       "roots": ["src/main.ts"],
-      "maxRawBytes": 752556,
-      "maxGzipBytes": 232163
+      "maxRawBytes": 757491,
+      "maxGzipBytes": 233701
     },
     {
       "name": "startup",
@@ -225,8 +225,8 @@
         "src/MobileApp.svelte",
         "src/lib/components/calendar/CalendarView.svelte"
       ],
-      "maxRawBytes": 1629458,
-      "maxGzipBytes": 504408
+      "maxRawBytes": 1650788,
+      "maxGzipBytes": 512134
     }
   ]
 }

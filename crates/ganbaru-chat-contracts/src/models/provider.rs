@@ -256,6 +256,9 @@ pub enum ProviderAuthSource {
     AccountLogin,
     /// A cloud project the provider configuration names, billed by the cloud vendor.
     CloudProject,
+    /// A model provider of the person's own that the provider configuration names, with or
+    /// without a key.
+    ModelProvider,
 }
 
 /// Whom the account behind a provider configuration may work for.

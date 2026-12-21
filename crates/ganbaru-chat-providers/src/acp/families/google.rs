@@ -283,7 +283,9 @@ fn google_continuation_group(
                 .unwrap_or_default();
             digest.update(project.trim().as_bytes());
         }
-        Some(ProviderAuthSource::AccountLogin) | None => digest.update(b"account"),
+        Some(ProviderAuthSource::AccountLogin | ProviderAuthSource::ModelProvider) | None => {
+            digest.update(b"account")
+        }
     }
     ContinuationGroupId::new(format!("google-account-{:x}", digest.finalize()))
         .map_err(|_| protocol_error("continuation identity"))

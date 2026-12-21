@@ -136,6 +136,10 @@ fn the_configuration_decides_who_answers_for_a_session() {
     );
     assert_eq!(
         GITHUB_PROFILE.auth_source(&configuration(&provider)),
+        Some(ProviderAuthSource::ModelProvider)
+    );
+    assert_eq!(
+        GITHUB_PROFILE.auth_source(&configuration(&[("GH_TOKEN", "token")])),
         Some(ProviderAuthSource::ApiKey)
     );
     assert_eq!(group(&[]), group(&[("LANG", "C")]));

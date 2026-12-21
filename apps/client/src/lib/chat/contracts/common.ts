@@ -164,8 +164,8 @@ export const PROVIDER_VERSION_ADMISSIONS = [
 /** Where a probed CLI version falls against the provider's compatibility range. */
 export type ProviderVersionAdmission = (typeof PROVIDER_VERSION_ADMISSIONS)[number];
 
-export const PROVIDER_AUTH_SOURCES = ["api_key", "account_login", "cloud_project"] as const;
-/** How a provider authenticates the sessions it starts: an API key, the CLI's account login, or a cloud project. */
+export const PROVIDER_AUTH_SOURCES = ["api_key", "account_login", "cloud_project", "model_provider"] as const;
+/** How a provider authenticates the sessions it starts: an API key, the CLI's account login, a cloud project, or the person's own model provider. */
 export type ProviderAuthSource = (typeof PROVIDER_AUTH_SOURCES)[number];
 
 export const PROVIDER_ACCOUNT_PLANS = ["subscription", "api_key", "free"] as const;

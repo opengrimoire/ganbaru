@@ -92,6 +92,7 @@ fn codex_answers_with_the_account_it_reports() {
         (Some(ProviderAuthSource::ApiKey), ServesOthers),
         (Some(ProviderAuthSource::AccountLogin), Subscription),
         (Some(ProviderAuthSource::CloudProject), Unknown),
+        (Some(ProviderAuthSource::ModelProvider), Unknown),
         (None, Unknown),
     ] {
         assert_eq!(answer("codex", &key, reported), expected);

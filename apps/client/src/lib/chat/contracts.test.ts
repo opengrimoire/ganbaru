@@ -701,6 +701,7 @@ describe("Chat provider contracts", () => {
       .toThrow("versionAdmission has an unsupported value");
     expect(parseProviderProbeResult({ ...probe, authSource: "account_login" }).authSource).toBe("account_login");
     expect(parseProviderProbeResult({ ...probe, authSource: "cloud_project" }).authSource).toBe("cloud_project");
+    expect(parseProviderProbeResult({ ...probe, authSource: "model_provider" }).authSource).toBe("model_provider");
     expect(parseProviderProbeResult({ ...probe, authSource: null }).authSource).toBeNull();
     expect(() => parseProviderProbeResult({ ...probe, authSource: "browser" }))
       .toThrow("authSource has an unsupported value");

@@ -156,7 +156,9 @@ fn rule_answer(
         AccountRule::ReportedAccount => match reported {
             Some(ProviderAuthSource::ApiKey) => ProviderAccountUse::ServesOthers,
             Some(ProviderAuthSource::AccountLogin) => ProviderAccountUse::Subscription,
-            Some(ProviderAuthSource::CloudProject) | None => ProviderAccountUse::Unknown,
+            Some(ProviderAuthSource::CloudProject | ProviderAuthSource::ModelProvider) | None => {
+                ProviderAccountUse::Unknown
+            }
         },
         AccountRule::ModelVendor { vendors, overrides } => {
             if any_configured(environment, overrides) {

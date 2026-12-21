@@ -132,7 +132,11 @@ pub static GITHUB_PROFILE: AcpProfile = AcpProfile {
 /// GitHub. `GH_TOKEN` and `GITHUB_TOKEN` also serve other programs, so the person's own
 /// environment never passes them on and only an entry of this configuration does.
 const GITHUB_CREDENTIALS: &[AcpCredential] = &[
-    credential(&["COPILOT_PROVIDER_BASE_URL"]),
+    AcpCredential {
+        variables: &["COPILOT_PROVIDER_BASE_URL"],
+        method: None,
+        source: ProviderAuthSource::ModelProvider,
+    },
     credential(&["COPILOT_GITHUB_TOKEN"]),
     credential(&["GH_TOKEN"]),
     credential(&["GITHUB_TOKEN"]),

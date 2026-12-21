@@ -113,6 +113,7 @@ export const agentsSettings = {
     authSourceApiKey: "API key",
     authSourceAccountLogin: "Account login",
     authSourceCloudProject: "Cloud project",
+    authSourceModelProvider: "Own model provider",
     apiKeyRejected: (provider: string) => `${provider} did not accept the configured API key.`,
     revealAccount: "Reveal account identity",
     hideAccount: "Hide account identity",

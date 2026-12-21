@@ -7,6 +7,7 @@
   import Cloud from "@lucide/svelte/icons/cloud";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import Mail from "@lucide/svelte/icons/mail";
+  import Server from "@lucide/svelte/icons/server";
   import UserRound from "@lucide/svelte/icons/user-round";
   import type { Snippet } from "svelte";
   import type { ProviderAuthSource, ProviderInstanceRead } from "$lib/chat/contracts";
@@ -18,6 +19,7 @@
     api_key: "settings.agents.providers.authSourceApiKey",
     account_login: "settings.agents.providers.authSourceAccountLogin",
     cloud_project: "settings.agents.providers.authSourceCloudProject",
+    model_provider: "settings.agents.providers.authSourceModelProvider",
   };
 
   /**
@@ -87,6 +89,8 @@
               <KeyRound size={12} strokeWidth={1.8} />
             {:else if probe.authSource === "cloud_project"}
               <Cloud size={12} strokeWidth={1.8} />
+            {:else if probe.authSource === "model_provider"}
+              <Server size={12} strokeWidth={1.8} />
             {:else}
               <UserRound size={12} strokeWidth={1.8} />
             {/if}

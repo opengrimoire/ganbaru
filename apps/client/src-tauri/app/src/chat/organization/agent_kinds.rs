@@ -70,7 +70,7 @@ mod tests {
             agent_kind("claude", "agent:custom", Some("opus")),
             ChatAgentKind::Custom
         );
-        assert_eq!(family_model_lines("cursor"), &[] as &[&str]);
+        assert_eq!(family_model_lines("grok"), &[] as &[&str]);
         assert_eq!(line_display_name("sol"), "Sol");
     }
 }

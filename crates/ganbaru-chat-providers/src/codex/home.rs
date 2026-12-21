@@ -203,7 +203,7 @@ pub fn codex_process_environment(
     layout: &CodexHomeLayout,
 ) -> ChatResult<BTreeMap<String, String>> {
     let mut environment = BTreeMap::new();
-    for name in minimal_inherited_environment_names() {
+    for name in crate::host_path::BASE_VARIABLE_NAMES {
         if let Some(value) = crate::host_path::host_variable(name) {
             if !value.contains('\0') {
                 environment.insert((*name).to_string(), value);
@@ -476,25 +476,6 @@ fn path_identity_bytes(path: &Path) -> Vec<u8> {
     #[cfg(not(unix))]
     {
         path.to_string_lossy().to_lowercase().into_bytes()
-    }
-}
-
-fn minimal_inherited_environment_names() -> &'static [&'static str] {
-    #[cfg(windows)]
-    {
-        &[
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "WINDIR",
-            "USERPROFILE",
-            "TEMP",
-            "TMP",
-        ]
-    }
-    #[cfg(not(windows))]
-    {
-        &["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"]
     }
 }
 

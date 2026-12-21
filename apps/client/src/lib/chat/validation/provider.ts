@@ -17,6 +17,7 @@ import {
   type ProviderAuthoritySupport,
   type ProviderCapabilitySupport,
   type ProviderFamilyMetadataRead,
+  type ProviderHomeSetting,
   type ProviderInstallGuide,
   type ProviderInstallRequirement,
   type ProviderInstanceConfig,
@@ -99,6 +100,15 @@ function parseProviderInstallGuide(value: unknown, label: string): ProviderInsta
   };
 }
 
+/** Reads how a provider's CLI learns its sign-in folder. */
+function parseProviderHomeSetting(value: unknown, label: string): ProviderHomeSetting {
+  const record = readRecord(value, label);
+  return {
+    variable: readString(record.variable, `${label}.variable`),
+    reserved: readBoolean(record.reserved, `${label}.reserved`),
+  };
+}
+
 export function parseProviderFamilyMetadata(value: unknown, label = "provider metadata"): ProviderFamilyMetadataRead {
   const record = readRecord(value, label);
   return {
@@ -111,6 +121,9 @@ export function parseProviderFamilyMetadata(value: unknown, label = "provider me
     updateCommand: readNullable(record.updateCommand, `${label}.updateCommand`, readString),
     installGuide: readNullable(record.installGuide, `${label}.installGuide`, parseProviderInstallGuide),
     defaultExecutableCandidates: readStringArray(record.defaultExecutableCandidates, `${label}.defaultExecutableCandidates`),
+    home: readNullable(record.home, `${label}.home`, parseProviderHomeSetting),
+    filtersPreferences: readBoolean(record.filtersPreferences, `${label}.filtersPreferences`),
+    automaticSetup: readBoolean(record.automaticSetup, `${label}.automaticSetup`),
     implementationStatus: readEnum(record.implementationStatus, PROVIDER_IMPLEMENTATION_STATUSES, `${label}.implementationStatus`),
     maturity: readEnum(record.maturity, PROVIDER_MATURITIES, `${label}.maturity`),
     protocolName: readString(record.protocolName, `${label}.protocolName`),
@@ -166,6 +179,7 @@ export function parseProviderProbeResult(value: unknown, label = "provider probe
       readEnum(entry, PROVIDER_VERSION_ADMISSIONS, entryLabel),
     ),
     agentMinimumVersion: readNullable(record.agentMinimumVersion, `${label}.agentMinimumVersion`, readString),
+    updateCommand: readNullable(record.updateCommand, `${label}.updateCommand`, readString),
   };
 }
 
@@ -182,7 +196,7 @@ export function parseProviderUpdateRead(value: unknown, label = "provider update
     instanceId: readIdentifier(record.instanceId, `${label}.instanceId`),
     currentVersion: readString(record.currentVersion, `${label}.currentVersion`),
     latestVersion: readString(record.latestVersion, `${label}.latestVersion`),
-    updateCommand: readString(record.updateCommand, `${label}.updateCommand`),
+    updateCommand: readNullable(record.updateCommand, `${label}.updateCommand`, readString),
     runsInApp: readBoolean(record.runsInApp, `${label}.runsInApp`),
     changelogUrl: readNullable(record.changelogUrl, `${label}.changelogUrl`, readHttpsUrl),
   };

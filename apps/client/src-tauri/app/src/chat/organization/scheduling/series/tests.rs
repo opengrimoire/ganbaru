@@ -211,6 +211,7 @@ fn scheduled_series_posts_each_occurrence_once_and_advances() {
             scheduled_message_id: &id,
             claim_token: "claim:first",
             occurrence: Some(first.as_send()),
+            unattended: None,
         };
         let first_post = persist_post(&pool, &request, Some(first_send), device)
             .await
@@ -264,6 +265,7 @@ fn scheduled_series_posts_each_occurrence_once_and_advances() {
                 scheduled_message_id: &id,
                 claim_token: "claim:second",
                 occurrence: Some(second.as_send()),
+                unattended: None,
             }),
             device,
         )
@@ -308,6 +310,7 @@ fn scheduled_series_rejects_an_occurrence_it_already_moved_past() {
                 scheduled_message_id: &id,
                 claim_token: "claim:stale",
                 occurrence: Some(stale.as_send()),
+                unattended: None,
             }),
             device,
         )

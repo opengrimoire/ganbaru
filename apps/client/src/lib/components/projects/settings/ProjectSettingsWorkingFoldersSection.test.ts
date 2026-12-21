@@ -126,6 +126,9 @@ function family(familyId: string, displayName: string): ProviderFamilyMetadataRe
   return {
     familyId, displayName, configurationSchemaVersion: 1, supportedPlatforms: ["linux"],
     minimumTestedCliVersion: null, maximumTestedCliVersion: null, updateCommand: null, installGuide: null, defaultExecutableCandidates: [],
+    home: null,
+    filtersPreferences: false,
+    automaticSetup: true,
     implementationStatus: "available", maturity: "experimental", protocolName: "test",
     potentialCapabilities: [], unavailableReason: null,
   };
@@ -307,16 +310,16 @@ describe("Project working folder settings", () => {
 
   it("shows every provider family and each configured instance while preventing unconfigured preferences", async () => {
     chat.settings.providerInstances.push(provider("second", "codex", "Second account"));
-    chat.settings.providerFamilies.push(family("cursor", "Cursor"), family("grok", "Grok"), family("opencode", "OpenCode"));
+    chat.settings.providerFamilies.push(family("grok", "Grok"), family("opencode", "OpenCode"));
     await render();
     target.querySelector<HTMLButtonElement>('[aria-label="AI provider for external"]')!.click();
     await vi.waitFor(() => expect(target.querySelector('[role="listbox"]')).not.toBeNull());
     const menu = target.querySelector<HTMLElement>('[role="listbox"]')!;
     const options = [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options).toHaveLength(7);
+    expect(options).toHaveLength(6);
     expect(options.map((option) => option.textContent?.trim())).toEqual([
       "Automatic", "Local provider", "Second account", "Anthropic Not configured",
-      "Cursor Not configured", "Grok Not configured", "OpenCode Not configured",
+      "Grok Not configured", "OpenCode Not configured",
     ]);
     for (const option of options.slice(3)) {
       expect(option.disabled).toBe(true);

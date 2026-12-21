@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PROVIDER_FILE_NOTE_KINDS, type ProviderFileRead, type ProviderPreferenceRead } from "./contracts";
 import {
-  PROVIDER_DOC_LINKS,
   PROVIDER_FILE_NOTE_LINKS,
   PROVIDER_FILE_NOTE_NAMES,
   PROVIDER_PREFERENCE_NAMES,
@@ -11,7 +10,6 @@ import {
   providerPreferenceInputValue,
   providerPreferenceName,
   providerPreferenceOptionName,
-  providerPreferencesAllowlisted,
   splitProviderFiles,
 } from "./provider-files";
 
@@ -72,7 +70,7 @@ describe("provider files", () => {
 
   it("names only preferences this build describes", () => {
     expect(providerPreferenceName("CLAUDE_CODE_DISABLE_1M_CONTEXT")).toBe("disableLongContext");
-    expect(providerPreferenceName("network.useHttp1ForAgent")).toBe("http1");
+    expect(providerPreferenceName("attribution.commit")).toBe("commitAttribution");
     expect(providerPreferenceName("toString")).toBeNull();
     expect(providerPreferenceName("FUTURE_SETTING")).toBeNull();
     const names = Object.values(PROVIDER_PREFERENCE_NAMES);
@@ -101,15 +99,6 @@ describe("provider files", () => {
     expect(providerPreferenceOptionName("future")).toBeNull();
     expect(Object.keys(PROVIDER_PREFERENCE_OPTION_NAMES)).toContain("notify");
   });
-
-  it("marks only families whose agents keep an allowlist of preferences", () => {
-    expect(providerPreferencesAllowlisted("claude")).toBe(true);
-    expect(providerPreferencesAllowlisted("cursor")).toBe(true);
-    expect(providerPreferencesAllowlisted("codex")).toBe(false);
-    expect(providerPreferencesAllowlisted("grok")).toBe(false);
-    expect(providerPreferencesAllowlisted("opencode")).toBe(false);
-  });
-
 
   it("groups instruction and configuration files in backend order", () => {
     const groups = splitProviderFiles([
@@ -146,11 +135,7 @@ describe("provider file notes", () => {
   });
 
   it("keeps every documentation link inside the desktop opener scope", () => {
-    const urls = [
-      ...Object.values(PROVIDER_DOC_LINKS).flatMap((links) => links.map((link) => link.url)),
-      ...Object.values(PROVIDER_FILE_NOTE_LINKS),
-    ];
-    for (const url of urls) {
+    for (const url of Object.values(PROVIDER_FILE_NOTE_LINKS)) {
       expect(desktopCapability).toContain(`"url": "${url}"`);
     }
   });
@@ -165,7 +150,7 @@ describe("provider file saves", () => {
       editable: true,
       entries: [
         preference({ id: "language", value: "English" }),
-        preference({ id: "maxMode", valueType: "switch", value: null }),
+        preference({ id: "alwaysThinkingEnabled", valueType: "switch", value: null }),
       ],
     },
   };
@@ -173,17 +158,17 @@ describe("provider file saves", () => {
 
   it("writes nothing while every draft matches the saved files", () => {
     expect(providerFileSaves([instructions, configuration], { instructions: "Be brief" }, {
-      configuration: { language: "English", maxMode: null },
+      configuration: { language: "English", alwaysThinkingEnabled: null },
     })).toEqual([]);
   });
 
   it("combines the text and preference edits of one file in a single save", () => {
     expect(providerFileSaves([instructions, configuration], { configuration: "{\"model\": \"m\"}" }, {
-      configuration: { language: "English", maxMode: true },
+      configuration: { language: "English", alwaysThinkingEnabled: true },
     })).toEqual([{
       fileId: "configuration",
       contents: "{\"model\": \"m\"}",
-      preferences: [{ preferenceId: "maxMode", value: true }],
+      preferences: [{ preferenceId: "alwaysThinkingEnabled", value: true }],
       expectedRevision: "configuration-revision",
     }]);
   });

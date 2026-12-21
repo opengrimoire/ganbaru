@@ -30,13 +30,11 @@ const OPENCODE_CLAUDE_PROMPT_SWITCHES: &[&str] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderFileNoteKind {
-    /// Cursor keeps User Rules in the Cursor account, outside any local file.
-    CursorUserRules,
     /// An instance with its own Grok folder does not use the user's Grok home.
     GrokPrivateHome,
     /// Grok loads the Markdown files of the rules folder in its home.
     GrokRules,
-    /// Grok also loads Claude and Cursor home instructions, which agents receive as text.
+    /// Grok also loads Claude and Cursor home instructions.
     GrokOtherHomeInstructions,
     /// Codex uses a non-empty `AGENTS.override.md` instead of `AGENTS.md`.
     CodexOverride,
@@ -74,7 +72,6 @@ pub(super) fn provider_file_notes(
 ) -> Vec<ProviderFileNote> {
     let mut notes = Vec::new();
     match configuration.family_id.as_str() {
-        "cursor" => notes.push(note(ProviderFileNoteKind::CursorUserRules, Vec::new())),
         "grok" => grok_notes(folders, &mut notes),
         "codex" => {
             // Codex skips an empty override file and reads `AGENTS.md` instead.
@@ -116,7 +113,7 @@ fn grok_notes(folders: &NoteFolders<'_>, notes: &mut Vec<ProviderFileNote>) {
             vec![display_path(&rules)],
         ));
     }
-    let skipped: Vec<String> = [".claude", ".cursor"]
+    let other_homes: Vec<String> = [".claude", ".cursor"]
         .iter()
         .flat_map(|vendor| {
             let root = folders.user_home.join(vendor);
@@ -129,10 +126,10 @@ fn grok_notes(folders: &NoteFolders<'_>, notes: &mut Vec<ProviderFileNote>) {
         })
         .map(|path| display_path(&path))
         .collect();
-    if !skipped.is_empty() {
+    if !other_homes.is_empty() {
         notes.push(note(
             ProviderFileNoteKind::GrokOtherHomeInstructions,
-            skipped,
+            other_homes,
         ));
     }
 }

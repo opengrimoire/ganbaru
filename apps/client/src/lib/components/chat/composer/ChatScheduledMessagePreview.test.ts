@@ -133,6 +133,17 @@ describe("ChatScheduledMessagePreview", () => {
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
+  it("explains an agent a timer may not start and offers to send the message by hand", () => {
+    const onSendNow = vi.fn();
+    const root = mountPreview(scheduledMessage({ state: "failed", lastError: "unattended_start_refused" }), { onSendNow });
+
+    expect(root.textContent).toContain("This agent only works on messages you send yourself");
+    expect(root.textContent).not.toContain("unattended_start_refused");
+    expect(root.querySelector("button[aria-label='Retry scheduled message']")).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-message-action="send-now"]')?.click();
+    expect(onSendNow).toHaveBeenCalledOnce();
+  });
+
   it("shows a one-time message's delivery as a single schedule line", () => {
     const root = mountPreview(scheduledMessage());
 

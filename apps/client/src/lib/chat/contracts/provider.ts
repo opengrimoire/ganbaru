@@ -87,8 +87,8 @@ export interface ProviderUpdateRead {
   instanceId: ProviderInstanceId;
   currentVersion: string;
   latestVersion: string;
-  /** The provider's own update command, as the person would type it. */
-  updateCommand: string;
+  /** The provider's own update command, as the person would type it; null for an agent whose newer release only the ACP registry names. */
+  updateCommand: string | null;
   /** Whether Ganbaru can run the update; `false` when a package manager or the system owns the install. */
   runsInApp: boolean;
   /** The provider's notes for the new release, or its changelog page; null when it publishes no changelog for the CLI. */
@@ -100,6 +100,14 @@ export interface ProviderUpdateRunRead {
   successful: boolean;
   /** The last lines a failed update wrote. */
   output: string | null;
+}
+
+/** How a provider's CLI learns which folder keeps its sign-in. */
+export interface ProviderHomeSetting {
+  /** The environment variable the CLI reads the folder from. */
+  variable: string;
+  /** Whether a configuration may set the folder only through its home field, never as an environment variable. */
+  reserved: boolean;
 }
 
 export interface ProviderFamilyMetadataRead {
@@ -114,6 +122,12 @@ export interface ProviderFamilyMetadataRead {
   /** How to install the provider CLI on this platform, shown when its program is missing. */
   installGuide: ProviderInstallGuide | null;
   defaultExecutableCandidates: string[];
+  /** The folder the CLI keeps its sign-in in, which a configuration can replace. */
+  home: ProviderHomeSetting | null;
+  /** Whether agent runs keep only the listed preferences of the CLI's configuration file, so a value that fails its check is skipped. */
+  filtersPreferences: boolean;
+  /** Whether an installed CLI gets a configuration without the person asking for one. */
+  automaticSetup: boolean;
   implementationStatus: ProviderImplementationStatus;
   maturity: ProviderMaturity;
   protocolName: string;
@@ -137,6 +151,8 @@ export interface ProviderProbeResult {
   versionAdmission: ProviderVersionAdmission | null;
   /** The oldest CLI version agent runs on this device accept, present only when the probed version is older. */
   agentMinimumVersion: string | null;
+  /** The command that brings the probed version into the supported range, or `null` when the family's own does. */
+  updateCommand: string | null;
 }
 
 export interface ModelChoiceOption {

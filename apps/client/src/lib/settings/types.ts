@@ -1,3 +1,5 @@
+import type { AcpRegistryAgentRead } from "$lib/chat/contracts";
+
 /**
  * Shared types for the Settings modal. Kept outside the component so external
  * launchers, such as the title bar and the Settings launcher store, type their requests against the
@@ -41,7 +43,7 @@ export const NOTES_TRANSFER_OPERATIONS = [
 export type NotesTransferOperation = (typeof NOTES_TRANSFER_OPERATIONS)[number];
 
 export type ChatProviderSetupTarget =
-  | { mode: "create"; familyId: string }
+  | { mode: "create"; familyId: string; registryAgent?: AcpRegistryAgentRead }
   | { mode: "edit"; instanceId: string };
 
 export const SETTINGS_DETAIL_KINDS = ["distractions-limit", "notes-transfer", "chat-provider"] as const;

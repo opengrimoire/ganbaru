@@ -195,6 +195,7 @@ fn assignment_origin(
         developer_instructions: "Instructions".to_string(),
         run: Box::new(binding),
         launch: Box::new(launch),
+        for_another_person: false,
     }
 }
 

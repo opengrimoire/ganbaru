@@ -5,8 +5,8 @@ use super::transport::CodexRpcFailure;
 use crate::models::{
     ChatError, ChatResult, InteractionMode, MAX_DEVELOPER_INSTRUCTIONS_BYTES, ModelAvailability,
     ModelChoiceOption, ModelId, ModelOptionDefinition, ModelOptionSelection, ModelOptionValue,
-    ProviderAccountPlan, ProviderCapability, ProviderModel, SafetyMode, SendTurnRequest,
-    TurnModeSnapshot,
+    ProviderAccountPlan, ProviderAuthSource, ProviderCapability, ProviderModel, SafetyMode,
+    SendTurnRequest, TurnModeSnapshot,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -134,6 +134,24 @@ pub struct AccountReadResponse {
     pub requires_openai_auth: bool,
 }
 
+impl AccountReadResponse {
+    /// How sessions authenticate. A configuration with another model provider does not use the
+    /// OpenAI account, so nothing is known about it.
+    pub fn auth_source(&self) -> Option<ProviderAuthSource> {
+        let account = self
+            .account
+            .as_ref()
+            .filter(|_| self.requires_openai_auth)?;
+        if account.uses_api_key() {
+            Some(ProviderAuthSource::ApiKey)
+        } else if account.account_type.eq_ignore_ascii_case("chatgpt") {
+            Some(ProviderAuthSource::AccountLogin)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexAccount {
@@ -144,10 +162,14 @@ pub struct CodexAccount {
 }
 
 impl CodexAccount {
+    fn uses_api_key(&self) -> bool {
+        self.account_type.eq_ignore_ascii_case("apikey")
+    }
+
     /// The account's plan: an API key account bills per use, and a ChatGPT account names its
     /// plan, where every named plan but `free` is paid and `unknown` tells nothing.
     pub fn plan(&self) -> Option<ProviderAccountPlan> {
-        if self.account_type.eq_ignore_ascii_case("apikey") {
+        if self.uses_api_key() {
             return Some(ProviderAccountPlan::ApiKey);
         }
         match self.plan_type.as_deref().map(str::trim)? {

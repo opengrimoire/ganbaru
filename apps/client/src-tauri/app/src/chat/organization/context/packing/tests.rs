@@ -221,6 +221,25 @@ fn replies_stop_at_the_first_misfit_and_stay_chronological() {
 }
 
 #[test]
+fn replies_of_people_are_kept_before_newer_replies_of_agents() {
+    let long = "a".repeat(super::POINTER_THRESHOLD_BYTES);
+    let mut sources = package("Continue", None, &vec![long; 40], &[]);
+    for reply in &mut sources.replies[2..] {
+        reply.agent_authored = true;
+    }
+    sources.replies[1].untrusted = true;
+
+    let packed = pack_context_sources(&sources, totals_of(&sources)).unwrap();
+
+    let ids = included_ids(&packed);
+    assert_eq!(ids[..2], ["item:reply-0", "item:reply-1"]);
+    assert_eq!(ids[ids.len() - 2..], ["item:reply-39", "item:trigger"]);
+    assert!(packed.excluded_replies > 0);
+    assert_eq!(packed.excluded_replies, 41 - ids.len() as u64);
+    assert_eq!(records(&packed.serialized)[1]["untrusted"], true);
+}
+
+#[test]
 fn channel_messages_get_only_the_room_replies_leave() {
     let reply_texts = [
         "a".repeat(CONTEXT_PACKAGE_BUDGET_BYTES * 45 / 100),

@@ -11,10 +11,10 @@ use ganbaru_chat_contracts::models::{
     ChatWorkAssignmentId, ProjectWorkingFolderId,
 };
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListResourcesResult,
-    ListToolsResult, PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
-    ServerConfig, Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
+    ListResourcesResult, ListToolsResult, MetaObject, PaginatedRequestParams, ProtocolVersion,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{NotificationContext, RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::{
@@ -721,10 +721,13 @@ impl ServerHandler for ThreadMcpHandler {
                 None,
             ));
         }
-        let tools = match organizational_scope {
+        let mut tools = match organizational_scope {
             Some(scope) => super::internal_mcp_tools::definitions(&scope),
             None => preview_tools(),
         };
+        for tool in &mut tools {
+            tool.meta = Some(always_loaded());
+        }
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -983,6 +986,14 @@ impl ThreadMcpHandler {
             )),
         }
     }
+}
+
+/// Metadata that asks Google's CLI to offer a tool to the model from the first turn. It otherwise
+/// hides MCP tools behind a search the model has to think of.
+fn always_loaded() -> MetaObject {
+    let mut meta = JsonObject::new();
+    meta.insert("antigravity/alwaysLoad".to_string(), true.into());
+    MetaObject(meta)
 }
 
 fn preview_tools() -> Vec<Tool> {

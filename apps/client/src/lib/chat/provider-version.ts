@@ -12,7 +12,8 @@ export type ProviderVersionNotice =
 /**
  * The version notice a provider's last probe calls for, or `null` when its version runs
  * everything. A version too old for every run names the higher of the family and agent
- * minimums, so one update clears both.
+ * minimums, so one update clears both, and the probe's own command when the family's would keep
+ * the CLI on its older release line.
  *
  * @param probe The provider's last probe, or `null` when it never ran.
  * @param family The provider family, which names the update command and family minimum.
@@ -27,7 +28,7 @@ export function providerVersionNotice(
     return {
       kind: "too_old",
       minimumVersion: probe.agentMinimumVersion ?? family.minimumTestedCliVersion,
-      updateCommand: family.updateCommand,
+      updateCommand: probe.updateCommand ?? family.updateCommand,
     };
   }
   if (probe.agentMinimumVersion) {

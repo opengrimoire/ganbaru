@@ -11,7 +11,9 @@ use super::delegation;
 use super::inputs::place_delivered_reply;
 use super::instruction_files;
 use super::provider_agents::{DeviceProviders, read_device_providers};
-use super::{chat_pool, identifier_error, now_timestamp, persistence_error, u64_value};
+use super::{
+    chat_pool, identifier_error, local_participant_id, now_timestamp, persistence_error, u64_value,
+};
 use ganbaru_chat::agent_runs::{
     AttemptReason, ContextDelivery, DeliveredSource, DeliveryKind, FullPackage, LaunchSettlement,
     RunAttempt, RunLaunch,
@@ -22,6 +24,7 @@ use ganbaru_chat::coordination::revocation::PARENT_AUTHORITY_REVOKED_REASON;
 use ganbaru_chat::repository::state_writes::narrowed_sources_sql;
 use ganbaru_chat_contracts::model_recommendation::newest_model_of_line;
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_providers::account_use::owner_only_error;
 use sqlx::{Row, SqlitePool};
 
 /// Claims and runs the queued dispatch job of `assignment_id`. A dispatch that settled the
@@ -112,6 +115,8 @@ async fn claim_and_dispatch(
 /// names another device, this device releases its device-local dispatch job `claim_token` and
 /// writes nothing replicated. When the gate revoked uncovered work, the revocation is drained so
 /// the run stops; a dispatch still continues, and its launch refuses the revoked authorization.
+/// When the provider's account may not serve the person who asked, the dispatch fails with that
+/// reason, and a message for a running turn stays pending.
 async fn turn_may_start(
     app: &tauri::AppHandle,
     pool: &SqlitePool,
@@ -121,7 +126,16 @@ async fn turn_may_start(
 ) -> ChatResult<bool> {
     use super::shared_revocation::{TurnGate, shared_turn_gate};
     let now = now_timestamp()?;
-    match shared_turn_gate(pool, assignment_id.as_str(), device_id, now.as_str()).await? {
+    let providers = read_device_providers(app);
+    match shared_turn_gate(
+        pool,
+        assignment_id.as_str(),
+        device_id,
+        &providers,
+        now.as_str(),
+    )
+    .await?
+    {
         TurnGate::Proceed => Ok(true),
         TurnGate::AnotherExecutor => {
             if let Some(token) = claim_token {
@@ -141,7 +155,35 @@ async fn turn_may_start(
             super::access::drain_revocations(app, pool).await;
             Ok(claim_token.is_some())
         }
+        TurnGate::AccountRefused => {
+            let Some(token) = claim_token else {
+                return Ok(false);
+            };
+            let error = owner_only_error();
+            match settle_dispatch_error(pool, assignment_id, token, &error).await? {
+                DispatchSettlement::Failed => Err(error),
+                DispatchSettlement::Waiting => Ok(false),
+            }
+        }
     }
+}
+
+/// Whether the requester `participant_id` of some work is someone other than this person. An
+/// agent asks on behalf of the person it works for, and only this person's agents can ask here.
+async fn asked_by_another_person(pool: &SqlitePool, participant_id: &str) -> ChatResult<bool> {
+    let mut conn = pool.acquire().await.map_err(persistence_error)?;
+    if local_participant_id(&mut *conn).await? == participant_id {
+        return Ok(false);
+    }
+    let is_agent: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM chat_participants
+                       WHERE id = ? AND participant_kind = 'ai_agent')",
+    )
+    .bind(participant_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(persistence_error)?;
+    Ok(!is_agent)
 }
 
 /// The run a dispatch launched and how its launch ended.
@@ -768,6 +810,7 @@ async fn dispatch_claimed_assignment(
         model_label: model.label,
     };
     let run_id = ChatAgentRunId::new(new_id("agent-run")?).map_err(identifier_error)?;
+    let for_another_person = asked_by_another_person(pool, &requester_participant_id).await?;
     let sent = super::super::turns::send_turn(
         app,
         db_url,
@@ -775,6 +818,7 @@ async fn dispatch_claimed_assignment(
             command: request,
             origin: ganbaru_chat::agent_runs::TurnOrigin::Assignment {
                 developer_instructions,
+                for_another_person,
                 run: Box::new(ganbaru_chat::agent_runs::AgentRunBinding {
                     run_id: run_id.clone(),
                     assignment_id: assignment_id.clone(),
@@ -1306,7 +1350,7 @@ async fn fail_assignment_dispatch(
             &mut transaction,
             assignment_id,
             ganbaru_chat::agent_runs::LaunchAttempt::Claim(claim_token),
-            &error.message,
+            error,
             &now,
         )
         .await?;

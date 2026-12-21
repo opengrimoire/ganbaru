@@ -3,6 +3,7 @@
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { providerFamilyPresentation } from "$lib/chat/provider-families";
   import type { ProviderFamilyMetadataRead, ProviderInstallGuide } from "$lib/chat/contracts";
   import CommandBox from "$lib/components/ui/CommandBox.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -43,6 +44,7 @@
   const linkError = $derived(guideLinkError?.familyId === family.familyId ? guideLinkError.message : null);
 
   const cliName = $derived(family.defaultExecutableCandidates[0] || family.familyId);
+  const signInNote = $derived(providerFamilyPresentation(family.familyId)?.signInNote);
   const powerShell = $derived(guide.shell === "powershell");
   const prompt = $derived(powerShell ? "PS>" : "$");
   const needsInstall = $derived(situationNeedsInstall(situation));
@@ -140,6 +142,7 @@
               {situation.kind === "installed"
                 ? t("settings.agents.providers.install.runSignInIfNeeded")
                 : t("settings.agents.providers.install.runSignIn")}
+              {#if signInNote}{t(`settings.agents.providers.install.signInNotes.${signInNote}`)}{/if}
             </p>
             <CommandBox class="mt-2 text-[0.75rem]" command={needsInstall ? guide.signInAfterInstallCommand : guide.signInCommand} {prompt} />
           </div>

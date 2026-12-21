@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
   loadAgentAccess: vi.fn<(place: AgentAccessPlace) => Promise<AgentAccess>>(),
   listChatAgents: vi.fn<(archived: boolean) => Promise<ChatAiAgentRead[]>>(),
   readChatSettings: vi.fn<() => Promise<unknown>>(),
-  openSettings: vi.fn<(section: string) => void>(),
+  openSettings: vi.fn<(section: string, options?: { agentsSubsection?: string; onClosed?: () => void }) => void>(),
 }));
 vi.mock("$lib/api/agent-grants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/api/agent-grants")>()),
@@ -50,7 +50,7 @@ describe("AgentGrantsPanel", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     api.loadAgentAccess.mockReset().mockResolvedValue(shared);
     api.listChatAgents.mockReset().mockResolvedValue([]);
-    api.readChatSettings.mockReset().mockResolvedValue({ providerFamilies: [] });
+    api.readChatSettings.mockReset().mockResolvedValue({ providerFamilies: [], ownerOnlyFamilies: [] });
     api.openSettings.mockReset();
     target = document.createElement("div");
     document.body.append(target);
@@ -140,6 +140,41 @@ describe("AgentGrantsPanel", () => {
     await settle();
     expect(target.textContent).toContain("Agents read the project's folders but cannot change them.");
     expect(target.textContent).not.toContain("Nobody else can ask this agent yet.");
+  });
+
+  it("pauses the grants of an agent on a personal account until Settings gives it a key", async () => {
+    api.listChatAgents.mockResolvedValue([{
+      participant: { id: "agent:one", displayName: "Helper", archivedAt: null },
+      hiddenAt: null,
+      providerFamilyId: "claude",
+    } as unknown as ChatAiAgentRead]);
+    api.readChatSettings.mockResolvedValue({ providerFamilies: [], ownerOnlyFamilies: ["claude"] });
+    api.loadAgentAccess.mockResolvedValue({
+      ...shared,
+      published: [{
+        agentId: "agent:one",
+        publishedId: `agent-of:${"B".repeat(32)}:agent:one`,
+        name: "Helper",
+        hue: 1,
+        providerLabel: "Claude",
+        grants: [{ grantee: "everyone", ceiling: "read" }],
+      }],
+    });
+    mountPanel();
+    await settle();
+    expect(target.textContent).toContain("when it uses an API key from Anthropic, OpenAI, Google, xAI, or Meta.");
+    expect(target.textContent).toContain("Paused");
+    expect(target.textContent).not.toContain("Allow someone");
+    expect(target.querySelector<HTMLButtonElement>(".grant-revoke")?.disabled).toBe(false);
+
+    const link = [...target.querySelectorAll("button")].find((button) => button.textContent?.includes("Open provider settings"));
+    link?.click();
+    const options = api.openSettings.mock.calls[0]?.[1];
+    expect(options?.agentsSubsection).toBe("providers");
+    api.readChatSettings.mockResolvedValue({ providerFamilies: [], ownerOnlyFamilies: [] });
+    options?.onClosed?.();
+    await settle();
+    expect(target.textContent).not.toContain("Paused");
   });
 
   it("explains a published agent that nobody is granted yet", async () => {

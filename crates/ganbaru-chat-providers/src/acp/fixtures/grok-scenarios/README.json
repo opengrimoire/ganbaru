@@ -1,0 +1,16 @@
+{
+  "absent": [
+    {
+      "scenario": "message_steering",
+      "reason": "Grok holds a second prompt until the first one ends, so the driver declares no steering and refuses steer_turn as unsupported."
+    },
+    {
+      "scenario": "compaction",
+      "reason": "No ACP session update reports context compaction; the driver handles no such frame."
+    },
+    {
+      "scenario": "usage_limit",
+      "reason": "Grok reports what a turn used in the result of its prompt, which every scenario replays, but no rate limit frame or usage limit error was recorded."
+    }
+  ]
+}

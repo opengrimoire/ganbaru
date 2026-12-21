@@ -369,7 +369,8 @@
                       </span>
                       <span class="block text-panel-detail text-muted-foreground">{t("updates.panel.versionChange", update.currentVersion, update.latestVersion)}</span>
                     </span>
-                    {#if update.runsInApp}
+                    {#if update.runsInApp && update.updateCommand !== null}
+                      {@const command = update.updateCommand}
                       <button
                         type="button"
                         class={SETTINGS_SECONDARY_BUTTON_CLASS}
@@ -381,7 +382,7 @@
                         class={SETTINGS_SECONDARY_ICON_BUTTON_CLASS}
                         title={t("updates.panel.copyCommand")}
                         aria-label={t("updates.panel.copyCommand")}
-                        onclick={() => void copy(update.instanceId, update.updateCommand)}
+                        onclick={() => void copy(update.instanceId, command)}
                       >{#if copiedKey === update.instanceId}<Check size={13} aria-hidden="true" />{:else}<Copy size={13} aria-hidden="true" />{/if}</button>
                     {/if}
                     {#if update.changelogUrl}
@@ -396,14 +397,14 @@
                     {/if}
                   </div>
                   {#if !update.runsInApp}
-                    <p class="text-panel-detail text-muted-foreground">{t("updates.panel.managed")}</p>
+                    <p class="text-panel-detail text-muted-foreground">{t(update.updateCommand === null ? "updates.panel.registry" : "updates.panel.managed")}</p>
                   {/if}
                   {#if update.instanceId in failures}
                     <Notice
                       class="text-panel-detail"
                       tone="warning"
                       message={t("updates.panel.updateFailed")}
-                      copy={failures[update.instanceId] ?? update.updateCommand}
+                      copy={failures[update.instanceId] ?? update.updateCommand ?? undefined}
                       onDismiss={() => setFailure(update.instanceId, undefined)}
                     />
                   {/if}

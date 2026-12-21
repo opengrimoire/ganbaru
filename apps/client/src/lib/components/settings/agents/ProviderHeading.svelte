@@ -4,14 +4,23 @@
 </script>
 
 <script lang="ts">
+  import Cloud from "@lucide/svelte/icons/cloud";
   import KeyRound from "@lucide/svelte/icons/key-round";
   import Mail from "@lucide/svelte/icons/mail";
+  import Server from "@lucide/svelte/icons/server";
   import UserRound from "@lucide/svelte/icons/user-round";
   import type { Snippet } from "svelte";
-  import type { ProviderInstanceRead } from "$lib/chat/contracts";
+  import type { ProviderAuthSource, ProviderInstanceRead } from "$lib/chat/contracts";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
-  import { getLocalization } from "$lib/i18n/translator.svelte";
+  import { getLocalization, type TranslationKey } from "$lib/i18n/translator.svelte";
   import ProviderPlanLimitRings from "./ProviderPlanLimitRings.svelte";
+
+  const AUTH_SOURCE_LABELS: Readonly<Record<ProviderAuthSource, TranslationKey>> = {
+    api_key: "settings.agents.providers.authSourceApiKey",
+    account_login: "settings.agents.providers.authSourceAccountLogin",
+    cloud_project: "settings.agents.providers.authSourceCloudProject",
+    model_provider: "settings.agents.providers.authSourceModelProvider",
+  };
 
   /**
    * A provider's identity line: its avatar, name, and state dot, then the CLI it runs with the account, plan limits,
@@ -68,9 +77,7 @@
         {/if}
         {#if provider}<ProviderPlanLimitRings {provider} />{/if}
         {#if probe?.authSource}
-          {@const authSourceLabel = probe.authSource === "api_key"
-            ? t("settings.agents.providers.authSourceApiKey")
-            : t("settings.agents.providers.authSourceAccountLogin")}
+          {@const authSourceLabel = t(AUTH_SOURCE_LABELS[probe.authSource])}
           <button
             type="button"
             class="detail-icon"
@@ -80,6 +87,10 @@
           >
             {#if probe.authSource === "api_key"}
               <KeyRound size={12} strokeWidth={1.8} />
+            {:else if probe.authSource === "cloud_project"}
+              <Cloud size={12} strokeWidth={1.8} />
+            {:else if probe.authSource === "model_provider"}
+              <Server size={12} strokeWidth={1.8} />
             {:else}
               <UserRound size={12} strokeWidth={1.8} />
             {/if}

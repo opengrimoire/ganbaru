@@ -44,7 +44,7 @@ function settings(sendKey: "enter" | "mod_enter" = "enter"): ChatSettingsRead {
         notifyReviewReady: true, notifyFailures: true, announceBackgroundWork: true, notificationIncludeContent: false,
       },
     },
-    providerFamilies: [], providerInstances: [], installedExecutables: {}, credentialStoreAvailability: "available",
+    providerFamilies: [], providerInstances: [], installedExecutables: {}, ownerOnlyFamilies: [], credentialStoreAvailability: "available",
     lastSelectedThreadId: null,
   };
 }

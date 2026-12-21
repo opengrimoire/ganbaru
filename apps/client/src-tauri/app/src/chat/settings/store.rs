@@ -11,6 +11,7 @@ use crate::chat::configuration::{
 };
 use crate::chat::credentials::{CredentialStore, PlatformCredentialStore};
 use crate::chat::device_state::read_active_device_scope;
+use crate::chat::organization::read_device_providers;
 use crate::chat::settings_commands::{ChatSettingsRead, ChatSettingsState};
 use ganbaru_chat_contracts::config::{
     ChatConfiguration, ChatDeviceConfig, ChatPortableProviderConfig,
@@ -46,6 +47,7 @@ pub(crate) async fn read_settings(app: &tauri::AppHandle) -> ChatResult<ChatSett
         provider_families,
         provider_instances,
         installed_executables,
+        owner_only_families: read_device_providers(app).owner_only_families(),
         credential_store_availability: PlatformCredentialStore::default().availability(),
         last_selected_thread_id: scope.preferences.last_selected_thread_id,
     })

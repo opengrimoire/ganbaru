@@ -1,6 +1,7 @@
 //! Codex provider driver over app-server stdio.
 
 use super::capacity_retry::{CodexCapacityRetry, ensure_no_retry_in_flight};
+use super::family::{CODEX_FAMILY, codex_capability_kinds};
 use super::home::*;
 use super::normalizer::{CodexEventNormalizer, CodexRateLimits, CodexRouteState};
 use super::organizational::*;
@@ -8,6 +9,7 @@ use super::protocol::*;
 use super::session::*;
 use super::transport::{CodexRpcConnection, CodexRpcFailure};
 use super::turn_route::{TurnRoute, TurnRouteEvent};
+use crate::account_use::require_turn_serves_others;
 use crate::events::{
     CanonicalEvent, ContentDeltaEvent, ItemLifecycleEvent, NotificationEvent, RateLimitStatusEvent,
     SessionConfiguredEvent, SessionExitedEvent, SessionStartedEvent, TurnCompletedEvent,
@@ -17,7 +19,7 @@ use crate::live_session::LiveSessionLifecycle;
 use crate::models::*;
 use crate::process::{ProviderProcessConfig, spawn_provider_process};
 use crate::{DriverFuture, DriverOperationContext, ProviderDriver, ProviderEventSink};
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -31,6 +33,7 @@ use tokio::task::JoinHandle;
 
 mod commands;
 mod discovery;
+use discovery::read_account;
 mod mcp_reload;
 mod rollback;
 mod sandbox_gate;
@@ -152,30 +155,6 @@ impl CodexProviderDriver {
         self.configuration.internal_mcp = endpoint;
     }
 
-    pub fn metadata_read() -> ProviderFamilyMetadataRead {
-        ProviderFamilyMetadataRead {
-            family_id: ProviderFamilyId::new("codex")
-                .expect("static OpenAI family ID must be valid"),
-            display_name: crate::registry::CODEX_DISPLAY_NAME.to_string(),
-            configuration_schema_version: 1,
-            supported_platforms: vec![
-                "linux".to_string(),
-                "windows".to_string(),
-                "macos".to_string(),
-            ],
-            minimum_tested_cli_version: Some(MINIMUM_CODEX_VERSION.to_string()),
-            maximum_tested_cli_version: Some(CODEX_COMPATIBILITY.maximum_tested.to_string()),
-            update_command: Some("codex update".to_string()),
-            install_guide: crate::cli_install::install_guide("codex"),
-            default_executable_candidates: vec!["codex".to_string()],
-            implementation_status: ProviderImplementationStatus::Available,
-            maturity: ProviderMaturity::Stable,
-            protocol_name: "codex-app-server".to_string(),
-            potential_capabilities: codex_capability_kinds(),
-            unavailable_reason: None,
-        }
-    }
-
     fn live_mut(&mut self, session_id: &ProviderSessionId) -> ChatResult<&mut CodexLiveSession> {
         let live = self.live.as_mut().ok_or_else(|| {
             ChatError::new(
@@ -200,7 +179,7 @@ impl CodexProviderDriver {
 
 impl ProviderDriver for CodexProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        Self::metadata_read()
+        CODEX_FAMILY.metadata()
     }
 
     fn project_configuration_restriction(&self) -> ProjectConfigurationRestriction {
@@ -495,7 +474,7 @@ impl ProviderDriver for CodexProviderDriver {
                     self.cached_models = Some(ProviderModelCatalog {
                         instance_id: self.configuration.instance_id.clone(),
                         recommended_model_id: recommended_model_id(
-                            NativeCompany::OpenAi,
+                            CODEX_FAMILY.native_company,
                             &snapshot.models,
                         ),
                         models: snapshot.models,
@@ -508,7 +487,7 @@ impl ProviderDriver for CodexProviderDriver {
                         state,
                         version: parse_user_agent_version(&snapshot.initialize.user_agent),
                         negotiated_protocol_version: Some("2".to_string()),
-                        auth_source: None,
+                        auth_source: snapshot.account.auth_source(),
                         account_plan: snapshot
                             .account
                             .account
@@ -522,6 +501,7 @@ impl ProviderDriver for CodexProviderDriver {
                             .then(|| "OpenAI requires authentication".to_string()),
                         version_admission,
                         agent_minimum_version: None,
+                        update_command: None,
                         usage_limits: snapshot.usage_limits,
                     })
                 }
@@ -542,6 +522,7 @@ impl ProviderDriver for CodexProviderDriver {
                         detail: Some(probe_detail(error.code).to_string()),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: None,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }
@@ -564,7 +545,10 @@ impl ProviderDriver for CodexProviderDriver {
             }
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
-                recommended_model_id: recommended_model_id(NativeCompany::OpenAi, &snapshot.models),
+                recommended_model_id: recommended_model_id(
+                    CODEX_FAMILY.native_company,
+                    &snapshot.models,
+                ),
                 models: snapshot.models,
                 source: ModelCatalogSource::Provider,
                 discovered_at: now_utc()?,
@@ -637,11 +621,17 @@ impl ProviderDriver for CodexProviderDriver {
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
         Box::pin(async move {
             let endpoint = self.configuration.internal_mcp.clone();
+            let configuration = self.configuration.clone();
             let live = self.live_mut(&request.session_id)?;
             // Refuse before any preparatory request; the check under the turn route lock below
             // stays authoritative.
             ensure_no_retry_in_flight(&*live.route.lock().map_err(|_| driver_state_error())?)?;
             let client = live.connection.client();
+            if request.for_another_person {
+                // The account can change while the server runs, so its last status is no proof.
+                let account = read_account(&client, context).await?;
+                require_turn_serves_others(&configuration, account.auth_source(), None)?;
+            }
             let command = if live.organizational.is_some() {
                 None
             } else {
@@ -1015,30 +1005,6 @@ impl ProviderDriver for CodexProviderDriver {
             Ok(operation_receipt(context, "OpenAI session stopped"))
         })
     }
-}
-
-fn codex_capability_kinds() -> Vec<ProviderCapability> {
-    vec![
-        ProviderCapability::NativeResume,
-        ProviderCapability::NativeRollback,
-        ProviderCapability::NativePlan,
-        ProviderCapability::Steering,
-        ProviderCapability::DynamicModelChange,
-        ProviderCapability::Images,
-        ProviderCapability::FileReferences,
-        ProviderCapability::Skills,
-        ProviderCapability::SlashCommands,
-        ProviderCapability::Approvals,
-        ProviderCapability::StructuredQuestions,
-        ProviderCapability::ReasoningSummaries,
-        ProviderCapability::StructuredPlans,
-        ProviderCapability::ContextUsage,
-        ProviderCapability::McpStatus,
-        ProviderCapability::AccountStatus,
-        ProviderCapability::RateLimitStatus,
-        ProviderCapability::ProviderDiffs,
-        ProviderCapability::TaskActivity,
-    ]
 }
 
 fn codex_capabilities() -> ProviderCapabilities {

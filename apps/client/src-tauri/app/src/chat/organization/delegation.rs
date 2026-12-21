@@ -13,6 +13,7 @@ use super::common::{
     chat_writers, reply_thread_id, serialization_error, stored_value_error, this_device_id,
     validate_message_request, wire_folder_capability,
 };
+use super::unattended_starts::{UnattendedStartRule, agent_may_start_unattended};
 use super::workflow::{
     ChatWriters, CommunicationMessageWrite, DelegationWrite, MessageAuthor, NewAssignment,
     PostingDevice, create_assignment, insert_communication_message,
@@ -27,6 +28,7 @@ use ganbaru_chat::ids::{
 };
 use ganbaru_chat::repository::state_writes::narrowed_sources_sql;
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_providers::allows_unattended_starts;
 use serde_json::{Value, json};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::collections::BTreeMap;
@@ -81,7 +83,15 @@ pub(crate) async fn delegate_assignment(
 ) -> ChatResult<Result<DelegatedChild, DelegationRefusal>> {
     let device_id = this_device_id(app)?;
     let writers = chat_writers(app, pool).await?;
-    let created = match persist_delegation(pool, &device_id, &writers, request).await? {
+    let created = match persist_delegation(
+        pool,
+        &device_id,
+        &writers,
+        request,
+        allows_unattended_starts,
+    )
+    .await?
+    {
         Ok(created) => created,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -101,12 +111,13 @@ pub(super) struct CreatedChild {
 }
 
 /// Writes the child of `request` on the device `device_id`, as [`delegate_assignment`]
-/// describes, without starting it.
+/// describes, without starting it. `rule` names the families a delegation may start.
 pub(super) async fn persist_delegation(
     pool: &SqlitePool,
     device_id: &str,
     writers: &ChatWriters,
     request: DelegationRequest<'_>,
+    rule: UnattendedStartRule,
 ) -> ChatResult<Result<CreatedChild, DelegationRefusal>> {
     let ceiling = folder_ceiling_json(request.folders)?;
     let parts = [
@@ -169,6 +180,9 @@ pub(super) async fn persist_delegation(
         Ok(()) => {}
         Err(error) if error.code == ChatErrorCode::Persistence => return Err(error),
         Err(_) => return Ok(Err(DelegationRefusal::TargetUnavailable)),
+    }
+    if !agent_may_start_unattended(&mut transaction, request.agent_id, rule).await? {
+        return Ok(Err(DelegationRefusal::UnattendedStart));
     }
     let open_children: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM chat_work_assignments

@@ -75,7 +75,7 @@
   let load = $state.raw<LoadState>({ phase: "loading" });
   let mutation = $state.raw<Mutation>({ phase: "idle" });
   let request = 0;
-  /** This device's agents, read once per mount; a collaboration change does not alter them. */
+  /** This device's agents, read once per mount and again after Settings closes; a collaboration change does not alter them. */
   let localAgents: LocalAgentChoice[] | null = null;
   /** Whether a read of the shown place has settled once, so a retry shows its progress even where the first read stays quiet. */
   let settled = $state(false);
@@ -93,27 +93,34 @@
     return right.kind === "scope" && left.scope.kind === right.scope.kind && left.scope.rootKey === right.scope.rootKey;
   }
 
-  /** Provider family names by id, best effort: an agent of an unnamed family shows its family id. */
-  async function readFamilyNames(): Promise<Map<string, string>> {
+  /**
+   * Provider family names by id and the families whose account works only for this person, best effort: an agent of an
+   * unnamed family shows its family id, and without settings the panel claims nothing about an account.
+   */
+  async function readFamilies(): Promise<{ names: ReadonlyMap<string, string>; ownerOnly: ReadonlySet<string> }> {
     try {
       const settings = await readChatSettings();
-      return new Map(settings.providerFamilies.map((family) => [family.familyId, family.displayName]));
+      return {
+        names: new Map(settings.providerFamilies.map((family) => [family.familyId, family.displayName])),
+        ownerOnly: new Set(settings.ownerOnlyFamilies),
+      };
     } catch (cause: unknown) {
-      console.error("Read provider family names failed", cause);
-      return new Map();
+      console.error("Read provider families failed", cause);
+      return { names: new Map(), ownerOnly: new Set() };
     }
   }
 
   /** This device's agents that can be published: not archived and not removed from Settings. */
   async function readLocalAgents(): Promise<LocalAgentChoice[]> {
     if (localAgents !== null) return localAgents;
-    const [agents, families] = await Promise.all([listChatAgents(false), readFamilyNames()]);
+    const [agents, families] = await Promise.all([listChatAgents(false), readFamilies()]);
     localAgents = agents
       .filter((agent) => agent.participant.archivedAt === null && agent.hiddenAt === null)
       .map((agent) => ({
         agentId: agent.participant.id,
         name: agent.participant.displayName,
-        providerLabel: families.get(agent.providerFamilyId) ?? agent.providerFamilyId,
+        providerLabel: families.names.get(agent.providerFamilyId) ?? agent.providerFamilyId,
+        ownerOnly: families.ownerOnly.has(agent.providerFamilyId),
       }));
     return localAgents;
   }
@@ -193,6 +200,19 @@
     launcher.open("agents");
   }
 
+  /** Opens the providers of this device, and reads their accounts again once Settings closes. */
+  function openProviderSettings(): void {
+    onBeforeOpenSettings?.();
+    launcher.open("agents", {
+      agentsSubsection: "providers",
+      onClosed: () => {
+        if (disposed) return;
+        localAgents = null;
+        void read(place);
+      },
+    });
+  }
+
   function entryName(entry: AgentGrantEntry): string {
     if (entry.everyone) return t("collaboration.agentGrants.everyone");
     return entry.name ?? t("collaboration.share.unknownPerson");
@@ -203,8 +223,10 @@
     return candidate.name ?? t("collaboration.share.unknownPerson");
   }
 
-  function entryStanding(entry: AgentGrantEntry): string | null {
-    if (entry.status === null || entry.status === "active") return null;
+  function entryStanding(agent: AgentGrantsAgent, entry: AgentGrantEntry): string | null {
+    if (entry.status === null || entry.status === "active") {
+      return agent.ownerOnly ? t("collaboration.agentGrants.paused") : null;
+    }
     return t(`collaboration.agentGrants.standing.${entry.status}`);
   }
 
@@ -278,7 +300,12 @@
             <span class="grants-detail shrink-0">{agent.providerLabel}</span>
           </div>
           {/if}
-          {#if agent.grants.length === 0}
+          {#if agent.ownerOnly}
+            <p class="grants-detail">
+              <span>{t("collaboration.agentGrants.ownerOnly")}</span>
+              <button type="button" class="grants-link" onclick={openProviderSettings}>{t("collaboration.agentGrants.openProviderSettings")}</button>
+            </p>
+          {:else if agent.grants.length === 0}
             <p class="grants-detail">{t("collaboration.agentGrants.notOffered")}</p>
           {/if}
           {#if agent.grants.length > 0}
@@ -286,7 +313,7 @@
               {#each agent.grants as entry (entry.key)}
                 {@const at = `${agent.agentId}:${entry.key}`}
                 {@const name = entryName(entry)}
-                {@const standing = entryStanding(entry)}
+                {@const standing = entryStanding(agent, entry)}
                 <li class="grid gap-1">
                   <div class="grant-row">
                     {#if entry.everyone}
@@ -307,7 +334,7 @@
                       value={entry.ceiling}
                       options={ceilingOptions}
                       ariaLabel={t("collaboration.agentGrants.ceilingLabel", name, agent.name)}
-                      disabled={!entry.editable || mutation.phase === "running"}
+                      disabled={!entry.editable || agent.ownerOnly || mutation.phase === "running"}
                       onChange={(value) => { const ceiling = readCeiling(value); if (ceiling !== null) setCeiling(spaceId, agent, entry, ceiling); }}
                     />
                     <button

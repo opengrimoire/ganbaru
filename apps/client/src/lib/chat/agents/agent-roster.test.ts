@@ -57,7 +57,7 @@ describe("listedCatalogModels", () => {
   it("leaves out the aliases a line agent already runs, ignoring case", () => {
     const models = [{ id: "opus" }, { id: "Sonnet" }, { id: "claude-opus-5-5" }, { id: "sol" }];
     expect(listedCatalogModels("claude", models).map((model) => model.id)).toEqual(["claude-opus-5-5", "sol"]);
-    expect(listedCatalogModels("cursor", models)).toEqual(models);
+    expect(listedCatalogModels("grok", models)).toEqual(models);
   });
 });
 

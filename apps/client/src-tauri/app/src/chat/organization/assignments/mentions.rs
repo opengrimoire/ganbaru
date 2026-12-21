@@ -8,11 +8,17 @@
 //! before then starts nothing, and again before every provider turn.
 
 use super::super::common::work_assignment_id;
-use super::super::remote_requests::{Requester, local_agent_of_published, message_requester};
+use super::super::provider_agents::agent_refuses_other_people;
+use super::super::remote_requests::{
+    GrantedRequest, Requester, local_agent_of_published, message_requester, require_granted_request,
+};
 use super::super::workflow::{NewAssignment, PostingDevice, create_assignment};
 use super::super::{identifier_error, local_participant_id, now_timestamp, persistence_error};
 use crate::chat::space_guard::{ConversationHome, conversation_home_on};
+use ganbaru_chat::agent_runs::{insert_owner_only_reply, owner_only_reply_exists};
+use ganbaru_chat::coordination::agent_settings::read_channel_agent_settings;
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_providers::account_use::owner_only_error;
 use ganbaru_contacts::PersonPublicKey;
 use ganbaru_sync_contracts::SpaceId;
 use sqlx::{Row, SqliteConnection, SqlitePool};
@@ -29,7 +35,8 @@ struct MentionedWork {
 /// executes it, returning the assignment to dispatch. A mention of another person's agent, one
 /// this person wrote, one whose author holds no live grant, and one in a thread whose work is
 /// still open start nothing: a reply in such a thread reaches the open work only when this
-/// person writes it.
+/// person writes it. When only the account behind the agent stands in the way, the agent tells
+/// the requester once that only its owner can prompt it.
 pub(super) async fn start_granted_mention(
     pool: &SqlitePool,
     reference_id: &str,
@@ -50,11 +57,11 @@ pub(super) async fn start_granted_mention(
     else {
         return Ok(None);
     };
-    let requester =
-        message_requester(&mut transaction, space, work.message_item_id.as_str(), &own).await;
-    if !matches!(requester, Ok(Requester::Remote { .. })) {
+    let Ok(Requester::Remote { person_id }) =
+        message_requester(&mut transaction, space, work.message_item_id.as_str(), &own).await
+    else {
         return Ok(None);
-    }
+    };
     let assignment_id = work_assignment_id(&work.message_item_id, &agent_id, None)?;
     if thread_has_open_work(&mut transaction, &work.reply_thread_id, &assignment_id).await? {
         return Ok(None);
@@ -62,10 +69,37 @@ pub(super) async fn start_granted_mention(
     let Some(executor) = mention_executor(&mut transaction, space, &own).await? else {
         return Ok(None);
     };
-    if executor != device.id || !provider_ready(&mut transaction, &agent_id, device).await? {
+    if executor != device.id
+        || !device.runs_new_work()
+        || owner_only_reply_exists(&mut transaction, &work.message_item_id, &agent_id).await?
+    {
         return Ok(None);
     }
     let now = now_timestamp()?;
+    if agent_refuses_other_people(
+        &mut transaction,
+        agent_id.as_str(),
+        device.chat_writers.providers(),
+    )
+    .await?
+    {
+        if is_granted(&mut transaction, space, &own, &agent_id, &person_id, &work).await? {
+            insert_owner_only_reply(
+                &mut transaction,
+                &work.reply_thread_id,
+                &work.message_item_id,
+                &agent_id,
+                &owner_only_error().message,
+                &now,
+            )
+            .await?;
+            transaction.commit().await.map_err(persistence_error)?;
+        }
+        return Ok(None);
+    }
+    if !provider_ready(&mut transaction, &agent_id, device).await? {
+        return Ok(None);
+    }
     // A request another person makes never follows earlier work: it settles no reviewed work of
     // this person, resumes no session, and its id is the same on every device.
     let created = create_assignment(
@@ -92,6 +126,33 @@ pub(super) async fn start_granted_mention(
         // The freeze refuses work whose grant, membership, or channel access no longer holds,
         // and the rollback leaves no assignment behind.
         Err(error) if error.code == ChatErrorCode::Permission => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether a live grant lets `requester` ask `agent_id` for the work of `work`.
+async fn is_granted(
+    conn: &mut SqliteConnection,
+    space: SpaceId,
+    own_person_id: &str,
+    agent_id: &ChatParticipantId,
+    requester: &str,
+    work: &MentionedWork,
+) -> ChatResult<bool> {
+    let channel = read_channel_agent_settings(conn, &work.conversation_id)
+        .await?
+        .effective
+        .access;
+    let request = GrantedRequest {
+        space,
+        own_person_id,
+        agent_id: agent_id.as_str(),
+        requester,
+        channel,
+    };
+    match require_granted_request(conn, request).await {
+        Ok(_) => Ok(true),
+        Err(error) if error.code == ChatErrorCode::Permission => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -195,15 +256,12 @@ pub(super) async fn mention_executor(
     }))
 }
 
-/// Whether this device runs new work and the provider of `agent_id` is ready here.
+/// Whether the provider of `agent_id` is ready here.
 async fn provider_ready(
     conn: &mut SqliteConnection,
     agent_id: &ChatParticipantId,
     device: PostingDevice<'_>,
 ) -> ChatResult<bool> {
-    if !device.runs_new_work() {
-        return Ok(false);
-    }
     let family: Option<String> =
         sqlx::query_scalar("SELECT provider_family_id FROM chat_agents WHERE participant_id = ?")
             .bind(agent_id.as_str())

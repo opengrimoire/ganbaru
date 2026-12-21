@@ -131,21 +131,6 @@ fn the_generic_acp_family_is_listed_and_creates_its_driver() {
     );
     assert!(listed.default_executable_candidates.is_empty());
     assert_eq!(listed.minimum_tested_cli_version, None);
-    let definition = PROVIDER_METADATA
-        .iter()
-        .find(|metadata| metadata.family_id == "acp")
-        .unwrap();
-    assert_eq!(
-        listed.potential_capabilities.len(),
-        definition.potential_capabilities.len()
-    );
-    for capability in definition.potential_capabilities {
-        assert!(
-            listed.potential_capabilities.contains(capability),
-            "{capability:?}"
-        );
-    }
-
     let configuration: ProviderInstanceConfig = serde_json::from_value(serde_json::json!({
         "schemaVersion": 1,
         "instanceId": "acp-instance-1",
@@ -163,8 +148,8 @@ fn the_generic_acp_family_is_listed_and_creates_its_driver() {
     let driver = registry.create_driver(configuration.clone()).unwrap();
     assert_eq!(driver.metadata().family_id, family);
 
-    let mut cursor = configuration;
-    cursor.family_id = ProviderFamilyId::new("cursor").unwrap();
-    let error = registry.create_driver(cursor).err().unwrap();
+    let mut grok = configuration;
+    grok.family_id = ProviderFamilyId::new("grok").unwrap();
+    let error = registry.create_driver(grok).err().unwrap();
     assert_eq!(error.field.as_deref(), Some("providerConfig.authMethod"));
 }

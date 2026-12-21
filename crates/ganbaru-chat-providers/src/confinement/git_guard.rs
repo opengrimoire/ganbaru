@@ -2,26 +2,25 @@
 //!
 //! A confined command writes the working folder, and the Git directory inside it, because Git
 //! itself must update refs, objects, and the index. A command could also plant a hook or a
-//! command-bearing configuration key that a later unconfined Git process would run, and a
-//! agent that writes files could plant a Cursor MCP server, hook, or command allowlist that a
-//! later unconfined Cursor run would start. The guard records a digest of that command-bearing
-//! metadata when the session starts and compares it after every confined command and file
-//! write. A change is detected, never reverted: the
-//! session ends with an error and the folder runs no further confined commands in it.
+//! command-bearing configuration key that a later unconfined Git process would run, or an MCP
+//! server, hook, or command allowlist in `.cursor` that a later unconfined agent would start.
+//! The guard records a digest of that command-bearing metadata when the session starts and
+//! compares it after every confined command and file write. A change is detected, never
+//! reverted: the session ends with an error and the folder runs no further confined commands
+//! in it.
 
 use crate::models::*;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::Mutex;
-use tokio::sync::Notify;
 
 /// Name of the Git directory or gitfile at the root of a working folder.
 const GIT_METADATA_NAME: &str = ".git";
-/// Name of the Cursor project configuration folder at the root of a working folder.
+/// Name of the project configuration folder that the Grok CLI and Cursor read, at the root of a
+/// working folder.
 const CURSOR_METADATA_NAME: &str = ".cursor";
-/// Cursor project configuration entries that can name a command: MCP servers, hooks, the
-/// command allowlist, and rules that steer an unconfined Cursor run.
+/// Entries of that folder that can name a command: MCP servers, hooks, the
+/// command allowlist, and rules that steer an unconfined run.
 const CURSOR_COMMAND_BEARING: &[&str] = &["cli.json", "hooks.json", "mcp.json", "rules"];
 /// Git directory files whose content can name a command or redirect Git to other metadata.
 const COMMAND_BEARING_FILES: &[&str] = &["config", "config.worktree", "commondir", "gitdir"];
@@ -48,7 +47,6 @@ const MAX_DEPTH: usize = 16;
 pub(crate) struct GitMetadataGuard {
     workspace: PathBuf,
     state: Mutex<GuardState>,
-    tripped: Arc<Notify>,
 }
 
 enum GuardState {
@@ -66,7 +64,6 @@ impl GitMetadataGuard {
         Ok(Self {
             workspace: workspace.to_path_buf(),
             state: Mutex::new(GuardState::Watching(digest)),
-            tripped: Arc::new(Notify::new()),
         })
     }
 
@@ -84,15 +81,9 @@ impl GitMetadataGuard {
             _ => {
                 *state = GuardState::Tripped;
                 drop(state);
-                self.tripped.notify_one();
                 Err(changed_error())
             }
         }
-    }
-
-    /// Signaled once when the guard trips, so the session router can end the session.
-    pub(crate) fn tripped(&self) -> Arc<Notify> {
-        Arc::clone(&self.tripped)
     }
 }
 
@@ -109,11 +100,11 @@ fn is_git_directory(path: &Path) -> bool {
 pub(crate) const GIT_METADATA_CHANGED_CODE: &str = "acp_git_metadata_changed";
 
 /// The error a session ends with after its confined commands changed Git metadata.
-pub(crate) fn changed_error() -> ChatError {
+fn changed_error() -> ChatError {
     ChatError::new(
         ChatErrorCode::Permission,
         "acp_git_metadata_changed: a confined agent changed the Git hooks or configuration, \
-         or the Cursor configuration, of this folder, so Ganbaru stopped the session and runs \
+         or the agent configuration, of this folder, so Ganbaru stopped the session and runs \
          no more commands in it",
         false,
     )
@@ -498,22 +489,18 @@ mod tests {
         assert_eq!(git_metadata_digest(&workspace).unwrap(), folder);
     }
 
-    #[tokio::test]
-    async fn a_tripped_guard_stays_tripped_and_signals_once() {
+    #[test]
+    fn a_tripped_guard_stays_tripped() {
         let workspace = repository();
         let guard = GitMetadataGuard::watch(&workspace).unwrap();
         guard.verify().unwrap();
         let hook = workspace.join(".git/hooks/pre-commit");
         fs::write(&hook, "run").unwrap();
-        let tripped = guard.tripped();
         assert_eq!(guard.verify().unwrap_err().code, ChatErrorCode::Permission);
         fs::remove_file(&hook).unwrap();
         assert!(
             guard.verify().is_err(),
             "a reverted change keeps the guard tripped"
         );
-        tokio::time::timeout(std::time::Duration::from_secs(1), tripped.notified())
-            .await
-            .expect("the trip is signaled");
     }
 }

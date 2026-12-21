@@ -147,6 +147,13 @@ fn provider_skill_home(configuration: &ProviderInstanceConfig) -> Option<PathBuf
                 return Some(home.join("opencode"));
             }
         }
+        "pi" => {
+            if let Some(home) =
+                std::env::var_os("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty())
+            {
+                return Some(PathBuf::from(home));
+            }
+        }
         _ => return None,
     }
     #[cfg(windows)]
@@ -161,6 +168,7 @@ fn provider_skill_home(configuration: &ProviderInstanceConfig) -> Option<PathBuf
             "codex" => home.join(".codex"),
             "claude" => home.join(".claude"),
             "opencode" => home.join(".config").join("opencode"),
+            "pi" => home.join(".pi").join("agent"),
             _ => home,
         })
 }
@@ -239,8 +247,15 @@ fn read_workspace_command_entries(
 ) -> Vec<ChatPromptCatalogEntry> {
     let relative_roots: &[(&str, bool)] = match family {
         "claude" => &[(".claude/commands", true)],
-        "cursor" => &[(".cursor/commands", false)],
+        // Grok reads these folders in this order and not the folders inside them.
+        "grok" => &[
+            (".grok/commands", false),
+            (".agents/commands", false),
+            (".claude/commands", false),
+            (".cursor/commands", false),
+        ],
         "opencode" => &[(".opencode/commands", false), (".opencode/command", false)],
+        "pi" => &[(".pi/prompts", false)],
         _ => &[],
     };
     let mut entries = Vec::new();
@@ -272,6 +287,7 @@ fn read_user_command_entries(
     let roots: &[(&str, bool)] = match family {
         "claude" => &[("commands", true)],
         "opencode" => &[("commands", false), ("command", false)],
+        "pi" => &[("prompts", false)],
         _ => &[],
     };
     let mut entries = Vec::new();
@@ -502,7 +518,7 @@ mod tests {
         std::os::unix::fs::symlink("../shared-commands", workspace.join(".opencode/commands"))
             .unwrap();
 
-        assert!(read_workspace_command_entries(&workspace, "cursor", false).is_empty());
+        assert!(read_workspace_command_entries(&workspace, "grok", false).is_empty());
         let linked_inside = read_workspace_command_entries(&workspace, "opencode", false);
         assert_eq!(linked_inside.len(), 1);
         assert_eq!(linked_inside[0].value, "/shared");

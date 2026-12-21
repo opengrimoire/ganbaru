@@ -3,9 +3,10 @@
 //!
 //! Each family's newest release comes from the source its own updater reads: the Claude
 //! release channel files, the npm registry for Codex and OpenCode, and Grok's own
-//! `update --check`. Cursor updates itself, so it has no check. A release at or above the
-//! family's compatibility ceiling is never offered, because Ganbaru would refuse it.
+//! `update --check`. A release at or above the family's compatibility ceiling is never
+//! offered, because Ganbaru would refuse it.
 
+use crate::family::provider_family;
 use crate::models::{
     ChatError, ChatErrorCode, ChatResult, ProviderInstanceId, ProviderUpdateRead,
     ProviderUpdateRunRead,
@@ -34,7 +35,7 @@ const MAX_CLAUDE_SETTINGS_BYTES: u64 = 1024 * 1024;
 
 /// Where a family publishes the version its updater would install.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReleaseSource {
+pub(crate) enum ReleaseSource {
     /// Claude's channel file, chosen by `autoUpdatesChannel` in the user settings.
     ClaudeChannel,
     /// The `latest` tag of an npm package.
@@ -43,24 +44,36 @@ enum ReleaseSource {
     GrokSelfCheck,
 }
 
+/// How a family updates its CLI.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CliUpdates {
+    /// The CLI's own update command.
+    pub command: &'static str,
+    pub pin: VersionPin,
+    /// The command that brings a version of an older release line into the supported range, for a
+    /// CLI whose `command` stays on its own line; `None` for a version `command` updates.
+    pub older_line: Option<fn(&str) -> Option<&'static str>>,
+    /// Where the newest release is read; `None` for a CLI that updates itself.
+    pub releases: Option<ReleaseSource>,
+}
+
+/// How an update command names the version to install.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum VersionPin {
+    /// It takes none and installs the newest.
+    None,
+    /// As its last argument.
+    Positional,
+    /// As `--version <version>`.
+    VersionOption,
+}
+
 fn release_source(family_id: &str) -> Option<ReleaseSource> {
-    match family_id {
-        "claude" => Some(ReleaseSource::ClaudeChannel),
-        "codex" => Some(ReleaseSource::Npm("@openai%2Fcodex")),
-        "opencode" => Some(ReleaseSource::Npm("opencode-ai")),
-        "grok" => Some(ReleaseSource::GrokSelfCheck),
-        _ => None,
-    }
+    provider_family(family_id)?.updates?.releases
 }
 
 fn compatibility(family_id: &str) -> Option<&'static ProviderCompatibilityRange> {
-    match family_id {
-        "claude" => Some(&crate::claude::CLAUDE_COMPATIBILITY),
-        "codex" => Some(&crate::codex::CODEX_COMPATIBILITY),
-        "opencode" => Some(&crate::opencode::OPENCODE_COMPATIBILITY),
-        "grok" => Some(&crate::cursor::GROK_COMPATIBILITY),
-        _ => None,
-    }
+    provider_family(family_id)?.compatibility()
 }
 
 /// Newest versions already read during one round of checks, so several instances of a
@@ -168,7 +181,11 @@ impl UpdateCheck {
             instance_id: self.instance_id,
             current_version: self.current_version,
             latest_version: latest.clone(),
-            update_command: pinned_update_command(&self.family_id, &self.update_command, &latest),
+            update_command: Some(pinned_update_command(
+                &self.family_id,
+                &self.update_command,
+                &latest,
+            )),
             runs_in_app: self.runs_in_app,
             changelog_url: crate::cli_changelog::changelog_url(&self.family_id, &latest),
         }))
@@ -248,10 +265,15 @@ fn pinned_update_arguments(
     mut arguments: Vec<String>,
     target: &str,
 ) -> Vec<String> {
-    match family_id {
-        "opencode" => arguments.push(target.to_string()),
-        "grok" => arguments.extend(["--version".to_string(), target.to_string()]),
-        _ => {}
+    let pin = provider_family(family_id)
+        .and_then(|family| family.updates)
+        .map_or(VersionPin::None, |updates| updates.pin);
+    match pin {
+        VersionPin::Positional => arguments.push(target.to_string()),
+        VersionPin::VersionOption => {
+            arguments.extend(["--version".to_string(), target.to_string()])
+        }
+        VersionPin::None => {}
     }
     arguments
 }

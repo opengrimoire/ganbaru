@@ -50,6 +50,8 @@ export interface ChatSettingsRead {
    * does not search for it.
    */
   installedExecutables: Readonly<Record<string, readonly string[]>>;
+  /** The families enabled on this device whose account works only for this person, such as a subscription. */
+  ownerOnlyFamilies: readonly string[];
   credentialStoreAvailability: CredentialStoreAvailability;
   lastSelectedThreadId: ChatThreadId | null;
 }
@@ -139,7 +141,6 @@ export interface ProviderFileSave {
 }
 
 export const PROVIDER_FILE_NOTE_KINDS = [
-  "cursor_user_rules",
   "grok_private_home",
   "grok_rules",
   "grok_other_home_instructions",

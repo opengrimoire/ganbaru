@@ -18,7 +18,7 @@ When each agent carries its own role, instructions, model, and approval mode, no
 
 ## Agents
 
-Agents appear the first time any device detects a supported provider (Anthropic, OpenAI, xAI, Cursor, OpenCode). Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
+Agents appear the first time any device detects Anthropic, OpenAI, Google, xAI, or OpenCode, or a person sets up GitHub, Kiro, Meta, or Pi there. Nothing is seeded, and a provider has no agent of its own, because people tag a model, not a company. Agent records sync with the vault. Detection creates these agents:
 
 - One line agent per model line, such as Claude's `@Opus` or Codex's `@Luna`. A line agent always runs the newest model of its line on the executing device. Line agents start on.
 - `@Mythos`, once a Claude account's catalog offers it.
@@ -71,6 +71,8 @@ Under Ask before commands and Work on their own, editing files inside the projec
 
 Work on their own is available only on a device that can confine commands, through the provider's own sandbox or Ganbaru's sandbox. Elsewhere the option shows as disabled with the reason, and a channel that inherits it works as Ask before commands.
 
+Google, xAI, GitHub, Kiro, Meta, and Pi agents work as Talk only at every level, because nothing can confine them to a folder ([Chat security](../../data/security/chat.md#conversation-only-agents)).
+
 ### Web access
 
 Agent commands have no network access under confinement.
@@ -78,7 +80,7 @@ Agent commands have no network access under confinement.
 - Claude and Codex agents, and OpenCode agents where OpenCode offers web search, search the web at every level, Talk only included, without asking. A search runs on the provider service and only returns results.
 - Claude and OpenCode agents can also open a web page. The fetch runs from this device and can reach its local network, so each fetch asks a person, Work on their own included.
 - Codex searches use OpenAI's cached index and never open a live page.
-- Cursor and Grok agents use the web behavior of their own CLI.
+- xAI agents do not search the web or open pages.
 
 ### Remembered approvals
 
@@ -96,7 +98,7 @@ Push and don't ask again records that decision for that channel, agent, folder, 
 
 Private scratch follows the same level. Talk only and Read only offer no scratch, and the two higher levels run scratch commands as they run folder commands. Promoting scratch files into a folder needs a level that edits files.
 
-When a provider cannot honor the level, the agent works at the closest narrower level it supports, never a wider one. For example, under Ask before commands, a provider that cannot ask before commands but can keep edits inside the folder edits files without running commands. The channel lists each agent with one line that says what it actually does on this device, such as "Read only here: Cursor cannot ask before commands".
+When a provider cannot honor the level, the agent works at the closest narrower level it supports, never a wider one. For example, under Ask before commands, a provider that cannot ask before commands but can keep edits inside the folder edits files without running commands. The channel lists each agent with one line that says what it actually does on this device, and the reason when the level is narrower.
 
 A channel uses every folder of its project. A run picks its target in this order:
 

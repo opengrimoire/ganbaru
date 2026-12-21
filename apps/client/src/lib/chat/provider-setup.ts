@@ -1,6 +1,7 @@
 import type {
   ProviderFamilyId,
   ProviderFamilyMetadataRead,
+  ProviderHomeSetting,
   ProviderInstanceConfig,
   ProviderInstanceId,
   ProviderInstanceRead,
@@ -37,12 +38,6 @@ export interface ProviderSetupValidation {
 const INSTANCE_ID_PATTERN = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_ARGUMENTS = 64;
-const DEDICATED_HOME_VARIABLES: Readonly<Record<string, string>> = {
-  codex: "CODEX_HOME",
-  claude: "CLAUDE_CONFIG_DIR",
-  grok: "GROK_HOME",
-  opencode: "OPENCODE_CONFIG_DIR",
-};
 
 /**
  * Name segments that mark an environment variable as secret-like; mirrors
@@ -61,6 +56,17 @@ const SECRET_NAME_SEGMENTS: ReadonlySet<string> = new Set([
   "PAT",
   "SECRET",
   "TOKEN",
+]);
+
+/**
+ * Variables that carry a vendor account's sign-in token; mirrors
+ * `ganbaru_chat_contracts::secret_names::VENDOR_SIGN_IN_TOKEN_VARIABLES`.
+ */
+const VENDOR_SIGN_IN_TOKEN_VARIABLES: ReadonlySet<string> = new Set([
+  "ANTHROPIC_OAUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CURSOR_AUTH_TOKEN",
+  "GROK_AUTH",
 ]);
 
 /** Family identifier of the generic Agent Client Protocol integration. */
@@ -114,12 +120,19 @@ export function isSecretLikeEnvironmentName(name: string): boolean {
   return name.split("_").some((segment) => SECRET_NAME_SEGMENTS.has(segment.toUpperCase()));
 }
 
+/** Whether a variable carries a vendor account's sign-in token, which Ganbaru only inherits and never stores. */
+export function isVendorSignInTokenVariable(name: string): boolean {
+  return VENDOR_SIGN_IN_TOKEN_VARIABLES.has(name.toUpperCase());
+}
+
 /**
  * Whether a row stores a secret-like value as plaintext portable config. This only drives a
  * warning: name matching cannot tell credentials from ordinary settings, so the value stays valid.
+ * Vendor sign-in tokens are left out because validation refuses them.
  */
 export function storesPlaintextSecret(row: ProviderEnvironmentDraft): boolean {
-  return row.valueType === "text" && row.value.length > 0 && isSecretLikeEnvironmentName(row.name);
+  return row.valueType === "text" && row.value.length > 0 && isSecretLikeEnvironmentName(row.name)
+    && !isVendorSignInTokenVariable(row.name);
 }
 
 /**
@@ -154,9 +167,19 @@ export function providerInstanceIdFromLabel(label: string): string {
     .slice(0, 80);
 }
 
+/**
+ * Checks a provider form before it is saved.
+ *
+ * @param draft - The form's current values.
+ * @param existingInstanceIds - Instance IDs already in use.
+ * @param home - How the draft's family learns its sign-in folder, from its backend metadata.
+ * @param editingInstanceId - The instance the form edits, or null for a new one.
+ * @returns The error of each invalid field and whether the form can be saved.
+ */
 export function validateProviderSetup(
   draft: ProviderSetupDraft,
   existingInstanceIds: ReadonlySet<string>,
+  home: ProviderHomeSetting | null,
   editingInstanceId: string | null = null,
 ): ProviderSetupValidation {
   const fields: Record<string, string> = {};
@@ -176,7 +199,6 @@ export function validateProviderSetup(
   });
 
   const names = new Set<string>();
-  const dedicatedVariable = DEDICATED_HOME_VARIABLES[draft.familyId];
   for (const row of draft.environment) {
     if (isBlankEnvironmentRow(row)) continue;
     const field = `environment.${row.key}`;
@@ -187,16 +209,15 @@ export function validateProviderSetup(
     } else {
       names.add(row.name);
     }
-    if (
-      dedicatedVariable === row.name
-      && (draft.providerHome.trim() || draft.familyId === "codex" || draft.familyId === "claude")
-    ) {
-      fields[`${field}.name`] = `${dedicatedVariable} must be configured with the dedicated home field.`;
+    if (home !== null && home.variable === row.name && (home.reserved || draft.providerHome.trim())) {
+      fields[`${field}.name`] = `${home.variable} must be configured with the dedicated home field.`;
     }
     if (row.valueType === "text" && row.value.length === 0) {
       fields[`${field}.value`] = "Enter a value or remove this row.";
     }
-    if (row.valueType === "secret" && !row.credentialReference) {
+    if (row.valueType !== "inherit" && isVendorSignInTokenVariable(row.name)) {
+      fields[`${field}.value`] = "Ganbaru does not store account sign-in tokens. Inherit this variable instead.";
+    } else if (row.valueType === "secret" && !row.credentialReference) {
       fields[`${field}.value`] = "Store a secret value before saving.";
     }
   }
@@ -241,12 +262,6 @@ function validateProviderSpecificFields(
     fields.providerConfig = "Provider connection settings must be an object.";
     return;
   }
-  if (draft.familyId === "cursor") {
-    const endpoint = config.endpoint;
-    if (endpoint !== undefined && endpoint !== null && (typeof endpoint !== "string" || !isSafeHttpEndpoint(endpoint))) {
-      fields["providerConfig.endpoint"] = "Enter an HTTPS endpoint or a loopback HTTP endpoint.";
-    }
-  }
   if (draft.familyId === "opencode") {
     const mode = config.mode;
     if (mode !== "local" && mode !== "external") {
@@ -265,11 +280,6 @@ function validateProviderSpecificFields(
       }
     }
   }
-}
-
-function isSafeHttpEndpoint(value: string): boolean {
-  const origin = parseHttpOrigin(value);
-  return origin !== null && (origin.secure || origin.loopback);
 }
 
 function parseHttpOrigin(value: string): { secure: boolean; loopback: boolean } | null {

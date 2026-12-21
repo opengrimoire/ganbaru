@@ -1,5 +1,6 @@
 //! OpenCode implementation of the provider-neutral driver operations.
 
+use super::OPENCODE_FAMILY;
 use super::cli::{OPENCODE_COMPATIBILITY, OpenCodeVersion, agent_minimum_version};
 use super::driver::*;
 use super::permissions::{
@@ -14,12 +15,12 @@ use crate::{
     DriverFuture, DriverOperationContext, ProviderAuthoritySupport, ProviderDriver,
     ProviderEventSink,
 };
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use std::sync::Arc;
 
 impl ProviderDriver for OpenCodeProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        Self::metadata_read()
+        OPENCODE_FAMILY.metadata()
     }
 
     /// Covered paths OpenCode loads, from opencode.ai/docs (`config`, `plugins`, `skills`):
@@ -131,7 +132,7 @@ impl ProviderDriver for OpenCodeProviderDriver {
                     self.cached_models = Some(ProviderModelCatalog {
                         instance_id: self.configuration.instance_id.clone(),
                         recommended_model_id: recommended_model_id(
-                            NativeCompany::None,
+                            OPENCODE_FAMILY.native_company,
                             &snapshot.models,
                         ),
                         models: snapshot.models,
@@ -153,6 +154,7 @@ impl ProviderDriver for OpenCodeProviderDriver {
                         detail: Some(snapshot.toolchain_detail),
                         version_admission,
                         agent_minimum_version: agent_minimum,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }
@@ -176,6 +178,7 @@ impl ProviderDriver for OpenCodeProviderDriver {
                         detail: Some(probe_detail(error.code).to_string()),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: agent_minimum,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }
@@ -196,7 +199,10 @@ impl ProviderDriver for OpenCodeProviderDriver {
             self.cached_commands = snapshot.commands.clone();
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
-                recommended_model_id: recommended_model_id(NativeCompany::None, &snapshot.models),
+                recommended_model_id: recommended_model_id(
+                    OPENCODE_FAMILY.native_company,
+                    &snapshot.models,
+                ),
                 models: snapshot.models,
                 source: ModelCatalogSource::Provider,
                 discovered_at: now_utc()?,
@@ -273,6 +279,9 @@ impl ProviderDriver for OpenCodeProviderDriver {
                 Some(_) => None,
                 None => provider_command(&request, &self.cached_commands),
             };
+            if request.for_another_person {
+                self.require_key_for_another_person(&request).await?;
+            }
             let live = self.live_mut(&request.session_id)?;
             if organizational_rules.is_some() != live.organizational_rules.is_some() {
                 return Err(organizational_permission_error());

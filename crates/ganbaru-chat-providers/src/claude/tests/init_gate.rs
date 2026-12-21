@@ -131,6 +131,7 @@ fn organizational_configuration(home: &Path, organizational: bool) -> ProviderIn
         bearer_token: "test-token".to_string(),
         organizational_authority: organizational,
         pre_approved_tools: Vec::new(),
+        conditional_tools: Vec::new(),
         organizational_scope: organizational.then_some(
             crate::models::ProviderOrganizationalScope::Folder {
                 capability: crate::models::ProviderFolderCapability::Edit,
@@ -294,6 +295,7 @@ pub(super) fn turn_request(session_id: &ProviderSessionId, turn: &str) -> SendTu
         model_options: Vec::new(),
         modes: modes(SafetyMode::AskForApproval, InteractionMode::Build),
         developer_instructions: None,
+        for_another_person: false,
     }
 }
 

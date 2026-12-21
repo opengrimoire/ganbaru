@@ -1,5 +1,6 @@
 //! Claude provider command operations.
 
+use super::CLAUDE_FAMILY;
 use super::driver::*;
 use super::home::resolve_claude_home;
 use super::instructions::{ClaudeSessionInstructions, check_turn_instructions};
@@ -7,6 +8,7 @@ use super::normalizer::ClaudeRouteState;
 use super::protocol::*;
 use super::session::*;
 use super::support::*;
+use crate::account_use::{owner_only_error, require_turn_serves_others};
 use crate::events::*;
 use crate::models::*;
 use crate::registry::{admit_version, refused_version};
@@ -14,14 +16,14 @@ use crate::{
     DriverFuture, DriverOperationContext, ProviderAuthoritySupport, ProviderDriver,
     ProviderEventSink,
 };
-use ganbaru_chat_contracts::model_recommendation::{NativeCompany, recommended_model_id};
+use ganbaru_chat_contracts::model_recommendation::recommended_model_id;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::Duration;
 
 impl ProviderDriver for ClaudeProviderDriver {
     fn metadata(&self) -> ProviderFamilyMetadataRead {
-        Self::metadata_read()
+        CLAUDE_FAMILY.metadata()
     }
 
     fn project_configuration_restriction(&self) -> ProjectConfigurationRestriction {
@@ -122,11 +124,11 @@ impl ProviderDriver for ClaudeProviderDriver {
                         || self
                             .configuration
                             .environment
-                            .contains_key("ANTHROPIC_API_KEY");
+                            .contains_key(API_KEY_VARIABLE);
                     self.cached_models = Some(ProviderModelCatalog {
                         instance_id: self.configuration.instance_id.clone(),
                         recommended_model_id: recommended_model_id(
-                            NativeCompany::Anthropic,
+                            CLAUDE_FAMILY.native_company,
                             &snapshot.models,
                         ),
                         models: snapshot.models,
@@ -143,7 +145,11 @@ impl ProviderDriver for ClaudeProviderDriver {
                         },
                         version: Some(snapshot.version.to_string()),
                         negotiated_protocol_version: Some("stream-json".to_string()),
-                        auth_source: None,
+                        auth_source: snapshot
+                            .initialize
+                            .account
+                            .as_ref()
+                            .and_then(ClaudeAccount::auth_source),
                         account_plan: snapshot
                             .initialize
                             .account
@@ -165,6 +171,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                             crate::confinement::sandbox_helper().is_some(),
                         )
                         .map(|minimum| minimum.to_string()),
+                        update_command: None,
                         usage_limits: snapshot.usage_limits,
                     })
                 }
@@ -195,6 +202,7 @@ impl ProviderDriver for ClaudeProviderDriver {
                         detail: Some(probe_detail(error.code).to_string()),
                         version_admission: refusal.map(|(admission, _)| admission),
                         agent_minimum_version: agent_minimum,
+                        update_command: None,
                         usage_limits: None,
                     })
                 }
@@ -212,7 +220,7 @@ impl ProviderDriver for ClaudeProviderDriver {
             let catalog = ProviderModelCatalog {
                 instance_id: self.configuration.instance_id.clone(),
                 recommended_model_id: recommended_model_id(
-                    NativeCompany::Anthropic,
+                    CLAUDE_FAMILY.native_company,
                     &snapshot.models,
                 ),
                 models: snapshot.models,
@@ -281,6 +289,13 @@ impl ProviderDriver for ClaudeProviderDriver {
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
         Box::pin(async move {
+            if request.for_another_person {
+                let reported = self.live_mut(&request.session_id)?.auth_source;
+                if reported != Some(ProviderAuthSource::ApiKey) {
+                    return Err(owner_only_error());
+                }
+                require_turn_serves_others(&self.configuration, reported, None)?;
+            }
             let message = build_user_message(&request)?;
             let requested_effort = selected_effort(&request.model_options)?;
             let requested_fast_mode = selected_fast_mode(&request.model_options)?;

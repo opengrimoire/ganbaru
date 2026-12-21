@@ -57,6 +57,7 @@ function provider(instanceId: string, familyId: string, lastUsedAt: string | nul
       detail: null,
       versionAdmission: null,
       agentMinimumVersion: null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: "2026-11-17T11:00:00Z",
     modelCatalog: null,
@@ -82,7 +83,7 @@ describe("updates control", () => {
     const providers = [
       provider("claude-main", "claude"),
       provider("codex-main", "codex", "2026-11-17T10:00:00Z"),
-      provider("cursor-main", "cursor"),
+      provider("google-main", "google"),
     ];
     const entries = cliUpdateEntries([update("claude-main"), update("removed"), update("codex-main")], providers, NOW_MS);
     expect(entries.map((entry) => entry.provider.configuration.instanceId)).toEqual(["codex-main", "claude-main"]);
@@ -250,7 +251,7 @@ describe("cliUpdateName", () => {
 
   it("keeps a label the person wrote next to the provider", () => {
     expect(cliUpdateName("Anthropic", " Work account ")).toEqual({ product: "Anthropic", instance: "Work account" });
-    expect(cliUpdateName("Cursor", "Cursor")).toEqual({ product: "Cursor", instance: null });
+    expect(cliUpdateName("OpenCode", "OpenCode")).toEqual({ product: "OpenCode", instance: null });
     expect(cliUpdateName("OpenCode", "OpenCode local")).toEqual({ product: "OpenCode", instance: "OpenCode local" });
   });
 });

@@ -2,6 +2,7 @@
 
 mod capacity_retry;
 mod driver;
+mod family;
 mod home;
 mod normalizer;
 mod organizational;
@@ -15,7 +16,7 @@ mod turn_route;
 pub(crate) mod replay;
 
 pub use driver::CodexProviderDriver;
-pub(crate) use protocol::CODEX_COMPATIBILITY;
+pub(crate) use family::CODEX_FAMILY;
 
 #[cfg(test)]
 mod tests;

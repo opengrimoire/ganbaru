@@ -61,6 +61,7 @@ function provider(
       detail: null,
       versionAdmission: null,
       agentMinimumVersion: null,
+      updateCommand: null,
     },
     lastSuccessfulProbeAt: state === "healthy" ? "2026-11-16T11:00:00Z" : null,
     modelCatalog: null,
@@ -155,9 +156,9 @@ describe("provider readiness", () => {
 
   it("breaks readiness ties by the most recent use and leaves unused peers equal", () => {
     const recent = provider("claude", { lastUsedAt: "2026-11-16T11:00:00Z" });
-    const older = provider("cursor", { lastUsedAt: "2026-11-15T11:00:00Z" });
+    const older = provider("grok", { lastUsedAt: "2026-11-15T11:00:00Z" });
     expect(compareProviderReadiness(recent, older, NOW_MS)).toBeLessThan(0);
-    expect(compareProviderReadiness(provider("claude"), provider("cursor"), NOW_MS)).toBe(0);
+    expect(compareProviderReadiness(provider("claude"), provider("grok"), NOW_MS)).toBe(0);
     expect(compareProviderReadiness(provider("codex", { usageLimits: limited }), older, NOW_MS)).toBeGreaterThan(0);
   });
 

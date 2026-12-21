@@ -220,6 +220,7 @@ fn scheduled_send_posts_stored_attachment_values_under_derived_ids() {
             scheduled_message_id: &scheduled_message_id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
         let writers = chat_writers_of(&[SCHEDULING_DEVICE]);
         let device = PostingDevice::this_device(SCHEDULING_DEVICE, &writers);
@@ -318,6 +319,7 @@ fn scheduled_send_rejects_a_claim_that_changed() {
             scheduled_message_id: &scheduled_message_id,
             claim_token: "claim:stale",
             occurrence: None,
+            unattended: None,
         };
 
         let Err(error) = persist_post(
@@ -376,6 +378,7 @@ fn scheduled_request_mismatch_refuses_foreign_channel() {
             scheduled_message_id: &scheduled_message_id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
         let writers = chat_writers_of(&[SCHEDULING_DEVICE]);
         let device = PostingDevice::this_device(SCHEDULING_DEVICE, &writers);
@@ -434,6 +437,7 @@ fn scheduled_write_post_sends_a_matching_request() {
             scheduled_message_id: &scheduled_message_id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
         let writers = chat_writers_of(&[SCHEDULING_DEVICE]);
         let device = PostingDevice::this_device(SCHEDULING_DEVICE, &writers);
@@ -557,6 +561,7 @@ fn scheduled_request_mismatch_passes_a_row_with_its_stored_references() {
             scheduled_message_id: &scheduled_message_id,
             claim_token: "claim:a",
             occurrence: None,
+            unattended: None,
         };
 
         let refusal = refuse_mismatched_request(&pool, send, &request)
@@ -741,5 +746,141 @@ fn a_delivery_time_edited_elsewhere_moves_the_local_due_time() {
             scheduled_available_at(&pool).await,
             "2026-08-07T00:00:00.000Z"
         );
+    });
+}
+
+/// Posts the claimed scheduled mention of the review agent under `unattended`.
+async fn post_claimed_mention(
+    pool: &SqlitePool,
+    request: &PostChatMessageCommand,
+    scheduled_message_id: &ChatScheduledMessageId,
+    unattended: Option<UnattendedStartRule>,
+) -> ChatResult<()> {
+    let send = ScheduledSend {
+        scheduled_message_id,
+        claim_token: "claim:a",
+        occurrence: None,
+        unattended,
+    };
+    let writers = chat_writers_of(&["device:desk"]);
+    let device = PostingDevice::this_device("device:desk", &writers);
+    persist_post(pool, request, Some(send), device)
+        .await
+        .map(|_| ())
+}
+
+async fn assignment_count(pool: &SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM chat_work_assignments")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[test]
+fn a_timer_cannot_start_an_agent_whose_family_refuses_unattended_starts() {
+    tauri::async_runtime::block_on(async {
+        let pool = review_thread_without_assignment().await;
+        let now = UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap();
+        let (request, scheduled_message_id) = claim_scheduled_mention(&pool, &now).await;
+
+        let error = post_claimed_mention(
+            &pool,
+            &request,
+            &scheduled_message_id,
+            Some(|family| family != TEST_FAMILY),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.code, ChatErrorCode::Conflict);
+        assert_eq!(assignment_count(&pool).await, 0);
+
+        scheduling::record_failed_attempt(&pool, &scheduled_message_id, "claim:a", 1, &error)
+            .await
+            .unwrap();
+        let (failed_at, last_error): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT failed_at, last_error FROM chat_scheduled_messages WHERE id = ?",
+        )
+        .bind(scheduled_message_id.as_str())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(failed_at.is_some(), "the refused start would be retried");
+        assert_eq!(last_error.as_deref(), Some("unattended_start_refused"));
+    });
+}
+
+#[test]
+fn a_timer_starts_an_agent_whose_family_allows_unattended_starts() {
+    tauri::async_runtime::block_on(async {
+        let pool = review_thread_without_assignment().await;
+        let now = UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap();
+        let (request, scheduled_message_id) = claim_scheduled_mention(&pool, &now).await;
+
+        post_claimed_mention(
+            &pool,
+            &request,
+            &scheduled_message_id,
+            Some(|family| family == TEST_FAMILY),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(assignment_count(&pool).await, 1);
+    });
+}
+
+#[test]
+fn a_person_can_send_a_refused_scheduled_message_now() {
+    tauri::async_runtime::block_on(async {
+        let pool = review_thread_without_assignment().await;
+        let now = UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap();
+        let (request, scheduled_message_id) = claim_scheduled_mention(&pool, &now).await;
+        let error = post_claimed_mention(&pool, &request, &scheduled_message_id, Some(|_| false))
+            .await
+            .unwrap_err();
+        scheduling::record_failed_attempt(&pool, &scheduled_message_id, "claim:a", 1, &error)
+            .await
+            .unwrap();
+
+        claim_scheduled_message_for_immediate_send(
+            &pool,
+            &scheduled_message_id,
+            "device:desk",
+            &now,
+            "claim:a",
+        )
+        .await
+        .unwrap();
+        post_claimed_mention(&pool, &request, &scheduled_message_id, None)
+            .await
+            .unwrap();
+
+        assert_eq!(assignment_count(&pool).await, 1);
+    });
+}
+
+#[test]
+fn scheduling_for_an_agent_without_unattended_starts_is_refused_up_front() {
+    tauri::async_runtime::block_on(async {
+        let pool = review_thread_without_assignment().await;
+        let now = UtcTimestamp::new("2026-08-04T17:03:00.000Z").unwrap();
+        let (request, _) = claim_scheduled_mention(&pool, &now).await;
+
+        let error = scheduling::require_scheduled_destination(&pool, &request, |_| false)
+            .await
+            .unwrap_err();
+
+        let details = error.details.expect("the refusal names its reason");
+        assert_eq!(details["reason"], "unattended_start_refused");
+        scheduling::require_scheduled_destination(&pool, &request, |_| true)
+            .await
+            .unwrap();
+        let mut plain = request;
+        plain.references.clear();
+        plain.normalized_markdown = "A note for people".to_string();
+        scheduling::require_scheduled_destination(&pool, &plain, |_| false)
+            .await
+            .unwrap();
     });
 }

@@ -1,5 +1,4 @@
 import type {
-  ProviderFamilyId,
   ProviderFileNoteKind,
   ProviderFileRead,
   ProviderFileSave,
@@ -28,10 +27,6 @@ export const PROVIDER_PREFERENCE_NAMES = {
   DISABLE_ERROR_REPORTING: "disableErrorReporting",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "disableNonessentialTraffic",
   CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "disableFeedbackSurvey",
-  maxMode: "maxMode",
-  "network.useHttp1ForAgent": "http1",
-  "attribution.attributeCommitsToAgent": "cursorCommitAttribution",
-  "attribution.attributePRsToAgent": "cursorPullRequestAttribution",
   model_reasoning_summary: "codexReasoningSummary",
   model_verbosity: "codexVerbosity",
   web_search: "codexWebSearch",
@@ -45,6 +40,9 @@ export const PROVIDER_PREFERENCE_NAMES = {
   model_auto_compact_token_limit: "codexAutoCompactLimit",
   tool_output_token_limit: "codexToolOutputLimit",
   project_doc_max_bytes: "codexProjectDocBytes",
+  verbosity: "googleVerbosity",
+  showThinking: "googleThinking",
+  showFeedbackSurvey: "googleFeedbackSurvey",
   "session.auto_compact_threshold_percent": "grokAutoCompactPercentage",
   "toolset.bash.timeout_secs": "grokCommandTimeout",
   "toolset.bash.max_timeout_secs": "grokCommandMaxTimeout",
@@ -55,6 +53,11 @@ export const PROVIDER_PREFERENCE_NAMES = {
   "memory.enabled": "grokMemory",
   "cli.auto_update": "grokAutoUpdate",
   "ui.show_thinking_blocks": "grokThinkingBlocks",
+  reasoningSummary: "githubReasoningSummary",
+  showReasoning: "githubReasoning",
+  respectGitignore: "githubRespectGitignore",
+  includeCoAuthoredBy: "githubCoAuthor",
+  autoUpdate: "githubAutoUpdate",
   share: "opencodeShare",
   update: "opencodeUpdate",
   snapshots: "opencodeSnapshots",
@@ -62,43 +65,25 @@ export const PROVIDER_PREFERENCE_NAMES = {
   "compaction.keep.tokens": "opencodeCompactionKeepTokens",
   "tool_output.max_lines": "opencodeToolOutputLines",
   "tool_output.max_bytes": "opencodeToolOutputBytes",
+  "chat.disableAutoCompaction": "kiroNoAutoCompact",
+  "compaction.autoCompactionThreshold": "kiroAutoCompactPercentage",
+  "cleanup.periodDays": "kiroCleanupDays",
+  "telemetry.enabled": "usageData",
+  "app.disableAutoupdates": "kiroNoAutoUpdate",
+  session_retention_days: "metaSessionDays",
+  contributor_mode_enabled: "metaContributorMode",
+  "tui.feedback_enabled": "metaFeedback",
+  "compaction.enabled": "piAutoCompact",
+  "compaction.reserveTokens": "piCompactionReserve",
+  "compaction.keepRecentTokens": "piCompactionKeepTokens",
+  cacheWarming: "piCacheWarming",
+  "images.autoResize": "piImageResize",
+  "images.blockImages": "piNoImages",
+  "retry.enabled": "piRetry",
+  "retry.maxRetries": "piRetryCount",
 } as const;
 
 export type ProviderPreferenceName = (typeof PROVIDER_PREFERENCE_NAMES)[keyof typeof PROVIDER_PREFERENCE_NAMES];
-
-/** Kinds of provider documentation Settings links to. */
-export type ProviderDocKind = "settings" | "variables" | "instructions";
-
-export interface ProviderDocLink {
-  kind: ProviderDocKind;
-  url: string;
-}
-
-/**
- * Official documentation of each provider family's user configuration. Every URL must also be
- * listed in the desktop opener scope.
- */
-export const PROVIDER_DOC_LINKS: Readonly<Record<string, readonly ProviderDocLink[]>> = {
-  claude: [
-    { kind: "settings", url: "https://code.claude.com/docs/en/settings" },
-    { kind: "variables", url: "https://code.claude.com/docs/en/env-vars" },
-    { kind: "instructions", url: "https://code.claude.com/docs/en/memory" },
-  ],
-  codex: [{ kind: "settings", url: "https://developers.openai.com/codex/config-reference" }],
-  cursor: [{ kind: "settings", url: "https://cursor.com/docs/cli/reference/configuration" }],
-  grok: [{ kind: "settings", url: "https://docs.x.ai/build/settings/reference" }],
-  opencode: [{ kind: "settings", url: "https://opencode.ai/docs/config" }],
-};
-
-/**
- * Whether agent runs keep only the catalog preferences of a family's configuration file, so a
- * value that fails its check is skipped rather than passed to the provider.
- *
- * @param familyId Provider family of the selected instance.
- */
-export function providerPreferencesAllowlisted(familyId: ProviderFamilyId): boolean {
-  return familyId === "claude" || familyId === "cursor";
-}
 
 /**
  * The catalog name of a preference, or null for an ID this build has no description for.
@@ -122,6 +107,7 @@ export const PROVIDER_PREFERENCE_OPTION_NAMES = {
   low: "low",
   medium: "medium",
   high: "high",
+  off: "off",
   disabled: "off",
   disable: "off",
   cached: "cached",
@@ -130,6 +116,8 @@ export const PROVIDER_PREFERENCE_OPTION_NAMES = {
   "save-all": "saveAll",
   manual: "manual",
   notify: "notify",
+  streaming: "duringReplies",
+  idle: "betweenReplies",
 } as const;
 
 export type ProviderPreferenceOptionName =
@@ -169,7 +157,6 @@ export function providerPreferenceInputValue(entry: ProviderPreferenceRead, inpu
 
 /** Catalog names of the notes about instruction sources the shown files do not cover. */
 export const PROVIDER_FILE_NOTE_NAMES = {
-  cursor_user_rules: "cursorUserRules",
   grok_private_home: "grokPrivateHome",
   grok_rules: "grokRules",
   grok_other_home_instructions: "grokOtherHomeInstructions",
@@ -179,7 +166,7 @@ export const PROVIDER_FILE_NOTE_NAMES = {
   claude_rules: "claudeRules",
 } as const satisfies Record<ProviderFileNoteKind, string>;
 
-const GROK_RULES_DOCS = "https://docs.x.ai/build/features/project-rules";
+const GROK_RULES_DOCS = "https://docs.grok.com/build/features/project-rules";
 const OPENCODE_RULES_DOCS = "https://opencode.ai/docs/rules/";
 
 /**
@@ -187,7 +174,6 @@ const OPENCODE_RULES_DOCS = "https://opencode.ai/docs/rules/";
  * listed in the desktop opener scope.
  */
 export const PROVIDER_FILE_NOTE_LINKS: Readonly<Record<ProviderFileNoteKind, string>> = {
-  cursor_user_rules: "https://cursor.com/docs/rules",
   grok_private_home: GROK_RULES_DOCS,
   grok_rules: GROK_RULES_DOCS,
   grok_other_home_instructions: GROK_RULES_DOCS,

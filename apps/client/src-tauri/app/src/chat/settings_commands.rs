@@ -3,14 +3,15 @@
 use super::credentials::{
     CredentialStore, CredentialStoreAvailability, PlatformCredentialStore, SecretValue,
     is_provider_credential_reference, provider_credential_reference,
+    require_no_stored_sign_in_tokens, require_storable_variable,
 };
 #[cfg(test)]
 use super::device_state::ChatProviderDeviceState;
 use super::device_state::{read_active_device_scope, update_active_device_scope};
 pub(crate) use super::settings::read_provider;
 use super::settings::{
-    CHAT_PROVIDER_ACTIVITY_EVENT, apply_provider_probe, config_io_error, credential_error,
-    device_configuration, device_state_error, discover_default_providers,
+    CHAT_PROVIDER_ACTIVITY_EVENT, ProbedProgram, apply_provider_probe, config_io_error,
+    credential_error, device_configuration, device_state_error, discover_default_providers,
     discover_default_providers_once, duplicate_configuration_error, executable_search_directories,
     find_duplicate, invalidate_provider_state_for_credential, mark_discovery_finished,
     mutate_chat_config, mutate_chat_configuration, operation_context, pick_local_path,
@@ -31,7 +32,10 @@ use super::settings::{
     should_discover_default_provider,
 };
 #[cfg(all(test, unix))]
-use super::settings::{drop_met_install_requirements, installed_provider_executables};
+use super::settings::{
+    drop_met_install_requirements, installed_provider_executables, probe_installed_provider,
+    provider_programs,
+};
 use crate::chat::configuration::{read_chat_configuration, write_chat_behavior};
 use crate::vault;
 use ganbaru_chat_contracts::config::{
@@ -90,6 +94,8 @@ pub struct ChatSettingsRead {
     /// family appears with an empty list when its search found nothing, and is absent when
     /// this device does not search for it.
     pub installed_executables: BTreeMap<ProviderFamilyId, Vec<String>>,
+    /// The families enabled on this device whose account works only for this person.
+    pub owner_only_families: Vec<String>,
     pub credential_store_availability: CredentialStoreAvailability,
     pub last_selected_thread_id: Option<ChatThreadId>,
 }
@@ -234,6 +240,7 @@ pub async fn chat_save_provider(
     prompt: ProviderRuntimePrompt,
 ) -> ChatResult<Option<ProviderInstanceRead>> {
     validate_runtime_prompt(&prompt)?;
+    require_no_stored_sign_in_tokens(&request.configuration)?;
     ProviderDriverRegistry.create_driver(request.configuration.clone())?;
     let scope = read_active_device_scope(&app).map_err(device_state_error)?;
     let saved: Vec<ProviderInstanceConfig> = read_chat_configuration(&app)
@@ -539,22 +546,19 @@ async fn discover_replacement_provider_executable(
         &executable_search_directories(),
     );
     let mut fallback = None;
-    for replacement in replacements {
+    for (program, replacement) in replacements {
         let Ok(attempt) =
             probe_provider_configuration(app, replacement, "rediscover-provider-executable").await
         else {
             continue;
         };
-        if attempt.probe.state == ProbeState::ExecutableMissing {
-            continue;
+        match program.after_probe(attempt.probe.state) {
+            ProbedProgram::Use => return Ok(Some(attempt)),
+            ProbedProgram::Fallback => {
+                fallback.get_or_insert(attempt);
+            }
+            ProbedProgram::Skip => {}
         }
-        if matches!(
-            attempt.probe.state,
-            ProbeState::Healthy | ProbeState::AuthenticationRequired
-        ) {
-            return Ok(Some(attempt));
-        }
-        fallback.get_or_insert(attempt);
     }
     Ok(fallback)
 }
@@ -637,6 +641,7 @@ pub fn chat_replace_credential(
     environment_name: String,
     secret: String,
 ) -> ChatResult<CredentialReferenceId> {
+    require_storable_variable(&environment_name)?;
     let reference_id = provider_credential_reference(&instance_id, &environment_name)?;
     let secret = SecretValue::new(secret).map_err(credential_error)?;
     PlatformCredentialStore::default()
@@ -730,10 +735,7 @@ mod tests {
             .into_iter()
             .find(|metadata| metadata.family_id.as_str() == "claude")
             .unwrap();
-        assert!(should_discover_default_provider(
-            &config,
-            &metadata.family_id
-        ));
+        assert!(should_discover_default_provider(&config, &metadata));
 
         config.providers.push(portable_configuration(
             &default_provider_configuration(
@@ -744,23 +746,34 @@ mod tests {
             .unwrap(),
         ));
 
-        assert!(!should_discover_default_provider(
-            &config,
-            &metadata.family_id
-        ));
+        assert!(!should_discover_default_provider(&config, &metadata));
+    }
+
+    #[test]
+    fn an_installed_cli_is_set_up_by_itself_only_for_some_families() {
+        let config = ganbaru_chat_contracts::config::ChatDeviceConfig::default();
+        let automatic = ProviderDriverRegistry
+            .list_metadata()
+            .into_iter()
+            .filter(|metadata| should_discover_default_provider(&config, metadata))
+            .map(|metadata| metadata.family_id.as_str().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(automatic, ["codex", "claude", "google", "grok", "opencode"]);
     }
 
     #[test]
     fn removing_the_default_family_can_disable_automatic_replacement() {
         let mut config = ganbaru_chat_contracts::config::ChatDeviceConfig::default();
+        let metadata = ProviderDriverRegistry
+            .list_metadata()
+            .into_iter()
+            .find(|metadata| metadata.family_id.as_str() == "claude")
+            .unwrap();
         config
             .automatic_provider_setup_disabled
             .insert(ProviderFamilyId::new("claude").unwrap());
 
-        assert!(!should_discover_default_provider(
-            &config,
-            &ProviderFamilyId::new("claude").unwrap()
-        ));
+        assert!(!should_discover_default_provider(&config, &metadata));
     }
 
     #[test]
@@ -929,7 +942,10 @@ mod tests {
             &metadata,
             &configuration,
             std::slice::from_ref(&directory),
-        );
+        )
+        .into_iter()
+        .map(|(_, replacement)| replacement)
+        .collect::<Vec<_>>();
         let expected = found
             .into_iter()
             .map(|executable| ProviderInstanceConfig {
@@ -940,6 +956,100 @@ mod tests {
 
         assert_eq!(replacements, expected);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn write_version_program(path: &std::path::Path, version: &str) {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::write(path, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn grok_metadata() -> ProviderFamilyMetadataRead {
+        ProviderDriverRegistry.metadata(&ProviderFamilyId::new("grok").unwrap())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_to_one_program_are_one_program_under_the_family_name() {
+        let root = std::env::temp_dir().join(format!(
+            "ganbaru-provider-discovery-links-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let program = root.join("program");
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&program).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        write_version_program(&program.join("agent-host"), "grok 2.0.25 [unified]");
+        for name in ["cursor-agent", "agent", "grok"] {
+            std::os::unix::fs::symlink(program.join("agent-host"), bin.join(name)).unwrap();
+        }
+        let directories = [bin.clone()];
+
+        let programs = provider_programs(&grok_metadata(), &directories);
+
+        let grok = bin.join("grok").to_string_lossy().into_owned();
+        assert_eq!(
+            programs
+                .iter()
+                .map(|program| &program.executable)
+                .collect::<Vec<_>>(),
+            [&grok]
+        );
+        // The links also launch as one configuration.
+        let [by_name, by_alias] = ["grok", "cursor-agent"].map(|name| {
+            default_provider_configuration(
+                &grok_metadata(),
+                ProviderInstanceId::new(format!("provider-{name}")).unwrap(),
+                bin.join(name).to_string_lossy().into_owned(),
+            )
+            .unwrap()
+        });
+        assert!(find_duplicate(&by_alias, &[by_name], &directories).is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_legacy_program_under_an_alias_is_never_configured() {
+        let root = std::env::temp_dir().join(format!(
+            "ganbaru-provider-discovery-legacy-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        write_version_program(&root.join("cursor-agent"), "2026.04.08-a1b2c3d");
+        let directories = [root.clone()];
+        let config = ganbaru_chat_contracts::config::ChatDeviceConfig::default();
+        let probe = || {
+            tauri::async_runtime::block_on(probe_installed_provider(
+                &grok_metadata(),
+                &config,
+                &directories,
+            ))
+            .unwrap()
+        };
+
+        assert!(probe().is_none());
+        assert!(installed_provider_executables(&grok_metadata(), &directories).is_empty());
+
+        // Under the family's own name, an old program is configured so Settings can say why it
+        // does not run.
+        write_version_program(&root.join("grok"), "grok 1.0.116 (0a1b2c3d4e5f)");
+        let (configuration, result, _) = probe().unwrap();
+        assert_eq!(
+            configuration.executable,
+            root.join("grok").to_string_lossy().into_owned()
+        );
+        assert_eq!(result.state, ProbeState::UnsupportedVersion);
+        assert_eq!(
+            result.update_command.as_deref(),
+            Some("grok update --channel unified")
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]

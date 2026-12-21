@@ -275,6 +275,20 @@ pub(super) fn test_providers() -> super::provider_agents::DeviceProviders {
 pub(super) fn test_providers_with(
     support: ProviderAuthoritySupport,
 ) -> super::provider_agents::DeviceProviders {
+    test_providers_having(support, ProviderAccountUse::ServesOthers)
+}
+
+/// The providers of a test device whose accounts may serve whom `account_use` says.
+pub(super) fn test_providers_for(
+    account_use: ProviderAccountUse,
+) -> super::provider_agents::DeviceProviders {
+    test_providers_having(full_support(), account_use)
+}
+
+fn test_providers_having(
+    support: ProviderAuthoritySupport,
+    account_use: ProviderAccountUse,
+) -> super::provider_agents::DeviceProviders {
     super::provider_agents::DeviceProviders::from_entries([
         (
             TEST_FAMILY.to_string(),
@@ -282,6 +296,7 @@ pub(super) fn test_providers_with(
                 instance_id: ProviderInstanceId::new(TEST_INSTANCE).unwrap(),
                 support,
                 ready: true,
+                account_use,
             },
         ),
         (
@@ -290,6 +305,7 @@ pub(super) fn test_providers_with(
                 instance_id: ProviderInstanceId::new("provider:other").unwrap(),
                 support: full_support(),
                 ready: true,
+                account_use,
             },
         ),
     ])

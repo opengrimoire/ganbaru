@@ -49,14 +49,12 @@ fn only_providers_that_skip_files_in_agent_runs_get_them_as_text() {
         Some(InstructionFileFamily::Claude)
     );
     assert_eq!(
-        InstructionFileFamily::from_family_id("grok"),
-        Some(InstructionFileFamily::Grok)
-    );
-    assert_eq!(
         InstructionFileFamily::from_family_id("opencode"),
         Some(InstructionFileFamily::OpenCode)
     );
-    for native in ["codex", "cursor", "acp"] {
+    for native in [
+        "codex", "google", "grok", "github", "kiro", "meta", "pi", "acp",
+    ] {
         assert_eq!(InstructionFileFamily::from_family_id(native), None);
     }
 }
@@ -110,58 +108,6 @@ fn claude_falls_back_to_agents_md_only_without_a_claude_file() {
     assert_eq!(
         labels(&files),
         vec![(InstructionScope::Project, "AGENTS.md")]
-    );
-}
-
-#[test]
-fn grok_reads_claude_and_cursor_home_files_before_project_files() {
-    let home = TempDir::new();
-    home.write(".claude/CLAUDE.md", "Claude home memory");
-    home.write(".claude/rules/one.md", "Claude home rule");
-    home.write(".claude/rules/deeper/two.md", "Not scanned");
-    home.write(".claude/settings.json", "{}");
-    home.write(".cursor/AGENTS.md", "Cursor home agents");
-    home.write(".cursor/rules/three.md", "Cursor home rule");
-    home.write(".grok/AGENTS.md", "Loaded natively");
-    let folder = TempDir::new();
-    folder.write("AGENTS.md", "Project agents");
-
-    let files =
-        collect_instruction_files(InstructionFileFamily::Grok, Some(&home.0), Some(&folder.0));
-
-    assert_eq!(
-        labels(&files),
-        vec![
-            (InstructionScope::User, ".claude/CLAUDE.md"),
-            (InstructionScope::User, ".claude/rules/one.md"),
-            (InstructionScope::User, ".cursor/AGENTS.md"),
-            (InstructionScope::User, ".cursor/rules/three.md"),
-            (InstructionScope::Project, "AGENTS.md"),
-        ]
-    );
-}
-
-#[test]
-fn grok_reads_every_supported_name_and_top_level_rules() {
-    let folder = TempDir::new();
-    folder.write("AGENTS.md", "Agents");
-    folder.write("CLAUDE.md", "Claude");
-    folder.write(".claude/CLAUDE.local.md", "Claude local");
-    folder.write(".grok/rules/one.md", "Grok rule");
-    folder.write(".grok/rules/deeper/two.md", "Not scanned");
-    folder.write(".cursor/rules/three.md", "Cursor rule");
-
-    let files = collect_instruction_files(InstructionFileFamily::Grok, None, Some(&folder.0));
-
-    assert_eq!(
-        labels(&files),
-        vec![
-            (InstructionScope::Project, "CLAUDE.md"),
-            (InstructionScope::Project, "AGENTS.md"),
-            (InstructionScope::Project, ".claude/CLAUDE.local.md"),
-            (InstructionScope::Project, ".grok/rules/one.md"),
-            (InstructionScope::Project, ".cursor/rules/three.md"),
-        ]
     );
 }
 
@@ -237,10 +183,10 @@ fn a_symlinked_project_folder_is_never_traversed() {
 #[test]
 fn identical_files_are_sent_once() {
     let folder = TempDir::new();
-    folder.write("AGENTS.md", "Same text\n");
+    folder.write("CLAUDE.local.md", "Same text\n");
     folder.write("CLAUDE.md", "Same text");
 
-    let files = collect_instruction_files(InstructionFileFamily::Grok, None, Some(&folder.0));
+    let files = collect_instruction_files(InstructionFileFamily::Claude, None, Some(&folder.0));
 
     assert_eq!(
         labels(&files),

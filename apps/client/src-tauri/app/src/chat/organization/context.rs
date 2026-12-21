@@ -5,11 +5,10 @@ mod packing;
 
 use authorization::{
     FolderGrant, ResolveExecutionTargetInput, capability_for_rank, capability_rank, folder_grants,
-    read_assignment_access, read_channel_sources, read_referenced_execution_environments,
-    read_referenced_folder_ids, read_thread_folder, require_granted_folder,
-    resolve_execution_target,
+    read_channel_sources, read_referenced_execution_environments, read_referenced_folder_ids,
+    read_thread_folder, require_granted_folder, resolve_execution_target,
 };
-pub(super) use authorization::{GrantedAccess, read_granted_access};
+pub(super) use authorization::{GrantedAccess, read_assignment_access, read_granted_access};
 pub(super) use packing::{
     CHANNEL_NOTE_SOURCE_KIND, CONTEXT_PACKAGE_FORMAT_INSTRUCTIONS, SHORTENED_MARKER,
     asked_question_context_line, channel_note_removed_line, follow_up_context_line,
@@ -119,7 +118,7 @@ pub(super) async fn freeze_context_package(
     // An agent reads its channel like a member who joined it: the whole thread and the
     // channel's recent top-level messages.
     let source_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT item.id, revision.revision, revision.normalized_markdown,
+        "SELECT item.id, item.order_key, revision.revision, revision.normalized_markdown,
                 CASE
                   WHEN item.id = ? THEN 'trigger'
                   WHEN item.id = ? THEN 'thread_root'
@@ -135,7 +134,7 @@ pub(super) async fn freeze_context_package(
          WHERE message.deleted_at IS NULL
            AND (item.id = ? OR item.reply_thread_id = ? OR item.id = ?)
          ORDER BY CASE WHEN item.id = ? THEN 0 WHEN item.id = ? THEN 1 ELSE 2 END,
-                  item.order_key DESC, item.id DESC
+                  agent_authored, item.order_key DESC, item.id DESC
          LIMIT ?"
     )))
     .bind(triggering_message_item_id.as_str())
@@ -192,8 +191,10 @@ pub(super) async fn freeze_context_package(
     let mut trigger = None;
     let mut root = None;
     let mut replies = Vec::new();
-    // Rows arrive as trigger, root, then replies newest first.
+    // Rows arrive as trigger, root, then people's replies and agents' replies, each newest first,
+    // so a limit leaves out what agents wrote before what people wrote.
     for row in source_rows {
+        let order_key: String = row.try_get("order_key").map_err(persistence_error)?;
         let source = ContextSource {
             id: row.try_get("id").map_err(persistence_error)?,
             kind: row.try_get("source_kind").map_err(persistence_error)?,
@@ -213,11 +214,14 @@ pub(super) async fn freeze_context_package(
                 })
             }
             "thread_root" => root = Some(source),
-            _ => replies.push(source),
+            _ => replies.push((order_key, source)),
         }
     }
     replies.truncate(MAX_THREAD_CONTEXT_REPLIES);
-    replies.reverse();
+    replies.sort_by(|(left_key, left), (right_key, right)| {
+        (left_key, &left.id).cmp(&(right_key, &right.id))
+    });
+    let replies = replies.into_iter().map(|(_, source)| source).collect();
     let mut channel_messages = Vec::with_capacity(channel_rows.len());
     for row in channel_rows.into_iter().rev() {
         channel_messages.push(ContextSource {

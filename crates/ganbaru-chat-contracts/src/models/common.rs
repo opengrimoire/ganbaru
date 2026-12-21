@@ -4,31 +4,6 @@ use serde_json::Value;
 pub use ganbaru_working_folders::RepositoryKind;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum KnownProviderFamily {
-    Codex,
-    Claude,
-    Cursor,
-    Grok,
-    OpenCode,
-    /// Any agent that speaks the Agent Client Protocol without a dedicated driver.
-    Acp,
-}
-
-impl KnownProviderFamily {
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Acp => "acp",
-            Self::Codex => "codex",
-            Self::Claude => "claude",
-            Self::Cursor => "cursor",
-            Self::Grok => "grok",
-            Self::OpenCode => "opencode",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SafetyMode {
     AskForApproval,

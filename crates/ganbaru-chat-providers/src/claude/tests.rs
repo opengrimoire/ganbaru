@@ -7,6 +7,7 @@ use super::session::{PendingClaudeRequestKind, route_control_request};
 use super::support::diagnostic_confirms_resume_not_found;
 use crate::events::{CanonicalEvent, CanonicalRuntimeEvent};
 use crate::models::*;
+use crate::package_cli::PackageExecutable;
 use crate::{DriverCancellation, DriverFuture, DriverOperationContext, ProviderEventSink};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1111,6 +1112,18 @@ fn environment_excludes_host_session_variables() {
     );
 }
 
+/// Every variable is set on this host, so any credential the driver would pick up shows here.
+#[test]
+fn environment_never_gains_a_credential_the_person_did_not_configure() {
+    let environment = inherited_environment(|_| Some("1".to_string()));
+    for name in environment.keys() {
+        assert!(
+            !ganbaru_chat_contracts::secret_names::is_secret_like_environment_name(name),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn unsupported_control_subtype_gets_error_response() {
     let request = json!({ "subtype": "elicitation", "mcp_server_name": "other" });
@@ -1235,7 +1248,7 @@ fn version_cache_reuses_probe_until_metadata_changes() {
             .map(|text| text.lines().count())
             .unwrap_or(0)
     };
-    let resolved = ResolvedClaudeExecutable {
+    let resolved = PackageExecutable {
         executable: executable.clone(),
         prefix_arguments: Vec::new(),
     };

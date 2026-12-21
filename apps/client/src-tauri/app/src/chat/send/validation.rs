@@ -95,19 +95,28 @@ pub(super) async fn validate_approval_decision(
 
 /// Whether the driver of `family` has a native mapping for `mode`.
 ///
-/// Custom permissions edit a provider's own documented files, so a generic ACP agent, which has
-/// none, cannot use them.
-pub(super) fn family_supports_safety_mode(family: &str, mode: SafetyMode) -> bool {
+/// Custom permissions leave the decision to the permissions in a provider's own documented files. A
+/// generic ACP agent has none, and the sessions of GitHub, Kiro, and Pi always name their own answer.
+/// The CLIs of Google and Meta edit files without asking, so they have no mode that asks in a
+/// `direct` thread; an agent run has no file tools there, so it may ask for the rest.
+pub(super) fn family_supports_safety_mode(family: &str, mode: SafetyMode, direct: bool) -> bool {
     match mode {
-        SafetyMode::AskForApproval | SafetyMode::FullAccess => true,
+        SafetyMode::AskForApproval => !(direct && matches!(family, "google" | "meta")),
+        SafetyMode::FullAccess => true,
         SafetyMode::ApproveForMe => matches!(family, "codex" | "claude"),
-        SafetyMode::Custom => matches!(family, "codex" | "claude" | "cursor" | "grok" | "opencode"),
+        SafetyMode::Custom => {
+            matches!(
+                family,
+                "codex" | "claude" | "google" | "grok" | "meta" | "opencode"
+            )
+        }
     }
 }
 
 pub(super) fn validate_provider_selection(
     provider: &crate::chat::settings_commands::ProviderInstanceRead,
     request: &SendChatTurnCommand,
+    direct: bool,
 ) -> ChatResult<()> {
     if !provider.configuration.enabled
         || provider
@@ -124,6 +133,7 @@ pub(super) fn validate_provider_selection(
     if !family_supports_safety_mode(
         provider.configuration.family_id.as_str(),
         request.modes.safety_mode,
+        direct,
     ) {
         return Err(ChatError::validation(
             "modes.safetyMode",

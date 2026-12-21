@@ -1,6 +1,8 @@
 //! Chat command adapters. Desktop hosts native provider execution and workspace integrations;
 //! mobile exposes provider-free channels, coordination, and preferences.
 
+#[cfg(desktop)]
+pub mod acp_registry;
 pub mod attachment_commands;
 pub(crate) mod authority_epoch;
 pub mod channels;

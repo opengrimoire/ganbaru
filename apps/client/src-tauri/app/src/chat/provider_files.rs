@@ -22,8 +22,6 @@ use std::sync::{
 const MAX_PROVIDER_FILE_BYTES: u64 = 1024 * 1024;
 /// Extensions OpenCode accepts for a configuration file named by `OPENCODE_CONFIG`.
 const OPENCODE_CONFIG_EXTENSIONS: &[&str] = &["json", "jsonc"];
-/// Name of the Cursor CLI configuration file.
-const CURSOR_CLI_CONFIGURATION_NAME: &str = "cli-config.json";
 static PROVIDER_FILE_WRITE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -268,12 +266,45 @@ fn provider_file_specs(
             ProviderFileFormat::Json,
             "CLAUDE.md",
         ),
-        "cursor" => vec![configuration_spec(
-            "configuration",
-            home.join(CURSOR_CLI_CONFIGURATION_NAME),
-            ProviderFileFormat::Json,
-        )],
+        // The CLI reads both instruction files.
+        "google" => vec![
+            configuration_spec(
+                "configuration",
+                home.join("antigravity-cli").join("settings.json"),
+                ProviderFileFormat::Json,
+            ),
+            ProviderFileSpec {
+                file_id: "gemini_instructions".to_string(),
+                ..instructions_spec(home.join("GEMINI.md"))
+            },
+            instructions_spec(home.join("AGENTS.md")),
+        ],
         "grok" => standard_pair(&home, "config.toml", ProviderFileFormat::Toml, "AGENTS.md"),
+        // The CLI strips comments from its settings.
+        "github" => standard_pair(
+            &home,
+            "settings.json",
+            ProviderFileFormat::Jsonc,
+            "copilot-instructions.md",
+        ),
+        "kiro" => standard_pair(
+            &home,
+            "settings/cli.json",
+            ProviderFileFormat::Json,
+            "steering/AGENTS.md",
+        ),
+        "meta" => standard_pair(
+            &home,
+            "settings.json",
+            ProviderFileFormat::Json,
+            "AGENTS.md",
+        ),
+        "pi" => standard_pair(
+            &home,
+            "settings.json",
+            ProviderFileFormat::Json,
+            "AGENTS.md",
+        ),
         "opencode" => opencode_specs(configuration, &home)?,
         _ => {
             return Err(ChatError::unsupported(
@@ -385,26 +416,6 @@ fn opencode_global_folder(configuration: &ProviderInstanceConfig) -> PathBuf {
         .join("opencode")
 }
 
-/// The folder of the Cursor CLI configuration the CLI reads: `CURSOR_CONFIG_DIR`, then `cursor`
-/// under the XDG configuration home when the file exists there, then `~/.cursor`.
-fn cursor_configuration_folder(configuration: &ProviderInstanceConfig) -> PathBuf {
-    let variable = |name| {
-        configured_environment(configuration, name)
-            .or_else(|| process_environment(name))
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    if let Some(folder) = variable("CURSOR_CONFIG_DIR") {
-        return folder;
-    }
-    if let Some(folder) = variable("XDG_CONFIG_HOME").map(|home| home.join("cursor"))
-        && folder.join(CURSOR_CLI_CONFIGURATION_NAME).is_file()
-    {
-        return folder;
-    }
-    user_home().join(".cursor")
-}
-
 /// Resolves an `OPENCODE_CONFIG` value, which must name a JSON or JSONC file.
 ///
 /// The value is user configuration that this device confirmed before the portal opens, so it may
@@ -454,12 +465,33 @@ pub(crate) fn provider_home(configuration: &ProviderInstanceConfig) -> ChatResul
             .or_else(|| process_environment("CLAUDE_CONFIG_DIR"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".claude")),
-        "cursor" => cursor_configuration_folder(configuration),
+        // No option or variable moves this folder.
+        "google" => user_home().join(".gemini"),
         "grok" => configured
             .map(str::to_string)
             .or_else(|| configured_environment(configuration, "GROK_HOME"))
             .map(PathBuf::from)
             .unwrap_or_else(|| user_home().join(".grok")),
+        "github" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "COPILOT_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".copilot")),
+        "kiro" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "KIRO_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".kiro")),
+        // The CLI keeps its folder name inside the folder that `XDG_CONFIG_HOME` names.
+        "meta" => configured_environment(configuration, "XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".config"))
+            .join("muse"),
+        "pi" => configured
+            .map(str::to_string)
+            .or_else(|| configured_environment(configuration, "PI_CODING_AGENT_DIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| user_home().join(".pi").join("agent")),
         "opencode" => configured
             .map(PathBuf::from)
             .or_else(|| {
@@ -775,6 +807,9 @@ mod tests {
             ("codex", "config.toml", Some("AGENTS.md")),
             ("claude", "settings.json", Some("CLAUDE.md")),
             ("grok", "config.toml", Some("AGENTS.md")),
+            ("github", "settings.json", Some("copilot-instructions.md")),
+            ("kiro", "settings/cli.json", Some("steering/AGENTS.md")),
+            ("pi", "settings.json", Some("AGENTS.md")),
         ];
         for (family, config_name, instruction_name) in cases {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
@@ -788,39 +823,45 @@ mod tests {
     }
 
     #[test]
+    fn meta_files_follow_the_configuration_folder_of_the_instance() {
+        let mut meta = configuration("meta", Path::new("/unused"));
+        meta.environment
+            .insert("XDG_CONFIG_HOME".into(), "/configuration".into());
+        let paths = provider_file_specs(&meta, None)
+            .unwrap()
+            .into_iter()
+            .map(|spec| spec.path)
+            .collect::<Vec<_>>();
+        let home = resolve_absolute_path("/configuration/muse", "home").unwrap();
+        assert_eq!(paths, [home.join("settings.json"), home.join("AGENTS.md")]);
+    }
+
+    #[test]
+    fn google_files_are_the_settings_and_both_instruction_files() {
+        let specs = provider_file_specs(&configuration("google", Path::new("/unused")), None)
+            .unwrap()
+            .into_iter()
+            .map(|spec| (spec.file_id, spec.path))
+            .collect::<Vec<_>>();
+        let home = resolve_absolute_path("~/.gemini", "home").unwrap();
+        assert_eq!(
+            specs,
+            [
+                (
+                    "configuration".to_string(),
+                    home.join("antigravity-cli/settings.json")
+                ),
+                ("gemini_instructions".to_string(), home.join("GEMINI.md")),
+                ("instructions".to_string(), home.join("AGENTS.md")),
+            ]
+        );
+    }
+
+    #[test]
     fn generic_acp_agents_expose_no_provider_files() {
         let specs =
             provider_file_specs(&configuration("acp", Path::new("/provider-home")), None).unwrap();
         assert!(specs.is_empty());
-    }
-
-    #[test]
-    fn cursor_exposes_the_cli_configuration_the_cli_reads() {
-        let root = TestDirectory::new("cursor");
-        let mut cursor = configuration("cursor", Path::new("/ignored"));
-        let xdg = root.path().join("config");
-        cursor.environment.insert(
-            "XDG_CONFIG_HOME".to_string(),
-            xdg.to_string_lossy().into_owned(),
-        );
-        cursor.environment.insert(
-            "CURSOR_CONFIG_DIR".to_string(),
-            root.path().join("chosen").to_string_lossy().into_owned(),
-        );
-        let specs = provider_file_specs(&cursor, None).unwrap();
-        assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].file_id, "configuration");
-        assert_eq!(
-            specs[0].path,
-            root.path().join("chosen").join("cli-config.json")
-        );
-        assert!(specs[0].preferences.is_some());
-
-        cursor.environment.remove("CURSOR_CONFIG_DIR");
-        fs::create_dir_all(xdg.join("cursor")).unwrap();
-        fs::write(xdg.join("cursor").join("cli-config.json"), "{}").unwrap();
-        let specs = provider_file_specs(&cursor, None).unwrap();
-        assert_eq!(specs[0].path, xdg.join("cursor").join("cli-config.json"));
     }
 
     #[test]
@@ -917,7 +958,9 @@ mod tests {
     #[test]
     fn configuration_files_carry_preferences_and_instructions_do_not() {
         let root = PathBuf::from("/provider-home");
-        for family in ["claude", "cursor", "codex", "grok", "opencode"] {
+        for family in [
+            "claude", "codex", "google", "grok", "github", "opencode", "kiro", "meta", "pi",
+        ] {
             let specs = provider_file_specs(&configuration(family, &root), None).unwrap();
             for spec in &specs {
                 assert_eq!(
@@ -1107,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn grok_notes_name_the_replaced_home_its_rules_and_skipped_vendor_homes() {
+    fn grok_notes_name_the_replaced_home_its_rules_and_other_vendor_homes() {
         let root = TestDirectory::new("grok-notes");
         let own_home = root.path().join("grok");
         let private = root.path().join("private");
@@ -1180,16 +1223,8 @@ mod tests {
     }
 
     #[test]
-    fn cursor_always_notes_account_rules_and_claude_notes_an_existing_rules_folder() {
+    fn claude_notes_an_existing_rules_folder() {
         let root = TestDirectory::new("vendor-notes");
-        let mut cursor = configuration("cursor", root.path());
-        cursor.environment.insert(
-            "CURSOR_CONFIG_DIR".to_string(),
-            root.path().to_string_lossy().into_owned(),
-        );
-        let read = read_provider_files(&cursor, None, root.path()).unwrap();
-        assert_eq!(note_kinds(&read), [ProviderFileNoteKind::CursorUserRules]);
-
         let claude = configuration("claude", root.path());
         assert!(
             read_provider_files(&claude, None, root.path())

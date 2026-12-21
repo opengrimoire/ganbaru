@@ -57,6 +57,9 @@ function metadataFixture(): Record<string, unknown> {
     updateCommand: null,
     installGuide: null,
     defaultExecutableCandidates: ["codex"],
+    home: { variable: "CODEX_HOME", reserved: true },
+    filtersPreferences: false,
+    automaticSetup: true,
     implementationStatus: "metadata_only",
     maturity: "experimental",
     protocolName: "unavailable",
@@ -690,12 +693,15 @@ describe("Chat provider contracts", () => {
       detail: "Newer than the tested version 2.1.322",
       versionAdmission: "untested_newer",
       agentMinimumVersion: null,
+      updateCommand: null,
     };
     expect(parseProviderProbeResult(probe)).toEqual(probe);
     expect(parseProviderProbeResult({ ...probe, versionAdmission: null }).versionAdmission).toBeNull();
     expect(() => parseProviderProbeResult({ ...probe, versionAdmission: "too_new" }))
       .toThrow("versionAdmission has an unsupported value");
     expect(parseProviderProbeResult({ ...probe, authSource: "account_login" }).authSource).toBe("account_login");
+    expect(parseProviderProbeResult({ ...probe, authSource: "cloud_project" }).authSource).toBe("cloud_project");
+    expect(parseProviderProbeResult({ ...probe, authSource: "model_provider" }).authSource).toBe("model_provider");
     expect(parseProviderProbeResult({ ...probe, authSource: null }).authSource).toBeNull();
     expect(() => parseProviderProbeResult({ ...probe, authSource: "browser" }))
       .toThrow("authSource has an unsupported value");
@@ -706,6 +712,8 @@ describe("Chat provider contracts", () => {
     expect(parseProviderProbeResult({ ...probe, agentMinimumVersion: "2.1.325" }).agentMinimumVersion).toBe("2.1.325");
     expect(() => parseProviderProbeResult({ ...probe, agentMinimumVersion: 2 }))
       .toThrow("agentMinimumVersion must be a string");
+    expect(parseProviderProbeResult({ ...probe, updateCommand: "grok update --channel unified" }).updateCommand)
+      .toBe("grok update --channel unified");
   });
 
   it("reads the newest tested CLI version from provider metadata", () => {
@@ -732,11 +740,19 @@ describe("Chat provider contracts", () => {
       .toThrow("installGuide.shell");
   });
 
+  it("reads how a provider's CLI learns its sign-in folder", () => {
+    expect(parseProviderFamilyMetadata({ ...metadataFixture(), home: null }).home).toBeNull();
+    expect(() => parseProviderFamilyMetadata({ ...metadataFixture(), home: { variable: "CODEX_HOME" } }))
+      .toThrow("home.reserved must be a boolean");
+  });
+
   it("reads provider updates and their run results", () => {
     const update = { instanceId: "codex", currentVersion: "0.167.1", latestVersion: "0.169.0", updateCommand: "codex update", runsInApp: false, changelogUrl: "https://github.com/openai/codex/releases/tag/rust-v0.169.0" };
     expect(parseProviderUpdates([update])).toEqual([update]);
     expect(() => parseProviderUpdates([{ ...update, runsInApp: "yes" }])).toThrow("runsInApp must be a boolean");
     expect(parseProviderUpdates([{ ...update, changelogUrl: null }])).toEqual([{ ...update, changelogUrl: null }]);
+    const fromRegistry = { ...update, instanceId: "registry-agent", updateCommand: null, changelogUrl: null };
+    expect(parseProviderUpdates([fromRegistry])).toEqual([fromRegistry]);
     expect(() => parseProviderUpdates([{ ...update, changelogUrl: "http://example.com/notes" }])).toThrow("changelogUrl must use https");
     expect(() => parseProviderUpdates({})).toThrow();
     expect(parseProviderUpdateRunRead({ successful: false, output: "denied" })).toEqual({ successful: false, output: "denied" });
@@ -1239,7 +1255,7 @@ describe("Chat read and error contracts", () => {
       effective: { access: "read", source: "project" },
       agents: [
         { agentId: "participant:codex", requested: "read", effective: "read", downgradeReason: null, installed: true, ownOffered: true },
-        { agentId: "participant:cursor", requested: "ask", effective: "read", downgradeReason: "cannot_ask_before_commands", installed: true, ownOffered: false },
+        { agentId: "participant:grok", requested: "ask", effective: "read", downgradeReason: "cannot_ask_before_commands", installed: true, ownOffered: false },
         { agentId: "participant:claude", requested: "ask", effective: null, downgradeReason: null, installed: false, ownOffered: false },
       ],
       pushApprovals: [],

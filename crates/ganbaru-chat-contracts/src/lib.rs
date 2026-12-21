@@ -108,6 +108,7 @@ mod tests {
         let probe = serde_json::from_value::<ProviderProbeResult>(stored).unwrap();
         assert_eq!(probe.version_admission, None);
         assert_eq!(probe.agent_minimum_version, None);
+        assert_eq!(probe.update_command, None);
 
         let admitted = ProviderProbeResult {
             version_admission: Some(ProviderVersionAdmission::UntestedNewer),

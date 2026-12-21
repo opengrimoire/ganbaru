@@ -20,11 +20,13 @@
     ProviderUpdateRead,
   } from "$lib/chat/contracts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
-  import { providerCliName, providerCliSummary, providerFamilyCliName, providerFamilyDisplayName } from "$lib/chat/provider-setup";
+  import { GENERIC_ACP_FAMILY_ID, providerCliName, providerCliSummary, providerFamilyCliName, providerFamilyDisplayName } from "$lib/chat/provider-setup";
   import { providerVersionNotice, type ProviderVersionNotice } from "$lib/chat/provider-version";
   import { formatModelDisplayName, modelCompany } from "$lib/chat/composer/model-company";
   import { familiesInPickerOrder, providersInPickerOrder } from "$lib/chat/composer/model-picker-model";
   import ChatModelAvatar from "$lib/components/chat/identity/ChatModelAvatar.svelte";
+  import type { Component, ComponentProps } from "svelte";
+  import type AcpRegistryDialogComponent from "./AcpRegistryDialog.svelte";
   import CustomAgentDialog from "./CustomAgentDialog.svelte";
   import ProviderHeading, { type ProviderDisplayState } from "./ProviderHeading.svelte";
   import ProviderInstallSteps from "./ProviderInstallSteps.svelte";
@@ -65,6 +67,9 @@
   let refreshResult = $state<ProviderRefreshResult | null>(null);
   let refreshedOnOpen = $state(false);
   let customAgentOpen = $state(false);
+  let registryOpen = $state(false);
+  /** The registry dialog loads on first use, because few people browse the registry. */
+  let AcpRegistryDialog = $state<Component<ComponentProps<typeof AcpRegistryDialogComponent>> | null>(null);
   let operationError = $state<string | null>(null);
   let updateFailure = $state<{ instanceId: string; output: string | null } | null>(null);
   let removeId = $state<string | null>(null);
@@ -179,6 +184,11 @@
 
   function openProviderSetup(familyId: string): void {
     onOpenProviderSetup({ mode: "create", familyId });
+  }
+
+  /** The name of a family a person can set up here, or null when this build does not offer it. */
+  function availableFamilyName(familyId: string): string | null {
+    return families.find((family) => family.familyId === familyId && family.implementationStatus === "available")?.displayName ?? null;
   }
 
   function setBusy(instanceId: string, busy: boolean): void {
@@ -364,6 +374,16 @@
       formatNumber(localization.locale, result.providersDiscovered),
       formatNumber(localization.locale, result.issues),
     );
+  }
+
+  async function openRegistry(): Promise<void> {
+    operationError = null;
+    try {
+      AcpRegistryDialog ??= (await import("./AcpRegistryDialog.svelte")).default;
+      registryOpen = true;
+    } catch (error: unknown) {
+      operationError = errorMessage(error);
+    }
   }
 
   function errorMessage(error: unknown): string {
@@ -555,8 +575,10 @@
                         role="status"
                         message={update.runsInApp
                           ? t("settings.agents.providers.updateAvailable", update.latestVersion)
-                          : t("settings.agents.providers.updateAvailableManaged", update.latestVersion)}
-                        copy={update.runsInApp ? update.updateCommand : false}
+                          : t(update.updateCommand === null
+                            ? "settings.agents.providers.updateAvailableRegistry"
+                            : "settings.agents.providers.updateAvailableManaged", update.latestVersion)}
+                        copy={update.runsInApp ? update.updateCommand ?? false : false}
                       />
                     </div>
                   {/if}
@@ -575,6 +597,12 @@
                       guide={selectedFamily.installGuide}
                       situation={{ kind: "missing-at", path: selectedProvider.configuration.executable }}
                       onRefresh={() => refreshProvider(selectedProvider)}
+                    />
+                  {:else if selectedProvider.lastProbe?.state === "authentication_required" && selectedProvider.lastProbe.authSource === "api_key"}
+                    <Notice
+                      tone="warning"
+                      role="status"
+                      message={t("settings.agents.providers.apiKeyRejected", selectedFamily.displayName)}
                     />
                   {:else if selectedFamily.installGuide && selectedProvider.lastProbe?.state === "authentication_required"}
                     <ProviderInstallSteps
@@ -678,6 +706,7 @@
                   family={selectedFamily}
                   installedExecutables={chat.settings?.installedExecutables[selectedFamily.familyId]}
                   onSetUp={() => openProviderSetup(selectedFamily.familyId)}
+                  onBrowse={canCreateAgents && selectedFamily.familyId === GENERIC_ACP_FAMILY_ID ? () => void openRegistry() : undefined}
                 />
               {:else}
                 <section class="empty-configuration">
@@ -694,6 +723,11 @@
             <button type="button" class="add-configuration-text" onclick={() => openProviderSetup(familyId)}>
               {t("settings.agents.providers.addAnother")}
             </button>
+            {#if canCreateAgents && familyId === GENERIC_ACP_FAMILY_ID}
+              <button type="button" class="add-configuration-text" onclick={() => void openRegistry()}>
+                {t("settings.agents.providers.registry.browse")}
+              </button>
+            {/if}
           {/if}
           {#if hasArchivedAgents}
             {@const archivedLabel = showArchived
@@ -769,6 +803,18 @@
     cancelLabel={t("chat.cancel")}
     onConfirm={() => void confirmRemove()}
     onCancel={() => { removeId = null; }}
+  />
+{/if}
+
+{#if registryOpen && AcpRegistryDialog}
+  <AcpRegistryDialog
+    familyName={availableFamilyName}
+    onPick={(agent) => {
+      registryOpen = false;
+      onOpenProviderSetup({ mode: "create", familyId: GENERIC_ACP_FAMILY_ID, registryAgent: agent });
+    }}
+    onOpenFamily={(familyId) => { registryOpen = false; selectFamily(familyId); }}
+    onClose={() => { registryOpen = false; }}
   />
 {/if}
 

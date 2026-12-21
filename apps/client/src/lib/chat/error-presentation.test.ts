@@ -12,6 +12,7 @@ import {
   chatErrorMessage,
   chatErrorReason,
   providerProbeMessage,
+  storedChatErrorMessage,
 } from "./error-presentation";
 
 function catalogText(catalog: unknown, key: string): unknown {
@@ -22,6 +23,15 @@ function catalogText(catalog: unknown, key: string): unknown {
   }
   return current;
 }
+
+describe("storedChatErrorMessage", () => {
+  it("translates a stored reason and leaves diagnostic text to the caller", () => {
+    expect(storedChatErrorMessage("channel_shared")).toBe(en.chatErrors.reasons.channelShared);
+    expect(storedChatErrorMessage("Restore the channel")).toBeNull();
+    expect(storedChatErrorMessage("toString")).toBeNull();
+    expect(storedChatErrorMessage(null)).toBeNull();
+  });
+});
 
 describe("chatErrorMessage", () => {
   it("has a message for every Chat error code in every catalog", () => {
@@ -59,6 +69,11 @@ describe("chatErrorMessage", () => {
   it("names a taken channel name instead of the caller's action message", () => {
     expect(chatErrorMessage({ code: "validation", details: { reason: "channel_name_taken" } }, "The channel could not be updated."))
       .toBe(en.chat.channels.nameTaken);
+  });
+
+  it("says that only the owner can prompt an agent on a personal account", () => {
+    expect(chatErrorMessage({ code: "permission", details: { reason: "owner_only_agent" } }, "Fallback"))
+      .toBe(en.chatErrors.reasons.ownerOnlyAgent);
   });
 
   it("asks the owner by name to allow an agent mentioned without a grant", () => {

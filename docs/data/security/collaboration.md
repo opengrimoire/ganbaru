@@ -29,7 +29,7 @@ Every collaboration change keeps these, and every replica enforces them on its o
 7. **Membership authority:** membership and binds change only through anchor-sequenced entries signed by an admin key whose person held the capability.
 8. **Removal:** after a removal applies, a replica refuses the removed writers past their cutoffs, stops serving them, and seals nothing more for the space until it holds the new epoch.
 9. **Admission:** a person is admitted only through an invitation naming their key, which follows an approved code redemption when they were not a contact.
-10. **Agent ceiling:** no turn starts for another person's message without the owner's grant for that person and space, and such a turn never exceeds Ask, uses remembered approvals, or runs a command without the owner's approval.
+10. **Agent ceiling:** no turn starts for another person's message without the owner's grant for that person and space and an API key that may serve other people, and such a turn never exceeds Ask, uses remembered approvals, or runs a command without the owner's approval.
 11. **Hostile bytes:** every decoder of remote bytes is bounded, and every surface reachable before authentication is rate limited and capped.
 12. **No leaked labels:** a shared row carries no title, name, or path of a row outside its space.
 13. **Deny by default:** unknown capability bits, levels, and entry kinds grant nothing.

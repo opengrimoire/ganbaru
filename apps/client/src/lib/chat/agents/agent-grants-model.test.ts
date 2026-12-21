@@ -14,8 +14,8 @@ function published(agentId: string, grants: PublishedAgent["grants"] = []): Publ
   return { agentId, publishedId: `agent-of:${"B".repeat(32)}:${agentId}`, name: `Published ${agentId}`, hue: 1, providerLabel: "Codex", grants };
 }
 
-function local(agentId: string, name = agentId): LocalAgentChoice {
-  return { agentId, name, providerLabel: "Claude" };
+function local(agentId: string, name = agentId, ownerOnly = false): LocalAgentChoice {
+  return { agentId, name, providerLabel: "Claude", ownerOnly };
 }
 
 function shared(overrides: Partial<AgentAccess> = {}): AgentAccess {
@@ -37,6 +37,23 @@ describe("agent grants view", () => {
     expect(buildAgentGrantsView({ home: "pending", spaceId: null, spaceTitle: null, canManage: false, published: [], members: [] }, []))
       .toEqual({ kind: "blocked", block: "pending" });
     expect(buildAgentGrantsView(shared({ canManage: false }), [local("x")])).toEqual({ kind: "blocked", block: "notMember" });
+  });
+
+  it("keeps the grants of an agent on a personal account and offers no new one", () => {
+    const view = buildAgentGrantsView(
+      shared({ published: [published("agent:one", [{ grantee: personId("b"), ceiling: "read" }])] }),
+      [local("agent:one", "Helper", true), local("agent:two", "Zed", true)],
+    );
+    if (view.kind !== "agents") throw new Error("A shared space lists agents");
+    expect(view.agents.map((agent) => [agent.agentId, agent.ownerOnly, agent.grants.length, agent.candidates.length]))
+      .toEqual([["agent:one", true, 1, 0], ["agent:two", true, 0, 0]]);
+  });
+
+  it("claims nothing about the account of a published agent this device does not hold", () => {
+    const view = buildAgentGrantsView(shared({ published: [published("agent:far")] }), []);
+    if (view.kind !== "agents") throw new Error("A shared space lists agents");
+    expect(view.agents[0]).toMatchObject({ ownerOnly: false });
+    expect(view.agents[0]?.candidates).not.toHaveLength(0);
   });
 
   it("lists published agents first with everyone before people and offers only active others not yet granted", () => {

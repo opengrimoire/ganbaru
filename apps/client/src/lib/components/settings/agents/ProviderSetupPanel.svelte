@@ -12,6 +12,7 @@
   import * as chatApi from "$lib/api/chat";
   import type { JsonValue, ProviderInstanceConfig, ProviderSetupTestRead } from "$lib/chat/contracts";
   import { chatErrorDetailText, chatErrorMessage, chatErrorReason, providerProbeMessage } from "$lib/chat/error-presentation";
+  import { defaultProviderConfiguration } from "$lib/chat/provider-families";
   import {
     createProviderSetupDraft,
     providerConfigurationFromDraft,
@@ -25,6 +26,7 @@
   } from "$lib/chat/provider-setup";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { getChat } from "$lib/stores/chat.svelte";
+  import { acpRegistryAgentSetup } from "$lib/chat/acp-registry";
   import type { ChatProviderSetupTarget } from "$lib/settings/types";
   import Loading from "$lib/components/ui/Loading.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
@@ -80,12 +82,12 @@
   const existingIds = $derived(
     new Set(chat.settings?.providerInstances.map((entry) => entry.configuration.instanceId) ?? []),
   );
-  const validation = $derived(validateProviderSetup(draft, existingIds, editingId));
-  /** The test result of the configuration the draft describes now; editing the draft after a test hides it. */
-  const shownTest = $derived(currentProviderTest(testState, JSON.stringify(configurationFromDraft())));
   const family = $derived(
     chat.settings?.providerFamilies.find((entry) => entry.familyId === draft.familyId) ?? null,
   );
+  const validation = $derived(validateProviderSetup(draft, existingIds, family?.home ?? null, editingId));
+  /** The test result of the configuration the draft describes now; editing the draft after a test hides it. */
+  const shownTest = $derived(currentProviderTest(testState, JSON.stringify(configurationFromDraft())));
   const openCodePassword = $derived(
     draft.environment.find((row) => row.name === "OPENCODE_SERVER_PASSWORD") ?? null,
   );
@@ -162,6 +164,10 @@
             providerFamilyDisplayName(providerFamily, t("chat.providers.acp.name")),
             providerFamily.defaultExecutableCandidates[0] ?? "",
           );
+          if (target.registryAgent) {
+            const setup = acpRegistryAgentSetup(target.registryAgent);
+            draft = { ...draft, ...setup, instanceId: uniqueInstanceId(setup.label) };
+          }
         } else {
           operationError = t("settings.agents.setup.integrationUnavailable");
         }
@@ -186,7 +192,7 @@
     draft.familyId = familyId;
     draft.executable = executable;
     draft.providerHome = "";
-    draft.providerConfig = defaultProviderConfig(familyId);
+    draft.providerConfig = defaultProviderConfiguration(familyId);
     draft.label = displayName;
     draft.instanceId = uniqueInstanceId(displayName);
     testState = transitionProviderTest(testState, { type: "reset" });
@@ -440,7 +446,7 @@
         ? t("settings.agents.setup.validation.secret")
         : t("settings.agents.setup.validation.environmentValue");
     }
-    if (field === "providerConfig.endpoint" || field === "providerConfig.serverUrl") {
+    if (field === "providerConfig.serverUrl") {
       return t("settings.agents.setup.validation.endpoint");
     }
     if (field === "providerConfig.allowInsecureExternalHttp") {
@@ -482,17 +488,6 @@
       environment,
       providerConfig: configuration.providerConfig,
     };
-  }
-
-  function defaultProviderConfig(familyId: string): ProviderSetupDraft["providerConfig"] {
-    if (familyId === "codex") {
-      return {
-        schemaVersion: 1,
-        value: { refreshMcpBeforeTurn: false },
-      };
-    }
-    if (familyId === "opencode") return { schemaVersion: 1, value: { mode: "local" } };
-    return { schemaVersion: 1, value: {} };
   }
 
   function errorMessage(error: unknown): string {
@@ -561,7 +556,7 @@
               </div>
             </div>
 
-            {#if draft.familyId !== "cursor"}
+            {#if family.home}
               <div class="form-row">
                 <label for="provider-home">{t("settings.agents.setup.providerHome")}</label>
                 <div class="field-control">
@@ -584,18 +579,6 @@
                     value={providerConfigValue("shadowHomePath")}
                     oninput={(event) => setProviderConfigValue("shadowHomePath", event.currentTarget.value)}
                   />
-                </div>
-              </div>
-            {:else if draft.familyId === "cursor"}
-              <div class="form-row">
-                <label for="cursor-endpoint">{t("settings.agents.setup.endpoint")}</label>
-                <div class="field-control">
-                  <input
-                    id="cursor-endpoint"
-                    value={providerConfigValue("endpoint")}
-                    oninput={(event) => setProviderConfigValue("endpoint", event.currentTarget.value)}
-                  />
-                  {#if fieldError("providerConfig.endpoint")}<small>{fieldError("providerConfig.endpoint")}</small>{/if}
                 </div>
               </div>
             {:else if draft.familyId === "opencode"}

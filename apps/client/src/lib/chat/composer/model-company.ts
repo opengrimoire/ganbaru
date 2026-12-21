@@ -1,4 +1,6 @@
 import type { ProviderModel } from "$lib/chat/contracts";
+import { providerFamilyPresentation } from "$lib/chat/provider-families";
+import type { ProviderIconId } from "$lib/chat/provider-icons";
 
 export type ModelCompanyId =
   | "openai"
@@ -11,14 +13,16 @@ export type ModelCompanyId =
   | "alibaba"
   | "moonshot"
   | "minimax"
-  | "cursor"
+  | "github"
   | "opencode"
+  | "kiro"
+  | "pi"
   | "acp";
 
 export interface ModelCompanyIdentity {
   id: ModelCompanyId;
   name: string;
-  iconFamilyId: string;
+  iconFamilyId: ProviderIconId;
   order: number;
 }
 
@@ -33,18 +37,11 @@ const COMPANIES: Record<ModelCompanyId, ModelCompanyIdentity> = {
   alibaba: { id: "alibaba", name: "Alibaba", iconFamilyId: "alibaba", order: 7 },
   moonshot: { id: "moonshot", name: "Moonshot AI", iconFamilyId: "moonshot", order: 8 },
   minimax: { id: "minimax", name: "MiniMax", iconFamilyId: "minimax", order: 9 },
-  cursor: { id: "cursor", name: "Cursor", iconFamilyId: "cursor", order: 10 },
+  github: { id: "github", name: "GitHub", iconFamilyId: "github", order: 10 },
   opencode: { id: "opencode", name: "OpenCode", iconFamilyId: "opencode", order: 11 },
-  acp: { id: "acp", name: "ACP", iconFamilyId: "acp", order: 12 },
-};
-
-const FAMILY_DEFAULTS: Record<string, ModelCompanyId> = {
-  codex: "openai",
-  claude: "anthropic",
-  cursor: "cursor",
-  grok: "xai",
-  opencode: "opencode",
-  acp: "acp",
+  kiro: { id: "kiro", name: "Kiro", iconFamilyId: "kiro", order: 12 },
+  pi: { id: "pi", name: "Pi", iconFamilyId: "pi", order: 13 },
+  acp: { id: "acp", name: "ACP", iconFamilyId: "acp", order: 14 },
 };
 
 const MODEL_MATCHERS: readonly [ModelCompanyId, RegExp][] = [
@@ -52,7 +49,7 @@ const MODEL_MATCHERS: readonly [ModelCompanyId, RegExp][] = [
   ["openai", /(?:^|[\s/_.-])(openai|chatgpt|gpt|codex|o[134])(?:$|[\s/_.-]|\d)/i],
   ["google", /(?:^|[\s/_.-])(google|gemini|gemma)(?:$|[\s/_.-]|\d)/i],
   ["xai", /(?:^|[\s/_.-])(xai|grok)(?:$|[\s/_.-]|\d)/i],
-  ["meta", /(?:^|[\s/_.-])(meta|llama)(?:$|[\s/_.-]|\d)/i],
+  ["meta", /(?:^|[\s/_.-])(meta|llama|muse)(?:$|[\s/_.-]|\d)/i],
   ["mistral", /(?:^|[\s/_.-])(mistral|codestral|ministral|mixtral)(?:$|[\s/_.-]|\d)/i],
   ["deepseek", /(?:^|[\s/_.-])deepseek(?:$|[\s/_.-])/i],
   ["alibaba", /(?:^|[\s/_.-])(alibaba|qwen)(?:$|[\s/_.-]|\d)/i],
@@ -71,7 +68,7 @@ export function modelCompany(familyId: string, model: ProviderModel | null): Mod
   if (model) {
     return modelCompanyForIdentity(familyId, `${model.id} ${model.displayName}`);
   }
-  return COMPANIES[FAMILY_DEFAULTS[familyId] ?? "opencode"];
+  return integrationCompany(familyId);
 }
 
 /** Resolves a model company from a stored model identity when no catalog row remains. */
@@ -84,7 +81,7 @@ export function modelCompanyForIdentity(
       if (matcher.test(identity)) return COMPANIES[companyId];
     }
   }
-  return COMPANIES[FAMILY_DEFAULTS[familyId] ?? "opencode"];
+  return integrationCompany(familyId);
 }
 
 /**
@@ -94,7 +91,7 @@ export function modelCompanyForIdentity(
  * @returns Default company identity for setup and provider-managed model states.
  */
 export function integrationCompany(familyId: string): ModelCompanyIdentity {
-  return COMPANIES[FAMILY_DEFAULTS[familyId] ?? "opencode"];
+  return COMPANIES[providerFamilyPresentation(familyId)?.company ?? "opencode"];
 }
 
 /**

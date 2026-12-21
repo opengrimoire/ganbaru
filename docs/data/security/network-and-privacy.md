@@ -8,6 +8,7 @@ Current code uses the network only for these feature-owned purposes:
 
 - Update checks: the desktop updater and, on Android, the GitHub releases API. A direct APK update that the user starts downloads the signed checksums and the APK from GitHub releases.
 - User-selected coding-agent providers. Their native processes contact their configured service.
+- The public ACP registry: its list of agents and their icons, read from `cdn.agentclientprotocol.com` when the person opens the agent picker, at most once a day. The request names only a generic client. Redirects are refused, and the list, each icon, and the number of agents have limits. Icons draw as images, so their markup never enters the page.
 - Chat hosted source control: GitHub, GitLab, and Azure DevOps through their user-installed CLIs, and Bitbucket through its API with a stored credential.
 - YouTube playback, metadata, and thumbnails for the Music player.
 - User-initiated Notion API import, and remote icon import from a user-supplied URL.

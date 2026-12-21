@@ -1,12 +1,9 @@
-//! The confined terminal: commands an agent asks Ganbaru to run, under the sandbox helper.
+//! The policy and environment of the commands a confined agent runs.
 
 use super::toolchains::{ToolchainGrants, resolve_existing, toolchain_grants};
-use super::{
-    CONFINED_TEMPORARY_PREFIX, DEVICE_WRITE, GitMetadataGuard, existing_paths,
-    sandbox_policy_error, sandbox_unavailable_error,
-};
+use super::{DEVICE_WRITE, existing_paths, sandbox_policy_error};
 use crate::models::*;
-use ganbaru_sandbox::{NetworkAccess, SandboxHelper, SandboxPolicy};
+use ganbaru_sandbox::{NetworkAccess, SandboxPolicy};
 use std::path::{Path, PathBuf};
 
 /// System trees a confined terminal command reads.
@@ -22,76 +19,6 @@ const TERMINAL_KEPT_ENVIRONMENT: &[&str] = &["LANG", "LANGUAGE", "LC_ALL", "LC_C
 const TERMINAL_DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// The `env` program that applies requested variables inside the sandbox.
 pub(super) const CONFINED_ENV: &str = "/usr/bin/env";
-
-/// The sandbox that confines the commands one agent session asks Ganbaru to run: they write
-/// the working folder and a private temporary directory, execute system programs, the folder,
-/// the toolchains on `PATH`, and the toolchain homes such as Cargo's, and have no network.
-pub(crate) struct TerminalSandbox {
-    helper: &'static SandboxHelper,
-    policy: SandboxPolicy,
-    environment: Vec<(String, std::ffi::OsString)>,
-    guard: GitMetadataGuard,
-    /// Agent provider named in refusals.
-    provider: &'static str,
-    /// Private temporary and home directory of the commands, removed with the session.
-    _temporary: crate::probe_directory::ProbeDirectory,
-}
-
-impl TerminalSandbox {
-    /// Prepares the policy, environment, and Git metadata guard of the commands one session of
-    /// `provider` runs in `workspace`.
-    pub(crate) fn prepare(
-        helper: &'static SandboxHelper,
-        workspace: &Path,
-        provider: &'static str,
-    ) -> ChatResult<Self> {
-        let temporary =
-            crate::probe_directory::ProbeDirectory::create_with_prefix(CONFINED_TEMPORARY_PREFIX)?;
-        let ConfinedCommands {
-            policy,
-            environment,
-        } = ConfinedCommands::prepare(workspace, &temporary, &[], provider)?;
-        let guard = GitMetadataGuard::watch(workspace)?;
-        Ok(Self {
-            helper,
-            policy,
-            environment,
-            guard,
-            provider,
-            _temporary: temporary,
-        })
-    }
-
-    /// The Git metadata guard of the session's working folder.
-    pub(crate) fn guard(&self) -> &GitMetadataGuard {
-        &self.guard
-    }
-
-    /// A command that runs `program` with `arguments` under the terminal policy, with the
-    /// confined environment in place of the app environment.
-    ///
-    /// The requested `environment` is applied by `env` inside the sandbox, never to the helper
-    /// itself, so loader variables such as `LD_DEBUG_OUTPUT` cannot act before the policy holds.
-    /// A program name with `=` is refused, because `env` would read it as a variable.
-    pub(crate) fn command<'a>(
-        &self,
-        program: &str,
-        arguments: &[String],
-        environment: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> ChatResult<tokio::process::Command> {
-        let confined_arguments = confined_env_arguments(program, arguments, environment)?;
-        let mut command = tokio::process::Command::new(self.helper.path());
-        command
-            .args(
-                self.helper
-                    .arguments(&self.policy, CONFINED_ENV, confined_arguments)
-                    .map_err(|_| sandbox_unavailable_error(self.provider))?,
-            )
-            .env_clear()
-            .envs(self.environment.iter().map(|(name, value)| (name, value)));
-        Ok(command)
-    }
-}
 
 /// The `env` arguments that set `environment` and then run `program` with `arguments`.
 pub(crate) fn confined_env_arguments<'a>(

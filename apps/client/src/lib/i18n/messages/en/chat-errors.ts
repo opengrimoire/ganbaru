@@ -37,9 +37,11 @@ export const chatErrors = {
     assignmentRepositoryChanged: "The folder's repository changed during this work, so its changes cannot be compared.",
     agentNotGranted: (name: string) => `Ask ${name} to allow their agent here.`,
     agentNotGrantedUnknownOwner: "Ask the agent's owner to allow their agent here.",
+    ownerOnlyAgent: "Only its owner can prompt this agent.",
     partnerBlocked: "Unblock this person to write to them again.",
     partnerLeft: "This person is no longer in the project, so the conversation is read only.",
     channelShared: "A channel shared on its own can only stay archived.",
+    unattendedStartRefused: "This agent only works on messages you send yourself, so it cannot answer a scheduled one.",
   },
   actions: {
     loadChat: "Chat could not be loaded.",

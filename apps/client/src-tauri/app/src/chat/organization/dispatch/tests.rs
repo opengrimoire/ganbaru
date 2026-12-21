@@ -376,6 +376,7 @@ mod launch {
         insert_assignment_failure_message, settle_launch,
     };
     use ganbaru_chat_contracts::models::*;
+    use ganbaru_chat_providers::account_use::{OWNER_ONLY_AGENT_REASON, owner_only_error};
     use sqlx::SqlitePool;
 
     const CLAIMED_AT: &str = "2026-10-20T12:00:00.000Z";
@@ -622,7 +623,7 @@ mod launch {
                 &mut connection,
                 &assignment(),
                 LaunchAttempt::Run(&binding.run_id),
-                &error.message,
+                &error,
                 &at("2026-10-20T12:01:00.000Z"),
             )
             .await
@@ -638,7 +639,7 @@ mod launch {
                 &mut connection,
                 &assignment(),
                 LaunchAttempt::Claim("claim:folders"),
-                &error.message,
+                &owner_only_error(),
                 &at("2026-10-20T12:01:00.000Z"),
             )
             .await
@@ -646,6 +647,19 @@ mod launch {
         };
         assert!(claim, "a claim attempt is keyed apart from the run attempt");
         assert_eq!(failure_messages(&pool).await, 2);
+        let reasons: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT json_extract(payload_data, '$.payload.reason') FROM chat_work_semantic_updates
+             WHERE json_extract(payload_data, '$.payload.launchFailure') = 1
+             ORDER BY json_extract(payload_data, '$.payload.reason')",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            reasons,
+            [None, Some(OWNER_ONLY_AGENT_REASON.to_string())],
+            "only an error that names its reason passes one on"
+        );
         assert_ne!(thread_and_conversation_revisions(&pool).await, revisions);
     }
 

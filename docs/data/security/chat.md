@@ -45,6 +45,8 @@ Some portable runtime values can run code, widen permissions, or redirect traffi
 
 Plaintext environment values stay valid. A value with a secret-like name shows a warning with a one-click move to the credential store, and confirmations hide it. Name matching never rejects, because it cannot tell credentials from settings like `MAX_THINKING_TOKENS`.
 
+Account sign-in tokens are the exception. Ganbaru accepts a known token variable only as an entry inherited from the person's environment, and refuses it as text or as a stored secret. Rust checks this at save, at storage, and before each launch. Reason: vendors do not let other programs collect or store these tokens. See [vendor rules](../../features/ai/provider-runtimes.md#vendor-rules).
+
 Rust derives each provider credential reference from the instance ID and the variable name, and rejects any other reference before it reads the store. So an edited or imported configuration cannot read the secret of another instance. Source-control tokens use a separate credential-store service.
 
 Rust reads secrets from the operating-system credential store immediately before the operation that needs them. Diagnostics and DTOs never hold provider environments. Replacing or removing a credential invalidates the affected caches. Errors never expose secret values.
@@ -60,14 +62,19 @@ The provider-file settings portal is a narrow exception for user configuration a
 
 Project provider configuration in a working folder can run commands as soon as a provider starts. So it follows the folder trust record described in [Git and hosted CLIs](#git-and-hosted-clis). Trusted folders load it exactly as the CLI does in the user's terminal. Only folders without trust are restricted.
 
-The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading.
+The provider digest of the trust record covers these paths. A path counts for every provider that loads it, including through compatibility loading. Instruction files such as `AGENTS.md` and `GEMINI.md` do not count. They run nothing, and every edit would ask for trust again.
 
 | Provider | Covered paths |
 | --- | --- |
 | Claude | `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, and the `.claude/skills`, `.claude/agents`, and `.claude/commands` trees |
 | Codex | The `.codex` tree |
-| Cursor and Grok | `.cursorrules` and the `.cursor` and `.grok` trees; both also load Claude hooks, Cursor loads `.claude/skills` and `.codex/skills`, and Grok loads `.mcp.json` |
+| Google | The `.agents`, `_agents`, `.agent`, `_agent`, and `.gemini` trees |
+| Grok | `.cursorrules` and the `.cursor` and `.grok` trees; Grok also loads Claude hooks, `.claude/skills`, and `.mcp.json` |
+| GitHub | `.github/mcp.json`, `.github/lsp.json`, and the `.github/copilot`, `.github/agents`, `.github/skills`, `.github/hooks`, `.copilot`, and `.agents` trees; Copilot also loads `.mcp.json` and the covered paths of Claude |
 | OpenCode | `opencode.json`, `opencode.jsonc`, the `.opencode` tree, and `.claude/skills` |
+| Kiro | The `.kiro` and `.agents` trees |
+| Meta | The `.muse`, `.agents`, `.claude/skills`, and `.codex` trees, and `.mcp.json` |
+| Pi | The `.pi` and `.agents` trees |
 
 **Claude, direct runs.** When no decision covers the current configuration of the folder, a start asks once and retries. An unattended assignment turn starts restricted instead. A restricted launch loads only user settings. It drops project settings, hooks, MCP servers, skills, commands, agents, and `CLAUDE.md`, and keeps the user's own settings, hooks, and MCP servers. A `--setting-sources` launch argument that the user confirmed on this device overrides this.
 
@@ -102,7 +109,11 @@ Organizational Codex runs follow these rules:
 - On Linux, where the Codex sandbox cannot start, Codex holds conversations only and refuses folder and scratch sessions.
 - Notifications and telemetry exporters are off and verified, because they would send turn content outside the sandbox. Project configuration cannot choose providers or endpoints.
 
-**Cursor and Grok.** Unconfined, neither holds a folder boundary. Cursor writes files without asking the client, and a project shell allowlist runs commands unasked in every mode. Grok subagents and workflows write files directly, its tool switches are ignored over stdio, and a trusted folder starts project hooks and MCP servers. So both hold folder authority only under the Linux command sandbox, and Cursor never runs agent commands (see [Grok agents](#grok-agents) and [Cursor agents](#cursor-agents)). Without the sandbox, a conversation agent starts in a neutral directory, which does not bound its file tools.
+**Google, Grok, GitHub, and Meta.** These CLIs have no restricted launch, so a direct run in a folder with a covered entry needs trust. Meta's CLI also keeps its own list of trusted folders, which no option overrides. Their agents hold conversations only (see [conversation-only agents](#conversation-only-agents)).
+
+**Kiro.** Every launch names the trust of the folder, because the CLI otherwise trusts it. A folder without trust starts restricted: it loads none of its hooks, agents, settings, or MCP servers. Kiro's agents hold conversations only.
+
+**Pi.** A folder without trust starts restricted with `--no-approve`: Pi loads none of the project's settings, extensions, skills, prompts, or MCP servers. A trusted folder follows the decision that the person saved in Pi. Pi's agents hold conversations only.
 
 **OpenCode.** No restriction is verified for direct runs, so OpenCode has no restricted launch. Restricted server starts still disable project configuration as defense in depth, but the gate below does not rely on it. Organizational runs follow these rules:
 
@@ -183,15 +194,15 @@ Input, output, scrollback, event queues, and process lifetime are bounded. Termi
 - Stopping, revoking, changing target, or closing the owning scope terminates or quarantines the terminal. A stale handle cannot attach to a newer run.
 - A running terminal blocks vault transfer, restore, and rollback, and no terminal starts during a vault operation.
 
-ACP agents run commands through terminals that Ganbaru starts in the authorized folder of the session. These terminals refuse dynamic loader injection variables such as `LD_PRELOAD`. Each runs in its own process group, so killing it also stops its background processes. ACP file writes are refused in Plan mode.
+In a direct thread, an ACP agent can ask Ganbaru for terminals, which start in the authorized folder of the session. These terminals refuse dynamic loader injection variables such as `LD_PRELOAD`. Each runs in its own process group, so killing it also stops its background processes. ACP file writes are refused in Plan mode.
 
 ### Linux command sandbox
 
-On Linux, the `ganbaru-sandbox` helper confines an agent process for a provider that holds no boundary of its own. It is installed at `/usr/lib/ganbaru/ganbaru-sandbox`. It restricts itself with Landlock (ABI 4, Linux 6.7, required) to listed read, execute, and write paths, and to no network or TCP to listed ports. A seccomp filter refuses `io_uring` and the socket kinds the mode leaves out. It then executes the program, so no restriction ever applies to the app.
+On Linux, the `ganbaru-sandbox` helper confines the commands of a provider that holds no shell boundary of its own. It is installed at `/usr/lib/ganbaru/ganbaru-sandbox`. It restricts itself with Landlock (ABI 4, Linux 6.7, required) to listed read, execute, and write paths, and to no network or TCP to listed ports. A seccomp filter refuses `io_uring` and the socket kinds the mode leaves out. It then executes the program, so no restriction ever applies to the app.
 
 The helper refuses to run anything when the kernel cannot enforce the whole policy, when a writable path contains the helper, or when the process inherits an extra descriptor that could carry access past the policy.
 
-A probe run checks enforcement on the device. An agent that needs the sandbox is refused folder and command access where the helper is missing (including the AppImage) or the probe fails. Grok and Cursor agents launch through the helper. Claude and OpenCode agents run each command through it (see [Confined shell commands](#confined-shell-commands)).
+A probe run checks enforcement on the device. Confined commands are unavailable where the helper is missing (including the AppImage) or the probe fails. Claude and OpenCode agents run each command through it (see [Confined shell commands](#confined-shell-commands)).
 
 Abstract Unix sockets and other connectable local sockets are unreachable in every mode. Known limits:
 
@@ -199,17 +210,84 @@ Abstract Unix sockets and other connectable local sockets are unreachable in eve
 - UDP stays open in TCP mode for name resolution.
 - The execute right on the dynamic loader lets any readable ELF file run through it.
 
-### Grok agents
+### Conversation-only agents
 
-A Grok agent holds folder authority only when the Grok process runs under an enforcing Linux command sandbox. Elsewhere, including Windows and Android, a Grok agent holds conversations only, and a folder session fails to open rather than running unconfined.
+Google, xAI, GitHub, Kiro, Meta, and Pi agents hold conversations only. They answer from the conversation and Ganbaru's host tools, and a folder or scratch session fails to open. Direct threads are not affected.
 
-Under the sandbox, Grok reports these boundaries. The send gate in [Access control](../access-control.md#working-folder-authority) admits a scope only when Grok reports every boundary it needs:
+#### Google
 
-- Shell denied: the Grok process may execute only its own executable. Its built-in shell, subagents, hooks, and stdio MCP servers fail in the kernel, so every command goes through a Ganbaru terminal.
-- Read-only folder: the Grok process can read the working folder but never write it.
-- Writable folder: edits reach the folder only through the ACP write callback. It checks the grant, refuses `.git` and symlinked paths, and is refused in Plan mode. Commands write the folder from confined terminals.
-- Confined commands: each terminal runs under the helper with the policy below.
-- Network boundary: the kernel allows only TCP to port 443 for the provider API and the session's internal MCP port. Web search, web fetch, and telemetry are off. This boundary does not mean no network.
+The Antigravity CLI edits files inside and outside the working folder without asking. It asks only before commands and MCP tools. So Ganbaru cannot check a path or hold an edit.
+
+A conversation runs in a neutral directory of Ganbaru and has three layers, because the CLI ignores a layer that fails to load:
+
+1. The launch selects an agent definition that holds no built-in tools.
+2. A `PreToolUse` hook denies every tool, except the host tools of Ganbaru.
+3. Ganbaru stops the process when a tool outside its own host tools starts.
+
+The hook also makes the CLI ask for each host tool, so a permission that the person saved never answers for Ganbaru. The process runs unconfined with the person's own home. The MCP servers and hooks configured there still load, and the hook denies those tools.
+
+A key or a Google Cloud project reaches the process only through the environment, and the session names that method. A configuration with neither uses the saved sign-in.
+
+#### xAI
+
+The reason is that nothing can bound Grok Build in a folder:
+
+- It reads and writes files and runs commands itself, and never asks the client to do it. So Ganbaru has no place to check a path or hold a command.
+- It does not start under the Linux command sandbox. It starts a background service through the system shell and talks to it over a local socket, and the sandbox refuses both.
+
+A conversation launch takes Grok's own tools away with documented switches and settings:
+
+- Deny rules cover the shell, file edits, file reads, search, web fetch, and web search. A deny rule wins over every allow rule and permission mode, the person's saved ones included.
+- Subagents, workflows, and telemetry are off. Hooks and MCP servers that Grok imports from the Claude and Cursor homes are off.
+- Only the host tools that Ganbaru pre-approves run without a request.
+
+Known limits:
+
+- The process runs unconfined with the person's own Grok home. The MCP servers and hooks configured there still load.
+- Grok's `x_search` tool stays available. It runs on the provider service.
+
+An instance with an `XAI_API_KEY` launches with a private Grok home under the app config directory, one per vault and instance. Reason: Grok prefers a saved sign-in over a key. The key reaches the process only through the environment.
+
+In a direct thread, the permission rules that the person saved for Grok still apply. This includes the rules and the default mode Grok reads from `~/.claude/settings.json`. So an action they allow runs without a request to Ganbaru.
+
+#### GitHub
+
+The Copilot CLI runs its tools itself. A conversation launch leaves the model only the host tools of Ganbaru (`--available-tools`) and turns off the MCP servers that the CLI brings. Only the host tools that Ganbaru pre-approves run without a request.
+
+The session holds one switch that allows everything. Ganbaru sets it off for every conversation and for every direct turn without full access. It also refuses the variable and the arguments that set it at launch.
+
+Known limit: the process runs unconfined with the person's own Copilot home. The MCP servers and hooks configured there still load, and the model cannot see those tools.
+
+#### Kiro
+
+A Kiro agent states its own tools. So Ganbaru writes one into the neutral directory of a conversation. It holds the host tools, denies every built-in tool, and loads no other MCP server. The session must then run as that agent. When the CLI does not list it, the session does not start.
+
+The neutral directory counts as trusted, because an agent of a folder loads only there. It holds nothing else.
+
+Known limit: the process runs unconfined with the person's own Kiro home, and the hooks configured there can run.
+
+#### Meta
+
+A conversation launch turns off file changes, commands, and questions, and names the exact tools of the session. The list holds only the host tools that need no approval. So the session can use the full access mode, because no other tool exists in it. When the CLI does not know a name in the list, the turn fails. A call to any other tool ends the session.
+
+The neutral directory counts as trusted, because the CLI otherwise ignores the host tools. It holds nothing else.
+
+Known limits:
+
+- An agent of Meta cannot use host tools that need an approval, such as pushes, delegation, and secrets. Reason: in every mode that asks, the CLI first lets a model decide whether the person sees the request.
+- The process runs unconfined with the person's own Muse home. The hooks, MCP servers, and user rules configured there still load.
+
+#### Pi
+
+A conversation launch turns off Pi's built-in tools, MCP servers, extensions, skills, prompt templates, and instruction files with documented options. Only the extension of Ganbaru loads. It registers the host tools and asks Ganbaru before every tool call. A call to any other tool ends the session.
+
+The token of the host tools reaches the extension through the environment. The extension removes it before any tool runs.
+
+Known limit: the process runs unconfined with the person's own Pi home.
+
+### Confined shell commands
+
+Claude and OpenCode keep their own shell tools. So the provider process runs unconfined, and only each command enters the sandbox. The provider names the helper as its shell program or command prefix. The helper reads its policy from a private owner-only file outside its writable paths, and runs the command with a cleared environment.
 
 The policy of a confined command:
 
@@ -217,50 +295,15 @@ The policy of a confined command:
 - It executes system programs, the working folder, and toolchains on `PATH`, and reads `/etc` and `/proc`.
 - Toolchain homes such as Cargo and pnpm stay read-only, because a later unconfined build would run what a command wrote there. So offline builds work and installs fail. Cargo registry credentials stay unreadable.
 - A toolchain home that is, holds, or lies inside the home directory, the folder, `~/.ssh`, or `~/.gnupg` is left out. A `PATH` entry that contains the home directory or the folder is dropped.
-- The environment is cleared to `PATH`, the temporary home, locale and terminal variables, and the agent's variables. No loader variable reaches the helper.
-- Read and edit grants get no terminal. Under Ask for approval, Ganbaru holds each command and asks the person.
-
-The read list is the confidentiality boundary. The Grok process reads the system trees, the working folder, and its own Grok home (`GROK_HOME`, or `~/.grok`). It never reads the home directory, `~/.ssh`, the vault, the app config directory, or the homes of other providers. Because the whole Grok home is readable:
-
-- Ganbaru refuses a Grok home that is or contains the home directory or the working folder. A custom `GROK_HOME` must be used only by Grok.
-- The process writes only Grok's session and log folders. Its configuration, credentials, trust records, and hooks stay read-only, so a session cannot change what later Grok runs load or trust.
-
-A Grok instance with an `XAI_API_KEY` launches with a private, empty Grok home under the app config directory, one per vault and instance, because Grok prefers a saved browser login over a key. That process never reaches `~/.grok` or the rest of the app config directory. The key reaches it only through the environment.
+- The environment is cleared to `PATH`, the temporary home, locale and terminal variables, and the agent's variables. No loader variable reaches the helper. Ganbaru refuses a configured environment that names the variables it sets.
 
 A confined command can still write `.git` in the folder and plant a hook or configuration that a later Git run executes. Ganbaru detects this but does not prevent or revert it:
 
-- Ganbaru checks the folder's Git configuration and hooks before and after each command, and after each file write. On a change, it ends the turn and the session and reports the change in the thread.
+- Ganbaru watches the folder's Git configuration and hooks. On a change, it ends the session and reports the change in the thread.
 - Internal Git runs never execute hooks, and the changed configuration no longer matches the folder's trust record (see [Git and hosted CLIs](#git-and-hosted-clis)).
 - Nested repositories are not watched. A folder whose Git metadata is too large to check cannot open a command session.
 
-Known limits:
-
-- TCP 443 reaches any host, including HTTP MCP servers that a project names. A compromised turn could send folder content out over it.
-- Grok's `x_search` tool and UDP stay available to the Grok process.
-- Grok transcripts of other folders and command lines of other processes stay readable.
-- A confined session cannot save a refreshed browser login, because that needs create rights on the whole Grok home. The login may then need a new sign in. An `XAI_API_KEY` on the instance avoids this.
-- The version check and the helper probe run unconfined.
-
-The boundaries are enforced in source and covered by tests against a live helper. A real Grok turn has not yet confirmed file reads and writes through the callbacks, a confined command, the blocked network from commands, `.git` detection end to end, or whether Ask mode prompts twice for one command.
-
-### Cursor agents
-
-A Cursor agent holds read and edit authority only when its process runs under the Linux command sandbox. It never runs agent commands, so execute, publish, and scratch targets are refused on every device. Without an enforcing helper, it holds conversations only.
-
-Under the sandbox, Ganbaru starts Cursor's bundled runtime directly. It refuses a Cursor build older than the verified one, any other installation layout, and a custom endpoint that the network boundary would not reach. The boundaries:
-
-- Shell denied: the process may execute only the bundled runtime, its search tool, and the dynamic loader. Every shell, hook, and MCP server fails in the kernel.
-- Shell deny configuration: each launch rewrites a Ganbaru-owned configuration folder that denies every shell command. Only a few boolean switches of the user's Cursor configuration are copied into it.
-- Folder access: the process reads the system trees, the Cursor installation and sign-in folder, and the working folder. It writes the working folder only for an edit grant, plus a private home and temporary directory per launch.
-- Network boundary: TCP to port 443 and the session's internal MCP port.
-
-Cursor writes files itself, so an edit session watches the Git metadata and `.cursor` configuration with the guard described in [Grok agents](#grok-agents). A real Cursor turn under this policy has written the folder and been refused a shell command. The app path end to end is not yet confirmed.
-
-### Confined shell commands
-
-Claude and OpenCode keep their own shell tools. So the provider process runs unconfined, and only each command enters the sandbox. The provider names the helper as its shell program or command prefix. The helper reads its policy from a private owner-only file outside its writable paths, and runs the command with a cleared environment.
-
-The policy is the one that confined Grok terminals use (see [Grok agents](#grok-agents)), with no network. Ganbaru refuses a configured environment that names the variables it sets. It watches the folder's Git metadata and ends the session on a change, as for Grok.
+The providers differ in how a command reaches the sandbox:
 
 - Claude: every command still reaches Ganbaru as a permission request. The permission mode is never bypassed permissions.
 - OpenCode: the owned local server names the helper as its shell.
@@ -317,7 +360,7 @@ The tool records the branch, remote, destination branch, push URL, commit, and a
 - A push URL that carries a password or uses a transport other than HTTPS, HTTP, SSH, Git, or a local path.
 - Repository configuration that sets a credential helper, an SSH or proxy command, a proxy, or TLS trust.
 
-A publish grant needs a provider whose own commands cannot reach a remote unasked: Claude and OpenCode with confined or person-approved commands, Codex, whose command sandbox has no network, and Grok under the sandbox.
+A publish grant needs a provider whose own commands cannot reach a remote unasked: Claude and OpenCode with confined or person-approved commands, and Codex, whose command sandbox has no network.
 
 Once the asking turn has ended, the card on a desktop offers Push and Push and don't ask again. After a successful push, the second choice records a standing approval for that channel, agent, folder, push URL, and destination branch. A later request of that agent pushes without the card only when all of these hold:
 
@@ -359,6 +402,18 @@ A rule never answers a request in work another person asked for. In a shared con
 In a shared space, another person's mention of an agent is a message, never an instruction to a device. The owner's device turns it into an assignment only after it checks from the signed log that the author is an active member and a live grant of the owner covers them. The assignment id derives from the message id, so two owner devices create one assignment.
 
 Every device picks the same executing device from the space's signed device set: one of the owner's desktops. When views still differ, the merge keeps one, and the other stops before its next provider turn. If that desktop lacks the agent's provider, no device runs the work.
+
+A vendor's subscription terms cover the person who signed in, not the people that person shares with. So the account behind the provider must also allow the work:
+
+- The provider configuration must carry an API key from Anthropic, OpenAI, Google, xAI, or Meta that the CLI uses before any sign-in. Through OpenCode or Pi, the model must also come directly from the vendor of that key.
+- Kiro, GitHub, and generic ACP agents never work for another person. An account that nothing identifies counts as a subscription.
+- The answer comes from the provider configuration and from what the CLI reports. Ganbaru never reads a credential file for it.
+- The executing device checks before it creates the assignment, when Retry or Request changes freezes access again, and before every provider turn. The provider driver checks once more with the resolved key and the model of the turn.
+- A turn never falls back to the sign-in when the key fails.
+- The refused agent replies once that only its owner can prompt it. That request stays refused when a key is added later, so old requests never start by surprise.
+- The grant stays and is paused. The owner's own work continues on any account.
+
+Known limits: a base URL changed in the provider's own files is not detected, and OpenCode's report that a key comes from the environment is trusted.
 
 The run holds the narrowest of the grant's ceiling, the channel's access, and the owner's app access, in the project's primary folder and environment.
 

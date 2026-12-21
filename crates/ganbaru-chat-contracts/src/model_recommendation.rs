@@ -17,6 +17,7 @@ const OPENAI_TIERS: &[&str] = &["sol", "astra", "terra", "luna"];
 /// Words that name a company's models without naming a tier.
 const ANTHROPIC_MARKERS: &[&str] = &["anthropic", "claude"];
 const OPENAI_MARKERS: &[&str] = &["openai", "gpt", "chatgpt", "codex", "o1", "o3", "o4"];
+const GOOGLE_MARKERS: &[&str] = &["google", "gemini"];
 const XAI_MARKERS: &[&str] = &["xai", "grok"];
 /// Model ids that route to whatever the provider decides instead of naming a model.
 const ROUTE_IDS: &[&str] = &["default", "auto"];
@@ -30,6 +31,7 @@ const VARIANT_WORDS: &[&str] = &[
 pub enum NativeCompany {
     Anthropic,
     OpenAi,
+    Google,
     Xai,
     /// A provider that serves several companies without one of its own to prefer.
     None,
@@ -39,6 +41,7 @@ pub enum NativeCompany {
 enum Company {
     Anthropic,
     OpenAi,
+    Google,
     Xai,
     Other,
 }
@@ -69,7 +72,7 @@ pub fn model_lines(native: NativeCompany) -> &'static [&'static str] {
     match native {
         NativeCompany::Anthropic => &["mythos", "fable", "opus", "sonnet", "haiku"],
         NativeCompany::OpenAi => &["astra", "sol", "terra", "luna"],
-        NativeCompany::Xai | NativeCompany::None => &[],
+        NativeCompany::Google | NativeCompany::Xai | NativeCompany::None => &[],
     }
 }
 
@@ -84,6 +87,7 @@ pub fn family_native_company(family_id: &str) -> NativeCompany {
     match family_id {
         "claude" => NativeCompany::Anthropic,
         "codex" => NativeCompany::OpenAi,
+        "google" => NativeCompany::Google,
         "grok" => NativeCompany::Xai,
         _ => NativeCompany::None,
     }
@@ -134,7 +138,7 @@ fn rank(native: NativeCompany, model: &ProviderModel, index: usize) -> Rank {
     let tier = match company {
         Company::Anthropic => tier_rank(&words, ANTHROPIC_TIERS),
         Company::OpenAi => tier_rank(&words, OPENAI_TIERS),
-        Company::Xai | Company::Other => 0,
+        Company::Google | Company::Xai | Company::Other => 0,
     };
     // Unknown companies keep the provider's order, since their versions say nothing comparable.
     let version = if company == Company::Other {
@@ -161,6 +165,7 @@ fn company_rank(native: NativeCompany, company: Company) -> usize {
     let native = match native {
         NativeCompany::Anthropic => Some(Company::Anthropic),
         NativeCompany::OpenAi => Some(Company::OpenAi),
+        NativeCompany::Google => Some(Company::Google),
         NativeCompany::Xai => Some(Company::Xai),
         NativeCompany::None => None,
     };
@@ -170,8 +175,9 @@ fn company_rank(native: NativeCompany, company: Company) -> usize {
     match company {
         Company::Anthropic => 1,
         Company::OpenAi => 2,
-        Company::Xai => 3,
-        Company::Other => 4,
+        Company::Google => 3,
+        Company::Xai => 4,
+        Company::Other => 5,
     }
 }
 
@@ -188,6 +194,8 @@ fn company(words: &[String]) -> Company {
         Company::Anthropic
     } else if has(OPENAI_MARKERS) {
         Company::OpenAi
+    } else if has(GOOGLE_MARKERS) {
+        Company::Google
     } else if has(XAI_MARKERS) {
         Company::Xai
     } else {
@@ -202,6 +210,7 @@ fn is_identity_word(word: &str) -> bool {
             ANTHROPIC_TIERS,
             OPENAI_MARKERS,
             OPENAI_TIERS,
+            GOOGLE_MARKERS,
             XAI_MARKERS,
         ]
         .iter()

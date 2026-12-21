@@ -118,20 +118,20 @@ describe("chatAgentBehaviorLine", () => {
   });
 
   it("names the provider and the reason for every downgrade", () => {
-    expect(chatAgentBehaviorLine(tEn, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "Cursor"))
-      .toBe("Read only here: Cursor cannot ask before commands");
+    expect(chatAgentBehaviorLine(tEn, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "xAI"))
+      .toBe("Read only here: xAI cannot ask before commands");
     expect(chatAgentBehaviorLine(tEn, resolved({ effective: "edit_only", downgradeReason: "cannot_ask_before_commands" }), "Grok"))
       .toBe("Edits files without running commands here: Grok cannot ask before commands");
     expect(chatAgentBehaviorLine(tEn, resolved({ requested: "own", effective: "ask", downgradeReason: "cannot_confine_commands" }), "Codex"))
       .toBe("Asks before every command here: Codex cannot confine commands");
-    expect(chatAgentBehaviorLine(tEs, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "Cursor"))
-      .toBe("Solo lectura aquí: Cursor no puede preguntar antes de los comandos");
+    expect(chatAgentBehaviorLine(tEs, resolved({ effective: "read", downgradeReason: "cannot_ask_before_commands" }), "xAI"))
+      .toBe("Solo lectura aquí: xAI no puede preguntar antes de los comandos");
   });
 
   it("says when an agent cannot work here at all", () => {
-    expect(chatAgentBehaviorLine(tEn, resolved({ requested: "talk", effective: null, downgradeReason: "cannot_isolate" }), "Cursor"))
-      .toBe("Cannot work here on this device: Cursor cannot work without the project's folders");
-    expect(chatAgentBehaviorLine(tEn, resolved({ effective: null }), "Cursor")).toBe("Cannot work here on this device");
+    expect(chatAgentBehaviorLine(tEn, resolved({ requested: "talk", effective: null, downgradeReason: "cannot_isolate" }), "xAI"))
+      .toBe("Cannot work here on this device: xAI cannot work without the project's folders");
+    expect(chatAgentBehaviorLine(tEn, resolved({ effective: null }), "xAI")).toBe("Cannot work here on this device");
   });
 
   it("puts a missing installation before any level", () => {

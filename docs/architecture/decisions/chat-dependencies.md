@@ -15,12 +15,12 @@ This record explains dependency boundaries that materially affect Chat security,
 | Workspace observation | `notify` behind bounded reconciliation | Native observation improves freshness, while authoritative reads preserve correctness. |
 | Terminal rendering | xterm packages | Terminal escape handling belongs in a maintained terminal renderer. |
 | File editor | CodeMirror 6 and lazy language support | Provides revision-safe editing and broad syntax support without loading all grammars at startup. |
-| ACP types | Official `agent-client-protocol` crate | Cursor and Grok share negotiated protocol types while provider extensions remain validated. |
+| ACP types | Official `agent-client-protocol` crate | ACP agents share negotiated protocol types while provider extensions remain validated. |
 | Internal MCP | Official `rmcp` crate | The ephemeral host-tool endpoint uses maintained protocol types without becoming a permanent server. |
 
 ## Provider transport decisions
 
-Codex and Claude use their native supported transports. Cursor and Grok use the official ACP types with ACP v1 negotiation rather than a handwritten protocol implementation.
+Codex and Claude use their native supported transports. Google, Grok, GitHub, Kiro, Meta, and generic ACP agents use the official ACP types with ACP v1 negotiation rather than a handwritten protocol implementation. Pi uses its documented RPC mode over stdio, because its published client is a Node package.
 
 OpenCode event streams use the existing HTTP stack and a small repository-owned bounded Server-Sent Events decoder. A larger event-stream dependency is unnecessary for the required grammar, reconnection, deduplication, and history reconciliation.
 

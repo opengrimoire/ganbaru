@@ -4,7 +4,7 @@ Ganbaru integrates with local tools and operating-system services and stays usef
 
 ## Native coding-agent providers
 
-Desktop Chat supports Rust-owned native transports for Anthropic, OpenAI, xAI, Cursor, and OpenCode. Ganbaru keeps provider-native interaction concepts and normalizes durable events and organizational history.
+Desktop Chat supports Rust-owned native transports for Anthropic, OpenAI, Google, xAI, GitHub, OpenCode, Kiro, Meta, and Pi. Ganbaru keeps provider-native interaction concepts and normalizes durable events and organizational history.
 
 Provider sessions never own channels, agent identity, project commitments, or access policy. Each organizational run resolves one execution target and one immutable authorization revision before dispatch. An adapter enforces provider-specific safety only where it can verify it.
 
@@ -45,6 +45,7 @@ Normal productivity features work without network access. Each network use is fe
 - An explicitly requested remote Notes import.
 - YouTube playback.
 - Update checks for the app and for configured provider CLIs.
+- The list of ACP agents, when the person opens its picker.
 - A configured provider.
 
 Automatic update notifications are a device preference, so an enrolled device cannot turn them off for another device.

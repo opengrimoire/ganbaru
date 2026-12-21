@@ -135,13 +135,15 @@
 
   /**
    * The setup an agent's card opens: the install or sign-in steps while the CLI is missing or signed out and the family
-   * has a guide, and the full setup form otherwise.
+   * has a guide, and the full setup form otherwise. A check never adds a family without automatic setup, so its
+   * installed CLI goes straight to the form.
    */
   function setupView({ family, availability, instance }: AgentCard): WelcomeAgentSetupView {
     const advanced = instance
       ? { mode: "edit" as const, instanceId: instance.configuration.instanceId }
       : { mode: "create" as const, familyId: family.familyId };
     const guide = family.installGuide;
+    if (availability.kind === "installed" && !family.automaticSetup) return { kind: "advanced", target: advanced };
     switch (availability.kind) {
       case "signed-out":
       case "missing-at":
@@ -170,7 +172,7 @@
       return;
     }
     const next = setupView(current);
-    if (setup.view.kind === "guide" && next.kind === "guide") setup.view = next;
+    if (setup.view.kind === "guide" && (next.kind === "guide" || !current.family.automaticSetup)) setup.view = next;
   }
 
   /** Closes the setup and shows what it changed, checking a configuration it saved that no probe has checked yet. */

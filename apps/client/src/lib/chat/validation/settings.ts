@@ -99,6 +99,9 @@ export function parseChatSettingsRead(value: unknown): ChatSettingsRead {
     providerFamilies: readArray(record.providerFamilies, "Chat settings.providerFamilies", parseProviderFamilyMetadata),
     providerInstances: readArray(record.providerInstances, "Chat settings.providerInstances", parseProviderInstanceRead),
     installedExecutables: parseInstalledExecutables(record.installedExecutables, "Chat settings.installedExecutables"),
+    ownerOnlyFamilies: record.ownerOnlyFamilies === undefined
+      ? []
+      : readStringArray(record.ownerOnlyFamilies, "Chat settings.ownerOnlyFamilies"),
     credentialStoreAvailability: readEnum(
       record.credentialStoreAvailability,
       CREDENTIAL_STORE_AVAILABILITIES,

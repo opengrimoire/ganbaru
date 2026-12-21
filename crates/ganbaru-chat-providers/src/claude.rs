@@ -2,6 +2,7 @@
 
 mod approvals;
 mod driver;
+mod family;
 mod home;
 mod instructions;
 mod normalizer;
@@ -17,8 +18,8 @@ mod transport;
 pub(crate) mod replay;
 
 pub use driver::ClaudeProviderDriver;
+pub(crate) use family::CLAUDE_FAMILY;
 pub(crate) use home::resolve_claude_home;
-pub(crate) use protocol::CLAUDE_COMPATIBILITY;
 
 #[cfg(test)]
 mod tests;

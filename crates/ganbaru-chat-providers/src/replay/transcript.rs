@@ -683,13 +683,20 @@ pub const CODEX_MASK: ReplayMask = ReplayMask {
     ],
 };
 
-/// ACP frames of Cursor, Grok, and generic agents compared by presence only. Request ids are not masked, as for Codex.
-pub const CURSOR_MASK: ReplayMask = ReplayMask {
+/// ACP frames of Grok and generic agents compared by presence only. Request ids are not masked, as for Codex.
+pub const ACP_MASK: ReplayMask = ReplayMask {
     request_id: "/id",
     presence_only: &[
         // The client version follows the Ganbaru release.
         "/params/clientInfo/version",
     ],
+};
+
+/// Pi commands are compared in full. The driver numbers them in order and names the ones that
+/// start a turn after it.
+pub const PI_MASK: ReplayMask = ReplayMask {
+    request_id: "/id",
+    presence_only: &[],
 };
 
 /// OpenCode HTTP requests compared by presence only. A request carries no id of its own, so
@@ -704,8 +711,9 @@ pub fn mask_for_provider(provider: &str) -> Option<ReplayMask> {
     match provider {
         "claude" => Some(CLAUDE_MASK),
         "codex" => Some(CODEX_MASK),
-        "cursor" | "grok" | "acp" => Some(CURSOR_MASK),
+        "grok" | "google" | "github" | "kiro" | "meta" | "acp" => Some(ACP_MASK),
         "opencode" => Some(OPENCODE_MASK),
+        "pi" => Some(PI_MASK),
         _ => None,
     }
 }

@@ -1,9 +1,9 @@
 //! Preferences the Agent files page edits in the configuration files of providers whose
 //! agents read that configuration themselves.
 //!
-//! Codex, Grok, and OpenCode agents load the user's file natively, so these catalogs only
-//! make common entries editable without raw TOML or JSON. Like the Claude and Cursor
-//! allowlists, they hold entries that shape answers, limits, history, sharing, or what the CLI
+//! Codex, Google, Grok, GitHub, OpenCode, Kiro, Meta, and Pi agents load the user's file
+//! natively, so these catalogs only make common entries editable without raw TOML or JSON. Like
+//! the Claude allowlist, they hold entries that shape answers, limits, history, sharing, or what the CLI
 //! reports, and leave out models and effort, which Ganbaru picks per agent, and approvals,
 //! sandboxes, permissions, tools, servers, providers, hooks, and credentials.
 
@@ -43,6 +43,16 @@ const CODEX_PREFERENCES: &[AgentPreference] = &[
     setting(&["project_doc_max_bytes"], PreferenceType::Count),
 ];
 
+/// Antigravity CLI `settings.json` entries, as its settings schema documents them.
+const GOOGLE_PREFERENCES: &[AgentPreference] = &[
+    setting(
+        &["verbosity"],
+        PreferenceType::Choice(&["low", "medium", "high"]),
+    ),
+    setting(&["showThinking"], PreferenceType::Boolean),
+    setting(&["showFeedbackSurvey"], PreferenceType::Boolean),
+];
+
 /// Grok `config.toml` entries, as the Grok settings reference documents them.
 const GROK_PREFERENCES: &[AgentPreference] = &[
     setting(
@@ -64,6 +74,58 @@ const GROK_PREFERENCES: &[AgentPreference] = &[
     setting(&["memory", "enabled"], PreferenceType::Boolean),
     setting(&["cli", "auto_update"], PreferenceType::Boolean),
     setting(&["ui", "show_thinking_blocks"], PreferenceType::Boolean),
+];
+
+/// Copilot CLI `settings.json` entries, as its configuration directory reference documents them.
+const GITHUB_PREFERENCES: &[AgentPreference] = &[
+    setting(
+        &["reasoningSummary"],
+        PreferenceType::Choice(&["auto", "concise", "detailed", "none"]),
+    ),
+    setting(&["showReasoning"], PreferenceType::Boolean),
+    setting(&["respectGitignore"], PreferenceType::Boolean),
+    setting(&["includeCoAuthoredBy"], PreferenceType::Boolean),
+    setting(&["autoUpdate"], PreferenceType::Boolean),
+];
+
+/// Kiro `cli.json` entries, as `kiro-cli settings list` describes them. The CLI keeps each dotted
+/// name as one flat key.
+const KIRO_PREFERENCES: &[AgentPreference] = &[
+    setting(&["chat.disableAutoCompaction"], PreferenceType::Boolean),
+    setting(
+        &["compaction.autoCompactionThreshold"],
+        PreferenceType::Percentage,
+    ),
+    setting(&["cleanup.periodDays"], PreferenceType::Count),
+    setting(&["telemetry.enabled"], PreferenceType::Boolean),
+    setting(&["app.disableAutoupdates"], PreferenceType::Boolean),
+];
+
+/// Meta `settings.json` entries, as its configuration guide documents them.
+const META_PREFERENCES: &[AgentPreference] = &[
+    setting(&["session_retention_days"], PreferenceType::Count),
+    setting(&["contributor_mode_enabled"], PreferenceType::Boolean),
+    setting(&["telemetry", "enabled"], PreferenceType::Boolean),
+    setting(&["tui", "feedback_enabled"], PreferenceType::Boolean),
+];
+
+/// The start of a new Meta settings file. The CLI rejects a file without a schema version. Without
+/// a file its sessions keep Contributor mode off, and a file that does not name it can turn it on.
+const META_BLANK_DOCUMENT: &str = r#"{"schema_version":1,"contributor_mode_enabled":false}"#;
+
+/// Pi `settings.json` entries, as its settings reference documents them.
+const PI_PREFERENCES: &[AgentPreference] = &[
+    setting(&["compaction", "enabled"], PreferenceType::Boolean),
+    setting(&["compaction", "reserveTokens"], PreferenceType::Count),
+    setting(&["compaction", "keepRecentTokens"], PreferenceType::Count),
+    setting(
+        &["cacheWarming"],
+        PreferenceType::Choice(&["off", "streaming", "idle"]),
+    ),
+    setting(&["images", "autoResize"], PreferenceType::Boolean),
+    setting(&["images", "blockImages"], PreferenceType::Boolean),
+    setting(&["retry", "enabled"], PreferenceType::Boolean),
+    setting(&["retry", "maxRetries"], PreferenceType::Count),
 ];
 
 /// OpenCode `opencode.json` and `opencode.jsonc` entries, as the OpenCode configuration schema
@@ -91,11 +153,16 @@ pub(in crate::chat::provider_files) fn file_preferences(
     format: ProviderFileFormat,
 ) -> Option<PreferenceCatalog> {
     let (syntax, preferences) = match (family_id, format) {
-        ("claude" | "cursor", ProviderFileFormat::Json) => {
+        ("claude", ProviderFileFormat::Json) => {
             (DocumentSyntax::Json, agent_preferences(family_id))
         }
         ("codex", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, CODEX_PREFERENCES),
+        ("google", ProviderFileFormat::Json) => (DocumentSyntax::Json, GOOGLE_PREFERENCES),
         ("grok", ProviderFileFormat::Toml) => (DocumentSyntax::Toml, GROK_PREFERENCES),
+        ("github", ProviderFileFormat::Jsonc) => (DocumentSyntax::Jsonc, GITHUB_PREFERENCES),
+        ("kiro", ProviderFileFormat::Json) => (DocumentSyntax::Json, KIRO_PREFERENCES),
+        ("meta", ProviderFileFormat::Json) => (DocumentSyntax::Json, META_PREFERENCES),
+        ("pi", ProviderFileFormat::Json) => (DocumentSyntax::Json, PI_PREFERENCES),
         // OpenCode reads both files as JSON with comments.
         ("opencode", ProviderFileFormat::Json | ProviderFileFormat::Jsonc) => {
             (DocumentSyntax::Jsonc, OPENCODE_PREFERENCES)
@@ -105,6 +172,11 @@ pub(in crate::chat::provider_files) fn file_preferences(
     (!preferences.is_empty()).then_some(PreferenceCatalog {
         syntax,
         preferences,
+        blank_document: if family_id == "meta" {
+            META_BLANK_DOCUMENT
+        } else {
+            ""
+        },
     })
 }
 
@@ -114,7 +186,16 @@ mod tests {
 
     #[test]
     fn identifiers_are_unique_settings() {
-        for catalog in [CODEX_PREFERENCES, GROK_PREFERENCES, OPENCODE_PREFERENCES] {
+        for catalog in [
+            CODEX_PREFERENCES,
+            GOOGLE_PREFERENCES,
+            GROK_PREFERENCES,
+            GITHUB_PREFERENCES,
+            OPENCODE_PREFERENCES,
+            KIRO_PREFERENCES,
+            META_PREFERENCES,
+            PI_PREFERENCES,
+        ] {
             let mut ids = catalog.iter().map(AgentPreference::id).collect::<Vec<_>>();
             let count = ids.len();
             ids.sort();
@@ -140,8 +221,20 @@ mod tests {
             Some(DocumentSyntax::Toml)
         );
         assert_eq!(
+            syntax("google", ProviderFileFormat::Json),
+            Some(DocumentSyntax::Json)
+        );
+        assert_eq!(
             syntax("grok", ProviderFileFormat::Toml),
             Some(DocumentSyntax::Toml)
+        );
+        assert_eq!(
+            syntax("github", ProviderFileFormat::Jsonc),
+            Some(DocumentSyntax::Jsonc)
+        );
+        assert_eq!(
+            syntax("kiro", ProviderFileFormat::Json),
+            Some(DocumentSyntax::Json)
         );
         assert_eq!(
             syntax("opencode", ProviderFileFormat::Json),

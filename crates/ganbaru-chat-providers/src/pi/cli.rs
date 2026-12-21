@@ -10,8 +10,8 @@ use crate::package_cli::{
 };
 use crate::probe_directory::ProbeDirectory;
 use crate::process::{
-    BoundedCommand, BoundedCommandFailure, ProviderProcessConfig, ProviderProcessHandle,
-    ProviderProcessPurpose, run_bounded_command, spawn_provider_process,
+    BoundedCommand, BoundedCommandFailure, BoundedCommandOutput, ProviderProcessConfig,
+    ProviderProcessHandle, ProviderProcessPurpose, run_bounded_command, spawn_provider_process,
 };
 use crate::registry::{CoreVersion, ProviderCompatibilityRange, VersionOrder};
 use crate::vendor_cli::{
@@ -19,6 +19,7 @@ use crate::vendor_cli::{
     home_setting, insert_home,
 };
 use ganbaru_chat_contracts::provider_names::PI_DISPLAY_NAME;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,8 +44,8 @@ const PI_PACKAGE: PackageCli = PackageCli {
 const EXTENSION: &str = include_str!("extension.js");
 const EXTENSION_FILE: &str = "ganbaru.js";
 const EXTENSION_DIRECTORY_PREFIX: &str = "ganbaru-pi-extension-";
-const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
-const VERSION_OUTPUT_LIMIT_BYTES: usize = 4 * 1024;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
+const COMMAND_OUTPUT_LIMIT_BYTES: usize = 4 * 1024;
 const STDERR_LIMIT_BYTES: usize = 256 * 1024;
 /// The loopback address of Ganbaru's own server, which no proxy may see.
 const LOOPBACK_ADDRESS: &str = "127.0.0.1";
@@ -220,6 +221,33 @@ pub(super) fn resolve_executable(
 pub(super) async fn read_version(
     configuration: &ProviderInstanceConfig,
 ) -> ChatResult<(String, ProviderVersionAdmission)> {
+    let output =
+        run_command(configuration, &["--version"])
+            .await?
+            .map_err(|failure| match failure {
+                BoundedCommandFailure::Unavailable => executable_missing_error(&PI_FAMILY),
+                BoundedCommandFailure::TimedOut => {
+                    ChatError::new(ChatErrorCode::Timeout, "Pi version check timed out", true)
+                }
+                BoundedCommandFailure::Oversized => unreadable_version(),
+            })?;
+    let version = parse_version(&String::from_utf8_lossy(&output.stdout))
+        .filter(|_| output.successful)
+        .ok_or_else(unreadable_version)?;
+    let admission = ensure_supported_version(&PI_FAMILY, &version)?;
+    Ok((version, admission))
+}
+
+/// Runs one short Pi command with the environment of the configuration.
+///
+/// # Errors
+///
+/// The outer error is a configuration that cannot start Pi, the inner one a command that gave no
+/// usable output.
+async fn run_command(
+    configuration: &ProviderInstanceConfig,
+    command_arguments: &[&str],
+) -> ChatResult<Result<BoundedCommandOutput, BoundedCommandFailure>> {
     let environment = process_environment(configuration)?;
     let executable = resolve_executable(configuration, &environment)?;
     let directory = ProbeDirectory::create()?;
@@ -227,29 +255,56 @@ pub(super) async fn read_version(
         .prefix_arguments
         .iter()
         .map(String::as_str)
-        .chain(["--version"])
+        .chain(command_arguments.iter().copied())
         .collect::<Vec<_>>();
-    let output = run_bounded_command(BoundedCommand {
+    Ok(run_bounded_command(BoundedCommand {
         executable: &executable.executable,
         arguments: &arguments,
         working_directory: &directory,
         environment: &environment,
-        output_limit_bytes: VERSION_OUTPUT_LIMIT_BYTES,
-        timeout: VERSION_TIMEOUT,
+        output_limit_bytes: COMMAND_OUTPUT_LIMIT_BYTES,
+        timeout: COMMAND_TIMEOUT,
     })
-    .await
-    .map_err(|failure| match failure {
-        BoundedCommandFailure::Unavailable => executable_missing_error(&PI_FAMILY),
-        BoundedCommandFailure::TimedOut => {
-            ChatError::new(ChatErrorCode::Timeout, "Pi version check timed out", true)
-        }
-        BoundedCommandFailure::Oversized => unreadable_version(),
-    })?;
-    let version = parse_version(&String::from_utf8_lossy(&output.stdout))
-        .filter(|_| output.successful)
-        .ok_or_else(unreadable_version)?;
-    let admission = ensure_supported_version(&PI_FAMILY, &version)?;
-    Ok((version, admission))
+    .await)
+}
+
+/// Whether Pi says that it uses an API key for `provider`, and not a sign-in. Pi answers from its
+/// own state, without a request to the provider.
+pub(super) async fn uses_api_key(
+    configuration: &ProviderInstanceConfig,
+    provider: &str,
+) -> ChatResult<bool> {
+    let arguments = [
+        "auth",
+        "check",
+        "--provider",
+        provider,
+        "--json",
+        "--no-refresh",
+    ];
+    let output = run_command(configuration, &arguments).await?;
+    Ok(output
+        .ok()
+        .filter(|output| output.successful)
+        .and_then(|output| serde_json::from_slice::<PiAuthStatus>(&output.stdout).ok())
+        .is_some_and(|status| status.is_api_key_for(provider)))
+}
+
+/// What `pi auth check` reports about one provider.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PiAuthStatus {
+    status: String,
+    provider: String,
+    auth_type: Option<String>,
+}
+
+impl PiAuthStatus {
+    fn is_api_key_for(&self, provider: &str) -> bool {
+        self.status == "ready"
+            && self.provider == provider
+            && self.auth_type.as_deref() == Some("api_key")
+    }
 }
 
 /// The version that `pi --version` prints alone on a line.

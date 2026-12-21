@@ -1,9 +1,10 @@
 //! The Claude Code family record: setup, updates, and what applies without a confirmation.
 
 use super::ClaudeProviderDriver;
-use super::protocol::{CLAUDE_COMPATIBILITY, ClaudeVersion};
+use super::protocol::{API_KEY_VARIABLE, CLAUDE_COMPATIBILITY, ClaudeVersion};
 use super::support::claude_capability_kinds;
 use crate::ProviderDriver;
+use crate::account_use::AccountRule;
 use crate::cli_changelog::Changelog;
 use crate::cli_install::{Installer, WindowsRoot};
 use crate::cli_updates::{CliUpdates, ReleaseSource, VersionPin};
@@ -55,6 +56,17 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: true,
     unattended_starts: true,
+    account_rule: AccountRule::ConfiguredKey {
+        keys: &[&[API_KEY_VARIABLE]],
+        overrides: &[
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_USE_VERTEX",
+        ],
+    },
     acp_registry_ids: &["claude-acp"],
     runtime_allowlist: RuntimeAllowlist {
         silent_environment: &[
@@ -76,7 +88,7 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
             "MCP_TIMEOUT",
             "MCP_TOOL_TIMEOUT",
         ],
-        silent_inherited: &["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+        silent_inherited: &[API_KEY_VARIABLE, "CLAUDE_CODE_OAUTH_TOKEN"],
         valued_options: &["--fallback-model"],
         ..RuntimeAllowlist::EMPTY
     },

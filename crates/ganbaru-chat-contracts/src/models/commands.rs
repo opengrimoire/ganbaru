@@ -296,6 +296,9 @@ pub struct SendTurnRequest {
     pub model_options: Vec<ModelOptionSelection>,
     pub modes: TurnModeSnapshot,
     pub developer_instructions: Option<String>,
+    /// Whether the turn does work that someone other than the owner of the provider account
+    /// asked for. A driver refuses it unless the account may serve other people.
+    pub for_another_person: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

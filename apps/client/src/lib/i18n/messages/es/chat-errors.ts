@@ -37,6 +37,7 @@ export const chatErrors = {
     assignmentRepositoryChanged: "El repositorio de la carpeta cambió durante este trabajo, así que sus cambios no se pueden comparar.",
     agentNotGranted: (name: string) => `Pídele a ${name} que permita su agente aquí.`,
     agentNotGrantedUnknownOwner: "Pídele a la persona dueña del agente que lo permita aquí.",
+    ownerOnlyAgent: "Solo la persona dueña de este agente puede pedirle trabajo.",
     partnerBlocked: "Desbloquea a esta persona para volver a escribirle.",
     partnerLeft: "Esta persona ya no está en el proyecto, así que la conversación es de solo lectura.",
     channelShared: "Un canal compartido por separado solo puede quedarse archivado.",

@@ -11,7 +11,8 @@ use reqwest::{
     Method, StatusCode, Url,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
-use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -32,6 +33,25 @@ pub struct OpenCodeHttpClient {
 pub struct OpenCodeHistoryPage {
     pub messages: Vec<Value>,
     pub next_cursor: Option<String>,
+}
+
+/// Where OpenCode gets the credential of one provider.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct OpenCodeProviderSource {
+    pub id: String,
+    pub source: String,
+}
+
+impl OpenCodeProviderSource {
+    /// Whether the provider runs on a key from the environment of the server alone.
+    pub fn is_environment(&self) -> bool {
+        self.source == "env"
+    }
+}
+
+#[derive(Deserialize)]
+struct OpenCodeProviderSources {
+    providers: Vec<OpenCodeProviderSource>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -168,6 +188,22 @@ impl OpenCodeHttpClient {
             Option::<&Value>::None,
         )
         .await
+    }
+
+    /// Where each provider of this server gets its credential. The answer of the server also
+    /// carries the keys themselves, which are dropped while it is read.
+    pub async fn provider_sources(&self) -> ChatResult<Vec<OpenCodeProviderSource>> {
+        let response = self
+            .send(
+                Method::GET,
+                &["config", "providers"],
+                &[],
+                Option::<&Value>::None,
+            )
+            .await?;
+        decode_json_response::<OpenCodeProviderSources>(response, "providers")
+            .await
+            .map(|answer| answer.providers)
     }
 
     pub async fn agents(&self) -> ChatResult<Value> {
@@ -413,7 +449,7 @@ impl OpenCodeHttpClient {
         if let Some(cursor) = next_cursor.as_deref() {
             validate_identifier(cursor, "history cursor")?;
         }
-        let value = decode_json_response(response, "message history").await?;
+        let value: Value = decode_json_response(response, "message history").await?;
         let messages = value
             .as_array()
             .cloned()
@@ -566,7 +602,10 @@ fn basic_authorization(password: &OpenCodeSecret) -> ChatResult<HeaderValue> {
     Ok(value)
 }
 
-async fn decode_json_response(mut response: reqwest::Response, label: &str) -> ChatResult<Value> {
+async fn decode_json_response<T: DeserializeOwned>(
+    mut response: reqwest::Response,
+    label: &str,
+) -> ChatResult<T> {
     let status = response.status();
     let max_body_bytes = if status.is_success() {
         MAX_HTTP_BODY_BYTES

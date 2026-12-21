@@ -456,6 +456,9 @@ export const collaboration = {
     noAgents: "Add an agent to let others ask it for work.",
     openSettings: "Open agent settings",
     notOffered: "Nobody else can ask this agent yet.",
+    ownerOnly: "Other people can ask this agent for work when it uses an API key from Anthropic, OpenAI, Google, xAI, or Meta.",
+    openProviderSettings: "Open provider settings",
+    paused: "Paused",
     capReached: "You already offer the most agents one shared item can hold.",
     everyone: "Everyone with access",
     standing: {

@@ -100,7 +100,7 @@ use dispatch::{deliver_assignment_input, dispatch_assignment_job};
 pub(crate) use message_reads::read_reply_thread_summary;
 use message_reads::{read_message, read_messages};
 #[cfg(desktop)]
-pub(crate) use provider_agents::DeviceProviders;
+pub(crate) use provider_agents::{DeviceProviders, read_device_providers};
 #[cfg(desktop)]
 pub(crate) use push_requests::push_standing_requests_after_turn;
 use reads::{

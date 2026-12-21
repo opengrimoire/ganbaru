@@ -7,6 +7,8 @@
 //! by a live grant to them, their active membership, and the narrowest of the grant's ceiling,
 //! the channel's access, and this person's app access. Anything it cannot prove is revoked.
 
+#[cfg(desktop)]
+use super::provider_agents::{DeviceProviders, agent_refuses_other_people};
 use super::remote_requests::{GrantedRequest, published_agent_in_space, require_granted_request};
 use super::{local_participant_id, persistence_error};
 use crate::chat::space_guard::{ConversationHome, conversation_home_on};
@@ -77,13 +79,17 @@ pub(super) enum TurnGate {
     /// The publication, grant, membership, or level no longer covers the work, so its
     /// authorization was revoked here and the revocation stops the run.
     Revoked,
+    /// Another person asked for the work and the provider's account here may not serve them. The
+    /// authorization stays, so the work can run once the account changes.
+    AccountRefused,
 }
 
 /// Judges, before a provider turn of `assignment_id` starts on device `device_id`, whether it
 /// may: the merged assignment must name this device as its executor (or none), and an active
 /// authorization in a shared space must still be covered as [`revoke_uncovered_shared_work`]
 /// judges it, reading the applied log and no clock. Uncovered work is revoked in the same
-/// transaction, so a revoke this device has observed yields no further turn.
+/// transaction, so a revoke this device has observed yields no further turn. Covered work that
+/// another person asked for also needs an account in `providers` that may serve them.
 ///
 /// # Errors
 ///
@@ -93,6 +99,7 @@ pub(super) async fn shared_turn_gate(
     pool: &sqlx::SqlitePool,
     assignment_id: &str,
     device_id: &str,
+    providers: &DeviceProviders,
     now: &str,
 ) -> ChatResult<TurnGate> {
     let mut transaction = pool
@@ -136,6 +143,7 @@ pub(super) async fn shared_turn_gate(
         Err(error) => return Err(error),
     };
     let mut revoked = false;
+    let mut account_refused = false;
     for authorization in active {
         let covered = match own.as_deref() {
             Some(own) => is_covered(&mut transaction, &authorization, own).await?,
@@ -150,11 +158,18 @@ pub(super) async fn shared_turn_gate(
             )
             .await?;
             revoked = true;
+        } else if own.as_deref() != Some(authorization.requester_participant_id.as_str())
+            && agent_refuses_other_people(&mut transaction, &authorization.agent_id, providers)
+                .await?
+        {
+            account_refused = true;
         }
     }
     transaction.commit().await.map_err(persistence_error)?;
     Ok(if revoked {
         TurnGate::Revoked
+    } else if account_refused {
+        TurnGate::AccountRefused
     } else {
         TurnGate::Proceed
     })

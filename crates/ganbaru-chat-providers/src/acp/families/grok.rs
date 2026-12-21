@@ -1,6 +1,7 @@
 //! Grok Build: version probe, launch, private home, questions, plans, and continuation identity.
 
 use crate::ProviderDriver;
+use crate::account_use::AccountRule;
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{
     ABOUT_TIMEOUT, ACP_STDERR_LIMIT_BYTES, AcpProviderAbout, VERSION_OUTPUT_LIMIT_BYTES,
@@ -117,6 +118,10 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
         }),
         automatic_setup: true,
         unattended_starts: true,
+        account_rule: AccountRule::ConfiguredKey {
+            keys: &[GROK_API_KEY.variables],
+            overrides: &[],
+        },
         acp_registry_ids: &["grok-build"],
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["GROK_API_KEY", "XAI_API_KEY"],

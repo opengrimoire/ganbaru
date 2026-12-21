@@ -162,6 +162,8 @@ struct AppServerFixtureState {
     received: Mutex<Vec<Value>>,
     closed: AtomicBool,
     connections: AtomicU64,
+    /// Whether the app server runs on an API key instead of a ChatGPT sign-in.
+    api_key_account: AtomicBool,
     /// The launch access of an organizational fixture, which its verified responses report.
     organizational_access: Mutex<Option<CodexOrganizationalAccess>>,
 }
@@ -394,6 +396,8 @@ async fn run_app_server_fixture<R, W>(
                         "result": {
                             "account": if authentication_required {
                                 Value::Null
+                            } else if state.api_key_account.load(Ordering::Acquire) {
+                                json!({ "type": "apiKey" })
                             } else {
                                 json!({ "type": "chatgpt", "email": "redacted@example.test", "planType": "test" })
                             },
@@ -872,7 +876,8 @@ fn fixture_turn(session_id: &ProviderSessionId, interaction_mode: &str) -> SendT
             "value": { "kind": "choice", "value": "high" }
         }],
         "modes": { "safetyMode": "ask_for_approval", "interactionMode": interaction_mode },
-        "developerInstructions": "Fixture instructions"
+        "developerInstructions": "Fixture instructions",
+        "forAnotherPerson": false
     }))
     .unwrap()
 }

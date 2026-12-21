@@ -4,6 +4,7 @@ use super::PiProviderDriver;
 use super::cli::{PI_COMPATIBILITY, PI_HOME_VARIABLE};
 use super::support::capability_kinds;
 use crate::ProviderDriver;
+use crate::account_use::{AccountRule, ModelVendorKey};
 use crate::cli_changelog::Changelog;
 use crate::cli_install::{Installer, WindowsRoot};
 use crate::cli_updates::{CliUpdates, ReleaseSource, VersionPin};
@@ -56,6 +57,31 @@ pub static PI_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: false,
     unattended_starts: true,
+    account_rule: AccountRule::ModelVendor {
+        vendors: &[
+            ModelVendorKey {
+                provider: "anthropic",
+                variables: &["ANTHROPIC_API_KEY"],
+            },
+            ModelVendorKey {
+                provider: "google",
+                variables: &["GEMINI_API_KEY"],
+            },
+            ModelVendorKey {
+                provider: "meta",
+                variables: &["META_API_KEY"],
+            },
+            ModelVendorKey {
+                provider: "openai",
+                variables: &["OPENAI_API_KEY"],
+            },
+            ModelVendorKey {
+                provider: "xai",
+                variables: &["XAI_API_KEY"],
+            },
+        ],
+        overrides: &["ANTHROPIC_OAUTH_TOKEN"],
+    },
     acp_registry_ids: &["pi-acp"],
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &[
@@ -63,6 +89,7 @@ pub static PI_FAMILY: ProviderFamily = ProviderFamily {
             "DEEPSEEK_API_KEY",
             "GEMINI_API_KEY",
             "GROQ_API_KEY",
+            "META_API_KEY",
             "MISTRAL_API_KEY",
             "OPENAI_API_KEY",
             "OPENROUTER_API_KEY",

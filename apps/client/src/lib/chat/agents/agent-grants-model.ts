@@ -17,6 +17,8 @@ export interface LocalAgentChoice {
   agentId: string;
   name: string;
   providerLabel: string;
+  /** Whether the provider account on this device works only for this person. */
+  ownerOnly: boolean;
 }
 
 /** Why the editor offers no grants. */
@@ -53,6 +55,8 @@ export interface AgentGrantsAgent {
   name: string;
   providerLabel: string;
   published: boolean;
+  /** Whether the provider account works only for this person, which pauses every grant and allows no new one. */
+  ownerOnly: boolean;
   grants: AgentGrantEntry[];
   candidates: AgentGrantCandidate[];
 }
@@ -123,13 +127,16 @@ export function buildAgentGrantsView(access: AgentAccess, localAgents: readonly 
     const grants = agent.grants
       .map((grant) => grantEntry(grant.grantee, grant.ceiling, members))
       .sort((left, right) => grantRank(left) - grantRank(right) || byName(left, right));
+    const choice = local.get(agent.agentId);
+    const ownerOnly = choice?.ownerOnly ?? false;
     return {
       agentId: agent.agentId,
-      name: local.get(agent.agentId)?.name ?? agent.name,
-      providerLabel: local.get(agent.agentId)?.providerLabel ?? agent.providerLabel,
+      name: choice?.name ?? agent.name,
+      providerLabel: choice?.providerLabel ?? agent.providerLabel,
       published: true,
+      ownerOnly,
       grants,
-      candidates: candidatesFor(grants, access.members),
+      candidates: ownerOnly ? [] : candidatesFor(grants, access.members),
     };
   });
   const capReached = published.length >= MAX_PUBLISHED_AGENTS_PER_PERSON;
@@ -143,8 +150,9 @@ export function buildAgentGrantsView(access: AgentAccess, localAgents: readonly 
         name: agent.name,
         providerLabel: agent.providerLabel,
         published: false,
+        ownerOnly: agent.ownerOnly,
         grants: [],
-        candidates: candidatesFor([], access.members),
+        candidates: agent.ownerOnly ? [] : candidatesFor([], access.members),
       }))
       .sort(byName);
   return { kind: "agents", spaceId: access.spaceId, spaceTitle: access.spaceTitle, agents: [...published, ...unpublished], capReached };

@@ -170,7 +170,7 @@ A person has an identity and access. An agent has an identity and a provider, an
 - The access step for a person shows a role preset, a summary line, a history boundary, and Custom. An added agent needs no step, because it takes the channel's access.
 - The same member rows, grouped as People and Agents, with the local person first.
 
-An agent executes only on devices of the person who owns it. Other members can mention it and assign it work only when the owner allows assignment from others. A mention from someone else never widens what the agent may do.
+An agent executes only on devices of the person who owns it. Other members can mention it and assign it work only when the owner allows assignment from others and the agent runs on an API key that may serve them, not on the owner's subscription. A mention from someone else never widens what the agent may do.
 
 ## Where people appear
 

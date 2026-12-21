@@ -1,8 +1,9 @@
 //! Durable bridge between organizational assignments and provider turns.
 
 use super::models::{
-    ChatAgentRunId, ChatAuthorizationRevisionId, ChatError, ChatErrorCode, ChatResult,
-    ChatThreadId, ChatTurnId, ChatWorkAssignmentId, ChatWorkAssignmentState, UtcTimestamp,
+    ChatAgentRunId, ChatAuthorizationRevisionId, ChatConversationItemId, ChatError, ChatErrorCode,
+    ChatParticipantId, ChatReplyThreadId, ChatResult, ChatThreadId, ChatTurnId,
+    ChatWorkAssignmentId, ChatWorkAssignmentState, UtcTimestamp,
 };
 use crate::ids::{
     ORGANIZATIONAL_ITEM_ID_PREFIX, ORGANIZATIONAL_REVISION_ID_PREFIX, derived_creator_id,
@@ -238,10 +239,24 @@ pub enum TurnOrigin {
         developer_instructions: String,
         run: Box<AgentRunBinding>,
         launch: Box<RunLaunch>,
+        /// Whether someone other than this person asked for the work.
+        for_another_person: bool,
     },
 }
 
 impl TurnOrigin {
+    /// Whether the turn works for someone other than this person, which the provider's account
+    /// must allow.
+    pub fn for_another_person(&self) -> bool {
+        matches!(
+            self,
+            Self::Assignment {
+                for_another_person: true,
+                ..
+            }
+        )
+    }
+
     /// The launch data of an assignment run.
     pub fn launch(&self) -> Option<&RunLaunch> {
         match self {
@@ -581,7 +596,7 @@ pub async fn settle_launch(
             &mut transaction,
             &binding.assignment_id,
             LaunchAttempt::Run(&binding.run_id),
-            &error.message,
+            error,
             now,
         )
         .await?;
@@ -761,7 +776,7 @@ pub async fn insert_assignment_failure_message(
     connection: &mut SqliteConnection,
     assignment_id: &ChatWorkAssignmentId,
     attempt: LaunchAttempt<'_>,
-    reason: &str,
+    error: &ChatError,
     now: &UtcTimestamp,
 ) -> ChatResult<bool> {
     let row = sqlx::query(
@@ -788,18 +803,184 @@ pub async fn insert_assignment_failure_message(
     let parts = [assignment_id.as_str(), attempt_key.as_str()];
     let item_id = derived_creator_id(ORGANIZATIONAL_ITEM_ID_PREFIX, &person_id, &parts)?;
     let revision_id = derived_creator_id(ORGANIZATIONAL_REVISION_ID_PREFIX, &person_id, &parts)?;
+    let rich_content = json!({
+        "type": "agent_update",
+        "updateKind": "failure",
+        "assignmentId": assignment_id,
+        "agentRunId": null,
+        "payload": failure_payload(error),
+    });
+    let inserted = insert_agent_reply(
+        connection,
+        AgentReply {
+            item_id: &item_id,
+            revision_id: &revision_id,
+            conversation_id: &conversation_id,
+            reply_thread_id: &reply_thread_id,
+            agent_id: &agent_id,
+            author_label: &author_label_snapshot,
+            markdown: &error.message,
+            rich_content: rich_content.clone(),
+        },
+        now,
+    )
+    .await?;
+    if !inserted {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO chat_work_semantic_updates
+            (item_id, assignment_id, update_kind, payload_data, created_at)
+         VALUES (?, ?, 'failure', ?, ?)",
+    )
+    .bind(&item_id)
+    .bind(assignment_id.as_str())
+    .bind(serde_json::to_string(&rich_content).map_err(serialization_error)?)
+    .bind(now.as_str())
+    .execute(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    Ok(true)
+}
+
+/// What a launch failure message says about `error`: that the launch failed and, when the error
+/// names one, the reason the client explains.
+fn failure_payload(error: &ChatError) -> serde_json::Value {
+    let mut payload = json!({ "launchFailure": true });
+    if let Some(reason) = error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("reason"))
+        .filter(|reason| reason.is_string())
+    {
+        payload["reason"] = reason.clone();
+    }
+    payload
+}
+
+/// The ids of the reply in which agent `agent_id` tells that only its owner can prompt it, for
+/// the request in `message_item_id`. They derive from the request, so one request has one reply.
+async fn owner_only_reply_ids(
+    connection: &mut SqliteConnection,
+    message_item_id: &ChatConversationItemId,
+    agent_id: &ChatParticipantId,
+) -> ChatResult<(String, String)> {
+    let person_id = crate::local_participant::local_participant_id(&mut *connection).await?;
+    let parts = ["owner-only", message_item_id.as_str(), agent_id.as_str()];
+    Ok((
+        derived_creator_id(ORGANIZATIONAL_ITEM_ID_PREFIX, &person_id, &parts)?,
+        derived_creator_id(ORGANIZATIONAL_REVISION_ID_PREFIX, &person_id, &parts)?,
+    ))
+}
+
+/// Whether agent `agent_id` already refused the request in `message_item_id` because only its
+/// owner can prompt it.
+///
+/// # Errors
+///
+/// Returns a persistence error when a read fails.
+pub async fn owner_only_reply_exists(
+    connection: &mut SqliteConnection,
+    message_item_id: &ChatConversationItemId,
+    agent_id: &ChatParticipantId,
+) -> ChatResult<bool> {
+    let (item_id, _) = owner_only_reply_ids(connection, message_item_id, agent_id).await?;
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM chat_conversation_items WHERE id = ?)")
+        .bind(item_id)
+        .fetch_one(connection)
+        .await
+        .map_err(persistence_error)
+}
+
+/// Posts `reason` in `reply_thread_id` as agent `agent_id`, which refuses the request another
+/// person made in `message_item_id`. A request that has the reply keeps it. Returns whether a
+/// message was written.
+///
+/// # Errors
+///
+/// Returns a persistence error when a read or write fails.
+pub async fn insert_owner_only_reply(
+    connection: &mut SqliteConnection,
+    reply_thread_id: &ChatReplyThreadId,
+    message_item_id: &ChatConversationItemId,
+    agent_id: &ChatParticipantId,
+    reason: &str,
+    now: &UtcTimestamp,
+) -> ChatResult<bool> {
+    let (conversation_id, author_label): (String, String) = sqlx::query_as(
+        "SELECT thread.conversation_id, participant.display_name
+         FROM chat_reply_threads thread
+         JOIN chat_participants participant ON participant.id = ?
+         WHERE thread.id = ?",
+    )
+    .bind(agent_id.as_str())
+    .bind(reply_thread_id.as_str())
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(persistence_error)?;
+    let (item_id, revision_id) =
+        owner_only_reply_ids(connection, message_item_id, agent_id).await?;
+    insert_agent_reply(
+        connection,
+        AgentReply {
+            item_id: &item_id,
+            revision_id: &revision_id,
+            conversation_id: &conversation_id,
+            reply_thread_id: reply_thread_id.as_str(),
+            agent_id: agent_id.as_str(),
+            author_label: &author_label,
+            markdown: reason,
+            rich_content: json!({
+                "type": "agent_update",
+                "updateKind": "owner_only",
+                "payload": {},
+            }),
+        },
+        now,
+    )
+    .await
+}
+
+/// A message an agent posts in a reply thread under an id the caller derived.
+struct AgentReply<'a> {
+    item_id: &'a str,
+    revision_id: &'a str,
+    conversation_id: &'a str,
+    reply_thread_id: &'a str,
+    agent_id: &'a str,
+    author_label: &'a str,
+    markdown: &'a str,
+    rich_content: serde_json::Value,
+}
+
+/// Writes `reply` and moves its thread and conversation forward, or writes nothing and returns
+/// `false` when its id exists.
+async fn insert_agent_reply(
+    connection: &mut SqliteConnection,
+    reply: AgentReply<'_>,
+    now: &UtcTimestamp,
+) -> ChatResult<bool> {
+    let AgentReply {
+        item_id,
+        revision_id,
+        conversation_id,
+        reply_thread_id,
+        agent_id,
+        author_label,
+        markdown,
+        rich_content,
+    } = reply;
     let order_key =
-        crate::timeline::next_order_key(connection, &conversation_id, Some(&reply_thread_id))
-            .await?;
+        crate::timeline::next_order_key(connection, conversation_id, Some(reply_thread_id)).await?;
     let inserted = sqlx::query(
         "INSERT INTO chat_conversation_items
             (id, conversation_id, reply_thread_id, item_kind, order_key, created_at)
          VALUES (?, ?, ?, 'message', ?, ?)
          ON CONFLICT (id) DO NOTHING",
     )
-    .bind(&item_id)
-    .bind(&conversation_id)
-    .bind(&reply_thread_id)
+    .bind(item_id)
+    .bind(conversation_id)
+    .bind(reply_thread_id)
     .bind(&order_key)
     .bind(now.as_str())
     .execute(&mut *connection)
@@ -812,8 +993,8 @@ pub async fn insert_assignment_failure_message(
     }
     let author = crate::published_author::agent_message_author(
         connection,
-        &conversation_id,
-        &agent_id,
+        conversation_id,
+        agent_id,
         now.as_str(),
     )
     .await?;
@@ -822,30 +1003,22 @@ pub async fn insert_assignment_failure_message(
             (item_id, author_participant_id, author_label_snapshot, created_at)
          VALUES (?, ?, ?, ?)",
     )
-    .bind(&item_id)
+    .bind(item_id)
     .bind(&author)
-    .bind(&author_label_snapshot)
+    .bind(author_label)
     .bind(now.as_str())
     .execute(&mut *connection)
     .await
     .map_err(persistence_error)?;
-    let rich_content = json!({
-        "type": "agent_update",
-        "updateKind": "failure",
-        "assignmentId": assignment_id,
-        "agentRunId": null,
-        "payload": { "launchFailure": true },
-    });
-    let rich_content_data = serde_json::to_string(&rich_content).map_err(serialization_error)?;
-    let bounded = crate::timeline::bounded_projected_revision(reason, rich_content)?;
+    let bounded = crate::timeline::bounded_projected_revision(markdown, rich_content)?;
     sqlx::query(
         "INSERT INTO chat_communication_message_revisions
             (id, message_item_id, normalized_markdown,
              rich_content_schema_version, rich_content_data, created_at)
          VALUES (?, ?, ?, 1, ?, ?)",
     )
-    .bind(&revision_id)
-    .bind(&item_id)
+    .bind(revision_id)
+    .bind(item_id)
     .bind(&bounded.normalized_markdown)
     .bind(&bounded.rich_content_data)
     .bind(now.as_str())
@@ -853,29 +1026,17 @@ pub async fn insert_assignment_failure_message(
     .await
     .map_err(persistence_error)?;
     sqlx::query("UPDATE chat_communication_messages SET current_revision_id = ? WHERE item_id = ?")
-        .bind(&revision_id)
-        .bind(&item_id)
+        .bind(revision_id)
+        .bind(item_id)
         .execute(&mut *connection)
         .await
         .map_err(persistence_error)?;
-    sqlx::query(
-        "INSERT INTO chat_work_semantic_updates
-            (item_id, assignment_id, update_kind, payload_data, created_at)
-         VALUES (?, ?, 'failure', ?, ?)",
-    )
-    .bind(&item_id)
-    .bind(assignment_id.as_str())
-    .bind(&rich_content_data)
-    .bind(now.as_str())
-    .execute(&mut *connection)
-    .await
-    .map_err(persistence_error)?;
     sqlx::query(
         "UPDATE chat_reply_threads SET last_activity_at = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
     )
     .bind(now.as_str())
     .bind(now.as_str())
-    .bind(&reply_thread_id)
+    .bind(reply_thread_id)
     .execute(&mut *connection)
     .await
     .map_err(persistence_error)?;
@@ -885,7 +1046,7 @@ pub async fn insert_assignment_failure_message(
     )
     .bind(now.as_str())
     .bind(now.as_str())
-    .bind(&conversation_id)
+    .bind(conversation_id)
     .execute(&mut *connection)
     .await
     .map_err(persistence_error)?;

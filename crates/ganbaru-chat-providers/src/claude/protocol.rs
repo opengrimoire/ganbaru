@@ -11,6 +11,8 @@ use std::fs;
 use std::path::Path;
 
 pub const MINIMUM_CLAUDE_VERSION: ClaudeVersion = ClaudeVersion::new(2, 1, 170);
+/// The variable that carries a key of the Claude API.
+pub const API_KEY_VARIABLE: &str = "ANTHROPIC_API_KEY";
 const MAX_PROMPT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT_BYTES: usize = 128 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -137,9 +139,35 @@ pub struct ClaudeAccount {
     pub email: Option<String>,
     pub organization: Option<String>,
     pub subscription_type: Option<String>,
+    /// Where a sign-in token comes from; `none` without one.
+    pub token_source: Option<String>,
+    /// Where an API key comes from, named by its variable when it is in the environment.
+    pub api_key_source: Option<String>,
+    /// The service the requests go to; `firstParty` for Anthropic's own.
+    pub api_provider: Option<String>,
 }
 
 impl ClaudeAccount {
+    /// How the session authenticates. The key of the environment counts only when the CLI names
+    /// it as the one credential in use with Anthropic's own service.
+    pub fn auth_source(&self) -> Option<ProviderAuthSource> {
+        let has_plan = self
+            .subscription_type
+            .as_deref()
+            .is_some_and(|plan| !plan.trim().is_empty());
+        let has_token = self
+            .token_source
+            .as_deref()
+            .is_some_and(|source| source != "none");
+        if has_plan {
+            return Some(ProviderAuthSource::AccountLogin);
+        }
+        (!has_token
+            && self.api_key_source.as_deref() == Some(API_KEY_VARIABLE)
+            && self.api_provider.as_deref() == Some("firstParty"))
+        .then_some(ProviderAuthSource::ApiKey)
+    }
+
     /// The account's plan from its Claude subscription. An account without one bills through
     /// the API console or a cloud provider, which the CLI does not name, so it stays unknown.
     pub fn plan(&self) -> Option<ProviderAccountPlan> {

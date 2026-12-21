@@ -403,6 +403,18 @@ In a shared space, another person's mention of an agent is a message, never an i
 
 Every device picks the same executing device from the space's signed device set: one of the owner's desktops. When views still differ, the merge keeps one, and the other stops before its next provider turn. If that desktop lacks the agent's provider, no device runs the work.
 
+A vendor's subscription terms cover the person who signed in, not the people that person shares with. So the account behind the provider must also allow the work:
+
+- The provider configuration must carry an API key from Anthropic, OpenAI, Google, xAI, or Meta that the CLI uses before any sign-in. Through OpenCode or Pi, the model must also come directly from the vendor of that key.
+- Kiro, GitHub, and generic ACP agents never work for another person. An account that nothing identifies counts as a subscription.
+- The answer comes from the provider configuration and from what the CLI reports. Ganbaru never reads a credential file for it.
+- The executing device checks before it creates the assignment, when Retry or Request changes freezes access again, and before every provider turn. The provider driver checks once more with the resolved key and the model of the turn.
+- A turn never falls back to the sign-in when the key fails.
+- The refused agent replies once that only its owner can prompt it. That request stays refused when a key is added later, so old requests never start by surprise.
+- The grant stays and is paused. The owner's own work continues on any account.
+
+Known limits: a base URL changed in the provider's own files is not detected, and OpenCode's report that a key comes from the environment is trusted.
+
 The run holds the narrowest of the grant's ceiling, the channel's access, and the owner's app access, in the project's primary folder and environment.
 
 - The run ignores the request's references, target, model choice, and channel sources. Delegation from a shared conversation is refused.

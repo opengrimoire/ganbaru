@@ -12,6 +12,7 @@ use super::permissions::{
 };
 use super::protocol::{OpenCodeCommand, parse_resume_cursor, resume_cursor};
 use super::support::*;
+use crate::account_use::{model_provider, owner_only_error, require_turn_serves_others};
 use crate::events::*;
 use crate::live_session::LiveSessionLifecycle;
 use crate::models::*;
@@ -554,6 +555,35 @@ impl OpenCodeProviderDriver {
     /// The scope an organizational launch enforces, or none for direct runs. Only the internal
     /// server's organizational flag selects it, and a flagged server without a scope fails
     /// closed.
+    /// Refuses a turn for another person unless its model comes directly from a vendor whose key
+    /// is set on the configuration and OpenCode's own server says that it uses that key. A
+    /// server that Ganbaru did not start has an environment nobody here knows.
+    pub(super) async fn require_key_for_another_person(
+        &mut self,
+        request: &SendTurnRequest,
+    ) -> ChatResult<()> {
+        let model = request
+            .model_id
+            .as_ref()
+            .map(ModelId::as_str)
+            .ok_or_else(owner_only_error)?;
+        require_turn_serves_others(&self.configuration, None, Some(model))?;
+        let provider = model_provider(model).ok_or_else(owner_only_error)?;
+        let live = self.live_mut(&request.session_id)?;
+        if live.owned_server.is_none() {
+            return Err(owner_only_error());
+        }
+        let sources = live.client.provider_sources().await?;
+        if sources
+            .iter()
+            .any(|source| source.id == provider && source.is_environment())
+        {
+            Ok(())
+        } else {
+            Err(owner_only_error())
+        }
+    }
+
     pub(super) fn organizational_scope(&self) -> ChatResult<Option<ProviderOrganizationalScope>> {
         match self.configuration.internal_mcp.as_ref() {
             Some(server) if server.organizational_authority => server

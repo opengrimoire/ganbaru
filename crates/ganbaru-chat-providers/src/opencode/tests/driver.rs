@@ -225,6 +225,13 @@ fn route_response(method: &str, path: &str, state: &OpenCodeServerState) -> Stri
             "healthy": true,
             "version": state.health_version
         })),
+        ("GET", "/config/providers") => json_response(json!({
+            "providers": [
+                { "id": "anthropic", "source": "api", "key": "secret", "models": {} },
+                { "id": "openai", "source": "env", "key": "secret", "models": {} }
+            ],
+            "default": {}
+        })),
         ("GET", "/command") => json_response(json!([{
             "name": "release",
             "description": "Prepare a release",
@@ -387,6 +394,7 @@ fn external_session_lifecycle_never_stops_the_external_server() {
                     ],
                     modes: modes(),
                     developer_instructions: Some("Keep the change focused".to_string()),
+                    for_another_person: false,
                 },
                 &context("send"),
             )
@@ -1142,6 +1150,7 @@ fn a_silent_stream_during_a_turn_reconnects_then_fails_unless_idle_or_waiting_fo
                     model_options: vec![],
                     modes: modes(),
                     developer_instructions: None,
+                    for_another_person: false,
                 },
                 &context("send"),
             )
@@ -1230,6 +1239,7 @@ fn turn_request(
         model_options: vec![],
         modes,
         developer_instructions: None,
+        for_another_person: false,
     }
 }
 
@@ -1564,4 +1574,76 @@ fn a_failed_command_dispatch_settles_the_turn_it_started_as_failed() {
             )]
         );
     });
+}
+
+#[test]
+fn a_turn_for_another_person_needs_the_vendor_key_in_a_server_of_our_own() {
+    crate::test_block_on(async {
+        let workspace = TestDirectory::new("account-driver");
+        let server = OpenCodeServerFixture::start(workspace.path(), None, false).await;
+        let mut configuration = external_configuration(&server.origin, true);
+        for name in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] {
+            configuration
+                .environment
+                .insert(name.to_string(), "key".to_string());
+        }
+        let mut driver = OpenCodeProviderDriver::new(configuration).unwrap();
+        let snapshot = driver
+            .start_session(
+                start_request(workspace.path()),
+                Arc::new(RecordingSink::default()),
+                &context("start"),
+            )
+            .await
+            .unwrap();
+        let request = |model: Option<&str>| SendTurnRequest {
+            command: command("account"),
+            session_id: snapshot.session_id.clone(),
+            turn_id: ChatTurnId::new("turn-account").unwrap(),
+            prompt: "Build the fixture".to_string(),
+            attachments: vec![],
+            mentions: vec![],
+            model_id: model.map(|model| ModelId::new(model).unwrap()),
+            model_options: vec![],
+            modes: modes(),
+            developer_instructions: None,
+            for_another_person: true,
+        };
+        // Nobody here knows the environment of a server that Ganbaru did not start.
+        let refused = driver
+            .send_turn(request(Some("openai/gpt-5")), &context("external"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ChatErrorCode::Permission);
+        assert!(refused_without_asking(&server));
+
+        let live = driver.live_mut(&snapshot.session_id).unwrap();
+        let sources = live.client.provider_sources().await.unwrap();
+        let from_environment = sources
+            .iter()
+            .filter(|source| source.is_environment())
+            .map(|source| source.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(from_environment, ["openai"]);
+        assert!(!format!("{sources:?}").contains("secret"));
+
+        for model in [None, Some("openrouter/openai/gpt-5")] {
+            let refused = driver
+                .send_turn(request(model), &context("other-vendor"))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code, ChatErrorCode::Permission);
+        }
+    });
+}
+
+/// Whether the server saw no prompt and no question about its providers.
+fn refused_without_asking(server: &OpenCodeServerFixture) -> bool {
+    !server
+        .state
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|request| request.contains("prompt_async") || request.contains("/config/providers"))
 }

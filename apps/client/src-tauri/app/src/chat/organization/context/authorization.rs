@@ -6,7 +6,7 @@ use super::super::access::{
     ChannelAgentAccess, read_reached_folders, require_capped_working_access,
     require_working_agent_access,
 };
-use super::super::provider_agents::DeviceProviders;
+use super::super::provider_agents::{DeviceProviders, agent_refuses_other_people};
 use super::super::remote_requests::{
     GrantedRequest, Requester, message_requester, published_agent_in_space, require_granted_request,
 };
@@ -19,10 +19,11 @@ use ganbaru_chat::project_defaults::{
     current_folder_environment_id, ensure_working_folder_chat_defaults,
 };
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_providers::account_use::owner_only_error;
 use sqlx::{Row, Sqlite, Transaction};
 
 /// Who asked for an assignment and what the agent may do for it on this device.
-pub(super) struct AssignmentAccess {
+pub(in crate::chat::organization) struct AssignmentAccess {
     pub(super) requester_participant_id: ChatParticipantId,
     pub(super) channel: ChannelAgentAccess,
     /// The shared space whose other person asked for the work, `None` for this person's own
@@ -134,7 +135,7 @@ struct ChannelDisclosureInput<'a> {
 
 /// Resolves the access of the agent for the message that asks for work: the agent must be a
 /// present member able to work on this device, and the message author a present member.
-pub(super) async fn read_assignment_access(
+pub(in crate::chat::organization) async fn read_assignment_access(
     transaction: &mut Transaction<'_, Sqlite>,
     conversation_id: &ChatConversationId,
     triggering_message_item_id: &ChatConversationItemId,
@@ -203,8 +204,9 @@ pub(super) async fn read_assignment_access(
 /// Resolves the access of the agent for a message of a conversation in shared space `space`.
 /// The agent takes part where this person published it in the space. The signed log names the
 /// message's author: this person's own request runs at the channel's access, and another
-/// person's request needs an active membership and a live grant, and runs at the narrowest of
-/// the grant's ceiling, the channel's access, and this person's app access.
+/// person's request needs an active membership, a live grant, and a provider account that may
+/// serve other people, and runs at the narrowest of the grant's ceiling, the channel's access,
+/// and this person's app access.
 async fn read_shared_assignment_access(
     transaction: &mut Transaction<'_, Sqlite>,
     space: ganbaru_sync_contracts::SpaceId,
@@ -249,6 +251,9 @@ async fn read_shared_assignment_access(
                 },
             )
             .await?;
+            if agent_refuses_other_people(transaction, agent_id.as_str(), providers).await? {
+                return Err(owner_only_error());
+            }
             (person_id, level, Some(space))
         }
     };

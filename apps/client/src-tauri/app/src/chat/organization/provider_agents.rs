@@ -13,6 +13,7 @@ use super::reads::LocalProviderInstances;
 use super::workflow::insert_policy_revision;
 use super::{identifier_error, now_timestamp, persistence_error};
 use crate::chat::device_state::read_active_device_scope;
+use crate::chat::settings::credential_shape;
 use crate::chat::settings_commands::ProviderInstanceRead;
 use ganbaru_chat::coordination::contracts::ChatAgentPolicyInput;
 use ganbaru_chat::derived_keys::{catalog_agent_id, line_agent_id};
@@ -21,6 +22,7 @@ use ganbaru_chat_contracts::model_recommendation::{
     is_gated_line, is_model_line, newest_model_of_line,
 };
 use ganbaru_chat_contracts::models::*;
+use ganbaru_chat_providers::account_use::account_use;
 use ganbaru_chat_providers::{ProviderDriverFactory, ProviderDriverRegistry};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeMap;
@@ -33,6 +35,8 @@ pub(crate) struct DeviceProvider {
     pub(crate) support: ProviderAuthoritySupport,
     /// Whether the provider can start here: enabled, located, and approved on this device.
     pub(crate) ready: bool,
+    /// Whom the provider's account may work for, as its last check left it.
+    pub(crate) account_use: ProviderAccountUse,
 }
 
 /// The provider of each family configured on this device.
@@ -41,6 +45,9 @@ pub(crate) struct DeviceProviders {
     by_family: BTreeMap<String, DeviceProvider>,
     /// What the family's catalog offers its built-in agents on this device.
     catalogs: BTreeMap<String, FamilyCatalog>,
+    /// Whether this device's Chat settings could not be read, so nothing is known about its
+    /// providers.
+    unreadable: bool,
 }
 
 impl DeviceProviders {
@@ -58,6 +65,7 @@ impl DeviceProviders {
             catalogs.insert(family.clone(), family_catalog_of(&family, models));
             let driver = ProviderDriverRegistry.create_driver(read.configuration.clone());
             let ready = ready_to_start(&read, driver.is_ok());
+            let account_use = configured_account_use(&read);
             let support = match driver {
                 Ok(driver) if ready => driver.authority_support(),
                 _ => ProviderAuthoritySupport::default(),
@@ -68,12 +76,14 @@ impl DeviceProviders {
                     instance_id,
                     support,
                     ready,
+                    account_use,
                 },
             );
         }
         Ok(Self {
             by_family,
             catalogs,
+            unreadable: false,
         })
     }
 
@@ -108,13 +118,32 @@ impl DeviceProviders {
     ) -> Self {
         Self {
             by_family: entries.into_iter().collect(),
-            catalogs: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
     /// The provider of `family` on this device, if one is configured.
     pub(crate) fn get(&self, family: &str) -> Option<&DeviceProvider> {
         self.by_family.get(family)
+    }
+
+    /// Whether agents of `family` refuse work another person asks for on this device: the
+    /// family is not configured here, or its account may not serve other people. Settings that
+    /// cannot be read refuse nothing, since no agent works here until they can.
+    pub(crate) fn refuses_other_people(&self, family: &str) -> bool {
+        !self.unreadable
+            && self
+                .get(family)
+                .is_none_or(|provider| provider.account_use != ProviderAccountUse::ServesOthers)
+    }
+
+    /// The families configured on this device that refuse work another person asks for.
+    pub(crate) fn owner_only_families(&self) -> Vec<String> {
+        self.by_family
+            .keys()
+            .filter(|family| self.refuses_other_people(family))
+            .cloned()
+            .collect()
     }
 
     /// What the provider of `family` enforces here; no support when it is absent or not ready,
@@ -140,8 +169,35 @@ impl DeviceProviders {
 pub(crate) fn read_device_providers(app: &tauri::AppHandle) -> DeviceProviders {
     DeviceProviders::read(app).unwrap_or_else(|error| {
         eprintln!("Chat could not read this device's providers: {error}");
-        DeviceProviders::default()
+        DeviceProviders {
+            unreadable: true,
+            ..DeviceProviders::default()
+        }
     })
+}
+
+/// Whom the account of `read` may work for, from its configuration and its last check.
+pub(crate) fn configured_account_use(read: &ProviderInstanceRead) -> ProviderAccountUse {
+    account_use(
+        &credential_shape(&read.configuration),
+        read.last_probe.as_ref().and_then(|probe| probe.auth_source),
+    )
+}
+
+/// Whether agent `agent_id` refuses work another person asks for on this device, as
+/// [`DeviceProviders::refuses_other_people`] answers for its family.
+pub(super) async fn agent_refuses_other_people(
+    conn: &mut sqlx::SqliteConnection,
+    agent_id: &str,
+    providers: &DeviceProviders,
+) -> ChatResult<bool> {
+    let family: Option<String> =
+        sqlx::query_scalar("SELECT provider_family_id FROM chat_agents WHERE participant_id = ?")
+            .bind(agent_id)
+            .fetch_optional(conn)
+            .await
+            .map_err(persistence_error)?;
+    Ok(family.is_some_and(|family| providers.refuses_other_people(&family)))
 }
 
 /// The settings read of the instance that runs each enabled provider family on this device.
@@ -582,6 +638,7 @@ mod tests {
                     instance_id: instance("codex"),
                     support,
                     ready: true,
+                    account_use: ProviderAccountUse::ServesOthers,
                 },
             ),
             (
@@ -590,6 +647,7 @@ mod tests {
                     instance_id: instance("claude"),
                     support,
                     ready: false,
+                    account_use: ProviderAccountUse::Subscription,
                 },
             ),
         ]);
@@ -613,6 +671,43 @@ mod tests {
                 .is_some_and(|provider| provider.ready)
         );
         assert_eq!(providers.local_instances().len(), 2);
+    }
+
+    #[test]
+    fn only_an_account_that_serves_others_takes_work_of_another_person() {
+        let provider = |name: &str, account_use| {
+            (
+                name.to_string(),
+                DeviceProvider {
+                    instance_id: instance(name),
+                    support: ProviderAuthoritySupport::default(),
+                    ready: true,
+                    account_use,
+                },
+            )
+        };
+        let providers = DeviceProviders::from_entries([
+            provider("codex", ProviderAccountUse::ServesOthers),
+            provider("claude", ProviderAccountUse::Subscription),
+            provider("kiro", ProviderAccountUse::OwnerOnly),
+            provider("acp", ProviderAccountUse::Unknown),
+        ]);
+        assert!(!providers.refuses_other_people("codex"));
+        assert!(
+            providers.refuses_other_people("grok"),
+            "a family this device does not have configured serves nobody"
+        );
+        assert_eq!(providers.owner_only_families(), ["acp", "claude", "kiro"]);
+
+        let unreadable = DeviceProviders {
+            unreadable: true,
+            ..DeviceProviders::default()
+        };
+        assert!(
+            !unreadable.refuses_other_people("codex"),
+            "settings that cannot be read say nothing about an account"
+        );
+        assert!(unreadable.owner_only_families().is_empty());
     }
 
     fn policy(model: &str) -> ChatAgentPolicyInput {

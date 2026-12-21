@@ -279,6 +279,9 @@ impl ProviderDriver for OpenCodeProviderDriver {
                 Some(_) => None,
                 None => provider_command(&request, &self.cached_commands),
             };
+            if request.for_another_person {
+                self.require_key_for_another_person(&request).await?;
+            }
             let live = self.live_mut(&request.session_id)?;
             if organizational_rules.is_some() != live.organizational_rules.is_some() {
                 return Err(organizational_permission_error());

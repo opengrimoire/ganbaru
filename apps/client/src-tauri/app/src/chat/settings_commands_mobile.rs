@@ -33,6 +33,9 @@ pub struct ChatSettingsRead {
     /// family appears with an empty list when its search found nothing, and is absent when
     /// this device does not search for it.
     pub installed_executables: BTreeMap<ProviderFamilyId, Vec<String>>,
+    /// The families enabled on this device whose account works only for this person; empty,
+    /// because no provider runs here.
+    pub owner_only_families: Vec<String>,
     pub credential_store_availability: CredentialStoreAvailability,
     pub last_selected_thread_id: Option<ChatThreadId>,
 }
@@ -43,6 +46,7 @@ async fn read_settings(app: &tauri::AppHandle) -> ChatResult<ChatSettingsRead> {
         provider_families: Vec::new(),
         provider_instances: Vec::new(),
         installed_executables: BTreeMap::new(),
+        owner_only_families: Vec::new(),
         credential_store_availability: CredentialStoreAvailability::Unavailable,
         last_selected_thread_id: None,
     })

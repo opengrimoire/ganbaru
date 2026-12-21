@@ -3,6 +3,7 @@
 use super::CodexProviderDriver;
 use super::protocol::CODEX_COMPATIBILITY;
 use crate::ProviderDriver;
+use crate::account_use::AccountRule;
 use crate::cli_changelog::Changelog;
 use crate::cli_install::{Installer, WindowsRoot};
 use crate::cli_updates::{CliUpdates, ReleaseSource, VersionPin};
@@ -55,6 +56,7 @@ pub static CODEX_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: true,
     unattended_starts: true,
+    account_rule: AccountRule::ReportedAccount,
     acp_registry_ids: &["codex-acp"],
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &["CODEX_API_KEY", "OPENAI_API_KEY"],

@@ -3,7 +3,7 @@
 use super::PI_FAMILY;
 use super::cli::{
     PiLaunch, PiLaunchSession, continuation_group, process_environment, read_version,
-    resolve_executable, spawn,
+    resolve_executable, spawn, uses_api_key,
 };
 use super::normalizer::PiNormalizer;
 use super::operations::PiLiveSession;
@@ -16,6 +16,7 @@ use super::support::{
     conflict, driver_state_error, new_session_id, operation_receipt, probe_detail, probe_state,
 };
 use super::transport::PiRpcConnection;
+use crate::account_use::{model_provider, owner_only_error, require_turn_serves_others};
 use crate::event_values::now_utc;
 use crate::events::*;
 use crate::host_conversation::CONVERSATION_AUTHORITY;
@@ -640,7 +641,21 @@ impl ProviderDriver for PiProviderDriver {
         request: SendTurnRequest,
         context: &'a DriverOperationContext,
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
-        Box::pin(async move { self.live()?.send_turn(request, context).await })
+        Box::pin(async move {
+            let live = self.live()?;
+            if request.for_another_person {
+                let model = match &request.model_id {
+                    Some(model) => model.as_str().to_string(),
+                    None => live.state()?.model.id.clone(),
+                };
+                require_turn_serves_others(&self.configuration, None, Some(&model))?;
+                let provider = model_provider(&model).ok_or_else(owner_only_error)?;
+                if !uses_api_key(&self.configuration, provider).await? {
+                    return Err(owner_only_error());
+                }
+            }
+            live.send_turn(request, context).await
+        })
     }
 
     fn steer_turn<'a>(

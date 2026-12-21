@@ -295,6 +295,7 @@ pub(super) fn turn_request(session_id: &ProviderSessionId, turn: &str) -> SendTu
         model_options: Vec::new(),
         modes: modes(SafetyMode::AskForApproval, InteractionMode::Build),
         developer_instructions: None,
+        for_another_person: false,
     }
 }
 

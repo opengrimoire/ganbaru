@@ -3,9 +3,12 @@
 use super::PiProviderDriver;
 use super::cli::{
     PiLaunch, PiLaunchSession, continuation_group, extension_environment, launch_arguments,
+    uses_api_key,
 };
 use super::protocol::resume_cursor;
 use super::transport::PiRpcConnection;
+#[cfg(unix)]
+use crate::acp::tests::support::{TestDirectory, write_program};
 use crate::events::CanonicalRuntimeEvent;
 use crate::models::*;
 use crate::replay::runner::organizational_mcp;
@@ -436,5 +439,45 @@ fn a_fork_is_a_new_session_from_the_latest_turn() {
                 .code,
             ChatErrorCode::CapabilityUnsupported
         );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_provider_runs_on_an_api_key_only_when_pi_says_so() {
+    crate::test_block_on(async {
+        let ready = r#"{"status":"ready","provider":"openai","authType":"api_key"}"#;
+        for (answer, exit, expected) in [
+            (ready, 0, true),
+            (ready, 1, false),
+            (
+                r#"{"status":"ready","provider":"openai","authType":"oauth"}"#,
+                0,
+                false,
+            ),
+            (
+                r#"{"status":"ready","provider":"xai","authType":"api_key"}"#,
+                0,
+                false,
+            ),
+            (r#"{"status":"not_ready","provider":"openai"}"#, 1, false),
+            ("Unknown command", 0, false),
+        ] {
+            let home = TestDirectory::new("pi-account");
+            let program = home.path().join("pi");
+            write_program(
+                &program,
+                &format!(
+                    "#!/bin/sh\n[ \"$*\" = \"auth check --provider openai --json --no-refresh\" ] || exit 3\nprintf '%s' '{answer}'\nexit {exit}\n"
+                ),
+            );
+            let mut configuration = configuration(home.path());
+            configuration.executable = program.to_string_lossy().into_owned();
+            assert_eq!(
+                uses_api_key(&configuration, "openai").await.unwrap(),
+                expected,
+                "{answer} {exit}"
+            );
+        }
     });
 }

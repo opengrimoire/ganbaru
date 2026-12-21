@@ -2,6 +2,7 @@
 
 use super::vendor_cli::{CliProbe, spawn_session};
 use crate::ProviderDriver;
+use crate::account_use::AccountRule;
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::process_environment_for;
 use crate::acp::profile::*;
@@ -73,6 +74,7 @@ pub static GITHUB_PROFILE: AcpProfile = AcpProfile {
         }),
         automatic_setup: false,
         unattended_starts: true,
+        account_rule: AccountRule::OwnerOnly,
         acp_registry_ids: &["github-copilot-cli"],
         runtime_allowlist: RuntimeAllowlist {
             silent_inherited: &["COPILOT_GITHUB_TOKEN"],

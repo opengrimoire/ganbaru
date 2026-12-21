@@ -657,6 +657,7 @@ pub(super) async fn run_script(
                                 interaction_mode: *interaction,
                             },
                             developer_instructions: None,
+                            for_another_person: false,
                         },
                         &context,
                     )

@@ -1,3 +1,4 @@
+use super::super::transport::CodexRpcClient;
 use super::commands::parse_mcp_status_page;
 use super::support::*;
 use super::*;
@@ -24,12 +25,7 @@ impl CodexProviderDriver {
                 .notify("initialized", json!({}))
                 .await
                 .map_err(|error| error.to_chat_error("initialized notification"))?;
-            let account = client
-                .request("account/read", json!({}), context)
-                .await
-                .map_err(|error| error.to_chat_error("account probe"))?;
-            let account: AccountReadResponse = decode_response(account, "account response")
-                .map_err(|error| error.to_chat_error("account probe"))?;
+            let account = read_account(&client, context).await?;
             let models = if account.account.is_some() || !account.requires_openai_auth {
                 self.fetch_models(&client, context).await?
             } else {
@@ -444,4 +440,17 @@ impl CodexProviderDriver {
             Err(error) => Err(error),
         }
     }
+}
+
+/// The account that `client`'s server uses now.
+pub(super) async fn read_account(
+    client: &CodexRpcClient,
+    context: &DriverOperationContext,
+) -> ChatResult<AccountReadResponse> {
+    let account = client
+        .request("account/read", json!({}), context)
+        .await
+        .map_err(|error| error.to_chat_error("account probe"))?;
+    decode_response(account, "account response")
+        .map_err(|error| error.to_chat_error("account probe"))
 }

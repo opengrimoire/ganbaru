@@ -4,7 +4,11 @@
 
 use super::*;
 use crate::chat::organization::tests::migrated_pool;
+#[cfg(desktop)]
+use crate::chat::organization::tests::{test_providers, test_providers_for};
 use ganbaru_chat::local_participant::local_participant_id;
+#[cfg(desktop)]
+use ganbaru_chat_contracts::models::ProviderAccountUse;
 use ganbaru_contacts::PersonKeyPair;
 use ganbaru_sync_contracts::SpaceId;
 use ganbaru_sync_contracts::chat_agents::published_agent_key;
@@ -254,9 +258,74 @@ const THIS_DEVICE: &str = "device:a-desktop";
 
 #[cfg(desktop)]
 async fn gate(pool: &SqlitePool, device: &str) -> TurnGate {
-    shared_turn_gate(pool, "assignment:ask", device, LATER)
+    gate_with(pool, device, &test_providers()).await
+}
+
+#[cfg(desktop)]
+async fn gate_with(pool: &SqlitePool, device: &str, providers: &DeviceProviders) -> TurnGate {
+    shared_turn_gate(pool, "assignment:ask", device, providers, LATER)
         .await
         .unwrap()
+}
+
+#[cfg(desktop)]
+#[tokio::test]
+async fn an_account_only_for_its_owner_holds_the_next_turn_of_another_person() {
+    let pool = migrated_pool().await;
+    shared_work(&pool).await;
+    let owner_only = test_providers_for(ProviderAccountUse::Subscription);
+    assert_eq!(
+        gate_with(&pool, THIS_DEVICE, &owner_only).await,
+        TurnGate::AccountRefused
+    );
+    assert_eq!(
+        state(&pool).await,
+        "allowed",
+        "the grant is paused, not revoked"
+    );
+    assert_eq!(
+        gate(&pool, THIS_DEVICE).await,
+        TurnGate::Proceed,
+        "the work goes on once the account may serve others"
+    );
+
+    // The same work asked for by the owner is not another person's.
+    let mut conn = pool.acquire().await.unwrap();
+    let own = local_participant_id(&mut *conn).await.unwrap();
+    drop(conn);
+    sqlx::raw_sql("DROP TRIGGER chat_assignment_authorization_scope_immutable")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE chat_assignment_authorization_revisions SET requester_participant_id = ?")
+        .bind(own)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        gate_with(&pool, THIS_DEVICE, &owner_only).await,
+        TurnGate::Proceed
+    );
+}
+
+#[cfg(desktop)]
+#[tokio::test]
+async fn a_revoked_grant_is_revoked_even_when_the_account_also_refuses() {
+    let pool = migrated_pool().await;
+    shared_work(&pool).await;
+    sqlx::query("UPDATE collaboration_agent_grants SET revoked = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        gate_with(
+            &pool,
+            THIS_DEVICE,
+            &test_providers_for(ProviderAccountUse::Unknown)
+        )
+        .await,
+        TurnGate::Revoked
+    );
 }
 
 #[cfg(desktop)]

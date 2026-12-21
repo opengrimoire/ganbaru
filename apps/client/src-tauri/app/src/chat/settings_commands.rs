@@ -94,6 +94,8 @@ pub struct ChatSettingsRead {
     /// family appears with an empty list when its search found nothing, and is absent when
     /// this device does not search for it.
     pub installed_executables: BTreeMap<ProviderFamilyId, Vec<String>>,
+    /// The families enabled on this device whose account works only for this person.
+    pub owner_only_families: Vec<String>,
     pub credential_store_availability: CredentialStoreAvailability,
     pub last_selected_thread_id: Option<ChatThreadId>,
 }

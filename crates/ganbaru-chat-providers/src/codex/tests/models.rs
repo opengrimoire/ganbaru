@@ -55,7 +55,8 @@ fn organizational_turn_request(safety_mode: &str) -> SendTurnRequest {
         "mentions": [],
         "modelId": "gpt-5.4",
         "modelOptions": [],
-        "modes": { "safetyMode": safety_mode, "interactionMode": "build" }
+        "modes": { "safetyMode": safety_mode, "interactionMode": "build" },
+        "forAnotherPerson": false
     }))
     .unwrap()
 }
@@ -616,7 +617,8 @@ fn turn_builder_preserves_model_traits_modes_and_verified_images() {
             { "key": "service_tier", "value": { "kind": "choice", "value": "fast" } }
         ],
         "modes": { "safetyMode": "approve_for_me", "interactionMode": "plan" },
-        "developerInstructions": "Use the repository conventions."
+        "developerInstructions": "Use the repository conventions.",
+        "forAnotherPerson": false
     }))
     .unwrap();
     let params = turn_start_params(

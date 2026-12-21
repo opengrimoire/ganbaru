@@ -81,7 +81,7 @@ pub(crate) fn configured_private_home(
 
 /// `configuration` with a placeholder for each stored credential, which is enough to tell how
 /// the instance authenticates.
-fn credential_shape(configuration: &ProviderInstanceConfig) -> ProviderInstanceConfig {
+pub(crate) fn credential_shape(configuration: &ProviderInstanceConfig) -> ProviderInstanceConfig {
     let mut shape = configuration.clone();
     for name in configuration.credential_references.keys() {
         shape

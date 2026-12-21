@@ -258,6 +258,20 @@ pub enum ProviderAuthSource {
     CloudProject,
 }
 
+/// Whom the account behind a provider configuration may work for.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderAccountUse {
+    /// An API key whose vendor lets its holder serve other people.
+    ServesOthers,
+    /// A key or sign-in that draws on a personal plan.
+    OwnerOnly,
+    /// An account sign-in.
+    Subscription,
+    /// Nothing tells which account a run uses, which counts as a subscription.
+    Unknown,
+}
+
 /// What the signed-in account pays for the provider, when the CLI reports it. The app ranks
 /// providers by it, so only a plan the provider names as free ranks below an unknown one.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

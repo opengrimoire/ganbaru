@@ -1,6 +1,7 @@
 //! Any other ACP agent, through the base protocol alone.
 
 use crate::ProviderDriver;
+use crate::account_use::AccountRule;
 use crate::acp::driver::AcpProviderDriver;
 use crate::acp::executable::{ACP_STDERR_LIMIT_BYTES, process_environment_for, resolve_executable};
 use crate::acp::profile::*;
@@ -32,6 +33,7 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         default_home: None,
         automatic_setup: false,
         unattended_starts: true,
+        account_rule: AccountRule::Unknown,
         acp_registry_ids: &[],
         runtime_allowlist: RuntimeAllowlist::EMPTY,
         create_driver: |configuration| {

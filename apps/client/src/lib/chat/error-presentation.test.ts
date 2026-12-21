@@ -71,6 +71,11 @@ describe("chatErrorMessage", () => {
       .toBe(en.chat.channels.nameTaken);
   });
 
+  it("says that only the owner can prompt an agent on a personal account", () => {
+    expect(chatErrorMessage({ code: "permission", details: { reason: "owner_only_agent" } }, "Fallback"))
+      .toBe(en.chatErrors.reasons.ownerOnlyAgent);
+  });
+
   it("asks the owner by name to allow an agent mentioned without a grant", () => {
     const refusal = { code: "permission", details: { reason: "agent_not_granted", ownerName: "Ana" } };
     expect(chatErrorMessage(refusal, "Fallback")).toBe("Ask Ana to allow their agent here.");

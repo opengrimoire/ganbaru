@@ -388,6 +388,7 @@ export function modelSettings(): ChatSettingsRead {
       },
     }],
     installedExecutables: {},
+    ownerOnlyFamilies: [],
     credentialStoreAvailability: "available",
     lastSelectedThreadId: null,
   };

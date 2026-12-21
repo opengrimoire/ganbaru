@@ -230,7 +230,10 @@ pub fn initialize_response(advertises_auth: bool) -> Value {
             "sessionCapabilities": {}
         },
         "authMethods": if advertises_auth {
-            json!([{ "id": "cached_token", "name": "Cached token" }])
+            json!([
+                { "id": "cached_token", "name": "Cached token" },
+                { "id": "xai.api_key", "name": "API key" }
+            ])
         } else {
             json!([])
         },

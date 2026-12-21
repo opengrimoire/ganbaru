@@ -264,9 +264,10 @@ pub fn select_auth_method(
         AcpAuthPreference::SavedAccount | AcpAuthPreference::Credential { method: None, .. } => {
             return Ok(None);
         }
+        // Without its method, an agent could use a saved account instead of the credential.
+        AcpAuthPreference::Credential { method, .. } => method,
         _ if initialize.auth_methods.is_empty() => return Ok(None),
         AcpAuthPreference::Account(method) => Some(method),
-        AcpAuthPreference::Credential { method, .. } => method,
         AcpAuthPreference::Configured(method) => method,
     };
     if let Some(method) = preferred.filter(|method| {

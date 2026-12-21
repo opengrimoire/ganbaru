@@ -74,6 +74,8 @@ pub(super) struct ClaudeLiveSession {
     pub(super) expected_shutdown: Arc<AtomicBool>,
     pub(super) terminal_error: Arc<Mutex<Option<ChatError>>>,
     pub(super) session_id: ProviderSessionId,
+    /// How the CLI said at its start that the session authenticates.
+    pub(super) auth_source: Option<ProviderAuthSource>,
     pub(super) effective_model: Option<ModelId>,
     pub(super) effective_effort: Option<String>,
     pub(super) effective_fast_mode: Option<bool>,
@@ -509,6 +511,10 @@ impl ClaudeProviderDriver {
             expected_shutdown,
             terminal_error,
             session_id: session_id.clone(),
+            auth_source: initialize
+                .account
+                .as_ref()
+                .and_then(ClaudeAccount::auth_source),
             effective_model: model,
             effective_effort: effort,
             effective_fast_mode: fast_mode,

@@ -9,6 +9,7 @@ use super::prompts::{PromptRun, spawn_prompt};
 use super::protocol::*;
 use super::session::*;
 use super::transport::AcpRpcClient;
+use crate::account_use::require_turn_serves_others;
 use crate::events::*;
 use crate::models::*;
 use crate::registry::refused_version;
@@ -284,6 +285,10 @@ impl ProviderDriver for AcpProviderDriver {
         Box::pin(async move {
             let profile = self.profile;
             let provider_name = profile.family.display_name;
+            if request.for_another_person {
+                let model = request.model_id.as_ref().map(ModelId::as_str);
+                require_turn_serves_others(&self.configuration, self.auth_source(), model)?;
+            }
             let (delivered, workspace) = {
                 let live = self.live_mut(&request.session_id)?;
                 let delivered = *live

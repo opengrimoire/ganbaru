@@ -430,6 +430,27 @@ describe("ChatOrganizationalMessage", () => {
     expect(failure?.querySelector("[data-notice-copy]")).not.toBeNull();
   });
 
+  it("says in the person's language that only the owner can prompt the agent", async () => {
+    target = document.createElement("div");
+    document.body.append(target);
+    component = mount(ChatOrganizationalMessage, {
+      target,
+      props: {
+        message: {
+          ...message,
+          references: [],
+          normalizedMarkdown: "Stored diagnostic text",
+          richContent: { schemaVersion: 1, value: { type: "agent_update", updateKind: "owner_only", payload: {} } },
+        },
+      },
+    });
+    await tick();
+
+    expect(target.querySelector(".message-copy")?.textContent).toBe("Only its owner can prompt this agent.");
+    expect(target.textContent).not.toContain("Stored diagnostic text");
+    expect(target.querySelector("[data-chat-failure]")).toBeNull();
+  });
+
   it("offers Edit and Delete only on a live message the local person wrote, and deletes after confirming", async () => {
     target = document.createElement("div");
     document.body.append(target);

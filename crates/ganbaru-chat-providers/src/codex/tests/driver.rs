@@ -908,3 +908,39 @@ fn thread_admin_reuses_live_connection() {
         );
     });
 }
+
+#[test]
+fn a_turn_for_another_person_reads_the_account_again_and_needs_an_api_key() {
+    crate::test_block_on(async {
+        let workspace = TestDirectory::new("codex-account");
+        let (mut driver, state) = fixture_driver(workspace.path(), FixtureScenario::Healthy);
+        let sink: Arc<dyn ProviderEventSink> = Arc::new(RecordingSink::default());
+        let snapshot = driver
+            .start_session(start_request(workspace.path()), sink, &context("start"))
+            .await
+            .unwrap();
+        let started_turns = || {
+            state
+                .received()
+                .iter()
+                .filter(|message| message["method"] == "turn/start")
+                .count()
+        };
+        let mut request = fixture_turn(&snapshot.session_id, "build");
+        request.for_another_person = true;
+
+        let refused = driver
+            .send_turn(request.clone(), &context("signed-in"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ChatErrorCode::Permission);
+        assert_eq!(started_turns(), 0);
+
+        state.api_key_account.store(true, Ordering::Release);
+        driver
+            .send_turn(request, &context("api-key"))
+            .await
+            .unwrap();
+        assert_eq!(started_turns(), 1);
+    });
+}

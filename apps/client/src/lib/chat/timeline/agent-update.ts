@@ -12,6 +12,7 @@ import {
   type ChatWorkAssignmentState,
   type VersionedJson,
 } from "$lib/chat/contracts";
+import { OWNER_ONLY_AGENT_REASON } from "$lib/chat/error-presentation";
 import { parseApprovalSubject, parseChatPushRequest, parseChatScheduleProposal } from "$lib/chat/validation";
 import { compareOrderKeyThenId } from "$lib/utils/order-key";
 
@@ -31,6 +32,8 @@ export type ChatAgentUpdatePresentation =
   | { kind: "host_report"; assignmentId: string; reportKind: HostReportKind }
   | { kind: "schedule_proposal"; assignmentId: string; proposal: ChatScheduleProposal }
   | { kind: "note_proposal"; assignmentId: string }
+  /** The agent refuses a request of another person, because its provider account works only for its owner. */
+  | { kind: "owner_only" }
   | {
     kind: "approval";
     assignmentId: string;
@@ -68,6 +71,7 @@ export interface ChatRemoteApprovalChoice {
 export type ChatAgentFailureCause =
   | { kind: "error"; code: ChatErrorCode }
   | { kind: "provider_limit" }
+  | { kind: "owner_only" }
   | { kind: "launch" }
   | { kind: "unknown" };
 
@@ -83,6 +87,7 @@ export function chatAgentUpdatePresentation(richContent: VersionedJson): ChatAge
   if (!payload) return null;
   const updateKind = value.updateKind;
   if (updateKind === "delegation") return delegationOutcome(payload);
+  if (updateKind === "owner_only") return { kind: "owner_only" };
   const assignmentId = nonEmptyString(value.assignmentId);
   if (updateKind === "failure") {
     return assignmentId === null ? null : failure(assignmentId, nonEmptyString(value.agentRunId), payload);
@@ -167,6 +172,7 @@ function approvalSubject(value: unknown): ApprovalSubject | null {
 }
 
 function failureCause(code: string | null, payload: Record<string, unknown>): ChatAgentFailureCause {
+  if (payload.reason === OWNER_ONLY_AGENT_REASON) return { kind: "owner_only" };
   if (payload.launchFailure === true) return { kind: "launch" };
   if (code === "provider_usage_limit") return { kind: "provider_limit" };
   const errorCode = CHAT_ERROR_CODES.find((candidate) => candidate === code);

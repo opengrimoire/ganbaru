@@ -168,6 +168,44 @@ fn a_late_response_to_a_cancelled_request_does_not_reach_the_next_one() {
 }
 
 #[test]
+fn a_turn_for_another_person_needs_a_configured_key() {
+    crate::test_block_on(async {
+        for key in [false, true] {
+            let workspace = TestDirectory::new("account");
+            let state = Arc::new(AcpFixtureState::default());
+            let factory_state = Arc::clone(&state);
+            let mut configuration = configuration(workspace.path());
+            if key {
+                configuration
+                    .environment
+                    .insert("XAI_API_KEY".to_string(), "key".to_string());
+            }
+            let mut driver = AcpProviderDriver::new(&GROK_PROFILE, configuration).unwrap();
+            driver.set_connection_factory(Arc::new(move |_workspace| {
+                Ok((
+                    fixture_connection(FixtureScenario::Healthy, Arc::clone(&factory_state)),
+                    about(),
+                ))
+            }));
+            let sink: Arc<dyn ProviderEventSink> = Arc::new(RecordingSink::default());
+            let snapshot = driver
+                .start_session(start_request(workspace.path()), sink, &context("start"))
+                .await
+                .unwrap();
+            let mut request = send_request(&snapshot.session_id);
+            request.for_another_person = true;
+            let sent = driver.send_turn(request, &context("send")).await;
+            if key {
+                sent.unwrap();
+            } else {
+                assert_eq!(sent.unwrap_err().code, ChatErrorCode::Permission);
+                assert!(!request_methods(&state.received()).contains(&"session/prompt"));
+            }
+        }
+    });
+}
+
+#[test]
 fn driver_fixture_covers_prompt_plan_cancel_and_cleanup() {
     crate::test_block_on(async {
         let workspace = TestDirectory::new("driver");
@@ -373,7 +411,8 @@ fn send_request(session_id: &ProviderSessionId) -> SendTurnRequest {
         "modelId": "fixture-small",
         "modelOptions": [],
         "modes": { "safetyMode": "ask_for_approval", "interactionMode": "plan" },
-        "developerInstructions": "Follow repository rules"
+        "developerInstructions": "Follow repository rules",
+        "forAnotherPerson": false
     }))
     .unwrap()
 }

@@ -385,6 +385,7 @@ pub(crate) async fn send_turn(
                     model_options: request.model_options.clone(),
                     modes: request.modes,
                     developer_instructions: origin.developer_instructions().map(str::to_string),
+                    for_another_person: origin.for_another_person(),
                 },
                 reservation,
                 operation_context("send-turn", TURN_OPERATION_TIMEOUT),

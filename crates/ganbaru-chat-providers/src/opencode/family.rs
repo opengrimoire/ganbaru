@@ -4,6 +4,7 @@ use super::OpenCodeProviderDriver;
 use super::cli::{OPENCODE_COMPATIBILITY, OpenCodeVersion};
 use super::support::capability_kinds;
 use crate::ProviderDriver;
+use crate::account_use::{AccountRule, ModelVendorKey};
 use crate::cli_changelog::Changelog;
 use crate::cli_install::{Installer, NODE_JS, WindowsRoot};
 use crate::cli_updates::{CliUpdates, ReleaseSource, VersionPin};
@@ -60,6 +61,35 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
     }),
     automatic_setup: true,
     unattended_starts: true,
+    account_rule: AccountRule::ModelVendor {
+        vendors: &[
+            ModelVendorKey {
+                provider: "anthropic",
+                variables: &["ANTHROPIC_API_KEY"],
+            },
+            ModelVendorKey {
+                provider: "google",
+                variables: &[
+                    "GEMINI_API_KEY",
+                    "GOOGLE_API_KEY",
+                    "GOOGLE_GENERATIVE_AI_API_KEY",
+                ],
+            },
+            ModelVendorKey {
+                provider: "meta",
+                variables: &["META_MODEL_API_KEY"],
+            },
+            ModelVendorKey {
+                provider: "openai",
+                variables: &["OPENAI_API_KEY"],
+            },
+            ModelVendorKey {
+                provider: "xai",
+                variables: &["XAI_API_KEY"],
+            },
+        ],
+        overrides: &["OPENCODE_CONFIG_CONTENT"],
+    },
     acp_registry_ids: &["opencode", "opencode-v2"],
     runtime_allowlist: RuntimeAllowlist {
         silent_inherited: &[
@@ -68,6 +98,7 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
             "GEMINI_API_KEY",
             "GOOGLE_GENERATIVE_AI_API_KEY",
             "GROQ_API_KEY",
+            "META_MODEL_API_KEY",
             "MISTRAL_API_KEY",
             "OPENAI_API_KEY",
             "OPENROUTER_API_KEY",

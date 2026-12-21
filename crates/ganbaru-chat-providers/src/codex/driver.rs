@@ -9,6 +9,7 @@ use super::protocol::*;
 use super::session::*;
 use super::transport::{CodexRpcConnection, CodexRpcFailure};
 use super::turn_route::{TurnRoute, TurnRouteEvent};
+use crate::account_use::require_turn_serves_others;
 use crate::events::{
     CanonicalEvent, ContentDeltaEvent, ItemLifecycleEvent, NotificationEvent, RateLimitStatusEvent,
     SessionConfiguredEvent, SessionExitedEvent, SessionStartedEvent, TurnCompletedEvent,
@@ -32,6 +33,7 @@ use tokio::task::JoinHandle;
 
 mod commands;
 mod discovery;
+use discovery::read_account;
 mod mcp_reload;
 mod rollback;
 mod sandbox_gate;
@@ -485,7 +487,7 @@ impl ProviderDriver for CodexProviderDriver {
                         state,
                         version: parse_user_agent_version(&snapshot.initialize.user_agent),
                         negotiated_protocol_version: Some("2".to_string()),
-                        auth_source: None,
+                        auth_source: snapshot.account.auth_source(),
                         account_plan: snapshot
                             .account
                             .account
@@ -619,11 +621,17 @@ impl ProviderDriver for CodexProviderDriver {
     ) -> DriverFuture<'a, TurnDispatchReceipt> {
         Box::pin(async move {
             let endpoint = self.configuration.internal_mcp.clone();
+            let configuration = self.configuration.clone();
             let live = self.live_mut(&request.session_id)?;
             // Refuse before any preparatory request; the check under the turn route lock below
             // stays authoritative.
             ensure_no_retry_in_flight(&*live.route.lock().map_err(|_| driver_state_error())?)?;
             let client = live.connection.client();
+            if request.for_another_person {
+                // The account can change while the server runs, so its last status is no proof.
+                let account = read_account(&client, context).await?;
+                require_turn_serves_others(&configuration, account.auth_source(), None)?;
+            }
             let command = if live.organizational.is_some() {
                 None
             } else {

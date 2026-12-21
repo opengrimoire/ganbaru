@@ -50,6 +50,8 @@ export interface ChatSettingsRead {
    * does not search for it.
    */
   installedExecutables: Readonly<Record<string, readonly string[]>>;
+  /** The families enabled on this device whose account works only for this person, such as a subscription. */
+  ownerOnlyFamilies: readonly string[];
   credentialStoreAvailability: CredentialStoreAvailability;
   lastSelectedThreadId: ChatThreadId | null;
 }

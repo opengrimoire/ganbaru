@@ -5,6 +5,7 @@
 //! and every surface has it.
 
 use crate::ProviderDriver;
+use crate::account_use::AccountRule;
 use crate::agent_preferences::agent_preferences;
 use crate::cli_changelog::Changelog;
 use crate::cli_install::Installer;
@@ -50,6 +51,8 @@ pub(crate) struct ProviderFamily {
     /// Whether work may start while the person does not prompt it: from a scheduled message or a
     /// delegation. A family is `false` when its vendor's terms do not clearly allow that.
     pub unattended_starts: bool,
+    /// How a configuration shows that it runs on an API key that may serve other people.
+    pub account_rule: AccountRule,
     /// The ids under which the public ACP registry lists agents of this family, which the picker
     /// of other ACP agents leads here.
     pub acp_registry_ids: &'static [&'static str],

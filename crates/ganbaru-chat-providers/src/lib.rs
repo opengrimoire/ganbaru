@@ -9,6 +9,7 @@ pub mod executable_search;
 mod probe_directory;
 pub mod process;
 
+pub mod account_use;
 mod acp;
 pub mod acp_registry;
 pub mod agent_preferences;

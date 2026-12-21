@@ -1254,7 +1254,7 @@ describe("Chat read and error contracts", () => {
       effective: { access: "read", source: "project" },
       agents: [
         { agentId: "participant:codex", requested: "read", effective: "read", downgradeReason: null, installed: true, ownOffered: true },
-        { agentId: "participant:cursor", requested: "ask", effective: "read", downgradeReason: "cannot_ask_before_commands", installed: true, ownOffered: false },
+        { agentId: "participant:grok", requested: "ask", effective: "read", downgradeReason: "cannot_ask_before_commands", installed: true, ownOffered: false },
         { agentId: "participant:claude", requested: "ask", effective: null, downgradeReason: null, installed: false, ownOffered: false },
       ],
       pushApprovals: [],

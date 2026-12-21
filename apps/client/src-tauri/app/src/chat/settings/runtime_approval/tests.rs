@@ -195,13 +195,13 @@ fn dialog_lists_bounded_items_and_summarizes_the_rest() {
         shared_program_label: "Other accounts can change this program.".to_string(),
     };
     validate_runtime_prompt(&prompt).unwrap();
-    let message = runtime_dialog_message(&prompt, "Cursor\nlabel", &items);
+    let message = runtime_dialog_message(&prompt, "Grok\nlabel", &items);
     assert_eq!(
         message.matches('\u{2022}').count(),
         MAX_RUNTIME_REVIEW_DIALOG_ITEMS
     );
     assert!(message.ends_with("3 more"));
-    assert!(message.contains("Cursorlabel"));
+    assert!(message.contains("Groklabel"));
 }
 
 #[test]

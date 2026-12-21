@@ -110,6 +110,15 @@ fn a_conversation_holds_only_the_host_tools_every_run_is_offered() {
 }
 
 #[test]
+fn the_boundary_of_a_conversation_follows_the_configured_arguments() {
+    let mut configuration = conversation(&["chat_report"], &[]);
+    configuration.launch_arguments = vec!["--disable-shell=false".to_string()];
+    let arguments = meta_launch_arguments(&configuration, false).unwrap();
+    assert_eq!(arguments[..2], ["acp", "--disable-shell=false"]);
+    assert!(arguments[2..].contains(&"--disable-shell".to_string()));
+}
+
+#[test]
 fn a_key_of_the_environment_is_not_used_unless_the_configuration_names_it() {
     let account = configuration(&[]);
     assert_eq!(

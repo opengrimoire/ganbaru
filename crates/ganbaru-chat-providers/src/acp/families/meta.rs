@@ -199,12 +199,13 @@ fn meta_launch_arguments(
     let family = &META_PROFILE.family;
     RESERVED_ARGUMENTS.check(family, &configuration.launch_arguments)?;
     let mut arguments = vec!["acp".to_string()];
+    // The boundary of a conversation comes last, so that no configured argument undoes it.
+    arguments.extend(configuration.launch_arguments.iter().cloned());
     match organizational_conversation(family.display_name, configuration.internal_mcp.as_ref())? {
         Some(server) => arguments.extend(conversation_arguments(server)?),
         None if trusted => arguments.push("--trust-workspace".to_string()),
         None => {}
     }
-    arguments.extend(configuration.launch_arguments.iter().cloned());
     Ok(arguments)
 }
 

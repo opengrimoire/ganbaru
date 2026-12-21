@@ -273,15 +273,30 @@ async fn handle_xai_question(
             CanonicalEvent::UserInputRequested(parsed.request),
         )?
     };
-    resources.sink.emit(event).await?;
+    // The request is pending before anyone can see it, so a fast answer always finds it.
     insert_pending(
         &resources.pending,
-        parsed.provider_request_id,
+        parsed.provider_request_id.clone(),
         PendingAcpRequest {
             rpc_id,
             kind: PendingAcpRequestKind::UserInput { questions },
         },
-    )
+    )?;
+    emit_or_forget(resources, event, &parsed.provider_request_id).await
+}
+
+/// Emits the event that opens the pending request `request_id`, and forgets the request when the
+/// event cannot be delivered.
+async fn emit_or_forget(
+    resources: &AcpRouterResources,
+    event: CanonicalRuntimeEvent,
+    request_id: &ProviderRequestId,
+) -> ChatResult<()> {
+    let emitted = resources.sink.emit(event).await;
+    if emitted.is_err() {
+        let _ = take_pending(&resources.pending, request_id);
+    }
+    emitted
 }
 
 async fn handle_permission(
@@ -339,8 +354,22 @@ async fn handle_permission(
             CanonicalEvent::RequestOpened(parsed.request.clone()),
         )?
     };
+    let Some(option) = auto_permission_option(&parsed, safety_mode).cloned() else {
+        // The request is pending before anyone can see it, so a fast answer always finds it.
+        insert_pending(
+            &resources.pending,
+            parsed.provider_request_id.clone(),
+            PendingAcpRequest {
+                rpc_id,
+                kind: PendingAcpRequestKind::Approval {
+                    options: parsed.options,
+                },
+            },
+        )?;
+        return emit_or_forget(resources, opened, &parsed.provider_request_id).await;
+    };
     resources.sink.emit(opened).await?;
-    if let Some(option) = auto_permission_option(&parsed, safety_mode) {
+    {
         let decision = ApprovalDecision {
             kind: if option.kind == "allow_always" {
                 ApprovalDecisionKind::AllowSession
@@ -374,18 +403,8 @@ async fn handle_permission(
             )?
         };
         resources.sink.emit(resolved).await?;
-        return Ok(());
     }
-    insert_pending(
-        &resources.pending,
-        parsed.provider_request_id,
-        PendingAcpRequest {
-            rpc_id,
-            kind: PendingAcpRequestKind::Approval {
-                options: parsed.options,
-            },
-        },
-    )
+    Ok(())
 }
 
 pub fn take_pending(

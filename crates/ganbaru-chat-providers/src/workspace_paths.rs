@@ -8,12 +8,11 @@ use std::path::{Component, Path};
 /// approved without asking.
 pub(crate) fn path_is_in_workspace(value: &str, workspace: &Path) -> bool {
     let path = Path::new(value);
-    if path.components().any(|component| {
-        matches!(
-            component,
-            Component::ParentDir | Component::Prefix(_) | Component::RootDir
-        )
-    }) && !path.is_absolute()
+    // A `..` is refused in absolute paths too: the walk below stops at the first part that
+    // exists, and a program that resolves the rest by text would leave the workspace.
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
     {
         return false;
     }
@@ -69,6 +68,10 @@ mod tests {
         assert!(path_is_in_workspace("note.txt", &workspace));
         assert!(path_is_in_workspace("new/folder/file.txt", &workspace));
         assert!(!path_is_in_workspace("../note.txt", &workspace));
+        let escape = format!("{}/missing/../../../outside.txt", workspace.display());
+        assert!(!path_is_in_workspace(&escape, &workspace));
+        let inside = format!("{}/new/file.txt", workspace.display());
+        assert!(path_is_in_workspace(&inside, &workspace));
         assert!(!path_is_in_workspace(".git/config", &workspace));
     }
 

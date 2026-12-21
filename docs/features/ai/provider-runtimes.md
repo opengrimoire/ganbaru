@@ -138,6 +138,8 @@ A Claude request stays rate limited until every limit type that rejected it rese
 
 Google, Grok, GitHub, Kiro, Meta, and any other agent that speaks the Agent Client Protocol (ACP v1) run on one ACP runtime. The named families keep their own discovery, credentials, model handling, and diagnostics. A generic ACP agent instance names its own executable.
 
+Real turns with a signed-in Grok CLI 2.0 confirmed Grok's messages, host tools, and deny rules. The sections below say what is confirmed for the other families, and [Chat providers](../../testing/chat-providers.md) lists the manual pass.
+
 An ACP agent in a channel holds conversations only, because no ACP agent proves a folder boundary ([Chat security](../../data/security/chat.md#conversation-only-agents)). Direct threads are not affected.
 
 - Capabilities such as native resume and image input come from the agent's own declaration.

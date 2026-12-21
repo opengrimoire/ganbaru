@@ -8,6 +8,7 @@ This document is the command and gate reference for validation. Validation cover
 - [Device sync](device-sync.md): physical desktop and Android enrollment, snapshot bootstrap, and replication acceptance and result record.
 - [Collaboration](collaboration.md): two-person sharing acceptance on desktops, the phone, and a relay mailbox, with result columns per network.
 - [Chat provider trust](chat-provider-trust.md): project provider configuration in trusted and untrusted folders, with marker hooks.
+- [Chat providers](chat-providers.md): sign-in, first message, approval, stop, resume, and update per provider.
 - [Calendar recurrence](calendar-recurrence.md): recurrence edit, protection, deletion, and Undo matrices.
 - [Notes editor](notes-editor.md): editor, database, transfer, clipboard, and recovery acceptance.
 - [Project dependency cascades](project-dependency-cascades.md): dependency date review, apply, retry, and Gantt acceptance.

@@ -4,7 +4,8 @@
   import MessageSquare from "@lucide/svelte/icons/message-square";
   import Settings from "@lucide/svelte/icons/settings";
   import Unplug from "@lucide/svelte/icons/unplug";
-  import type { ProviderInstanceId, ProviderProbeResult } from "$lib/chat/contracts";
+  import { KNOWN_PROVIDER_FAMILIES, type ProviderInstanceId, type ProviderProbeResult } from "$lib/chat/contracts";
+  import { integrationCompany } from "$lib/chat/composer/model-company";
   import { resolveChatFirstUseState, type ChatFirstUseState } from "$lib/chat/shell-model";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { chatErrorMessage, providerProbeMessage } from "$lib/chat/error-presentation";
@@ -17,6 +18,8 @@
   import Notice from "$lib/components/ui/Notice.svelte";
   import ProjectCreatePrompt from "$lib/components/projects/ProjectCreatePrompt.svelte";
 
+  /** The companies a person can set up by name. Any other ACP agent has no company to show. */
+  const companyNames = KNOWN_PROVIDER_FAMILIES.filter((family) => family !== "acp").map((family) => integrationCompany(family).name);
   const { t } = getLocalization();
   const chat = useChat();
   const navigation = getNavigation();
@@ -83,7 +86,7 @@
     {#if visibleOperationError}<Notice class="mb-3 text-sm" message={visibleOperationError} />{/if}
     {#if firstUse.kind !== "no_thread" && firstUse.kind !== "provider_unavailable"}<div class="mb-4 flex size-12 items-center justify-center rounded-2xl border border-border bg-card"><MessageSquare size={22} /></div>{/if}
     {#if firstUse.kind === "no_provider"}
-      <h2 class="text-lg font-semibold">{t("chat.firstUse.noProviderTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProviderDescription")}</p><div class="mt-5 flex flex-wrap justify-center gap-2"><button type="button" class="chat-primary-button" onclick={() => settings.open("agents", { agentsSubsection: "providers" })}><Settings size={15} />{t("chat.firstUse.setUpProvider")}</button></div><div class="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground"><span>Anthropic</span><span>OpenAI</span><span>xAI</span><span>Cursor</span><span>OpenCode</span></div>
+      <h2 class="text-lg font-semibold">{t("chat.firstUse.noProviderTitle")}</h2><p class="mt-2 max-w-lg text-sm text-muted-foreground">{t("chat.firstUse.noProviderDescription")}</p><div class="mt-5 flex flex-wrap justify-center gap-2"><button type="button" class="chat-primary-button" onclick={() => settings.open("agents", { agentsSubsection: "providers" })}><Settings size={15} />{t("chat.firstUse.setUpProvider")}</button></div><div class="mt-5 flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">{#each companyNames as name (name)}<span>{name}</span>{/each}</div>
     {:else if firstUse.kind === "no_project" && projects.loaded && projects.projects.length === 0}
       <ProjectCreatePrompt mobileLayout={BUILD_PLATFORM_PROFILE.shell === "mobile"} />
     {:else if firstUse.kind === "no_project"}

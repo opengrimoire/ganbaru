@@ -42,7 +42,7 @@ mod workspace_paths;
 
 pub use cli_install::{InstallRoots, installer_executable_directories};
 pub use driver::*;
-pub use family::{allows_unattended_starts, executable_aliases};
+pub use family::executable_aliases;
 pub use ganbaru_chat_contracts::models::ProviderAuthoritySupport;
 pub use home_identity::provider_home_identity;
 pub use host_path::{host_variable, search_path};

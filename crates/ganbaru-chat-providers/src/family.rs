@@ -48,9 +48,6 @@ pub(crate) struct ProviderFamily {
     /// Whether discovery configures an installed CLI by itself. A `false` family is shown as
     /// installed, and the person sets it up.
     pub automatic_setup: bool,
-    /// Whether work may start while the person does not prompt it: from a scheduled message or a
-    /// delegation. A family is `false` when its vendor's terms do not clearly allow that.
-    pub unattended_starts: bool,
     /// How a configuration shows that it runs on an API key that may serve other people.
     pub account_rule: AccountRule,
     /// The ids under which the public ACP registry lists agents of this family, which the picker
@@ -144,12 +141,6 @@ pub(crate) fn provider_family(family_id: &str) -> Option<&'static ProviderFamily
 /// program found there passes the family's probe.
 pub fn executable_aliases(family_id: &str) -> &'static [&'static str] {
     provider_family(family_id).map_or(&[], |family| family.executable_aliases)
-}
-
-/// Whether a scheduled message or a delegation may start work of `family_id`. A family this build
-/// does not know may not.
-pub fn allows_unattended_starts(family_id: &str) -> bool {
-    provider_family(family_id).is_some_and(|family| family.unattended_starts)
 }
 
 /// The family that runs the agent the public ACP registry lists as `agent_id`, when it has one.

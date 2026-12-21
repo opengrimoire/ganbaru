@@ -73,7 +73,6 @@ pub static GITHUB_PROFILE: AcpProfile = AcpProfile {
             folder: &[".copilot"],
         }),
         automatic_setup: false,
-        unattended_starts: true,
         account_rule: AccountRule::OwnerOnly,
         acp_registry_ids: &["github-copilot-cli"],
         runtime_allowlist: RuntimeAllowlist {

@@ -56,7 +56,6 @@ pub static PI_FAMILY: ProviderFamily = ProviderFamily {
         folder: &[".pi", "agent"],
     }),
     automatic_setup: false,
-    unattended_starts: true,
     account_rule: AccountRule::ModelVendor {
         vendors: &[
             ModelVendorKey {

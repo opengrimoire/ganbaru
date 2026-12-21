@@ -58,12 +58,6 @@ fn the_launch_states_the_trust_of_the_folder() {
 }
 
 #[test]
-fn nothing_starts_kiro_without_the_person() {
-    assert!(!crate::family::allows_unattended_starts("kiro"));
-    assert!(crate::family::allows_unattended_starts("github"));
-}
-
-#[test]
 fn a_key_and_another_home_keep_their_own_sessions() {
     let group = |configuration: &ProviderInstanceConfig| {
         kiro_continuation_group(configuration, &AcpProviderSettings::default(), None).unwrap()

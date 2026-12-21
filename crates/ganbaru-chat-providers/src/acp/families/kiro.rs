@@ -74,8 +74,6 @@ pub static KIRO_PROFILE: AcpProfile = AcpProfile {
             folder: &[".kiro"],
         }),
         automatic_setup: false,
-        // Kiro's terms do not permit third-party automation harnesses.
-        unattended_starts: false,
         account_rule: AccountRule::OwnerOnly,
         acp_registry_ids: &["kiro"],
         runtime_allowlist: RuntimeAllowlist {

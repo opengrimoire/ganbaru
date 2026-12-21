@@ -7,6 +7,7 @@ pub mod models;
 pub mod protected_paths;
 pub mod provider_names;
 pub mod secret_names;
+pub mod unattended_starts;
 pub mod web_fetch;
 
 #[cfg(test)]

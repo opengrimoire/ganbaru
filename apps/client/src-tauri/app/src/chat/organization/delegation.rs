@@ -28,7 +28,7 @@ use ganbaru_chat::ids::{
 };
 use ganbaru_chat::repository::state_writes::narrowed_sources_sql;
 use ganbaru_chat_contracts::models::*;
-use ganbaru_chat_providers::allows_unattended_starts;
+use ganbaru_chat_contracts::unattended_starts::allows_unattended_starts;
 use serde_json::{Value, json};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::collections::BTreeMap;

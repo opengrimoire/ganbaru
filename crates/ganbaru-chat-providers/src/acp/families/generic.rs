@@ -32,7 +32,6 @@ pub static GENERIC_PROFILE: AcpProfile = AcpProfile {
         changelog: None,
         default_home: None,
         automatic_setup: false,
-        unattended_starts: true,
         account_rule: AccountRule::Unknown,
         acp_registry_ids: &[],
         runtime_allowlist: RuntimeAllowlist::EMPTY,

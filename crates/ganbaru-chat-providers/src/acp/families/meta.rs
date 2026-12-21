@@ -60,7 +60,6 @@ pub static META_PROFILE: AcpProfile = AcpProfile {
         // Only the XDG folders of the environment move its files.
         default_home: None,
         automatic_setup: false,
-        unattended_starts: true,
         account_rule: AccountRule::ConfiguredKey {
             keys: &[META_API_KEY.variables],
             overrides: &[],

@@ -55,7 +55,6 @@ pub static CLAUDE_FAMILY: ProviderFamily = ProviderFamily {
         folder: &[".claude"],
     }),
     automatic_setup: true,
-    unattended_starts: true,
     account_rule: AccountRule::ConfiguredKey {
         keys: &[&[API_KEY_VARIABLE]],
         overrides: &[

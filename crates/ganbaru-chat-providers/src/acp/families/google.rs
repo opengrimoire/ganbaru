@@ -74,7 +74,6 @@ pub static GOOGLE_PROFILE: AcpProfile = AcpProfile {
         // No setting of the CLI moves its home.
         default_home: None,
         automatic_setup: true,
-        unattended_starts: true,
         account_rule: AccountRule::ConfiguredKey {
             keys: &[GEMINI_API_KEY.variables, GOOGLE_CLOUD.variables],
             overrides: &[],

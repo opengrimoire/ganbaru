@@ -55,7 +55,6 @@ pub static CODEX_FAMILY: ProviderFamily = ProviderFamily {
         folder: &[".codex"],
     }),
     automatic_setup: true,
-    unattended_starts: true,
     account_rule: AccountRule::ReportedAccount,
     acp_registry_ids: &["codex-acp"],
     runtime_allowlist: RuntimeAllowlist {

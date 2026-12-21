@@ -60,7 +60,6 @@ pub static OPENCODE_FAMILY: ProviderFamily = ProviderFamily {
         folder: &[".config", "opencode"],
     }),
     automatic_setup: true,
-    unattended_starts: true,
     account_rule: AccountRule::ModelVendor {
         vendors: &[
             ModelVendorKey {

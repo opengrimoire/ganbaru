@@ -117,7 +117,6 @@ pub static GROK_PROFILE: AcpProfile = AcpProfile {
             folder: &[".grok"],
         }),
         automatic_setup: true,
-        unattended_starts: true,
         account_rule: AccountRule::ConfiguredKey {
             keys: &[GROK_API_KEY.variables],
             overrides: &[],

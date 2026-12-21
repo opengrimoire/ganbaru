@@ -34,7 +34,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use ganbaru_chat::coordination::contracts::*;
 use ganbaru_chat::scheduling::{QuietPeriodState, RecurrenceSpec, validate_recurrence};
 use ganbaru_chat_contracts::models::*;
-use ganbaru_chat_providers::allows_unattended_starts;
+use ganbaru_chat_contracts::unattended_starts::allows_unattended_starts;
 use ganbaru_sync::domains::chat::{
     MAX_SCHEDULED_CONTENT_BYTES, MAX_SCHEDULED_REFERENCES, MAX_SCHEDULED_REQUEST_BYTES,
 };

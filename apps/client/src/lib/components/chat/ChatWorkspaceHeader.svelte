@@ -478,7 +478,14 @@
   {/if}
   {#if visibleActionError}<Notice class="header-action-error max-w-48 text-[0.666667rem]" message={visibleActionError} />{/if}
   <div class={cn("flex shrink-0 items-center", mobilePresentation ? "gap-0" : "gap-1")}>
-    <!-- Share leads the row as it does in the project views, so avatars that arrive later move no other button. -->
+    {#if selectedChannel}
+      <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
+        <span class="chat-members-icon" aria-hidden="true">
+          <UserRound size={membersIconSize} strokeWidth={1.5} />
+          <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
+        </span>
+      </button>
+    {/if}
     {#if selectedChannel && chat.replyThreadTabId === null}
       <ShareEntry
         scope={{ kind: "chat_channel", rootKey: selectedChannel.id }}
@@ -489,14 +496,6 @@
       />
     {/if}
     {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
-    {#if selectedChannel}
-      <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
-        <span class="chat-members-icon" aria-hidden="true">
-          <UserRound size={membersIconSize} strokeWidth={1.5} />
-          <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
-        </span>
-      </button>
-    {/if}
     {#if selectedFolder?.currentBranch}<span class="chat-branch" title={t("chat.header.branch", selectedFolder.currentBranch)}><GitBranch size={13} /><span>{selectedFolder.currentBranch}</span></span>{/if}
     {#if trailingActions}{@render trailingActions()}{/if}
   </div>

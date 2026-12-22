@@ -30,6 +30,10 @@ export const contacts = {
     profileIncomplete: "Add a display name in Profile to create your contact code",
     identityPending: "Your contact code is created on the computer your devices sync through. Open Contacts there, then try again",
     loadFailed: "Your contact code could not be loaded",
+    steps: {
+      install: "The other person installs Ganbaru",
+      goTo: "They go to",
+    },
     verificationLabel: "Verification code",
   },
   notifications: {
@@ -83,8 +87,6 @@ export const contacts = {
   addContact: {
     title: "Add contact",
     yourCode: "Your code",
-    showQr: "Show QR code",
-    hideQr: "Hide QR code",
     codeLabel: "Their code",
     codePlaceholder: "Contact or invitation code",
     invitationOnComputer: "Use this invitation code on a computer",

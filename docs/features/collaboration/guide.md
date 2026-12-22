@@ -19,7 +19,7 @@ Each shared item lives on one of the sharer's computers, called its anchor. Othe
 
 ## Add a contact
 
-1. Open Settings > Contacts and choose **Show code**. Copy the code, or let them scan the QR code.
+1. Open Settings > Contacts and choose **Show code**. Let them scan the QR code, or switch to **paste** and copy the code for them.
 2. Send it to the other person any way you like. They paste it in their own **Add contact** dialog.
 3. You see their request under **Waiting for you** in Settings > Contacts. Compare the verification code with them out loud or in a message you trust, then choose **Accept**.
 

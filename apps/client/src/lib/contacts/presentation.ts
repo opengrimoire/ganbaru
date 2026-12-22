@@ -1,4 +1,4 @@
-import type { ContactsErrorCode } from "$lib/api/contacts";
+import type { ContactCardData, ContactsError, ContactsErrorCode, LocalIdentity } from "$lib/api/contacts";
 import type { Translate } from "$lib/i18n/translator.svelte";
 
 export type ContactsMutationErrorKey = "revisionConflict" | "identityPending" | "failed";
@@ -61,4 +61,19 @@ export function describeCardError(t: Translate, code: ContactsErrorCode): string
     default:
       return t("contacts.card.loadFailed");
   }
+}
+
+/** What the contacts store knows about this person's own contact code. */
+interface OwnCodeState {
+  readonly card: Pick<ContactCardData, "endpointHint" | "hasMailbox"> | null;
+  readonly cardError: Pick<ContactsError, "code"> | null;
+  readonly identity: Pick<LocalIdentity, "privateKeyAvailable"> | null;
+}
+
+/** Why this person's own contact code is missing or why nobody can use it yet, or null when it works. */
+export function ownCodeProblem(t: Translate, { card, cardError, identity }: OwnCodeState): string | null {
+  if (cardError) return describeCardError(t, cardError.code);
+  if (identity && !identity.privateKeyAvailable) return t("contacts.card.keyPending");
+  if (card && card.endpointHint === "" && !card.hasMailbox) return t("contacts.card.unreachable");
+  return null;
 }

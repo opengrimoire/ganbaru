@@ -85,8 +85,8 @@ describe("ContactsSection", () => {
     await settle();
   }
 
-  function button(label: string): HTMLButtonElement {
-    const found = [...target.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === label);
+  function button(label: string, root: ParentNode = target): HTMLButtonElement {
+    const found = [...root.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === label);
     if (!found) throw new Error(`the ${label} button is missing`);
     return found;
   }
@@ -116,7 +116,7 @@ describe("ContactsSection", () => {
     button("Show code").click();
     flushSync();
     expect(stores.contacts.loadCard).toHaveBeenCalledTimes(2);
-    expect(target.querySelector("[role=dialog] input")).not.toBeNull();
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Your code");
   });
 
   it("replaces the person's code from its dialog and says what happened to the old one", async () => {
@@ -124,10 +124,12 @@ describe("ContactsSection", () => {
     await mountPage();
     button("Show code").click();
     flushSync();
-    button("Regenerate").click();
+    expect(document.querySelector("[role=dialog] svg[role=img]")).not.toBeNull();
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("1234");
+    button("Regenerate", document).click();
     await settle();
     expect(stores.contacts.regenerateCard).toHaveBeenCalledTimes(1);
-    expect(target.querySelector("[role=dialog]")?.textContent).toContain("The old code no longer works for new requests");
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("The old code no longer works for new requests");
   });
 
   it("shows nothing until everything it lists was read, then all of it together", async () => {

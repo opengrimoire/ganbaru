@@ -207,13 +207,9 @@ describe("AddContactDialog", () => {
     expect(document.body.textContent).not.toContain("The camera could not be started");
   });
 
-  it("shows this person's own code and verification code, with the QR code on demand", () => {
+  it("shows this person's own code and verification code", () => {
     expect(document.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("GANB-mine");
     expect(document.body.textContent).toContain("9876");
-    expect(document.querySelector("svg[role=img]")).toBeNull();
-    noticeButton("Show QR code")?.click();
-    flushSync();
-    expect(document.querySelector("svg[role=img]")).not.toBeNull();
   });
 
   it("redeems an invitation code pasted in the same field and shows the code to compare", async () => {

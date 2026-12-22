@@ -15,12 +15,10 @@
   import ShortcutDescription from "./ShortcutDescription.svelte";
   import {
     measureNaturalWidth,
-    pickSelectPopoverGeometry,
     type SelectPopoverGeometry,
     type SelectPopoverHorizontalAlign,
-    type SelectPopoverRect,
   } from "$lib/utils/select-popover-position";
-  import { safeViewportRect } from "$lib/utils/keep-in-viewport";
+  import { placeSelectPopover } from "$lib/utils/select-popover-placement";
 
   interface Option {
     value: string;
@@ -149,44 +147,14 @@
     : options.filter((option) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const current = $derived(options.find((o) => o.value === value));
 
-  function toRect(rect: DOMRect): SelectPopoverRect {
-    return {
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      left: rect.left,
-      width: rect.width,
-      height: rect.height,
-    };
-  }
-
-  function getBoundaryRect(): SelectPopoverRect {
-    const viewportRect = safeViewportRect();
-    if (!triggerEl) return viewportRect;
-    const boundaryEl = popoverBoundaryElement
-      ?? triggerEl.closest<HTMLElement>("[data-settings-content]")
-      ?? triggerEl.closest<HTMLElement>("[data-settings-modal-panel]");
-    if (!boundaryEl) return viewportRect;
-    const boundary = boundaryEl.getBoundingClientRect();
-    const top = Math.max(viewportRect.top, boundary.top);
-    const right = Math.min(viewportRect.right, boundary.right);
-    const bottom = Math.min(viewportRect.bottom, boundary.bottom);
-    const left = Math.max(viewportRect.left, boundary.left);
-    return {
-      top,
-      right,
-      bottom,
-      left,
-      width: Math.max(0, right - left),
-      height: Math.max(0, bottom - top),
-    };
-  }
-
   function computePosition() {
     if (!triggerEl) return;
-    popoverGeometry = pickSelectPopoverGeometry({
-      triggerRect: toRect(triggerEl.getBoundingClientRect()),
-      boundaryRect: getBoundaryRect(),
+    popoverGeometry = placeSelectPopover({
+      trigger: triggerEl,
+      popover: popoverEl,
+      boundary: popoverBoundaryElement
+        ?? triggerEl.closest<HTMLElement>("[data-settings-content]")
+        ?? triggerEl.closest<HTMLElement>("[data-settings-modal-panel]"),
       contentHeight: popoverEl ? popoverEl.offsetHeight - (scrollEl?.clientHeight ?? 0) + (scrollEl?.scrollHeight ?? 0) : ESTIMATED_DROPDOWN_HEIGHT,
       contentWidth: popoverEl ? measureNaturalWidth(popoverEl) : undefined,
       horizontalAlign: popoverAlign,
@@ -284,7 +252,7 @@
   $effect(() => {
     if (!open) return;
     visibleOptions;
-    // The room around the trigger changes on every frame of the soft keyboard's slide.
+    // The trigger can move on every frame of the soft keyboard's slide.
     viewport.visibleBottom;
     void tick().then(() => { if (open) computePosition(); });
   });

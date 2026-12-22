@@ -50,7 +50,7 @@ async function refresh() {
   const request = latestRequest;
   const response = await requestPopupState();
   if (request !== latestRequest) return;
-  view = popupView(response, view, Date.now());
+  view = popupView(response, view);
   render(view);
   refreshTimer = setTimeout(refresh, nextRefreshDelay(view));
 }

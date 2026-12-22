@@ -17,12 +17,6 @@
 const PHASES = ["focus", "short_break", "long_break"];
 
 /**
- * Two answers about one running phase can place its end up to a second apart, because the app
- * publishes whole seconds. A smaller difference than this keeps the countdown steady.
- */
-const DEADLINE_TOLERANCE_MS = 1500;
-
-/**
  * @param {unknown} value
  * @returns {value is Record<string, unknown>}
  */
@@ -43,37 +37,35 @@ function amount(value) {
  *
  * @param {unknown} response Answer to `get_popup_state`, or null when the host did not answer.
  * @param {PopupView | null} previous View on screen.
- * @param {number} nowMs Time the answer arrived.
  * @returns {PopupView}
  */
-export function popupView(response, previous, nowMs) {
+export function popupView(response, previous) {
   const state = isRecord(response) ? response.popupState : null;
   if (!isRecord(state)) return { kind: "disconnected" };
   if (state.app === "closed") return { kind: "closed" };
   const previousSession = previous?.kind === "open" ? previous.session : null;
-  return { kind: "open", session: sessionView(state, previousSession, nowMs) };
+  return { kind: "open", session: sessionView(state, previousSession) };
 }
 
 /**
  * @param {Record<string, unknown>} state
  * @param {SessionView | null} previous
- * @param {number} nowMs
  * @returns {SessionView}
  */
-function sessionView(state, previous, nowMs) {
+function sessionView(state, previous) {
   // The app has not published what follows the phase that just ended.
   if (state.app === "changing" && previous) return previous;
   const session = state.session;
   if (!isRecord(session) || !PHASES.includes(session.phase)) return { kind: "idle" };
+  const { clock } = session;
+  if (!isRecord(clock)) return { kind: "idle" };
   const phase = /** @type {Phase} */ (session.phase);
-  const remainingMs = amount(session.remainingMs);
   const totalMs = amount(session.totalMs);
-  if (session.paused === true) return { kind: "paused", phase, remainingMs, totalMs };
-  const endsAtMs = nowMs + remainingMs;
-  const steady = previous?.kind === "running"
-    && previous.phase === phase
-    && Math.abs(previous.endsAtMs - endsAtMs) < DEADLINE_TOLERANCE_MS;
-  return { kind: "running", phase, endsAtMs: steady ? previous.endsAtMs : endsAtMs, totalMs };
+  if (clock.status === "paused") {
+    return { kind: "paused", phase, remainingMs: amount(clock.remainingMs), totalMs };
+  }
+  // The app fixes the end of a running phase, and the host and the browser share its clock.
+  return { kind: "running", phase, endsAtMs: amount(clock.endsAtMs), totalMs };
 }
 
 /**

@@ -1,7 +1,7 @@
 //! What the extension popup shows: the app and its session.
 
 use chrono::{DateTime, Utc};
-use ganbaru_distractions_authority::BlockingPhase;
+use ganbaru_distractions_authority::{BlockingPhase, PhaseClock};
 use serde::Serialize;
 
 use crate::snapshot::{InactiveReason, StateSnapshot, accepted_runtime_at};
@@ -20,14 +20,13 @@ pub(super) enum AppState {
     Session,
 }
 
-/// The current phase with the time it has left.
+/// The current phase and its clock, passed on exactly as the app published them so every answer
+/// about one phase agrees.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SessionState {
     pub(super) phase: BlockingPhase,
-    pub(super) paused: bool,
-    /// Time left at the moment of the response.
-    pub(super) remaining_ms: i64,
+    pub(super) clock: PhaseClock,
     /// Full length of the phase, or 0 when it is unknown.
     pub(super) total_ms: i64,
 }
@@ -44,13 +43,8 @@ pub(super) fn popup_state_at(snapshot: &StateSnapshot, checked_at: DateTime<Utc>
     let status = accepted_runtime_at(snapshot.runtime.as_ref(), checked_at);
     let session = status.active_phase().map(|active| SessionState {
         phase: active.phase,
-        paused: active.is_paused(),
-        remaining_ms: if active.is_paused() {
-            active.remaining_seconds.saturating_mul(1000)
-        } else {
-            running_remaining_ms(snapshot, active.remaining_seconds, checked_at)
-        },
-        total_ms: active.total_seconds.max(0).saturating_mul(1000),
+        clock: active.clock,
+        total_ms: active.total_ms.max(0),
     });
     let app = match status.reason {
         None if session.is_some() => AppState::Session,
@@ -70,23 +64,4 @@ pub(super) fn popup_state_at(snapshot: &StateSnapshot, checked_at: DateTime<Utc>
         Some(_) => AppState::Closed,
     };
     PopupState { app, session }
-}
-
-/// Time left in a running phase, aged by the time since the app wrote the file.
-fn running_remaining_ms(
-    snapshot: &StateSnapshot,
-    remaining_seconds: i64,
-    checked_at: DateTime<Utc>,
-) -> i64 {
-    let age_ms = snapshot
-        .runtime
-        .as_ref()
-        .and_then(|runtime| DateTime::parse_from_rfc3339(&runtime.updated_at).ok())
-        .map_or(0, |updated_at| {
-            checked_at.timestamp_millis() - updated_at.timestamp_millis()
-        });
-    remaining_seconds
-        .saturating_mul(1000)
-        .saturating_sub(age_ms)
-        .max(0)
 }

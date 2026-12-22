@@ -251,7 +251,7 @@ fn response_from_snapshot(snapshot: &StateSnapshot, status: &RuntimeStatus) -> N
         active: active.is_some(),
         paused: active.is_some_and(ActivePhase::is_paused),
         pause_reason: active
-            .and_then(|active| active.pause_reason)
+            .and_then(ActivePhase::pause_reason)
             .map(|reason| reason.as_str().to_string()),
         phase: active
             .map_or("inactive", |active| active.phase.as_str())

@@ -86,28 +86,61 @@ impl PauseReason {
     }
 }
 
+/// Time of an accepted phase, as facts that stay true until Focus execution changes. A reader can
+/// count down from them at any moment, however long ago the state was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PhaseClock {
+    /// The phase runs until this epoch millisecond.
+    Running { ends_at_ms: i64 },
+    /// The phase holds its remaining time.
+    Paused {
+        reason: PauseReason,
+        remaining_ms: i64,
+    },
+}
+
+impl PhaseClock {
+    /// Milliseconds left at `now_ms`, never negative.
+    pub fn remaining_ms_at(self, now_ms: i64) -> i64 {
+        match self {
+            Self::Running { ends_at_ms } => ends_at_ms.saturating_sub(now_ms).max(0),
+            Self::Paused { remaining_ms, .. } => remaining_ms.max(0),
+        }
+    }
+}
+
 /// Accepted Focus phase that is running or paused.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivePhase {
     pub phase: BlockingPhase,
-    /// `None` while the phase runs. Required in the file, written as `null` while running.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub pause_reason: Option<PauseReason>,
+    pub clock: PhaseClock,
     pub run_id: String,
     #[serde(deserialize_with = "Option::deserialize")]
     pub occurrence_id: Option<String>,
-    /// Whole seconds left in the phase when the state was written.
-    pub remaining_seconds: i64,
-    /// Whole seconds the phase lasts in full, for progress display only. It can be shorter than the
+    /// Milliseconds the phase lasts in full, for progress display only. It can be shorter than the
     /// remaining time, and 0 means unknown.
-    pub total_seconds: i64,
+    pub total_ms: i64,
 }
 
 impl ActivePhase {
+    /// Why the phase is paused, or `None` while it runs.
+    pub fn pause_reason(&self) -> Option<PauseReason> {
+        match self.clock {
+            PhaseClock::Running { .. } => None,
+            PhaseClock::Paused { reason, .. } => Some(reason),
+        }
+    }
+
     /// Whether the phase is paused for any reason.
     pub fn is_paused(&self) -> bool {
-        self.pause_reason.is_some()
+        self.pause_reason().is_some()
     }
 }
 
@@ -139,7 +172,7 @@ impl RuntimeAuthority {
             return false;
         };
         let lifted = active
-            .pause_reason
+            .pause_reason()
             .is_some_and(PauseReason::lifts_phase_blocking);
         if lifted && settings.pause_during_focus_pause {
             return false;
@@ -150,7 +183,7 @@ impl RuntimeAuthority {
     /// Phase recorded on a block event, or `None` when no phase is active.
     pub fn block_event_phase(&self) -> Option<&'static str> {
         let active = self.active_phase()?;
-        Some(match active.pause_reason {
+        Some(match active.pause_reason() {
             Some(reason) => reason.block_event_phase(),
             None => active.phase.as_str(),
         })
@@ -235,24 +268,25 @@ impl DistractionsRuntimeState {
             if active.run_id.trim().is_empty() {
                 return Err("an active phase requires a run id".into());
             }
-            if active.remaining_seconds < 0 {
-                return Err("remainingSeconds must be non-negative".into());
+            let clock_ms = match active.clock {
+                PhaseClock::Running { ends_at_ms } => ends_at_ms,
+                PhaseClock::Paused { remaining_ms, .. } => remaining_ms,
+            };
+            if clock_ms < 0 {
+                return Err("the phase clock must be non-negative".into());
             }
         }
         Ok(())
     }
 
-    /// Whether the accepted phase validity has ended at `checked_at_ms`, given the parsed
-    /// `updatedAt` instant. A running phase also ends once its remaining time elapses; a paused
-    /// phase keeps its remaining time.
-    pub fn validity_expired(&self, updated_at_ms: i64, checked_at_ms: i64) -> bool {
+    /// Whether the accepted phase validity has ended at `checked_at_ms`. A running phase also ends
+    /// at its end instant; a paused phase keeps its remaining time.
+    pub fn validity_expired(&self, checked_at_ms: i64) -> bool {
         if checked_at_ms >= self.valid_until_ms {
             return true;
         }
         self.authority.active_phase().is_some_and(|active| {
-            !active.is_paused()
-                && checked_at_ms
-                    >= updated_at_ms.saturating_add(active.remaining_seconds.saturating_mul(1000))
+            matches!(active.clock, PhaseClock::Running { ends_at_ms } if checked_at_ms >= ends_at_ms)
         })
     }
 }

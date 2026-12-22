@@ -8,7 +8,7 @@ use super::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use ganbaru_distractions_authority::{
     ActivePhase, BlockingPhase, DistractionsRuntimeState, PauseReason, PhaseBlockingSettings,
-    RuntimeAuthority,
+    PhaseClock, RuntimeAuthority,
 };
 use sqlx::Row;
 
@@ -30,14 +30,27 @@ fn config() -> DistractionsConfig {
     }
 }
 
+/// Epoch milliseconds of an RFC 3339 instant.
+fn epoch_ms(instant: &str) -> i64 {
+    instant.parse::<DateTime<Utc>>().unwrap().timestamp_millis()
+}
+
+/// A phase with a minute left, counted from now while it runs.
 fn active_authority(phase: BlockingPhase, pause_reason: Option<PauseReason>) -> RuntimeAuthority {
     RuntimeAuthority::Active(ActivePhase {
         phase,
-        pause_reason,
+        clock: match pause_reason {
+            None => PhaseClock::Running {
+                ends_at_ms: super::now_utc().timestamp_millis() + 60_000,
+            },
+            Some(reason) => PhaseClock::Paused {
+                reason,
+                remaining_ms: 60_000,
+            },
+        },
         run_id: "run-1".to_string(),
         occurrence_id: None,
-        remaining_seconds: 60,
-        total_seconds: 1500,
+        total_ms: 1_500_000,
     })
 }
 
@@ -65,8 +78,16 @@ fn runtime_for_phase_updated_at(
     pause_reason: Option<PauseReason>,
     updated_at: String,
 ) -> DistractionsRuntimeState {
+    let mut authority = active_authority(phase, pause_reason);
+    if let RuntimeAuthority::Active(ActivePhase {
+        clock: PhaseClock::Running { ends_at_ms },
+        ..
+    }) = &mut authority
+    {
+        *ends_at_ms = epoch_ms(&updated_at) + 60_000;
+    }
     DistractionsRuntimeState {
-        authority: active_authority(phase, pause_reason),
+        authority,
         updated_at,
         valid_until_ms: i64::MAX,
     }
@@ -210,11 +231,10 @@ fn runtime_state_files_fail_closed_unless_well_formed() {
         "authority": {
             "status": "active",
             "phase": "focus",
-            "pauseReason": null,
+            "clock": { "status": "running", "endsAtMs": 60_000 },
             "runId": "run-1",
             "occurrenceId": null,
-            "remainingSeconds": 60,
-            "totalSeconds": 1500
+            "totalMs": 1_500_000
         },
         "updatedAt": "2026-05-28T12:00:00Z",
         "validUntilMs": 1_000
@@ -223,13 +243,7 @@ fn runtime_state_files_fail_closed_unless_well_formed() {
     assert!(super::snapshot::read_runtime_state(&path).is_some());
 
     let mut malformed = Vec::new();
-    for field in [
-        "pauseReason",
-        "runId",
-        "occurrenceId",
-        "remainingSeconds",
-        "totalSeconds",
-    ] {
+    for field in ["clock", "runId", "occurrenceId", "totalMs"] {
         let mut missing = current.clone();
         missing["authority"].as_object_mut().unwrap().remove(field);
         malformed.push(missing);
@@ -241,7 +255,8 @@ fn runtime_state_files_fail_closed_unless_well_formed() {
         .remove("validUntilMs");
     malformed.push(missing_validity);
     let mut unknown_reason = current.clone();
-    unknown_reason["authority"]["pauseReason"] = serde_json::json!("network");
+    unknown_reason["authority"]["clock"] =
+        serde_json::json!({ "status": "paused", "reason": "network", "remainingMs": 60_000 });
     malformed.push(unknown_reason);
     malformed.push(serde_json::json!({
         "active": true,
@@ -512,11 +527,12 @@ fn fresh_heartbeat_cannot_extend_accepted_phase_or_owner_validity() {
     runtime.valid_until_ms = i64::MAX;
     runtime.authority = RuntimeAuthority::Active(ActivePhase {
         phase: BlockingPhase::Focus,
-        pause_reason: None,
+        clock: PhaseClock::Running {
+            ends_at_ms: updated.timestamp_millis() + 1_000,
+        },
         run_id: "run-1".to_string(),
         occurrence_id: None,
-        remaining_seconds: 1,
-        total_seconds: 1500,
+        total_ms: 1_500_000,
     });
     assert!(is_active(&snapshot, chrono::Duration::milliseconds(999)));
     assert!(!is_active(&snapshot, chrono::Duration::seconds(1)));
@@ -1078,11 +1094,10 @@ fn paused_runtime_with_an_unknown_reason_reads_as_no_authority() {
         "authority": {
             "status": "active",
             "phase": "focus",
-            "pauseReason": "paused",
+            "clock": { "status": "paused", "reason": "paused", "remainingMs": 60_000 },
             "runId": "run-1",
             "occurrenceId": null,
-            "remainingSeconds": 60,
-            "totalSeconds": 1500
+            "totalMs": 1_500_000
         },
         "updatedAt": super::now_utc().to_rfc3339(),
         "validUntilMs": i64::MAX
@@ -1316,25 +1331,38 @@ fn popup_state_after(snapshot: &StateSnapshot, elapsed_ms: i64) -> PopupState {
 }
 
 #[test]
-fn popup_state_counts_a_running_phase_down_and_holds_a_paused_one() {
-    let running = page_snapshot(Some((BlockingPhase::Focus, None)));
+fn popup_state_keeps_one_end_for_a_running_phase_across_answers_and_file_writes() {
+    let mut running = page_snapshot(Some((BlockingPhase::Focus, None)));
     let state = popup_state_after(&running, 1_500);
     assert_eq!(state.app, AppState::Session);
     assert_eq!(
         state.session,
         Some(SessionState {
             phase: BlockingPhase::Focus,
-            paused: false,
-            remaining_ms: 58_500,
+            clock: PhaseClock::Running {
+                ends_at_ms: epoch_ms("2026-05-28T12:01:00Z"),
+            },
             total_ms: 1_500_000,
         })
     );
+    assert_eq!(popup_state_after(&running, 9_000), state);
+    if let Some(runtime) = running.runtime.as_mut() {
+        runtime.updated_at = "2026-05-28T12:00:05.638Z".to_string();
+    }
+    assert_eq!(popup_state_after(&running, 9_000), state);
+}
 
+#[test]
+fn popup_state_holds_the_time_of_a_paused_phase() {
     let paused = page_snapshot(Some((BlockingPhase::Focus, Some(PauseReason::Manual))));
     let state = popup_state_after(&paused, 1_500);
-    let session = state.session.unwrap();
-    assert!(session.paused);
-    assert_eq!(session.remaining_ms, 60_000);
+    assert_eq!(
+        state.session.unwrap().clock,
+        PhaseClock::Paused {
+            reason: PauseReason::Manual,
+            remaining_ms: 60_000,
+        }
+    );
 }
 
 #[test]
@@ -1349,7 +1377,9 @@ fn popup_state_tells_a_closed_app_from_an_idle_one_and_a_phase_change() {
     if let Some(RuntimeAuthority::Active(active)) =
         ended.runtime.as_mut().map(|runtime| &mut runtime.authority)
     {
-        active.remaining_seconds = 1;
+        active.clock = PhaseClock::Running {
+            ends_at_ms: epoch_ms("2026-05-28T12:00:01Z"),
+        };
     }
     let state = popup_state_after(&ended, 2_000);
     assert_eq!(state.app, AppState::Changing);
@@ -1380,8 +1410,7 @@ fn popup_state_answers_with_the_wire_names_the_popup_reads() {
             "app": "session",
             "session": {
                 "phase": "short_break",
-                "paused": false,
-                "remainingMs": 60_000,
+                "clock": { "status": "running", "endsAtMs": epoch_ms("2026-05-28T12:01:00Z") },
                 "totalMs": 1_500_000
             }
         })

@@ -1,27 +1,17 @@
 <script lang="ts">
-  import ContactCard from "$lib/components/contacts/ContactCard.svelte";
   import Select from "$lib/components/ui/Select.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { isContactTrustDuration, CONTACT_TRUST_DURATIONS } from "$lib/stores/preference-options";
   import { getPreferences } from "$lib/stores/preferences.svelte";
 
-  /**
-   * Contact card and the trust scopes every new contact starts with. Asking every time is the privacy-first default.
-   */
+  /** What every new contact may do without asking. Asking every time is the privacy-first default. */
   const { t } = getLocalization();
   const preferences = getPreferences();
   const durationOptions = $derived(CONTACT_TRUST_DURATIONS.map((value) => ({ value, label: t(`contacts.trust.duration.${value}`) })));
 </script>
 
 <section class="flex flex-col gap-4">
-  <h2 class="px-1 panel-heading">{t("contacts.card.heading")}</h2>
-  <div class="px-1 py-1">
-    <ContactCard />
-  </div>
-</section>
-
-<section class="flex flex-col gap-4">
-  <h2 class="px-1 panel-heading">{t("contacts.trust.heading")}</h2>
+  <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("contacts.trust.heading")}</h2>
   <div class="flex flex-col gap-3">
     <Select
       label={t("contacts.trust.inviteMe")}

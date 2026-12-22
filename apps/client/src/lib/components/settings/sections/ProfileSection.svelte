@@ -2,7 +2,6 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import Pencil from "@lucide/svelte/icons/pencil";
   import { profileImageAssetUrl } from "$lib/api/profile-image";
-  import ContactCodeSettings from "$lib/components/settings/contacts/ContactCodeSettings.svelte";
   import ProfileAvatar from "$lib/components/profile/ProfileAvatar.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import PictureCropDialog from "$lib/components/ui/PictureCropDialog.svelte";
@@ -18,7 +17,7 @@
   import { cn } from "$lib/utils";
   import { moveTextInputCaretToPointer } from "$lib/utils/text-input-caret";
 
-  /** Settings > Profile: names and picture save as soon as they change, followed by the contact code settings. */
+  /** Settings > Profile: names and picture save as soon as they change. */
   const notes = getNotes();
   const { t } = getLocalization();
   const PROFILE_AVATAR_SIZE = 40;
@@ -170,7 +169,5 @@
         </span>
       {/if}
     </section>
-
-    <ContactCodeSettings />
   </div>
 </div>

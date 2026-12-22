@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Contact } from "$lib/api/contacts";
 import {
-  CONTACT_CARD_MATRIX_SIZE,
-  CONTACT_CARD_PLACEHOLDER_LENGTH,
   CONTACT_PARTICIPANT,
   PERSON_PARTICIPANT,
   GRANTABLE_ACCESS_LEVELS,
@@ -11,8 +9,6 @@ import {
   participantGroup,
   pickerOffersOneKind,
   readGrantableLevel,
-  contactCardPlaceholderCode,
-  placeholderCardMatrix,
 } from "./model";
 
 function contact(name: string, fullName: string | null = null): Contact {
@@ -147,46 +143,5 @@ describe("access ladder", () => {
     expect(readGrantableLevel("can_edit")).toBe("can_edit");
     expect(readGrantableLevel("owner")).toBeNull();
     expect(readGrantableLevel("admin")).toBeNull();
-  });
-});
-
-describe("contactCardPlaceholderCode", () => {
-  it("is stable base64url text without the real code prefix", () => {
-    const placeholder = contactCardPlaceholderCode();
-    expect(placeholder).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(placeholder).toHaveLength(CONTACT_CARD_PLACEHOLDER_LENGTH);
-    expect(placeholder.startsWith("GANB-")).toBe(false);
-    expect(placeholder).toBe(contactCardPlaceholderCode());
-  });
-
-  it("mixes letter cases and digits like a real code", () => {
-    const placeholder = contactCardPlaceholderCode();
-    expect(placeholder).toMatch(/[A-Z]/);
-    expect(placeholder).toMatch(/[a-z]/);
-    expect(placeholder).toMatch(/[0-9]/);
-  });
-});
-
-describe("placeholderCardMatrix", () => {
-  it("fills a square grid with finder patterns in three corners", () => {
-    const { modules, width } = placeholderCardMatrix();
-    const at = (row: number, column: number) => modules[row * width + column];
-
-    expect(width).toBe(CONTACT_CARD_MATRIX_SIZE);
-    expect(modules).toHaveLength(width * width);
-    for (const [top, left] of [[0, 0], [0, width - 7], [width - 7, 0]]) {
-      expect(at(top, left)).toBe(true);
-      expect(at(top + 1, left + 1)).toBe(false);
-      expect(at(top + 3, left + 3)).toBe(true);
-      expect(at(top + 6, left + 6)).toBe(true);
-    }
-    expect(at(7, 7)).toBe(false);
-  });
-
-  it("is stable and mixes dark and light modules in the data area", () => {
-    const first = placeholderCardMatrix().modules;
-    expect(first).toEqual(placeholderCardMatrix().modules);
-    expect(first.some(Boolean)).toBe(true);
-    expect(first.some((module) => !module)).toBe(true);
   });
 });

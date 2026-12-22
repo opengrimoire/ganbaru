@@ -5,10 +5,10 @@
   import type { Contact } from "$lib/api/contacts";
   import AddContactDialog from "$lib/components/contacts/AddContactDialog.svelte";
   import ContactTrustDialog from "$lib/components/contacts/ContactTrustDialog.svelte";
-  import OwnContactCode from "$lib/components/contacts/OwnContactCode.svelte";
   import SettingsActionRow from "$lib/components/settings/SettingsActionRow.svelte";
-  import SettingsDialog from "$lib/components/settings/SettingsDialog.svelte";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "$lib/components/settings/action-buttons";
+  import ContactCodeDialog from "$lib/components/settings/contacts/ContactCodeDialog.svelte";
+  import ContactTrustDefaults from "$lib/components/settings/contacts/ContactTrustDefaults.svelte";
   import ContactsBlocked from "$lib/components/settings/contacts/ContactsBlocked.svelte";
   import ContactsPeople from "$lib/components/settings/contacts/ContactsPeople.svelte";
   import ContactsShared from "$lib/components/settings/contacts/ContactsShared.svelte";
@@ -28,7 +28,8 @@
   import { getInvitations } from "$lib/stores/invitations.svelte";
 
   /**
-   * Settings > Contacts. Contacts and invitations are two sections of rows, each naming what it lists. Every row
+   * Settings > Contacts. Contacts and invitations are two sections of rows, each naming what it lists,
+   * and a third sets what new contacts may do. Every row
    * is always there except the blocked people, who appear only while someone is blocked. The page shows once everything
    * it lists was read, so nothing appears late.
    */
@@ -152,14 +153,14 @@
       <ContactsShared {rows} {desktopActions} />
       {#if desktopActions}<InvitationServerRow />{/if}
     </section>
+
+    <div class="h-px shrink-0 bg-border/50" aria-hidden="true"></div>
+
+    <ContactTrustDefaults />
   </div>
 {/if}
 
-{#if codeShown}
-  <SettingsDialog title={t("contacts.addContact.yourCode")} onClose={() => { codeShown = false; }}>
-    <div class="px-1"><OwnContactCode titled /></div>
-  </SettingsDialog>
-{/if}
+{#if codeShown}<ContactCodeDialog onClose={() => { codeShown = false; }} />{/if}
 {#if adding}<AddContactDialog onClose={() => { adding = false; }} />{/if}
 {#if trustTarget}<ContactTrustDialog contact={trustTarget} onClose={() => { trustTarget = null; }} />{/if}
 

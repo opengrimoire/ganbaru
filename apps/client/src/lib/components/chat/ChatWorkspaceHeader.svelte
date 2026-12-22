@@ -35,6 +35,7 @@
   import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
+  import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
@@ -477,6 +478,16 @@
   {/if}
   {#if visibleActionError}<Notice class="header-action-error max-w-48 text-[0.666667rem]" message={visibleActionError} />{/if}
   <div class={cn("flex shrink-0 items-center", mobilePresentation ? "gap-0" : "gap-1")}>
+    <!-- Share leads the row as it does in the project views, so avatars that arrive later move no other button. -->
+    {#if selectedChannel && chat.replyThreadTabId === null}
+      <ShareEntry
+        scope={{ kind: "chat_channel", rootKey: selectedChannel.id }}
+        title={selectedChannel.name}
+        mobileLayout={mobilePresentation}
+        iconSize={mobilePresentation ? 16 : 14}
+        buttonClass={(open) => cn(toolbarIconButtonClass, open && "bg-accent text-foreground")}
+      />
+    {/if}
     {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
     {#if selectedChannel}
       <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
@@ -508,21 +519,24 @@
   .chat-context-segment { display:flex;height:1.75rem;min-width:0;align-items:center;gap:0.375rem;border-radius:0.375rem;padding-inline:0.375rem;text-align:left; }
   button.chat-context-segment:hover { background:var(--accent);color:var(--accent-foreground); }
   .chat-context-divider { flex:0 0 auto;padding-inline:0.125rem;font-weight:600;color:var(--muted-foreground); }
-  .chat-inline-new-button,.chat-toolbar-icon-button { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
-  .chat-workspace-header:not(.mobilePresentation) :is(.chat-inline-new-button,.chat-toolbar-icon-button) { height:1.75rem;width:1.75rem;border-radius:0.375rem; }
+  /* The Share button renders inside the shared entry component, so the toolbar button rules are global under the header. */
+  .chat-inline-new-button,.chat-workspace-header :global(.chat-toolbar-icon-button) { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
+  .chat-workspace-header:not(.mobilePresentation) .chat-inline-new-button,.chat-workspace-header:not(.mobilePresentation) :global(.chat-toolbar-icon-button) { height:1.75rem;width:1.75rem;border-radius:0.375rem; }
   .chat-members-trigger { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
   .chat-workspace-header:not(.mobilePresentation) .chat-members-trigger { min-width:1.75rem;height:1.75rem;padding-inline:0.25rem;border-radius:0.375rem; }
   .chat-members-trigger.open { background-color:var(--accent); }
   @media (hover: hover) {
-    .chat-inline-new-button:hover,.chat-toolbar-icon-button:hover,.chat-members-trigger:hover { background-color:var(--accent); }
+    .chat-inline-new-button:hover,.chat-workspace-header :global(.chat-toolbar-icon-button:hover),.chat-members-trigger:hover { background-color:var(--accent); }
   }
   /* The member count sits past the icon's lower right corner as a small subscript, leaving the icon whole. */
   .chat-members-icon { display:flex;align-items:flex-end; }
   .chat-members-count { margin-inline-start:0.0625rem;margin-block-end:-0.1875rem;font-size:calc(0.625rem * var(--type-scale));font-weight:600;line-height:1; }
   .chat-branch { display:none;min-width:0;max-width:9rem;align-items:center;gap:0.3rem;border-radius:0.375rem;padding:0.25rem 0.4rem;color:var(--muted-foreground);font-size: calc(0.666667rem * var(--type-scale)); }
   .chat-branch span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+  /* A narrow chat keeps only the Share button so the avatar stack never squeezes the channel title out. */
+  @container chat-shell (max-width:479px) { .chat-workspace-header :global([data-share-avatars]) { display:none; } }
   @container chat-shell (min-width:760px) { .chat-branch { display:inline-flex; } }
   /* The phone action row uses the same touch targets and round highlights as the Projects and Notes rows. */
-  .mobilePresentation .chat-toolbar-icon-button { width: var(--mobile-chrome-column); }
+  .mobilePresentation :global(.chat-toolbar-icon-button) { width: var(--mobile-chrome-column); }
   .mobilePresentation .chat-members-count { font-size:calc(0.6875rem * var(--type-scale)); }
 </style>

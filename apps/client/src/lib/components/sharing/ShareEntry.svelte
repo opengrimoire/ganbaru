@@ -17,12 +17,14 @@
   import { cn } from "$lib/utils";
   import { anchoredPopover } from "$lib/utils/anchored-popover";
   import { portal } from "$lib/utils/portal";
+  import { BUILD_PLATFORM_PROFILE } from "$lib/platform";
+  import { expectsShareEntry, recallScopeAccess, rememberScopeAccess } from "./access-memory";
   import { beginAccessRead, IDLE_ACCESS_READ, settleAccessRead, shareEntryView, type AccessRead } from "./access-read";
   import { sameScope } from "./scope-codes";
   import { ENTRY_CLOSED, ENTRY_FAILURE, openShareDialog, settleShareDialog, showsDialogLoadFailure, type EntryOpen } from "./entry-open";
   import { loadShareDialog, readShareDialog, type ShareDialogComponent } from "./share-dialog-registry";
   import SharePersonAvatar from "./SharePersonAvatar.svelte";
-  import type { ShareParent } from "./sharing-flow";
+  import { offersShareEntry, type ShareParent } from "./sharing-flow";
 
   let {
     scope,
@@ -107,9 +109,11 @@
   /** Reads `target`'s access; resolves whether this read landed an answer, for the notice's retry feedback. */
   function load(target: ScopeRef): Promise<boolean> {
     const token = ++nextToken;
+    const remember = rememberScopeAccess(target);
     read = beginAccessRead(read, target, token);
     return loadScopeAccess(target).then(
       (access) => {
+        remember(access, offersShareEntry(access));
         read = settleAccessRead(read, target, token, { ok: true, access });
         // The failure notice belongs to the failed read, so an answer that lands closes it.
         if (read.phase === "loaded" && open.kind === "failure") open = ENTRY_CLOSED;
@@ -156,6 +160,8 @@
     untrack(() => {
       if (read.phase !== "idle" && sameScope(read.scope, target)) return;
       open = ENTRY_CLOSED;
+      const last = recallScopeAccess(target);
+      read = last === null ? IDLE_ACCESS_READ : { phase: "loaded", scope: target, access: last };
       void load(target);
     });
   });
@@ -173,12 +179,18 @@
   });
 
   const view = $derived(shareEntryView(read));
+  /**
+   * Whether the button shows: a toolbar item read for the first time keeps the button's place, so the answer moves
+   * nothing beside it. Phones start no share, so they expect none before an answer.
+   */
+  const showButton = $derived(view.showButton || (!labeled && view.access === null && view.failure === null && read.phase !== "failed"
+    && expectsShareEntry(scope.kind, BUILD_PLATFORM_PROFILE.shell !== "mobile")));
   const failureMessage = $derived(view.failure === null ? null : t(`collaboration.share.error.${view.failure}`));
   $effect(() => { visible = view.showButton || failureMessage !== null; });
   $effect(() => { sharing = view.access?.sharing ?? null; });
 </script>
 
-{#if view.showButton}
+{#if showButton}
   {#if avatars && view.people.length > 0}
     <ul class="flex shrink-0 items-center -space-x-1.5 px-0.5" aria-label={t("collaboration.indicators.peopleWithAccess")} data-share-avatars>
       {#each view.people as person (person.personKey)}

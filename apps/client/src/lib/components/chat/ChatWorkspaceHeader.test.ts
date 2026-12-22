@@ -286,6 +286,16 @@ describe("ChatWorkspaceHeader", () => {
     return target;
   }
 
+  it("shows the Share button first in the row before its access answers", () => {
+    const target = setup(true);
+    flushSync();
+    const share = target.querySelector("[data-share-entry]");
+    const members = target.querySelector("[data-chat-members-trigger]");
+    expect(share?.classList.contains("chat-toolbar-icon-button")).toBe(true);
+    expect(share?.parentElement?.firstElementChild).toBe(share);
+    expect(share?.parentElement).toBe(members?.parentElement);
+  });
+
   it("uses the shared project navigation panels from both project identity triggers", async () => {
     const target = setup(true);
     const groupTrigger = target.querySelector<HTMLButtonElement>("[data-chat-group-trigger]");

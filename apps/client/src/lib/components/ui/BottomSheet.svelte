@@ -191,9 +191,9 @@
   .bottom-sheet-backdrop { background-color:var(--sheet-backdrop); will-change:opacity; }
   /* The two solid shadows continue the sheet under a hiding keyboard, as keyboard-skirt does; the halfway one fills the gap below a sheet shorter than the keyboard. */
   /* A sheet spans the screen width, past the side margin of floating surfaces, and its rows take the note text size, a full touch height, and the note text side margin. */
-  .bottom-sheet { max-width:none; max-height:100%; padding-bottom:var(--safe-area-bottom); border-inline:0; --panel-font-size:var(--paragraph-font-size); --panel-detail-font-size:calc(var(--paragraph-font-size) * 0.875); --panel-row-height:3rem; font-size:var(--panel-font-size); box-shadow:var(--floating-shadow), 0 calc(var(--keyboard-skirt-height) / 2) 0 0 var(--popover), 0 var(--keyboard-skirt-height) 0 0 var(--popover); }
+  .bottom-sheet { max-width:none; max-height:100%; padding-bottom:var(--safe-area-bottom); border-inline:0; --panel-font-size:var(--paragraph-font-size); --panel-detail-font-size:calc(var(--paragraph-font-size) * 0.875); --panel-row-height:3rem; --menu-item-gap:0.875rem; font-size:var(--panel-font-size); box-shadow:var(--floating-shadow), 0 calc(var(--keyboard-skirt-height) / 2) 0 0 var(--popover), 0 var(--keyboard-skirt-height) 0 0 var(--popover); }
   .bottom-sheet :global(.surface-floating-body) { padding-inline:0.75rem; }
-  .bottom-sheet :global(.menu-item) { gap:0.875rem; }
+  .bottom-sheet :global(.menu-item) { gap:var(--menu-item-gap); }
   .bottom-sheet :global(.menu-item > svg) { width:1.25rem; height:1.25rem; }
   .bottom-sheet-settling { transition:transform 180ms ease-out; }
   .bottom-sheet-handle { flex:0 0 auto; display:flex; justify-content:center; padding-top:0.75rem; }

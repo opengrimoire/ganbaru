@@ -177,6 +177,9 @@ export const vaultSetup = {
     reply:
       "En el capítulo 2, Llain ve a Unnde salir de la estación con la carta, pero nunca se lo cuenta al Dr. Moore. Ese silencio podría preparar su discusión en el capítulo 3.",
   },
+  websites: {
+    headline: "¿Qué sitios web te distraen?",
+  },
   extension: {
     headline: "Instala la extensión para bloquear sitios web",
     installed: "La extensión está instalada y conectada.",

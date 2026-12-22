@@ -1,10 +1,5 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import {
-    isPreservedDataOmissionMessage,
-    timingTooLargeImportLabel,
-    valueTooLargeImportLabel,
-  } from "$lib/calendar/bound-errors";
   import Upload from "@lucide/svelte/icons/upload";
   import Download from "@lucide/svelte/icons/download";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -28,17 +23,10 @@
   import { cn } from "$lib/utils";
   import { idleAsyncResource, type AsyncResource } from "$lib/utils/async-resource";
   import {
-    EMPTY_CALENDAR_IMPORT_TOTALS,
-    isCalendarImportBusy,
     refreshCalendarEventCounts,
-    runCalendarImport,
     type CalendarEventCounts,
-    type CalendarImportEntry,
-    type CalendarImportEntryResult,
-    type CalendarImportPhase,
-    type CalendarImportSourceKind,
-    type CalendarImportTotals,
   } from "./calendar-import-flow";
+  import { createCalendarImport } from "./calendar-import.svelte";
 
   let {
     fileTransfersAvailable = true,
@@ -65,7 +53,6 @@
   const iconButtonClass = $derived(mobileShell
     ? "flex size-(--control-height) items-center justify-center rounded-lg border border-border bg-card text-foreground transition-colors active:bg-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:active:bg-transparent dark:bg-transparent"
     : "flex size-(--control-height) items-center justify-center rounded-md border border-border bg-card text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-card dark:bg-transparent dark:disabled:hover:bg-transparent");
-  const MAX_VISIBLE_IMPORT_WARNINGS = 8;
   const TOAST_TIMEOUT_MS = 5_000;
 
   let toast = $state<string | undefined>(undefined);
@@ -73,15 +60,7 @@
   let pendingDelete = $state<Calendar | undefined>(undefined);
   let countsResource = $state.raw<AsyncResource<CalendarEventCounts>>(idleAsyncResource({}));
   const counts = $derived(countsResource.data);
-  let importWarnings = $state<string[]>([]);
-  let importPhase = $state.raw<CalendarImportPhase>({ phase: "idle" });
-  const isImporting = $derived(isCalendarImportBusy(importPhase));
-  let loadingIcsParser: Promise<typeof import("$lib/calendar/ics/parser")> | null = null;
-
-  function loadIcsParser(): Promise<typeof import("$lib/calendar/ics/parser")> {
-    loadingIcsParser ??= import("$lib/calendar/ics/parser");
-    return loadingIcsParser;
-  }
+  const calendarImport = createCalendarImport(flashToast);
 
   function flashToast(message: string) {
     toast = message;
@@ -97,42 +76,6 @@
       toastTimer = undefined;
     }
     toast = undefined;
-  }
-
-  /** Localized text for an import warning the Calendar recognizes, or null for other parser or backend detail. */
-  function knownImportWarning(warning: string): string | null {
-    const timingLabel = timingTooLargeImportLabel(warning);
-    if (timingLabel !== null) return t("settings.calendars.eventTooManyChangedOccurrences", timingLabel);
-    const valueLabel = valueTooLargeImportLabel(warning);
-    if (valueLabel !== null) return t("settings.calendars.eventTooMuchData", valueLabel);
-    if (isPreservedDataOmissionMessage(warning)) return t("settings.calendars.preservedDataTrimmed");
-    return null;
-  }
-
-  /**
-   * Recognized warnings are listed one by one. Other parser and backend warnings are English diagnostic text, so they
-   * are counted in one localized line and kept in the console log.
-   */
-  function visibleImportWarnings(warnings: string[]): string[] {
-    const sources = Array.from(new Set(warnings));
-    const known = sources.map(knownImportWarning).filter((warning): warning is string => warning !== null);
-    const uniqueWarnings = Array.from(new Set(known));
-    const otherCount = sources.length - known.length;
-    if (otherCount > 0) uniqueWarnings.push(t("settings.calendars.otherImportWarnings", otherCount));
-    const visibleWarnings = uniqueWarnings.slice(0, MAX_VISIBLE_IMPORT_WARNINGS);
-    const hiddenCount = uniqueWarnings.length - visibleWarnings.length;
-    if (hiddenCount > 0) {
-      visibleWarnings.push(t("settings.calendars.moreWarnings", hiddenCount));
-    }
-    return visibleWarnings;
-  }
-
-  function importButtonLabel(): string {
-    if (importPhase.phase === "picking") return t("settings.calendars.importingCalendar");
-    if (importPhase.phase === "importing") {
-      return t("settings.calendars.importingEntry", importPhase.label, importPhase.index, importPhase.total);
-    }
-    return t("settings.calendars.importCalendar");
   }
 
   async function refreshCounts(): Promise<void> {
@@ -157,88 +100,8 @@
     untrack(() => void refreshCounts());
   });
 
-  /**
-   * Parse a single `.ics` payload and upsert it into a calendar grouping keyed by `entry.name`. Same code path for
-   * plain `.ics` files and individual entries inside `.zip` bundles.
-   */
-  async function importIcsEntry(
-    entry: CalendarImportEntry,
-    sourceKind: CalendarImportSourceKind,
-  ): Promise<CalendarImportEntryResult> {
-    const { parseIcs } = await loadIcsParser();
-    const parsed = parseIcs(entry.contents);
-    const hasPreservation = (parsed.preservation?.objects.length ?? 0) > 0;
-    if (parsed.events.length === 0 && !hasPreservation) {
-      return { ...EMPTY_CALENDAR_IMPORT_TOTALS, warnings: parsed.warnings };
-    }
-    const targetCalendar = await calendarsStore.findOrCreateImported(entry.name);
-    const summary = await calendarStore.bulkImport(parsed.events, targetCalendar.id, {
-      preservation: parsed.preservation,
-      sourceName: entry.name,
-      sourceKind,
-    });
-    return {
-      added: summary.added,
-      updated: summary.updated,
-      skippedOlder: summary.skippedOlder,
-      calendars: 1,
-      warnings: [...summary.warnings, ...parsed.warnings],
-    };
-  }
-
-  function summarizeTotals(totals: CalendarImportTotals): string {
-    const parts: string[] = [];
-    if (totals.added) parts.push(t("settings.calendars.newEvents", totals.added));
-    if (totals.updated) parts.push(t("settings.calendars.updatedEvents", totals.updated));
-    if (totals.skippedOlder) parts.push(t("settings.calendars.olderSkipped", totals.skippedOlder));
-    const summaryLine = parts.length > 0 ? parts.join(", ") : t("settings.calendars.noChanges");
-    if (totals.calendars > 1) {
-      return t("settings.calendars.importedCalendars", totals.calendars, summaryLine);
-    }
-    return t("settings.calendars.imported", summaryLine);
-  }
-
-  /** Shows the toast and warnings for the phase an import ended in. */
-  function reportImportOutcome(outcome: CalendarImportPhase): void {
-    if (outcome.phase === "failed") {
-      console.error("ics import failed", outcome.error);
-      importWarnings = [];
-      flashToast(userErrorMessage(outcome.error, t("settings.calendars.importFailed")));
-      return;
-    }
-    if (outcome.phase !== "done") return;
-    const { totals } = outcome;
-    for (const warning of totals.warnings) console.warn("[ics import]", warning);
-    if (outcome.entryCount === 0) {
-      flashToast(t("settings.calendars.noIcsFiles"));
-      return;
-    }
-    importWarnings = visibleImportWarnings([...totals.warnings]);
-    if (totals.calendars === 0) {
-      flashToast(t("settings.calendars.noEventsFound"));
-      return;
-    }
-    const summaryLine = summarizeTotals(totals);
-    flashToast(totals.warnings.length > 0
-      ? t("settings.calendars.withWarnings", summaryLine, totals.warnings.length)
-      : summaryLine);
-  }
-
-  async function handleImport() {
-    if (isImporting) return;
-    importWarnings = [];
-    const outcome = await runCalendarImport({
-      pick: () => invoke<CalendarImportEntry[] | null>("vault_pick_and_read_ics_import"),
-      importEntry: importIcsEntry,
-      onPhase: (phase) => {
-        importPhase = phase;
-      },
-    });
-    reportImportOutcome(outcome);
-    // Entries committed before a failure stay imported, so the counts reload after either ending.
-    if ((outcome.phase === "done" || outcome.phase === "failed") && outcome.totals.calendars > 0) {
-      await refreshCounts();
-    }
+  async function handleImport(): Promise<void> {
+    if (await calendarImport.start()) await refreshCounts();
   }
 
   async function handleExport(calendar: Calendar) {
@@ -325,13 +188,13 @@
   <section class="flex flex-col gap-4">
     <h2 class="px-1 text-[0.866667rem] font-semibold text-foreground">{t("settings.calendars.heading")}</h2>
 
-    {#if importWarnings.length > 0}
+    {#if calendarImport.warnings.length > 0}
       <section
         class="mx-1 rounded-md border border-border bg-muted/20 px-3 py-2 text-[0.766667rem] text-foreground"
       >
         <h3 class="font-medium">{t("settings.calendars.importWarnings")}</h3>
         <ul class="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
-          {#each importWarnings as warning}
+          {#each calendarImport.warnings as warning}
             <li>{warning}</li>
           {/each}
         </ul>
@@ -405,7 +268,7 @@
         <button
           type="button"
           onclick={handleImport}
-          disabled={isImporting}
+          disabled={calendarImport.busy}
           class={cn(
             mobileShell
               ? "flex min-h-12 w-full min-w-0 items-center gap-2 rounded-xl px-3 text-sm text-foreground active:bg-accent/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -413,7 +276,7 @@
             "disabled:cursor-not-allowed disabled:opacity-60",
           )}
         >
-          {#if isImporting}
+          {#if calendarImport.busy}
             <LoaderCircle
               size={13}
               strokeWidth={1.75}
@@ -422,7 +285,7 @@
           {:else}
             <Upload size={13} strokeWidth={1.75} class="shrink-0 text-muted-foreground" />
           {/if}
-          <span class="truncate">{importButtonLabel()}</span>
+          <span class="truncate">{calendarImport.label}</span>
         </button>
       {/if}
     </div>

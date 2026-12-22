@@ -1095,8 +1095,8 @@
 
 <style>
   /* A phone's bottom sheet spans the screen width, and its rows take the note text size, a full touch height, and the note text side margin, as the bottom sheet draws them. */
-  .welcome-sheet { max-width:none; max-height:100%; border-inline:0; --panel-font-size:var(--paragraph-font-size); --panel-detail-font-size:calc(var(--paragraph-font-size) * 0.875); --panel-row-height:3rem; font-size:var(--panel-font-size); }
+  .welcome-sheet { max-width:none; max-height:100%; border-inline:0; --panel-font-size:var(--paragraph-font-size); --panel-detail-font-size:calc(var(--paragraph-font-size) * 0.875); --panel-row-height:3rem; --menu-item-gap:0.875rem; font-size:var(--panel-font-size); }
   .welcome-sheet :global(.surface-floating-body) { padding-inline:0.75rem; }
-  .welcome-sheet :global(.menu-item) { gap:0.875rem; }
+  .welcome-sheet :global(.menu-item) { gap:var(--menu-item-gap); }
   .welcome-sheet :global(.menu-item > svg) { width:1.25rem; height:1.25rem; }
 </style>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { flushSync, mount, tick, unmount } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import PictureAvatar from "./PictureAvatar.svelte";
 
 let mounted: { target: HTMLDivElement; component: ReturnType<typeof mount> } | null = null;
@@ -40,6 +40,24 @@ describe("PictureAvatar", () => {
     await settle();
     expect(target.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AA==");
     expect(target.querySelector(".image-pending")).toBeNull();
+  });
+
+  it("draws a ready image at its size in the first frame, without reading it", () => {
+    const target = document.createElement("div");
+    document.body.append(target);
+    const loadImageUrl = vi.fn(() => Promise.reject(new Error("not read")));
+    const readyImage = () => ({ url: "data:image/png;base64,AA==", width: 200, height: 100 });
+    mounted = {
+      target,
+      component: mount(PictureAvatar, { target, props: { name: "Garden", imagePath: "a.png", loadImageUrl, readyImage } }),
+    };
+
+    const image = target.querySelector("img");
+    expect(image?.getAttribute("src")).toBe("data:image/png;base64,AA==");
+    expect(image?.classList.contains("cropped")).toBe(true);
+    expect(target.querySelector("[data-picture-missing]")).toBeNull();
+    flushSync();
+    expect(loadImageUrl).not.toHaveBeenCalled();
   });
 
   it("falls back to the initials when the image cannot be read", async () => {

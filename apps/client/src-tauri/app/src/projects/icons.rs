@@ -660,7 +660,7 @@ pub fn projects_icon_asset_path<R: Runtime>(
         .ok_or_else(|| "project icon path contains non-utf8 characters".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn projects_icon_asset_data_url<R: Runtime>(
     app: AppHandle<R>,
     relative_path: String,

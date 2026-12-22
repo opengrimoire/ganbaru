@@ -4,7 +4,6 @@ import {
   WELCOME_DATA_STEP,
   WELCOME_SETUP_STEPS,
   welcomeProgress,
-  welcomeReplaySteps,
   welcomeStepAt,
   welcomeTourSteps,
 } from "./welcome-steps";
@@ -18,9 +17,9 @@ describe("welcome steps", () => {
     expect(welcomeStepAt("setup", WELCOME_DATA_STEP)).toBe("data");
   });
 
-  it("tours the features from the Calendar, checks the coding agents after Chat on desktop, then sets up the person and the desktop browser extension, and ends on the app's credentials", () => {
+  it("tours the features from the Calendar, checks the coding agents after Chat on desktop, then sets up the person, the websites to block, and the desktop browser extension, and ends on the app's credentials", () => {
     expect(welcomeTourSteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "extension", "about",
+      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "extension", "about",
     ]);
     expect(welcomeTourSteps(platformProfileFor("windows"))).toContain("agents");
   });
@@ -31,21 +30,10 @@ describe("welcome steps", () => {
     expect(welcomeStepAt("tour", 11, android)).toBe("about");
   });
 
-  it("leaves the browser extension screen out where browsers take no extension", () => {
+  it("leaves the websites and browser extension screens out where browsers take no extension", () => {
+    expect(welcomeTourSteps(android)).not.toContain("websites");
     expect(welcomeTourSteps(android)).not.toContain("extension");
-    expect(welcomeTourSteps(desktop).slice(-2)).toEqual(["extension", "about"]);
-  });
-
-  it("replays every tour screen in order without the coding agents or setup screens", () => {
-    expect(welcomeReplaySteps(desktop)).toEqual([
-      "calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "profile", "ownProjects", "extension", "about",
-    ]);
-    expect(welcomeReplaySteps(android)).toEqual(welcomeTourSteps(android));
-    for (const profile of [desktop, android]) {
-      const replay = welcomeReplaySteps(profile);
-      expect(replay).not.toContain("agents");
-      for (const setup of WELCOME_SETUP_STEPS) expect(replay).not.toContain(setup);
-    }
+    expect(welcomeTourSteps(desktop).slice(-3)).toEqual(["websites", "extension", "about"]);
   });
 
   it("clamps out of range and fractional positions to a real screen of the stage", () => {
@@ -65,6 +53,6 @@ describe("welcome steps", () => {
       expect(welcomeProgress("tour", 0, profile)).toEqual({ index: WELCOME_SETUP_STEPS.length + 1, count });
       expect(welcomeProgress("tour", 99, profile)).toEqual({ index: count - 1, count });
     }
-    expect(welcomeProgress("tour", 0, desktop).count).toBe(welcomeProgress("tour", 0, android).count + 2);
+    expect(welcomeProgress("tour", 0, desktop).count).toBe(welcomeProgress("tour", 0, android).count + 3);
   });
 });

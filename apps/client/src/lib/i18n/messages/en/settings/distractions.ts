@@ -211,11 +211,9 @@ export const distractions = {
       trading: "Trading",
     },
     blockedWebsites: "Blocked websites",
-    blockedWebsitesDescription:
-      "Block selected domains when browser blocking is active. Example: youtube.com",
+    blockedWebsitesDescription: "Example: youtube.com",
     exceptions: "Exceptions",
-    exceptionsDescription:
-      "Allow specific subdomains inside blocked domains. Example: music.youtube.com",
+    exceptionsDescription: "Example: music.youtube.com",
     allowedWebsites: "Allowed websites",
     allowedWebsitesDescription:
       "Only these domains stay available in whitelist mode. Example: github.com",
@@ -241,7 +239,7 @@ export const distractions = {
     blacklistMode: "Blacklist mode",
     whitelistMode: "Whitelist mode",
     blockedCategories: "Blocked categories",
-    blockedCategoriesDescription: "Turn preset and custom website groups on or off",
+    blockedCategoriesDescription: "So you don't swap one distraction for another",
     categoryEnabled: (name: string) => `${name} category enabled`,
     categoryDisabled: (name: string) => `${name} category disabled`,
     customCategoryState: (name: string, state: string) =>
@@ -253,6 +251,8 @@ export const distractions = {
     delete: "Delete",
     cancel: "Cancel",
     noWebsitesAdded: "No websites added yet",
+    discardChanges: "Discard unsaved changes?",
+    discard: "Discard",
     websiteDisableTitle: (host: string) => `Disable ${host}?`,
     websiteDeleteTitle: (host: string) => `Delete ${host}?`,
     turnOffBrowserTitle: "Turn off browser blocking?",

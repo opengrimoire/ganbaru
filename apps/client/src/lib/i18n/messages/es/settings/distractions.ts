@@ -214,11 +214,9 @@ export const distractions = {
       trading: "Trading",
     },
     blockedWebsites: "Sitios bloqueados",
-    blockedWebsitesDescription:
-      "Bloquea dominios seleccionados cuando el bloqueo del navegador está activo. Ejemplo: youtube.com",
+    blockedWebsitesDescription: "Ejemplo: youtube.com",
     exceptions: "Excepciones",
-    exceptionsDescription:
-      "Permite subdominios específicos dentro de dominios bloqueados. Ejemplo: music.youtube.com",
+    exceptionsDescription: "Ejemplo: music.youtube.com",
     allowedWebsites: "Sitios permitidos",
     allowedWebsitesDescription:
       "Solo estos dominios siguen disponibles en modo de lista permitida. Ejemplo: github.com",
@@ -244,7 +242,7 @@ export const distractions = {
     blacklistMode: "Modo de lista bloqueada",
     whitelistMode: "Modo de lista permitida",
     blockedCategories: "Categorías bloqueadas",
-    blockedCategoriesDescription: "Activa o desactiva grupos de sitios predefinidos y personalizados",
+    blockedCategoriesDescription: "Para que no cambies una distracción por otra",
     categoryEnabled: (name: string) => `Categoría ${name} activada`,
     categoryDisabled: (name: string) => `Categoría ${name} desactivada`,
     customCategoryState: (name: string, state: string) =>
@@ -256,6 +254,8 @@ export const distractions = {
     delete: "Eliminar",
     cancel: "Cancelar",
     noWebsitesAdded: "Aún no hay sitios agregados",
+    discardChanges: "¿Descartar los cambios sin guardar?",
+    discard: "Descartar",
     websiteDisableTitle: (host: string) => `¿Desactivar ${host}?`,
     websiteDeleteTitle: (host: string) => `¿Eliminar ${host}?`,
     turnOffBrowserTitle: "¿Desactivar bloqueo del navegador?",

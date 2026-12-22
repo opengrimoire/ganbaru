@@ -5,11 +5,11 @@ export const WELCOME_SETUP_STEPS = ["language", "data"] as const;
 
 /**
  * Every welcome screen a tour can show once the vault is open, in order: one per feature, the coding agents this device can
- * run right after Chat, the person's own profile and projects, the browser extension that blocks websites, then the app's
- * own credentials.
+ * run right after Chat, the person's own profile and projects, the websites to block, the browser extension that blocks them,
+ * then the app's own credentials.
  * {@link welcomeTourSteps} drops the screens a platform does not offer.
  */
-const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "extension", "about"] as const;
+const ALL_WELCOME_TOUR_STEPS = ["calendar", "blocking", "limits", "music", "projects", "tasks", "notes", "quickNotes", "chat", "agents", "profile", "ownProjects", "websites", "extension", "about"] as const;
 
 /** One welcome screen before the vault exists. */
 export type WelcomeSetupStep = (typeof WELCOME_SETUP_STEPS)[number];
@@ -24,14 +24,14 @@ export type WelcomeStep = WelcomeSetupStep | WelcomeTourStep;
 export type WelcomeStage = "setup" | "tour";
 
 /**
- * The tour screens `profile` shows, in order. The extension screen needs a device whose browsers take the extension, and
- * the agents screen needs a device that runs coding agents itself, since it checks which ones are installed and signed in
- * there.
+ * The tour screens `profile` shows, in order. The websites and extension screens need a device whose browsers take the
+ * extension, and the agents screen needs a device that runs coding agents itself, since it checks which ones are installed
+ * and signed in there.
  */
 export function welcomeTourSteps(profile: PlatformProfile): readonly WelcomeTourStep[] {
   const runsAgents = platformHasCapability(profile, "chat.local-execution");
   const takesExtension = platformHasCapability(profile, "distractions.browser-extension");
-  return ALL_WELCOME_TOUR_STEPS.filter((step) => (step !== "agents" || runsAgents) && (step !== "extension" || takesExtension));
+  return ALL_WELCOME_TOUR_STEPS.filter((step) => (step !== "agents" || runsAgents) && ((step !== "websites" && step !== "extension") || takesExtension));
 }
 
 /** The tour screens of this build, in order. */
@@ -74,13 +74,4 @@ export function welcomeProgress(
       ? ADD_DEVICE_SCREEN_POSITION
       : ADD_DEVICE_SCREEN_POSITION + 1 + clampWelcomeStep(stage, index, profile);
   return { index: position, count: WELCOME_SETUP_STEPS.length + 1 + welcomeTourSteps(profile).length };
-}
-
-/**
- * The tour screens a replay from the top bar shows, in order: every one of `profile` but the coding agents screen,
- * which detects and signs in agents on this device. The profile screen stays in even when a profile is already filled in,
- * with its saved values. Temporary entry to replay the onboarding tour during development.
- */
-export function welcomeReplaySteps(profile: PlatformProfile = BUILD_PLATFORM_PROFILE): readonly WelcomeTourStep[] {
-  return welcomeTourSteps(profile).filter((step) => step !== "agents");
 }

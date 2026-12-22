@@ -13,7 +13,6 @@
   import MobileKeptPlace from "$lib/components/mobile/MobileKeptPlace.svelte";
   import MobileSideDrawer from "$lib/components/mobile/MobileSideDrawer.svelte";
   import { ensureDbUrl } from "$lib/api/db";
-  import { projectIconAssetUrl } from "$lib/api/project-icons";
   import { setSyncForeground } from "$lib/api/sync";
   import { savePhoneNotificationLabels } from "$lib/api/notifications";
   import { buildPhoneLabels } from "$lib/notifications/phone-labels";
@@ -42,8 +41,7 @@
   import { mobileProjectsStartSettled, mobileWorkspaceSurface, type MobileProjectContentState } from "$lib/mobile/project-content";
   import { MOBILE_KEPT_PLACE_LIMIT, isMobileKeptPlace, nextMobilePlaces, type MobileKeptPlaceName, type MobilePlaceEntry } from "$lib/mobile/kept-places";
   import { availableAppViews, type View } from "$lib/navigation";
-  import { drawnPictureIcon, pictureIconEmoji } from "$lib/profile/picture-icon";
-  import { loadLucideIconNode } from "$lib/projects/icons/lucide-node";
+  import { keepProjectPicturesReady, useReadyProjectPictures } from "$lib/projects/ready-pictures.svelte";
   import { BUILD_PLATFORM, BUILD_PLATFORM_PROFILE, platformHasCapability } from "$lib/platform";
   import { flushQuickNoteEditors } from "$lib/quick-notes/persistence";
   import { getQuickNotesLauncher } from "$lib/stores/quick-notes-launcher.svelte";
@@ -257,19 +255,10 @@
   /** The project whose picture starts the top bar. */
   const topBarProject = $derived(projectPicture(workspaceTabIconProjectId(workspaceTabs.activeTab)));
 
-  /** Reads the drawing of a picture into memory, so an avatar that shows it later starts with it. */
-  async function warmProjectPicture({ image, icon }: MobileProjectPicture): Promise<void> {
-    const iconName = drawnPictureIcon(icon, image?.shown ?? false);
-    if (image?.shown) await projectIconAssetUrl(image.path);
-    else if (iconName !== null && pictureIconEmoji(iconName) === null) await loadLucideIconNode(iconName);
-  }
-
+  // The top bar's picture is known from the last run, so it loads before the store names the others.
   const firstProject = untrack(() => topBarProject);
-  if (firstProject) {
-    void warmProjectPicture(firstProject).catch((error: unknown) => {
-      console.warn("Failed to read the top bar's project picture early", error);
-    });
-  }
+  if (firstProject) void keepProjectPicturesReady([firstProject]);
+  useReadyProjectPictures(() => projectsStore?.loaded ? [...projectsStore.groups, ...projectsStore.projects] : null);
 
   $effect(() => {
     if (!projectsStore?.loaded) return;

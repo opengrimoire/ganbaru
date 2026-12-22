@@ -52,7 +52,8 @@ function caretSpan(element: HTMLElement): VerticalSpan {
   return element.getBoundingClientRect();
 }
 
-function scrollContainerOf(element: HTMLElement): HTMLElement | null {
+/** Return the nearest ancestor of `element` that scrolls vertically and has something to scroll. */
+export function scrollContainerOf(element: HTMLElement): HTMLElement | null {
   for (let current = element.parentElement; current; current = current.parentElement) {
     const { overflowY } = getComputedStyle(current);
     if ((overflowY === "auto" || overflowY === "scroll") && current.scrollHeight > current.clientHeight) return current;

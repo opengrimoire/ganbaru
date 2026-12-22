@@ -30,6 +30,8 @@
   --panel-row-height: calc(var(--panel-font-size) * 1.5 + 0.5rem);
   /* Height of a standalone control (button, select trigger, color swatch) beside fields and text. It is the field height, so a control and the field next to it always line up, at any font scale and on touch. */
   --control-height: var(--panel-row-height);
+  /* Space between the icon, text, and other parts of a row; bottom sheets widen it. */
+  --menu-item-gap: 0.375rem;
   /* Hairline that separates a tab's content surface from the window frame. It is opaque, the frame darkened slightly, so it reads the same over any content it covers. */
   --content-edge: color-mix(in srgb, var(--sidebar) 93%, rgb(0 0 20));
   /* Its width; content inside a surface starts past it. */
@@ -152,7 +154,7 @@ html[data-shell="mobile"] {
   min-height: var(--panel-row-height);
   flex-shrink: 0;
   align-items: center;
-  gap: 0.375rem;
+  gap: var(--menu-item-gap);
   padding: 0.25rem 0.5rem;
   border-radius: var(--floating-item-radius);
   text-align: start;

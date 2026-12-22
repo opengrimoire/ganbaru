@@ -41,6 +41,7 @@ function settingsLayout(overrides: Partial<SettingsLayout> = {}): SettingsLayout
       "short-break": box(840, 0, 200, 30),
       "long-break": box(1100, 0, 200, 30),
     },
+    save: null,
     durationMenuHeight: 100,
     pomodoroMenuHeight: 100,
     durationMenuWidth: 100,
@@ -123,6 +124,16 @@ describe("projectsSettingsOffsets", () => {
       "short-break": 678,
       "long-break": 938,
     });
+  });
+
+  it("brings a Save that scrolls along into view with the last control", () => {
+    const layout = settingsLayout({ save: box(1150, 200, 80, 30) });
+    for (const touch of [false, true]) {
+      const offsets = projectsSettingsOffsets(layout, touch);
+      expect(offsets["short-break"]).toBe(projectsSettingsOffsets(settingsLayout(), touch)["short-break"]);
+      expect(1180 - offsets["long-break"]).toBeLessThanOrEqual(layout.viewport.height);
+      expect(layout.controls["long-break"].top).toBeGreaterThanOrEqual(offsets["long-break"]);
+    }
   });
 
   it("never scrolls past the end of the settings", () => {

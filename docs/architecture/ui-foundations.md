@@ -134,6 +134,7 @@ One set of tokens and primitives keeps the app feeling like one product. A singl
 - The build moves every hand-written `:hover` rule behind `@media (hover: hover)`, because touch screens keep `:hover` on the last tapped element. On touch, a trigger highlights only through open, active, or focus states.
 - The workspace content area is one stacking layer below the shell. Floating panels inside a tab never paint above shell overlays (Quick notes, Music, title bar menus, Settings), whatever their `z-index`.
 - Confirmation dialogs portal to the body on the topmost modal layer, so they paint above the surface that asked for them.
+- A menu that closes on scroll uses `trackOutsideScroll`, so only a scroll by the person closes it. Hiding the soft keyboard also scrolls the page, and the menu that a tap opened must stay open. Such a menu takes its final place at once through `placeSelectPopover`, so the leaving keyboard reveals it.
 - A second press on the trigger of an open surface only closes it.
 - A full-screen backdrop closes on `click`, not on `pointerdown`. Otherwise the following click lands on the trigger and reopens the surface.
 

@@ -22,7 +22,7 @@ export type SelectPopoverHorizontalAlign = "start" | "end";
 /** The side of its trigger a popover opens on while it fits there. */
 export type PopoverSide = "above" | "below";
 
-interface SelectPopoverGeometryInput {
+export interface SelectPopoverGeometryInput {
   triggerRect: SelectPopoverRect;
   boundaryRect: SelectPopoverRect;
   contentHeight: number;

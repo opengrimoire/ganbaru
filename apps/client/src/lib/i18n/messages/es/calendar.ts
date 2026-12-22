@@ -19,12 +19,11 @@ export const calendar = {
     zoomInTitle: "Aumentar zoom (Shift + +)",
     goToToday: (shortcut: string) => `Ir a hoy (${shortcut})`,
     options: "Opciones del calendario",
-    projects: "Proyectos",
+    projects: "Eventos de proyectos",
     withoutProject: "Sin proyecto",
     eventDefaults: "Predeterminados de eventos",
     calendars: "Calendarios",
     readOnly: "solo lectura",
-    manageCalendars: "Administrar calendarios",
   },
   timePicker: {
     durationHours: (hours: string, _singular: boolean) => `${hours} h`,

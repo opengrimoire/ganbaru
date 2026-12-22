@@ -265,6 +265,25 @@ export function initializeViewportTracking(): void {
   }
 }
 
+/** How far a surface has made room for an open soft keyboard, in CSS pixels. Both are zero once it is hidden. */
+export interface KeyboardDisplacement {
+  /** How far the bottom edge of the surface has risen, shrinking its content. */
+  lift: number;
+  /** How far the whole surface has moved up. */
+  shift: number;
+}
+
+/** Return how the surface or page holding `element` has made room for the soft keyboard. */
+export function keyboardDisplacementOf(element: Element): KeyboardDisplacement {
+  if (keyboardSurface?.layer.contains(element)) {
+    return keyboardSurface.mode === "lift"
+      ? { lift: keyboardInset, shift: 0 }
+      : { lift: 0, shift: Number.parseFloat(keyboardSurface.layer.style.getPropertyValue(KEYBOARD_SHIFT_PROPERTY)) || 0 };
+  }
+  const pageFollows = keyboardSurface === null && bottomChromeCovered && keyboardSurfaceOf(document.activeElement) === null;
+  return { lift: pageFollows ? keyboardInset - bottomChromeHeight : 0, shift: 0 };
+}
+
 export function getViewport() {
   initializeViewportTracking();
   return {

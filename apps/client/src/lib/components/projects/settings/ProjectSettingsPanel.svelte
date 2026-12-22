@@ -825,9 +825,9 @@
 
           <ProjectSettingsAgentsSection projectId={selectedProject.id} canEdit={settingsAccess.tasks} onClose={closeProjectSettings} />
 
-          <div class="h-px bg-border/70" aria-hidden="true"></div>
-
           {#if workingFoldersAvailable}
+            <div class="h-px bg-border/70" aria-hidden="true"></div>
+
             <ProjectSettingsWorkingFoldersSection
               bind:this={workingFoldersSection}
               projectId={selectedProject.id}
@@ -835,8 +835,6 @@
               onDirtyChange={(dirty) => { workingFoldersDirty = dirty; }}
               onBusyChange={(busy) => { workingFoldersBusy = busy; }}
             />
-
-            <div class="h-px bg-border/70" aria-hidden="true"></div>
           {/if}
 
           <ProjectSettingsActionsSection project={selectedProject} projectEditable={settingsAccess.structure} />

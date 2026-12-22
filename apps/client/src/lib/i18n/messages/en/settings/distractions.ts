@@ -239,7 +239,7 @@ export const distractions = {
     blacklistMode: "Blacklist mode",
     whitelistMode: "Whitelist mode",
     blockedCategories: "Blocked categories",
-    blockedCategoriesDescription: "Turn preset and custom website groups on or off",
+    blockedCategoriesDescription: "So you don't swap one distraction for another",
     categoryEnabled: (name: string) => `${name} category enabled`,
     categoryDisabled: (name: string) => `${name} category disabled`,
     customCategoryState: (name: string, state: string) =>
@@ -251,6 +251,8 @@ export const distractions = {
     delete: "Delete",
     cancel: "Cancel",
     noWebsitesAdded: "No websites added yet",
+    discardChanges: "Discard unsaved changes?",
+    discard: "Discard",
     websiteDisableTitle: (host: string) => `Disable ${host}?`,
     websiteDeleteTitle: (host: string) => `Delete ${host}?`,
     turnOffBrowserTitle: "Turn off browser blocking?",

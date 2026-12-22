@@ -242,7 +242,7 @@ export const distractions = {
     blacklistMode: "Modo de lista bloqueada",
     whitelistMode: "Modo de lista permitida",
     blockedCategories: "Categorías bloqueadas",
-    blockedCategoriesDescription: "Activa o desactiva grupos de sitios predefinidos y personalizados",
+    blockedCategoriesDescription: "Para que no cambies una distracción por otra",
     categoryEnabled: (name: string) => `Categoría ${name} activada`,
     categoryDisabled: (name: string) => `Categoría ${name} desactivada`,
     customCategoryState: (name: string, state: string) =>
@@ -254,6 +254,8 @@ export const distractions = {
     delete: "Eliminar",
     cancel: "Cancelar",
     noWebsitesAdded: "Aún no hay sitios agregados",
+    discardChanges: "¿Descartar los cambios sin guardar?",
+    discard: "Descartar",
     websiteDisableTitle: (host: string) => `¿Desactivar ${host}?`,
     websiteDeleteTitle: (host: string) => `¿Eliminar ${host}?`,
     turnOffBrowserTitle: "¿Desactivar bloqueo del navegador?",

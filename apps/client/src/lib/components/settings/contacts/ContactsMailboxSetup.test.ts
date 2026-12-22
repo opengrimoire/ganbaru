@@ -4,6 +4,7 @@ import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollaborationError, type PersonMailboxStatus } from "$lib/api/collaboration";
 import { MAILBOX_GUIDE_URL } from "$lib/sync/server";
+import { setActiveVaultIdentity } from "$lib/vault/active-vault";
 import ContactsMailboxSetup from "./ContactsMailboxSetup.svelte";
 
 const api = vi.hoisted(() => ({
@@ -45,8 +46,11 @@ async function settle(): Promise<void> {
 describe("ContactsMailboxSetup", () => {
   let target: HTMLDivElement;
   let component: ReturnType<typeof mount> | undefined;
+  let vaults = 0;
 
   beforeEach(() => {
+    // Another vault for each test, so none opens with the answer the one before it read.
+    setActiveVaultIdentity(`vault-${++vaults}`);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     api.loadPersonMailbox.mockReset().mockResolvedValue(null);
     api.createPersonMailbox.mockReset().mockResolvedValue(undefined);
@@ -124,6 +128,17 @@ describe("ContactsMailboxSetup", () => {
     expect(target.querySelector("[role=status]")?.textContent).toContain(`Invitations go through ${RELAY}`);
     expect(target.textContent).not.toContain("Share your contact code again");
     expect(document.activeElement).not.toBe(target.querySelector("input"));
+  });
+
+  it("opens again with the last answer in place and checks it in the background", async () => {
+    api.loadPersonMailbox.mockResolvedValue({ relayAddress: RELAY });
+    await mountSetup();
+    if (component) await unmount(component);
+    api.loadPersonMailbox.mockReturnValue(new Promise(() => undefined));
+    component = mount(ContactsMailboxSetup, { target });
+    flushSync();
+    expect(target.querySelector("[role=status]")?.textContent).toContain(`Invitations go through ${RELAY}`);
+    expect(api.loadPersonMailbox).toHaveBeenCalledTimes(2);
   });
 
   it("shows the pending create, then the relay once the mailbox exists", async () => {

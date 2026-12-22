@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import ContactsBlockedTab from "$lib/components/settings/contacts/ContactsBlockedTab.svelte";
   import ContactsListTab from "$lib/components/settings/contacts/ContactsListTab.svelte";
   import ContactsInvitationsTab from "$lib/components/settings/contacts/ContactsInvitationsTab.svelte";
+  import { prepareInvitationsTab } from "$lib/components/settings/contacts/prepare-invitations";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import type { ContactsSettingsTab } from "$lib/settings/types";
   import { cn } from "$lib/utils";
@@ -16,6 +18,9 @@
     { id: "blocked", label: () => t("contacts.tabs.blocked") },
   ];
   let activeTab = $state<ContactsSettingsTab>("contacts");
+
+  // Read ahead while another tab shows, so the invitations open complete.
+  onMount(() => { void prepareInvitationsTab(); });
 
   $effect.pre(() => {
     if (initialTab) activeTab = initialTab;

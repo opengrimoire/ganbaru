@@ -1064,7 +1064,7 @@
   }
 
   function reserveDockSpace(metrics: ChatComposerDockMetrics): void {
-    if (metrics.height === dockHeight) return;
+    if (metrics.height === dockHeight || !paneShown()) return;
     const followEnd = atEnd();
     dockHeight = metrics.height;
     if (followEnd) void scrollToEnd();

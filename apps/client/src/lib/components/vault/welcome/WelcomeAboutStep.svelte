@@ -4,7 +4,7 @@
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { ABOUT_BEATS, ABOUT_REPOSITORY_URL } from "$lib/vault/welcome-about-scene";
   import { WELCOME_LINK_CLASS } from "$lib/vault/welcome-layout";
-  import AboutInformationDialog from "../AboutInformationDialog.svelte";
+  import AboutInformation from "../AboutInformation.svelte";
   import WelcomeAboutScene, { ABOUT_SCENE_MAX_HEIGHT, ABOUT_SCENE_MAX_WIDTH, ABOUT_SCENE_MIN_HEIGHT, ABOUT_SCENE_MIN_WIDTH } from "./WelcomeAboutScene.svelte";
   import WelcomeScene from "./WelcomeScene.svelte";
   import WelcomeSceneStep from "./WelcomeSceneStep.svelte";
@@ -65,5 +65,5 @@
 </WelcomeSceneStep>
 
 {#if informationDialog}
-  <AboutInformationDialog kind={informationDialog} onClose={() => { informationDialog = null; }} />
+  <AboutInformation kind={informationDialog} onClose={() => { informationDialog = null; }} />
 {/if}

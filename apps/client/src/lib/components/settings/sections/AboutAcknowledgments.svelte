@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import Eye from "@lucide/svelte/icons/eye";
-  import AboutInformationDialog from "$lib/components/vault/AboutInformationDialog.svelte";
+  import AboutInformation from "$lib/components/vault/AboutInformation.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "../action-buttons";
   import SettingsActionRow from "../SettingsActionRow.svelte";
@@ -40,5 +40,5 @@
 </section>
 
 {#if openCredits}
-  <AboutInformationDialog kind={openCredits} onClose={() => { openCredits = null; }} />
+  <AboutInformation kind={openCredits} onClose={() => { openCredits = null; }} />
 {/if}

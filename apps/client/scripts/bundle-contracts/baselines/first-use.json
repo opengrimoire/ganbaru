@@ -326,6 +326,7 @@
     ],
     "forbiddenModules": [
       "src/lib/components/settings/sections/DataSection.svelte",
+      "src/lib/components/vault/AboutInformationDialog.svelte",
       "src/lib/components/settings/distractions/DistractionsLimitEditor.svelte",
       "src/lib/components/settings/sections/NotesTransferSettingsPanel.svelte",
       "src/lib/components/notes/transfer/NotesHtmlImportDialog.svelte",

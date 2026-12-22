@@ -4,7 +4,7 @@
   import { SETTINGS_SECONDARY_BUTTON_CLASS } from "../action-buttons";
   import SettingsActionRow from "../SettingsActionRow.svelte";
   import AboutAcknowledgments from "./AboutAcknowledgments.svelte";
-  import AboutInformationDialog from "$lib/components/vault/AboutInformationDialog.svelte";
+  import AboutInformation from "$lib/components/vault/AboutInformation.svelte";
   import { getLocalization } from "$lib/i18n/translator.svelte";
 
   /** Settings > About: license, build and updates, and acknowledgments. */
@@ -53,5 +53,5 @@
 </div>
 
 {#if licenseOpen}
-  <AboutInformationDialog kind="license" onClose={() => { licenseOpen = false; }} />
+  <AboutInformation kind="license" onClose={() => { licenseOpen = false; }} />
 {/if}

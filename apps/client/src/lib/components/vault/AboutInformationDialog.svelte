@@ -8,14 +8,12 @@
   import { getMobileBackStack } from "$lib/stores/mobile-back-stack.svelte";
   import { parseLicenseText } from "$lib/utils/license-text";
   import { scrollEdgeFadeAction } from "$lib/utils/scroll-edge-fade";
+  import type { AboutInformationKind } from "$lib/vault/about-information";
   import licenseText from "../../../../../../LICENSE?raw";
 
   const licenseBlocks = parseLicenseText(licenseText);
 
-  /** What the dialog shows. `acknowledgments` lists the credits of every kind together. */
-  type InformationKind = "license" | "acknowledgments" | "sounds" | "icons";
-
-  let { kind, onClose }: { kind: InformationKind; onClose: () => void } = $props();
+  let { kind, onClose }: { kind: AboutInformationKind; onClose: () => void } = $props();
   const { t } = getLocalization();
   const title = $derived.by(() => {
     switch (kind) {

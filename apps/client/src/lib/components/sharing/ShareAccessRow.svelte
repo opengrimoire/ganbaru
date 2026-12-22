@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import CircleQuestionMark from "@lucide/svelte/icons/circle-question-mark";
   import X from "@lucide/svelte/icons/x";
   import { levelForCapabilities, readGrantableLevel, type GrantableAccessLevel } from "$lib/components/contacts/model";
@@ -37,6 +38,7 @@
     pending,
     failure,
     editor,
+    role,
     onEditorChange,
     onAction,
   }: {
@@ -60,6 +62,8 @@
     /** This row's last change failed. */
     failure: { message: string; onRetry: (() => void) | undefined; onDismiss: () => void } | null;
     editor: RowEditor;
+    /** Replaces the access level, for a scope whose people have roles instead, such as a private channel. */
+    role?: Snippet;
     onEditorChange: (editor: RowEditor) => void;
     onAction: (action: RowAction) => void;
   } = $props();
@@ -171,7 +175,9 @@
   {#snippet trailing()}
     {#if pending}<Loading layout="inline" label={t("collaboration.share.loading")} />{/if}
     <span class="share-row-level-slot" class:share-row-waiting={row.waiting !== null}>
-      {#if showLevelPicker && currentLevel !== null}
+      {#if role}
+        {@render role()}
+      {:else if showLevelPicker && currentLevel !== null}
         <Select
           class="w-auto"
           inline

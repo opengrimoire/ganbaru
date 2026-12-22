@@ -174,7 +174,7 @@ An agent executes only on devices of the person who owns it. Other members can m
 
 ## Where people appear
 
-- **Chat channels:** the channel dialog and the details panel edit members with the shared picker, and the header carries Share. A member gets a notification only for a message that mentions them or a direct message. Read state stays on each member's own devices. See [Conversations](../chat/conversations.md).
+- **Chat channels:** the channel dialog holds the members and the sharing of a channel in one place, with the shared picker. A member gets a notification only for a message that mentions them or a direct message. Read state stays on each member's own devices. See [Conversations](../chat/conversations.md).
 - **Chat sidebar:** no direct messages or contacts entry. Direct messages are planned as a separate tab.
 - **Settings > Profile:** the person's contact code and the trust defaults for new contacts. Until the person reveals them, the QR and code show a blurred placeholder that does not derive from the real identity, so a shared screen leaks nothing.
 - **Settings > Contacts:** contacts with their trust and expiry, the invitations inbox, and blocked people. AI agents stay under Settings > Agents while they are only usable in Chat.
@@ -200,14 +200,14 @@ The Members section of project settings holds the people controls of the [Share 
 
 ## Share dialog
 
-One Share dialog serves every shareable item. Projects show its people controls in their settings. An avatar stack beside the Share entry shows the first people with access.
+One Share dialog serves Notes items. Projects show its people controls in their settings, and Chat channels show them in the [channel dialog](../chat/conversations.md#channel-dialog). An avatar stack beside the Share entry shows the first people with access.
 
 The dialog:
 
 - Shows, on the first share, what the item carries: pages, databases, attachment size, and links that point outside it. Members see those links as "No access".
 - Lists the people with access and their levels. A level granted on a parent shows as inherited.
 - Invites a contact at a level, or offers a code for someone who is not a contact yet.
-- Lists, for a shared channel or conversation, the person's agents and who may ask each for work ([Agents and coordination](../chat/agents-and-coordination.md)). A project lists them in its settings instead.
+- Leaves agent grants to the settings of the channel or project they belong to ([Agents and coordination](../chat/agents-and-coordination.md)).
 - Is a read-only bottom sheet on a phone. Agent grants are the only sharing change a phone can make.
 
 The dialog says why an item cannot be shared from this device, and surfaces hide Share in those cases:

@@ -64,6 +64,7 @@
   import ChatChannelRail from "$lib/components/chat/channels/ChatChannelRail.svelte";
   import ChatChannelArchive from "$lib/components/chat/channels/ChatChannelArchive.svelte";
   import ChatChannelFeed from "$lib/components/chat/channels/ChatChannelFeed.svelte";
+  import { CHAT_OPEN_MEMBERS_EVENT, type ChatOpenMembersDetail } from "$lib/components/chat/channels/members-panel-events";
   import ChatReplyThreadPanel from "$lib/components/chat/timeline/ChatReplyThreadPanel.svelte";
   import ChatReplyThreadSheet from "$lib/components/chat/timeline/ChatReplyThreadSheet.svelte";
   import ChatRestoreDialog from "$lib/components/chat/review/ChatRestoreDialog.svelte";
@@ -302,7 +303,10 @@
         ? event.detail.channelId
         : chat.selectedChannelId;
       if (!channelId) return;
-      paneEvents.dispatchEvent(new CustomEvent("ganbaru:chat-edit-channel", { detail: { channelId } }));
+      // The header shows the members of the open channel only; the rail's dialog reaches any other channel.
+      paneEvents.dispatchEvent(channelId === chat.selectedChannelId
+        ? new CustomEvent(CHAT_OPEN_MEMBERS_EVENT, { detail: { channelId, addMembers: false } satisfies ChatOpenMembersDetail })
+        : new CustomEvent("ganbaru:chat-edit-channel", { detail: { channelId } }));
     };
     paneEvents.addEventListener("ganbaru:chat-manage-members", manageMembers);
     return () => {

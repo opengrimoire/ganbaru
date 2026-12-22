@@ -22,6 +22,7 @@
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import MessageSquarePlus from "@lucide/svelte/icons/message-square-plus";
   import Pencil from "@lucide/svelte/icons/pencil";
+  import StickyNote from "@lucide/svelte/icons/sticky-note";
   import Plus from "@lucide/svelte/icons/plus";
   import Star from "@lucide/svelte/icons/star";
   import Trash2 from "@lucide/svelte/icons/trash";
@@ -45,6 +46,7 @@
   import { formatShortcut, SIDEBAR_TOGGLE_SHORTCUT } from "$lib/keyboard-shortcuts";
   import { chatErrorMessage } from "$lib/chat/error-presentation";
   import { useChatPaneEvents } from "$lib/chat/pane-events";
+  import { CHAT_OPEN_CHANNEL_NOTES_EVENT, type ChatOpenChannelNotesDetail } from "./channel-notes-panel-events";
   import { useChat, type ChatDirectConversationTarget } from "$lib/stores/chat.svelte";
   import { getChatSidebarOrder } from "$lib/stores/chat/sidebar-order.svelte";
   import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -727,6 +729,17 @@
     openEdit(menu.channel);
   }
 
+  /** Opens the channel with its notes, which the header shows. */
+  async function openNotesFromContextMenu(): Promise<void> {
+    const menu = channelContextMenu;
+    if (!menu) return;
+    closeChannelContextMenu();
+    await selectChannel(menu.channel.id);
+    paneEvents.dispatchEvent(new CustomEvent(CHAT_OPEN_CHANNEL_NOTES_EVENT, {
+      detail: { channelId: menu.channel.id } satisfies ChatOpenChannelNotesDetail,
+    }));
+  }
+
   function moveChannelFromContextMenu(sectionId: string | null): void {
     const menu = channelContextMenu;
     if (!menu) return;
@@ -1245,6 +1258,7 @@
     {@const channelStarred = chatSidebarOrder.isChannelStarred(channel.id)}
     {#if canOpenChannelTabs}<button type="button" role="menuitem" class="menu-item" onclick={openChannelInNewTabFromContextMenu}><AppWindow class="size-4" /><span>{t("titleBar.tab.openInNewTab")}</span></button>{/if}
     <button type="button" role="menuitem" class="menu-item" onclick={editChannelFromContextMenu}><Pencil class="size-4" /><span>{t("chat.channels.edit")}</span></button>
+    <button type="button" role="menuitem" class="menu-item" onclick={() => void openNotesFromContextMenu()}><StickyNote class="size-4" /><span>{t("chat.channelNotes.open")}</span></button>
     {#if listsAmongProjectChannels(channel) && TOUCH_MENUS}
       <button type="button" role="menuitem" class="menu-item" onclick={() => { moveMenuOpen = true; }}><FolderInput class="size-4" /><span class="min-w-0 flex-1 truncate">{t("chat.channels.moveTo")}</span><ChevronRight class="size-4" /></button>
     {:else if listsAmongProjectChannels(channel)}

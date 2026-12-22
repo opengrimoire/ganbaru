@@ -2,7 +2,7 @@
 
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrivateConversations, ScopeMember } from "$lib/api/collaboration";
+import type { PrivateConversations, ScopeAccess, ScopeMember } from "$lib/api/collaboration";
 import type { ChatChannelRead } from "$lib/chat/contracts";
 import type { PrivateSetupReport } from "$lib/chat/private-conversations";
 import { getPreferences } from "$lib/stores/preferences.svelte";
@@ -10,6 +10,8 @@ import ChatChannelSetupDialog from "./ChatChannelSetupDialog.svelte";
 
 const chat = vi.hoisted(() => ({
   agents: [],
+  agentsWithoutModel: new Set<string>(),
+  settings: null,
   activeChannels: [] as ChatChannelRead[],
   createChannel: vi.fn<(request: { id: string; projectId: string; name: string; topic: string }) => Promise<ChatChannelRead>>(),
   channelAgentsChanged: vi.fn<(channelId: string) => Promise<void>>(),
@@ -24,12 +26,17 @@ const people = vi.hoisted(() => ({
 }));
 vi.mock("$lib/stores/project-people.svelte", () => ({ getProjectPeople: () => people }));
 
-const channelAccess = vi.hoisted(() => ({
-  read: vi.fn<(channelId: string) => unknown>(),
-  ensure: vi.fn<(channelId: string) => void>(),
-  reload: vi.fn<(channelId: string) => void>(),
+const loadScopeAccess = vi.hoisted(() => vi.fn<(scope: unknown) => Promise<ScopeAccess>>());
+vi.mock("$lib/api/collaboration", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api/collaboration")>()),
+  loadScopeAccess,
 }));
-vi.mock("$lib/stores/channel-access.svelte", () => ({ getChannelAccess: () => channelAccess }));
+vi.mock("$lib/stores/invitations.svelte", () => ({
+  getInvitations: () => ({ data: null, start: () => undefined, showDirection: () => undefined }),
+}));
+vi.mock("$lib/stores/scope-codes.svelte", () => ({
+  getScopeCodes: () => ({ state: { phase: "closed" }, codes: [], open: () => undefined, close: () => undefined, refresh: () => undefined }),
+}));
 
 const privateReads = vi.hoisted(() => ({
   read: vi.fn<(projectId: string) => unknown>(),
@@ -88,6 +95,21 @@ function loadedMembers(members: ScopeMember[]): unknown {
   return { phase: "loaded", scope: { kind: "project", rootKey: "project:alpha" }, access: { members } };
 }
 
+const privateAccess: ScopeAccess = {
+  sharing: "private",
+  ownCapabilities: [],
+  isOwner: false,
+  members: [],
+  invitations: [],
+  restricted: false,
+  anchoredHere: true,
+  isChild: false,
+  childSpacesOpen: true,
+  shareBlock: null,
+  earlierShares: [],
+  channelFrozen: false,
+};
+
 const openView: PrivateConversations = { projectShared: true, block: null, route: "here", starts: [], conversations: [] };
 
 describe("ChatChannelSetupDialog", () => {
@@ -97,15 +119,14 @@ describe("ChatChannelSetupDialog", () => {
   const originalDisplayName = preferences.profileDisplayName;
 
   beforeEach(() => {
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
     chat.createChannel.mockReset();
     chat.activeChannels = [];
     chat.channelAgentsChanged.mockReset();
     people.read.mockReset().mockReturnValue(loadedMembers([]));
     people.ensure.mockReset();
     people.reload.mockReset().mockResolvedValue(true);
-    channelAccess.read.mockReset().mockReturnValue({ phase: "idle" });
-    channelAccess.ensure.mockReset();
-    channelAccess.reload.mockReset();
+    loadScopeAccess.mockReset().mockResolvedValue(privateAccess);
     privateReads.read.mockReset().mockReturnValue({ phase: "loaded", view: { ...openView, projectShared: false } });
     privateReads.ensure.mockReset();
     privateReads.reload.mockReset();
@@ -113,6 +134,7 @@ describe("ChatChannelSetupDialog", () => {
 
   afterEach(async () => {
     if (component) await unmount(component);
+    vi.unstubAllGlobals();
     target?.remove();
     component = undefined;
     target = undefined;
@@ -124,10 +146,10 @@ describe("ChatChannelSetupDialog", () => {
     flushSync();
   }
 
-  async function mountDialog(channel: ChatChannelRead | null = null): Promise<HTMLDivElement> {
+  async function mountDialog(channel: ChatChannelRead | null = null, membersOnly = false): Promise<HTMLDivElement> {
     target = document.createElement("div");
     document.body.append(target);
-    component = mount(ChatChannelSetupDialog, { target, props: { channel, sections: [], onSaved: () => undefined, onCancel: () => undefined } });
+    component = mount(ChatChannelSetupDialog, { target, props: { channel, membersOnly, sections: [], onSaved: () => undefined, onCancel: () => undefined } });
     await settle();
     return target;
   }
@@ -269,22 +291,38 @@ describe("ChatChannelSetupDialog", () => {
   });
 
   it("keeps Add people unavailable in an existing private channel, which keeps the people it started with", async () => {
-    channelAccess.read.mockReturnValue({
-      phase: "loaded",
-      scope: { kind: "chat_channel", rootKey: "channel:design" },
-      access: {
-        sharing: "shared",
-        restricted: true,
-        isChild: true,
-        channelFrozen: false,
-        members: [member("Me", { isSelf: true, channelAdmin: true }), member("Bea")],
-      },
+    loadScopeAccess.mockResolvedValue({
+      ...privateAccess,
+      sharing: "shared",
+      restricted: true,
+      isChild: true,
+      members: [member("Me", { isSelf: true, channelAdmin: true }), member("Bea")],
     });
     const host = await mountDialog({ ...created, audience: "private" });
+    await vi.waitFor(() => expect(rowNames(section(host, "People"))).toHaveLength(2));
     const addPeople = host.querySelector<HTMLButtonElement>("[data-add-people]");
     expect(addPeople?.getAttribute("aria-disabled")).toBe("true");
     expect(addPeople?.dataset.appTooltip).toBe("A private channel keeps the people it started with");
-    expect(rowNames(section(host, "People"))).toEqual(["You", "Bea"]);
+    expect(rowNames(section(host, "People"))[1]).toBe("Bea");
+    expect(host.querySelector("[data-leave-channel]")).not.toBeNull();
+  });
+
+  it("shows only the people and agents of a channel opened from its members button", async () => {
+    const host = await mountDialog(created, true);
+    await vi.waitFor(() => expect(host.querySelector("[data-add-people]")).not.toBeNull());
+    expect(host.querySelector("#channel-dialog-title")?.textContent).toBe("#design");
+    expect(host.querySelector("input")).toBeNull();
+    expect(host.querySelector('button[type="submit"]')).toBeNull();
+    expect(rowNames(section(host, "People"))).toEqual(["You"]);
+    expect(section(host, "Agents").querySelector("[data-add-agents]")).not.toBeNull();
+  });
+
+  it("edits the name and topic of an existing channel next to its live people and agents", async () => {
+    const host = await mountDialog(created);
+    expect(host.querySelector<HTMLInputElement>("input[aria-required]")?.value).toBe("design");
+    expect(host.querySelector('button[type="submit"]')?.textContent).toContain("Save");
+    expect(section(host, "People")).toBeDefined();
+    expect(host.querySelector("[data-agent-settings]")).not.toBeNull();
   });
 
   it("lists every active project member by tier and name, with the reader's own row marked as theirs", async () => {

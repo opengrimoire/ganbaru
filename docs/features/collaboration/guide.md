@@ -51,7 +51,7 @@ Whoever runs a server your device connects to can see your network address. That
 
 ## Share an item
 
-1. Open the item's Share entry: in project settings, the Notes page header, or the Chat channel header.
+1. Open the item's Share entry: in project settings, the Notes page header, or the people button in the Chat channel header.
 2. Pick a contact and a level: Can view, Can comment, Can edit, or Full access.
 
 For someone who is not a contact yet, the dialog offers a one-time code instead. The first time you share, the dialog shows what the item carries before anything leaves your computer.
@@ -64,4 +64,4 @@ Once you accept, the item appears under **Shared with me** in one of these place
 
 ## Remove people or stop sharing
 
-The Share dialog changes a person's level or removes them, and the owner can stop sharing. A removed person keeps what they already received, but gets no more changes. To stop sharing a project, first stop sharing the items inside it that are shared on their own.
+The same place changes a person's level or removes them, and the owner can stop sharing. A removed person keeps what they already received, but gets no more changes. To stop sharing a project, first stop sharing the items inside it that are shared on their own.

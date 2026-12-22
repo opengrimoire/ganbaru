@@ -17,6 +17,7 @@
     row,
     status = null,
     empty = null,
+    footer = null,
   }: {
     heading: string;
     /** The rows in the order to show them. */
@@ -35,6 +36,8 @@
     status?: Snippet | null;
     /** Shown in place of the rows when the section has none, saying what that means for the channel. */
     empty?: string | null;
+    /** Shown after the rows, for actions that belong to the whole section. */
+    footer?: Snippet | null;
   } = $props();
 
   const headingId = $props.id();
@@ -50,7 +53,7 @@
   {:else if rows.length === 0 && empty}
     <p class="section-empty">{empty}</p>
   {:else}
-    <MemberList title={heading} {rows} {key} {rowName} {others} {avatarSize} {row} flush />
+    <MemberList title={heading} {rows} {key} {rowName} {others} {avatarSize} {row} {footer} flush />
   {/if}
 </section>
 

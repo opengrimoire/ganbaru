@@ -137,13 +137,14 @@ class ResizeObserverMock implements ResizeObserver {
 describe("ChatWorkspaceHeader", () => {
   const mounted: { target: HTMLDivElement; component: ReturnType<typeof mount> }[] = [];
 
-  // The header loads the members panel lazily; warming the module keeps the cold transform out of the interaction waits.
+  // The header loads the members dialog lazily; warming the module keeps the cold transform out of the interaction waits.
   beforeAll(async () => {
-    await import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte");
+    await import("$lib/components/chat/channels/ChatChannelSetupDialog.svelte");
   }, 30_000);
 
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+    vi.stubGlobal("__GANBARU_BUILD_PLATFORM__", "linux");
     const chat = getChat();
     chat.workingFolders = [{
       workingFolder: {
@@ -285,15 +286,6 @@ describe("ChatWorkspaceHeader", () => {
     mounted.push({ target, component });
     return target;
   }
-
-  it("shows the Share button right after the members button before its access answers", () => {
-    const target = setup(true);
-    flushSync();
-    const share = target.querySelector("[data-share-entry]");
-    const members = target.querySelector("[data-chat-members-trigger]");
-    expect(share?.classList.contains("chat-toolbar-icon-button")).toBe(true);
-    expect(members?.nextElementSibling).toBe(share);
-  });
 
   it("uses the shared project navigation panels from both project identity triggers", async () => {
     const target = setup(true);
@@ -469,12 +461,13 @@ describe("ChatWorkspaceHeader", () => {
     expect(setup(true).querySelector("[data-chat-channel-audience='not_added']")?.textContent).toContain("Not added yet");
   });
 
-  it("opens the selected channel's members panel from the avatar stack", async () => {
+  it("manages the selected channel's members and sharing from one header button", async () => {
     const target = setup(true);
     const membersTrigger = target.querySelector<HTMLButtonElement>("[data-chat-members-trigger]");
 
     expect(membersTrigger?.querySelector(".chat-members-count")?.textContent).toBe("1");
     expect(membersTrigger?.querySelector(".chat-members-icon")?.getAttribute("aria-hidden")).toBe("true");
+    expect(target.querySelector("[data-share-entry]")).toBeNull();
     expect(membersTrigger?.getAttribute("aria-expanded")).toBe("false");
     expect(document.querySelector("[data-chat-members-panel]")).toBeNull();
 
@@ -483,14 +476,15 @@ describe("ChatWorkspaceHeader", () => {
       expect(document.querySelector("[data-chat-members-panel]")).not.toBeNull();
     });
 
-    const panel = document.querySelector("[data-chat-members-panel]");
+    const panel = document.querySelector<HTMLElement>("[data-chat-members-panel]");
     expect(membersTrigger?.getAttribute("aria-expanded")).toBe("true");
     expect(panel?.getAttribute("role")).toBe("dialog");
     expect(panel?.textContent).toContain("#general");
-    expect(panel?.textContent).toContain("Project coordination");
-    expect(panel?.textContent).toContain("Owner");
+    expect(panel?.querySelector("[data-channel-name-area]")).toBeNull();
+    expect(panel?.querySelector('button[type="submit"]')).toBeNull();
+    expect(panel?.querySelector("[data-add-agents]")).not.toBeNull();
 
-    membersTrigger?.click();
+    panel?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
     await tick();
 
     expect(document.querySelector("[data-chat-members-panel]")).toBeNull();

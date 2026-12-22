@@ -3,18 +3,12 @@ import type {
   ChatAgentAccessSource,
   ChatAgentPolicyRead,
   ChatAgentResolvedAccessRead,
-  ChatAiAgentRead,
   ChatEffectiveAgentAccess,
-  ChatParticipantId,
   ModelId,
   ProviderModel,
-  ProviderModelCatalog,
 } from "$lib/chat/contracts";
 import { CHAT_AGENT_ACCESS_LEVELS } from "$lib/chat/contracts";
-import { lineDisplayName, shortModelName } from "$lib/chat/models/model-lines";
 import type { Translate } from "$lib/i18n/translator.svelte";
-import { agentFollowedLine } from "./agent-names";
-import { selectedEffortLabel } from "./agent-roster";
 
 /** The access every scope inherits until the app settings choose another. */
 export const CHAT_DEFAULT_AGENT_ACCESS: ChatAgentAccess = "own";
@@ -131,28 +125,4 @@ export function chatAgentDefaultModelId(
 ): ModelId | null {
   const modelId = policy && !policy.providerManagedModel ? policy.modelId : null;
   return modelId ?? catalog?.recommendedModelId ?? null;
-}
-
-/** The fields of an agent that say which model it runs. */
-type ChatAgentModelFields = Pick<ChatAiAgentRead, "agentKind" | "participant" | "providerFamilyId"> & {
-  latestPolicy: Pick<ChatAgentPolicyRead, "providerManagedModel" | "modelId" | "modelOptions"> | null;
-};
-
-/**
- * The sentence that says what model an agent runs: the newest of its line for an agent that follows one, any other
- * agent its own model and effort.
- */
-export function chatAgentModelSentence(
-  t: Translate,
-  agent: ChatAgentModelFields,
-  catalog: Pick<ProviderModelCatalog, "models" | "recommendedModelId"> | null,
-): string {
-  const line = agentFollowedLine(agent);
-  if (line) return t("chat.agentAccess.newestOfLine", lineDisplayName(line));
-  const modelId = chatAgentDefaultModelId(agent.latestPolicy, catalog);
-  if (!modelId) return t("chat.agentAccess.fixedModel", t("chat.agentAccess.providerDefault"));
-  const model = catalog?.models.find((entry) => entry.id === modelId);
-  const name = shortModelName(agent.providerFamilyId, model ?? { id: modelId, displayName: modelId });
-  const effort = model ? selectedEffortLabel(agent.latestPolicy?.modelOptions ?? [], model.options) : null;
-  return effort ? t("chat.agentAccess.fixedModelEffort", name, effort) : t("chat.agentAccess.fixedModel", name);
 }

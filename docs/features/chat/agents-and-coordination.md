@@ -49,7 +49,7 @@ Nothing grants authority by itself. An agent acts in a channel only after a pers
 
 In a shared space, other people ask a person's agent for work only under that person's grants:
 
-- The channel's agent settings, the Share dialog, and a shared project's Agents settings manage the grants.
+- The channel's agent settings and a shared project's Agents settings manage the grants.
 - Each of the person's agents lists who may ask it: everyone with access, or one person.
 - A grant is Talk only (the default), Read only, or Ask before commands, and never Work on their own.
 - The first grant to an agent publishes it into the space, at most eight agents per person.

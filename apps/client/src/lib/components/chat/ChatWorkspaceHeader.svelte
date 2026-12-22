@@ -35,7 +35,6 @@
   import { contextSwitcherKindIcon } from "$lib/workspace-tabs/presentation";
   import ProjectAvatar from "$lib/components/projects/ProjectAvatar.svelte";
   import ProjectSidebarPanel from "$lib/components/projects/ProjectSidebarPanel.svelte";
-  import ShareEntry from "$lib/components/sharing/ShareEntry.svelte";
   import Notice from "$lib/components/ui/Notice.svelte";
   import WorkspaceBreadcrumbTerminalIcon from "$lib/components/ui/WorkspaceBreadcrumbTerminalIcon.svelte";
   import ChatChannelPickerPanel from "$lib/components/chat/channels/ChatChannelPickerPanel.svelte";
@@ -43,6 +42,7 @@
   import ChatNewDirectPicker from "$lib/components/chat/channels/ChatNewDirectPicker.svelte";
   import ChatProjectNavigator from "$lib/components/chat/channels/ChatProjectNavigator.svelte";
   import { createHoverMenu } from "$lib/utils/menu-aim";
+  import { portal } from "$lib/utils/portal";
   import { CHAT_OPEN_MEMBERS_EVENT, readChatOpenMembersDetail } from "$lib/components/chat/channels/members-panel-events";
   import { CHAT_OPEN_CHANNEL_NOTES_EVENT, readChatOpenChannelNotesDetail } from "$lib/components/chat/channels/channel-notes-panel-events";
   import ChatTitleEditor from "./ChatTitleEditor.svelte";
@@ -93,8 +93,8 @@
   const toolbarMembersTriggerClass = $derived(cn("chat-members-trigger", mobilePresentation && "mobile-chrome-button"));
   /** The members trigger icon: the phone chrome size on phones, a little above the desktop toolbar icons so its count fits. */
   const membersIconSize = $derived(mobilePresentation ? 20 : 16);
-  type ChatChannelMembersPanelComponent =
-    typeof import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte").default;
+  type ChatChannelSetupDialogComponent =
+    typeof import("$lib/components/chat/channels/ChatChannelSetupDialog.svelte").default;
   let navigatorOpen = $state(false);
   /** Whether the phone shows its project sidebar, which stands in for the navigator there. */
   let projectSidebarOpen = $state(false);
@@ -102,8 +102,8 @@
   let newDirect = $state.raw<{ anchor: HTMLElement | null } | null>(null);
   let membersChannelId = $state<string | null>(null);
   let membersPickerOnOpen = $state(false);
-  let MembersPanel = $state<ChatChannelMembersPanelComponent | null>(null);
-  let membersPanelLoad: Promise<void> | null = null;
+  let MembersDialog = $state<ChatChannelSetupDialogComponent | null>(null);
+  let membersDialogLoad: Promise<void> | null = null;
   let membersTrigger = $state<HTMLButtonElement | null>(null);
   type ChatChannelNotesPanelComponent =
     typeof import("$lib/components/chat/channels/ChatChannelNotesPanel.svelte").default;
@@ -260,24 +260,24 @@
 
   const membersOpen = $derived(membersChannelId !== null && membersChannelId === chat.selectedChannelId);
 
-  /** Load the members panel only when the trigger is approached or used. */
-  function loadMembersPanel(): Promise<void> {
-    if (MembersPanel) return Promise.resolve();
-    membersPanelLoad ??= import("$lib/components/chat/channels/ChatChannelMembersPanel.svelte")
-      .then((module) => { MembersPanel = module.default; })
+  /** Load the members dialog only when the trigger is approached or used. */
+  function loadMembersDialog(): Promise<void> {
+    if (MembersDialog) return Promise.resolve();
+    membersDialogLoad ??= import("$lib/components/chat/channels/ChatChannelSetupDialog.svelte")
+      .then((module) => { MembersDialog = module.default; })
       .catch((error: unknown) => {
-        console.error("Load Chat members panel failed", error);
+        console.error("Load Chat members dialog failed", error);
         membersChannelId = null;
       })
-      .finally(() => { membersPanelLoad = null; });
-    return membersPanelLoad;
+      .finally(() => { membersDialogLoad = null; });
+    return membersDialogLoad;
   }
 
-  function toggleChannelMembers(): void {
+  function openChannelMembers(): void {
     if (!selectedChannel) return;
     membersPickerOnOpen = false;
-    membersChannelId = membersOpen ? null : selectedChannel.id;
-    if (membersChannelId) void loadMembersPanel();
+    membersChannelId = selectedChannel.id;
+    void loadMembersDialog();
   }
 
   function closeChannelMembers(): void {
@@ -285,14 +285,14 @@
     membersPickerOnOpen = false;
   }
 
-  /** Reopens the panel for a surface that had to close while Settings covered it. */
+  /** Opens the dialog for another surface, or again after Settings covered it. */
   $effect(() => {
     const openMembers = (event: Event): void => {
       const detail = readChatOpenMembersDetail(event);
       if (!detail || detail.channelId !== chat.selectedChannelId) return;
       membersPickerOnOpen = detail.addMembers;
       membersChannelId = detail.channelId;
-      void loadMembersPanel();
+      void loadMembersDialog();
     };
     paneEvents.addEventListener(CHAT_OPEN_MEMBERS_EVENT, openMembers);
     return () => paneEvents.removeEventListener(CHAT_OPEN_MEMBERS_EVENT, openMembers);
@@ -300,7 +300,7 @@
 
   const notesOpen = $derived(notesChannelId !== null && notesChannelId === chat.selectedChannelId);
 
-  /** Opens the notes panel the members panel asked for, loading it on first use. */
+  /** Opens the notes panel the channel menu asked for, loading it on first use. */
   $effect(() => {
     const openNotes = (event: Event): void => {
       const detail = readChatOpenChannelNotesDetail(event);
@@ -479,21 +479,12 @@
   {#if visibleActionError}<Notice class="header-action-error max-w-48 text-[0.666667rem]" message={visibleActionError} />{/if}
   <div class={cn("flex shrink-0 items-center", mobilePresentation ? "gap-0" : "gap-1")}>
     {#if selectedChannel}
-      <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersPanel(); }} onfocus={() => { void loadMembersPanel(); }} onclick={toggleChannelMembers}>
+      <button bind:this={membersTrigger} type="button" class={toolbarMembersTriggerClass} class:open={membersOpen} aria-label={t("chat.organization.membersPanel", memberSummary.count)} data-app-tooltip={t("chat.organization.members")} aria-haspopup="dialog" aria-expanded={membersOpen} data-chat-members-trigger onpointerenter={() => { void loadMembersDialog(); }} onfocus={() => { void loadMembersDialog(); }} onclick={openChannelMembers}>
         <span class="chat-members-icon" aria-hidden="true">
           <UserRound size={membersIconSize} strokeWidth={1.5} />
           <span class="chat-members-count tabular-nums">{formatNumber(locale, memberSummary.count)}</span>
         </span>
       </button>
-    {/if}
-    {#if selectedChannel && chat.replyThreadTabId === null}
-      <ShareEntry
-        scope={{ kind: "chat_channel", rootKey: selectedChannel.id }}
-        title={selectedChannel.name}
-        mobileLayout={mobilePresentation}
-        iconSize={mobilePresentation ? 16 : 14}
-        buttonClass={(open) => cn(toolbarIconButtonClass, open && "bg-accent text-foreground")}
-      />
     {/if}
     {#if selectedFolder?.bindingStatus === "available"}<button type="button" class={toolbarIconButtonClass} title={t("chat.openFolder")} aria-label={t("chat.openFolder")} onclick={() => openFolder(selectedFolder.workingFolder.id)}><FolderOpen size={mobilePresentation ? 16 : 14} strokeWidth={mobilePresentation ? 1.75 : undefined} /></button>{/if}
     {#if selectedFolder?.currentBranch}<span class="chat-branch" title={t("chat.header.branch", selectedFolder.currentBranch)}><GitBranch size={13} /><span>{selectedFolder.currentBranch}</span></span>{/if}
@@ -501,9 +492,11 @@
   </div>
 </div>
 
-{#if membersOpen && selectedChannel && MembersPanel}
-  {@const LoadedMembersPanel = MembersPanel}
-  <LoadedMembersPanel anchor={membersTrigger} channel={selectedChannel} mobileLayout={mobilePresentation} initialPickerOpen={membersPickerOnOpen} onClose={closeChannelMembers} />
+{#if membersOpen && selectedChannel && MembersDialog}
+  {@const LoadedMembersDialog = MembersDialog}
+  <div class="contents" use:portal>
+    {#key selectedChannel.id}<LoadedMembersDialog membersOnly channel={selectedChannel} initialPicker={membersPickerOnOpen ? "agents" : null} onCancel={closeChannelMembers} />{/key}
+  </div>
 {/if}
 
 {#if notesOpen && selectedChannel && NotesPanel}
@@ -518,7 +511,7 @@
   .chat-context-segment { display:flex;height:1.75rem;min-width:0;align-items:center;gap:0.375rem;border-radius:0.375rem;padding-inline:0.375rem;text-align:left; }
   button.chat-context-segment:hover { background:var(--accent);color:var(--accent-foreground); }
   .chat-context-divider { flex:0 0 auto;padding-inline:0.125rem;font-weight:600;color:var(--muted-foreground); }
-  /* The Share button renders inside the shared entry component, so the toolbar button rules are global under the header. */
+  /* Trailing actions come from the surface around the header, so the toolbar button rules are global under it. */
   .chat-inline-new-button,.chat-workspace-header :global(.chat-toolbar-icon-button) { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
   .chat-workspace-header:not(.mobilePresentation) .chat-inline-new-button,.chat-workspace-header:not(.mobilePresentation) :global(.chat-toolbar-icon-button) { height:1.75rem;width:1.75rem;border-radius:0.375rem; }
   .chat-members-trigger { display:flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--foreground); }
@@ -532,8 +525,6 @@
   .chat-members-count { margin-inline-start:0.0625rem;margin-block-end:-0.1875rem;font-size:calc(0.625rem * var(--type-scale));font-weight:600;line-height:1; }
   .chat-branch { display:none;min-width:0;max-width:9rem;align-items:center;gap:0.3rem;border-radius:0.375rem;padding:0.25rem 0.4rem;color:var(--muted-foreground);font-size: calc(0.666667rem * var(--type-scale)); }
   .chat-branch span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-  /* A narrow chat keeps only the Share button so the avatar stack never squeezes the channel title out. */
-  @container chat-shell (max-width:479px) { .chat-workspace-header :global([data-share-avatars]) { display:none; } }
   @container chat-shell (min-width:760px) { .chat-branch { display:inline-flex; } }
   /* The phone action row uses the same touch targets and round highlights as the Projects and Notes rows. */
   .mobilePresentation :global(.chat-toolbar-icon-button) { width: var(--mobile-chrome-column); }

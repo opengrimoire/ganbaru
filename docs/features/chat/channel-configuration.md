@@ -72,7 +72,7 @@ A person will add a second account of the same provider, or a generic ACP agent,
 | --- | --- | --- |
 | App | Settings > Chat | Instructions for every channel, and the default access |
 | Project | The project's Chat settings panel | Project instructions, the project's folders, and the access its channels inherit |
-| Channel | The channel's details panel, under Agents | Channel instructions, the agents in the channel, and the access |
+| Channel | The gear next to Agents in the channel dialog | Channel instructions, the agents in the channel, and the access |
 
 Ganbaru concatenates instructions in that order, so a channel adds to what is above it instead of replacing it. Instructions guide the agent but do not limit it: only access decides what an agent may touch.
 
@@ -80,7 +80,7 @@ Channel notes are facts the channel keeps, and every agent in the channel reads 
 
 Work reads its instructions and model when it starts, so an edit changes only new work. Access is different: lowering it applies to running work at once, and raising it applies to work that starts afterward.
 
-The channel's Agents section shows each resolved value with its source ("From project") and a reset to inherit.
+The channel's agent settings show each resolved value with its source ("From project") and a reset to inherit.
 
 ## Agents in a channel
 
@@ -118,13 +118,13 @@ Agent commands have no network access under confinement.
 
 A request that asks a person can offer Allow and don't ask again beside Allow once. That choice records an approval for that channel and agent, for pages of one public web origin, one exact command, or one tool. Ganbaru then answers matching requests itself, on whichever device runs the work. Requests about a file path, a search pattern, or a query never offer it.
 
-The channel's Agents section lists these approvals. An approval ends when the channel's effective access drops below its level at approval time, when the agent leaves or is archived, or when a person revokes it. [Chat security](../../data/security/chat.md#remembered-approvals) owns the exact matching rules.
+The channel's agent settings list these approvals. An approval ends when the channel's effective access drops below its level at approval time, when the agent leaves or is archived, or when a person revokes it. [Chat security](../../data/security/chat.md#remembered-approvals) owns the exact matching rules.
 
 ### Push requests
 
 Pushing to a Git remote is never part of a level. Agents under Ask before commands or Work on their own may request a push through a host tool. Every push needs a person's decision on a desktop device, Work on their own included. The confirmation card names the branch, destination, remote URL, and commit. [Chat security](../../data/security/chat.md#push-requests) owns the checks.
 
-Push and don't ask again records that decision for that channel, agent, folder, push URL, and destination branch. The channel's Agents section lists these approvals. One ends when the channel's effective access drops below Ask before commands, when the agent leaves the channel, or when a person revokes it.
+Push and don't ask again records that decision for that channel, agent, folder, push URL, and destination branch. The channel's agent settings list these approvals. One ends when the channel's effective access drops below Ask before commands, when the agent leaves the channel, or when a person revokes it.
 
 ### Scratch, provider limits, and folders
 
